@@ -13,6 +13,7 @@ pub mod changes;
 pub mod connector;
 pub mod derive;
 pub mod document;
+pub mod harness;
 pub mod ops;
 pub mod out;
 pub mod request;

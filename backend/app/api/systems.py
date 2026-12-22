@@ -80,7 +80,7 @@ class SystemOpsResult(SystemOut):
 
 
 class SystemViewBody(BaseModel):
-    """What the engine derives: occurrences, connections, system nets, exports, suggestions and findings."""
+    """What the engine derives: occurrences, connections, system nets, exports, harnesses, suggestions and findings."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -90,6 +90,8 @@ class SystemViewBody(BaseModel):
     connections: list[dict[str, Any]]
     nets: list[dict[str, Any]]
     exports: list[dict[str, Any]]
+    #: Each with its ends, wires and lengths, what each cavity takes, the wires it could add (``proposed``) and its ``bom``.
+    harnesses: list[dict[str, Any]] = []
     #: Each with the ``accept-subport-suggestion`` op that stores it once the client adds an ``id``.
     subportSuggestions: list[dict[str, Any]] = []
     #: Mates, accepted with ``accept-suggestions``.
@@ -290,6 +292,7 @@ def get_system_view(
     response: Response,
     occurrence: str | None = Query(default=None, description="Only this occurrence and what touches it."),
     connection: str | None = Query(default=None, description="Only this connection, its nets and findings."),
+    harness: str | None = Query(default=None, description="Only this harness, its links, nets and findings."),
     net: str | None = Query(default=None, description="Only the system net with this id or name."),
     severity: Literal["error", "warning", "info"] | None = Query(
         default=None, description="Only findings of this severity or worse."),
@@ -297,7 +300,7 @@ def get_system_view(
 ):
     system = _with_etag(_store.read(user.role, system_id), response)
     view = _engine_service().view(system["document"], role=user.role, filter={
-        "occurrence": occurrence, "connection": connection, "net": net, "severity": severity})
+        "occurrence": occurrence, "connection": connection, "harness": harness, "net": net, "severity": severity})
     _retry(response, view)
     return {"systemId": system_id, "etag": system["etag"], **view}
 

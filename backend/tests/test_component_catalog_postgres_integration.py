@@ -204,7 +204,7 @@ class ComponentCatalogPostgresIntegrationTests(unittest.TestCase):
         fields = {field["key"]: field for field in self.service.list_metadata_fields()}
         role = fields["harness_role"]
         self.assertEqual((role["group"], role["type"], role["storage_kind"]), ("harness", "enum", "extra"))
-        self.assertIn("heat-shrink", role["enum_values"])
+        self.assertLessEqual({"heat-shrink", "wire", "seal"}, set(role["enum_values"]))
         self.assertTrue(role["built_in"])
         self.assertEqual(fields["harness_od_mm"]["unit"], "mm")
         exported = Path(self.service.export_kicad_dbl_bundle()["export_root"])

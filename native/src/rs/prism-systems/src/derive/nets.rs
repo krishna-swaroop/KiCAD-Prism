@@ -83,6 +83,11 @@ pub(crate) fn nets(union: &Union, connections: &mut [ConnectionOut]) -> Vec<Net>
     let mut ids: HashMap<String, String> = HashMap::new();
     let mut nets = Vec::with_capacity(groups.len());
     for (root, mut nodes) in groups {
+        // A point inside a harness joins nets and is on none.
+        nodes.retain(|n| !n.starts_with(super::harness::VIRTUAL));
+        if nodes.is_empty() {
+            continue;
+        }
         nodes.sort();
         let id = format!("net:{}", nodes[0]);
         ids.insert(root, id.clone());

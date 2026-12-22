@@ -4,6 +4,7 @@
 //! exports, however deep. A board the reader may not see stays closed: no pin of it enters
 //! the graph, whatever a revision froze.
 
+use super::wires::{HarnessPart, HarnessRef, LevelHarness, Place, Wiring};
 use crate::document::Source;
 use crate::out::View;
 use crate::sources::{BoardSource, Sources, Status, board_key, revision_key};
@@ -24,6 +25,8 @@ pub struct Level {
     connections: Vec<LevelConnection>,
     #[serde(default)]
     exports: Vec<LevelExport>,
+    #[serde(default)]
+    harnesses: Vec<LevelHarness>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -56,20 +59,22 @@ struct LevelPin {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-struct LevelEnd {
-    occ: String,
-    conn: String,
+pub(super) struct LevelEnd {
+    pub occ: String,
+    pub conn: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
-struct LevelConnection {
-    id: String,
-    kind: String,
-    a: LevelEnd,
-    b: LevelEnd,
+pub(super) struct LevelConnection {
+    pub id: String,
+    pub kind: String,
+    pub a: LevelEnd,
+    pub b: LevelEnd,
     status: String,
     #[serde(default)]
     pins: Vec<LevelRow>,
+    #[serde(default)]
+    harness: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -89,7 +94,7 @@ struct LevelExport {
 impl From<&View> for Level {
     fn from(view: &View) -> Self {
         let shown = json!({ "occurrences": view.occurrences, "connections": view.connections,
-                            "exports": view.exports });
+                            "exports": view.exports, "harnesses": view.harnesses });
         serde_json::from_value(shown).unwrap_or_default()
     }
 }
@@ -107,6 +112,8 @@ pub struct ConnectionRef {
     pub id: String,
     pub kind: String,
     pub path: String,
+    /// The harness that carries it, and the wires crossed; null for a connection without one.
+    pub harness: Option<HarnessRef>,
 }
 
 pub(super) struct Part {
@@ -187,7 +194,15 @@ pub(super) struct Crossing {
 pub(super) struct Use {
     pub far: String,
     pub closed: Option<&'static str>,
+    /// Its wires, not its mapping, say what each pin meets.
+    pub wired: bool,
 }
+
+/// A part in a harness on a pin's wires, and the first pin past it.
+pub(super) type PartOn = (HarnessPart, Option<(usize, usize)>);
+
+/// A pin's wires lead only here: a reason, and the place.
+pub(super) type DeadEnd = (&'static str, Option<String>);
 
 enum Node {
     Unit(usize),
@@ -223,6 +238,9 @@ pub(super) struct Graph {
     pub pending: bool,
     crossings: HashMap<(usize, usize), Vec<Crossing>>,
     uses: HashMap<(usize, String), Vec<Use>>,
+    dead_ends: HashMap<(usize, usize), DeadEnd>,
+    /// The parts in harnesses on a pin's wires, each with the first pin past it.
+    parts: HashMap<(usize, usize), Vec<PartOn>>,
     exported: HashMap<(usize, usize), String>,
     root: Option<Built>,
 }
@@ -231,6 +249,8 @@ struct Reader<'a> {
     sources: &'a Sources,
     /// `systemId@revision` → the revision's frozen view, for each revision the reader may open.
     packages: &'a BTreeMap<String, Level>,
+    /// The series parts a trace goes on through.
+    through: &'a HashSet<&'a str>,
 }
 
 fn closed(status: &str) -> Option<&'static str> {
@@ -243,9 +263,19 @@ fn closed(status: &str) -> Option<&'static str> {
 }
 
 impl Graph {
-    pub fn new(root: &Level, sources: &Sources, packages: &BTreeMap<String, Level>) -> Self {
+    pub fn new(
+        root: &Level,
+        sources: &Sources,
+        packages: &BTreeMap<String, Level>,
+        through: &HashSet<&str>,
+    ) -> Self {
         let mut graph = Self::default();
-        let built = graph.level(root, &Reader { sources, packages }, "", &[], 0);
+        let reader = Reader {
+            sources,
+            packages,
+            through,
+        };
+        let built = graph.level(root, &reader, "", &[], 0);
         for export in &root.exports {
             let Ok((unit, conn)) = built.resolve(&export.end.occ, &export.end.conn) else {
                 continue;
@@ -282,6 +312,12 @@ impl Graph {
         let built = Built { nodes, ports };
         for connection in &level.connections {
             self.connect(level, &built, connection, path);
+        }
+        for harness in &level.harnesses {
+            let leads = Wiring::new(harness, path).leads(&level.connections, reader.through);
+            for (from, lead) in leads {
+                self.wire(level, &built, &from, lead);
+            }
         }
         built
     }
@@ -350,6 +386,7 @@ impl Graph {
             id: connection.id.clone(),
             kind: connection.kind.clone(),
             path: path.to_owned(),
+            harness: None,
         };
         let label = |end: &LevelEnd| {
             let name = level.occurrences.iter().find(|o| o.id == end.occ);
@@ -366,12 +403,16 @@ impl Graph {
                     .push(Use {
                         far: label(end),
                         closed: far.as_ref().err().copied().or(pending),
+                        wired: connection.harness.is_some(),
                     });
             }
         }
         let (Ok((ua, ca)), Ok((ub, cb))) = (a, b) else {
             return;
         };
+        if connection.harness.is_some() {
+            return;
+        }
         for row in &connection.pins {
             let (Some(pa), Some(pb)) = (
                 self.units[ua].pin(&ca, &row.a.number),
@@ -387,6 +428,51 @@ impl Graph {
                 });
             }
         }
+    }
+
+    /// The pin a harness cavity meets, through any packages.
+    fn met(&self, built: &Built, place: &Place) -> Result<(usize, usize), &'static str> {
+        let (unit, conn) = built.resolve(&place.0, &place.1)?;
+        let pin = self.units[unit].pin(&conn, &place.2).ok_or("missing")?;
+        Ok((unit, pin))
+    }
+
+    /// Record what the wires on the cavity `from` lead to.
+    fn wire(&mut self, level: &Level, built: &Built, from: &Place, lead: super::wires::Lead) {
+        let Ok(at) = self.met(built, from) else {
+            return;
+        };
+        let mut dead = lead.loose.first().map(|name| ("loose", Some(name.clone())));
+        for (place, connection) in lead.cavities {
+            match self.met(built, &place) {
+                Ok((unit, pin)) => self.crossings.entry(at).or_default().push(Crossing {
+                    unit,
+                    pin,
+                    connection,
+                }),
+                Err(why) => {
+                    let name = level.occurrences.iter().find(|o| o.id == place.0);
+                    let name = name.map_or(&place.0, |o| &o.name);
+                    dead = Some((why, Some(format!("{name} {}", place.1))));
+                }
+            }
+        }
+        for part in lead.parts {
+            dead.get_or_insert_with(|| ("part", Some(part.reference.clone())));
+            let far = part.far.as_ref().and_then(|p| self.met(built, p).ok());
+            self.parts.entry(at).or_default().push((part, far));
+        }
+        // A wire that comes to nothing, such as one to a splice with no other.
+        let dead = dead.unwrap_or(("loose", None));
+        self.dead_ends.entry(at).or_insert(dead);
+    }
+
+    pub fn dead_end(&self, unit: usize, pin: usize) -> Option<&DeadEnd> {
+        self.dead_ends.get(&(unit, pin))
+    }
+
+    pub fn harness_parts(&self, unit: usize, pin: usize) -> &[PartOn] {
+        self.parts.get(&(unit, pin)).map_or(&[], Vec::as_slice)
     }
 
     fn join_nets(&mut self) {

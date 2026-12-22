@@ -8,9 +8,11 @@
 
 mod graph;
 mod search;
+mod wires;
 
 pub use graph::{ConnectionRef, Level, Within};
 pub use search::{Found, Hit, search};
+pub use wires::HarnessRef;
 
 use crate::derive::derive;
 use crate::document::{Document, Source};
@@ -47,9 +49,10 @@ pub struct Far {
 pub struct Stop {
     /// `unconnected`: nothing is on the connector; `unmapped`: something is, but not on this
     /// pin; `exported`: it is a port of this system; `restricted`, `pending`, `failed` or
-    /// `missing`: the far side cannot be read.
+    /// `missing`: the far side cannot be read. In a harness, `unwired`: no wire is on this pin;
+    /// `loose`: its wire ends in no connector; `part`: it stops at a resistor or diode.
     pub reason: &'static str,
-    /// The far connector, or the port's name.
+    /// The far connector, the port's name, or the loose end or part in the harness.
     pub at: Option<String>,
 }
 
@@ -88,17 +91,19 @@ pub struct PartPin {
     pub kind: Option<String>,
 }
 
-/// A two-pin part between this net and another of the same board.
+/// A two-pin part between this net and another, on the same board or in a harness.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Series {
-    /// What `through` takes to go on: the board's `at`, then the reference.
+    /// What `through` takes to go on: the board's `at` or the harness's id, then the reference.
     pub id: String,
     #[serde(rename = "ref")]
     pub reference: String,
     pub value: Option<String>,
     pub dnp: bool,
-    /// The net on its other side.
+    /// The net on its other side; empty when nothing there has one.
     pub net: String,
+    /// The harness it is in; null for a part of the board.
+    pub harness: Option<String>,
     /// The segment on its other side, when the trace went through it.
     pub segment: Option<usize>,
 }
@@ -152,10 +157,15 @@ pub struct Trace {
 }
 
 /// The graph of `document`. `packages`: each revision the reader may open, by `systemId@revision`.
-fn graph(document: &Document, sources: &Sources, packages: &BTreeMap<String, Level>) -> Graph {
+fn graph(
+    document: &Document,
+    sources: &Sources,
+    packages: &BTreeMap<String, Level>,
+    through: &HashSet<&str>,
+) -> Graph {
     let interfaces = sources::interfaces(document, sources);
     let view = derive(document, &interfaces, &sources.catalog, &BTreeMap::new());
-    Graph::new(&Level::from(&view), sources, packages)
+    Graph::new(&Level::from(&view), sources, packages, through)
 }
 
 /// Trace from `start`, going on through the series parts in `through` (their [`Series::id`]).
@@ -167,13 +177,13 @@ pub fn trace(
     start: &Start,
     through: &[String],
 ) -> Option<Trace> {
-    let graph = graph(document, sources, packages);
+    let through: HashSet<&str> = through.iter().map(String::as_str).collect();
+    let graph = graph(document, sources, packages, &through);
     let first = match (&start.conn, &start.pin, &start.net) {
         (Some(conn), Some(pin), _) => graph.segment_of_pin(&start.at, conn, pin),
         (_, _, Some(net)) => graph.segment_of_net(&start.at, net),
         _ => None,
     }?;
-    let through: HashSet<&str> = through.iter().map(String::as_str).collect();
 
     let mut order = vec![first];
     let mut place: HashMap<usize, usize> = HashMap::from([(first, 0)]);
@@ -241,10 +251,26 @@ fn neighbours(
             let far = &graph.units[crossing.unit];
             let far_pin = &far.pins[crossing.pin];
             let same = |(next, how): &&mut (usize, Reached)| {
-                *next == far_pin.segment && how.connection.as_ref() == Some(&crossing.connection)
+                let joined = how.connection.as_ref();
+                *next == far_pin.segment
+                    && joined.is_some_and(|c| {
+                        c.id == crossing.connection.id && c.path == crossing.connection.path
+                    })
             };
             if let Some((_, how)) = found.iter_mut().find(same) {
                 how.pins += 1;
+                let sum = how.connection.as_mut().and_then(|c| c.harness.as_mut());
+                if let Some((sum, more)) = sum.zip(crossing.connection.harness.as_ref()) {
+                    for (list, items) in
+                        [(&mut sum.wires, &more.wires), (&mut sum.parts, &more.parts)]
+                    {
+                        for item in items {
+                            if !list.contains(item) {
+                                list.push(item.clone());
+                            }
+                        }
+                    }
+                }
                 continue;
             }
             found.push((
@@ -334,6 +360,24 @@ fn shown(
         let part = &unit.parts[pin.part];
         if part.connector {
             pins.push(connector_pin(graph, u, p, place));
+            for (part, far) in graph.harness_parts(u, p) {
+                if between.iter().any(|s: &Series| s.id == part.id) {
+                    continue;
+                }
+                let far = far.map(|(unit, pin)| &graph.units[unit].pins[pin]);
+                between.push(Series {
+                    segment: through
+                        .contains(part.id.as_str())
+                        .then(|| place.get(&far?.segment).copied())
+                        .flatten(),
+                    id: part.id.clone(),
+                    reference: part.reference.clone(),
+                    value: part.value.clone(),
+                    dnp: false,
+                    net: far.and_then(|p| p.net.clone()).unwrap_or_default(),
+                    harness: Some(part.harness.clone()),
+                });
+            }
         } else if let Some((id, other)) = series(graph, u, p) {
             let other = &unit.pins[other];
             between.push(Series {
@@ -346,6 +390,7 @@ fn shown(
                 value: part.value.clone(),
                 dnp: part.dnp,
                 net: other.net.clone().unwrap_or_default(),
+                harness: None,
             });
         } else if !PASSIVE.contains(&letters(&part.reference)) {
             // Pins come sorted by reference, so a part's are together.
@@ -412,7 +457,14 @@ fn connector_pin(graph: &Graph, u: usize, p: usize, place: &HashMap<usize, usize
 
 fn stop(graph: &Graph, u: usize, p: usize, conn: &str) -> Stop {
     let uses = graph.uses(u, conn);
-    if let Some((why, used)) = uses.iter().find_map(|x| Some((x.closed?, x))) {
+    if let Some((reason, at)) = graph.dead_end(u, p) {
+        return Stop {
+            reason,
+            at: at.clone(),
+        };
+    }
+    let mut by_mapping = uses.iter().filter(|x| !x.wired);
+    if let Some((why, used)) = by_mapping.find_map(|x| Some((x.closed?, x))) {
         return Stop {
             reason: why,
             at: Some(used.far.clone()),
@@ -427,6 +479,8 @@ fn stop(graph: &Graph, u: usize, p: usize, conn: &str) -> Stop {
     Stop {
         reason: if uses.is_empty() {
             "unconnected"
+        } else if uses.iter().any(|x| x.wired) {
+            "unwired"
         } else {
             "unmapped"
         },

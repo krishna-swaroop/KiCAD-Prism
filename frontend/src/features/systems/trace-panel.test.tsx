@@ -16,14 +16,14 @@ const trace = {
       pins: [
         ...Array.from({ length: 9 }, (_, i) => pin("J4", String(i + 1), stop("unconnected"))),
         pin("J5", "1", stop("restricted", "IO J1")),
-        { ...pin("J1", "4", null), schematicNet: "/CAN_X", to: [{ segment: 1, conn: "J2", number: "9", connection: { id: "m1", kind: "mate", path: "" } }] },
+        { ...pin("J1", "4", null), schematicNet: "/CAN_X", to: [{ segment: 1, conn: "J2", number: "9", connection: { id: "m1", kind: "mate", path: "", harness: null } }] },
       ],
       parts: [{ ref: "U4", value: "TCAN", mpn: null, dnp: false, pins: [{ number: "7", name: "CANH" }] }],
-      series: [{ id: "a/R5", ref: "R5", value: "0", dnp: false, net: "/CAN_P_R", segment: null }],
+      series: [{ id: "a/R5", ref: "R5", value: "0", dnp: false, net: "/CAN_P_R", harness: null, segment: null }],
     },
     {
       at: "p/x", name: "MODEM", source: { projectId: "modem", commit: "c2" }, within: [{ name: "RADIO", revision: 3 }], net: "/CANH",
-      from: { segment: 0, connection: { id: "m1", kind: "mate", path: "" }, part: null, a: { conn: "J1", number: "4" }, b: { conn: "J2", number: "9" }, pins: 1 },
+      from: { segment: 0, connection: { id: "m1", kind: "mate", path: "", harness: null }, part: null, a: { conn: "J1", number: "4" }, b: { conn: "J2", number: "9" }, pins: 1 },
       pins: [pin("J2", "9", null)], parts: [], series: [],
     },
   ],

@@ -1,0 +1,584 @@
+//! What is wrong with a harness, each finding on the thing it is about.
+
+use super::out::{EndOut, ProposedWire, WireOut};
+use super::parts::{combined_awg, on_cavity, takes_gauge};
+use super::{Findings, Shared, Work, intent, is_reserved, name_pairs};
+use crate::derive::nets::Union;
+use crate::derive::{Context, listed};
+use crate::harness::{CableKind, EndKind, HarnessEnd, NodeKind, Wire, WireEnd, designator};
+use crate::out::{Action, EditAction, Severity};
+use crate::text::{connected, short, token};
+use serde_json::json;
+use std::collections::{BTreeMap, HashSet};
+
+/// Two harnesses with a wire in one cavity of a connector.
+pub(super) fn overlaps(cx: &Context<'_>, shared: &Shared<'_>, findings: &mut Findings<'_>) {
+    type Overlap<'a> = (Vec<String>, HashSet<&'a str>);
+    let mut found: BTreeMap<(&str, &str), Overlap<'_>> = BTreeMap::new();
+    for ((occ, conn, cavity), users) in shared.cavities.iter().filter(|(_, u)| u.len() > 1) {
+        let entry = found.entry((occ, conn)).or_default();
+        entry.0.push((*cavity).to_owned());
+        entry.1.extend(users);
+    }
+    for ((occ, conn), (cavities, users)) in found {
+        findings.add_grouped(
+            ("harness.cavity-overlap", Severity::Error),
+            &format!("{occ}/{}", token(conn)),
+            format!(
+                "{} {conn}: two harnesses have a wire on pin {}",
+                cx.name(occ),
+                listed(&cavities)
+            ),
+            users.into_iter().chain([occ]),
+            &cavities,
+        );
+    }
+}
+
+/// The wires the harness's links ask for and do not have, and the pins they could join.
+/// `local` holds what its wires already join.
+pub(super) fn links(
+    work: &Work<'_>,
+    local: &mut Union,
+    findings: &mut Findings<'_>,
+) -> Vec<ProposedWire> {
+    let h = work.harness;
+    let mut taken: HashSet<(String, String)> = h
+        .wires
+        .iter()
+        .flat_map(Wire::ends)
+        .filter_map(|e| Some((e.at.clone(), e.cavity.clone()?)))
+        .collect();
+    let mut proposed = Vec::new();
+    for id in &h.links {
+        let Some(link) = work.cx.document.connections.iter().find(|c| c.id == *id) else {
+            continue;
+        };
+        let at = |occ: &str, conn: &str| {
+            let here =
+                |e: &&HarnessEnd| e.occ.as_deref() == Some(occ) && e.conn.as_deref() == Some(conn);
+            h.ends.iter().find(here).map(|e| e.id.clone())
+        };
+        let (Some(a), Some(b)) = (at(&link.a.occ, &link.a.conn), at(&link.b.occ, &link.b.conn))
+        else {
+            continue;
+        };
+        let Some((ca, cb, mapping)) = intent(work.cx, link) else {
+            continue;
+        };
+        let mut offer =
+            |x: &str, y: &str, basis: &'static str, open: &mut HashSet<(String, String)>| {
+                let (kx, ky) = ((a.clone(), x.to_owned()), (b.clone(), y.to_owned()));
+                if open.contains(&kx) || open.contains(&ky) {
+                    return;
+                }
+                let end = |at: &str, cavity: &str| WireEnd {
+                    at: at.to_owned(),
+                    cavity: Some(cavity.to_owned()),
+                    land: None,
+                };
+                let net = |c: &crate::connector::Connector, n: &str| {
+                    let net = c.pin(n)?.net.clone();
+                    net.filter(|n| connected(Some(n)))
+                        .map(|n| short(&n).to_owned())
+                };
+                proposed.push(ProposedWire {
+                    a: end(&a, x),
+                    b: end(&b, y),
+                    link: link.id.clone(),
+                    basis,
+                    signal: net(&ca, x).or_else(|| net(&cb, y)),
+                });
+                open.insert(kx);
+                open.insert(ky);
+            };
+        let mut open: Vec<String> = Vec::new();
+        for (x, y) in &mapping {
+            if ca.pin(x).is_none() || cb.pin(y).is_none() {
+                continue;
+            }
+            if local.find(&format!("{a}/{x}")) != local.find(&format!("{b}/{y}")) {
+                open.push(format!("{x} to {y}"));
+                offer(x, y, "link", &mut taken);
+            }
+        }
+        if !open.is_empty() {
+            let subject = format!("{}/{}", h.id, link.id);
+            findings.add_grouped(
+                ("harness.link-unwired", Severity::Warning),
+                &subject,
+                format!(
+                    "{}: {} of {}'s joined pins have no wire: {}",
+                    h.name,
+                    open.len(),
+                    designator(&link.id),
+                    listed(&open)
+                ),
+                [h.id.as_str(), link.id.as_str()],
+                &open,
+            );
+        }
+        // What the link's author mapped is what they want; only an unmapped link is guessed at.
+        if mapping.is_empty() {
+            for (x, y) in name_pairs(&ca, &cb) {
+                offer(&x, &y, "name", &mut taken);
+            }
+            for pin in &ca.pins {
+                let used =
+                    |p: &crate::connector::Pin| connected(p.net.as_deref()) && !is_reserved(p);
+                let other = cb.pin(&pin.number).filter(|p| used(p) && used(pin));
+                if other.is_some_and(|p| !same_direction(pin, p)) {
+                    offer(&pin.number, &pin.number, "number", &mut taken);
+                }
+            }
+        }
+    }
+    proposed
+}
+
+/// Both pins send, or both receive: a wire between them would be a mistake.
+fn same_direction(a: &crate::connector::Pin, b: &crate::connector::Pin) -> bool {
+    let way = |p: &crate::connector::Pin| {
+        crate::derive::mates::direction(p.net.as_deref().map_or("", short))
+            .or_else(|| crate::derive::mates::direction(p.name.as_deref().unwrap_or("")))
+    };
+    way(a).is_some() && way(a) == way(b)
+}
+
+pub(super) fn harness(
+    work: &Work<'_>,
+    ends: &[EndOut],
+    wires: &[WireOut],
+    findings: &mut Findings<'_>,
+) {
+    for end in &work.harness.ends {
+        cavities(work, end, findings);
+    }
+    contacts(work, ends, findings);
+    missing_parts(work, ends, wires, findings);
+    names(work, findings);
+    pairs(work, wires, findings);
+    shields(work, findings);
+    dangling(work, findings);
+    if !work.harness.bundles.is_empty() {
+        let lost: Vec<String> = wires
+            .iter()
+            .filter(|w| w.route.is_empty() && w.item.a.at != w.item.b.at)
+            .map(|w| w.designator.clone())
+            .collect();
+        whole(
+            work,
+            ("harness.no-route", Severity::Warning),
+            "no bundle carries",
+            &lost,
+            findings,
+        );
+    }
+}
+
+/// One finding for the whole harness over a list of its items.
+fn whole(
+    work: &Work<'_>,
+    code: (&'static str, Severity),
+    what: &str,
+    items: &[String],
+    findings: &mut Findings<'_>,
+) {
+    if items.is_empty() {
+        return;
+    }
+    let h = work.harness;
+    findings.add_grouped(
+        code,
+        &h.id,
+        format!("{}: {what} {}", h.name, listed(items)),
+        std::iter::once(h.id.clone()).chain(
+            items
+                .iter()
+                .map(|i| format!("{}/{}", h.id, i.to_lowercase())),
+        ),
+        items,
+    );
+}
+
+/// Wires on cavities the connector does not have, that no link gives the harness, or that
+/// the board keeps unconnected.
+fn cavities(work: &Work<'_>, end: &HarnessEnd, findings: &mut Findings<'_>) {
+    let h = work.harness;
+    let Some((occ, conn)) = end.occ.as_deref().zip(end.conn.as_deref()) else {
+        return;
+    };
+    if !work.cx.ready(occ) {
+        return;
+    }
+    // A connector that is gone is the link's finding; its wires stay.
+    let Some(connector) = work.connector(end) else {
+        return;
+    };
+    let given = given_pins(work, occ, conn);
+    let name = work.end_name(end);
+    for wire in &h.wires {
+        for at in wire.ends() {
+            let Some(cavity) = at.cavity.as_deref().filter(|_| at.at == end.id) else {
+                continue;
+            };
+            let subject = format!("{}/{}:{}", h.id, wire.id, token(cavity));
+            let items = [
+                h.id.clone(),
+                format!("{}/{}", h.id, wire.id),
+                format!("{}/{}", h.id, end.id),
+            ];
+            let w = designator(&wire.id);
+            let Some(pin) = connector.pin(cavity) else {
+                findings.add(
+                    "harness.pin-missing",
+                    Severity::Error,
+                    &subject,
+                    format!("{w}: {name} no longer has pin {cavity}"),
+                    items,
+                );
+                continue;
+            };
+            if given.as_ref().is_some_and(|g| !g.contains(&cavity)) {
+                findings.add(
+                    "harness.cavity-outside",
+                    Severity::Error,
+                    &subject,
+                    format!(
+                        "{w}: {name} pin {cavity} is outside the sub-ports {} carries",
+                        h.name
+                    ),
+                    items.clone(),
+                );
+            }
+            if is_reserved(pin) {
+                let severity = if wire.note.is_some() {
+                    Severity::Info
+                } else {
+                    Severity::Error
+                };
+                findings.add(
+                    "harness.reserved-pin",
+                    severity,
+                    &subject,
+                    format!("{w}: {name} pin {cavity} is marked do not connect"),
+                    items,
+                );
+            }
+        }
+    }
+}
+
+/// The pins the harness's links give it on a connector; None when one gives all of them.
+fn given_pins<'a>(work: &Work<'a>, occ: &str, conn: &str) -> Option<Vec<&'a str>> {
+    let doc = work.cx.document;
+    let links = doc
+        .connections
+        .iter()
+        .filter(|c| work.harness.links.contains(&c.id));
+    let mut pins = Vec::new();
+    for end in links
+        .flat_map(|c| [&c.a, &c.b])
+        .filter(|e| e.occ == occ && e.conn == conn)
+    {
+        let id = end.subport.as_deref()?;
+        let subport = doc.subports.iter().find(|s| s.id == id)?;
+        pins.extend(subport.pins.iter().map(String::as_str));
+    }
+    Some(pins)
+}
+
+/// Contacts that do not take their wire, once per end and gauge, with the fix when the
+/// catalog has a contact of the same family that does.
+fn contacts(work: &Work<'_>, ends: &[EndOut], findings: &mut Findings<'_>) {
+    let h = work.harness;
+    let catalog = work.cx.catalog;
+    for end in ends {
+        let item = &end.item;
+        let mut wrong: BTreeMap<i64, (f64, Vec<String>, Vec<&Wire>)> = BTreeMap::new();
+        for pin in end.pins.iter().filter(|p| !p.wires.is_empty()) {
+            let wires = on_cavity(work, &item.id, &pin.number);
+            let Some(awg) = combined_awg(work, &wires) else {
+                continue;
+            };
+            let fits = match &pin.contact {
+                Some(mpn) => takes_gauge(catalog.facts(mpn), awg) != Some(false),
+                None => item.contacts.is_empty(),
+            };
+            if !fits {
+                #[expect(clippy::cast_possible_truncation, reason = "a gauge is a small number")]
+                let size = awg.round() as i64;
+                let entry = wrong.entry(size).or_insert((awg, Vec::new(), Vec::new()));
+                entry.1.push(pin.number.clone());
+                entry.2.extend(wires);
+            }
+        }
+        for (size, (awg, cavities, wires)) in wrong {
+            let family = |mpn: &str| {
+                catalog
+                    .facts(mpn)?
+                    .contact_family
+                    .as_deref()
+                    .map(str::to_lowercase)
+            };
+            let wanted = item
+                .part
+                .as_deref()
+                .and_then(family)
+                .or_else(|| item.contacts.iter().find_map(|c| family(c)));
+            let better = wanted.and_then(|wanted| {
+                let fits = |p: &&crate::sources::Part| {
+                    p.harness.as_ref().is_some_and(|f| f.role == "contact")
+                        && family(&p.mpn).as_ref() == Some(&wanted)
+                        && takes_gauge(p.harness.as_ref(), awg) == Some(true)
+                };
+                catalog.parts.values().find(fits)
+            });
+            let action = better.map(|part| {
+                let mut choices = item.contacts.clone();
+                if !choices.contains(&part.mpn) {
+                    choices.push(part.mpn.clone());
+                }
+                let mut own = item.cavities.clone();
+                for cavity in own.iter_mut().filter(|(n, _)| cavities.contains(n)) {
+                    cavity.1.contact = None;
+                }
+                Action::Edit(EditAction {
+                    kind: "edit",
+                    label: format!("Use {}", part.mpn),
+                    ops: vec![json!({ "op": "set-harness-items", "harness": h.id, "list": "ends",
+                                      "ids": [item.id], "set": { "contacts": choices, "cavities": own } })],
+                })
+            });
+            let items = wires.iter().map(|w| format!("{}/{}", h.id, w.id));
+            let items = items.chain([h.id.clone(), format!("{}/{}", h.id, item.id)]);
+            findings.add_with(
+                ("harness.contact-gauge", Severity::Error),
+                &format!("{}/{}:{size}", h.id, item.id),
+                format!(
+                    "{}: no contact chosen for pin {} takes {size} AWG",
+                    work.end_name(item),
+                    listed(&cavities)
+                ),
+                items,
+                action,
+            );
+        }
+        let unsealed: Vec<String> = end
+            .pins
+            .iter()
+            .filter(|p| !p.wires.is_empty() && p.seal.is_none() && !item.seals.is_empty())
+            .map(|p| p.number.clone())
+            .collect();
+        if !unsealed.is_empty() {
+            findings.add_grouped(
+                ("harness.seal-size", Severity::Warning),
+                &format!("{}/{}", h.id, item.id),
+                format!(
+                    "{}: no seal chosen fits the wire on pin {}",
+                    work.end_name(item),
+                    listed(&unsealed)
+                ),
+                [h.id.clone(), format!("{}/{}", h.id, item.id)],
+                &unsealed,
+            );
+        }
+    }
+}
+
+fn missing_parts(work: &Work<'_>, ends: &[EndOut], wires: &[WireOut], findings: &mut Findings<'_>) {
+    let names = |wanted: &dyn Fn(&&EndOut) -> bool| -> Vec<String> {
+        ends.iter()
+            .filter(wanted)
+            .map(|e| e.designator.clone())
+            .collect()
+    };
+    let housed = |e: &&EndOut| matches!(e.item.kind, EndKind::Connector | EndKind::Inline);
+    let bare = names(&|e| housed(e) && e.item.part.is_none());
+    whole(
+        work,
+        ("harness.no-housing", Severity::Warning),
+        "no housing chosen for",
+        &bare,
+        findings,
+    );
+    let open = names(&|e| {
+        housed(e)
+            && e.item.contacts.is_empty()
+            && e.pins
+                .iter()
+                .any(|p| !p.wires.is_empty() && p.contact.is_none())
+    });
+    whole(
+        work,
+        ("harness.no-contact", Severity::Warning),
+        "no contact chosen for",
+        &open,
+        findings,
+    );
+    let sizeless: Vec<String> = wires
+        .iter()
+        .filter(|w| w.gauge.is_none() && !w.item.is_shield())
+        .map(|w| w.designator.clone())
+        .collect();
+    whole(
+        work,
+        ("harness.no-gauge", Severity::Warning),
+        "no gauge given for",
+        &sizeless,
+        findings,
+    );
+}
+
+/// Wires straight from one net to another of a different name, unless the link's mapping
+/// joins those pins, in which case the link says so.
+fn names(work: &Work<'_>, findings: &mut Findings<'_>) {
+    let h = work.harness;
+    let mut meant: HashSet<[(String, String, String); 2]> = HashSet::new();
+    for link in work
+        .cx
+        .document
+        .connections
+        .iter()
+        .filter(|c| h.links.contains(&c.id))
+    {
+        for (x, y) in intent(work.cx, link).map(|(_, _, m)| m).unwrap_or_default() {
+            let end = |e: &crate::document::End, pin: String| (e.occ.clone(), e.conn.clone(), pin);
+            let mut key = [end(&link.a, x), end(&link.b, y)];
+            key.sort();
+            meant.insert(key);
+        }
+    }
+    let mut found = Vec::new();
+    for wire in &h.wires {
+        let on = |end: &WireEnd| {
+            let e = h.end(&end.at)?;
+            let net = work
+                .pin(end)?
+                .net
+                .as_deref()
+                .filter(|n| connected(Some(n)))?;
+            Some((
+                (e.occ.clone()?, e.conn.clone()?, end.cavity.clone()?),
+                short(net).to_owned(),
+            ))
+        };
+        let (Some((a, net_a)), Some((b, net_b))) = (on(&wire.a), on(&wire.b)) else {
+            continue;
+        };
+        let mut key = [a, b];
+        key.sort();
+        if net_a != net_b && !meant.contains(&key) {
+            found.push(format!("{} {net_a} ↔ {net_b}", designator(&wire.id)));
+        }
+    }
+    if !found.is_empty() {
+        findings.add_grouped(
+            ("harness.net-name-differs", Severity::Warning),
+            &h.id,
+            format!(
+                "{}: wires join nets with different names: {}",
+                h.name,
+                listed(&found)
+            ),
+            [h.id.as_str()],
+            &found,
+        );
+    }
+}
+
+/// `CAN_H` → (`CAN_`, true); the two halves of a differential pair share the first.
+fn polarity(signal: &str) -> Option<(String, bool)> {
+    let upper = signal.to_uppercase();
+    [("_P", "_N"), ("+", "-"), ("_H", "_L"), ("_DP", "_DN")]
+        .iter()
+        .find_map(|(plus, minus)| {
+            let stem = |s: &str| upper.strip_suffix(s).map(|t| format!("{t}{plus}"));
+            stem(plus)
+                .map(|t| (t, true))
+                .or_else(|| stem(minus).map(|t| (t, false)))
+        })
+}
+
+fn pairs(work: &Work<'_>, wires: &[WireOut], findings: &mut Findings<'_>) {
+    let mut halves: BTreeMap<(String, [&str; 2]), [Option<&WireOut>; 2]> = BTreeMap::new();
+    for wire in wires {
+        let Some((stem, plus)) = wire.signal.as_deref().and_then(polarity) else {
+            continue;
+        };
+        let mut run = [wire.item.a.at.as_str(), wire.item.b.at.as_str()];
+        run.sort_unstable();
+        halves.entry((stem, run)).or_default()[usize::from(plus)].get_or_insert(wire);
+    }
+    let loose: Vec<String> = halves
+        .into_values()
+        .filter_map(|[n, p]| Some((p?, n?)))
+        .filter(|(p, n)| {
+            let together = |x: &Option<String>, y: &Option<String>| x.is_some() && x == y;
+            !together(&p.item.twist, &n.item.twist) && !together(&p.item.cable, &n.item.cable)
+        })
+        .map(|(p, n)| format!("{} with {}", p.designator, n.designator))
+        .collect();
+    if !loose.is_empty() {
+        let h = work.harness;
+        findings.add_grouped(
+            ("harness.pair-untwisted", Severity::Warning),
+            &h.id,
+            format!(
+                "{}: differential pairs that are not twisted: {}",
+                h.name,
+                listed(&loose)
+            ),
+            [h.id.as_str()],
+            &loose,
+        );
+    }
+}
+
+fn shields(work: &Work<'_>, findings: &mut Findings<'_>) {
+    let h = work.harness;
+    let ended = |id: &str| {
+        h.wires
+            .iter()
+            .any(|w| w.is_shield() && w.cable.as_deref() == Some(id))
+    };
+    let open: Vec<String> = h
+        .cables
+        .iter()
+        .filter(|c| c.kind == CableKind::Cable && c.shielded && !ended(&c.id))
+        .map(|c| designator(&c.id))
+        .collect();
+    whole(
+        work,
+        ("harness.shield-open", Severity::Warning),
+        "nothing says where the shield ends on",
+        &open,
+        findings,
+    );
+}
+
+/// Splices, resistors and diodes with too few wires to do anything.
+fn dangling(work: &Work<'_>, findings: &mut Findings<'_>) {
+    let h = work.harness;
+    let on = |id: &str, side: Option<&str>| {
+        let here = |e: &&WireEnd| e.at == id && e.cavity.as_deref() == side;
+        h.wires.iter().flat_map(Wire::ends).filter(here).count()
+    };
+    let idle: Vec<String> = h
+        .nodes
+        .iter()
+        .filter(|n| match n.kind {
+            NodeKind::Branch => false,
+            NodeKind::Splice => on(&n.id, None) < 2,
+            _ => n.kind.sides().iter().any(|side| on(&n.id, Some(side)) == 0),
+        })
+        .map(|n| designator(&n.id))
+        .collect();
+    whole(
+        work,
+        ("harness.part-unwired", Severity::Warning),
+        "too few wires on",
+        &idle,
+        findings,
+    );
+}

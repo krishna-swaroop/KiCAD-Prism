@@ -9,7 +9,7 @@ use super::Context;
 use super::findings::Findings;
 use crate::connector::{Connector, Owner};
 use crate::document::{Document, Kind};
-use crate::out::{ImportAction, Selection, Severity};
+use crate::out::{Action, ImportAction, Selection, Severity};
 use crate::sources::Status;
 use crate::text::{natural, token};
 use std::collections::{BTreeMap, BTreeSet};
@@ -98,7 +98,13 @@ fn report(
         return;
     }
     let message = format!("{mpn} is not in the catalog: {place}");
-    findings.add_with(code, subject, message, items, import(cx, members));
+    findings.add_with(
+        code,
+        subject,
+        message,
+        items,
+        import(cx, members).map(Action::Import),
+    );
 }
 
 fn uses<'u>(used: &'u Used<'u>, (occ, conn): &(&str, &Connector)) -> Option<&'u BTreeSet<&'u str>> {

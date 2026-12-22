@@ -87,6 +87,8 @@ pub struct Change {
     pub interface: InterfaceDiff,
     pub connections: Vec<String>,
     pub exports: Vec<String>,
+    /// The wires on the pins that changed or went, as `h1/w1`.
+    pub wires: Vec<String>,
     pub delta: Delta,
     pub accept: Accept,
 }
@@ -228,6 +230,38 @@ pub fn moved(document: &Document, occ_id: &str, candidate: &Source) -> Document 
     result
 }
 
+/// The wires on a removed connector, or on a changed one's pins that went or changed.
+fn touched_wires(document: &Document, occ: &str, diff: &InterfaceDiff) -> Vec<String> {
+    let hit = |conn: &str, cavity: &str| {
+        let gone = diff.connectors_removed.iter().any(|c| c == conn);
+        gone || diff
+            .connectors_changed
+            .iter()
+            .filter(|c| c.name == conn)
+            .any(|c| {
+                let changed = [&c.pins_renamed, &c.nets_changed, &c.pin_types_changed];
+                c.pins_removed.iter().any(|p| p == cavity)
+                    || changed.into_iter().flatten().any(|p| p.pin == cavity)
+            })
+    };
+    let mut found = Vec::new();
+    for harness in &document.harnesses {
+        for wire in &harness.wires {
+            let touched = wire.ends().into_iter().any(|end| {
+                let at = harness.end(&end.at);
+                let conn = at.filter(|e| e.occ.as_deref() == Some(occ));
+                let conn = conn.and_then(|e| e.conn.as_deref());
+                conn.zip(end.cavity.as_deref())
+                    .is_some_and(|(conn, cavity)| hit(conn, cavity))
+            });
+            if touched {
+                found.push(format!("{}/{}", harness.id, wire.id));
+            }
+        }
+    }
+    found
+}
+
 /// Every available change of `document`, or only `occurrence`'s.
 pub fn review(document: &Document, sources: &Sources, occurrence: Option<&str>) -> Vec<Change> {
     let interfaces = sources::interfaces(document, sources);
@@ -275,6 +309,7 @@ pub fn review(document: &Document, sources: &Sources, occurrence: Option<&str>) 
             .filter(|e| on(&e.end))
             .map(|e| e.id.clone())
             .collect();
+        let wires = touched_wires(document, occ_id, &diff);
         let status = source.map_or(Status::Failed, |s| s.status);
         let (field, from, _) = change_fields(&occ.source, candidate);
         let (pinned, to) = match field {
@@ -299,6 +334,7 @@ pub fn review(document: &Document, sources: &Sources, occurrence: Option<&str>) 
             interface: diff,
             connections: connections.into_iter().collect(),
             exports: exports.into_iter().collect(),
+            wires,
             delta: delta(&before, &after, status.as_str()),
             accept: Accept {
                 op: "accept-change",

@@ -93,8 +93,8 @@ These tools change nothing in Prism.
 | `get_project_supply` | whether a project's BOM can be built, for a variant and a build size you choose (the project's usual build when left out): the cost for the build, the boards the stock covers, the lines that need a look (at risk, short, or not in the Component Database) and the health of its release snapshots. Lines count their components' approved alternates. It reads what Prism holds and calls no distributor. |
 | `get_component_supply` | a library component's main part and approved alternates with their status, distributor stock, lifecycle and price, plus its local stock and watch. It calls no distributor. |
 | `list_systems` | the System Builder systems you can see, with their latest revision and whether they changed since |
-| `get_system` | a system's working copy: its boards, devices and packages, connections, sub-ports, exports and accepted findings |
-| `get_system_view` | what a system's connections give: pin maps, nets across boards, suggested mates and findings |
+| `get_system` | a system's working copy: its boards, devices and packages, connections, sub-ports, exports, harnesses and accepted findings |
+| `get_system_view` | what a system's connections give: pin maps, nets across boards, suggested mates and findings; or one harness's wires, lengths, proposed wires and BOM |
 | `search_system_nets` | nets in a system by their name on any board, or by connector and pin |
 | `trace_system_net` | every board, pin and chip a net reaches across a system, and why it stops where it does |
 | `get_system_changes` | the boards, devices and packages in a system that have a newer version, and what accepting it changes |

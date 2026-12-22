@@ -50,11 +50,13 @@ def _read(name: str, title: str, description: str, route: str, properties: dict[
 _read("list_systems", "List systems", "List the System Builder systems you can see.", _SYSTEMS, path=())
 _read("get_system", "Read a system",
       "A system's working copy: its boards, devices and packages with their pinned sources, connections, sub-ports, "
-      "exports and accepted findings.", _SYSTEM, {"system_id": _SYSTEM_ID}, ("system_id",))
+      "exports, harnesses and accepted findings.", _SYSTEM, {"system_id": _SYSTEM_ID}, ("system_id",))
 _read("get_system_view", "Derive a system's view",
-      "What a system's connections give: each one's pin map and status, nets across boards, suggested mates, exports "
-      "and findings. Name an occurrence, connection or net for its pins.", _SYSTEM + "/view",
+      "What a system's connections give: each one's pin map and status, nets across boards, suggested mates, exports, "
+      "harnesses and findings. Name an occurrence, connection or net for its pins, or a harness for its wires, the ones it "
+      "could add, and its BOM.", _SYSTEM + "/view",
       {"system_id": _SYSTEM_ID, "occurrence": {"type": "string"}, "connection": {"type": "string"},
+       "harness": {"type": "string"},
        "net": {"type": "string", "description": "A system net's id or name."},
        "severity": {"type": "string", "enum": ["error", "warning", "info"], "description": "Findings this severe or worse."}},
       ("system_id",))
@@ -138,7 +140,8 @@ _write("apply_system_ops", "Edit a system",
        "and clears and saves nothing. Never makes a revision.", ("post", _SYSTEM + "/ops"),
        {"system_id": _SYSTEM_ID, "etag": _ETAG,
         "ops": {"type": "array", "minItems": 1, "maxItems": 500, "items": {"type": "object"},
-                "description": "Each `{op, …}`: add-occurrence, connect, set-mapping, add-subport, export, accept-change…"},
+                "description": "Each `{op, …}`: add-occurrence, connect, set-mapping, export, accept-change, add-harness, "
+                               "add-harness-items, move-wires…"},
         "dry_run": {"type": "boolean"}}, ("system_id", "etag", "ops"), _apply)
 _write("export_system", "Export a system",
        "Freeze a system's working copy as its next revision. Unchanged, it returns the latest one. Refused, with the "
@@ -220,6 +223,9 @@ def _document(out: Output, document: dict[str, Any]) -> None:
         for s in document.get("subports") or []])
     out.table("exports", ["id", "name", "end"], [
         [e.get("id"), e.get("name"), _end(e.get("end"))] for e in document.get("exports") or []])
+    out.table("harnesses", ["id", "name", "links", "ends", "wires"], [
+        [h.get("id"), h.get("name"), items(h.get("links") or []), len(h.get("ends") or []), len(h.get("wires") or [])]
+        for h in document.get("harnesses") or []])
     out.table("accepted_findings", ["key", "note"], [
         [f.get("key"), f.get("note")] for f in document.get("acceptedFindings") or []])
 
@@ -236,8 +242,36 @@ def _findings(out: Output, name: str, found: list[dict[str, Any]]) -> None:
         [f.get("severity"), f.get("key"), f.get("message"), 1 if f.get("accepted") else None] for f in found])
 
 
+def _at(end: dict[str, Any]) -> str:
+    return ".".join(filter(None, [end.get("at"), end.get("cavity") or end.get("land")]))
+
+
+def _harness(out: Output, harness: dict[str, Any]) -> None:
+    """One harness in full: what a wire op names, and what each item takes."""
+    out.table("ends", ["id", "kind", "mates", "part", "label"], [
+        [e.get("id"), e.get("kind"), f"{e['occ']}/{e['conn']}" if e.get("conn") else e.get("mate"), e.get("part"), e.get("label")]
+        for e in harness.get("ends") or []])
+    out.table("nodes", ["id", "kind", "part", "value", "label"], [
+        [n.get("id"), n.get("kind"), n.get("part"), n.get("value"), n.get("label")] for n in harness.get("nodes") or []])
+    out.table("wires", ["id", "a", "b", "signal", "awg", "color", "cut_mm", "group"], [
+        [w.get("id"), _at(w["a"]), _at(w["b"]), w.get("signal"), w.get("gauge"),
+         "/".join(filter(None, [w.get("color"), w.get("stripe")])) or None, w.get("cutMm"), w.get("cable") or w.get("twist")]
+        for w in harness.get("wires") or []])
+    out.table("bundles", ["id", "a", "b", "length_mm", "diameter_mm", "min_bend_mm", "wires"], [
+        [b.get("id"), b.get("a"), b.get("b"), b.get("lengthMm"), b.get("diameterMm"), b.get("minBendMm"), len(b.get("wires") or [])]
+        for b in harness.get("bundles") or []])
+    out.table("cables", ["id", "kind", "part", "shielded", "cut_mm", "wires"], [
+        [c.get("id"), c.get("kind"), c.get("part"), 1 if c.get("shielded") else None, c.get("cutMm"), items(c.get("wires") or [])]
+        for c in harness.get("cables") or []])
+    out.table("proposed_wires", ["a", "b", "link", "basis", "signal"], [
+        [_at(p["a"]), _at(p["b"]), p.get("link"), p.get("basis"), p.get("signal")] for p in harness.get("proposed") or []])
+    out.table("bom", ["kind", "mpn", "description", "quantity", "length_mm", "unknown_lengths", "items"], [
+        [b.get("kind"), b.get("mpn"), b.get("description"), b.get("quantity"), b.get("lengthMm"), b.get("unknownLengths") or None,
+         items(b.get("items") or [])] for b in harness.get("bom") or []])
+
+
 def _view(arguments: dict[str, Any], view: dict[str, Any]) -> Output:
-    out = Output(more="get_system_view(occurrence= / connection= / net= / severity=)")
+    out = Output(more="get_system_view(occurrence= / connection= / harness= / net= / severity=)")
     out.scalars({"etag": view.get("etag"), "status": view.get("status"), "retry_after_s": view.get("retryAfterSeconds")})
     out.table("occurrences", ["id", "name", "kind", "status", "connectors"], [
         [o.get("id"), o.get("name"), o.get("kind"), o.get("status"), items(c.get("name") for c in o.get("connectors") or [])]
@@ -256,6 +290,13 @@ def _view(arguments: dict[str, Any], view: dict[str, Any]) -> Output:
             for c in o.get("connectors") or [] for p in c.get("pins") or []])
     out.table("exports", ["id", "name", "end", "pins"], [
         [e.get("id"), e.get("name"), _end(e.get("end")), len(e.get("pins") or [])] for e in view.get("exports") or []])
+    if view.get("harnesses"):
+        out.table("harnesses", ["id", "name", "links", "wires", "proposed"], [
+            [h.get("id"), h.get("name"), items(h.get("links") or []), len(h.get("wires") or []), len(h.get("proposed") or [])]
+            for h in view["harnesses"]])
+        if arguments.get("harness"):
+            for harness in view["harnesses"]:
+                _harness(out, harness)
     if view.get("suggestions"):
         out.table("suggested_mates", ["key", "a", "b"], [
             [s.get("key"), _end(s.get("a")), _end(s.get("b"))] for s in view["suggestions"]])
@@ -289,7 +330,9 @@ def _trace(arguments: dict[str, Any], trace: dict[str, Any]) -> Output:
     reached, stops, series = [], [], []
     for index, segment in enumerate(trace.get("segments") or []):
         came = segment.get("from") or {}
-        by = (came.get("connection") or {}).get("id") or came.get("part")
+        connection = came.get("connection") or {}
+        crossed = connection.get("harness") or {}
+        by = " ".join(filter(None, [connection.get("id"), *(crossed.get("wires") or []), *(crossed.get("parts") or [])])) or came.get("part")
         pin = f"{came['a']['conn']}.{came['a']['number']}>{came['b']['conn']}.{came['b']['number']}" if came else None
         names = [*(w["name"] for w in segment.get("within") or []), segment.get("name")]
         reached.append([index, came.get("segment"), by, pin, segment.get("at"), " / ".join(names), segment.get("net"),
@@ -316,10 +359,10 @@ def _changes(arguments: dict[str, Any], review: dict[str, Any]) -> Output:
         rows.append([
             change.get("occurrence"), change.get("status"), _source(change.get("from")), (change.get("accept") or {}).get("to"),
             items(diff.get("connectorsAdded") or []), items(diff.get("connectorsRemoved") or []),
-            items(c.get("name") for c in diff.get("connectorsChanged") or []), items(change.get("connections") or []),
+            items(c.get("name") for c in diff.get("connectorsChanged") or []), items(change.get("connections") or []), items(change.get("wires") or []),
             len(delta.get("raised") or []) or None, len(delta.get("cleared") or []) or None])
     return Output().scalar("etag", review.get("etag")).table(
-        "changes", ["occurrence", "status", "from", "to", "added", "removed", "changed", "connections", "raises", "clears"], rows)
+        "changes", ["occurrence", "status", "from", "to", "added", "removed", "changed", "connections", "wires", "raises", "clears"], rows)
 
 
 def _applied(arguments: dict[str, Any], result: dict[str, Any]) -> Output:

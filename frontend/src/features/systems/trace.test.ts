@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { connectionName, type SystemDocument, type TraceSegment } from "./api";
 import { boardUrl, readTraceParams, sheetTrace, traceTree, withTrace } from "./trace";
 
-const via = (id: string, path = "") => ({ id, kind: "mate" as const, path });
+const via = (id: string, path = "") => ({ id, kind: "mate" as const, path, harness: null });
 const pin = (conn: string, number: string, to: [number, string, string, ReturnType<typeof via>][] = []) => ({
   conn, number, schematicNet: null, to: to.map(([segment, c, n, connection]) => ({ segment, conn: c, number: n, connection })), stop: null,
 });

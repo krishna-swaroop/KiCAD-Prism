@@ -2,6 +2,7 @@
 //! (the API, SDK and MCP serve them unchanged): a missing value is `null`.
 
 use crate::connector::{Datum, Pad, Pin};
+use crate::derive::HarnessOut;
 use crate::document::{AuthoredMapping, End, Source};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -111,6 +112,9 @@ pub struct ConnectionOut {
     /// join no nets until the author accepts them into the mapping.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub proposed: Vec<ProposedPair>,
+    /// The harness that carries a link. Its wires then join the nets, not the mapping, which
+    /// says what they should join.
+    pub harness: Option<String>,
 }
 
 /// A pin pair a link could join, for the author to accept.
@@ -197,11 +201,27 @@ pub struct Finding {
     pub message: String,
     pub items: Vec<String>,
     /// What resolves it, when Prism can do it for the user.
-    pub action: Option<ImportAction>,
+    pub action: Option<Action>,
     pub accepted: Option<Acceptance>,
     /// Canonical digest of the finding's failing payload so acceptances reopen if faults change.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<String>,
+}
+
+/// What resolves a finding.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum Action {
+    Import(ImportAction),
+    Edit(EditAction),
+}
+
+/// Ops to send, as they are, to this system.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct EditAction {
+    pub kind: &'static str,
+    pub label: String,
+    pub ops: Vec<Value>,
 }
 
 /// The catalog's project import of one component (`POST /api/catalog/import-sessions/projects`,
@@ -240,6 +260,7 @@ pub struct View {
     pub connections: Vec<ConnectionOut>,
     pub nets: Vec<Net>,
     pub exports: Vec<ExportOut>,
+    pub harnesses: Vec<HarnessOut>,
     /// Sub-ports the boards' nets suggest, never stored until accepted.
     #[serde(rename = "subportSuggestions")]
     pub subport_suggestions: Vec<SubportSuggestion>,

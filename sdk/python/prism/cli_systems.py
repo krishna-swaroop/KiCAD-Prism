@@ -54,11 +54,25 @@ def _get(client: Any, args: argparse.Namespace) -> int:
         for o in system["document"]["occurrences"]])
 
 
+def _wire_end(harness: dict[str, Any], end: dict[str, Any]) -> str:
+    at = next((e for e in harness["ends"] if e["id"] == end["at"]), None)
+    name = (at or {}).get("name") or (at or {}).get("label") or end["at"].upper()
+    return f"{name} {end.get('cavity') or end.get('land') or ''}".strip()
+
+
+def _length(line: dict[str, Any]) -> str:
+    if line.get("lengthMm") is None:
+        return ""
+    unknown = line["unknownLengths"]
+    known = f"{line['lengthMm']:g}" if line["quantity"] > unknown else ""
+    return " + ".join(filter(None, [known, f"{unknown} unknown" if unknown else ""]))
+
+
 def _view(client: Any, args: argparse.Namespace) -> int:
     from .cli import _json, _table
 
-    view = client.get_system_view(args.system, occurrence=args.occurrence, connection=args.connection, net=args.net,
-                                  severity=args.severity)
+    view = client.get_system_view(args.system, occurrence=args.occurrence, connection=args.connection, harness=args.harness,
+                                  net=args.net, severity=args.severity)
     if args.json:
         _json(view)
         return 0
@@ -69,6 +83,18 @@ def _view(client: Any, args: argparse.Namespace) -> int:
         _table(["A PIN", "A NET", "B PIN", "B NET"], [
             [p["a"]["number"], p["a"].get("net") or "", p["b"]["number"], p["b"].get("net") or ""]
             for c in view["connections"] for p in c.get("pins") or []])
+    if view.get("harnesses"):
+        _table(["HARNESS", "NAME", "LINKS", "WIRES", "TO WIRE"], [
+            [h["id"], h["name"], ", ".join(h["links"]), len(h["wires"]), len(h["proposed"])] for h in view["harnesses"]])
+    if args.harness:
+        for harness in view["harnesses"]:
+            _table(["WIRE", "FROM", "TO", "SIGNAL", "AWG", "COLOR", "CUT MM"], [
+                [w["designator"], _wire_end(harness, w["a"]), _wire_end(harness, w["b"]), w.get("signal") or "",
+                 "" if w.get("gauge") is None else w["gauge"], "/".join(filter(None, [w.get("color"), w.get("stripe")])),
+                 "unknown" if w.get("cutMm") is None else f"{w['cutMm']:g}"] for w in harness["wires"]])
+            _table(["PART", "MPN", "WHAT", "QTY", "LENGTH MM", "ON"], [
+                [b["kind"], b.get("mpn") or "", b.get("description") or "", b["quantity"], _length(b), ", ".join(b["items"])]
+                for b in harness["bom"]])
     _table(["SEVERITY", "FINDING", "ACCEPTED"], [
         [f["severity"], f["message"], "yes" if f.get("accepted") else ""] for f in view["findings"]])
     return 0
@@ -97,7 +123,10 @@ def _trace(client: Any, args: argparse.Namespace) -> int:
     rows = []
     for index, segment in enumerate(trace["segments"]):
         reached = segment.get("from") or {}
-        via = (reached.get("connection") or {}).get("id") or reached.get("part") or ""
+        connection = reached.get("connection") or {}
+        crossed = connection.get("harness") or {}
+        via = " ".join(filter(None, [connection.get("id"), *(crossed.get("wires") or []), *(crossed.get("parts") or [])]))
+        via = via or reached.get("part") or ""
         stops = [f"{p['conn']}.{p['number']} {p['stop']['reason']}" for p in segment["pins"] if p.get("stop")]
         rows.append([index, reached.get("segment"), via, " / ".join([*(w["name"] for w in segment["within"]), segment["name"]]),
                      segment["net"], " ".join(f"{p['conn']}.{p['number']}" for p in segment["pins"]),
@@ -229,7 +258,7 @@ def register(commands: Any) -> None:
     add("list", "List systems", _list, system=False)
     add("show", "Show what a system places", _get)
     view = add("view", "Show a system's connections and findings", _view)
-    for name in ("occurrence", "connection", "net"):
+    for name in ("occurrence", "connection", "harness", "net"):
         view.add_argument(f"--{name}", help=f"only this {name}")
     view.add_argument("--severity", choices=("error", "warning", "info"), help="findings this severe or worse")
     add("parts", "List a placed board's parts", _parts).add_argument("occurrence")

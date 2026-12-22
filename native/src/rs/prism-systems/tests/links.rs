@@ -128,6 +128,6 @@ fn names_propose_only_when_they_agree_exactly() {
         .iter()
         .map(|p| (p.a.number.as_str(), p.b.number.as_str()))
         .collect();
-    // GND_3 is not GND, and two VIN pins against one is the author's call.
-    assert_eq!(pairs, [("1", "7"), ("2", "8")]);
+    // GND_3 is not GND, two VIN pins against one is the author's call, and TX does not go to TX.
+    assert_eq!(pairs, [("1", "7")]);
 }

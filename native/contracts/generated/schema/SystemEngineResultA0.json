@@ -323,6 +323,13 @@
                     },
                     "description": "Exports, in document order."
                 },
+                "harnesses": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemHarness"
+                    },
+                    "description": "Harnesses, in document order."
+                },
                 "subportSuggestions": {
                     "type": "array",
                     "items": {
@@ -355,6 +362,7 @@
                 "connections",
                 "nets",
                 "exports",
+                "harnesses",
                 "subportSuggestions",
                 "suggestions",
                 "findings",
@@ -460,6 +468,13 @@
                     },
                     "description": "Exports on changed or removed connectors, sorted."
                 },
+                "wires": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Wires on pins that changed or went, as `h1/w1`, in document order."
+                },
                 "delta": {
                     "$ref": "#/$defs/SystemDelta",
                     "description": "What accepting does to the view."
@@ -480,6 +495,7 @@
                 "interface",
                 "connections",
                 "exports",
+                "wires",
                 "delta",
                 "accept"
             ],
@@ -732,6 +748,17 @@
                         "$ref": "#/$defs/SystemProposedPair"
                     },
                     "description": "Free pins whose net or pin names agree, unless the catalog maps the connection. In natural order of A's pin. They join no nets until the author maps them; absent when none."
+                },
+                "harness": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The harness that carries a link; its wires then join the nets, not the mapping, which says what they should join. Null when none does."
                 }
             },
             "required": [
@@ -744,7 +771,8 @@
                 "mapping",
                 "pair",
                 "pins",
-                "unpaired"
+                "unpaired",
+                "harness"
             ],
             "unevaluatedProperties": {
                 "not": {}
@@ -853,6 +881,101 @@
                 "not": {}
             },
             "description": "An export with the pins it exposes."
+        },
+        "SystemHarness": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "Its id."
+                },
+                "name": {
+                    "type": "string",
+                    "description": "Its name."
+                },
+                "links": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The links it carries, in the author's order."
+                },
+                "defaults": {
+                    "$ref": "#/$defs/SystemHarnessDefaults",
+                    "description": "What its wires and bundles take unless they say otherwise."
+                },
+                "ends": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemHarnessEnd"
+                    },
+                    "description": "Its ends, in document order."
+                },
+                "nodes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemHarnessNode"
+                    },
+                    "description": "Its branches, splices, resistors and diodes, in document order."
+                },
+                "bundles": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemHarnessBundle"
+                    },
+                    "description": "Its bundles, in document order."
+                },
+                "wires": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemWire"
+                    },
+                    "description": "Its wires, in document order."
+                },
+                "cables": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemCable"
+                    },
+                    "description": "Its cables and twisted groups, in document order."
+                },
+                "proposed": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemProposedWire"
+                    },
+                    "description": "Wires that could be added, in link order; never stored until added."
+                },
+                "bom": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemHarnessBomLine"
+                    },
+                    "description": "What to buy and cut, in order of first use."
+                },
+                "assemblies": {
+                    "$ref": "#/$defs/Count",
+                    "description": "How many separate assemblies its inline connectors cut it into."
+                }
+            },
+            "required": [
+                "id",
+                "name",
+                "links",
+                "defaults",
+                "ends",
+                "nodes",
+                "bundles",
+                "wires",
+                "cables",
+                "proposed",
+                "bom",
+                "assemblies"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A harness: what the document stores of it, and what follows."
         },
         "SystemSubportSuggestion": {
             "type": "object",
@@ -993,7 +1116,7 @@
                 "action": {
                     "anyOf": [
                         {
-                            "$ref": "#/$defs/SystemImportAction"
+                            "$ref": "#/$defs/SystemAction"
                         },
                         {
                             "type": "null"
@@ -1840,6 +1963,664 @@
             },
             "description": "What a revision freezes for a package port."
         },
+        "SystemHarnessDefaults": {
+            "type": "object",
+            "properties": {
+                "awg": {
+                    "type": "integer",
+                    "minimum": -2147483648,
+                    "maximum": 2147483647,
+                    "description": "The gauge, AWG."
+                },
+                "part": {
+                    "type": "string",
+                    "description": "The wire part's MPN."
+                },
+                "odMm": {
+                    "type": "number",
+                    "description": "The diameter over the insulation, mm."
+                },
+                "endAllowanceMm": {
+                    "type": "number",
+                    "description": "Added to a routed wire at each end, mm."
+                },
+                "bendRatio": {
+                    "type": "number",
+                    "description": "Least bend radius over a bundle's diameter."
+                }
+            },
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "What a wire or bundle that does not say otherwise takes. An absent field is unset."
+        },
+        "SystemHarnessEnd": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "Its id, unique in the harness."
+                },
+                "designator": {
+                    "type": "string",
+                    "description": "Its fixed designator, such as `C1`."
+                },
+                "kind": {
+                    "$ref": "#/$defs/SystemHarnessEndKind",
+                    "description": "What it is."
+                },
+                "label": {
+                    "type": "string",
+                    "description": "The author's own name for it; absent when unset."
+                },
+                "occ": {
+                    "type": "string",
+                    "description": "The occurrence it mates; absent unless `connector`."
+                },
+                "conn": {
+                    "type": "string",
+                    "description": "The connector it mates; absent unless `connector`."
+                },
+                "mate": {
+                    "type": "string",
+                    "description": "The other half; absent unless `inline`."
+                },
+                "ways": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647,
+                    "description": "How many cavities; absent unless `inline`."
+                },
+                "part": {
+                    "type": "string",
+                    "description": "The housing's or terminal's MPN; absent when not chosen."
+                },
+                "contacts": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Contacts to choose from; each cavity takes the first that fits. Order: the author's. Absent when none."
+                },
+                "seals": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Seals to choose from. Order: the author's. Absent when none."
+                },
+                "plug": {
+                    "type": "string",
+                    "description": "What closes an empty cavity; absent when unset."
+                },
+                "accessories": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemHarnessFitting"
+                    },
+                    "description": "Backshells, boots and the like, in the author's order; absent when none."
+                },
+                "cavities": {
+                    "$ref": "#/$defs/RecordSystemHarnessCavity",
+                    "description": "The cavities that do not follow the choice; the keys are cavity numbers. Absent when none."
+                },
+                "name": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The connector it mates, in words; null for the other kinds."
+                },
+                "assembly": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647,
+                    "description": "Which assembly it is in, from 1."
+                },
+                "pins": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemHarnessPin"
+                    },
+                    "description": "Its cavities, in the connector's order."
+                },
+                "proposedParts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemPartRef"
+                    },
+                    "description": "Catalog parts that mate the connector, while no part is chosen, sorted by MPN."
+                }
+            },
+            "required": [
+                "id",
+                "designator",
+                "kind",
+                "name",
+                "assembly",
+                "pins",
+                "proposedParts"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Where wires finish."
+        },
+        "SystemHarnessNode": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "Its id, unique in the harness."
+                },
+                "designator": {
+                    "type": "string",
+                    "description": "Its fixed designator, such as `S1`."
+                },
+                "kind": {
+                    "$ref": "#/$defs/SystemHarnessNodeKind",
+                    "description": "What it is."
+                },
+                "label": {
+                    "type": "string",
+                    "description": "The author's own name for it; absent when unset."
+                },
+                "part": {
+                    "type": "string",
+                    "description": "Its MPN; absent when not chosen."
+                },
+                "value": {
+                    "type": "string",
+                    "description": "Its value; absent when unset."
+                },
+                "coverings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemHarnessFitting"
+                    },
+                    "description": "Boots and the like, in the author's order; absent when none."
+                },
+                "assembly": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647,
+                    "description": "Which assembly it is in, from 1."
+                }
+            },
+            "required": [
+                "id",
+                "designator",
+                "kind",
+                "assembly"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A point inside the harness."
+        },
+        "SystemHarnessBundle": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "Its id, unique in the harness."
+                },
+                "designator": {
+                    "type": "string",
+                    "description": "Its fixed designator, such as `B1`."
+                },
+                "a": {
+                    "type": "string",
+                    "description": "The end or node it starts at."
+                },
+                "b": {
+                    "type": "string",
+                    "description": "The end or node it finishes at."
+                },
+                "label": {
+                    "type": "string",
+                    "description": "The author's own name for it; absent when unset."
+                },
+                "lengthMm": {
+                    "type": "number",
+                    "description": "Its length, mm; absent when unknown."
+                },
+                "coverings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemHarnessFitting"
+                    },
+                    "description": "Sleeves, braids and tapes, in the author's order; absent when none."
+                },
+                "wires": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The ids of the wires in it, in document order."
+                },
+                "diameterMm": {
+                    "anyOf": [
+                        {
+                            "type": "number"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Its estimated diameter, mm; null while a wire's is unknown."
+                },
+                "minBendMm": {
+                    "anyOf": [
+                        {
+                            "type": "number"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Its least bend radius, mm; null without a diameter or a bend ratio."
+                }
+            },
+            "required": [
+                "id",
+                "designator",
+                "a",
+                "b",
+                "wires",
+                "diameterMm",
+                "minBendMm"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A run between two ends or nodes."
+        },
+        "SystemWire": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "Its id, unique in the harness."
+                },
+                "designator": {
+                    "type": "string",
+                    "description": "Its fixed designator, such as `W1`."
+                },
+                "a": {
+                    "$ref": "#/$defs/SystemWireEnd",
+                    "description": "Where it starts."
+                },
+                "b": {
+                    "$ref": "#/$defs/SystemWireEnd",
+                    "description": "Where it finishes."
+                },
+                "label": {
+                    "type": "string",
+                    "description": "The author's own name for it; absent when unset."
+                },
+                "awg": {
+                    "type": "integer",
+                    "minimum": -2147483648,
+                    "maximum": 2147483647,
+                    "description": "Its own gauge, AWG; absent when it follows the harness."
+                },
+                "part": {
+                    "type": "string",
+                    "description": "Its own part's MPN; absent when it follows the harness."
+                },
+                "odMm": {
+                    "type": "number",
+                    "description": "Its own diameter, mm; absent when it follows its part or the harness."
+                },
+                "color": {
+                    "type": "string",
+                    "description": "Its color; absent when unset."
+                },
+                "stripe": {
+                    "type": "string",
+                    "description": "Its stripe's color; absent when unset."
+                },
+                "markers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The texts printed on it, in order from its `a` end; absent when none."
+                },
+                "lengthMm": {
+                    "type": "number",
+                    "description": "Its typed cut length, mm; absent when it follows its bundles."
+                },
+                "cable": {
+                    "type": "string",
+                    "description": "The cable it is a core of; absent when none."
+                },
+                "core": {
+                    "type": "string",
+                    "description": "Its core's name, `S` for the shield; absent when it is no core."
+                },
+                "twist": {
+                    "type": "string",
+                    "description": "The group it is twisted with; absent when none."
+                },
+                "shared": {
+                    "type": "boolean",
+                    "description": "Whether it is meant to share its contact; absent when not."
+                },
+                "note": {
+                    "type": "string",
+                    "description": "Why it is as it is; absent when unset."
+                },
+                "signal": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The net it carries, by name; null when it has none."
+                },
+                "net": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The system net it is part of; null when it is on none."
+                },
+                "gauge": {
+                    "anyOf": [
+                        {
+                            "type": "integer",
+                            "minimum": -2147483648,
+                            "maximum": 2147483647
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The gauge it takes, AWG; null when unknown."
+                },
+                "cutFrom": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The MPN it is cut from; null when not chosen, or for a core."
+                },
+                "diameterMm": {
+                    "anyOf": [
+                        {
+                            "type": "number"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The diameter it takes, mm; null when unknown."
+                },
+                "cutMm": {
+                    "anyOf": [
+                        {
+                            "type": "number"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The length to cut, mm; null when unknown."
+                },
+                "lengthBasis": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemWireLengthBasis"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Where the length comes from; null when unknown."
+                },
+                "route": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The ids of the bundles it runs through, in order from its `a` end."
+                },
+                "assembly": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647,
+                    "description": "Which assembly it is in, from 1."
+                }
+            },
+            "required": [
+                "id",
+                "designator",
+                "a",
+                "b",
+                "signal",
+                "net",
+                "gauge",
+                "cutFrom",
+                "diameterMm",
+                "cutMm",
+                "lengthBasis",
+                "route",
+                "assembly"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "One conductor."
+        },
+        "SystemCable": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "Its id, unique in the harness."
+                },
+                "designator": {
+                    "type": "string",
+                    "description": "Its fixed designator, such as `CB1`."
+                },
+                "kind": {
+                    "$ref": "#/$defs/SystemCableKind",
+                    "description": "What it is."
+                },
+                "label": {
+                    "type": "string",
+                    "description": "The author's own name for it; absent when unset."
+                },
+                "part": {
+                    "type": "string",
+                    "description": "Its MPN; absent when not chosen."
+                },
+                "shielded": {
+                    "type": "boolean",
+                    "description": "Whether it has a shield; absent when not."
+                },
+                "odMm": {
+                    "type": "number",
+                    "description": "Its own diameter, mm; absent when it follows its part."
+                },
+                "wires": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The ids of its wires, in document order."
+                },
+                "cutMm": {
+                    "anyOf": [
+                        {
+                            "type": "number"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The length to cut, mm; null while a wire's is unknown."
+                }
+            },
+            "required": [
+                "id",
+                "designator",
+                "kind",
+                "wires",
+                "cutMm"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A cable or twisted group."
+        },
+        "SystemProposedWire": {
+            "type": "object",
+            "properties": {
+                "a": {
+                    "$ref": "#/$defs/SystemWireEnd",
+                    "description": "Where it would start."
+                },
+                "b": {
+                    "$ref": "#/$defs/SystemWireEnd",
+                    "description": "Where it would finish."
+                },
+                "link": {
+                    "type": "string",
+                    "description": "The link that asks for it."
+                },
+                "basis": {
+                    "$ref": "#/$defs/SystemWireBasis",
+                    "description": "Why."
+                },
+                "signal": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The net it would carry, by name; null when it has none."
+                }
+            },
+            "required": [
+                "a",
+                "b",
+                "link",
+                "basis",
+                "signal"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A wire the author could add."
+        },
+        "SystemHarnessBomLine": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "description": "Such as `housing`, `contact`, `wire` or a fitting's own kind."
+                },
+                "mpn": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Its MPN; null when not chosen."
+                },
+                "manufacturer": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Its manufacturer; null when unknown."
+                },
+                "description": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "What it is, where the MPN does not say; null when there is nothing to add."
+                },
+                "quantity": {
+                    "$ref": "#/$defs/Count",
+                    "description": "How many pieces."
+                },
+                "lengthMm": {
+                    "anyOf": [
+                        {
+                            "type": "number"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Their total length, mm, of those whose length is known; null for what is not cut."
+                },
+                "unknownLengths": {
+                    "$ref": "#/$defs/Count",
+                    "description": "How many pieces have an unknown length."
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The designators of the items that take it, in document order."
+                }
+            },
+            "required": [
+                "kind",
+                "mpn",
+                "manufacturer",
+                "description",
+                "quantity",
+                "lengthMm",
+                "unknownLengths",
+                "items"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "One thing to buy or cut."
+        },
+        "Count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "A count of things: a non-negative safe integer."
+        },
         "SystemSubportBasis": {
             "type": "string",
             "enum": [
@@ -1935,43 +2716,18 @@
             ],
             "description": "A finding's severity."
         },
-        "SystemImportAction": {
-            "type": "object",
-            "properties": {
-                "kind": {
-                    "type": "string",
-                    "const": "catalog-import",
-                    "description": "`catalog-import`: the catalog's project import of one component."
+        "SystemAction": {
+            "oneOf": [
+                {
+                    "$ref": "#/$defs/SystemImportAction",
+                    "description": "Import a part."
                 },
-                "scope": {
-                    "type": "string",
-                    "const": "component",
-                    "description": "The import scope."
-                },
-                "projectId": {
-                    "type": "string",
-                    "description": "The project to import from."
-                },
-                "sourceRevision": {
-                    "type": "string",
-                    "description": "The commit the system pins."
-                },
-                "selection": {
-                    "$ref": "#/$defs/SystemImportSelection",
-                    "description": "The component to import."
+                {
+                    "$ref": "#/$defs/SystemEditAction",
+                    "description": "Edit the system."
                 }
-            },
-            "required": [
-                "kind",
-                "scope",
-                "projectId",
-                "sourceRevision",
-                "selection"
             ],
-            "unevaluatedProperties": {
-                "not": {}
-            },
-            "description": "A catalog import that resolves a finding."
+            "description": "What resolves a finding."
         },
         "SystemAcceptance": {
             "type": "object",
@@ -1998,11 +2754,6 @@
                 "not": {}
             },
             "description": "Who accepted a finding."
-        },
-        "Count": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "A count of things: a non-negative safe integer."
         },
         "SystemConnectorChange": {
             "type": "object",
@@ -2332,7 +3083,18 @@
                 },
                 "net": {
                     "type": "string",
-                    "description": "The net on its other side."
+                    "description": "The net on its other side; empty when nothing there has one."
+                },
+                "harness": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The name of the harness it is in; null for a part of the board."
                 },
                 "segment": {
                     "anyOf": [
@@ -2354,12 +3116,13 @@
                 "value",
                 "dnp",
                 "net",
+                "harness",
                 "segment"
             ],
             "unevaluatedProperties": {
                 "not": {}
             },
-            "description": "A two-pin part between a segment's net and another signal of the board."
+            "description": "A two-pin part between a segment's net and another, on the board or in a harness."
         },
         "SystemPartRef": {
             "type": "object",
@@ -2505,21 +3268,262 @@
             },
             "description": "A pad in its connector's frame, mm."
         },
-        "SystemImportSelection": {
+        "SystemHarnessEndKind": {
+            "type": "string",
+            "enum": [
+                "connector",
+                "inline",
+                "terminal",
+                "lead"
+            ],
+            "description": "What an end is."
+        },
+        "SystemHarnessFitting": {
             "type": "object",
             "properties": {
-                "reference": {
+                "kind": {
                     "type": "string",
-                    "description": "The board component's reference designator."
+                    "description": "What it is, such as `backshell` or `braid`."
+                },
+                "part": {
+                    "type": "string",
+                    "description": "Its MPN; absent when not chosen."
+                },
+                "lengthMm": {
+                    "type": "number",
+                    "description": "How much is cut, mm; absent is one piece, or a bundle's whole length."
                 }
             },
             "required": [
-                "reference"
+                "kind"
             ],
             "unevaluatedProperties": {
                 "not": {}
             },
-            "description": "Which component a catalog import takes."
+            "description": "A part fitted to an end, bundle or branch."
+        },
+        "RecordSystemHarnessCavity": {
+            "type": "object",
+            "properties": {},
+            "unevaluatedProperties": {
+                "$ref": "#/$defs/SystemHarnessCavity"
+            }
+        },
+        "SystemHarnessPin": {
+            "type": "object",
+            "properties": {
+                "number": {
+                    "type": "string",
+                    "description": "Its number."
+                },
+                "name": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The pin's name; null when it has none."
+                },
+                "net": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The board's net; null when it has none."
+                },
+                "reserved": {
+                    "type": "boolean",
+                    "description": "Whether the board keeps the pin unconnected."
+                },
+                "wires": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The ids of its wires, in document order."
+                },
+                "contact": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The contact's MPN; null when none is chosen or none fits."
+                },
+                "seal": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The seal's MPN; null when none is chosen or none fits."
+                },
+                "plug": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The plug's MPN; null when it has a wire or no plug is chosen."
+                }
+            },
+            "required": [
+                "number",
+                "name",
+                "net",
+                "reserved",
+                "wires",
+                "contact",
+                "seal",
+                "plug"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A cavity: the pin it meets, its wires, and what is fitted in it."
+        },
+        "SystemHarnessNodeKind": {
+            "type": "string",
+            "enum": [
+                "branch",
+                "splice",
+                "resistor",
+                "diode"
+            ],
+            "description": "What a node is."
+        },
+        "SystemWireEnd": {
+            "type": "object",
+            "properties": {
+                "at": {
+                    "type": "string",
+                    "description": "The harness end or node."
+                },
+                "cavity": {
+                    "type": "string",
+                    "description": "The cavity, or a part's side; absent at a splice, terminal, lead or landing."
+                },
+                "land": {
+                    "$ref": "#/$defs/SystemHarnessLand",
+                    "description": "How it finishes; absent when it takes a cavity."
+                }
+            },
+            "required": [
+                "at"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "One end of a wire."
+        },
+        "SystemWireLengthBasis": {
+            "type": "string",
+            "enum": [
+                "typed",
+                "bundles"
+            ],
+            "description": "Where a wire's length comes from."
+        },
+        "SystemCableKind": {
+            "type": "string",
+            "enum": [
+                "cable",
+                "twist"
+            ],
+            "description": "What a group of wires is."
+        },
+        "SystemWireBasis": {
+            "type": "string",
+            "enum": [
+                "link",
+                "name",
+                "number"
+            ],
+            "description": "Why a wire is proposed."
+        },
+        "SystemImportAction": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "const": "catalog-import",
+                    "description": "`catalog-import`: the catalog's project import of one component."
+                },
+                "scope": {
+                    "type": "string",
+                    "const": "component",
+                    "description": "The import scope."
+                },
+                "projectId": {
+                    "type": "string",
+                    "description": "The project to import from."
+                },
+                "sourceRevision": {
+                    "type": "string",
+                    "description": "The commit the system pins."
+                },
+                "selection": {
+                    "$ref": "#/$defs/SystemImportSelection",
+                    "description": "The component to import."
+                }
+            },
+            "required": [
+                "kind",
+                "scope",
+                "projectId",
+                "sourceRevision",
+                "selection"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A catalog import that resolves a finding."
+        },
+        "SystemEditAction": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "const": "edit",
+                    "description": "`edit`: ops of this system."
+                },
+                "label": {
+                    "type": "string",
+                    "description": "What it does, in a few words."
+                },
+                "ops": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemContactsOp"
+                    },
+                    "description": "The ops to send, in order."
+                }
+            },
+            "required": [
+                "kind",
+                "label",
+                "ops"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "An edit that resolves a finding."
         },
         "SystemPinChange": {
             "type": "object",
@@ -2626,17 +3630,29 @@
                 },
                 "kind": {
                     "type": "string",
-                    "description": "`mate` or `link`."
+                    "description": "`mate` or `link`; `harness` where the wires join two connectors that no link does."
                 },
                 "path": {
                     "type": "string",
                     "description": "The occurrence ids of the package it is drawn in, joined by `/`; empty in the traced system."
+                },
+                "harness": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemTraceHarness"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The harness that carries it; null when none does."
                 }
             },
             "required": [
                 "id",
                 "kind",
-                "path"
+                "path",
+                "harness"
             ],
             "unevaluatedProperties": {
                 "not": {}
@@ -2713,7 +3729,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "The far connector, or the port's name; null when there is neither."
+                    "description": "The far connector, the port's name, or the loose end or part in the harness; null when there is none."
                 }
             },
             "required": [
@@ -2765,6 +3781,125 @@
             },
             "description": "A pin of an active part."
         },
+        "SystemHarnessCavity": {
+            "type": "object",
+            "properties": {
+                "contact": {
+                    "type": "string",
+                    "description": "The contact's MPN."
+                },
+                "seal": {
+                    "type": "string",
+                    "description": "The seal's MPN."
+                }
+            },
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "What a cavity takes instead of the choice by size. An absent field follows the choice."
+        },
+        "SystemHarnessLand": {
+            "type": "string",
+            "enum": [
+                "backshell",
+                "open"
+            ],
+            "description": "How a wire finishes at a connector without a cavity."
+        },
+        "SystemImportSelection": {
+            "type": "object",
+            "properties": {
+                "reference": {
+                    "type": "string",
+                    "description": "The board component's reference designator."
+                }
+            },
+            "required": [
+                "reference"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Which component a catalog import takes."
+        },
+        "SystemContactsOp": {
+            "type": "object",
+            "properties": {
+                "op": {
+                    "type": "string",
+                    "const": "set-harness-items",
+                    "description": "Always `set-harness-items`."
+                },
+                "harness": {
+                    "type": "string",
+                    "description": "The harness."
+                },
+                "list": {
+                    "type": "string",
+                    "const": "ends",
+                    "description": "Always `ends`."
+                },
+                "ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The ends, in any order."
+                },
+                "set": {
+                    "$ref": "#/$defs/SystemContactsSet",
+                    "description": "What to set."
+                }
+            },
+            "required": [
+                "op",
+                "harness",
+                "list",
+                "ids",
+                "set"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "The op that gives harness ends a contact that fits."
+        },
+        "SystemTraceHarness": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "Its id."
+                },
+                "name": {
+                    "type": "string",
+                    "description": "Its name."
+                },
+                "wires": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The designators of the wires crossed, in the order met."
+                },
+                "parts": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The designators of the resistors and diodes gone through, in the order met."
+                }
+            },
+            "required": [
+                "id",
+                "name",
+                "wires",
+                "parts"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "The harness a trace crosses."
+        },
         "SystemTraceStopReason": {
             "type": "string",
             "enum": [
@@ -2774,9 +3909,36 @@
                 "restricted",
                 "pending",
                 "failed",
-                "missing"
+                "missing",
+                "unwired",
+                "loose",
+                "part"
             ],
             "description": "Why a connector pin goes no further."
+        },
+        "SystemContactsSet": {
+            "type": "object",
+            "properties": {
+                "contacts": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The contacts to choose from, in the author's order."
+                },
+                "cavities": {
+                    "$ref": "#/$defs/RecordSystemHarnessCavity",
+                    "description": "The cavities that do not follow the choice; the keys are cavity numbers."
+                }
+            },
+            "required": [
+                "contacts",
+                "cavities"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "The contacts of a harness end."
         }
     }
 }

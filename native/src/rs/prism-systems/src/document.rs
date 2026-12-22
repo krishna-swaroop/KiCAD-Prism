@@ -1,7 +1,9 @@
 //! The stored `prism.system.v5` document: authored decisions only.
 
+use crate::harness::Harness;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 
 /// The document's schema id.
 pub const SCHEMA: &str = "prism.system.v5";
@@ -24,6 +26,12 @@ pub struct Document {
     pub subports: Vec<Subport>,
     #[serde(default)]
     pub exports: Vec<Export>,
+    #[serde(default)]
+    pub harnesses: Vec<Harness>,
+    /// Harness id → designator letters → the highest number given out, so that no number is
+    /// used twice even once its item or harness is gone.
+    #[serde(default)]
+    pub harness_numbers: BTreeMap<String, BTreeMap<String, u32>>,
     #[serde(default)]
     pub dismissed_subport_suggestions: Vec<String>,
     #[serde(default)]
@@ -53,6 +61,13 @@ impl Document {
             version: VERSION,
             ..Self::default()
         }
+    }
+
+    /// The harness that carries this link.
+    pub fn harness_of(&self, link: &str) -> Option<&Harness> {
+        self.harnesses
+            .iter()
+            .find(|h| h.links.iter().any(|l| l == link))
     }
 
     /// The occurrence with this id.

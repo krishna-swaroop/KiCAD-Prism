@@ -10,6 +10,7 @@
 mod exports;
 mod findings;
 pub mod geometry;
+mod harness;
 mod mates;
 pub mod nets;
 mod parts;
@@ -22,6 +23,10 @@ use crate::out::{ConnectorOut, OccurrenceOut, PartRef, Severity, View};
 use crate::sources::{Catalog, Interface, Interfaces, Part, Status};
 use crate::text::{connected, prefix, py_str, token};
 use findings::Findings;
+pub(crate) use harness::point;
+pub use harness::{
+    BomLine, BundleOut, CableOut, EndOut, EndPin, HarnessOut, NodeOut, ProposedWire, WireOut,
+};
 use std::collections::BTreeMap;
 
 /// What every section of the derivation reads.
@@ -94,6 +99,16 @@ pub(crate) fn datum_error(connector: &Connector, part: &Part) -> Option<String> 
     }
 }
 
+/// Whether the board keeps this pin unconnected: its type says so, or its name does and it
+/// has no net.
+pub(crate) fn is_reserved(pin: &Pin) -> bool {
+    let named = pin
+        .name
+        .as_deref()
+        .is_some_and(|n| ["DNC", "NC", "N/C", "DNU"].contains(&n.trim().to_uppercase().as_str()));
+    pin.kind.as_deref() == Some("no_connect") || (named && !connected(pin.net.as_deref()))
+}
+
 /// `occ/conn/pin`.
 pub fn pin_key(occ: &str, conn: &str, pin: &str) -> String {
     format!("{occ}/{conn}/{pin}")
@@ -128,8 +143,10 @@ pub fn derive(
         .map(|occ| occurrence(&cx, occ, changes, &mut findings))
         .collect();
     let (mut connections, mut union) = mates::connections(&cx, &mut findings);
+    harness::join(&cx, &mut union);
     nets::join_packages(&cx, &mut union, false);
     let nets = nets::nets(&union, &mut connections);
+    let harnesses = harness::harnesses(&cx, &mut union, &nets, &mut findings);
     let exports = exports::exports(&cx, union, &mut findings);
     board_safety_findings(&cx, &mut findings);
     parts::unresolved(&cx, &mut findings);
@@ -143,6 +160,7 @@ pub fn derive(
         connections,
         nets,
         exports,
+        harnesses,
         subport_suggestions,
         suggestions,
         findings,

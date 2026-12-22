@@ -353,6 +353,10 @@
                     "type": "string",
                     "description": "Only this connection, its nets and findings."
                 },
+                "harness": {
+                    "type": "string",
+                    "description": "Only this harness, its links, nets and findings."
+                },
                 "net": {
                     "type": "string",
                     "description": "Only the system net with this id, name or label (names ignore case)."
@@ -662,6 +666,10 @@
                 "footprintDatums": {
                     "$ref": "#/$defs/RecordSystemFootprintDatum",
                     "description": "Footprint id → its datum for connectors placed with that footprint; it wins over\n`datum`. A board footprint matches a key by its full `Lib:Name` id first, then a key that is\nonly the name, then the one key whose name after the colon is the same. Absent when none."
+                },
+                "harness": {
+                    "$ref": "#/$defs/SystemHarnessFacts",
+                    "description": "What it is in a harness; absent when it is no harness part."
                 }
             },
             "required": [
@@ -925,6 +933,46 @@
             "unevaluatedProperties": {
                 "$ref": "#/$defs/SystemFootprintDatum"
             }
+        },
+        "SystemHarnessFacts": {
+            "type": "object",
+            "properties": {
+                "role": {
+                    "type": "string",
+                    "description": "Such as `housing`, `contact` or `cable`."
+                },
+                "contactFamily": {
+                    "type": "string",
+                    "description": "The contact family a housing takes or a contact is of; absent when unset."
+                },
+                "gaugeMinAwg": {
+                    "type": "string",
+                    "description": "The thinnest wire it takes, AWG; absent when unset."
+                },
+                "gaugeMaxAwg": {
+                    "type": "string",
+                    "description": "The thickest wire it takes, AWG; absent when unset."
+                },
+                "odMm": {
+                    "type": "number",
+                    "description": "Its diameter over the insulation or jacket, mm; absent when unset."
+                },
+                "diameterMinMm": {
+                    "type": "number",
+                    "description": "The smallest diameter it fits over, mm; absent when unset."
+                },
+                "diameterMaxMm": {
+                    "type": "number",
+                    "description": "The largest diameter it fits over, mm; absent when unset."
+                }
+            },
+            "required": [
+                "role"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A catalog part's harness facts."
         },
         "SystemDeviceConnector": {
             "type": "object",

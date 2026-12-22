@@ -6,7 +6,7 @@ use crate::document::Document;
 use crate::sources::Sources;
 use crate::text::{casefold, natural, short};
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 /// One net of the system, however many boards it is on.
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -114,7 +114,7 @@ pub fn search(
     query: &str,
     limit: usize,
 ) -> Found {
-    let graph = graph(document, sources, packages);
+    let graph = graph(document, sources, packages, &HashSet::new());
     let status = if graph.pending { "pending" } else { "ready" };
     let folded = casefold(query.trim());
     let mut hits: Vec<(u8, Hit)> = Vec::new();

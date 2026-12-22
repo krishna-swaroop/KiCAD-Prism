@@ -61,6 +61,34 @@ class FootprintDatumStoreTest(unittest.TestCase):
         part = relations.system_parts([self.mpn], [])["parts"][self.mpn.lower()]
         self.assertEqual(set(part["footprintDatums"]), {"Conn:M83_A"})
 
+    def test_a_harness_reads_its_parts_the_mating_housings_and_their_contacts(self) -> None:
+        def part(**fields: str) -> tuple[str, str]:
+            mpn = f"HP-{uuid.uuid4().hex[:8]}"
+            made = self.service.create_manual_component(
+                value="part", description="part", datasheet="https://example.com/p.pdf", manufacturer="Acme",
+                manufacturer_part_number=mpn, actor="author@example.com")
+            self.addCleanup(self.service.deactivate_component, str(made["id"]), actor="test@local", reason="test cleanup")
+            self.service.update_component_metadata(
+                str(made["id"]), {"extra_fields": {f"harness_{k}": v for k, v in fields.items()}}, actor="author@example.com",
+                expected_revision_id=str(made["revision_id"]))
+            return str(made["id"]), mpn.lower()
+
+        family = f"family-{uuid.uuid4().hex[:8]}"
+        housing_id, housing = part(role="housing", contact_family=family)
+        _, contact = part(role="contact", contact_family=family.upper(), gauge_min_awg="28", gauge_max_awg="24")
+        _, other = part(role="contact", contact_family=f"{family}-x")
+        _, wire = part(role="wire", od_mm="0.9")
+        relations = self.service.part_relations
+        relations.set_mate(self.part, housing_id, mates=True)
+        board = self.mpn.lower()
+        self.assertEqual(set(relations.system_parts([self.mpn], [])["parts"]), {board})
+        parts = relations.system_parts([self.mpn], [], [wire.upper()])["parts"]
+        self.assertEqual(set(parts), {board, housing, contact, wire})
+        self.assertNotIn(other, parts)
+        self.assertEqual(parts[contact]["harness"], {
+            "role": "contact", "contactFamily": family.upper(), "gaugeMinAwg": "28", "gaugeMaxAwg": "24"})
+        self.assertEqual(parts[wire]["harness"], {"role": "wire", "odMm": 0.9})
+
     def test_a_missing_part_is_refused(self) -> None:
         with self.assertRaises(LookupError):
             self.service.part_relations.set_footprint_datums("missing", {"X": None})

@@ -7424,6 +7424,7 @@ class SystemView(TypedDict, total=False):
     etag: str
     exports: list[dict[str, Any]]
     findings: list[dict[str, Any]]
+    harnesses: list[dict[str, Any]]
     nets: list[dict[str, Any]]
     occurrences: list[dict[str, Any]]
     retryAfterSeconds: int | None
@@ -7434,11 +7435,12 @@ class SystemView(TypedDict, total=False):
 
 
 class SystemViewBody(TypedDict, total=False):
-    """What the engine derives: occurrences, connections, system nets, exports, suggestions and findings."""
+    """What the engine derives: occurrences, connections, system nets, exports, harnesses, suggestions and findings."""
     connections: list[dict[str, Any]]
     counts: dict[str, int]
     exports: list[dict[str, Any]]
     findings: list[dict[str, Any]]
+    harnesses: list[dict[str, Any]]
     nets: list[dict[str, Any]]
     occurrences: list[dict[str, Any]]
     retryAfterSeconds: int | None
@@ -10394,13 +10396,13 @@ class GeneratedClient:
             path_params={"system_id": system_id, "number": number},
         )
 
-    def get_system_view(self, system_id: str, *, occurrence: str | None = None, connection: str | None = None, net: str | None = None, severity: str | None = None) -> SystemView:
+    def get_system_view(self, system_id: str, *, occurrence: str | None = None, connection: str | None = None, harness: str | None = None, net: str | None = None, severity: str | None = None) -> SystemView:
         """Derive a system's view"""
         return self._request(
             "GET",
             "/api/v1/systems/{system_id}/view",
             path_params={"system_id": system_id},
-            query={"occurrence": occurrence, "connection": connection, "net": net, "severity": severity},
+            query={"occurrence": occurrence, "connection": connection, "harness": harness, "net": net, "severity": severity},
         )
 
     def get_validation_job(self, job_id: str) -> CatalogJob:

@@ -138,6 +138,55 @@ model SystemImportAction {
   selection: SystemImportSelection;
 }
 
+/** An edit that resolves a finding. */
+model SystemEditAction {
+  /** `edit`: ops of this system. */
+  kind: "edit";
+
+  /** What it does, in a few words. */
+  label: string;
+
+  /** The ops to send, in order. */
+  ops: SystemContactsOp[];
+}
+
+/** The op that gives harness ends a contact that fits. */
+model SystemContactsOp {
+  /** Always `set-harness-items`. */
+  `op`: "set-harness-items";
+
+  /** The harness. */
+  harness: string;
+
+  /** Always `ends`. */
+  list: "ends";
+
+  /** The ends, in any order. */
+  ids: string[];
+
+  /** What to set. */
+  set: SystemContactsSet;
+}
+
+/** The contacts of a harness end. */
+model SystemContactsSet {
+  /** The contacts to choose from, in the author's order. */
+  contacts: string[];
+
+  /** The cavities that do not follow the choice; the keys are cavity numbers. */
+  cavities: Record<SystemHarnessCavity>;
+}
+
+/** What resolves a finding. */
+@oneOf
+union SystemAction {
+  /** Import a part. */
+  `import`: SystemImportAction,
+
+  /** Edit the system. */
+  edit: SystemEditAction,
+}
+
 /** A finding's severity. */
 enum SystemSeverity {
   /** Blocks a revision. */
@@ -303,6 +352,33 @@ model SystemPart {
    * only the name, then the one key whose name after the colon is the same. Absent when none.
    */
   footprintDatums?: Record<SystemFootprintDatum>;
+
+  /** What it is in a harness; absent when it is no harness part. */
+  harness?: SystemHarnessFacts;
+}
+
+/** A catalog part's harness facts. */
+model SystemHarnessFacts {
+  /** Such as `housing`, `contact` or `cable`. */
+  role: string;
+
+  /** The contact family a housing takes or a contact is of; absent when unset. */
+  contactFamily?: string;
+
+  /** The thinnest wire it takes, AWG; absent when unset. */
+  gaugeMinAwg?: string;
+
+  /** The thickest wire it takes, AWG; absent when unset. */
+  gaugeMaxAwg?: string;
+
+  /** Its diameter over the insulation or jacket, mm; absent when unset. */
+  odMm?: float64;
+
+  /** The smallest diameter it fits over, mm; absent when unset. */
+  diameterMinMm?: float64;
+
+  /** The largest diameter it fits over, mm; absent when unset. */
+  diameterMaxMm?: float64;
 }
 
 /** A part's datum for one footprint. */
@@ -426,6 +502,9 @@ model SystemViewFilter {
 
   /** Only this connection, its nets and findings. */
   connection?: string;
+
+  /** Only this harness, its links, nets and findings. */
+  harness?: string;
 
   /** Only the system net with this id, name or label (names ignore case). */
   net?: string;
@@ -751,6 +830,9 @@ model SystemViewConnection {
 
   /** Free pins whose net or pin names agree, unless the catalog maps the connection. In natural order of A's pin. They join no nets until the author maps them; absent when none. */
   proposed?: SystemProposedPair[];
+
+  /** The harness that carries a link; its wires then join the nets, not the mapping, which says what they should join. Null when none does. */
+  harness: string | null;
 }
 
 /** A pin pair a link could join, for the author to accept. */
@@ -855,7 +937,7 @@ model SystemFinding {
   items: string[];
 
   /** What resolves it; null when only the user can. */
-  action: SystemImportAction | null;
+  action: SystemAction | null;
 
   /** Its acceptance; null when open. */
   accepted: SystemAcceptance | null;
@@ -896,6 +978,9 @@ model SystemView {
   /** Exports, in document order. */
   exports: SystemExport[];
 
+  /** Harnesses, in document order. */
+  harnesses: SystemHarness[];
+
   /** Sub-ports the boards' nets suggest, by occurrence and connector order; never stored until accepted. */
   subportSuggestions: SystemSubportSuggestion[];
 
@@ -907,6 +992,471 @@ model SystemView {
 
   /** Finding counts. */
   counts: SystemCounts;
+}
+
+// --------------------------------------------------------------- harnesses
+
+/** What a wire or bundle that does not say otherwise takes. An absent field is unset. */
+model SystemHarnessDefaults {
+  /** The gauge, AWG. */
+  awg?: int32;
+
+  /** The wire part's MPN. */
+  part?: string;
+
+  /** The diameter over the insulation, mm. */
+  odMm?: float64;
+
+  /** Added to a routed wire at each end, mm. */
+  endAllowanceMm?: float64;
+
+  /** Least bend radius over a bundle's diameter. */
+  bendRatio?: float64;
+}
+
+/** What an end is. */
+enum SystemHarnessEndKind {
+  /** Mates a connector of the system. */
+  connector,
+
+  /** Half of a connector pair inside the harness. */
+  inline,
+
+  /** One lug or stud that joins its wires. */
+  terminal,
+
+  /** Bare or supplier-terminated wires that stay apart. */
+  lead,
+}
+
+/** A part fitted to an end, bundle or branch. */
+model SystemHarnessFitting {
+  /** What it is, such as `backshell` or `braid`. */
+  kind: string;
+
+  /** Its MPN; absent when not chosen. */
+  part?: string;
+
+  /** How much is cut, mm; absent is one piece, or a bundle's whole length. */
+  lengthMm?: float64;
+}
+
+/** What a cavity takes instead of the choice by size. An absent field follows the choice. */
+model SystemHarnessCavity {
+  /** The contact's MPN. */
+  contact?: string;
+
+  /** The seal's MPN. */
+  seal?: string;
+}
+
+/** A cavity: the pin it meets, its wires, and what is fitted in it. */
+model SystemHarnessPin {
+  /** Its number. */
+  number: string;
+
+  /** The pin's name; null when it has none. */
+  name: string | null;
+
+  /** The board's net; null when it has none. */
+  net: string | null;
+
+  /** Whether the board keeps the pin unconnected. */
+  reserved: boolean;
+
+  /** The ids of its wires, in document order. */
+  wires: string[];
+
+  /** The contact's MPN; null when none is chosen or none fits. */
+  contact: string | null;
+
+  /** The seal's MPN; null when none is chosen or none fits. */
+  seal: string | null;
+
+  /** The plug's MPN; null when it has a wire or no plug is chosen. */
+  plug: string | null;
+}
+
+/** Where wires finish. */
+model SystemHarnessEnd {
+  /** Its id, unique in the harness. */
+  id: string;
+
+  /** Its fixed designator, such as `C1`. */
+  designator: string;
+
+  /** What it is. */
+  kind: SystemHarnessEndKind;
+
+  /** The author's own name for it; absent when unset. */
+  label?: string;
+
+  /** The occurrence it mates; absent unless `connector`. */
+  occ?: string;
+
+  /** The connector it mates; absent unless `connector`. */
+  conn?: string;
+
+  /** The other half; absent unless `inline`. */
+  mate?: string;
+
+  /** How many cavities; absent unless `inline`. */
+  @minValue(1)
+  ways?: int32;
+
+  /** The housing's or terminal's MPN; absent when not chosen. */
+  part?: string;
+
+  /** Contacts to choose from; each cavity takes the first that fits. Order: the author's. Absent when none. */
+  contacts?: string[];
+
+  /** Seals to choose from. Order: the author's. Absent when none. */
+  seals?: string[];
+
+  /** What closes an empty cavity; absent when unset. */
+  plug?: string;
+
+  /** Backshells, boots and the like, in the author's order; absent when none. */
+  accessories?: SystemHarnessFitting[];
+
+  /** The cavities that do not follow the choice; the keys are cavity numbers. Absent when none. */
+  cavities?: Record<SystemHarnessCavity>;
+
+  /** The connector it mates, in words; null for the other kinds. */
+  name: string | null;
+
+  /** Which assembly it is in, from 1. */
+  @minValue(1)
+  assembly: int32;
+
+  /** Its cavities, in the connector's order. */
+  pins: SystemHarnessPin[];
+
+  /** Catalog parts that mate the connector, while no part is chosen, sorted by MPN. */
+  proposedParts: SystemPartRef[];
+}
+
+/** What a node is. */
+enum SystemHarnessNodeKind {
+  /** Where bundles meet. */
+  branch,
+
+  /** Joins its wires. */
+  splice,
+
+  /** Between its sides `1` and `2`. */
+  resistor,
+
+  /** Between its sides `a` (anode) and `k`. */
+  diode,
+}
+
+/** A point inside the harness. */
+model SystemHarnessNode {
+  /** Its id, unique in the harness. */
+  id: string;
+
+  /** Its fixed designator, such as `S1`. */
+  designator: string;
+
+  /** What it is. */
+  kind: SystemHarnessNodeKind;
+
+  /** The author's own name for it; absent when unset. */
+  label?: string;
+
+  /** Its MPN; absent when not chosen. */
+  part?: string;
+
+  /** Its value; absent when unset. */
+  value?: string;
+
+  /** Boots and the like, in the author's order; absent when none. */
+  coverings?: SystemHarnessFitting[];
+
+  /** Which assembly it is in, from 1. */
+  @minValue(1)
+  assembly: int32;
+}
+
+/** A run between two ends or nodes. */
+model SystemHarnessBundle {
+  /** Its id, unique in the harness. */
+  id: string;
+
+  /** Its fixed designator, such as `B1`. */
+  designator: string;
+
+  /** The end or node it starts at. */
+  a: string;
+
+  /** The end or node it finishes at. */
+  b: string;
+
+  /** The author's own name for it; absent when unset. */
+  label?: string;
+
+  /** Its length, mm; absent when unknown. */
+  lengthMm?: float64;
+
+  /** Sleeves, braids and tapes, in the author's order; absent when none. */
+  coverings?: SystemHarnessFitting[];
+
+  /** The ids of the wires in it, in document order. */
+  wires: string[];
+
+  /** Its estimated diameter, mm; null while a wire's is unknown. */
+  diameterMm: float64 | null;
+
+  /** Its least bend radius, mm; null without a diameter or a bend ratio. */
+  minBendMm: float64 | null;
+}
+
+/** How a wire finishes at a connector without a cavity. */
+enum SystemHarnessLand {
+  /** On the backshell or connector body. */
+  backshell,
+
+  /** Cut back and insulated. */
+  open,
+}
+
+/** One end of a wire. */
+model SystemWireEnd {
+  /** The harness end or node. */
+  at: string;
+
+  /** The cavity, or a part's side; absent at a splice, terminal, lead or landing. */
+  cavity?: string;
+
+  /** How it finishes; absent when it takes a cavity. */
+  land?: SystemHarnessLand;
+}
+
+/** Where a wire's length comes from. */
+enum SystemWireLengthBasis {
+  /** Someone typed it. */
+  typed,
+
+  /** Its bundles' lengths. */
+  bundles,
+}
+
+/** One conductor. */
+model SystemWire {
+  /** Its id, unique in the harness. */
+  id: string;
+
+  /** Its fixed designator, such as `W1`. */
+  designator: string;
+
+  /** Where it starts. */
+  a: SystemWireEnd;
+
+  /** Where it finishes. */
+  b: SystemWireEnd;
+
+  /** The author's own name for it; absent when unset. */
+  label?: string;
+
+  /** Its own gauge, AWG; absent when it follows the harness. */
+  awg?: int32;
+
+  /** Its own part's MPN; absent when it follows the harness. */
+  part?: string;
+
+  /** Its own diameter, mm; absent when it follows its part or the harness. */
+  odMm?: float64;
+
+  /** Its color; absent when unset. */
+  color?: string;
+
+  /** Its stripe's color; absent when unset. */
+  stripe?: string;
+
+  /** The texts printed on it, in order from its `a` end; absent when none. */
+  markers?: string[];
+
+  /** Its typed cut length, mm; absent when it follows its bundles. */
+  lengthMm?: float64;
+
+  /** The cable it is a core of; absent when none. */
+  cable?: string;
+
+  /** Its core's name, `S` for the shield; absent when it is no core. */
+  core?: string;
+
+  /** The group it is twisted with; absent when none. */
+  twist?: string;
+
+  /** Whether it is meant to share its contact; absent when not. */
+  shared?: boolean;
+
+  /** Why it is as it is; absent when unset. */
+  note?: string;
+
+  /** The net it carries, by name; null when it has none. */
+  signal: string | null;
+
+  /** The system net it is part of; null when it is on none. */
+  net: string | null;
+
+  /** The gauge it takes, AWG; null when unknown. */
+  gauge: int32 | null;
+
+  /** The MPN it is cut from; null when not chosen, or for a core. */
+  cutFrom: string | null;
+
+  /** The diameter it takes, mm; null when unknown. */
+  diameterMm: float64 | null;
+
+  /** The length to cut, mm; null when unknown. */
+  cutMm: float64 | null;
+
+  /** Where the length comes from; null when unknown. */
+  lengthBasis: SystemWireLengthBasis | null;
+
+  /** The ids of the bundles it runs through, in order from its `a` end. */
+  route: string[];
+
+  /** Which assembly it is in, from 1. */
+  @minValue(1)
+  assembly: int32;
+}
+
+/** What a group of wires is. */
+enum SystemCableKind {
+  /** Cores in a jacket. */
+  cable,
+
+  /** Loose wires twisted together. */
+  twist,
+}
+
+/** A cable or twisted group. */
+model SystemCable {
+  /** Its id, unique in the harness. */
+  id: string;
+
+  /** Its fixed designator, such as `CB1`. */
+  designator: string;
+
+  /** What it is. */
+  kind: SystemCableKind;
+
+  /** The author's own name for it; absent when unset. */
+  label?: string;
+
+  /** Its MPN; absent when not chosen. */
+  part?: string;
+
+  /** Whether it has a shield; absent when not. */
+  shielded?: boolean;
+
+  /** Its own diameter, mm; absent when it follows its part. */
+  odMm?: float64;
+
+  /** The ids of its wires, in document order. */
+  wires: string[];
+
+  /** The length to cut, mm; null while a wire's is unknown. */
+  cutMm: float64 | null;
+}
+
+/** Why a wire is proposed. */
+enum SystemWireBasis {
+  /** The link's mapping joins these pins. */
+  link,
+
+  /** Their names agree. */
+  name,
+
+  /** Only their numbers agree. */
+  number,
+}
+
+/** A wire the author could add. */
+model SystemProposedWire {
+  /** Where it would start. */
+  a: SystemWireEnd;
+
+  /** Where it would finish. */
+  b: SystemWireEnd;
+
+  /** The link that asks for it. */
+  link: string;
+
+  /** Why. */
+  basis: SystemWireBasis;
+
+  /** The net it would carry, by name; null when it has none. */
+  signal: string | null;
+}
+
+/** One thing to buy or cut. */
+model SystemHarnessBomLine {
+  /** Such as `housing`, `contact`, `wire` or a fitting's own kind. */
+  kind: string;
+
+  /** Its MPN; null when not chosen. */
+  mpn: string | null;
+
+  /** Its manufacturer; null when unknown. */
+  manufacturer: string | null;
+
+  /** What it is, where the MPN does not say; null when there is nothing to add. */
+  description: string | null;
+
+  /** How many pieces. */
+  quantity: Count;
+
+  /** Their total length, mm, of those whose length is known; null for what is not cut. */
+  lengthMm: float64 | null;
+
+  /** How many pieces have an unknown length. */
+  unknownLengths: Count;
+
+  /** The designators of the items that take it, in document order. */
+  items: string[];
+}
+
+/** A harness: what the document stores of it, and what follows. */
+model SystemHarness {
+  /** Its id. */
+  id: string;
+
+  /** Its name. */
+  name: string;
+
+  /** The links it carries, in the author's order. */
+  links: string[];
+
+  /** What its wires and bundles take unless they say otherwise. */
+  defaults: SystemHarnessDefaults;
+
+  /** Its ends, in document order. */
+  ends: SystemHarnessEnd[];
+
+  /** Its branches, splices, resistors and diodes, in document order. */
+  nodes: SystemHarnessNode[];
+
+  /** Its bundles, in document order. */
+  bundles: SystemHarnessBundle[];
+
+  /** Its wires, in document order. */
+  wires: SystemWire[];
+
+  /** Its cables and twisted groups, in document order. */
+  cables: SystemCable[];
+
+  /** Wires that could be added, in link order; never stored until added. */
+  proposed: SystemProposedWire[];
+
+  /** What to buy and cut, in order of first use. */
+  bom: SystemHarnessBomLine[];
+
+  /** How many separate assemblies its inline connectors cut it into. */
+  assemblies: Count;
 }
 
 /** Why two connectors are suggested as a mate. */
@@ -1188,6 +1738,9 @@ model SystemChange {
   /** Exports on changed or removed connectors, sorted. */
   exports: string[];
 
+  /** Wires on pins that changed or went, as `h1/w1`, in document order. */
+  wires: string[];
+
   /** What accepting does to the view. */
   delta: SystemDelta;
 
@@ -1302,11 +1855,29 @@ model SystemTraceConnection {
   /** Its id, unique in its own system. */
   id: string;
 
-  /** `mate` or `link`. */
+  /** `mate` or `link`; `harness` where the wires join two connectors that no link does. */
   kind: string;
 
   /** The occurrence ids of the package it is drawn in, joined by `/`; empty in the traced system. */
   path: string;
+
+  /** The harness that carries it; null when none does. */
+  harness: SystemTraceHarness | null;
+}
+
+/** The harness a trace crosses. */
+model SystemTraceHarness {
+  /** Its id. */
+  id: string;
+
+  /** Its name. */
+  name: string;
+
+  /** The designators of the wires crossed, in the order met. */
+  wires: string[];
+
+  /** The designators of the resistors and diodes gone through, in the order met. */
+  parts: string[];
 }
 
 /** A pin of a connector or part. */
@@ -1379,6 +1950,15 @@ enum SystemTraceStopReason {
 
   /** The far connector no longer exists. */
   missing,
+
+  /** The connector is in a harness, with no wire on this pin. */
+  unwired,
+
+  /** Its wire ends in no connector. */
+  loose,
+
+  /** Its wire stops at a resistor or diode in the harness. */
+  part,
 }
 
 /** Where and why a trace ends. */
@@ -1386,7 +1966,7 @@ model SystemTraceStop {
   /** Why. */
   reason: SystemTraceStopReason;
 
-  /** The far connector, or the port's name; null when there is neither. */
+  /** The far connector, the port's name, or the loose end or part in the harness; null when there is none. */
   at: string | null;
 }
 
@@ -1444,7 +2024,7 @@ model SystemTracePartPin {
   type: string | null;
 }
 
-/** A two-pin part between a segment's net and another signal of the board. */
+/** A two-pin part between a segment's net and another, on the board or in a harness. */
 model SystemTraceSeries {
   /** What `through` takes to go on past it. */
   id: string;
@@ -1458,8 +2038,11 @@ model SystemTraceSeries {
   /** Whether it is left off the board. */
   dnp: boolean;
 
-  /** The net on its other side. */
+  /** The net on its other side; empty when nothing there has one. */
   net: string;
+
+  /** The name of the harness it is in; null for a part of the board. */
+  harness: string | null;
 
   /** The index of the segment on its other side, once the trace went through; else null. */
   segment: int32 | null;

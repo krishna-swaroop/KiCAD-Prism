@@ -1,0 +1,188 @@
+//! What each cavity takes: a contact and a seal that fit its wires, or a plug.
+
+use super::out::{EndOut, EndPin};
+use super::{Shared, Work, is_reserved};
+use crate::harness::{EndKind, HarnessEnd, Wire, designator};
+use crate::out::PartRef;
+use crate::sources::{HarnessFacts, Part};
+
+/// A conductor's diameter, mm.
+fn conductor_mm(awg: f64) -> f64 {
+    0.127 * 92f64.powf((36.0 - awg) / 39.0)
+}
+
+/// The gauge whose area is that of all the wires together; None while one is unknown.
+pub(super) fn combined_awg(work: &Work<'_>, wires: &[&Wire]) -> Option<f64> {
+    let area: Option<f64> = wires
+        .iter()
+        .map(|w| work.awg(w).map(|g| conductor_mm(f64::from(g)).powi(2)))
+        .sum();
+    let across = area.filter(|a| *a > 0.0)?.sqrt();
+    Some(36.0 - 39.0 * (across / 0.127).ln() / 92f64.ln())
+}
+
+/// `22`, or `2/0` for the sizes above 1/0.
+fn gauge(text: &str) -> Option<f64> {
+    let text = text.trim();
+    match text.strip_suffix("/0") {
+        Some(zeros) => Some(1.0 - zeros.parse::<f64>().ok()?),
+        None => text.parse().ok(),
+    }
+}
+
+/// Whether a contact takes this gauge; None when its range is not known.
+pub(super) fn takes_gauge(facts: Option<&HarnessFacts>, awg: f64) -> Option<bool> {
+    let facts = facts?;
+    let one = |text: &Option<String>| text.as_deref().and_then(gauge);
+    let (x, y) = match (one(&facts.gauge_min_awg), one(&facts.gauge_max_awg)) {
+        (None, None) => return None,
+        (x, y) => (x.or(y)?, y.or(x)?),
+    };
+    // Two wires together rarely make a whole gauge.
+    Some((x.min(y) - 0.5..=x.max(y) + 0.5).contains(&awg))
+}
+
+fn takes_diameter(facts: Option<&HarnessFacts>, mm: f64) -> Option<bool> {
+    let facts = facts?;
+    if facts.diameter_min_mm.is_none() && facts.diameter_max_mm.is_none() {
+        return None;
+    }
+    Some(
+        facts.diameter_min_mm.is_none_or(|least| mm >= least)
+            && facts.diameter_max_mm.is_none_or(|most| mm <= most),
+    )
+}
+
+/// The first of `choices` that fits; else the first that might, its range being unknown.
+fn choose(choices: &[String], fits: impl Fn(&str) -> Option<bool>) -> Option<&String> {
+    let with = |wanted: Option<bool>| choices.iter().find(|c| fits(c) == wanted);
+    with(Some(true)).or_else(|| with(None))
+}
+
+/// The contact a cavity takes for its wires.
+pub(super) fn contact(
+    work: &Work<'_>,
+    end: &HarnessEnd,
+    cavity: &str,
+    wires: &[&Wire],
+) -> Option<String> {
+    if let Some(own) = end.cavities.get(cavity).and_then(|c| c.contact.clone()) {
+        return Some(own);
+    }
+    let awg = combined_awg(work, wires);
+    choose(&end.contacts, |mpn| {
+        takes_gauge(work.cx.catalog.facts(mpn), awg?)
+    })
+    .cloned()
+}
+
+pub(super) fn seal(
+    work: &Work<'_>,
+    end: &HarnessEnd,
+    cavity: &str,
+    wires: &[&Wire],
+) -> Option<String> {
+    if let Some(own) = end.cavities.get(cavity).and_then(|c| c.seal.clone()) {
+        return Some(own);
+    }
+    let mm = match wires {
+        [one] => work.diameter(one),
+        _ => None,
+    };
+    choose(&end.seals, |mpn| {
+        takes_diameter(work.cx.catalog.facts(mpn), mm?)
+    })
+    .cloned()
+}
+
+/// The wires on a cavity, in the harness's order.
+pub(super) fn on_cavity<'a>(work: &Work<'a>, end: &str, cavity: &str) -> Vec<&'a Wire> {
+    let here = |w: &&Wire| {
+        w.ends()
+            .iter()
+            .any(|e| e.at == end && e.cavity.as_deref() == Some(cavity))
+    };
+    work.harness.wires.iter().filter(here).collect()
+}
+
+pub(super) fn end_out(
+    work: &Work<'_>,
+    end: &HarnessEnd,
+    assembly: usize,
+    shared: &Shared<'_>,
+) -> EndOut {
+    let connector = work.connector(end);
+    let mut numbers: Vec<String> = Vec::new();
+    let known = connector
+        .into_iter()
+        .flat_map(|c| c.pins.iter().map(|p| p.number.clone()));
+    let counted = (1..=end.ways.unwrap_or(0)).map(|n| n.to_string());
+    // A wire on a cavity the connector no longer has still shows where it was put.
+    let wired = work.harness.wires.iter().flat_map(Wire::ends);
+    let wired = wired
+        .filter(|e| e.at == end.id)
+        .filter_map(|e| e.cavity.clone());
+    let mut seen = std::collections::HashSet::new();
+    for number in known.chain(counted).chain(wired) {
+        if seen.insert(number.clone()) {
+            numbers.push(number);
+        }
+    }
+    let place = end.occ.as_deref().zip(end.conn.as_deref());
+    let owns = place.is_none_or(|p| shared.owner.get(&p) == Some(&work.harness.id.as_str()));
+    let pins = numbers
+        .into_iter()
+        .map(|number| {
+            let pin = connector.and_then(|c| c.pin(&number));
+            let wires = on_cavity(work, &end.id, &number);
+            let used = place.is_some_and(|(occ, conn)| {
+                shared.cavities.contains_key(&(occ, conn, number.as_str()))
+            });
+            let fitted = !wires.is_empty();
+            EndPin {
+                name: pin.and_then(|p| p.name.clone()),
+                net: pin.and_then(|p| p.net.clone()),
+                reserved: pin.is_some_and(is_reserved),
+                contact: fitted
+                    .then(|| contact(work, end, &number, &wires))
+                    .flatten(),
+                seal: fitted.then(|| seal(work, end, &number, &wires)).flatten(),
+                plug: end.plug.clone().filter(|_| !fitted && !used && owns),
+                wires: wires.iter().map(|w| w.id.clone()).collect(),
+                number,
+            }
+        })
+        .collect();
+    let proposed = connector
+        .filter(|_| end.part.is_none())
+        .and_then(|c| work.cx.part(c))
+        .map(|p| housings(work, p))
+        .unwrap_or_default();
+    EndOut {
+        designator: designator(&end.id),
+        name: (end.kind == EndKind::Connector).then(|| work.end_name(end)),
+        assembly,
+        pins,
+        proposed_parts: proposed,
+        item: end.clone(),
+    }
+}
+
+/// The cable-side parts the catalog pairs with a connector's part.
+fn housings(work: &Work<'_>, part: &Part) -> Vec<PartRef> {
+    let catalog = work.cx.catalog;
+    let cable_side = |p: &&Part| {
+        let housing = p.harness.as_ref().is_some_and(|h| h.role == "housing");
+        housing || p.mount.as_deref() == Some("cable")
+    };
+    let parts = catalog.parts.values().filter(cable_side);
+    parts
+        .filter(|p| catalog.pair(part, p).is_some())
+        .map(|p| PartRef {
+            component_id: p.component_id.clone(),
+            mpn: p.mpn.clone(),
+            name: p.name.clone(),
+            manufacturer: p.manufacturer.clone(),
+        })
+        .collect()
+}

@@ -12,7 +12,7 @@ const SHOWN = 6;
 
 const STOPS: Record<TraceStop["reason"], string> = {
   unconnected: "Not connected", unmapped: "Pin not joined", exported: "Port", restricted: "Restricted", pending: "Reading",
-  failed: "Cannot be read", missing: "Connector missing",
+  failed: "Cannot be read", missing: "Connector missing", unwired: "No wire", loose: "Loose end", part: "Stops at",
 };
 
 function groupBy<T>(items: T[], key: (item: T) => string): [string, T[]][] {
@@ -113,7 +113,7 @@ function SegmentView({ segment, depth, request, onSelect, onTrace }: {
       {segment.series.filter((s) => s.segment === null).map((s) => (
         <div key={s.id} className="mt-1 flex items-center justify-between gap-2">
           <span className="min-w-0 font-mono text-muted-foreground [overflow-wrap:anywhere]" title={s.value ?? undefined}>
-            {`${s.ref}${s.dnp ? " DNP" : ""} → ${s.net}`}
+            {`${s.harness ? `${s.harness} ` : ""}${s.ref}${s.dnp ? " DNP" : ""}${s.net ? ` → ${s.net}` : ""}`}
           </span>
           <Button size="xs" variant="outline" onClick={() => onTrace({ ...request, through: [...request.through, s.id] })}>Continue</Button>
         </div>

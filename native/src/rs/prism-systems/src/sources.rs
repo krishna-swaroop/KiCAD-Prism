@@ -168,6 +168,11 @@ impl Catalog {
         self.parts.get(&mpn.trim().to_lowercase())
     }
 
+    /// What the catalog says of this MPN as a harness part.
+    pub fn facts(&self, mpn: &str) -> Option<&HarnessFacts> {
+        self.by_mpn(mpn)?.harness.as_ref()
+    }
+
     /// Mating pair record between parts `a` and `b`, if paired in the catalog.
     pub fn pair(&self, a: &Part, b: &Part) -> Option<&Pair> {
         self.pairs
@@ -197,6 +202,29 @@ pub struct Part {
     /// [`Part::datum`]. See [`Part::footprint_datum`] for how a board's footprint finds its key.
     #[serde(default)]
     pub footprint_datums: BTreeMap<String, FootprintDatum>,
+    #[serde(default)]
+    pub harness: Option<HarnessFacts>,
+}
+
+/// What a harness needs to know of a housing, contact, seal, wire or cable.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HarnessFacts {
+    pub role: String,
+    #[serde(default)]
+    pub contact_family: Option<String>,
+    #[serde(default)]
+    pub gauge_min_awg: Option<String>,
+    #[serde(default)]
+    pub gauge_max_awg: Option<String>,
+    /// Over the insulation or jacket.
+    #[serde(default)]
+    pub od_mm: Option<f64>,
+    /// The diameters it fits over.
+    #[serde(default)]
+    pub diameter_min_mm: Option<f64>,
+    #[serde(default)]
+    pub diameter_max_mm: Option<f64>,
 }
 
 /// A part's datum for one footprint: the datum, or why it cannot be read.

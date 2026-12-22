@@ -11,6 +11,7 @@
 use crate::document::{
     AcceptedFinding, Connection, Document, End, Export, Kind, Occurrence, Source, Subport,
 };
+use crate::harness::Harness;
 use crate::sources::Sources;
 use crate::text::py_str;
 use serde::{Deserialize, Serialize};
@@ -139,7 +140,7 @@ pub fn apply_checked(
 type Handler = fn(&mut Batch<'_>, &Op) -> Step;
 
 /// Every op this engine applies, by name.
-const HANDLERS: [(&str, Handler); 23] = [
+const HANDLERS: [(&str, Handler); 30] = [
     ("add-occurrence", add_occurrence),
     ("remove-occurrence", remove_occurrence),
     ("rename-occurrence", rename_occurrence),
@@ -163,8 +164,16 @@ const HANDLERS: [(&str, Handler); 23] = [
     ("accept-finding", accept_finding),
     ("unaccept-finding", unaccept_finding),
     ("set-layout", set_layout),
+    ("add-harness", harness::add_harness),
+    ("set-harness", harness::set_harness),
+    ("remove-harness", harness::remove_harness),
+    ("add-harness-items", harness::add_items),
+    ("set-harness-items", harness::set_items),
+    ("remove-harness-items", harness::remove_items),
+    ("move-wires", harness::move_wires),
 ];
 
+mod harness;
 mod mapping;
 
 fn handler(name: &str) -> Option<Handler> {
@@ -354,7 +363,7 @@ trait Item {
 macro_rules! item {
     ($($t:ty),*) => { $(impl Item for $t { fn id(&self) -> &str { &self.id } })* };
 }
-item!(Occurrence, Connection, Subport, Export);
+item!(Occurrence, Connection, Subport, Export, Harness);
 
 fn position<T: Item>(items: &[T], id: Option<&Value>, label: &str) -> Step<usize> {
     let wanted = id.and_then(Value::as_str);
@@ -433,6 +442,7 @@ impl Batch<'_> {
             .chain(d.connections.iter().map(Item::id))
             .chain(d.subports.iter().map(Item::id))
             .chain(d.exports.iter().map(Item::id))
+            .chain(d.harnesses.iter().map(Item::id))
             .collect()
     }
 
@@ -710,6 +720,9 @@ fn pair<'e>(x: &'e End, y: &'e End) -> [(&'e str, &'e str, Option<&'e str>); 2] 
 
 fn disconnect(b: &mut Batch<'_>, op: &Op) -> Step {
     let at = position(&b.doc.connections, op.get("id"), "connection")?;
+    if let Some(harness) = b.doc.harness_of(&b.doc.connections[at].id) {
+        return Err(reject("in-use", format!("in use by {}", harness.name)));
+    }
     let id = b.doc.connections.remove(at).id;
     b.retire(id);
     Ok(())
@@ -914,7 +927,7 @@ fn unaccept_finding(b: &mut Batch<'_>, op: &Op) -> Step {
     Ok(())
 }
 
-/// `items`: id → layout object, or null to drop it. Layout is the sheet, not design data.
+/// `items`: id → layout object, or null to drop it; `h1/c1` is an item of a harness. Layout is the sheet, not design data.
 fn set_layout(b: &mut Batch<'_>, op: &Op) -> Step {
     let items = op
         .get("items")
@@ -922,7 +935,10 @@ fn set_layout(b: &mut Batch<'_>, op: &Op) -> Step {
         .filter(|i| !i.is_empty());
     let items =
         items.ok_or_else(|| reject("invalid", "items must map ids to layout objects or null"))?;
-    let live: Vec<String> = b.live_ids().into_iter().map(str::to_owned).collect();
+    let mut live: Vec<String> = b.live_ids().into_iter().map(str::to_owned).collect();
+    for h in &b.doc.harnesses {
+        live.extend(h.ids().map(|(id, _)| format!("{}/{id}", h.id)));
+    }
     for (id, value) in items {
         if !live.contains(id) {
             return Err(reject("not-found", format!("no item {id}")));

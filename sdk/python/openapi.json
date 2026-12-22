@@ -41107,6 +41107,15 @@
             "title": "Findings",
             "type": "array"
           },
+          "harnesses": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Harnesses",
+            "type": "array"
+          },
           "nets": {
             "items": {
               "additionalProperties": true,
@@ -41181,7 +41190,7 @@
       },
       "SystemViewBody": {
         "additionalProperties": true,
-        "description": "What the engine derives: occurrences, connections, system nets, exports, suggestions and findings.",
+        "description": "What the engine derives: occurrences, connections, system nets, exports, harnesses, suggestions and findings.",
         "properties": {
           "connections": {
             "items": {
@@ -41212,6 +41221,15 @@
               "type": "object"
             },
             "title": "Findings",
+            "type": "array"
+          },
+          "harnesses": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Harnesses",
             "type": "array"
           },
           "nets": {
@@ -73273,6 +73291,24 @@
               ],
               "description": "Only this connection, its nets and findings.",
               "title": "Connection"
+            }
+          },
+          {
+            "description": "Only this harness, its links, nets and findings.",
+            "in": "query",
+            "name": "harness",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this harness, its links, nets and findings.",
+              "title": "Harness"
             }
           },
           {

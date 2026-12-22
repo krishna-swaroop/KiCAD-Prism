@@ -134,11 +134,12 @@ class CatalogPartRelationsFacade:
             conn.commit()
             return items
 
-    def system_parts(self, mpns: list[str], device_sources: list[tuple[str, str]]) -> dict[str, Any]:
+    def system_parts(self, mpns: list[str], device_sources: list[tuple[str, str]],
+                     harness_mpns: list[str] | None = None) -> dict[str, Any]:
         """The catalog facts a System Builder view needs (``system_parts.gather``)."""
         self._initialize()
         with self._connect() as conn:
-            facts = system_parts.gather(conn, mpns=mpns, device_sources=device_sources)
+            facts = system_parts.gather(conn, mpns=mpns, device_sources=device_sources, harness_mpns=harness_mpns)
             conn.commit()  # ensure() may have parsed a revision saved before migration 26
             return facts
 

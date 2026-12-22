@@ -77,6 +77,7 @@ fn connection(
         pins: Vec::new(),
         unpaired: Vec::new(),
         proposed: Vec::new(),
+        harness: cx.document.harness_of(cid).map(|h| h.id.clone()),
     };
     if !(cx.ready(&a.occ) && cx.ready(&b.occ)) {
         entry.status = "unknown";
@@ -97,6 +98,10 @@ fn connection(
             }
             None => {
                 offer(&ca, &cb, (&HashSet::new(), &HashSet::new()), &mut entry);
+                if entry.harness.is_some() {
+                    // Its wires say what it joins.
+                    return entry;
+                }
                 findings.add(
                     "mate.unmapped-pins",
                     Severity::Warning,
@@ -132,6 +137,42 @@ fn connection(
     }
     rows((a, ca), (b, cb), &mapping, &mut entry, findings, union);
     entry
+}
+
+/// What a link is meant to join: its two sides, cut to their sub-ports, and its mapping.
+pub(super) fn intent<'a>(
+    cx: &Context<'a>,
+    link: &Connection,
+) -> Option<(Cow<'a, Connector>, Cow<'a, Connector>, Mapping)> {
+    let side = |end: &End| {
+        let connector = cx.connector(&end.occ, &end.conn)?;
+        Some(slice_connector(cx, end, connector))
+    };
+    let (a, b) = (side(&link.a)?, side(&link.b)?);
+    let mapping = link.mapping.as_ref().map(|m| authored_rows(m, &a, &b));
+    Some((a, b, mapping.unwrap_or_default()))
+}
+
+/// The pin pairs whose names agree, as pin numbers.
+pub(super) fn name_pairs(a: &Connector, b: &Connector) -> Vec<(String, String)> {
+    proposed((a, &HashSet::new()), (b, &HashSet::new()))
+        .into_iter()
+        .map(|p| (p.a.number, p.b.number))
+        .collect()
+}
+
+/// `T` for a name that says its pin sends, `R` for one that receives.
+pub(super) fn direction(name: &str) -> Option<char> {
+    name.to_uppercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .find_map(|word| {
+            let rest = word.strip_prefix("TX").map(|r| ('T', r));
+            let (way, rest) = rest.or_else(|| word.strip_prefix("RX").map(|r| ('R', r)))?;
+            let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+            ["", "D", "P", "N", "DP", "DN"]
+                .contains(&rest)
+                .then_some(way)
+        })
 }
 
 /// The free pins of both sides, and the pairs their names suggest.
@@ -231,6 +272,17 @@ fn name_key(pin: &Pin) -> Option<String> {
     (!key.is_empty()).then_some(key)
 }
 
+/// A pin's own name says which way it goes from its side, so `TX` on a device's pin does not
+/// go to another `TX`. Two boards that give one net one name may mean one wire.
+fn both_send(x: &Pin, y: &Pin) -> bool {
+    let named_by_pin = |p: &Pin| !connected(p.net.as_deref());
+    let name = |p: &Pin| {
+        let net = p.net.as_deref().filter(|n| connected(Some(n))).map(short);
+        direction(net.or(p.name.as_deref()).unwrap_or(""))
+    };
+    (named_by_pin(x) || named_by_pin(y)) && name(x).is_some() && name(x) == name(y)
+}
+
 /// The free pairs whose names agree exactly. A name on several pins is proposed only when both
 /// sides have it equally often. Nothing is proposed from partial names or pin order: a wrong
 /// guess here would be a wrong wire.
@@ -255,6 +307,7 @@ fn proposed(
         .filter_map(|(key, pins)| Some((pins, on_b.get(key)?)))
         .filter(|(x, y)| x.len() == y.len())
         .flat_map(|(x, y)| x.iter().zip(y))
+        .filter(|(x, y)| !both_send(x, y))
         .collect();
     pairs.sort_by(|x, y| natural(&x.0.number, &y.0.number));
     pairs
@@ -514,7 +567,11 @@ fn rows(
     let (mut renamed, mut one_sided) = (Vec::new(), Vec::new());
     for (pa, pb) in rows {
         let node_a = node(&a.occ, &a.conn, pa);
-        union.union(&node_a, &node(&b.occ, &b.conn, pb));
+        if entry.harness.is_none() {
+            union.union(&node_a, &node(&b.occ, &b.conn, pb));
+        } else {
+            union.find(&node_a);
+        }
         entry.pins.push(PinRow {
             a: pa.into(),
             b: pb.into(),

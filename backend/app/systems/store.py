@@ -104,7 +104,7 @@ def _revision(row: Mapping[str, Any]) -> dict[str, Any]:
 
 def _wired(view: Mapping[str, Any]) -> dict[str, Any]:
     """What a view says is connected: the catalog can change this under an unchanged document."""
-    return {key: view.get(key) for key in ("connections", "nets", "exports")}
+    return {key: view.get(key) or [] for key in ("connections", "nets", "exports", "harnesses")}
 
 
 def _nesting(conn: Any, system_id: str) -> dict[str, Any]:

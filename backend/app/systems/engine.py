@@ -21,6 +21,7 @@ from app.services.design_bundle import cli as bundle_cli
 from app.services.design_bundle.errors import RETRY_AFTER_SECONDS, DesignDataFailed, DesignDataPending
 from app.services.workspace_connection import connect as workspace_connection
 from app.systems.access import Reader
+from app.systems.document import harness_parts
 from app.systems.worker import SystemWorker, default_worker
 
 REQUEST_SCHEMA = "prism.system_engine.request.a0"
@@ -66,7 +67,11 @@ def _retry_after(status: str) -> int | None:
 
 def _part(part: Mapping[str, Any]) -> dict[str, Any]:
     kept = ("componentId", "mpn", "name", "manufacturer", "mount", "datum", "datumError", "footprintDatums")
-    return {**_present(part, kept), "connector": bool(part.get("connector"))}
+    slim = {**_present(part, kept), "connector": bool(part.get("connector"))}
+    if part.get("harness"):
+        slim["harness"] = _present(part["harness"], ("role", "contactFamily", "gaugeMinAwg", "gaugeMaxAwg", "odMm",
+                                                     "diameterMinMm", "diameterMaxMm"))
+    return slim
 
 
 def _device_connector(connector: Mapping[str, Any]) -> dict[str, Any]:
@@ -219,7 +224,7 @@ class Engine:
     """Gathers a system's sources and asks the engine. The readers are injected so tests can feed them."""
 
     def __init__(self, *, read_board_paths: Callable[[str, str], BoardPaths],
-                 read_catalog: Callable[[list[str], list[tuple[str, str]]], dict[str, Any]],
+                 read_catalog: Callable[[list[str], list[tuple[str, str]], list[str] | None], dict[str, Any]],
                  read_board_tip: Callable[[str], str | None] = lambda project_id: None,
                  connect: Callable[[], ContextManager[Any]] = workspace_connection,
                  worker: SystemWorker | None = None) -> None:
@@ -249,9 +254,9 @@ class Engine:
     # -- sources
 
     def _gather(self, occurrences: list[dict[str, Any]], role: Role, *,
-                candidates: bool = False) -> tuple[dict[str, Any], _Gathering]:
+                harness: set[str] | None = None, candidates: bool = False) -> tuple[dict[str, Any], _Gathering]:
         """Everything the engine reads for ``occurrences``. With ``candidates``, also each newer source: a
-        followed board's tip, a device's latest released revision, a package's latest revision."""
+        followed board's tip, a device's latest released revision, a package's latest revision. ``harness`` is ``harness_parts``."""
         gathering = _Gathering(self, role)
         tips: dict[str, str] = {}
         revisions: dict[str, dict[str, Any]] = {}
@@ -278,20 +283,22 @@ class Engine:
                     found = gathering.revision(system_id, number)
                     if found is not None:
                         revisions[f"{system_id}@{number}"] = found
-        catalog = catalog_facts(self._catalog(occurrences, sorted(gathering.mpns), candidates))
+        catalog = catalog_facts(self._catalog(occurrences, sorted(gathering.mpns), harness, candidates))
         return {"boards": gathering.boards, "revisions": revisions, "catalog": catalog, "tips": tips,
                 "latestRevisions": latest}, gathering
 
-    def _catalog(self, occurrences: Iterable[Mapping[str, Any]], mpns: list[str], candidates: bool) -> dict[str, Any]:
+    def _catalog(self, occurrences: Iterable[Mapping[str, Any]], mpns: list[str], harness: set[str] | None,
+                 candidates: bool) -> dict[str, Any]:
         devices = sorted({(o["source"]["componentId"], o["source"]["revisionId"])
                           for o in occurrences if o["kind"] == "device"})
-        facts = self._read_catalog(mpns, devices)
+        wanted = None if harness is None else sorted(harness)
+        facts = self._read_catalog(mpns, devices, wanted)
         if not candidates:
             return facts
         newer = {(c, str(found["latestReleased"])) for c, r in devices
                  for found in [(facts.get("devices") or {}).get(f"{c}|{r}") or {}]
                  if found.get("latestReleased") and found["latestReleased"] != r}
-        return self._read_catalog(mpns, sorted({*devices, *newer})) if newer else facts
+        return self._read_catalog(mpns, sorted({*devices, *newer}), wanted) if newer else facts
 
     def _packages(self, gathering: _Gathering, occurrences: Iterable[Mapping[str, Any]]) -> dict[str, str]:
         """The frozen view of each package revision under ``occurrences`` the caller may open, at any depth. Every
@@ -308,7 +315,8 @@ class Engine:
                 if key not in packages:
                     stored = gathering.stored(source["systemId"], int(source["revision"]))
                 if stored is not None:
-                    packages[key] = _text({k: stored["view"].get(k) or [] for k in ("occurrences", "connections", "exports")})
+                    packages[key] = _text({k: stored["view"].get(k) or []
+                                           for k in ("occurrences", "connections", "exports", "harnesses")})
                     waiting += stored["view"].get("occurrences") or []
         return packages
 
@@ -350,7 +358,8 @@ class Engine:
              baseline: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """The derived view. With ``baseline``, its ``delta`` says what changed from that document."""
         occurrences = [*(document.get("occurrences") or []), *((baseline or {}).get("occurrences") or [])]
-        sources, gathering = self._gather(occurrences, role)
+        named = [parts for parts in (harness_parts(document), harness_parts(baseline or {})) if parts is not None]
+        sources, gathering = self._gather(occurrences, role, harness=set().union(*named) if named else None)
         operation: dict[str, Any] = {"kind": "view", "document": _text(document), "sources": sources}
         if baseline is not None:
             operation["baseline"] = _text(baseline)
@@ -366,7 +375,8 @@ class Engine:
 
     def changes(self, document: Mapping[str, Any], *, role: Role, occurrence: str | None = None) -> list[dict[str, Any]]:
         """The available change of each occurrence, or of one."""
-        sources, gathering = self._gather(document.get("occurrences") or [], role, candidates=True)
+        sources, gathering = self._gather(document.get("occurrences") or [], role, harness=harness_parts(document),
+                                          candidates=True)
         operation: dict[str, Any] = {"kind": "changes", "document": _text(document), "sources": sources}
         if occurrence:
             operation["occurrence"] = occurrence
@@ -396,7 +406,7 @@ class Engine:
         """What exporting ``document`` would freeze: its whole ``view``, the systems it ``contains`` at any depth,
         and the ``blockers``. Someone who cannot see a board cannot export: the revision would lack it."""
         occurrences = document.get("occurrences") or []
-        sources, gathering = self._gather(occurrences, role)
+        sources, gathering = self._gather(occurrences, role, harness=harness_parts(document))
         result = self._ask({"kind": "revision", "document": _text(document), "sources": sources,
                             "systemId": system_id}, gathering.paths)
         blockers = list(result["blockers"])
@@ -430,7 +440,8 @@ def default_engine() -> Engine:
     from app.services.component_catalog_service import catalog_service
 
     return Engine(read_board_paths=load_board_paths, read_board_tip=board_tip,
-                  read_catalog=lambda mpns, devices: catalog_service.part_relations.system_parts(mpns, devices))
+                  read_catalog=lambda mpns, devices, harness: catalog_service.part_relations.system_parts(
+                      mpns, devices, harness))
 
 
 def resolved(document: Mapping[str, Any], resolve_commit: Callable[[str, str], str | None]) -> dict[str, Any]:

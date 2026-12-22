@@ -113,7 +113,7 @@
       "bytes": 5100
     },
     "get_system_view": {
-      "bytes": 8900
+      "bytes": 8950
     },
     "import_repository": {
       "bytes": 4000
@@ -209,7 +209,7 @@
       "bytes": 8400
     },
     "search_system_nets": {
-      "bytes": 1950
+      "bytes": 2000
     },
     "set_catalog_footprint_datums": {
       "bytes": 350
@@ -230,7 +230,7 @@
       "bytes": 5750
     },
     "trace_system_net": {
-      "bytes": 6800
+      "bytes": 6900
     },
     "update_catalog_component": {
       "bytes": 12400
@@ -250,16 +250,16 @@
   },
   "tools_list": {
     "admin": {
-      "bytes": 47850
+      "bytes": 49450
     },
     "admin_ops": {
-      "bytes": 55350
+      "bytes": 56950
     },
     "oauth_viewer": {
-      "bytes": 22200
+      "bytes": 23450
     },
     "pat": {
-      "bytes": 19250
+      "bytes": 20350
     }
   }
 }

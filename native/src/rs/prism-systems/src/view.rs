@@ -14,6 +14,9 @@ pub struct Filter {
     /// Only this connection, its nets and findings.
     #[serde(default)]
     pub connection: Option<String>,
+    /// Only this harness, its links, nets and findings.
+    #[serde(default)]
+    pub harness: Option<String>,
     /// Only the system net with this id, name or label (names ignore case).
     #[serde(default)]
     pub net: Option<String>,
@@ -33,6 +36,8 @@ pub fn filtered(mut view: View, filter: &Filter) -> View {
                 || n.pins.iter().any(|p| p.split('/').next() == Some(occ))
         });
         view.exports.retain(|e| e.end.occ == occ);
+        view.harnesses
+            .retain(|h| h.ends.iter().any(|e| e.item.occ.as_deref() == Some(occ)));
         view.subport_suggestions.retain(|s| s.occ == occ);
         view.suggestions
             .retain(|s| s.a.occ == occ || s.b.occ == occ);
@@ -40,6 +45,7 @@ pub fn filtered(mut view: View, filter: &Filter) -> View {
     }
     if let Some(cid) = filter.connection.as_deref().filter(|c| !c.is_empty()) {
         view.connections.retain(|c| c.id == cid);
+        view.harnesses.retain(|h| h.links.iter().any(|l| l == cid));
         let ids: HashSet<String> = view
             .connections
             .iter()
@@ -47,6 +53,15 @@ pub fn filtered(mut view: View, filter: &Filter) -> View {
             .collect();
         view.nets.retain(|n| ids.contains(&n.id));
         view.findings.retain(|f| f.items.iter().any(|i| i == cid));
+    }
+    if let Some(id) = filter.harness.as_deref().filter(|h| !h.is_empty()) {
+        view.harnesses.retain(|h| h.id == id);
+        view.connections
+            .retain(|c| c.harness.as_deref() == Some(id));
+        let wires = view.harnesses.iter().flat_map(|h| &h.wires);
+        let ids: HashSet<String> = wires.filter_map(|w| w.net.clone()).collect();
+        view.nets.retain(|n| ids.contains(&n.id));
+        view.findings.retain(|f| f.items.iter().any(|i| i == id));
     }
     if let Some(net) = filter.net.as_deref().filter(|n| !n.is_empty()) {
         let wanted = casefold(net);

@@ -23,7 +23,7 @@ from app.systems import addables
 from app.systems.engine import Engine, OpRefused
 from app.systems.store import (ExportBlocked, RevisionNotFound, StaleSystem, SystemInUse, SystemNotFound, SystemStore)
 from support.postgres import requires_scratch_postgres, scratch_schema
-from support.system_engine import FakeWorker
+from support.system_engine import REAL, FakeWorker
 
 COMMIT_A, COMMIT_B = "a" * 40, "b" * 40
 SECRET_NET = "SECRET_RAIL"
@@ -59,8 +59,9 @@ class SystemStoreTests(unittest.TestCase):
         self.worker = FakeWorker()
         self.addCleanup(self.worker.shutdown)
         self.store = SystemStore(self.schema.connection)
+        self.harness_parts: list[list[str] | None] = []
         self.engine = Engine(read_board_paths=self._board, connect=self.schema.connection, worker=self.worker,
-                             read_catalog=lambda mpns, devices: {"parts": {}, "devices": {}, "pairs": {}})
+                             read_catalog=self._catalog)
         with self.schema.connection() as conn:
             conn.execute("INSERT INTO ws_folders (id, name, visibility_mode, allowed_roles, created_at, updated_at)"
                          " VALUES ('hidden', 'Hidden', 'roles', '[\"admin\"]'::jsonb, now(), now())")
@@ -68,6 +69,10 @@ class SystemStoreTests(unittest.TestCase):
             for project, folder in (("open", None), ("secret", "hidden")):
                 conn.execute("INSERT INTO ws_projects (id, repo_id, name, relative_path, folder_id, registered_at, last_modified)"
                              " VALUES (%s, 'r', %s, %s, %s, now(), now())", (project, project, project, folder))
+
+    def _catalog(self, mpns: list[str], devices: list, harness: list[str] | None) -> dict:
+        self.harness_parts.append(harness)
+        return {"parts": {}, "devices": {}, "pairs": {}}
 
     def _board(self, project_id: str, commit: str) -> tuple[Path, Path]:
         if project_id in self.pending:
@@ -128,6 +133,37 @@ class SystemStoreTests(unittest.TestCase):
             self.store.export("admin", system["id"], label="", expected=None, engine=self.engine, actor="a", actor_type="",
                               resolve_commit=edit_first)
         self.assertEqual(self.store.revisions("admin", system["id"]), [])
+
+    def test_a_harness_reads_the_parts_it_names(self) -> None:
+        system = self.make(ops=[board("u1", "open")])
+        self.engine.view(system["document"], role="admin")
+        self.assertIsNone(self.harness_parts[-1])
+        ends = [{"id": "t1", "kind": "terminal", "part": "LUG-1", "accessories": [{"kind": "boot", "part": "BOOT-1"}]}]
+        after = self.apply(system, {"op": "add-harness", "id": "h1", "name": "Ground", "links": [], "content": {"ends": ends}})
+        self.engine.view(after["document"], role="admin")
+        self.assertEqual(self.harness_parts[-1], ["BOOT-1", "LUG-1"])
+
+    @unittest.skipUnless(REAL, "needs the real engine")
+    def test_a_harness_is_wired_exported_and_hides_what_a_reader_may_not_see(self) -> None:
+        system = self.make(ops=[
+            board("u1", "open"), board("u2", "secret"),
+            {"op": "connect", "id": "l1", "kind": "link", "a": {"occ": "u1", "conn": "J1"}, "b": {"occ": "u2", "conn": "J1"}},
+            {"op": "add-harness", "id": "h1", "name": "Umbilical", "links": ["l1"]}])
+        harness = self.engine.view(system["document"], role="admin", filter={"harness": "h1"})["harnesses"][0]
+        wires = [{k: w[k] for k in ("a", "b")} for w in harness["proposed"]]
+        self.assertEqual([(w["a"]["cavity"], w["b"]["cavity"], w["basis"]) for w in harness["proposed"]],
+                         [("2", "2", "name"), ("1", "1", "number")])
+        wired = self.apply(system, {"op": "add-harness-items", "harness": "h1", "list": "wires", "items": wires})
+        self.assertEqual([w["id"] for w in wired["document"]["harnesses"][0]["wires"]], ["w1", "w2"])
+        self.assertEqual(self.export(system)["number"], 1)
+        self.assertIn(SECRET_NET, json.dumps(self.store.revision("admin", system["id"], 1, engine=self.engine)["view"]))
+        partial = self.store.revision("designer", system["id"], 1, engine=self.engine)
+        self.assertEqual(len(partial["view"]["harnesses"][0]["wires"]), 2)
+        self.assertNotIn(SECRET_NET, json.dumps(partial))
+        gone = self.apply(system, {"op": "remove-harness-items", "harness": "h1", "list": "wires", "ids": ["w2"]})
+        self.assertTrue(gone["unexportedChanges"])
+        again = self.apply(system, {"op": "add-harness-items", "harness": "h1", "list": "wires", "items": wires[1:]})
+        self.assertEqual([w["id"] for w in again["document"]["harnesses"][0]["wires"]], ["w1", "w3"])
 
     def test_a_revision_cannot_be_changed(self) -> None:
         system = self.make(ops=[board("u1", "open")])

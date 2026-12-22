@@ -70,6 +70,8 @@ class FakeWorker:
                 document["layout"].update(op["items"])
             elif op["op"] == "export":
                 document["exports"].append({k: op[k] for k in ("id", "name", "end")})
+            elif op["op"] == "add-harness":
+                document["harnesses"].append({**op.get("content", {}), **{k: op[k] for k in ("id", "name", "links")}})
             else:
                 return self._refused(index, op, "not-found" if found is None else "unknown-op")
         return {"kind": "applied", "document": json.dumps(document)}

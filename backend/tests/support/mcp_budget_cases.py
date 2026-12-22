@@ -415,6 +415,20 @@ def _system_cases() -> list[Case]:
         document = {"schema": "prism.system.v5", "version": 1, "occurrences": occurrences, "connections": connections,
                     "subports": [], "exports": [{"id": "e1", "name": "PWR", "end": ends[0][0]}], "acceptedFindings": [],
                     "layout": {}}
+        harness = {"id": "h1", "name": "Umbilical", "links": ["l1", "l2"], "assemblies": 1,
+                   "ends": [{"id": f"c{n}", "kind": "connector", "occ": f"u{n}", "conn": "J1", "part": "DF13-40S"} for n in (1, 2)],
+                   "nodes": [{"id": "s1", "kind": "splice"}],
+                   "bundles": [{"id": "b1", "a": "c1", "b": "c2", "lengthMm": 420.0, "diameterMm": 6.1, "minBendMm": 61.0,
+                                "wires": [f"w{n}" for n in range(boards * 6)]}],
+                   "wires": [{"id": f"w{n}", "a": {"at": "c1", "cavity": str(n)}, "b": {"at": "c2", "cavity": str(n)},
+                              "signal": f"CAN{n}_P", "gauge": 26, "color": "white", "stripe": "blue", "cutMm": 470.0,
+                              "twist": f"tw{n // 2}"} for n in range(boards * 6)],
+                   "cables": [{"id": f"tw{n}", "kind": "twist", "cutMm": 470.0, "wires": [f"w{2 * n}", f"w{2 * n + 1}"]}
+                              for n in range(boards * 3)],
+                   "proposed": [{"a": {"at": "c1", "cavity": "39"}, "b": {"at": "c2", "cavity": "39"}, "link": "l1",
+                                 "basis": "name", "signal": "GND"}],
+                   "bom": [{"kind": "contact", "mpn": "DF13-2630SCF", "description": None, "quantity": boards * 12,
+                            "lengthMm": None, "unknownLengths": 0, "items": ["C1", "C2"]}]}
         view = {"systemId": system_id, "etag": etag, "status": "ready", "retryAfterSeconds": None,
                 "occurrences": [{**o, "status": "ready", "change": None, "connectors": [
                     {"name": f"J{j}", "pins": [pin(n) for n in range(40)]} for j in range(1, 5)]} for o in occurrences],
@@ -424,7 +438,7 @@ def _system_cases() -> list[Case]:
                 "nets": [{"id": f"net:u0#CAN{n}", "label": f"CAN{n}_P", "pins": [],
                           "nets": [{"occ": o["id"], "net": f"/Interfaces/CAN{n}_P"} for o in occurrences[:4]]}
                          for n in range(boards * 10)],
-                "exports": [], "subportSuggestions": [], "suggestions": [], "findings": findings,
+                "exports": [], "harnesses": [harness], "subportSuggestions": [], "suggestions": [], "findings": findings,
                 "counts": {"error": 0, "warning": boards, "info": 0}}
         changes = [{"occurrence": o["id"], "status": "ready", "from": o["source"],
                     "to": {**o["source"], "commit": OTHER_COMMIT}, "accept": {"op": "accept-change", "to": OTHER_COMMIT},
@@ -463,6 +477,8 @@ def _system_cases() -> list[Case]:
             ("list_systems", {}, ("GET", base), {"items": [summary] * boards}),
             ("get_system", {"system_id": system_id}, ("GET", one), {**summary, "document": document}),
             ("get_system_view", {"system_id": system_id}, ("GET", one + "/view"), view),
+            ("get_system_view", {"system_id": system_id, "harness": "h1"}, ("GET", one + "/view"),
+             {**view, "occurrences": view["occurrences"][:2], "connections": [], "nets": [], "findings": []}),
             ("search_system_nets", {"system_id": system_id, "q": "CAN"}, ("GET", one + "/nets"),
              {"systemId": system_id, "status": "ready", "retryAfterSeconds": None, "nets": hits, "total": len(hits)}),
             ("trace_system_net", {"system_id": system_id, "at": "u0", "net": "/CAN1_P"}, ("GET", one + "/trace"),

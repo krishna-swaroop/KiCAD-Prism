@@ -100,6 +100,8 @@ export interface ViewConnection extends Omit<DocumentConnection, "mapping"> {
   unpaired: { side: "a" | "b"; pin: ViewPin }[];
   /** Free pins whose nets have the same name on both sides, for the author to accept. */
   proposed: { a: ViewPin; b: ViewPin }[];
+  /** The harness that carries a link. */
+  harness?: string | null;
 }
 
 export interface ViewFinding {
@@ -155,10 +157,17 @@ export interface TraceStart { at: string; net?: string | null; conn?: string | n
 export interface NetHit { start: TraceStart; label: string; board: string[]; names: string[]; boards: number; pins: number }
 
 /** `path` is the package a connection is drawn in; empty on this sheet. */
-export interface TraceConnection { id: string; kind: ConnectionKind; path: string }
+export interface TraceConnection {
+  id: string;
+  kind: ConnectionKind | "harness";
+  path: string;
+  /** The harness that carries it, with the designators of the wires and parts crossed. */
+  harness: { id: string; name: string; wires: string[]; parts: string[] } | null;
+}
 
 export interface TraceStop {
-  reason: "unconnected" | "unmapped" | "exported" | "restricted" | "pending" | "failed" | "missing";
+  reason: "unconnected" | "unmapped" | "exported" | "restricted" | "pending" | "failed" | "missing"
+    | "unwired" | "loose" | "part";
   at: string | null;
 }
 
@@ -172,8 +181,16 @@ export interface TracePin {
 }
 
 export interface TracePart { ref: string; value: string | null; mpn: string | null; dnp: boolean; pins: { number: string; name: string | null }[] }
-/** A two-pin part a trace can go on through; `segment` once it has. */
-export interface TraceSeries { id: string; ref: string; value: string | null; dnp: boolean; net: string; segment: number | null }
+/** A two-pin part a trace can go on through, on the board or in a `harness`; `segment` once it has. */
+export interface TraceSeries {
+  id: string;
+  ref: string;
+  value: string | null;
+  dnp: boolean;
+  net: string;
+  harness: string | null;
+  segment: number | null;
+}
 
 /** One net on one board. */
 export interface TraceSegment {

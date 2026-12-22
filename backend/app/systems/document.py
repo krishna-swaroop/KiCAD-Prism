@@ -1,7 +1,7 @@
 """The ``prism.system.v5`` document: a system's authored decisions.
 
 It holds occurrences and their pinned sources, mates and links, sub-ports,
-exports, dismissed suggestions, accepted findings and the sheet layout.
+exports, harnesses, dismissed suggestions, accepted findings and the sheet layout.
 Everything else is derived on read. The ops that edit it are applied by the
 engine (``native/src/rs/prism-systems/src/ops.rs``), all or nothing.
 """
@@ -15,16 +15,20 @@ VERSION = 1
 
 #: What a person arranges or waves away rather than designs. Changing only these is
 #: not a change to export.
-PRESENTATION = ("layout", "retiredIds", "dismissedSuggestions", "dismissedSubportSuggestions")
+PRESENTATION = ("layout", "retiredIds", "harnessNumbers", "dismissedSuggestions", "dismissedSubportSuggestions")
 
-#: Ops the engine checks against the boards: they read connectors and their mounts.
-_READING = ("connect", "accept-suggestions")
+#: Ops the engine checks against the boards: they read connectors, their mounts and their reserved pins.
+_READING = ("connect", "accept-suggestions", "add-harness", "move-wires")
+#: What an op may set on wires that puts one on a pin, or says why it is there.
+_WIRED = ("a", "b", "note")
+#: Where a harness names a catalog part.
+_PART_KEYS = ("part", "contact", "contacts", "seal", "seals", "plug")
 
 
 def empty() -> dict[str, Any]:
     return {
         "schema": SCHEMA, "version": VERSION, "occurrences": [], "connections": [], "subports": [],
-        "exports": [], "dismissedSubportSuggestions": [], "dismissedSuggestions": [], "acceptedFindings": [],
+        "exports": [], "harnesses": [], "harnessNumbers": {}, "dismissedSubportSuggestions": [], "dismissedSuggestions": [], "acceptedFindings": [],
         "layout": {}, "retiredIds": [],
     }
 
@@ -32,6 +36,37 @@ def empty() -> dict[str, Any]:
 def design(document: Mapping[str, Any]) -> dict[str, Any]:
     """``document`` without its presentation."""
     return {key: value for key, value in document.items() if key not in PRESENTATION}
+
+
+def harness_parts(document: Mapping[str, Any]) -> set[str] | None:
+    """Every MPN the document's harnesses name, or None when it has no harness."""
+    harnesses = document.get("harnesses") or []
+    found: set[str] = set()
+    waiting: list[Any] = list(harnesses)
+    while waiting:
+        value = waiting.pop()
+        if isinstance(value, list):
+            waiting += value
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                named = item if isinstance(item, list) else [item]
+                if key in _PART_KEYS and all(isinstance(mpn, str) for mpn in named):
+                    found.update(named)
+                else:
+                    waiting.append(item)
+    return found if harnesses else None
+
+
+def _reads(op: Any) -> bool:
+    if not isinstance(op, dict):
+        return False
+    if op.get("op") in _READING:
+        return True
+    if op.get("list") != "wires":
+        return False
+    changed = op.get("set")
+    return op.get("op") == "add-harness-items" or (
+        op.get("op") == "set-harness-items" and isinstance(changed, dict) and any(key in changed for key in _WIRED))
 
 
 def _readable(op: Any) -> bool:
@@ -49,10 +84,10 @@ def placed(document: Mapping[str, Any], ops: Iterable[Any]) -> dict[str, Any] | 
     """The occurrences a batch's connecting ops may name: the document's and each one the batch adds.
     None when the batch connects nothing, so no source is read."""
     batch = list(ops)
-    if not any(isinstance(op, dict) and op.get("op") in _READING for op in batch):
+    if not any(_reads(op) for op in batch):
         return None
     added = [{"id": op["id"], "kind": op["kind"], "source": op["source"]} for op in batch if _readable(op)]
     return {"occurrences": [*(document.get("occurrences") or []), *added]}
 
 
-__all__ = ["PRESENTATION", "SCHEMA", "VERSION", "design", "empty", "placed"]
+__all__ = ["PRESENTATION", "SCHEMA", "VERSION", "design", "empty", "harness_parts", "placed"]

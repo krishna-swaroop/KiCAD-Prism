@@ -2617,6 +2617,99 @@ impl ::std::default::Default for SystemFootprintDatum {
         }
     }
 }
+///A catalog part's harness facts.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A catalog part's harness facts.",
+///  "type": "object",
+///  "required": [
+///    "role"
+///  ],
+///  "properties": {
+///    "contactFamily": {
+///      "description": "The contact family a housing takes or a contact is of; absent when unset.",
+///      "type": "string"
+///    },
+///    "diameterMaxMm": {
+///      "description": "The largest diameter it fits over, mm; absent when unset.",
+///      "type": "number"
+///    },
+///    "diameterMinMm": {
+///      "description": "The smallest diameter it fits over, mm; absent when unset.",
+///      "type": "number"
+///    },
+///    "gaugeMaxAwg": {
+///      "description": "The thickest wire it takes, AWG; absent when unset.",
+///      "type": "string"
+///    },
+///    "gaugeMinAwg": {
+///      "description": "The thinnest wire it takes, AWG; absent when unset.",
+///      "type": "string"
+///    },
+///    "odMm": {
+///      "description": "Its diameter over the insulation or jacket, mm; absent when unset.",
+///      "type": "number"
+///    },
+///    "role": {
+///      "description": "Such as `housing`, `contact` or `cable`.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemHarnessFacts {
+    ///Such as `housing`, `contact` or `cable`.
+    pub role: ::std::string::String,
+    ///The contact family a housing takes or a contact is of; absent when unset.
+    #[serde(
+        rename = "contactFamily",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub contact_family: ::std::option::Option<::std::string::String>,
+    ///The thinnest wire it takes, AWG; absent when unset.
+    #[serde(
+        rename = "gaugeMinAwg",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub gauge_min_awg: ::std::option::Option<::std::string::String>,
+    ///The thickest wire it takes, AWG; absent when unset.
+    #[serde(
+        rename = "gaugeMaxAwg",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub gauge_max_awg: ::std::option::Option<::std::string::String>,
+    ///Its diameter over the insulation or jacket, mm; absent when unset.
+    #[serde(
+        rename = "odMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub od_mm: ::std::option::Option<f64>,
+    ///The smallest diameter it fits over, mm; absent when unset.
+    #[serde(
+        rename = "diameterMinMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub diameter_min_mm: ::std::option::Option<f64>,
+    ///The largest diameter it fits over, mm; absent when unset.
+    #[serde(
+        rename = "diameterMaxMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub diameter_max_mm: ::std::option::Option<f64>,
+}
 /**Bounds of the board outline (extractor v8, `interface_extractor.py:304-321`;
 `CONTRACTS_P2.md` §14.6): line centres, not stroke edges; arcs by their
 true extent (ends plus every axis extreme they sweep), circles by centre
@@ -5167,6 +5260,10 @@ impl ::std::default::Default for SystemPair {
 ///      "description": "Footprint id → its datum for connectors placed with that footprint; it wins over\n`datum`. A board footprint matches a key by its full `Lib:Name` id first, then a key that is\nonly the name, then the one key whose name after the colon is the same. Absent when none.",
 ///      "$ref": "#/$defs/RecordSystemFootprintDatum"
 ///    },
+///    "harness": {
+///      "description": "What it is in a harness; absent when it is no harness part.",
+///      "$ref": "#/$defs/SystemHarnessFacts"
+///    },
 ///    "manufacturer": {
 ///      "description": "The manufacturer; absent when it has none.",
 ///      "type": "string"
@@ -5226,6 +5323,9 @@ pub struct SystemPart {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub footprint_datums: ::std::option::Option<RecordSystemFootprintDatum>,
+    ///What it is in a harness; absent when it is no harness part.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub harness: ::std::option::Option<SystemHarnessFacts>,
 }
 ///A pin as the view shows it.
 ///
@@ -5780,6 +5880,10 @@ pub struct SystemTraceStart {
 ///      "description": "Only this connection, its nets and findings.",
 ///      "type": "string"
 ///    },
+///    "harness": {
+///      "description": "Only this harness, its links, nets and findings.",
+///      "type": "string"
+///    },
 ///    "net": {
 ///      "description": "Only the system net with this id, name or label (names ignore case).",
 ///      "type": "string"
@@ -5806,6 +5910,9 @@ pub struct SystemViewFilter {
     ///Only this connection, its nets and findings.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub connection: ::std::option::Option<::std::string::String>,
+    ///Only this harness, its links, nets and findings.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub harness: ::std::option::Option<::std::string::String>,
     ///Only the system net with this id, name or label (names ignore case).
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub net: ::std::option::Option<::std::string::String>,
@@ -5817,6 +5924,7 @@ impl ::std::default::Default for SystemViewFilter {
     fn default() -> Self {
         Self {
             connection: Default::default(),
+            harness: Default::default(),
             net: Default::default(),
             occurrence: Default::default(),
             severity: Default::default(),

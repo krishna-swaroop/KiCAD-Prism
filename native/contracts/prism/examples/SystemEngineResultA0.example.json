@@ -171,7 +171,8 @@
               "net": "net:payload/J1/B8"
             }
           ],
-          "unpaired": []
+          "unpaired": [],
+          "harness": null
         }
       ],
       "nets": [
@@ -233,6 +234,81 @@
           "path": [
             "POWER"
           ]
+        }
+      ],
+      "harnesses": [
+        {
+          "id": "h1",
+          "name": "Umbilical",
+          "links": [
+            "l1"
+          ],
+          "defaults": {
+            "awg": 26
+          },
+          "ends": [
+            {
+              "id": "t1",
+              "designator": "T1",
+              "kind": "terminal",
+              "label": "Chassis",
+              "name": null,
+              "assembly": 1,
+              "pins": [],
+              "proposedParts": []
+            },
+            {
+              "id": "t2",
+              "designator": "T2",
+              "kind": "lead",
+              "name": null,
+              "assembly": 1,
+              "pins": [],
+              "proposedParts": []
+            }
+          ],
+          "nodes": [],
+          "bundles": [],
+          "cables": [],
+          "wires": [
+            {
+              "id": "w1",
+              "designator": "W1",
+              "a": {
+                "at": "t1"
+              },
+              "b": {
+                "at": "t2"
+              },
+              "color": "black",
+              "lengthMm": 150,
+              "signal": null,
+              "net": null,
+              "gauge": 26,
+              "cutFrom": null,
+              "diameterMm": null,
+              "cutMm": 150,
+              "lengthBasis": "typed",
+              "route": [],
+              "assembly": 1
+            }
+          ],
+          "proposed": [],
+          "bom": [
+            {
+              "kind": "wire",
+              "mpn": null,
+              "manufacturer": null,
+              "description": "26 AWG black",
+              "quantity": 1,
+              "lengthMm": 150,
+              "unknownLengths": 0,
+              "items": [
+                "W1"
+              ]
+            }
+          ],
+          "assemblies": 1
         }
       ],
       "subportSuggestions": [],

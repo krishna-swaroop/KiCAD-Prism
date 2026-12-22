@@ -14,7 +14,9 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 GROUP = "harness"
-ROLES = ("housing", "contact", "cable", "sleeve", "heat-shrink", "tape", "zip-ties", "label", "marker")
+ROLES = ("housing", "contact", "cable", "sleeve", "heat-shrink", "tape", "zip-ties", "label", "marker", "wire", "seal")
+#: The roles migration 15 seeded, before single wires and seals.
+FIRST_ROLES = ROLES[:-2]
 
 
 @dataclass(frozen=True)
