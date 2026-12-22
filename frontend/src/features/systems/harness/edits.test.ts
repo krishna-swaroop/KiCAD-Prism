@@ -64,3 +64,8 @@ it("renumbers new items someone else's save has overtaken, with what refers to t
     { op: "set-layout", items: { "h1/s2": { x: 1, y: 2 } } },
   ]);
 });
+
+it("puts a removed wire back in its row", () => {
+  const back = undone(BASE, [{ op: "remove-harness-items", harness: "h1", list: "wires", ids: ["w1"] }]);
+  expect(harness(back).wires!.map((w) => w.id)).toEqual(["w1", "w2"]);
+});

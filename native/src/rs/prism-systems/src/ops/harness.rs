@@ -327,6 +327,12 @@ pub(super) fn add_items(b: &mut Batch<'_>, op: &Op) -> Step {
         with_list!(harness, list, items => { items.push(read(item, &id)?); Ok(()) })?;
         added.push(id);
     }
+    if restore && list == "wires" {
+        // Back where it was, not at the end: wires are listed by their numbers.
+        harness
+            .wires
+            .sort_by_key(|w| w.id[1..].parse::<u32>().unwrap_or(u32::MAX));
+    }
     harness.check().map_err(refused)?;
     b.reserved(&harness, |w| list == "wires" && added.contains(&w.id))?;
     b.store(at, harness);

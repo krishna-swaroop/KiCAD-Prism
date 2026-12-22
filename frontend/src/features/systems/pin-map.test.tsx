@@ -72,3 +72,27 @@ it("keeps the join button in place, so the first pick does not move the list", (
   fireEvent.click(a.getByText("RX"));
   expect(screen.getByRole("button", { name: "Join 1 to 0" })).toBe(button);
 });
+
+it("leaves a pin joined by hand in its row, saying what it met", () => {
+  const onMap = vi.fn();
+  const panel = (connection: ViewConnection) => <PinMap connection={connection} names={{ a: "A J1", b: "B J2" }} canEdit onMap={onMap} />;
+  const { rerender } = render(panel(base));
+  const rows = () => screen.getAllByRole("list").map((list) => within(list).getAllByRole("button").map((b) => b.textContent));
+  expect(rows()).toEqual([["2TX", "3RX"], ["7UART_IN", "8TX"]]);
+  fireEvent.click(screen.getByRole("button", { name: "2 TX" }));
+  fireEvent.click(screen.getByRole("button", { name: "7 UART_IN" }));
+  rerender(panel({ ...base, proposed: [], unpaired: [base.unpaired[1], base.unpaired[3]], pins: [...base.pins, { a: pin("2", "/TX"), b: pin("7", "/UART_IN"), net: "n2" }] } as unknown as ViewConnection));
+  expect(rows()).toEqual([["2TX→ 7", "3RX"], ["7UART_IN→ 2", "8TX"]]);
+  expect(screen.getByRole("button", { name: "Join by net name" }).hasAttribute("disabled")).toBe(true);
+});
+
+it("extends a run from the pin clicked last", () => {
+  const free = { ...base, pins: [], proposed: [], unpaired: ["1", "2", "3", "4", "5"].map((n) => ({ side: "a", pin: pin(n, `/N${n}`) })).concat([{ side: "b", pin: pin("9", "/X") }]) } as unknown as ViewConnection;
+  render(<PinMap connection={free} names={{ a: "A J1", b: "B J2" }} canEdit onMap={vi.fn()} />);
+  const press = (name: string, keys = {}) => fireEvent.click(screen.getByRole("button", { name }), keys);
+  press("1 N1");
+  press("3 N3", { metaKey: true });
+  press("5 N5", { shiftKey: true });
+  const picked = screen.getAllByRole("button", { pressed: true }).map((b) => b.textContent);
+  expect(picked).toEqual(["1N1", "3N3", "4N4", "5N5"]);
+});

@@ -23,7 +23,7 @@ interface AddPaletteProps {
 export function AddPalette({ open, onOpenChange, systemId, onPick }: AddPaletteProps) {
   const [query, setQuery] = useState("");
   const deferred = useDeferredValue(query.trim());
-  const { data, error } = useServerState(
+  const { data, error, placeholder } = useServerState(
     open ? ["systems", "addables", systemId, deferred] : null,
     (signal) => searchAddables(deferred, systemId, signal),
     { keepPrevious: true },
@@ -31,7 +31,7 @@ export function AddPalette({ open, onOpenChange, systemId, onPick }: AddPaletteP
   const items = data?.items ?? [];
   return (
     <SearchPalette title="Add" placeholder="Search boards, devices, packages…" open={open} onOpenChange={onOpenChange}
-      query={query} onQuery={setQuery} onPick={onPick} error={data ? undefined : error?.message}
+      query={query} onQuery={setQuery} onPick={onPick} stale={query.trim() !== deferred || placeholder || (!data && !error)} error={data ? undefined : error?.message}
       status={data && items.length === 0 ? "No matches" : null}
       groups={GROUPS.map(({ kind, title, icon }) => ({
         key: kind, title, icon,

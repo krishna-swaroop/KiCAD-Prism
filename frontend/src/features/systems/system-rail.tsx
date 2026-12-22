@@ -192,6 +192,10 @@ function ConnectionPanel({ record: { document }, view, id, canEdit, onSelect, on
   const names = { a: endName(document, connection.a), b: endName(document, connection.b) };
   const select = (end: ConnectionEnd) => onSelect(end.subport ?? connectorKey(end.occ, end.conn));
   const harness = view.harnesses.find((h) => h.id === connection.harness);
+  // The harnesses that already end on one of its connectors.
+  const at = [connection.a, connection.b].map((e) => connectorKey(e.occ, e.conn));
+  const near = (document.harnesses ?? []).filter((h) => document.connections?.some((c) => h.links.includes(c.id)
+    && [c.a, c.b].some((e) => at.includes(connectorKey(e.occ, e.conn)))));
   const authored = document.connections?.some((c) => c.id === id && c.mapping);
   return (
     <>
@@ -202,7 +206,16 @@ function ConnectionPanel({ record: { document }, view, id, canEdit, onSelect, on
         {connection.kind === "link" ? (
           <Row label="Harness">
             {harness ? <Button size="xs" variant="outline" onClick={() => onOpenHarness(harness.id)}><Cable /> {harness.name}</Button>
-              : canEdit ? <Button size="xs" variant="outline" onClick={() => onNewHarness([id])}><Plus /> Create harness</Button> : <span className="pl-2.5">—</span>}
+              : canEdit ? (
+                <span className="flex flex-wrap gap-1.5">
+                  {near.map((h) => (
+                    <Button key={h.id} size="xs" variant="outline" onClick={() => { onApply([{ op: "set-harness", id: h.id, links: [...h.links, id] }]); onOpenHarness(h.id); }}>
+                      <Plus /> {`Add to ${h.name}`}
+                    </Button>
+                  ))}
+                  <Button size="xs" variant="outline" onClick={() => onNewHarness([id])}><Plus /> Create harness</Button>
+                </span>
+              ) : <span className="pl-2.5">—</span>}
           </Row>
         ) : null}
         <Fact label="Joined pins">{connection.status === "pending" ? "…" : connection.pins.length}</Fact>

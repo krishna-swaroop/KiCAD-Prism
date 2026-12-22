@@ -180,7 +180,9 @@ export function applyHarnessOp(document: SystemDocument, op: string, given: Fiel
     };
     case "add-harness-items": {
       const next = numberer(document, harness.id);
-      return put([...items, ...(args.items ?? []).map((x) => ({ ...x, id: x.id ?? next(list, x.kind) }))]);
+      const all = [...items, ...(args.items ?? []).map((x) => ({ ...x, id: (x.id as string | undefined) ?? next(list, x.kind) }))];
+      // Back where it was, not at the end: wires are listed by their numbers.
+      return put(given.restore && list === "wires" ? all.sort((x, y) => Number(x.id.slice(1)) - Number(y.id.slice(1))) : all);
     }
     case "set-harness-items": return put(items.map((x) => (args.ids?.includes(x.id) ? laid(x, args.set ?? {}) : x)));
     case "remove-harness-items": return {

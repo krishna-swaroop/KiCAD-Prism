@@ -9,7 +9,7 @@ use crate::harness::{CableKind, EndKind, HarnessEnd, NodeKind, Wire, WireEnd, de
 use crate::out::{Action, EditAction, Severity};
 use crate::text::{connected, short, token};
 use serde_json::json;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// Two harnesses with a wire in one cavity of a connector.
 pub(super) fn overlaps(cx: &Context<'_>, shared: &Shared<'_>, findings: &mut Findings<'_>) {
@@ -155,6 +155,7 @@ pub(super) fn harness(
         cavities(work, end, findings);
     }
     contacts(work, ends, findings);
+    uncatalogued(work, findings);
     missing_parts(work, ends, wires, findings);
     names(work, findings);
     pairs(work, wires, findings);
@@ -286,6 +287,31 @@ fn given_pins<'a>(work: &Work<'a>, occ: &str, conn: &str) -> Option<Vec<&'a str>
         pins.extend(subport.pins.iter().map(String::as_str));
     }
     Some(pins)
+}
+
+/// Parts named on an end that the catalog does not have, such as half a part number.
+fn uncatalogued(work: &Work<'_>, findings: &mut Findings<'_>) {
+    let h = work.harness;
+    for end in &h.ends {
+        let fitted = end.accessories.iter().filter_map(|a| a.part.as_ref());
+        let named = end.part.iter().chain(&end.contacts).chain(&end.seals);
+        let lost: BTreeSet<&str> = named
+            .chain(&end.plug)
+            .chain(fitted)
+            .map(String::as_str)
+            .filter(|mpn| work.cx.catalog.by_mpn(mpn).is_none())
+            .collect();
+        for mpn in lost {
+            let at = format!("{}/{}", h.id, end.id);
+            findings.add(
+                "harness.part-unresolved",
+                Severity::Warning,
+                &format!("{at}:{}", token(&mpn.to_lowercase())),
+                format!("{mpn} is not in the catalog: {}", work.end_name(end)),
+                [h.id.clone(), at.clone()],
+            );
+        }
+    }
 }
 
 /// Contacts that do not take their wire, once per end and gauge, with the fix when the

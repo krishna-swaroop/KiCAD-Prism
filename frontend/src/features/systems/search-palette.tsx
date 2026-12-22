@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { useCommittedRef } from "@/hooks/use-committed-ref";
 import { cn } from "@/lib/utils";
 
 export interface PaletteRow<T> { key: string; name: ReactNode; detail: ReactNode; value: T; disabled?: boolean }
@@ -18,12 +19,14 @@ interface SearchPaletteProps<T> {
   groups: PaletteGroup<T>[];
   /** Shown in place of rows: nothing matched, still reading. */
   status: string | null;
+  /** The rows are still those of an earlier query. */
+  stale: boolean;
   error?: string;
   onPick: (value: T) => void;
 }
 
 /** One search field over a list; arrows and Enter pick without the mouse. */
-export function SearchPalette<T>({ title, placeholder, open, onOpenChange, query, onQuery, groups, status, error, onPick }: SearchPaletteProps<T>) {
+export function SearchPalette<T>({ title, placeholder, open, onOpenChange, query, onQuery, groups, status, stale, error, onPick }: SearchPaletteProps<T>) {
   const [activeIndex, setActiveIndex] = useState(0);
   const pickable = groups.flatMap((g) => g.rows.filter((r) => !r.disabled));
   const active = pickable[Math.min(activeIndex, pickable.length - 1)];
@@ -33,6 +36,14 @@ export function SearchPalette<T>({ title, placeholder, open, onOpenChange, query
     setActiveIndex(0);
     onPick(row.value);
   };
+  // Enter pressed ahead of the results picks from the ones it was typed for.
+  const [entered, setEntered] = useState(false);
+  const enterRef = useCommittedRef(() => { if (active) pick(active); });
+  useEffect(() => {
+    if (!entered || stale) return;
+    setEntered(false);
+    enterRef.current();
+  }, [entered, stale, enterRef]);
   const step = (by: number) => setActiveIndex((pickable.indexOf(active) + by + pickable.length) % pickable.length);
 
   return (
@@ -41,8 +52,9 @@ export function SearchPalette<T>({ title, placeholder, open, onOpenChange, query
         <DialogTitle className="sr-only">{title}</DialogTitle>
         <div className="border-b p-3">
           <Input autoFocus className="pr-9" aria-label="Search" placeholder={placeholder} value={query} maxLength={200}
-            onChange={(event) => { onQuery(event.target.value); setActiveIndex(0); }}
+            onChange={(event) => { onQuery(event.target.value); setActiveIndex(0); setEntered(false); }}
             onKeyDown={(event) => {
+              if (event.key === "Enter" && stale) { event.preventDefault(); setEntered(true); return; }
               if (!active || !["ArrowDown", "ArrowUp", "Enter"].includes(event.key)) return;
               event.preventDefault();
               if (event.key === "Enter") pick(active);

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Waypoints, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -51,14 +51,18 @@ export function ConnectorPins({ pins, onTrace }: { pins: ViewPin[]; onTrace: (pi
 }
 
 /** The free pins of one side; a click picks one, Shift-click a run. */
-function FreePins({ title, pins, picked, disabled, onPick }: {
-  title: string; pins: ViewPin[]; picked: string[]; disabled: boolean; onPick: (pins: string[]) => void;
+function FreePins({ title, pins, picked, joined, disabled, onPick }: {
+  title: string; pins: ViewPin[]; picked: string[]; /** Pins joined just now, with what they met. */ joined: Map<string, string>; disabled: boolean; onPick: (pins: string[]) => void;
 }) {
+  const last = useRef<string | null>(null);
   const press = (number: string, range: boolean, add: boolean) => {
-    const order = pins.map((p) => p.number);
-    if (range && picked.length) {
-      const [i, j] = [order.indexOf(picked[0]), order.indexOf(number)].sort((a, b) => a - b);
-      onPick(order.slice(i, j + 1));
+    const order = pins.map((p) => p.number).filter((n) => !joined.has(n));
+    const from = picked.length && last.current ? order.indexOf(last.current) : -1;
+    last.current = number;
+    if (range && from >= 0) {
+      const [i, j] = [from, order.indexOf(number)].sort((a, b) => a - b);
+      const run = order.slice(i, j + 1);
+      onPick([...picked.filter((n) => !run.includes(n)), ...run]);
     } else if (add) onPick(picked.includes(number) ? picked.filter((n) => n !== number) : [...picked, number]);
     else onPick(picked.length === 1 && picked[0] === number ? [] : [number]);
   };
@@ -68,10 +72,11 @@ function FreePins({ title, pins, picked, disabled, onPick }: {
       <ul aria-label={title}>
         {pins.map((pin) => (
           <li key={pin.number}>
-            <button type="button" disabled={disabled} aria-pressed={picked.includes(pin.number)}
+            <button type="button" disabled={disabled || joined.has(pin.number)} aria-pressed={picked.includes(pin.number)}
               onClick={(event) => press(pin.number, event.shiftKey, event.metaKey || event.ctrlKey)}
-              className={cn("w-full rounded px-1 py-0.5 text-left", picked.includes(pin.number) ? "bg-primary/15" : "enabled:hover:bg-accent")}>
+              className={cn("flex w-full justify-between gap-1 rounded px-1 py-0.5 text-left", joined.has(pin.number) && "opacity-50", picked.includes(pin.number) ? "bg-primary/15" : "enabled:hover:bg-accent")}>
               <Cell pin={pin} />
+              {joined.has(pin.number) ? <span className="shrink-0 font-mono">{`→ ${joined.get(pin.number)}`}</span> : null}
             </button>
           </li>
         ))}
@@ -80,7 +85,10 @@ function FreePins({ title, pins, picked, disabled, onPick }: {
   );
 }
 
-/** Which pin meets which: the joined pairs, then the free pins of each side next to each other to join. */
+const inOrder = (pins: ViewPin[]) => [...pins].sort((a, b) => a.number.localeCompare(b.number, undefined, { numeric: true }));
+
+/** Which pin meets which: the free pins of each side next to each other to join, then the joined pairs. A pin joined
+ *  by hand keeps its row until the panel is left, so the list never moves between two clicks. */
 export function PinMap({ connection, names, canEdit, onMap, onTrace }: {
   connection: ViewConnection;
   names: { a: string; b: string };
@@ -91,6 +99,7 @@ export function PinMap({ connection, names, canEdit, onMap, onTrace }: {
 }) {
   const [picked, setPicked] = useState<{ a: string[]; b: string[] }>({ a: [], b: [] });
   const [filter, setFilter] = useState("");
+  const [kept, setKept] = useState<string[]>([]);
   const shows = (...pins: ViewPin[]) => matches(filter, ...pins);
   const current = Object.fromEntries(connection.pins.map((p) => [p.a.number, p.b.number]));
   const free = (side: "a" | "b") => connection.unpaired.filter((u) => u.side === side).map((u) => u.pin);
@@ -99,16 +108,22 @@ export function PinMap({ connection, names, canEdit, onMap, onTrace }: {
     setPicked({ a: [], b: [] });
     onMap(Object.keys(pairs).length ? { kind: "pin-map", pinMap: pairs } : null);
   };
+  const here = connection.pins.filter((p) => kept.includes(p.a.number));
+  const joined = { a: new Map(here.map((p) => [p.a.number, p.b.number])), b: new Map(here.map((p) => [p.b.number, p.a.number])) };
+  const [listA, listB] = [inOrder([...freeA, ...here.map((p) => p.a)]), inOrder([...freeB, ...here.map((p) => p.b)])];
   const join = (a: string[], b: string[]) => store({ ...current, ...Object.fromEntries(a.map((n, i) => [n, b[i]])) });
+  const byHand = (a: string[], b: string[]) => { setKept([...kept, ...a]); join(a, b); };
   const pick = (side: "a" | "b", pins: string[]) => {
     const next = { ...picked, [side]: pins };
     // One pin each side joins at once; runs wait for the button.
-    if (next.a.length === 1 && next.b.length === 1) join(next.a, next.b);
+    if (next.a.length === 1 && next.b.length === 1) byHand(next.a, next.b);
     else setPicked(next);
   };
   const ready = picked.a.length > 0 && picked.a.length === picked.b.length;
   const numbers = new Set(freeB.map((p) => p.number));
   const byNumber = connection.pins.length === 0 && freeA.some((p) => numbers.has(p.number));
+  // Offers that were there stay, greyed: a row of buttons that shrinks would move the list too.
+  const [offered] = useState({ byNet: connection.proposed.length > 0, byNumber });
   const rows = connection.pins.filter((p) => shows(p.a, p.b));
 
   return (
@@ -116,23 +131,29 @@ export function PinMap({ connection, names, canEdit, onMap, onTrace }: {
       {canEdit && freeA.length > 0 && freeB.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
           {/* Always there: appearing on the first pick, it would push the list out from under the second click. */}
-          <Button size="xs" className="min-w-24 tabular-nums" disabled={!ready} onClick={() => join(picked.a, picked.b)}>
+          <Button size="xs" className="min-w-24 tabular-nums" disabled={!ready} onClick={() => byHand(picked.a, picked.b)}>
             {picked.a.length + picked.b.length > 0 ? `Join ${picked.a.length} to ${picked.b.length}` : "Join"}
           </Button>
-          {connection.proposed.length > 0 ? (
-            <Button size="xs" variant="outline"
+          {offered.byNet || connection.proposed.length > 0 ? (
+            <Button size="xs" variant="outline" className="tabular-nums" disabled={connection.proposed.length === 0}
               onClick={() => join(connection.proposed.map((p) => p.a.number), connection.proposed.map((p) => p.b.number))}>
-              {`Join ${connection.proposed.length} by net name`}
+              {connection.proposed.length ? `Join ${connection.proposed.length} by net name` : "Join by net name"}
             </Button>
           ) : null}
-          {byNumber ? <Button size="xs" variant="outline" onClick={() => onMap({ kind: "by-number" })}>Join by pin number</Button> : null}
+          {offered.byNumber || byNumber ? <Button size="xs" variant="outline" disabled={!byNumber} onClick={() => onMap({ kind: "by-number" })}>Join by pin number</Button> : null}
         </div>
       ) : null}
       {connection.pins.length + connection.unpaired.length > 20 ? (
         <PinFilter value={filter} onChange={setFilter} />
       ) : null}
+      {listA.length + listB.length > 0 ? (
+        <div className="grid grid-cols-2 gap-2">
+          <FreePins title={`${names.a} · ${freeA.length} free`} pins={listA.filter((p) => shows(p))} picked={picked.a} joined={joined.a} disabled={!canEdit} onPick={(pins) => pick("a", pins)} />
+          <FreePins title={`${names.b} · ${freeB.length} free`} pins={listB.filter((p) => shows(p))} picked={picked.b} joined={joined.b} disabled={!canEdit} onPick={(pins) => pick("b", pins)} />
+        </div>
+      ) : null}
       {rows.length > 0 ? (
-        <table className="w-full table-fixed" aria-label="Joined pins">
+        <table className={cn("w-full table-fixed", listA.length + listB.length > 0 && "border-t [&_th]:pt-2")} aria-label="Joined pins">
           <thead className="text-left text-muted-foreground">
             <tr><th className="truncate pb-1 font-normal">{names.a}</th><th className="truncate pb-1 font-normal">{names.b}</th><th className="w-12" /></tr>
           </thead>
@@ -158,12 +179,6 @@ export function PinMap({ connection, names, canEdit, onMap, onTrace }: {
             })}
           </tbody>
         </table>
-      ) : null}
-      {freeA.length + freeB.length > 0 ? (
-        <div className="grid grid-cols-2 gap-2 border-t pt-2">
-          <FreePins title={`${names.a} · ${freeA.length} free`} pins={freeA.filter((p) => shows(p))} picked={picked.a} disabled={!canEdit} onPick={(pins) => pick("a", pins)} />
-          <FreePins title={`${names.b} · ${freeB.length} free`} pins={freeB.filter((p) => shows(p))} picked={picked.b} disabled={!canEdit} onPick={(pins) => pick("b", pins)} />
-        </div>
       ) : null}
     </div>
   );

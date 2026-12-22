@@ -643,3 +643,39 @@ fn a_measured_length_says_so_until_another_is_typed() {
     );
     assert_eq!(measured(&typed), Value::Null);
 }
+
+#[test]
+fn a_removed_wire_goes_back_to_its_row() {
+    let doc = wired();
+    let first = doc["harnesses"][0]["wires"][0].clone();
+    let remove =
+        json!({ "op": "remove-harness-items", "harness": "h1", "list": "wires", "ids": ["w1"] });
+    let without = done(&doc, &json!([remove]));
+    let mut back = add("wires", &json!([first]));
+    back["restore"] = json!(true);
+    assert_eq!(
+        done(&without, &json!([back]))["harnesses"],
+        doc["harnesses"]
+    );
+}
+
+#[test]
+fn a_part_the_catalog_does_not_have_is_reported_on_its_end() {
+    let parts = |contact: &str| {
+        let set = set(
+            "ends",
+            &json!(["c1"]),
+            &json!({ "part": "HSG", "contacts": [contact] }),
+        );
+        view(&done(&wired(), &json!([set])))
+    };
+    assert!(!codes(&parts("THIN")).contains(&"harness.part-unresolved"));
+    let typo = parts("TH");
+    let found = typo
+        .findings
+        .iter()
+        .find(|f| f.code == "harness.part-unresolved")
+        .expect("it is reported");
+    assert!(found.message.starts_with("TH is not in the catalog"));
+    assert_eq!(json!(found.items), json!(["h1", "h1/c1"]));
+}

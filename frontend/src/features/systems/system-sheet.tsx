@@ -145,6 +145,8 @@ export function SystemSheet(props: SystemSheetProps) {
   const wiring = canEdit && !placing && (tool === "link" || tool === "mate") ? tool : null;
   const drawKind = draft?.kind ?? wiring;
   const hover = cursor && !placing ? sourceAt(geometry, cursor, grab) : null;
+  // Until the pointer is over the sheet, what is being placed shows in its middle.
+  const ghost = cursor ?? (camera && { x: camera.cx, y: camera.cy });
   const hoverRefusal = hover && drawKind ? refusal(drawKind, hover, draft?.from ?? null, rules) : null;
   const targets = drawKind
     ? endsOf(geometry).filter((e) => refusal(drawKind, e, draft?.from ?? null, rules) === null).map((e) => ({ id: endKey(e), at: e.end }))
@@ -333,7 +335,7 @@ export function SystemSheet(props: SystemSheetProps) {
         <SheetSvg geometry={geometry} title={props.name} revision={props.revision} selected={selected} trace={props.trace}
           hot={hover ? endKey(hover) : draft ? endKey(draft.from) : null} drawing={drawing} targets={targets}
           picked={picked ? { key: connectorKey(picked.occ, picked.conn), pins: new Set(picked.pins) } : null} />
-        {placing && cursor ? <PlaceGhost at={cursor} label={placing} /> : null}
+        {placing && ghost ? <PlaceGhost at={ghost} label={placing} /> : null}
       </svg>
 
       <div data-overlay className="absolute left-3 top-3 flex gap-1 rounded-lg border bg-card p-1 shadow-sm" role="toolbar" aria-label="Tools">

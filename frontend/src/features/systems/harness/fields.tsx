@@ -1,5 +1,5 @@
 /** Inputs of the harness rail. Each saves when it is left; empty takes the value away and shows what is inherited. */
-import { useState, type ReactNode } from "react";
+import { useState, type FocusEvent, type ReactNode } from "react";
 import { Plus, Search, X } from "lucide-react";
 
 import { AsyncSearchPicker } from "@/components/workspace/async-search-picker";
@@ -27,11 +27,15 @@ interface FieldProps<T> {
   onSave: (value: T | null) => void;
 }
 
+/** Focus went to the field's own button or to the list it opened, so the text is still being worked on. */
+const within = (event: FocusEvent<HTMLElement>) => event.relatedTarget instanceof Element
+  && (event.currentTarget.contains(event.relatedTarget) || event.relatedTarget.closest("[data-radix-popper-content-wrapper]") !== null);
+
 const INPUT = "h-7 w-full px-2.5 text-xs";
 
 export function TextField({ label, value, mixed, inherited, unit, disabled, onSave, parse, mono, tool }: FieldProps<string> & {
   /** Null refuses what was typed. */
-  parse?: (text: string) => string | null; mono?: boolean; /** A button inside the input. */ tool?: ReactNode;
+  parse?: (text: string) => string | null; mono?: boolean; /** A button inside the input, given what is typed in it. */ tool?: (text: string) => ReactNode;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [wrong, setWrong] = useState(false);
@@ -45,14 +49,14 @@ export function TextField({ label, value, mixed, inherited, unit, disabled, onSa
   };
   return (
     <Row label={label}>
-      <div className="relative w-full">
+      <div className="relative w-full" onBlur={(event) => { if (!within(event)) save(); }}>
         <Input className={cn(INPUT, "tabular-nums", mono && "font-mono", tool ? "pr-8" : unit && "pr-10")} aria-label={label} aria-invalid={wrong || undefined} disabled={disabled} maxLength={120}
-          value={draft ?? value ?? ""} placeholder={mixed ? "Mixed" : inherited} onChange={(event) => { setDraft(event.target.value); setWrong(false); }} onBlur={save}
+          value={draft ?? value ?? ""} placeholder={mixed ? "Mixed" : inherited} onChange={(event) => { setDraft(event.target.value); setWrong(false); }}
           onKeyDown={(event) => {
-            if (event.key === "Enter") event.currentTarget.blur();
+            if (event.key === "Enter") { save(); event.currentTarget.blur(); }
             if (event.key === "Escape") { event.stopPropagation(); setDraft(null); setWrong(false); }
           }} />
-        {tool ? <span className="absolute inset-y-0 right-0.5 flex items-center">{tool}</span>
+        {tool ? <span className="absolute inset-y-0 right-0.5 flex items-center">{tool(draft ?? value ?? "")}</span>
           : unit ? <span className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-muted-foreground">{unit}</span> : null}
       </div>
     </Row>
@@ -107,7 +111,7 @@ export function PartSearch({ id, suggest, onPick }: { id: string; suggest?: stri
       renderItem={(c) => (
         <span className="flex min-w-0 flex-col">
           <span className="truncate">{c.mpn}</span>
-          <span className="truncate text-xs text-muted-foreground">{[c.manufacturer, c.name].filter(Boolean).join(" · ")}</span>
+          <span className="truncate text-xs text-muted-foreground">{[c.manufacturer, c.description || c.name].filter(Boolean).join(" · ")}</span>
         </span>
       )}
       onSelect={(c) => { setOpen(false); onPick(c.mpn!); }}
@@ -120,7 +124,7 @@ export function PartField({ offered = [], ...props }: FieldProps<string> & { off
   const open = offered.filter((p) => p.mpn !== props.value);
   return (
     <>
-      <TextField key={props.value ?? ""} {...props} mono tool={props.disabled ? null : <PartSearch id={`part-${props.label}`} suggest={props.value} onPick={props.onSave} />} />
+      <TextField key={props.value ?? ""} {...props} mono tool={props.disabled ? undefined : (text) => <PartSearch id={`part-${props.label}`} suggest={text} onPick={props.onSave} />} />
       {!props.disabled && !props.value && open.length ? (
         <Row label="">
           <div className="flex flex-wrap gap-1">
@@ -146,10 +150,10 @@ export function PartList({ label, values, disabled, onSave }: { label: string; v
       ))}
       {disabled && values.length ? null : (
         <Row label={values.length ? "" : label}>
-          <div className="relative w-full">
+          <div className="relative w-full" onBlur={(event) => { if (!within(event)) add(text); }}>
             <Input className={cn(INPUT, "pr-8 font-mono")} aria-label={`Add to ${label}`} placeholder={values.length ? "Add another" : undefined} disabled={disabled} value={text} maxLength={120}
-              onChange={(event) => setText(event.target.value)} onBlur={() => add(text)} onKeyDown={(event) => { if (event.key === "Enter") add(text); }} />
-            {disabled ? null : <span className="absolute inset-y-0 right-0.5 flex items-center"><PartSearch id={`list-${label}`} onPick={add} /></span>}
+              onChange={(event) => setText(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") add(text); }} />
+            {disabled ? null : <span className="absolute inset-y-0 right-0.5 flex items-center"><PartSearch id={`list-${label}`} suggest={text} onPick={add} /></span>}
           </div>
         </Row>
       )}

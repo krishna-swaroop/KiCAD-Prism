@@ -29,7 +29,7 @@ export function NetPalette({ open, onOpenChange, systemId, etag, onPick }: NetPa
       : null;
   return (
     <SearchPalette title="Find net" placeholder="Net, or connector and pin…" open={open} onOpenChange={onOpenChange}
-      query={query} onQuery={setQuery} onPick={onPick} error={error?.message} status={status}
+      query={query} onQuery={setQuery} onPick={onPick} stale={query.trim() !== q || placeholder || (q !== "" && !data && !error)} error={error?.message} status={status}
       groups={[{
         key: "nets", icon: Network, title: data && q && data.total > nets.length ? `${nets.length} of ${data.total}` : undefined,
         rows: nets.map((net) => ({

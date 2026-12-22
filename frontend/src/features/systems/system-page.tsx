@@ -196,7 +196,7 @@ export function SystemPage({ user }: { user: User | null }) {
   const newHarness = (links: string[] | null) => { if (links) createHarness(harnessName((document.harnesses?.length ?? 0) + 1), links); else setCreating(true); };
   const goHarness = () => {
     const to = document.harnesses?.find((h) => h.id === last) ?? document.harnesses?.[0];
-    if (to) openHarness(to.id); else if (canEdit && freeLinks(document).length) setCreating(true);
+    if (to) openHarness(to.id); else if (freeLinks(document).length) setCreating(true); else toast.warning("Draw a link first");
   };
   const body = document.bodies?.find((b) => b.id === selected);
   const sceneItem = scene.scene?.items.find((i) => i.path === selected);
@@ -216,7 +216,7 @@ export function SystemPage({ user }: { user: User | null }) {
         }}>
           <StudioTabsList aria-label="View">
             <StudioTabsTrigger value="sheet">Sheet</StudioTabsTrigger>
-            <StudioTabsTrigger value="harness" disabled={!document.harnesses?.length && !(canEdit && freeLinks(document).length)}>Harness</StudioTabsTrigger>
+            <StudioTabsTrigger value="harness" disabled={!document.harnesses?.length && !canEdit}>Harness</StudioTabsTrigger>
             <StudioTabsTrigger value="3d">3D</StudioTabsTrigger>
           </StudioTabsList>
         </Tabs>
