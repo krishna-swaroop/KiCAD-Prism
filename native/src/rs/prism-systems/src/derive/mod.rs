@@ -14,6 +14,7 @@ mod harness;
 mod mates;
 pub mod nets;
 mod parts;
+mod place;
 mod subports;
 pub mod suggestions;
 
@@ -27,6 +28,7 @@ pub(crate) use harness::point;
 pub use harness::{
     BomLine, BundleOut, CableOut, EndOut, EndPin, HarnessOut, NodeOut, ProposedWire, WireOut,
 };
+pub(crate) use place::turned;
 use std::collections::BTreeMap;
 
 /// What every section of the derivation reads.
@@ -147,6 +149,7 @@ pub fn derive(
     nets::join_packages(&cx, &mut union, false);
     let nets = nets::nets(&union, &mut connections);
     let harnesses = harness::harnesses(&cx, &mut union, &nets, &mut findings);
+    let places = place::places(&cx, &connections);
     let exports = exports::exports(&cx, union, &mut findings);
     board_safety_findings(&cx, &mut findings);
     parts::unresolved(&cx, &mut findings);
@@ -161,6 +164,7 @@ pub fn derive(
         nets,
         exports,
         harnesses,
+        places,
         subport_suggestions,
         suggestions,
         findings,
@@ -175,6 +179,7 @@ fn not_read() -> Interface {
         connectors: Vec::new(),
         device_errors: Vec::new(),
         board_diagnostics: Vec::new(),
+        bounds: None,
     }
 }
 

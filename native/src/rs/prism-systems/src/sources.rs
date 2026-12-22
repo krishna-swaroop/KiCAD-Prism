@@ -7,7 +7,10 @@
 
 use crate::board::{self, Occurrences, SystemInterface};
 use crate::connector::{Connector, Datum, Owner, Pad, Pin};
+use crate::derive::turned;
 use crate::document::{Document, Kind, Occurrence, Source};
+use crate::out::Bounds;
+use crate::pose::Pose;
 use crate::text::py_str;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -103,6 +106,29 @@ pub struct Revision {
     /// Every system the revision contains, at any depth.
     #[serde(default)]
     pub contains: Vec<String>,
+    /// Where the revision's occurrences and bodies sit.
+    #[serde(default)]
+    pub places: Vec<RevisionPlace>,
+}
+
+/// Where one thing inside a revision sits, and its size when it is known.
+#[derive(Clone, Debug, Deserialize)]
+pub struct RevisionPlace {
+    #[serde(flatten)]
+    pub pose: Pose,
+    #[serde(default, rename = "boundsMm")]
+    pub bounds: Option<Bounds>,
+}
+
+impl Revision {
+    /// The box round everything in it whose size is known.
+    fn bounds(&self) -> Option<Bounds> {
+        let boxes = self
+            .places
+            .iter()
+            .filter_map(|p| Some(turned(&p.bounds?, &p.pose)));
+        boxes.reduce(|a, b| a.with(&b))
+    }
 }
 
 /// One frozen export: the package's port.
@@ -349,6 +375,8 @@ pub struct Interface {
     pub device_errors: Vec<DeviceError>,
     /// Board-level extraction diagnostics from `system-interface.json`.
     pub board_diagnostics: Vec<board::BoardDiagnostic>,
+    /// The box round it in its own frame, when its size is known.
+    pub bounds: Option<Bounds>,
 }
 
 impl Interface {
@@ -359,6 +387,7 @@ impl Interface {
             connectors: Vec::new(),
             device_errors: Vec::new(),
             board_diagnostics: Vec::new(),
+            bounds: None,
         }
     }
 
@@ -369,6 +398,7 @@ impl Interface {
             connectors: Vec::new(),
             device_errors: Vec::new(),
             board_diagnostics: Vec::new(),
+            bounds: None,
         }
     }
 
@@ -469,7 +499,16 @@ fn board_interface(
         connectors,
         device_errors: Vec::new(),
         board_diagnostics: si.diagnostics.clone(),
+        bounds: board_bounds(si),
     }
+}
+
+fn board_bounds(si: &board::SystemInterface) -> Option<Bounds> {
+    let (o, half) = (si.board_outline_mm?, si.board_thickness_mm? / 2.0);
+    Some(Bounds {
+        min_mm: [o.min_mm[0], o.min_mm[1], -half],
+        max_mm: [o.max_mm[0], o.max_mm[1], half],
+    })
 }
 
 fn device_interface(occ: &Occurrence, sources: &Sources) -> Interface {
@@ -493,6 +532,7 @@ fn device_interface(occ: &Occurrence, sources: &Sources) -> Interface {
         connectors: device.connectors.iter().map(device_connector).collect(),
         device_errors: device.errors,
         board_diagnostics: Vec::new(),
+        bounds: None,
     }
 }
 
@@ -532,6 +572,7 @@ fn device_connector(c: &DeviceConnector) -> Connector {
                 y: p.y,
             })
             .collect(),
+        board: None,
         path: Vec::new(),
     }
 }
@@ -595,6 +636,7 @@ fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
                     net_in_package: ambiguous(p).then(|| within(export, p)).flatten(),
                 })
                 .collect(),
+            board: None,
             path: export.path.clone(),
             pads: frozen.map(|f| f.pads).unwrap_or_default(),
         };
@@ -606,6 +648,7 @@ fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
         connectors,
         device_errors: Vec::new(),
         board_diagnostics: Vec::new(),
+        bounds: revision.bounds(),
     }
 }
 

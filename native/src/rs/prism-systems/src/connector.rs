@@ -46,6 +46,13 @@ pub struct Pad {
     pub y: f64,
 }
 
+/// A footprint's pads in its board's frame (Y up), mm, and its side.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OnBoard {
+    pub bottom: bool,
+    pub pads: Vec<Pad>,
+}
+
 /// A connector of an occurrence. `datum` is a device's or a package port's own;
 /// a board connector's comes from its catalog part. `detected` is false for a
 /// board component that is a connector only because the system names it.
@@ -66,6 +73,8 @@ pub struct Connector {
     pub mating: Vec<String>,
     pub pins: Vec<Pin>,
     pub pads: Vec<Pad>,
+    /// Where the footprint's pads are on its own board; None for devices and package ports.
+    pub board: Option<OnBoard>,
     /// A package port's inner occurrence names, outermost first, as its revision froze
     /// them: where the port comes from inside the package. Empty for boards and
     /// devices, and for a port of a revision that did not record it.
@@ -135,6 +144,7 @@ mod tests {
                 })
                 .collect(),
             pads: Vec::new(),
+            board: None,
             path: Vec::new(),
         }
     }

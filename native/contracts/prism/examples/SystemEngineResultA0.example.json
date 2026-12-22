@@ -311,6 +311,17 @@
           "assemblies": 1
         }
       ],
+      "places": [
+        {
+          "id": "base",
+          "source": "set",
+          "via": null,
+          "translationMm": [0, 0, 11.6],
+          "rotation": [0, 0, 0, 1],
+          "measured": { "tool": "solidcraft", "design": "Stack" },
+          "boundsMm": { "minMm": [0, 0, -0.8], "maxMm": [100, 60, 0.8] }
+        }
+      ],
       "subportSuggestions": [],
       "suggestions": [],
       "findings": [

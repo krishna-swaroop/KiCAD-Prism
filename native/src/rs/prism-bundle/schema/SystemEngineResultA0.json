@@ -367,6 +367,13 @@
                     },
                     "description": "Harnesses, in document order."
                 },
+                "places": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemPlace"
+                    },
+                    "description": "Where every occurrence, then every body, sits, in document order."
+                },
                 "subportSuggestions": {
                     "type": "array",
                     "items": {
@@ -400,6 +407,7 @@
                 "nets",
                 "exports",
                 "harnesses",
+                "places",
                 "subportSuggestions",
                 "suggestions",
                 "findings",
@@ -1081,6 +1089,83 @@
                 "not": {}
             },
             "description": "A harness: what the document stores of it, and what follows."
+        },
+        "SystemPlace": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "The occurrence or body."
+                },
+                "source": {
+                    "$ref": "#/$defs/SystemPlaceSource",
+                    "description": "What decided it."
+                },
+                "via": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The mate that lined it up; null when none did."
+                },
+                "translationMm": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "description": "Its origin, mm. Order: x, y, z."
+                },
+                "rotation": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "minItems": 4,
+                    "maxItems": 4,
+                    "description": "Its unit quaternion. Order: x, y, z, w."
+                },
+                "measured": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemMeasured"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The CAD design it was read from; null when it was not."
+                },
+                "boundsMm": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemBounds"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The box round it in its own frame; null when its size is not known."
+                }
+            },
+            "required": [
+                "id",
+                "source",
+                "via",
+                "translationMm",
+                "rotation",
+                "measured",
+                "boundsMm"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Where an occurrence or body sits in the system's frame: right-handed, Z out of a board's top, a board's zero halfway through it."
         },
         "SystemSubportSuggestion": {
             "type": "object",
@@ -2741,6 +2826,67 @@
             "minimum": 0,
             "description": "A count of things: a non-negative safe integer."
         },
+        "SystemPlaceSource": {
+            "type": "string",
+            "enum": [
+                "set",
+                "mate",
+                "unplaced"
+            ],
+            "description": "What decided where something sits."
+        },
+        "SystemMeasured": {
+            "type": "object",
+            "properties": {
+                "tool": {
+                    "type": "string",
+                    "description": "The CAD tool, such as `solidcraft`."
+                },
+                "design": {
+                    "type": "string",
+                    "description": "The design's name."
+                }
+            },
+            "required": [
+                "tool",
+                "design"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "The CAD design a length came from."
+        },
+        "SystemBounds": {
+            "type": "object",
+            "properties": {
+                "minMm": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "description": "Its least corner. Order: x, y, z."
+                },
+                "maxMm": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "description": "Its greatest corner. Order: x, y, z."
+                }
+            },
+            "required": [
+                "minMm",
+                "maxMm"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A box, mm."
+        },
         "SystemSubportBasis": {
             "type": "string",
             "enum": [
@@ -3527,27 +3673,6 @@
                 "diode"
             ],
             "description": "What a node is."
-        },
-        "SystemMeasured": {
-            "type": "object",
-            "properties": {
-                "tool": {
-                    "type": "string",
-                    "description": "The CAD tool, such as `solidcraft`."
-                },
-                "design": {
-                    "type": "string",
-                    "description": "The design's name."
-                }
-            },
-            "required": [
-                "tool",
-                "design"
-            ],
-            "unevaluatedProperties": {
-                "not": {}
-            },
-            "description": "The CAD design a length came from."
         },
         "SystemWireEnd": {
             "type": "object",

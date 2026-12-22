@@ -90,6 +90,7 @@ fn kept_member(key: &str, value: &Value, regrouped: bool) -> bool {
             "fingerprint",
             "harness",
             "harnesses",
+            "places",
             "harnessNumbers",
             "wires",
         ]

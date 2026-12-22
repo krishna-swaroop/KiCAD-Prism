@@ -4,7 +4,9 @@
 use crate::connector::{Datum, Pad, Pin};
 use crate::derive::HarnessOut;
 use crate::document::{AuthoredMapping, End, Source};
-use serde::Serialize;
+use crate::harness::Measured;
+use crate::pose::{Pose, Vec3};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 /// A pin as the view shows it.
@@ -261,6 +263,8 @@ pub struct View {
     pub nets: Vec<Net>,
     pub exports: Vec<ExportOut>,
     pub harnesses: Vec<HarnessOut>,
+    /// Where every occurrence and body sits in 3D.
+    pub places: Vec<BodyPose>,
     /// Sub-ports the boards' nets suggest, never stored until accepted.
     #[serde(rename = "subportSuggestions")]
     pub subport_suggestions: Vec<SubportSuggestion>,
@@ -268,6 +272,48 @@ pub struct View {
     pub suggestions: Vec<MateSuggestion>,
     pub findings: Vec<Finding>,
     pub counts: Counts,
+}
+
+/// Where one occurrence or body sits, in the system's frame.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct BodyPose {
+    pub id: String,
+    /// `set` by someone, lined up by a `mate` at an assumed height, or `unplaced`.
+    pub source: &'static str,
+    /// The mate that lined it up.
+    pub via: Option<String>,
+    #[serde(flatten)]
+    pub pose: Pose,
+    /// The CAD design a set pose came from.
+    pub measured: Option<Measured>,
+    /// The box round it in its own frame; null when its size is not known.
+    #[serde(rename = "boundsMm")]
+    pub bounds_mm: Option<Bounds>,
+}
+
+/// A box: its least and greatest corner, mm.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Bounds {
+    pub min_mm: Vec3,
+    pub max_mm: Vec3,
+}
+
+impl Bounds {
+    /// Holds nothing: joined with any box, it gives that box.
+    pub const EMPTY: Bounds = Bounds {
+        min_mm: [f64::INFINITY; 3],
+        max_mm: [f64::NEG_INFINITY; 3],
+    };
+
+    /// The box round both.
+    #[must_use]
+    pub fn with(&self, other: &Bounds) -> Bounds {
+        Bounds {
+            min_mm: [0, 1, 2].map(|i| self.min_mm[i].min(other.min_mm[i])),
+            max_mm: [0, 1, 2].map(|i| self.max_mm[i].max(other.max_mm[i])),
+        }
+    }
 }
 
 /// A suggested sub-port: `accept` is the op that stores it, once the client adds an `id`.

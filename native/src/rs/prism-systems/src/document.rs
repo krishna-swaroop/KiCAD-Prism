@@ -1,6 +1,7 @@
 //! The stored `prism.system.v5` document: authored decisions only.
 
-use crate::harness::Harness;
+use crate::harness::{Harness, Measured};
+use crate::pose::Pose;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -38,6 +39,12 @@ pub struct Document {
     pub dismissed_suggestions: Vec<String>,
     #[serde(default)]
     pub accepted_findings: Vec<AcceptedFinding>,
+    /// Parts that are only a 3D model: a frame, a fan, an enclosure.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bodies: Vec<Body>,
+    /// Where occurrences and bodies sit in 3D, in the system's frame, by id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub poses: BTreeMap<String, Placed>,
     /// Sheet layout: item id → layout object. The engine never reads it.
     #[serde(default)]
     pub layout: Map<String, Value>,
@@ -74,6 +81,25 @@ impl Document {
     pub fn occurrence(&self, id: &str) -> Option<&Occurrence> {
         self.occurrences.iter().find(|o| o.id == id)
     }
+}
+
+/// A part that is only a 3D model. It has no connectors and nothing on the sheet.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Body {
+    pub id: String,
+    pub name: String,
+    /// The stored model's key.
+    pub model: String,
+}
+
+/// A pose someone set, and the CAD design it was read from.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Placed {
+    #[serde(flatten)]
+    pub pose: Pose,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured: Option<Measured>,
 }
 
 /// What an occurrence places.

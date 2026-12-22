@@ -11,7 +11,7 @@
 //! connector datum is written in. v1's own `candidate` field follows the
 //! removed V1 rules and is ignored.
 
-use crate::connector::{Connector, Owner, Pad, Pin};
+use crate::connector::{Connector, OnBoard, Owner, Pad, Pin};
 use crate::text::{casefold, py_str};
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -306,6 +306,18 @@ fn pads(geometry: Option<&Geometry>) -> Vec<Pad> {
         .collect()
 }
 
+fn on_board(g: &Geometry) -> OnBoard {
+    let pads = g.pads.iter().map(|pad| Pad {
+        pin: py_str(&pad.pad),
+        x: pad.position_mm[0],
+        y: pad.position_mm[1],
+    });
+    OnBoard {
+        bottom: g.side == "bottom",
+        pads: pads.collect(),
+    }
+}
+
 /// The board's connectors: every component that classifies as one, and any
 /// component in `named`, in component order. `connector_mpns` are casefolded.
 pub fn connectors(
@@ -342,6 +354,7 @@ pub fn connectors(
             mating: Vec::new(),
             pins: component.pins.iter().map(pin).collect(),
             pads: pads(component.geometry.as_ref()),
+            board: component.geometry.as_ref().map(on_board),
             path: Vec::new(),
         };
         crate::connector::put(&mut found, connector);

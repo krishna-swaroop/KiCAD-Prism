@@ -9,7 +9,7 @@
 //! takes it.
 
 use crate::document::{
-    AcceptedFinding, Connection, Document, End, Export, Kind, Occurrence, Source, Subport,
+    AcceptedFinding, Body, Connection, Document, End, Export, Kind, Occurrence, Source, Subport,
 };
 use crate::harness::Harness;
 use crate::sources::Sources;
@@ -140,7 +140,7 @@ pub fn apply_checked(
 type Handler = fn(&mut Batch<'_>, &Op) -> Step;
 
 /// Every op this engine applies, by name.
-const HANDLERS: [(&str, Handler); 30] = [
+const HANDLERS: [(&str, Handler); 34] = [
     ("add-occurrence", add_occurrence),
     ("remove-occurrence", remove_occurrence),
     ("rename-occurrence", rename_occurrence),
@@ -164,6 +164,10 @@ const HANDLERS: [(&str, Handler); 30] = [
     ("accept-finding", accept_finding),
     ("unaccept-finding", unaccept_finding),
     ("set-layout", set_layout),
+    ("set-poses", place::set_poses),
+    ("add-body", place::add_body),
+    ("set-body", place::set_body),
+    ("remove-body", place::remove_body),
     ("add-harness", harness::add_harness),
     ("set-harness", harness::set_harness),
     ("remove-harness", harness::remove_harness),
@@ -175,6 +179,7 @@ const HANDLERS: [(&str, Handler); 30] = [
 
 mod harness;
 mod mapping;
+mod place;
 
 fn handler(name: &str) -> Option<Handler> {
     HANDLERS
@@ -363,7 +368,7 @@ trait Item {
 macro_rules! item {
     ($($t:ty),*) => { $(impl Item for $t { fn id(&self) -> &str { &self.id } })* };
 }
-item!(Occurrence, Connection, Subport, Export, Harness);
+item!(Occurrence, Connection, Subport, Export, Harness, Body);
 
 fn position<T: Item>(items: &[T], id: Option<&Value>, label: &str) -> Step<usize> {
     let wanted = id.and_then(Value::as_str);
@@ -443,6 +448,7 @@ impl Batch<'_> {
             .chain(d.subports.iter().map(Item::id))
             .chain(d.exports.iter().map(Item::id))
             .chain(d.harnesses.iter().map(Item::id))
+            .chain(d.bodies.iter().map(Item::id))
             .collect()
     }
 
@@ -498,6 +504,7 @@ impl Batch<'_> {
 
     fn retire(&mut self, id: String) {
         self.doc.layout.shift_remove(&id);
+        self.doc.poses.remove(&id);
         self.doc.retired_ids.push(id);
     }
 

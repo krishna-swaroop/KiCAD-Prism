@@ -316,6 +316,9 @@ model SystemRevision {
   /** Every system it contains, at any depth, sorted; absent is none. */
   contains?: string[];
 
+  /** Where its occurrences and bodies sit, in any order; absent when it was made before they were kept. */
+  places?: SystemPlace[];
+
   /** True when the caller is not authorized to read this revision. */
   restricted?: boolean;
 }
@@ -979,6 +982,59 @@ model SystemCounts {
   accepted: Count;
 }
 
+/** What decided where something sits. */
+enum SystemPlaceSource {
+  /** Someone set it, by hand or from CAD. */
+  set: "set",
+
+  /** A mate's pads line it up; the height is assumed. */
+  mate: "mate",
+
+  /** Nothing did: it is set beside the rest. */
+  unplaced: "unplaced",
+}
+
+/** A box, mm. */
+model SystemBounds {
+  /** Its least corner. Order: x, y, z. */
+  @minItems(3)
+  @maxItems(3)
+  minMm: float64[];
+
+  /** Its greatest corner. Order: x, y, z. */
+  @minItems(3)
+  @maxItems(3)
+  maxMm: float64[];
+}
+
+/** Where an occurrence or body sits in the system's frame: right-handed, Z out of a board's top, a board's zero halfway through it. */
+model SystemPlace {
+  /** The occurrence or body. */
+  id: string;
+
+  /** What decided it. */
+  source: SystemPlaceSource;
+
+  /** The mate that lined it up; null when none did. */
+  via: string | null;
+
+  /** Its origin, mm. Order: x, y, z. */
+  @minItems(3)
+  @maxItems(3)
+  translationMm: float64[];
+
+  /** Its unit quaternion. Order: x, y, z, w. */
+  @minItems(4)
+  @maxItems(4)
+  rotation: float64[];
+
+  /** The CAD design it was read from; null when it was not. */
+  measured: SystemMeasured | null;
+
+  /** The box round it in its own frame; null when its size is not known. */
+  boundsMm: SystemBounds | null;
+}
+
 /** The derived view of a system. */
 model SystemView {
   /** Whether every source was read. */
@@ -998,6 +1054,9 @@ model SystemView {
 
   /** Harnesses, in document order. */
   harnesses: SystemHarness[];
+
+  /** Where every occurrence, then every body, sits, in document order. */
+  places: SystemPlace[];
 
   /** Sub-ports the boards' nets suggest, by occurrence and connector order; never stored until accepted. */
   subportSuggestions: SystemSubportSuggestion[];
