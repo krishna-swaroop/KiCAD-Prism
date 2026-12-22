@@ -151,21 +151,13 @@ export function innerCopperLayer(layerId, copperLayers) {
 }
 
 // KiCad-like copper (PR #427): exposed outer copper in the surface finish
-// colour, inner copper and via barrels in copper. Shared by the one-board
+// colour, inner copper in copper. `gold` is the look of a board that names no
+// finish (see `finishLook` in board-appearance.js). Shared by the one-board
 // viewer and the system scene.
 export const FINISH_COLORS = Object.freeze({
   gold: [0.83, 0.69, 0.37, 1],
-  silver: [0.74, 0.75, 0.77, 1],
   copper: [0.76, 0.47, 0.28, 1],
 });
-
-/** Exposed outer copper by surface finish; gold (ENIG, KiCad's default look) when unknown. */
-export function finishColorFor(finish) {
-  const value = String(finish || "").toLowerCase();
-  if (/hasl|hal\b|tin|silver|lead/.test(value)) return FINISH_COLORS.silver;
-  if (/osp|bare|none/.test(value)) return FINISH_COLORS.copper;
-  return FINISH_COLORS.gold;
-}
 
 /** The first and last copper layers by stackup order are the outer ones. */
 export function isOuterCopperLayer(layer, copperLayers) {

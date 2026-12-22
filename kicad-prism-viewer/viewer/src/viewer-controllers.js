@@ -31,7 +31,8 @@
  * @property {(bytes: number) => void} setGpuBudget A normalised budget (`gpuBudgetBytes`).
  * The remaining members are the view controls both modes share (see COMMON_MEMBERS):
  * resize, getViewState, setLayerVisible, applyLayerPreset, setShowBoard, setShowComponents,
- * setShowPlaceholders, setShowVias, setRealisticColors, setBoardLayerVisible, setSeparation, showNetLayers, setStatsOverlay,
+ * setShowPlaceholders, setShowVias, setRealisticColors, setBoardAppearance, setBoardLayerVisible, setSeparation, showNetLayers,
+ * setStatsOverlay,
  * stats, setLodOverride, pickAt, projectComponent, projectPoint.
  *
  * @typedef {ScenePort & object} BoardScenePort One board (mountStandaloneViewer).
@@ -165,7 +166,7 @@ export function createSharedState() {
 /** The view members every mount has; the element sends them to its mounted controller. */
 export const COMMON_MEMBERS = Object.freeze([
   "setSelection", "resize", "getViewState", "setLayerVisible", "applyLayerPreset", "setShowBoard",
-  "setShowComponents", "setShowPlaceholders", "setShowVias", "setRealisticColors", "setBoardLayerVisible", "setSeparation", "setNavigationSensitivity", "showNetLayers",
+  "setShowComponents", "setShowPlaceholders", "setShowVias", "setRealisticColors", "setBoardAppearance", "setBoardLayerVisible", "setSeparation", "setNavigationSensitivity", "showNetLayers",
   "setNetIsolation", "setStatsOverlay", "getStats", "setLodOverride", "setGpuBudget", "pickAt",
   "projectComponent", "projectPoint",
 ]);
@@ -262,6 +263,10 @@ class ModeController {
 
   setRealisticColors(enabled) {
     this.port?.setRealisticColors(enabled);
+  }
+
+  setBoardAppearance(change) {
+    this.port?.setBoardAppearance(change);
   }
 
   setBoardLayerVisible(role, side, visible) {

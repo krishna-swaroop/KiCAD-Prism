@@ -76,14 +76,16 @@ export function hiddenBoardLayer(hidden, slice) {
 }
 
 /**
- * `looks` with the solder mask and paste the stackup states (`semantic_geometry.board_looks`)
- * filled in where no mesh layer gave one; the materials match the mesh mask's.
+ * `looks` with the solder mask, silkscreen and paste the stackup states
+ * (`analyticBoardLooks`) filled in where no mesh layer gave one; the materials
+ * match the mesh mask's. `back` is the colour of the back side's.
  */
 export function withStackupLooks(looks, stackup) {
-  const mask = stackup?.soldermask?.front;
-  if (!looks.soldermask && mask?.length >= 3) looks.soldermask = { color: mask, metallic: 0, roughness: 0.6 };
+  const sided = (sides, material) => ({ color: sides.front, back: sides.back || sides.front, ...material });
+  const mask = stackup?.soldermask;
+  if (!looks.soldermask && mask?.front?.length >= 3) looks.soldermask = sided(mask, { metallic: 0, roughness: 0.6 });
   if (!looks.paste && stackup?.paste?.length >= 3) looks.paste = { color: stackup.paste, metallic: 0, roughness: 0.45 };
-  if (!looks.silkscreen && stackup?.silkscreen?.length >= 3) looks.silkscreen = { color: stackup.silkscreen, metallic: 0, roughness: 0.8 };
+  if (!looks.silkscreen && stackup?.silkscreen?.front?.length >= 3) looks.silkscreen = sided(stackup.silkscreen, { metallic: 0, roughness: 0.8 });
   return looks;
 }
 
@@ -1115,6 +1117,8 @@ export class AnalyticRenderer {
     floats[25] = maskRgb[1];
     floats[26] = maskRgb[2];
     floats[27] = 1;
+    floats.set((boardLooks.soldermask?.back || maskRgb).slice(0, 3), 32);
+    floats[35] = 1;
     const canvas = this.renderer.canvas;
     const halfH = canvas?.height ? canvas.height * 0.5 : 0;
     const dpr = canvas?.clientHeight > 0 ? Math.max(1, canvas.height / canvas.clientHeight) : 1;
@@ -1793,7 +1797,7 @@ export class AnalyticRenderer {
     const of = (role, alpha) => {
       const look = board[role];
       if (!look) return null;
-      const color = look.color || [1, 1, 1, 1];
+      const color = (slice.faceDown && look.back) || look.color || [1, 1, 1, 1];
       return { ...look, color: [color[0], color[1], color[2], alpha(Number.isFinite(color[3]) ? color[3] : 1)] };
     };
     // An opened stackup keeps its dielectrics as faint slabs, so the spread copper reads clearly.

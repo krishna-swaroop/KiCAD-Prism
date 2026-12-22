@@ -11,7 +11,6 @@ import {
   boardSide,
   copperLayerColor,
   FINISH_COLORS,
-  finishColorFor,
   isOuterCopperLayer,
   innerCopperLayer,
   mergeBounds,
@@ -66,7 +65,8 @@ import { analyticWasmKey, analyticWasmUrl, DEFAULT_TOLERANCE_NM, openAnalyticPac
 import { BOARD_RECORD_KEY, isLoweringCached, readLowered } from "./analytic-lower-cache.js";
 import { compiledWasm, hostedPack, LowerPool, MAX_LOWER_WORKERS, storedPack, workerCount } from "./analytic-lower-client.js";
 import { AnalyticRenderer } from "./analytic-renderer.js";
-import { analyticBoardLooks, analyticSceneManifest } from "./analytic-scene.js";
+import { analyticSceneManifest } from "./analytic-scene.js";
+import { analyticBoardLooks, appearanceView, applyAppearance, boardFinishColor, noAppearance } from "./board-appearance.js";
 import { analyticFeatureId, analyticOperationFeature, applyAnalyticOverlay, applyAnalyticStyle, applyAnalyticVectors, attachAnalyticPack, describeAnalyticHit, fieldAlongRay, netIdByName, operationSliceKey, reliefSlices, viaOperations } from "./analytic-board.js";
 import { FieldRelief } from "./field-relief.js";
 import { meshPortMembers } from "./mesh-view.js";
@@ -208,6 +208,8 @@ function initialState() {
     showPlaceholders: true,
     showVias: true,
     realisticColors: true,
+    /** Previewed mask, silkscreen and finish; gone with the scene, never saved (board-appearance.js). */
+    appearance: noAppearance(),
     // "role:side" keys of the solder mask, silkscreen and paste layers hidden.
     hiddenBoardLayers: [],
     isolateNet: false,
@@ -286,6 +288,8 @@ function createBoard(options = {}) {
     // Analytic pack state (an analytic bundle, V2a) and its generation.
     analytic: null,
     analyticSource: null,
+    /** The bundle's stackup projection, or null. */
+    stackup: null,
     analyticGeneration: 0,
     // System scene state: the host's asset for this board and its load lifecycle.
     asset: null,
@@ -848,7 +852,8 @@ async function openAnalyticSource(b, token, performanceTimings) {
     freed = true;
     free();
   };
-  b.analyticSource = { bytes, pack, stackup, pool, attaching: false };
+  b.analyticSource = { bytes, pack, pool, attaching: false };
+  b.stackup = stackup;
   b.scene.manifest = analyticSceneManifest(pack.header, stackup);
   return true;
 }
@@ -863,7 +868,7 @@ async function loadAnalyticBoard(token, b, performanceTimings) {
   const source = b.analyticSource;
   const generation = ++b.analyticGeneration;
   // No mesh board carries the mask and silkscreen looks: they come from the stackup.
-  b.renderer.stackupLooks = analyticBoardLooks(source.stackup);
+  b.renderer.stackupLooks = analyticBoardLooks(b.stackup, state.appearance);
   const cacheKey = b.semanticGeometry.cache_key || "";
   const common = {
     renderer: b.renderer,
@@ -2766,6 +2771,7 @@ function sharedPortMembers(token) {
     setShowPlaceholders,
     setShowVias,
     setRealisticColors,
+    setBoardAppearance,
     setBoardLayerVisible,
     setSeparation,
     setNavigationSensitivity,
@@ -2810,6 +2816,7 @@ function pcbViewState() {
     showPlaceholders: state.showPlaceholders,
     showVias: state.showVias,
     realisticColors: state.realisticColors,
+    appearance: appearanceView(board.stackup, state.appearance),
     separation: system ? system.separation.get(selectedBoardKey()) || 0 : state.separation,
     navigationSensitivity: state.navigationSensitivity,
     isolateNet: state.isolateNet,
@@ -3621,7 +3628,7 @@ function layerColor(layer, b = board) {
 
 const DEFAULT_BARREL_COLOR = [0.55, 0.35, 0.16, 0.78];
 function finishColor(b = board) {
-  return finishColorFor(b.topology?.board?.stackup?.copper_finish);
+  return boardFinishColor(b.stackup, state.appearance);
 }
 
 function isOuterCopper(layer, b = board) {
@@ -4840,6 +4847,20 @@ function setBoardLayerVisible(role, side, visible) {
 function setRealisticColors(enabled) {
   state.realisticColors = Boolean(enabled);
   for (const b of system ? systemBoards() : [board]) applyCopperColors(b);
+  notifyViewStateChange();
+}
+
+/**
+ * Preview another solder mask, silkscreen or finish on every board shown:
+ * `{ soldermask, silkscreen, finish }`, each a preset name or null for the
+ * board's own. Null resets them all.
+ */
+function setBoardAppearance(change) {
+  state.appearance = applyAppearance(state.appearance, change);
+  for (const b of system ? systemBoards() : [board]) {
+    if (b.renderer) b.renderer.stackupLooks = analyticBoardLooks(b.stackup, state.appearance);
+    applyCopperColors(b);
+  }
   notifyViewStateChange();
 }
 

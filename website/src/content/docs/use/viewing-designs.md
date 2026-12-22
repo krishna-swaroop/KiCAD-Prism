@@ -279,6 +279,12 @@ the parts; a badge at the top shows the loading stage until everything is in.
 - **Settings** turns **Board substrate**, **Vias**, **Components**, **Model
   placeholders** and **Realistic colours** on or off. With **Vias** off, a
   highlighted net keeps its own.
+- **Board appearance** in **Settings** shows the board in another **Solder
+  mask**, **Silkscreen** or **Finish**. The first choice in each list
+  is the board's own value from its KiCad stackup. The finish covers the outer
+  copper, and shows while **Realistic colours** is on. The preview is for your
+  view only: the board file never changes, and it ends when you press
+  **Reset**, reload the page or open another project or revision.
 - While only some copper layers are visible, the board body steps aside. Turn
   **Board substrate** on to keep it.
 - Right-click a part and choose **Hide** or **Show only**. **Show all** puts

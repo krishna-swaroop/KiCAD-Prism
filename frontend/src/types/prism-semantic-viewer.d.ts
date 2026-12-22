@@ -58,6 +58,17 @@ export interface PrismSemanticBoardLayerState {
     visible: boolean;
 }
 
+export type PrismSemanticAppearancePart = "soldermask" | "silkscreen" | "finish";
+
+/** One part of the board's appearance: its own value, and what is previewed over it. */
+export interface PrismSemanticAppearanceState {
+    /** The stackup's value ("Green", "Green / Black" when the sides differ), or null when unset. */
+    board: string | null;
+    /** The previewed preset, or null for the board's own. */
+    value: string | null;
+    presets: string[];
+}
+
 /** PCB 3D controls the host renders when it sets `hide-panel`. */
 export interface PrismSemanticViewState {
     /** "layer" is the stacked flat layer view. */
@@ -72,6 +83,7 @@ export interface PrismSemanticViewState {
     showPlaceholders: boolean;
     showVias: boolean;
     realisticColors: boolean;
+    appearance?: Record<PrismSemanticAppearancePart, PrismSemanticAppearanceState>;
     /** 0..1 */
     separation: number;
     /** 0.2..2 multiplier for 3D pan and orbit speed (default 0.65). */
@@ -130,6 +142,11 @@ export interface PrismSemanticViewerCommon {
     /** Show or hide the vias; a lit net keeps its own. */
     setShowVias(visible: boolean): void;
     setRealisticColors(enabled: boolean): void;
+    /**
+     * Preview presets over the board's own look; a null part returns to the
+     * board's, null returns them all. View only, gone when the scene reloads.
+     */
+    setBoardAppearance(change: Partial<Record<PrismSemanticAppearancePart, string | null>> | null): void;
     /** Show or hide one side's solder mask, silkscreen or paste. */
     setBoardLayerVisible(role: PrismSemanticBoardLayerRole, side: PrismSemanticBoardSide, visible: boolean): void;
     /** In a system scene, `placement` names one placed board (the selected board when omitted). */
