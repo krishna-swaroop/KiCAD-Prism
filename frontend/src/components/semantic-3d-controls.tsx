@@ -190,7 +190,7 @@ export function Semantic3dControls({
                         />
                         <Separator />
                         <RailSlider
-                            label="Pan & orbit sensitivity"
+                            label="Orbit sensitivity"
                             value={viewState?.navigationSensitivity ?? 0.65}
                             min={0.2}
                             max={2}

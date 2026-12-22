@@ -80,9 +80,13 @@ function shellHtml() {
         <canvas id="viewport"></canvas>
         <div id="stackup-workspace-view" hidden></div>
         <div id="panel-labels"></div>
+        <svg id="pivot-marker" viewBox="-15 -15 30 30" hidden aria-hidden="true"><path class="halo" d="M-14 0H-3M3 0H14M0-14V-3M0 3V14M-8 0A8 8 0 1 0 8 0A8 8 0 1 0-8 0"/><path d="M-14 0H-3M3 0H14M0-14V-3M0 3V14M-8 0A8 8 0 1 0 8 0A8 8 0 1 0-8 0"/></svg>
         <div id="selection-card" hidden></div>
         <div id="nav-gizmo">
           <canvas id="axis-gizmo" width="192" height="192" title="Click an axis to align · drag to orbit"></canvas>
+          <button id="fit-view" type="button" title="Fit (Home)" aria-label="Fit">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg>
+          </button>
         </div>
         <dl id="scene-stats" hidden></dl>
         <div id="system-labels" hidden></div>
