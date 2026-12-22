@@ -390,7 +390,27 @@ variables, with the projects that use them, in Settings.
 
 Set `PRISM_KICAD_LIBRARY_MOUNT_ROOT` to a mounted folder to allow libraries
 declared as a path under it instead of a repository. Prism does not manage the
-folder; changed files are picked up when you choose **Refresh**.
+folder. Mount it in the backend and every worker, from the same source, as with
+a folder set for a variable in the server's environment.
+
+Prism notices changed models in both kinds of folder. It looks only at the model
+files a board names, by size and modification time, never at the whole folder:
+
+- Opening the 3D tab checks the board. If a model was added, changed or removed,
+  its 3D parts are exported again and the tab updates.
+- The background prebuild checks each project's latest commit about every 10
+  minutes, longer with more than about 100 such projects.
+- When the latest commit's parts change, its thumbnail renders again.
+
+A board whose files keep changing is exported at most every 10 minutes. A folder
+that is empty or cannot be read is treated as a mount that is away, and boards
+keep the parts they have. A folder that takes longer than a second to answer
+does not hold up the 3D tab; the result counts on a later check.
+
+**Refresh** exports every board that uses the library again without waiting for
+a check. **Regenerate** on the 3D tab always exports that board's parts again,
+and its thumbnail when it is the latest commit. Use it for a model a board names
+by an absolute path, which Prism never looks at.
 
 The mount root must be a folder of its own. If it is `KICAD_PROJECTS_ROOT`, or
 holds it, or sits inside it, the API and the workers refuse to start: a path

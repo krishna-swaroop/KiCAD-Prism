@@ -114,6 +114,15 @@ def read_models_record(project_id: str, revision_key: str, generator_digest: str
     return value if isinstance(value, dict) and isinstance(value.get("variables"), dict) else None
 
 
+def models_recorded_at(project_id: str, revision_key: str, generator_digest: str) -> float | None:
+    """When the models record was written, in seconds since the epoch."""
+
+    try:
+        return models_record_path(project_id, revision_key, generator_digest).stat().st_mtime
+    except OSError:
+        return None
+
+
 def write_marker(archive: Archive, project_id: str, revision_key: str, generator_digest: str) -> None:
     """Record that ``bundle verify`` accepted ``archive``'s current manifest.
 
