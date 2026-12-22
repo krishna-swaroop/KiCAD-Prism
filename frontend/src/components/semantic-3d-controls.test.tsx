@@ -25,4 +25,11 @@ describe("Semantic3dControls", () => {
         });
         expect(vias.getAttribute("aria-checked")).toBe("false");
     });
+
+    it("the sensitivity slider is for orbit only", () => {
+        const viewer = Object.assign(document.createElement("div"), { getViewState: () => viewState() }) as unknown as PrismSemanticViewerElement;
+        render(<Semantic3dControls viewer={viewer} />);
+        fireEvent.click(screen.getByText("Settings"));
+        expect(screen.getByText("Orbit sensitivity")).toBeTruthy();
+    });
 });

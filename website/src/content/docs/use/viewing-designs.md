@@ -265,8 +265,15 @@ moment, because the board view loads the first time inset mode turns on.
 The **3D** tab shows the assembled board. The bare board can appear before
 the parts; a badge at the top shows the loading stage until everything is in.
 
-- Drag to orbit, and use the wheel to zoom.
-- **3D** and **2D** switch between the model and a flat layer view.
+- Drag to orbit, and use the wheel to zoom. Drag with the right button, or
+  with `Shift`, to pan. A crosshair marks the centre of the view while you pan
+  and the point you turn around while you orbit.
+- The **Fit** button below the axis gizmo, `Home`, or a double-click on empty
+  space brings the whole board back into view.
+- **3D** and **2D** switch between the model and a flat layer view. 2D arranges
+  the visible layers in the grid that shows them largest.
+- **Orbit sensitivity** in **Settings** sets how fast the view turns. Panning
+  always follows the pointer.
 - **Layers** has **Stackup separation**, to pull the layers apart, a **Layer
   preset**, and a visibility toggle per copper layer.
 - **Settings** turns **Board substrate**, **Vias**, **Components**, **Model

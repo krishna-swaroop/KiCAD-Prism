@@ -3,6 +3,8 @@ import {
   DEFAULT_NAVIGATION_SENSITIVITY,
   clampNavigationSensitivity,
 } from "./camera.js";
+import { compareGrid } from "./compare-grid.js";
+import { PivotMarker } from "./pivot-marker.js";
 import { BomViewer } from "./bom-viewer.js";
 import {
   boardRole,
@@ -42,7 +44,7 @@ import { hasCommandModifier, isTypingTarget } from "./key-target.js";
 import { decodeComponentGlbBytes, terminateGltfDecodeWorker } from "./gltf-decode-client.js";
 import { loadGltf } from "./gltf-loader.js";
 import { modelSource } from "./model-source.js";
-import { add, boundsRadius, clamp, cross, mat4Multiply, scale } from "./math.js";
+import { add, boundsCenter, boundsRadius, clamp, cross, mat4Multiply, scale } from "./math.js";
 import {
   AXES, DEFAULT_MOVE_SNAP, axisAmount, canonicalPose, localAxes, moveDescriptor, moveTarget, normalizeMoveSnap, perpendicular,
   ringRotation, rotatePoseAbout, screenAngle, snapSteps, snapTo, translatePose,
@@ -109,6 +111,7 @@ let labelsEl;
 let schematicLabelsEl;
 let gizmo;
 let navGizmoEl;
+let pivotMarker;
 let selectionCardEl;
 let primaryHeadingEl;
 let primaryDescriptionEl;
@@ -144,6 +147,7 @@ function resolveDom(root = document) {
   schematicLabelsEl = query("#schematic-labels");
   gizmo = query("#axis-gizmo");
   navGizmoEl = query("#nav-gizmo");
+  pivotMarker = new PivotMarker(query("#pivot-marker"));
   selectionCardEl = query("#selection-card");
   primaryHeadingEl = query("#primary-heading");
   primaryDescriptionEl = query("#primary-description");
@@ -326,6 +330,7 @@ function initialCompareAnimation() {
     started: 0,
     from: new Map(),
     current: new Map(),
+    fit: null, // the view that shows the whole grid: { focus, scale, aspect }
   };
 }
 
@@ -1499,6 +1504,7 @@ function frameSystem(now, token) {
   }
   updateHarnessOverlay();
   updateMoveGizmo();
+  updatePivotMarker(now);
   for (const b of systemBoards()) manageTiers(now, b);
   recordFrameSample(frameInterval, performance.now() - frameStarted);
   updateDiagnostics(now);
@@ -3742,6 +3748,7 @@ function frame(now, token = activeViewerToken) {
     // IN-60: what the main view shows changed; insets showing it redraw.
     for (const listener of insetListeners) listener();
   }
+  updatePivotMarker(now);
   // Tiers and the GPU budget (SB2-26) are checked whether or not this frame drew.
   manageTiers(now);
   recordFrameSample(frameInterval, performance.now() - frameStarted);
@@ -4046,23 +4053,19 @@ function stackupOffsets(b = board) {
 
 function updateCompareLayout(now) {
   if (state.mode !== "layer") {
+    // A small board's exploded stackup is far taller than the board is wide.
+    camera.contentScale = 2.4 * board.scene.layerZOffsets.reduce((most, offset) => Math.max(most, Math.abs(offset)), 0);
     compareAnimation.key = "3d";
     compareAnimation.current.clear();
     return new Map();
   }
   const selected = board.scene.copperLayers.filter((layer) => board.compareLayers.has(Number(layer.id)));
-  const count = Math.max(1, selected.length);
   const aspect = canvas.width / Math.max(1, canvas.height);
-  let columns = 1;
-  if (count === 2) columns = aspect >= 1 ? 2 : 1;
-  else if (count === 3 || count === 4) columns = 2;
-  else if (count > 4) columns = Math.ceil(Math.sqrt(count * aspect));
-  const rows = Math.ceil(count / columns);
   const bounds = sceneRuntimeBounds();
-  const boardWidth = bounds[3] - bounds[0];
-  const boardHeight = bounds[4] - bounds[1];
-  const pitchX = boardWidth * 1.18;
-  const pitchY = boardHeight * 1.22;
+  const { columns, rows, scale: gridScale, pitchX, pitchY } = compareGrid(
+    selected.length, aspect, bounds[3] - bounds[0], bounds[4] - bounds[1],
+  );
+  camera.contentScale = gridScale;
   const targets = selected.map((layer, index) => {
     const column = index % columns;
     const row = Math.floor(index / columns);
@@ -4083,14 +4086,13 @@ function updateCompareLayout(now) {
     compareAnimation.key = key;
     compareAnimation.started = now;
     compareAnimation.from = new Map(compareAnimation.current);
-    const totalWidth = columns * boardWidth + (columns - 1) * (pitchX - boardWidth);
-    const totalHeight = rows * boardHeight + (rows - 1) * (pitchY - boardHeight);
-    camera.targetFocus = [
-      (bounds[0] + bounds[3]) / 2,
-      (bounds[1] + bounds[4]) / 2,
-      (bounds[2] + bounds[5]) / 2,
-    ];
-    camera.targetOrthoScale = Math.max(totalHeight, totalWidth / aspect) * 1.08;
+    fitCompareGrid(bounds, gridScale, aspect);
+  } else if (compareAnimation.fit?.aspect !== aspect) {
+    // Resized with the whole grid in view: it stays in view. A view the user moved is kept.
+    const { focus, scale: shown } = compareAnimation.fit;
+    if (camera.targetOrthoScale === shown && camera.targetFocus.every((value, index) => value === focus[index])) {
+      fitCompareGrid(bounds, gridScale, aspect);
+    } else compareAnimation.fit = { focus, scale: gridScale, aspect };
   }
   const progress = clamp((now - compareAnimation.started) / 420, 0, 1);
   const eased = 1 - Math.pow(1 - progress, 3);
@@ -4116,6 +4118,23 @@ function updateCompareLayout(now) {
     }
   }
   return offsets;
+}
+
+/** Show the whole layer grid, which is centred on the board. */
+function fitCompareGrid(bounds, gridScale, aspect) {
+  const focus = boundsCenter(bounds);
+  camera.targetFocus = [...focus];
+  camera.targetOrthoScale = gridScale;
+  compareAnimation.fit = { focus, scale: gridScale, aspect };
+}
+
+/** Fit: every board of a system, the layer grid in 2D, else the board. */
+function fitView() {
+  if (!camera) return;
+  if (state.mode === "layer" && compareAnimation.fit) {
+    const { scale: gridScale, aspect } = compareAnimation.fit;
+    fitCompareGrid(sceneRuntimeBounds(), gridScale, aspect);
+  } else camera.frame(activeBoardBounds());
 }
 
 function beginCompareLayerTransition(targetLayers) {
@@ -4242,7 +4261,7 @@ function renderControls() {
     <label class="control-field range-field"><span>Stackup separation</span>
       <input id="separation" type="range" min="0" max="1" step="0.002">
     </label>
-    <label class="control-field range-field"><span>Pan &amp; orbit sensitivity</span>
+    <label class="control-field range-field"><span>Orbit sensitivity</span>
       <input id="navigation-sensitivity" type="range" min="0.2" max="2" step="0.05">
     </label>`;
   refreshControls();
@@ -5519,9 +5538,27 @@ function activeBoardBounds() {
   return system ? (system.bounds || sceneRuntimeBounds()) : sceneRuntimeBounds();
 }
 
+/** A second finger: the first one keeps the drag. */
+function isExtraTouch(event) {
+  return event.pointerType === "touch" && !event.isPrimary;
+}
+
+/** Mark the camera's pivot around a pan or orbit. 2D has no orbit to mark. */
+function showPivotMarker() {
+  if (state.mode === "3d") pivotMarker?.show(performance.now());
+}
+
+function updatePivotMarker(now) {
+  pivotMarker?.update(now, state.dragging && state.mode === "3d", () => (state.mode === "3d" && panel
+    ? projectToViewport(panel.matrix, camera.pivot(), { x: 0, y: 0, width: canvas.clientWidth, height: canvas.clientHeight })
+    : null));
+}
+
 function bindInteractions() {
+  query("#fit-view")?.addEventListener("click", fitView);
   canvas.addEventListener("contextmenu", (event) => event.preventDefault());
   canvas.addEventListener("pointerdown", (event) => {
+    if (isExtraTouch(event)) return;
     if (system) {
       system.framed = true;
       const hit = event.button === 0 ? tubeAt(event) : null;
@@ -5554,6 +5591,7 @@ function bindInteractions() {
     canvas.setPointerCapture(event.pointerId);
   });
   canvas.addEventListener("pointermove", (event) => {
+    if (isExtraTouch(event)) return;
     if (system?.harnessDrag) {
       if (advanceHarnessPointer(event)) return;
     }
@@ -5567,8 +5605,10 @@ function bindInteractions() {
     state.lastY = event.clientY;
     if (state.dragMode === "pan") camera.pan(dx, dy, canvas.clientHeight, state.mode === "layer");
     else camera.orbit(dx, dy);
+    if (Math.hypot(event.clientX - state.pointerStartX, event.clientY - state.pointerStartY) >= 3) showPivotMarker();
   });
   canvas.addEventListener("pointerup", async (event) => {
+    if (isExtraTouch(event)) return;
     if (system?.harnessDrag) {
       finishHarnessPress(event);
       if (canvas.hasPointerCapture?.(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
@@ -5593,7 +5633,8 @@ function bindInteractions() {
     if (event.button === 0) await pickAt(event);
     else if (event.button === 2) await contextPickAt(event);
   });
-  canvas.addEventListener("pointercancel", () => {
+  canvas.addEventListener("pointercancel", (event) => {
+    if (isExtraTouch(event)) return;
     cancelHarnessDrag();
     state.dragging = false;
     camera?.clearOrbitPivot?.();
@@ -5605,7 +5646,7 @@ function bindInteractions() {
     if (system && tubeAt(event)) return;
     await pickAt(event);
     if (state.selectedFeatureId || state.activeNetId) frameSelection();
-    else camera?.frame(activeBoardBounds());
+    else fitView();
   });
   canvas.addEventListener("wheel", (event) => {
     if (!camera) return;
@@ -5628,6 +5669,7 @@ function bindInteractions() {
       const panX = event.shiftKey && Math.abs(dx) < 0.5 ? -dy : -dx;
       const panY = event.shiftKey && Math.abs(dx) < 0.5 ? 0 : -dy;
       camera.pan(panX, panY, canvas.clientHeight, isOrtho);
+      showPivotMarker();
     } else {
       camera.dollyAt(dy, ndcX, ndcY, width, height, isOrtho, planeZ);
     }
@@ -6075,7 +6117,7 @@ function handleKey(event) {
     event.preventDefault();
     setNetIsolation(!state.isolateNet);
   }
-  else if (key === "home") camera.frame(activeBoardBounds());
+  else if (key === "home") fitView();
   else if (key === "`") setStatsOverlay(!state.showStats);
   else if (key === "5" && state.mode === "3d") toggleProjectionMode();
   else if (["x", "y", "z"].includes(key)) camera.setAxis(key, event.shiftKey);
@@ -6096,6 +6138,7 @@ function handleKey(event) {
     const dx = event.key === "ArrowRight" ? 32 : event.key === "ArrowLeft" ? -32 : 0;
     const dy = event.key === "ArrowDown" ? 32 : event.key === "ArrowUp" ? -32 : 0;
     camera.pan(dx, dy, canvas.clientHeight, state.mode === "layer");
+    showPivotMarker();
   }
 }
 
@@ -6353,6 +6396,7 @@ function bindGizmoInteraction() {
         if (system) system.framed = true;
         if (state.mode === "layer") camera.pan(dx, dy, canvas.clientHeight, true);
         else camera.orbit(dx, dy);
+        showPivotMarker();
       }
       return;
     }

@@ -114,6 +114,7 @@ input {
   display: block;
   width: 100%;
   height: 100%;
+  touch-action: none;
 }
 
 #schematic-viewport {
@@ -452,6 +453,57 @@ input {
 
 #axis-gizmo.dragging {
   cursor: grabbing;
+}
+
+#fit-view {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel-raised);
+  color: var(--muted);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+#fit-view:hover,
+#fit-view:focus-visible {
+  color: var(--foreground);
+}
+
+#fit-view svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#pivot-marker {
+  position: absolute;
+  top: -15px;
+  left: -15px;
+  z-index: 1;
+  width: 30px;
+  height: 30px;
+  fill: none;
+  stroke: #2563eb;
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+#pivot-marker[hidden] {
+  display: none;
+}
+
+#pivot-marker .halo {
+  stroke: #fff;
+  stroke-width: 4.5;
 }
 
 #selection-card {
