@@ -45,6 +45,8 @@ class Placement:
         #: What has been in the design since the link began: one deleted there is not put back.
         self._seen: set[str] = set()
         self._shapes: dict[int, tuple[str, str]] = {}
+        #: Each component's tags. The open app answers one call a frame, so they are read again only when it is quiet.
+        self._tags: dict[int, dict[str, str]] = {}
         self._changed_at = time.monotonic()
         self._unread = True
 
@@ -65,11 +67,14 @@ class Placement:
         """What sits at the top of the design, by item id. A part met for the first time is given one,
         unless the design may only be read."""
         found: dict[str, dict[str, Any]] = {}
+        self._tags = {number: tags for number, tags in self._tags.items() if number in components}
         for number, component in components.items():
             here = [o for o in component["occurrences"] if o.get("parent") == 0]
             if not number or not here:
                 continue
-            tags = self._run("component.metadata", component=number).get("properties") or {}
+            if number not in self._tags:
+                self._tags[number] = self._run("component.metadata", component=number).get("properties") or {}
+            tags = self._tags[number]
             if tags.get(SYSTEM, self.system) != self.system:
                 continue
             ids = json.loads(tags.get(ITEMS) or "{}")
@@ -90,8 +95,10 @@ class Placement:
         return found
 
     def _tag(self, component: int, ids: Mapping[str, str], source: str | None, inside: Iterable[int] = ()) -> None:
-        self._run("component.metadata.set", component=component, properties={
-            SYSTEM: self.system, ITEMS: json.dumps(ids), **({SOURCE: source, INSIDE: json.dumps([*inside])} if source is not None else {})})
+        tags = {SYSTEM: self.system, ITEMS: json.dumps(ids),
+                **({SOURCE: source, INSIDE: json.dumps([*inside])} if source is not None else {})}
+        self._run("component.metadata.set", component=component, properties=tags)
+        self._tags[component] = {**self._tags.get(component, {}), **tags}
 
     # -- Prism to the design ---------------------------------------------
 
@@ -232,6 +239,8 @@ class Placement:
 
     def places(self, *, shapes: bool) -> list[dict[str, Any]]:
         """Where everything is, as Prism takes it. ``shapes`` also reads the design's own parts, which takes longer."""
+        if shapes:
+            self._tags.clear()
         placed = self._placed(self._components())
         self._seen |= placed.keys()
         if shapes:
@@ -285,6 +294,15 @@ def same(a: Mapping[str, Any] | None, b: Mapping[str, Any] | None) -> bool:
         return False
     near = all(abs(p - q) <= 0.01 for p, q in zip(a["translationMm"], b["translationMm"]))
     return near and 1 - abs(sum(p * q for p, q in zip(a["rotation"], b["rotation"]))) <= 1e-5
+
+
+def with_poses(scene: Mapping[str, Any], poses: Mapping[str, Any]) -> dict[str, Any]:
+    """A scene with the places people have since set."""
+    def at(item: Mapping[str, Any]) -> dict[str, Any]:
+        pose = poses.get(item["path"])
+        return {**item, **({k: pose[k] for k in ("translationMm", "rotation")} if pose else {})}
+
+    return {**scene, "items": [at(i) for i in scene["items"]]}
 
 
 def pose_of(transform: list[list[float]]) -> Pose:

@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from prism.cad_place import Placement, at_origin, axis_angle, pose_of, same  # noqa: E402
+from prism.cad_place import Placement, at_origin, axis_angle, pose_of, same, with_poses  # noqa: E402
 from prism.solidcraft import SolidCraftError  # noqa: E402
 
 STILL = [0.0, 0.0, 0.0, 1.0]
@@ -132,6 +132,13 @@ class PlacementTests(unittest.TestCase):
         self.placement.apply(scene(item("a", 0)))
         self.assertEqual(self.placement.apply(scene(item("a", 70))), ["moved A"])
         self.assertEqual(self.places()["a"]["translationMm"], [70, 0, 0])
+
+    def test_a_place_someone_set_moves_its_part_before_the_rest_is_worked_out(self) -> None:
+        before = scene(item("a", 0), item("b", 5))
+        self.placement.apply(before)
+        moved = with_poses(before, {"a": {"translationMm": [70, 0, 0], "rotation": STILL, "measured": None}, "gone": {}})
+        self.assertEqual(self.placement.apply(moved), ["moved A"])
+        self.assertEqual(self.placement.apply(scene(item("a", 70), item("b", 75))), ["moved B"])
 
     def test_a_move_in_the_design_stays_until_prism_moves_it(self) -> None:
         self.placement.apply(scene(item("a", 0), item("b", 0)))

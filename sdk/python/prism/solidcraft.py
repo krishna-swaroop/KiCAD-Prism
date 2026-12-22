@@ -71,7 +71,7 @@ class SolidCraft:
         result = self._ask("tools/call", {"name": name, "arguments": arguments})
         texts = [part.get("text", "") for part in result.get("content") or []]
         if result.get("isError"):
-            raise SolidCraftError(texts[0] if texts else f"{name} failed")
+            raise SolidCraftError(f"{arguments.get('id', name)}: {texts[0] if texts else 'failed'}")
         # Without the app it answers from an empty session of its own, and says so after the data.
         if not self._headless and any("headless" in text for text in texts[1:]):
             raise SolidCraftError(CLOSED)

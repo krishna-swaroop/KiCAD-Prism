@@ -330,7 +330,7 @@ def _link(client: Any, args: argparse.Namespace) -> int:
 
 def _link_places(client: Any, args: argparse.Namespace) -> int:
     """Keep where a system's boards and parts sit in step with a design, until interrupted."""
-    from .cad_place import Placement
+    from .cad_place import Placement, with_poses
     from .client import PrismError
     from .solidcraft import SolidCraft, SolidCraftError, find
 
@@ -358,6 +358,7 @@ def _link_places(client: Any, args: argparse.Namespace) -> int:
     cad = design = None
     wanted = (args.design,) if args.design else ()
     said, revision, sent, caught_up, asked, items = "", None, 0.0, None, 0.0, []
+    scene: dict[str, Any] | None = None
 
     def say(text: str) -> None:
         nonlocal said
@@ -374,13 +375,17 @@ def _link_places(client: Any, args: argparse.Namespace) -> int:
                     wanted = tuple(filter(None, (found.get("path"), found["document_id"])))
                     design = Placement(cad, found, args.system, cache=cache, download=download, upload=upload,
                                        read_only=args.read_only)
-                    revision, caught_up, asked = None, None, 0.0
+                    revision, caught_up, asked, scene = None, None, 0.0, None
                 name = design.design["name"]
-                etag = client.get_system(args.system)["etag"]
-                if etag != caught_up and not args.read_only and time.monotonic() >= asked:
+                system = client.get_system(args.system)
+                if system["etag"] != caught_up and not args.read_only and time.monotonic() >= asked:
                     if design.busy():
                         say(f"Waiting: finish the sketch or bring {name} to the front")
                     else:
+                        if scene is not None:
+                            # Where someone put a thing needs no working out; what follows it comes with the scene.
+                            for line in design.apply(with_poses(scene, system["document"].get("poses") or {})):
+                                say(f"{name}: {line}")
                         scene = client.get_system_scene(args.system)
                         if scene["status"] == "pending":
                             asked = time.monotonic() + (scene.get("retryAfterSeconds") or 1)
@@ -418,7 +423,7 @@ def _link_places(client: Any, args: argparse.Namespace) -> int:
                 time.sleep(3)
             if args.once and caught_up is not None or args.once and args.read_only:
                 return 0
-            time.sleep(0.3)
+            time.sleep(0.15)
     except KeyboardInterrupt:
         return 0
     finally:
