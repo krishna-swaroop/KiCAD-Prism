@@ -266,6 +266,39 @@ def _files_now(
     return answer
 
 
+def model_digests(opened: OpenedRevision) -> dict[str, str]:
+    """The files behind the board's variables whose folders can change in place, for the key of a picture of it.
+
+    Takes at most the second a status read does. When the files are not known
+    now, they are the ones the parts were exported with, so a mount that is
+    away keeps the pictures already drawn. Empty when no bundle is stored yet.
+    """
+
+    archive = opened.archive
+    if archive is None:
+        return {}
+    taken = kicad_libraries.current()
+    found = _model_references(archive)
+    named = {name for names in found.paths.values() for name in names}
+    folders = {name: str(folder) for name in named if (folder := taken.live_folder(name)) is not None}
+    if not folders:
+        return {}
+
+    def work() -> dict[str, str] | None:
+        try:
+            return dict(model_files.look(found, taken, strict=True).digests)
+        except model_files.Unreadable as error:
+            logger.info("design bundle %s: could not look at its model files: %s", opened.bundle_key, error)
+            return None
+
+    now = _looks.get(("digests", archive.manifest_sha256, tuple(sorted(folders.items()))), work)
+    if now is not None:
+        return now
+    stored_as = opened.archive_revision_key or opened.revision_key
+    recorded = store.read_models_record(opened.project_id, stored_as, opened.generator_digest) if stored_as else None
+    return dict((recorded or {}).get("files") or {})
+
+
 def watches_files(opened: OpenedRevision, taken: kicad_libraries.Snapshot) -> bool:
     """Whether the bundle's parts can go out of date without any binding changing."""
 

@@ -16,12 +16,16 @@ import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from app.core.config import settings
+from app.release_studio.documents import artwork
+from app.services import derived_assets, model_files, project_import_service, viewer_3d_bundle
 from app.services import kicad_libraries as libs
-from app.services import model_files, project_import_service, viewer_3d_bundle
 from app.services.design_bundle import backfill, jobs, reader, regenerate, rows, stage_models, store
+from app.services.design_render import service as design_render
+from app.services.workspace_service import workspace
 from support.postgres import requires_scratch_postgres
 from support.repo import git
 from test_design_bundle_job import _Workspace
@@ -135,6 +139,40 @@ class ModelFilesTests(unittest.TestCase):
         while paced.get("k", slow) is None and time.monotonic() < deadline:
             time.sleep(0.01)
         self.assertEqual((paced.get("k", slow), len(calls)), ("seen", 1))
+
+
+class ReleaseRenderTests(unittest.TestCase):
+    """The release cover's render is cached until a model file the board names changes."""
+
+    def test_the_cover_is_rendered_again_when_a_model_file_changes(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(mock.patch.object(settings, "KICAD_PROJECTS_ROOT", str(root / "projects")))
+        self.enterContext(mock.patch.object(libs, "declared_rows", return_value=[]))
+        self.enterContext(mock.patch.dict(os.environ, {"TEAM_3D": str(root / "models")}))
+        self.enterContext(mock.patch.object(artwork, "_board_render", side_effect=lambda payload: payload))
+        _write(root / "models" / "other.step", "x")
+        board = root / "design" / "board.kicad_pcb"
+        _write(board, "(kicad_pcb)")
+        models = model_files.references(_placements("${TEAM_3D}/part.step"), None)
+        runs: list[int] = []
+
+        def run(args, **_kwargs):
+            runs.append(1)
+            Path(args[args.index("-o") + 1]).write_bytes(b"render %d" % len(runs))
+            return SimpleNamespace(ok=True)
+
+        cli = SimpleNamespace(run=run, version=lambda: "10.0.7")
+
+        def render() -> bytes:
+            return artwork.acquire_board_render(cli, board, root / "work", models=models)
+
+        self.assertEqual((render(), render()), (b"render 1", b"render 1"))
+        _write(root / "models" / "other.step", "not on the board")
+        self.assertEqual(render(), b"render 1")
+        _write(root / "models" / "part.step", "added")
+        self.assertEqual((render(), render()), (b"render 2", b"render 2"))
+        with mock.patch.object(model_files, "_stat", side_effect=OSError(5, "Input/output error")):
+            self.assertEqual((render(), render()), (b"render 3", b"render 4"))  # not known: never the cache
 
 
 @requires_scratch_postgres("stale library models")
@@ -311,6 +349,51 @@ class StalePartsTests(_Workspace, unittest.TestCase):
             backfill.tick(self.state)
 
     # -- regenerate and the cache ------------------------------------------------
+
+    # -- pictures --------------------------------------------------------------
+
+    def test_a_3d_render_follows_the_model_files_and_a_2d_plot_does_not(self) -> None:
+        head = git(self.repo, "rev-parse", "HEAD")
+
+        def render_id(view: str) -> str:
+            request = design_render.normalize_request({"view": view})
+            return design_render.render_id("p1", head, request, None, design_render.model_file_digests("p1", head, request))
+
+        unbuilt = render_id("3d")
+        self.assertEqual(design_render.model_file_digests("p1", head, {"view": "3d"}), {})  # and nothing was queued
+        self.assertEqual(self.queue.rows, {})
+        self.build()
+        before, plot = render_id("3d"), render_id("pcb")
+        self.assertNotEqual(before, unbuilt)
+        self.assertEqual(render_id("3d"), before)
+        _write(self.folder / "part.step", "added")
+        after = render_id("3d")
+        self.assertNotEqual(after, before)
+        self.assertEqual(render_id("pcb"), plot)
+        self.refresh()
+        self.folder.rename(self.tmp / "away")
+        self.folder.mkdir()  # the mount is gone: the picture drawn with it stays
+        self.assertEqual(render_id("3d"), after)
+
+    def test_starting_a_render_after_a_model_changed_draws_it_again(self) -> None:
+        self.build()
+        project = workspace.get_project_by_id("p1")
+        project = SimpleNamespace(id="p1", path=project["path"], project_file=project["project_file_rel"])
+        self.enterContext(mock.patch.object(derived_assets, "derived_root", return_value=self.tmp / "derived"))
+
+        def start() -> dict:
+            return design_render.start_render(project, {"view": "3d"})
+
+        first = start()
+        record = derived_assets.find_render(project.path, first["renderId"], anchor=project.project_file)
+        derived_assets.store_render(
+            project.path, first["renderId"], b"png", {**record, "status": "completed"}, anchor=project.project_file
+        )
+        self.assertEqual(start(), {"renderId": first["renderId"], "status": "completed"})
+        _write(self.folder / "part.step", "added")
+        again = start()
+        self.assertEqual(again["status"], "queued")
+        self.assertNotEqual(again["renderId"], first["renderId"])
 
     def test_regenerate_exports_again_and_replaces_the_cached_glb(self) -> None:
         self.build()

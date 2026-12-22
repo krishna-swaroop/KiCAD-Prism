@@ -401,6 +401,8 @@ files a board names, by size and modification time, never at the whole folder:
 - The background prebuild checks each project's latest commit about every 10
   minutes, longer with more than about 100 such projects.
 - When the latest commit's parts change, its thumbnail renders again.
+- A 3D picture asked for through the API or MCP, and the board picture on a
+  release cover, is drawn again instead of coming from the cache.
 
 A board whose files keep changing is exported at most every 10 minutes. A folder
 that is empty or cannot be read is treated as a mount that is away, and boards

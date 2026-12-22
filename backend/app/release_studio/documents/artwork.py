@@ -27,6 +27,7 @@ from typing import Any, Mapping, Sequence
 from app.core.config import settings
 from app.release_studio.documents import render_cache
 from app.release_studio.documents.layout import Artwork, Rect
+from app.services import kicad_libraries, model_files
 from app.services.kicad_tools import KicadTool, ToolError, ToolResult, locate_kicad_cli
 
 #: Layer and drill-map plots: bounded so a wedged plot fails one sheet.
@@ -542,6 +543,7 @@ def acquire_board_render(
     width: int = 1200,
     height: int = 900,
     timeout_seconds: int = 600,
+    models: model_files.References | None = None,
 ) -> BoardRender:
     """Render the board the way the project thumbnail is rendered.
 
@@ -554,6 +556,10 @@ def acquire_board_render(
     board rendered into another build directory is a cache hit, and a hit does
     not run the raytracer at all.  The cache also makes a repeat build
     reproducible, because KiCad's sampler is not.
+
+    ``models`` are the model paths the board names, so a file added or changed
+    in a folder Prism does not manage is another render. When one cannot be
+    read, the board is rendered without asking the cache.
     """
 
     workdir.mkdir(parents=True, exist_ok=True)
@@ -575,13 +581,16 @@ def acquire_board_render(
         "<board>" if part == str(board) else "<output>" if part == str(out) else part
         for part in argv
     ]
+    # Before the render: a file that changes during it makes the next build's key differ.
+    files = model_files.look(models or model_files.References(), kicad_libraries.current())
     key = render_cache.cache_key(
         board=board,
         render_args=signature,
         cli_version=cli.version(),
         environ=os.environ,
+        files=files.digests,
     )
-    cached = render_cache.load(key)
+    cached = render_cache.load(key) if files.complete else None
     if cached is not None:
         try:
             return _board_render(cached)

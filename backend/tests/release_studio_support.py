@@ -174,6 +174,7 @@ def synthetic_bundle_design(closure: Path):
             self.archive = SimpleNamespace(
                 path=archive,
                 manifest=json.loads(self._zip.read("bundle.json")),
+                read=lambda path, structured=True: self._zip.read(path),
             )
 
         def read_json(self, path: str) -> dict:
