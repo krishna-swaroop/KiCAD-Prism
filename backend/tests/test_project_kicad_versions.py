@@ -10,9 +10,10 @@ from fastapi.testclient import TestClient
 
 from app.api import project_properties as api
 from app.core.security import AuthenticatedUser, require_viewer
+from app.services import project_metadata_service
 from app.services.design_bundle import consumer
 from app.services.design_bundle.errors import DesignDataPending, install_handlers
-from app.services.project_properties_service import saved_with_from_project_member
+from app.services.project_properties_service import card_from_project_member, saved_with_from_project_member
 
 MEMBER = "projections/project.json"
 
@@ -63,6 +64,34 @@ class SavedWithTests(unittest.TestCase):
 
     def test_a_missing_document_is_none(self) -> None:
         self.assertEqual(saved_with_from_project_member({}, _as_committed), {"pcb": None, "schematic": None})
+
+
+class CardTests(unittest.TestCase):
+    """The properties panel's format rows, from the same member."""
+
+    def test_an_upgraded_file_shows_its_committed_format_and_no_generator(self) -> None:
+        board = _document("board", "9.0", file_format=20241229)
+        sheet = _document("root-schematic", "10.0", file_format=20260306)
+        read = mock.Mock()
+        read.json.return_value = {"documents": [board, sheet]}
+        read.upgraded_from.side_effect = {sheet["path"]: 20230121}.get
+        read.response_headers.return_value = {}
+        with (
+            mock.patch.object(consumer, "bundle_read", return_value=read),
+            mock.patch.object(project_metadata_service.workspace, "get_project_metadata", return_value=None),
+        ):
+            card, _ = project_metadata_service.card_from_bundle("p1")
+
+        def header(document: dict) -> tuple:
+            return document["version"], document["generator"], document["generator_version"]
+
+        self.assertEqual(header(card["schematic"]), (20230121, None, None))
+        self.assertEqual(header(card["pcb"]), (20241229, "pcbnew", "9.0"))
+
+    def test_a_file_read_as_committed_keeps_its_header(self) -> None:
+        card = card_from_project_member({"documents": [_document("root-schematic", "10.0")]}, _as_committed)
+        self.assertEqual(card["schematic"]["generator_version"], "10.0")
+        self.assertIsNone(card["pcb"])
 
 
 class KicadVersionsRouteTests(unittest.TestCase):

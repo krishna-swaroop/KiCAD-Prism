@@ -57,9 +57,13 @@ def _expanded_title_block(document: Mapping[str, Any]) -> Optional[dict]:
 def _document_card(
     member: Mapping[str, Any],
     kind: str,
+    upgraded_from: Callable[[str], Optional[int]],
     board_facts: Optional[Mapping[str, Any]] = None,
 ) -> Optional[dict]:
     """One document of a ``prism.project.a0`` member as the card dict.
+
+    A document Prism upgraded before the parse gives its committed format and no
+    generator: the member's header fields are then Prism's own KiCad's.
 
     ``None`` when the member has no document of ``kind`` -- a project without
     that file.
@@ -70,12 +74,14 @@ def _document_card(
         if document.get("kind") != kind:
             continue
         path = str(document.get("path") or "")
+        committed_format = upgraded_from(path)
+        upgraded = committed_format is not None
         card = {
             "path": _strip_project_directory(project_dir, path),
             "filename": path.rsplit("/", 1)[-1],
-            "version": document.get("formatVersion"),
-            "generator": document.get("generator"),
-            "generator_version": document.get("generatorVersion"),
+            "version": committed_format if upgraded else document.get("formatVersion"),
+            "generator": None if upgraded else document.get("generator"),
+            "generator_version": None if upgraded else document.get("generatorVersion"),
             "title_block": _expanded_title_block(document),
         }
         if kind == "board":
@@ -87,17 +93,20 @@ def _document_card(
 
 
 def card_from_project_member(
-    member: Mapping[str, Any], board_facts: Optional[Mapping[str, Any]] = None
+    member: Mapping[str, Any],
+    upgraded_from: Callable[[str], Optional[int]],
+    board_facts: Optional[Mapping[str, Any]] = None,
 ) -> dict[str, Optional[dict]]:
     """The card's ``schematic`` and ``pcb`` dicts from a ``prism.project.a0`` member.
 
     The field map's "Card" rule: the root schematic's and board's header fields
     and expanded title block. Board size and thickness come from ``kicad-cli``
-    (ADR §2.1) and are passed in, not read from the member.
+    (ADR §2.1) and are passed in, not read from the member. ``upgraded_from`` is
+    ``BundleRead.upgraded_from``.
     """
     return {
-        "schematic": _document_card(member, "root-schematic"),
-        "pcb": _document_card(member, "board", board_facts),
+        "schematic": _document_card(member, "root-schematic", upgraded_from),
+        "pcb": _document_card(member, "board", upgraded_from, board_facts),
     }
 
 
