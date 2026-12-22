@@ -9,7 +9,8 @@ through ``${KIPRJMOD}`` to the bundled repository models and through
 named ``components.glb`` (cli-spec.md §5.2.4). Results are cached by the
 source board's blob id, the repository model blobs, the commits of the
 submodules (whose models are expanded only at materialization), the
-generator's KiCad version and models procedure (ADR §4.4).
+generator's KiCad version and models procedure (ADR §4.4), and what each path
+variable the board uses points at, down to the files where those can change.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ from typing import Any, Callable, Mapping
 
 from app.core.file_touch import touch_used
 from app.core.config import settings
-from app.services import kicad_libraries, kicad_tools, kicad_variables
+from app.services import kicad_libraries, kicad_tools, kicad_variables, model_files
 from app.services.design_bundle.archive import Archive, BundleInvalid
 from app.services.design_bundle.generator import Generator
 from app.services.design_bundle.kicad_steps import KicadStepFailed
@@ -85,6 +86,12 @@ def referenced_variables(archive: Archive) -> kicad_variables.Referenced:
     """The path variables the board's models and the project's drawing sheets name."""
 
     return kicad_variables.referenced(*_documents(archive))
+
+
+def model_references(archive: Archive) -> model_files.References:
+    """The model paths the board's placements name through a variable."""
+
+    return model_files.references(*_documents(archive))
 
 
 def missing_models(archive: Archive, libraries: kicad_libraries.Snapshot) -> dict[str, int]:
@@ -205,6 +212,7 @@ def cache_key(
     generator: Generator,
     tool_version: str = "",
     libraries: Mapping[str, str | None] | None = None,
+    files: Mapping[str, str] | None = None,
 ) -> str:
     board = record["config"].get("board")
     entries = record["entries"]
@@ -229,6 +237,10 @@ def cache_key(
         # mounted: a library added, moved to another commit or removed changes the models, and
         # one the board does not use changes nothing.
         material["libraries"] = sorted(libraries.items())
+    if files:
+        # The model files themselves, where the folder can change in place. Absent for a board
+        # that uses none, so its earlier entries still hold.
+        material["library_files"] = sorted(files.items())
     return hashlib.sha256(json.dumps(material, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
@@ -240,17 +252,23 @@ def export_components_glb(
     *,
     cancel: Callable[[], None] | None = None,
     libraries: Mapping[str, str | None] | None = None,
+    files: Mapping[str, str] | None = None,
+    reuse: bool = True,
 ) -> tuple[Path, bool]:
-    """``$JOB/models/components.glb`` for the record's board; returns ``(path, cache_hit)``."""
+    """``$JOB/models/components.glb`` for the record's board; returns ``(path, cache_hit)``.
+
+    ``reuse=False`` exports even when the cache has the GLB, and replaces it: a
+    Regenerate is asked for because the stored one looks wrong.
+    """
 
     from app.services.design_bundle.kicad_steps import worker_kicad_version
 
-    key = cache_key(record, generator, worker_kicad_version(), libraries)
+    key = cache_key(record, generator, worker_kicad_version(), libraries, files)
     cached = cache_root() / f"{key}.glb"
     output_dir = work / "models"
     output_dir.mkdir(parents=True, exist_ok=True)
     output = output_dir / GLB_NAME
-    if cached.is_file():
+    if reuse and cached.is_file():
         shutil.copyfile(cached, output)
         touch_used(cached)
         return output, True

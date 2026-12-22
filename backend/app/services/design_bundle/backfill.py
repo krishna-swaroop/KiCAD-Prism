@@ -28,6 +28,10 @@ resolves now that files are attributed by anchor only, an invalid committed
 ``.prism.json``, or an anchor missing from the tree. It flags; it never picks
 a file (decisions.md, revision key item 7). A HEAD is keyed for its flags again
 only when the commit or the project's paths change.
+
+It also exports a HEAD's parts again when a KiCad library its board uses
+changed: at once when a binding did, and within ``FILES_CHECK_SECONDS`` when
+only files under a folder did, for the boards that use such a folder.
 """
 
 from __future__ import annotations
@@ -35,6 +39,7 @@ from __future__ import annotations
 import logging
 import subprocess
 import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
@@ -49,6 +54,10 @@ logger = logging.getLogger(__name__)
 
 #: Most commits keyed in one tick, so a tick stays short on a large workspace.
 MAX_KEYS_PER_TICK = 25
+#: How often a HEAD's model files are looked at again, and how many HEADs a tick looks at: a few
+#: stats per part, on a mount that may be slow. More HEADs than fit take turns, longest unseen first.
+FILES_CHECK_SECONDS = 600
+MAX_FILE_CHECKS_PER_TICK = 10
 
 
 @dataclass
@@ -66,6 +75,8 @@ class BackfillState:
     unkeyable: set[tuple[str, str, str]] = field(default_factory=set)
     # Per project, the HEAD and the KiCad libraries bound when its models were last checked against them.
     libraries: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = field(default_factory=dict)
+    # Per project whose board uses a folder that can change in place, when its files were last looked at.
+    files: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass
@@ -76,6 +87,7 @@ class _Tick:
     state: BackfillState
     free: int
     connect: rows.Connect | None
+    libraries: kicad_libraries.Snapshot
 
     @property
     def busy(self) -> bool:
@@ -115,8 +127,9 @@ def tick(state: BackfillState, *, connect: rows.Connect | None = None) -> dict[s
     if not projects:
         return outcome
     with tempfile.TemporaryDirectory(prefix="prism-bundle-reuse-") as work:
-        run = _Tick(generator, Path(work), outcome, state, free, connect)
+        run = _Tick(generator, Path(work), outcome, state, free, connect, kicad_libraries.current())
         heads = {str(project["id"]): _head_pass(project, run) for project in projects if run.budget_left()}
+        _files_pass(projects, heads, run)
         if not run.busy and run.budget_left():
             _older_pass(projects, heads, run)
     return outcome
@@ -152,21 +165,48 @@ def _refresh_models(project_id: str, head: str, run: _Tick) -> None:
 
     Only HEAD is refreshed ahead of a request; older commits refresh when someone
     opens them. A HEAD is looked at again only when it or the bound libraries
-    changed, so a tick with nothing new costs nothing. Runs under the same slot
+    changed, so a tick with nothing new costs nothing; with no library declared
+    that is once, for the folders the environment sets. Runs under the same slot
     cap and priority as a build, and an interactive request preempts it.
     """
 
-    bound = kicad_libraries.current().bindings
-    if not bound:
-        return
+    bound = run.libraries.bindings
     seen = (head, tuple(sorted((name, binding.fingerprint) for name, binding in bound.items())))
     if run.state.libraries.get(project_id) == seen:
         return
     run.state.libraries[project_id] = seen
     run.outcome["keyed"] += 1
+    _check_models(project_id, head, run)
+
+
+def _files_pass(projects: list[Mapping[str, Any]], heads: Mapping[str, str | None], run: _Tick) -> None:
+    """Look again at the model files of HEADs whose boards use a folder that can change in place."""
+
+    known = {str(project["id"]) for project in projects}
+    run.state.files = {project_id: at for project_id, at in run.state.files.items() if project_id in known}
+    now = time.monotonic()
+    due = sorted(
+        (at, project_id, head) for project_id, at in run.state.files.items()
+        if now - at >= FILES_CHECK_SECONDS and (head := heads.get(project_id)) is not None
+    )
+    for _, project_id, head in due[:MAX_FILE_CHECKS_PER_TICK]:
+        if run.busy:
+            return
+        _check_models(project_id, head, run)
+
+
+def _check_models(project_id: str, head: str, run: _Tick) -> None:
+    """Queue a models refresh when the stored parts are outdated, and note whether to look at the files again."""
+
+    run.state.files.pop(project_id, None)
     try:
         opened = reader.open_revision(project_id, head)
-        if not reader.models_outdated(opened):
+        watched = reader.watches_files(opened, run.libraries)
+        if watched:
+            run.state.files[project_id] = time.monotonic()
+        if not reader.models_outdated(opened, snapshot=run.libraries, wait=True):
+            if watched:
+                reader.adopt_files(opened, run.libraries)
             return
         job_id = reader.refresh_models(
             opened, requested_by=jobs.BACKFILL_REQUESTED_BY, priority=jobs.BACKFILL_PRIORITY, head=True
