@@ -12,7 +12,7 @@ import {
   type ConnectionEnd, type Op, type SystemDocument, type SystemRecord, type SystemView, type TraceStart, type ViewConnector, type ViewOccurrence,
 } from "./api";
 import { ConnectorPins, PinMap } from "./pin-map";
-import { DeleteButton, Fact, Item, Section, Title } from "./rail-parts";
+import { Fact, Head, Item, Row, Section, Title } from "./rail-parts";
 import { connectorOf, endName } from "./sheet/rules";
 
 interface RailProps {
@@ -110,29 +110,26 @@ function BlockPanel({ record: { document }, board, canEdit, onSelect, onApply, o
   const { commit, revision, follow } = board.source;
   return (
     <>
+      <Head name={<Title label="Name" name={board.name} canEdit={canEdit} onRename={(name) => onApply([{ op: "rename-occurrence", id: board.id, name }])} />}
+        action={url ? <Button asChild variant="ghost" size="icon-sm" title="Open" aria-label="Open"><Link to={url}><ExternalLink /></Link></Button> : null} onDelete={canEdit ? () => onDelete(board.id) : undefined} />
       <Section>
-        <Title label="Name" name={board.name} canEdit={canEdit} onRename={(name) => onApply([{ op: "rename-occurrence", id: board.id, name }])} />
         {commit ? <Fact label="Commit"><span className="font-mono">{commit.slice(0, 7)}</span></Fact> : null}
         {revision !== undefined ? <Fact label="Revision">{revision}</Fact> : null}
         {board.status !== "ready" ? <Fact label="Status"><Badge variant="outline">{board.status}</Badge></Fact> : null}
         {board.kind !== "device" ? (
-          <Fact label="Watch for updates">
+          <Row label="Watch updates">
             <Switch aria-label="Watch for updates" checked={follow !== false} disabled={!canEdit}
               onCheckedChange={(on) => onApply([{ op: "set-follow", id: board.id, follow: on }])} />
-          </Fact>
+          </Row>
         ) : null}
-        {url ? <Button asChild variant="outline" size="sm"><Link to={url}><ExternalLink /> Open</Link></Button> : null}
       </Section>
       {board.connectors.length > 0 ? (
         <Section title={board.kind === "package" ? "Ports" : "Connectors"}>
           {board.connectors.map((c) => (
-            <Item key={c.name} onClick={() => onSelect(connectorKey(board.id, c.name))} detail={usage(document, board.id, c.name) || "—"}>
-              <span className="mr-2 font-mono font-medium">{c.name}</span><span className="text-muted-foreground">{c.mpn}</span>
-            </Item>
+            <Item key={c.name} code={c.name} onClick={() => onSelect(connectorKey(board.id, c.name))} detail={usage(document, board.id, c.name) || "—"}>{c.mpn}</Item>
           ))}
         </Section>
       ) : null}
-      <DeleteButton canEdit={canEdit} onClick={() => onDelete(board.id)} />
     </>
   );
 }
@@ -145,17 +142,15 @@ function ConnectorPanel({ record: { document }, view, board, connector, canEdit,
   const offered = view.subportSuggestions.filter((s) => here(s) && !subports.some((p) => p.pins.some((n) => s.pins.includes(n))));
   return (
     <>
+      <Head name={`${board.name} ${connector.name}`} kind="Connector" />
       <Section>
-        <h2 className="text-sm font-semibold">{`${board.name} ${connector.name}`}</h2>
         <Fact label="Part">{connector.mpn ?? "—"}</Fact>
         <Fact label="Pins">{connector.pinCount}</Fact>
       </Section>
       {connections.length > 0 ? (
         <Section title="Connections">
           {connections.map((c) => (
-            <Item key={c.id} onClick={() => onSelect(c.id)} detail={c.pins.length || "—"}>
-              {`${connectionName(c.id)}  ${endName(document, here(c.a) ? c.b : c.a)}`}
-            </Item>
+            <Item key={c.id} code={connectionName(c.id)} onClick={() => onSelect(c.id)} detail={c.pins.length || "—"}>{endName(document, here(c.a) ? c.b : c.a)}</Item>
           ))}
         </Section>
       ) : null}
@@ -200,18 +195,15 @@ function ConnectionPanel({ record: { document }, view, id, canEdit, onSelect, on
   const authored = document.connections?.some((c) => c.id === id && c.mapping);
   return (
     <>
+      <Head name={connectionName(id)} kind={connection.kind === "mate" ? "Mate" : "Link"} onDelete={canEdit ? () => onDelete(id) : undefined} />
       <Section>
-        <h2 className="flex items-center gap-2 text-sm font-semibold">
-          {connectionName(id)}
-          <Badge variant="outline">{connection.kind === "mate" ? "Mate" : "Link"}</Badge>
-        </h2>
         <Fact label="From"><button type="button" className="hover:underline" onClick={() => select(connection.a)}>{names.a}</button></Fact>
         <Fact label="To"><button type="button" className="hover:underline" onClick={() => select(connection.b)}>{names.b}</button></Fact>
         {connection.kind === "link" ? (
-          <Fact label="Harness">
+          <Row label="Harness">
             {harness ? <Button size="xs" variant="outline" onClick={() => onOpenHarness(harness.id)}><Cable /> {harness.name}</Button>
-              : canEdit ? <Button size="xs" variant="outline" onClick={() => onNewHarness([id])}><Plus /> Create harness</Button> : "—"}
-          </Fact>
+              : canEdit ? <Button size="xs" variant="outline" onClick={() => onNewHarness([id])}><Plus /> Create harness</Button> : <span className="pl-2.5">—</span>}
+          </Row>
         ) : null}
         <Fact label="Joined pins">{connection.status === "pending" ? "…" : connection.pins.length}</Fact>
         {connection.basis ? (
@@ -227,7 +219,6 @@ function ConnectionPanel({ record: { document }, view, id, canEdit, onSelect, on
         <PinMap connection={connection} names={names} canEdit={canEdit} onMap={(mapping) => onApply([{ op: "set-mapping", id, mapping }])}
           onTrace={(pin) => onTrace({ at: connection.a.occ, conn: connection.a.conn, pin })} />
       </Section>
-      <DeleteButton canEdit={canEdit} onClick={() => onDelete(id)} />
     </>
   );
 }
@@ -239,15 +230,14 @@ function NamedPanel({ record: { document }, id, canEdit, onSelect, onApply, onDe
   const end = subport ? { occ: subport.occ, conn: subport.conn } : exported!.end;
   return (
     <>
+      <Head name={<Title label="Name" name={(subport ?? exported)!.name} canEdit={canEdit}
+        onRename={(name) => onApply([{ op: subport ? "rename-subport" : "rename-export", id, name }])} />} kind={subport ? "Sub-port" : "Export"} onDelete={canEdit ? () => onDelete(id) : undefined} />
       <Section>
-        <Title label="Name" name={(subport ?? exported)!.name} canEdit={canEdit}
-          onRename={(name) => onApply([{ op: subport ? "rename-subport" : "rename-export", id, name }])} />
         <Fact label={subport ? "Connector" : "Exports"}>
           <button type="button" className="hover:underline" onClick={() => onSelect(end.subport ?? connectorKey(end.occ, end.conn))}>{endName(document, end)}</button>
         </Fact>
         {subport ? <Fact label="Pins">{subport.pins.join(", ")}</Fact> : null}
       </Section>
-      <DeleteButton canEdit={canEdit} onClick={() => onDelete(id)} />
     </>
   );
 }
@@ -256,8 +246,9 @@ function SuggestionPanel({ record: { document }, view, suggestion, canEdit, onSe
   const s = view.suggestions.find((x) => x.key === suggestion)!;
   const id = nextId("m", usedIds(document));
   return (
+    <>
+    <Head name="Suggested mate" />
     <Section>
-      <h2 className="flex items-center gap-2 text-sm font-semibold">Suggested mate</h2>
       <Fact label="From">{endName(document, s.a)}</Fact>
       <Fact label="To">{endName(document, s.b)}</Fact>
       <Fact label="Matching nets">{`${s.nets.agree} of ${s.nets.compared}`}</Fact>
@@ -268,5 +259,6 @@ function SuggestionPanel({ record: { document }, view, suggestion, canEdit, onSe
         </div>
       ) : null}
     </Section>
+    </>
   );
 }

@@ -4,6 +4,7 @@ import type { Op, SystemDocument, ViewHarness, ViewPin } from "../api";
 import { fitView } from "../use-system";
 import { preview } from "../working-copy";
 import { curve, groupMarks, wiringGeometry } from "./geometry";
+import { loom, stack } from "./loom";
 import { facings, joined, places, startOps, unrouted } from "./layout-model";
 import { deleteOps, groupOps, insertOps, netsDiffer, parsePoint, refusal } from "./model";
 import { pasteRows } from "./table-edits";
@@ -108,4 +109,32 @@ it("starts a layout: one bundle between two ends, a branch between more; deletin
   ]);
   const gone = deleteOps(shown(two), ["bp1"]);
   expect(after("ops" in gone ? gone.ops : [], two).bundles).toMatchObject([{ a: "c1", b: "c2", lengthMm: 200 }]);
+});
+
+it("draws every wire as one strand, and keeps the wires for one way out of a branch together", () => {
+  const more = preview(BASE, [
+    link("l2", "a", "c"), { op: "set-harness", id: "h1", links: ["l1", "l2"] },
+    add("wires", [4, 5, 6].map((n) => ({ a: cav("c1", String(n)), b: n === 5 ? cav("c2", "5") : cav("c3", String(n)) }))),
+  ]);
+  const laid = preview(more, startOps(more, shown(more)));
+  const h = shown(laid);
+  // Ways and wires as the engine gives them: c1 to the branch, then on to c2 or c3.
+  const by = (end: string) => h.bundles.find((b) => b.a === end)!.id;
+  for (const w of h.wires) w.route = [by(w.a.at), by(w.b.at)];
+  for (const b of h.bundles) b.wires = h.wires.filter((w) => w.route.includes(b.id)).map((w) => w.id);
+  const { strands, joins, runs } = loom(places(laid, h), h);
+  expect([strands.size, runs.length, joins.length]).toEqual([5, 3, 2]);
+  // From top to bottom where the trunk reaches the branch: first the wires for the upper end.
+  const lane = (id: string) => Number(strands.get(id)!.split("C")[2].trim().split(" ").at(-1));
+  const y = (end: string) => places(laid, h).find((p) => p.id === end)!.y;
+  const sorted = [...h.wires].sort((p, q) => lane(p.id) - lane(q.id)).map((w) => y(w.b.at));
+  expect(new Set(sorted).size).toBe(2);
+  expect(sorted).toEqual([...sorted].sort((p, q) => p - q));
+});
+
+it("stacks what is fitted to a connector behind its housing", () => {
+  const h = after([{ op: "set-harness-items", harness: "h1", list: "ends", ids: ["c1"], set: { accessories: [{ kind: "boot" }, { kind: "backshell" }] } }]);
+  const [c1, c2] = places(BASE, h);
+  expect(stack(c1)).toEqual([{ kind: "backshell", from: 0, to: 22 }, { kind: "boot", from: 22, to: 48 }]);
+  expect(stack(c2)).toEqual([]);
 });

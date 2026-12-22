@@ -8,41 +8,19 @@ import type { SystemDocument, ViewHarness } from "../api";
 import { useSvgViewport } from "../use-svg-viewport";
 import type { Point } from "./geometry";
 import { facings, joined, places, unrouted, type Place } from "./layout-model";
-import { designator, endTitle, mm } from "./model";
+import { Coverings, degrees, Fitted, LayoutDefs, Shape } from "./layout-symbols";
+import { girth, loom, STRAND } from "./loom";
+import { designator, endTitle, mm, WIRE_COLOURS } from "./model";
 
 type Drag =
   | { kind: "pan"; x: number; y: number; cx: number; cy: number; moved: boolean }
   | { kind: "item"; id: string; from: Point; start: Point; at: Point; moved: boolean }
   | { kind: "bundle"; from: string; at: Point; over: string | null };
 
-/** How thick a bundle is drawn, by its diameter. */
-const thickness = (diameter: number | null) => (diameter === null ? 10 : Math.min(36, Math.max(8, diameter * 2.5)));
 const line = (p: Point, q: Point) => `M${p.x} ${p.y}L${q.x} ${q.y}`;
-const degrees = (way: Point) => (Math.atan2(way.y, way.x) * 180) / Math.PI;
-const WRAP: Record<string, string | undefined> = { braid: "2 2", tape: "12 3" };
 const HALO = { paintOrder: "stroke", strokeWidth: 5, strokeLinejoin: "round" } as const;
-
-/** An end or inner part, drawn with the harness leaving to the right. */
-function Shape({ place, girth }: { place: Place; girth: number }) {
-  if (place.node) {
-    if (place.node.kind === "branch") return <circle r={girth / 2 + (place.node.coverings?.length ? 7 : 1)} />;
-    if (place.node.kind === "splice") return <rect x={-16} y={-girth / 2 - 3} width={32} height={girth + 6} rx={5} />;
-    if (place.node.kind === "resistor") return <><rect x={-18} y={-9} width={36} height={18} rx={3} /><path d="M-9 -9V9M-2 -9V9M8 -9V9" /></>;
-    return <><rect x={-18} y={-9} width={36} height={18} rx={3} /><path d="M10 -9V9" strokeWidth={4} /></>;
-  }
-  if (place.end!.kind === "terminal") return <><path d="M0 -5H-14V5H0Z" /><circle cx={-24} r={11} /><circle cx={-24} r={5} className="fill-background" /></>;
-  if (place.end!.kind === "lead") return <><path d="M0 -4H-12V4H0Z" /><path d="M-12 -2H-26M-12 2H-26" /></>;
-  const half = Math.min(34, Math.max(13, 9 + place.end!.pins.length * 0.4));
-  const neck = Math.min(half, girth / 2 + 3);
-  const teeth = Math.max(3, Math.floor(half / 5));
-  return (
-    <>
-      <path d={`M0 ${-neck}L-14 ${-half}V${half}L0 ${neck}Z`} />
-      <rect x={-46} y={-half} width={32} height={half * 2} rx={3} />
-      <path d={Array.from({ length: teeth }, (_, i) => `M-46 ${-half + ((i + 0.5) * half * 2) / teeth}H-52`).join("")} strokeWidth={2} />
-    </>
-  );
-}
+/** Undyed wires differ a little, so that they read as wires. */
+const SHADE = [0.95, 0.7, 0.82, 0.62];
 
 /** The harness as laid out: ends, branches and bundles. Drag from a place's dot to run a bundle. */
 export function LayoutCanvas({ document, harness, selected, lit, canEdit, fitRequest, cancelled, onSelect, onPlace, onBundle, onFit }: {
@@ -56,15 +34,19 @@ export function LayoutCanvas({ document, harness, selected, lit, canEdit, fitReq
   const all = settled.map((p): Place => (live?.kind === "item" && live.id === p.id ? { ...p, ...live.at } : p));
   const at = new Map(all.map((p) => [p.id, p]));
   const facing = facings(all, harness.bundles);
-  const girths = new Map(all.map((p) => [p.id, Math.max(10, ...harness.bundles.filter((b) => b.a === p.id || b.b === p.id).map((b) => thickness(b.diameterMm)))]));
+  const girths = new Map(all.map((p) => [p.id, Math.max(10, ...harness.bundles.filter((b) => b.a === p.id || b.b === p.id).map(girth))]));
+  const { runs, joins, strands } = loom(all, harness);
   const loose = unrouted(harness);
   const [xs, ys] = [settled.map((p) => p.x), settled.map((p) => p.y)];
   const bounds = settled.length ? {
-    x: Math.min(...xs) - 210, y: Math.min(...ys) - 90, w: Math.max(...xs) - Math.min(...xs) + 420, h: Math.max(...ys) - Math.min(...ys) + 180,
+    x: Math.min(...xs) - 160, y: Math.min(...ys) - 90, w: Math.max(...xs) - Math.min(...xs) + 320, h: Math.max(...ys) - Math.min(...ys) + 180,
   } : null;
   const { host, camera, setCamera, world, viewBox } = useSvgViewport(bounds, { fitRequest, minZoom: 0.1, maxZoom: 4, fitPadding: 0.92, maxFitZoom: 1.5 });
   const wires = harness.wires.filter((w) => selected.includes(w.id));
-  const route = new Set(wires.flatMap((w) => w.route));
+  const followed = new Set(wires.map((w) => w.id));
+  const dimmed = (carried: string[]) => (lit && !carried.some((x) => lit.has(x)) ? 0.2 : 1);
+  // Coverings clear when a wire under them is being looked at.
+  const seeThrough = lit !== null || followed.size > 0;
   const why = (a: string, b: string) => (a === b ? "Same place" : joined(harness.bundles, a, b) ? "Already joined" : null);
 
   const hitOf = (event: ReactPointerEvent) => {
@@ -119,76 +101,105 @@ export function LayoutCanvas({ document, harness, selected, lit, canEdit, fitReq
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => set(null)}>
       {viewBox ? (
         <svg className="absolute inset-0 size-full" viewBox={viewBox}>
-          <defs>
-            <pattern id="formboard" width={50} height={50} patternUnits="userSpaceOnUse"><circle cx={25} cy={25} r={1.2} className="fill-border" /></pattern>
-          </defs>
-          <rect x={-1e5} y={-1e5} width={2e5} height={2e5} fill="url(#formboard)" />
+          <LayoutDefs />
+          <rect x={-1e5} y={-1e5} width={2e5} height={2e5} fill="url(#hl-board)" />
           {loose.map(({ a, b, wires: carried }) => {
             const [p, q] = [at.get(a), at.get(b)];
             if (!p || !q) return null;
             return (
-              <g key={`${a} ${b}`} pointerEvents="none" opacity={lit && !carried.some((x) => lit.has(x)) ? 0.2 : 1}>
+              <g key={`${a} ${b}`} pointerEvents="none" opacity={dimmed(carried)}>
                 <path d={line(p, q)} strokeWidth={1.5} strokeDasharray="6 5" className="stroke-warning" />
                 <text x={(p.x + q.x) / 2} y={(p.y + q.y) / 2 - 6} fontSize={11} textAnchor="middle" style={HALO} className="select-none fill-warning stroke-background">{carried.length}</text>
               </g>
             );
           })}
-          {/* All the edges, then all the tubes, so that bundles run into each other where they meet. */}
-          {(["edge", "tube"] as const).map((layer) => (
-            <g key={layer}>
-              {harness.bundles.map((b) => {
-                const [p, q] = [at.get(b.a), at.get(b.b)];
-                if (!p || !q) return null;
-                const width = thickness(b.diameterMm);
-                const dim = lit && !b.wires.some((x) => lit.has(x)) ? 0.2 : 1;
-                if (layer === "edge") {
-                  const on = selected.includes(b.id) || route.has(b.id);
-                  return <path key={b.id} d={line(p, q)} opacity={dim} strokeWidth={width + (on ? 8 : 3)} strokeLinecap="round" className={on ? "stroke-primary" : "stroke-foreground/70"} />;
-                }
-                const cover = b.coverings?.[0]?.kind;
-                return (
-                  <g key={b.id} data-item={b.id} className="cursor-pointer" opacity={dim}>
-                    <path d={line(p, q)} stroke="transparent" strokeWidth={width + 14} />
-                    <path d={line(p, q)} strokeWidth={width} strokeLinecap="round" className="stroke-muted" />
-                    {cover ? <path d={line(p, q)} strokeWidth={width} strokeDasharray={WRAP[cover]} className="stroke-muted-foreground/60" /> : null}
-                  </g>
-                );
-              })}
+          {runs.map(({ bundle: b, from, to, width }) => (
+            <g key={b.id} data-item={b.id} className="cursor-pointer" opacity={dimmed(b.wires)}>
+              <path d={line(from, to)} stroke="transparent" strokeWidth={width + 16} />
+              {selected.includes(b.id) ? <path d={line(from, to)} strokeWidth={width + 16} strokeLinecap="round" className="stroke-primary/45" /> : null}
+              {b.wires.length ? null : <path d={line(from, to)} strokeWidth={width} strokeDasharray="10 6" className="stroke-muted-foreground/60" />}
             </g>
           ))}
+          {/* What wires lie on: all the edges, then all the fills, so that one bundle runs into the next. */}
+          {([["stroke-foreground/55", 5], ["stroke-background", 2]] as const).map(([look, more]) => (
+            <g key={look} pointerEvents="none" className={look} opacity={lit ? 0.35 : 1}>
+              {runs.map((r) => (r.bundle.wires.length ? <path key={r.bundle.id} d={line(r.from, r.to)} strokeWidth={r.width + more} /> : null))}
+              {joins.map((j, i) => <path key={i} d={j.d} fill="none" strokeWidth={j.width + more} />)}
+            </g>
+          ))}
+          <g pointerEvents="none" fill="none" strokeLinecap="round">
+            {harness.wires.map((w, i) => {
+              const d = strands.get(w.id);
+              if (!d) return null;
+              const colour = w.color ? WIRE_COLOURS[w.color] ?? w.color : null;
+              const faded = lit ? !lit.has(w.id) : followed.size > 0 && !followed.has(w.id);
+              return (
+                <g key={w.id} opacity={faded ? 0.22 : 1}>
+                  <path d={d} strokeWidth={STRAND + 0.9} className="stroke-background" />
+                  <path d={d} strokeWidth={STRAND} style={colour ? { stroke: colour } : { strokeOpacity: SHADE[i % SHADE.length] }} className={colour ? undefined : "stroke-muted-foreground"} />
+                  {w.stripe ? <path d={d} strokeWidth={STRAND * 0.45} strokeDasharray="7 6" strokeLinecap="butt" style={{ stroke: WIRE_COLOURS[w.stripe] ?? w.stripe }} /> : null}
+                </g>
+              );
+            })}
+            {harness.wires.map((w) => (followed.has(w.id) && strands.has(w.id) ? (
+              <g key={w.id}>
+                <path d={strands.get(w.id)} strokeWidth={8} className="stroke-background" />
+                <path d={strands.get(w.id)} strokeWidth={5.5} className="stroke-primary" />
+                {w.color ? <path d={strands.get(w.id)} strokeWidth={STRAND} style={{ stroke: WIRE_COLOURS[w.color] ?? w.color }} /> : null}
+              </g>
+            ) : null))}
+          </g>
+          <g pointerEvents="none">
+            {runs.map((r) => (r.bundle.coverings?.length ? <Coverings key={r.bundle.id} run={r} opacity={seeThrough ? 0.25 : 1} /> : null))}
+          </g>
+          {/* A covered branch is one moulded piece over all its ways out. */}
+          <g pointerEvents="none" fill="none" strokeLinecap="round" opacity={seeThrough ? 0.25 : 1}>
+            {([["stroke-foreground/60", 11], ["stroke-secondary", 8.5]] as const).map(([look, more]) => (
+              <g key={look} className={look}>
+                {joins.map((j, i) => (at.get(j.node)?.node?.coverings?.length ? <path key={i} d={j.d} strokeWidth={j.width + more} /> : null))}
+              </g>
+            ))}
+            {joins.map((j, i) => (at.get(j.node)?.node?.coverings?.length ? <path key={i} d={j.d} strokeWidth={Math.max(2, j.width * 0.3)} className="stroke-foreground/15" /> : null))}
+          </g>
           {all.map((p) => {
             const on = selected.includes(p.id);
             const target = ghost !== null && !why(ghost.from, p.id);
             const way = facing.get(p.id)!;
-            const girth = girths.get(p.id)!;
-            const text = p.end ? { x: p.x - way.x * 62, y: p.y - way.y * 62 } : { x: p.x, y: p.y + girth / 2 + 12 };
-            const sideways = p.end !== undefined && Math.abs(way.x) > 0.5;
-            const anchor = !sideways ? "middle" : way.x > 0 ? "end" : "start";
-            const lift = p.end && !sideways ? (way.y > 0 ? -16 : 12) : 0;
+            const thick = girths.get(p.id)!;
+            const branch = p.node?.kind === "branch";
+            const lines = p.end ? [designator(p.id), endTitle(p.end).slice(0, 30), ...(p.end.part ? [p.end.part.slice(0, 30)] : [])] : [designator(p.id)];
+            // Clear of the housing, whichever way it is turned.
+            const reach = 54 + Math.abs(way.x) * (Math.max(...lines.map((l) => l.length)) * 3.1) + Math.abs(way.y) * lines.length * 7;
+            const text = p.end ? { x: p.x - way.x * reach, y: p.y - way.y * reach - lines.length * 7 + 11 } : { x: p.x, y: p.y + (branch ? thick / 2 : Math.max(12, thick / 2)) + 20 };
+            const tone = target ? "stroke-success" : on ? "stroke-primary" : "stroke-foreground/70";
             return (
               <g key={p.id} data-item={p.id} className={cn("group", canEdit ? "cursor-grab" : "cursor-pointer")}>
-                <g transform={`translate(${p.x} ${p.y}) rotate(${degrees(way)})`} strokeWidth={on || target ? 2.5 : 1.5}
-                  className={cn(p.node?.kind === "branch" ? "fill-muted" : "fill-secondary", target ? "stroke-success" : on ? "stroke-primary" : "stroke-foreground/70")}>
-                  <Shape place={p} girth={girth} />
+                {branch ? (
+                  <circle cx={p.x} cy={p.y} r={thick / 2 + 9} strokeWidth={2} strokeDasharray="4 4"
+                    className={cn("fill-transparent transition-opacity group-hover:opacity-100", target ? "stroke-success" : "stroke-primary", on || target ? "opacity-100" : "opacity-0")} />
+                ) : null}
+                <g transform={`translate(${p.x} ${p.y}) rotate(${degrees(way)})`} strokeWidth={on || target ? 2.4 : 1.4} className={cn("fill-secondary", tone)}>
+                  <Shape place={p} />
+                  {p.end ? <Fitted place={p} width={thick} /> : null}
                 </g>
-                <text x={text.x} y={text.y + lift + (p.end ? 0 : 6)} fontSize={p.end ? 13 : 11} textAnchor={anchor} style={HALO} className="select-none fill-foreground stroke-background font-semibold">{designator(p.id)}</text>
-                {p.end ? <text x={text.x} y={text.y + lift + 15} fontSize={11} textAnchor={anchor} style={HALO} className="select-none fill-muted-foreground stroke-background">{endTitle(p.end).slice(0, 30)}</text> : null}
+                {lines.map((l, i) => (
+                  <text key={i} x={text.x} y={text.y + i * 14} fontSize={i ? 11 : 13} textAnchor="middle" style={HALO}
+                    className={cn("select-none stroke-background", i ? "fill-muted-foreground" : "fill-foreground font-semibold")}>{l}</text>
+                ))}
                 {canEdit ? (
-                  <circle data-dot={p.id} cx={p.x} cy={p.end ? p.y : p.y - girth / 2 - 10} r={target ? 8 : 6} strokeWidth={1.5}
+                  <circle data-dot={p.id} cx={p.end ? p.x + way.x * 8 : p.x} cy={p.end ? p.y + way.y * 8 : p.y - (branch ? thick / 2 + 9 : 16)} r={target ? 8 : 6} strokeWidth={1.5}
                     className={cn("cursor-crosshair transition-opacity group-hover:opacity-100", target ? "fill-success stroke-background" : "fill-background stroke-primary", target || on || ghost?.from === p.id ? "opacity-100" : "opacity-0")} />
                 ) : null}
               </g>
             );
           })}
-          {harness.bundles.map((b) => {
-            const [p, q] = [at.get(b.a), at.get(b.b)];
-            if (!p || !q) return null;
+          {runs.map(({ bundle: b, from, to, way, width }) => {
             // Along the run, and never upside down.
-            const [from, to] = p.x <= q.x ? [p, q] : [q, p];
-            const angle = degrees({ x: to.x - from.x, y: to.y - from.y });
+            const angle = degrees(way.x < 0 ? { x: -way.x, y: -way.y } : way);
+            const clear = width / 2 + 9 + (b.coverings?.length ? 2 + b.coverings.length * 2 : 0);
             return (
-              <text key={b.id} data-item={b.id} transform={`translate(${(p.x + q.x) / 2} ${(p.y + q.y) / 2}) rotate(${angle})`} y={-thickness(b.diameterMm) / 2 - 8} fontSize={12} textAnchor="middle" style={HALO}
-                opacity={lit && !b.wires.some((x) => lit.has(x)) ? 0.2 : 1} className="cursor-pointer select-none stroke-background tabular-nums">
+              <text key={b.id} data-item={b.id} transform={`translate(${(from.x + to.x) / 2} ${(from.y + to.y) / 2}) rotate(${angle})`} y={-clear} fontSize={12} textAnchor="middle" style={HALO}
+                opacity={dimmed(b.wires)} className="cursor-pointer select-none stroke-background tabular-nums">
                 <tspan className={b.lengthMm === undefined ? "fill-warning font-medium" : "fill-foreground font-medium"}>{b.lengthMm === undefined ? "No length" : `${mm(b.lengthMm)} mm`}</tspan>
                 <tspan className="fill-muted-foreground">{`  ${b.designator} · ${b.wires.length} ${b.wires.length === 1 ? "wire" : "wires"}`}</tspan>
               </text>
