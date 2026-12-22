@@ -85,6 +85,11 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+async function chooseScope(label: string) {
+  fireEvent.click(screen.getByRole("combobox", { name: "Which parts" }));
+  fireEvent.click(await screen.findByRole("option", { name: label }));
+}
+
 describe("the parts list", () => {
   it("narrows to a group from the URL and lets it go", async () => {
     renderView("designer", "/?section=supply&partsOnly=out_of_stock");
@@ -171,11 +176,11 @@ describe("the parts list", () => {
   it("switches scope through the URL and asks for the other list", async () => {
     renderView();
     await screen.findByRole("button", { name: "LM358D" });
-    fireEvent.click(screen.getByRole("button", { name: "Tier 1" }));
+    await chooseScope("Tier 1");
     await waitFor(() => expect(mocked.listSupplyParts).toHaveBeenLastCalledWith("tier1", "", expect.anything(), "", 0, 50, "", ""));
     expect(search()).toContain("partsScope=tier1");
-    expect(screen.getByRole("button", { name: "Tier 1" }).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(screen.getByRole("button", { name: "Tracked and in projects" }));
+    expect(screen.getByRole("combobox", { name: "Which parts" }).textContent).toBe("Tier 1");
+    await chooseScope("Tracked and in projects");
     await waitFor(() => expect(mocked.listSupplyParts).toHaveBeenLastCalledWith("followed", "", expect.anything(), "", 0, 50, "", ""));
     expect(search()).not.toContain("partsScope");
   });
@@ -574,7 +579,8 @@ describe("the watch settings", () => {
   it("reads where parts are used when the In use scope is chosen, then reloads the list", async () => {
     mocked.listSupplyParts.mockResolvedValue({ items: [partRowFixture({ used_in: 3 })], total: 1, limit: 100, offset: 0, next_offset: null, forecast_state: {} });
     renderView();
-    fireEvent.click(await screen.findByRole("button", { name: "In use" }));
+    await screen.findByRole("button", { name: "LM358D" });
+    await chooseScope("In use");
     expect(search()).toContain("partsScope=in_use");
     await waitFor(() => expect(mocked.refreshSupplyUsage).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(mocked.listSupplyParts).toHaveBeenCalledWith("in_use", "", expect.anything(), "", 0, 50, "", ""));
@@ -586,7 +592,7 @@ describe("the watch settings", () => {
   it("does not read usage for the other scopes", async () => {
     renderView();
     await screen.findByRole("button", { name: "LM358D" });
-    fireEvent.click(screen.getByRole("button", { name: "Tier 1" }));
+    await chooseScope("Tier 1");
     await waitFor(() => expect(mocked.listSupplyParts).toHaveBeenCalledWith("tier1", "", expect.anything(), "", 0, 50, "", ""));
     expect(mocked.refreshSupplyUsage).not.toHaveBeenCalled();
   });

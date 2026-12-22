@@ -65,10 +65,10 @@ export function ProjectPartsList({ projectId, variant, boards, currency, selecte
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
         {chips.length > 0 ? (
-          <div role="group" aria-label="Needs a look" className="flex gap-1">
+          <div role="group" aria-label="Needs a look" className="flex flex-wrap gap-1">
             {chips.map((item) => (
-              <Button key={item.key} size="sm" variant={chip === item.key ? "secondary" : "ghost"} aria-pressed={chip === item.key} onClick={() => narrow(setChip)(chip === item.key ? null : item.key)}>
-                {labels.get(item.key)}<span className="tabular-nums text-muted-foreground">{item.count.toLocaleString()}</span>
+              <Button key={item.key} size="sm" variant={chip === item.key ? "default" : "outline"} aria-pressed={chip === item.key} onClick={() => narrow(setChip)(chip === item.key ? null : item.key)}>
+                {labels.get(item.key)}<span className="tabular-nums opacity-70">{item.count.toLocaleString()}</span>
               </Button>
             ))}
           </div>
