@@ -34,6 +34,7 @@ from app.services.job_kinds import JobKind, JobSubject, memory_units, repository
 from app.services.job_runtime import (
     JobContext,
     JobResult,
+    JobWaiting,
     PermanentJobError,
     RetryableJobError,
 )
@@ -347,7 +348,7 @@ def _open_bundle(project_id: str, commit: str, view: str, requested_by: str):
     try:
         return consumer.bundle_read("RENDER_VIEW", project_id, commit, paths, requested_by=requested_by)
     except DesignDataPending as error:
-        raise RetryableJobError(str(error), code="design-data-pending", retry_after_seconds=30) from error
+        raise JobWaiting(str(error), code="design-data-pending", retry_after_seconds=30) from error
     except DesignDataFailed as error:
         raise PermanentJobError(str(error), code="design-data-failed") from error
 

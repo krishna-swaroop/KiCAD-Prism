@@ -38,7 +38,7 @@ from app.services.design_bundle.errors import DesignDataFailed, DesignDataPendin
 from app.services.design_checks import evidence, report
 from app.services.design_query import revision as design_revision
 from app.services.job_kinds import JobKind, JobSubject, memory_units, repository_lock
-from app.services.job_runtime import JobContext, JobResult, PermanentJobError, RetryableJobError
+from app.services.job_runtime import JobContext, JobResult, JobWaiting, PermanentJobError, RetryableJobError
 from app.services.workspace_service import workspace
 
 logger = logging.getLogger(__name__)
@@ -428,7 +428,7 @@ def _run(context: JobContext, payload: Mapping[str, Any]) -> dict[str, dict[str,
         needed = [board_member] if board_member and "drc" in kinds else []
         read = consumer.bundle_read("DESIGN_CHECKS", project_id, commit, [PROJECT_MEMBER, *needed], requested_by=requested_by)
     except DesignDataPending as error:
-        raise RetryableJobError(str(error), code="design-data-pending", retry_after_seconds=30) from error
+        raise JobWaiting(str(error), code="design-data-pending", retry_after_seconds=30) from error
     except DesignDataFailed as error:
         raise PermanentJobError(str(error), code="design-data-failed") from error
     if sources.dru_hash != payload.get("dru_hash"):
