@@ -36,6 +36,10 @@ export function pointName(e: WireEnd): string {
 /** What an end is called next to its designator. */
 export const endTitle = (e: ViewEnd) => e.label ?? e.name ?? END_NAMES[e.kind];
 
+/** What a pin goes by: its net, or what its unit calls it. */
+export const pinTitle = (pin: { number: string; name: string | null; net: string | null }) =>
+  (!unconnected(pin.net) ? leaf(pin.net) : pin.name && pin.name !== pin.number ? pin.name : "");
+
 /** The net a point is on, from its board or from the wires on it. */
 export function netAt(h: ViewHarness, e: WireEnd): string | null {
   const net = pinOf(h, e)?.net;

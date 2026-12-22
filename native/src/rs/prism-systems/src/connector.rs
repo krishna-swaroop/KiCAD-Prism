@@ -38,6 +38,20 @@ pub struct Pin {
     pub net_in_package: Option<String>,
 }
 
+impl Pin {
+    /// What a bought-in unit calls it, when that says more than its number. A board's pin goes by
+    /// its net: the symbol's `NC` on a pin without one is no signal.
+    pub fn own_name(&self) -> Option<&str> {
+        own_name(self.name.as_deref().filter(|_| self.device), &self.number)
+    }
+}
+
+/// A pin's name, unless it is blank or only repeats the number.
+pub fn own_name<'a>(name: Option<&'a str>, number: &str) -> Option<&'a str> {
+    name.map(str::trim)
+        .filter(|n| !n.is_empty() && *n != number)
+}
+
 /// A pad in the connector's footprint (library) frame, mm.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Pad {

@@ -381,12 +381,23 @@ fn wire_out(
         net.filter(|n| connected(Some(n)))
             .map(|n| short(n).to_owned())
     };
+    // Without a net: what a patch pin carries, so that a signal keeps its name from harness to
+    // harness, or else what a bought-in unit calls its pin.
+    let through = |end: &WireEnd| {
+        let patch = work.patch(work.harness.end(&end.at)?)?;
+        crate::derive::patches::signal(work.cx, patch, end.cavity.as_deref()?)
+    };
+    let named = |end: &WireEnd| work.pin(end)?.own_name().map(str::to_owned);
     WireOut {
         designator: designator(&wire.id),
         signal: own(&wire.a)
             .or_else(|| own(&wire.b))
             // A net no board names is labelled by a pin, which says nothing here.
-            .or_else(|| net.filter(|n| !n.nets.is_empty()).map(|n| n.label.clone())),
+            .or_else(|| net.filter(|n| !n.nets.is_empty()).map(|n| n.label.clone()))
+            .or_else(|| through(&wire.a))
+            .or_else(|| through(&wire.b))
+            .or_else(|| named(&wire.a))
+            .or_else(|| named(&wire.b)),
         net: net.map(|n| n.id.clone()),
         gauge: work.awg(wire),
         cut_from: work.cut_from(wire).map(str::to_owned),

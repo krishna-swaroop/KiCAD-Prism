@@ -1,0 +1,141 @@
+//! What a bought-in unit calls its pins, from its pin list to wires, patch connectors and traces.
+
+use prism_systems::document::Document;
+use prism_systems::ops::apply;
+use prism_systems::sources::Sources;
+use prism_systems::trace::{Start, search, trace};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+fn with(doc: &Document, ops: Value) -> Result<Document, String> {
+    let ops: Vec<Value> = serde_json::from_value(ops).expect("ops");
+    apply(doc, &ops, "someone", "2026-01-01T00:00:00Z").map_err(|e| e.detail)
+}
+
+fn unit(id: &str, pins: Value) -> Value {
+    let count = pins.as_array().unwrap().len();
+    json!({ "op": "add-occurrence", "id": id, "name": id.to_uppercase(), "kind": "device",
+        "connectors": [{ "name": "J1", "pinCount": count, "pins": pins }] })
+}
+
+fn pins(names: &[(&str, &str)]) -> Value {
+    names
+        .iter()
+        .map(|(number, name)| match *name {
+            "" => json!({ "number": number }),
+            name => json!({ "number": number, "name": name }),
+        })
+        .collect()
+}
+
+/// A wheel linked to a hub through a patch connector, a harness on each side.
+fn linked() -> Document {
+    let end = |occ| json!({ "occ": occ, "conn": "J1" });
+    with(
+        &Document::empty(),
+        json!([
+            unit("wheel", pins(&[("A", "PWR_28V"), ("B", ""), ("c", "TACH")])),
+            unit("hub", pins(&[("1", "1"), ("2", "RETURN"), ("3", "SPEED")])),
+            { "op": "connect", "id": "l1", "kind": "link", "a": end("wheel"), "b": end("hub") },
+            { "op": "set-mapping", "id": "l1", "mapping": { "A": "1", "B": "2", "c": "3" } },
+            { "op": "add-patch", "id": "pc1", "name": "PC1", "pinCount": 3 },
+            { "op": "set-through", "id": "l1", "through": [{ "patch": "pc1", "half": "a" }] },
+            { "op": "set-patch-pins", "id": "pc1", "pins": { "1": [{ "link": "l1", "pin": "A" }],
+                "2": [{ "link": "l1", "pin": "B" }], "3": [{ "link": "l1", "pin": "c" }] } },
+            { "op": "add-harness", "id": "h1", "name": "Near", "links": [{ "link": "l1", "to": "pc1" }] },
+            { "op": "add-harness", "id": "h2", "name": "Far", "links": [{ "link": "l1", "from": "pc1" }] }
+        ]),
+    )
+    .expect("it applies")
+}
+
+/// `linked` with every proposed wire made.
+fn wired() -> Document {
+    let doc = linked();
+    let view = json!(prism_systems::view(&doc, &Sources::default()));
+    let ops: Value = view["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| {
+            let wires: Value = h["proposed"].as_array().unwrap().iter()
+                .map(|w| json!({ "a": w["a"], "b": w["b"] })).collect();
+            json!({ "op": "add-harness-items", "harness": h["id"], "list": "wires", "items": wires })
+        })
+        .collect();
+    with(&doc, ops).expect("wires")
+}
+
+#[test]
+fn a_units_pin_names_are_what_its_wires_carry_on_both_sides_of_a_patch_connector() {
+    let before = json!(prism_systems::view(&linked(), &Sources::default()));
+    assert_eq!(before["harnesses"][0]["proposed"][0]["signal"], "PWR_28V");
+    let view = json!(prism_systems::view(&wired(), &Sources::default()));
+    for h in view["harnesses"].as_array().unwrap() {
+        let carried: Vec<&str> = h["wires"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w["signal"].as_str().unwrap())
+            .collect();
+        // The link's first unit names a signal, and the other one what that leaves unnamed.
+        assert_eq!(carried, ["PWR_28V", "RETURN", "TACH"]);
+    }
+    let on: Vec<&Value> = view["patches"][0]["pins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| &p["net"])
+        .collect();
+    assert_eq!(on, ["PWR_28V", "RETURN", "TACH"]);
+    // Two makers calling one pin differently is not a conflict of nets.
+    assert_eq!(
+        view["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["severity"] == "error")
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn a_units_pin_is_found_and_traced_by_its_name() {
+    let (doc, none) = (wired(), BTreeMap::new());
+    let found = search(&doc, &Sources::default(), &none, "tach", 10);
+    assert_eq!(found.total, 1);
+    assert_eq!(
+        (found.nets[0].label.as_str(), &found.nets[0].names),
+        ("J1 c TACH", &vec!["SPEED".to_owned()])
+    );
+    let start = Start {
+        at: "wheel".into(),
+        conn: Some("J1".into()),
+        pin: Some("c".into()),
+        ..Start::default()
+    };
+    let trace = trace(&doc, &Sources::default(), &none, &start, &[]).unwrap();
+    assert_eq!(trace.names, ["TACH", "SPEED"]);
+}
+
+#[test]
+fn a_pin_list_is_whole_and_names_each_pin_once() {
+    let refused = |c: Value| {
+        let op = json!([{ "op": "add-occurrence", "id": "u", "name": "U", "kind": "device", "connectors": [c] }]);
+        with(&Document::empty(), op).unwrap_err()
+    };
+    let one = |pins: Value| json!({ "name": "J1", "pinCount": 2, "pins": pins });
+    assert_eq!(
+        refused(one(pins(&[("1", "")]))),
+        "J1 has 2 pins and lists 1"
+    );
+    assert_eq!(
+        refused(one(pins(&[("1", ""), ("1", "X")]))),
+        "1 cannot name a pin of J1"
+    );
+    assert_eq!(
+        refused(one(pins(&[("1", ""), ("a/b", "X")]))),
+        "a/b cannot name a pin of J1"
+    );
+}

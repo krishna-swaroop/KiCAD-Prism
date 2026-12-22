@@ -9,7 +9,7 @@ import {
 import { patchName } from "./patch";
 import { preview } from "../working-copy";
 import { numberer } from "./edits";
-import { designator, items, leaf, removeItems, unconnected } from "./model";
+import { designator, items, leaf, pinTitle, removeItems, unconnected } from "./model";
 import { endsOf, linkOf, otherHalf, sameStretch, stopKey, stopsOf, stretch, stretchKey } from "./stretches";
 
 /** One wire a link asks for: the pin at each end, and its net. */
@@ -30,10 +30,10 @@ const isLinked = (e: HarnessEnd) => e.kind === "connector" || e.kind === "patch"
 
 /** The pins each link joins, by the engine's answer fitted to the document. */
 export function linkPins(view: Pick<SystemView, "connections">): Map<string, LinkPin[]> {
-  return new Map(view.connections.filter((c) => c.kind === "link").map((c) => [c.id, c.pins.map((p) => ({
-    a: p.a.number, b: p.b.number, net: leaf([p.a.net, p.b.net].find((n) => !unconnected(n))),
-    ends: [p.a.net, p.b.net].map((n) => (unconnected(n) ? "" : leaf(n))) as [string, string],
-  }))]));
+  return new Map(view.connections.filter((c) => c.kind === "link").map((c) => [c.id, c.pins.map((p) => {
+    const ends: [string, string] = [pinTitle(p.a), pinTitle(p.b)];
+    return { a: p.a.number, b: p.b.number, net: leaf([p.a.net, p.b.net].find((n) => !unconnected(n))) || ends[0] || ends[1], ends };
+  })]));
 }
 
 /** The links whose boards are still being read, so whether they are mapped is not known. */

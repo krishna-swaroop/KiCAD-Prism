@@ -2,13 +2,14 @@
 
 use super::{Batch, MAX_NAME, Op, Step, name, position, reject, text};
 use crate::assembly::{Assembly, Part};
-use crate::document::{Kind, Section, TypedConnector};
+use crate::document::{Kind, Section, TypedConnector, TypedPin};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
 /// The most connectors and pins a typed device has.
 const MAX_CONNECTORS: usize = 200;
 const MAX_PINS: u32 = 2000;
+const MAX_PIN: usize = 40;
 
 fn items<'a>(op: &'a Op, what: &str) -> Step<&'a serde_json::Map<String, Value>> {
     op.get("items")
@@ -129,6 +130,9 @@ pub(super) fn connectors(value: Option<&Value>) -> Step<Vec<TypedConnector>> {
                 format!("{} needs 1 to {MAX_PINS} pins", c.name),
             ));
         }
+        if let Some(pins) = &c.pins {
+            check_pins(c, pins)?;
+        }
         if let Some(at) = &c.at {
             let long = at.normal.iter().map(|v| v * v).sum::<f64>().sqrt();
             if (long - 1.0).abs() > 1e-3 || at.point_mm.iter().any(|v| v.abs() > 1e6) {
@@ -152,6 +156,34 @@ pub(super) fn connectors(value: Option<&Value>) -> Step<Vec<TypedConnector>> {
         ));
     }
     Ok(list)
+}
+
+fn check_pins(c: &TypedConnector, pins: &[TypedPin]) -> Step {
+    if pins.len() != c.pin_count as usize {
+        return Err(reject(
+            "invalid",
+            format!(
+                "{} has {} pins and lists {}",
+                c.name,
+                c.pin_count,
+                pins.len()
+            ),
+        ));
+    }
+    let mut numbers = HashSet::new();
+    for p in pins {
+        text(Some(&json!(p.number)), "a pin's number", MAX_PIN)?;
+        if p.number.contains('/') || p.number.trim() != p.number || !numbers.insert(&p.number) {
+            return Err(reject(
+                "invalid",
+                format!("{} cannot name a pin of {}", p.number, c.name),
+            ));
+        }
+        if let Some(name) = &p.name {
+            text(Some(&json!(name)), "a pin's name", MAX_NAME)?;
+        }
+    }
+    Ok(())
 }
 
 /// Replace the connectors of a device that has no catalog part.

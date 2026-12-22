@@ -81,7 +81,7 @@ function SegmentView({ segment, depth, request, onSelect, onTrace }: {
         {sch ? <Button asChild variant="ghost" size="icon-xs"><Link to={sch} title="Schematic" aria-label={`Open ${segment.name} schematic`}><FileText /></Link></Button> : null}
         {pcb ? <Button asChild variant="ghost" size="icon-xs"><Link to={pcb} title="PCB" aria-label={`Open ${segment.name} PCB`}><CircuitBoard /></Link></Button> : null}
       </div>
-      <div className="font-mono [overflow-wrap:anywhere]">{segment.net ?? "No net"}</div>
+      <div className="font-mono [overflow-wrap:anywhere]">{segment.net ?? ([...new Set(segment.pins.flatMap((p) => (p.name && p.name !== p.number ? [p.name] : [])))].join(", ") || (segment.source.projectId ? "No net" : "No name"))}</div>
       <ul className="mt-1 space-y-0.5" aria-label={`${segment.name} pins`}>
         {pinLines(segment.pins).map((line) => (
           <li key={`${line.conn}${line.pins[0]}`} className="flex items-baseline justify-between gap-2">

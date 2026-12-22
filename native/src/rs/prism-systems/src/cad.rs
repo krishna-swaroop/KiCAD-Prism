@@ -198,17 +198,74 @@ fn names(route: &Route, harness: &Harness, bundle: &Bundle) -> bool {
     own.is_some_and(|b| b.trim().eq_ignore_ascii_case(&bundle.id))
 }
 
+/// Whether a bundle has the length CAD gives it.
+fn agree(bundle: &Bundle, length: f64) -> State {
+    let own = bundle.length_mm;
+    if own.is_some_and(|mm| (mm - length).abs() <= SAME_MM) {
+        State::Same
+    } else {
+        State::Changed
+    }
+}
+
+/// Take what the sketch says of each bundle over what the names of its curves do.
+fn reshape(bundles: &mut [Routed], harness: &Harness, sketch: &Sketch, shape: &Shape) {
+    // A curve that runs elsewhere now, or may, does not measure the bundle it was drawn for.
+    for (routed, bundle) in bundles.iter_mut().zip(&harness.bundles) {
+        let drawn = sketch.drawn.iter().find(|d| d.bundle == bundle.id);
+        let elsewhere = drawn.is_some_and(|d| {
+            shape.state == Standing::Held
+                || (shape.state == Standing::Behind && (&d.a, &d.b) != (&bundle.a, &bundle.b))
+        });
+        if elsewhere && routed.state != State::Ambiguous {
+            *routed = Routed {
+                state: State::Missing,
+                length_mm: None,
+                path: Vec::new(),
+                reason: None,
+                ..routed.clone()
+            };
+        }
+    }
+    // A sketch that reads as a harness says more than the names of its curves do.
+    if shape.bundles.is_empty() {
+        return;
+    }
+    for (routed, bundle) in bundles.iter_mut().zip(&harness.bundles) {
+        let own = shape
+            .bundles
+            .iter()
+            .find(|b| b.kept && b.id.as_ref() == Some(&bundle.id));
+        match own {
+            _ if routed.state == State::Ambiguous => {}
+            None if shape.state == Standing::Proposed => {
+                *routed = Routed {
+                    state: State::Broken,
+                    length_mm: None,
+                    path: Vec::new(),
+                    reason: Some("reshaped"),
+                    ..routed.clone()
+                }
+            }
+            Some(b) => {
+                if let Some(length) = b.length_mm {
+                    *routed = Routed {
+                        state: agree(bundle, length),
+                        length_mm: Some(length),
+                        path: vec![shape.points[&b.a], shape.points[&b.b]],
+                        reason: None,
+                        ..routed.clone()
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+}
+
 /// Compare every bundle of `harness` with the route named after it.
 pub fn compare(harness: &Harness, link: &Link) -> Compared {
     let shape = link.sketch.as_ref().map(|s| shape(harness, s));
-    let agree = |bundle: &Bundle, length: f64| {
-        let own = bundle.length_mm;
-        if own.is_some_and(|mm| (mm - length).abs() <= SAME_MM) {
-            State::Same
-        } else {
-            State::Changed
-        }
-    };
     let mut bundles: Vec<Routed> = harness
         .bundles
         .iter()
@@ -242,57 +299,8 @@ pub fn compare(harness: &Harness, link: &Link) -> Compared {
             }
         })
         .collect();
-    // A curve that runs elsewhere now, or may, does not measure the bundle it was drawn for.
     if let (Some(sketch), Some(shape)) = (&link.sketch, &shape) {
-        for (routed, bundle) in bundles.iter_mut().zip(&harness.bundles) {
-            let drawn = sketch.drawn.iter().find(|d| d.bundle == bundle.id);
-            let elsewhere = drawn.is_some_and(|d| {
-                shape.state == Standing::Held
-                    || (shape.state == Standing::Behind && (&d.a, &d.b) != (&bundle.a, &bundle.b))
-            });
-            if elsewhere && routed.state != State::Ambiguous {
-                *routed = Routed {
-                    state: State::Missing,
-                    length_mm: None,
-                    path: Vec::new(),
-                    reason: None,
-                    ..routed.clone()
-                };
-            }
-        }
-    }
-    // A sketch that reads as a harness says more than the names of its curves do.
-    if let Some(shape) = shape.as_ref().filter(|s| !s.bundles.is_empty()) {
-        for (routed, bundle) in bundles.iter_mut().zip(&harness.bundles) {
-            let own = shape
-                .bundles
-                .iter()
-                .find(|b| b.kept && b.id.as_ref() == Some(&bundle.id));
-            match own {
-                _ if routed.state == State::Ambiguous => {}
-                None if shape.state == Standing::Proposed => {
-                    *routed = Routed {
-                        state: State::Broken,
-                        length_mm: None,
-                        path: Vec::new(),
-                        reason: Some("reshaped"),
-                        ..routed.clone()
-                    }
-                }
-                Some(b) => {
-                    if let Some(length) = b.length_mm {
-                        *routed = Routed {
-                            state: agree(bundle, length),
-                            length_mm: Some(length),
-                            path: vec![shape.points[&b.a], shape.points[&b.b]],
-                            reason: None,
-                            ..routed.clone()
-                        }
-                    }
-                }
-                None => {}
-            }
-        }
+        reshape(&mut bundles, harness, sketch, shape);
     }
     let unmatched = link
         .routes

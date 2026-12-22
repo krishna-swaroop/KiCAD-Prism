@@ -135,7 +135,7 @@ function BlockPanel({ board, ...props }: RailProps & { board: ViewOccurrence }) 
         <SectionField id={board.id} document={document} canEdit={canEdit} onApply={onApply} />
         <AssemblyFact id={board.id} document={document} />
       </Section>
-      {typed ? <TypedConnectors id={board.id} connectors={typed} canEdit={canEdit} pointing={props.pointing} onPoint={props.onPoint} onApply={onApply} /> : null}
+      {typed ? <TypedConnectors id={board.id} document={document} connectors={typed} canEdit={canEdit} pointing={props.pointing} onPoint={props.onPoint} onApply={onApply} /> : null}
       {board.connectors.length > 0 ? (
         <Section title={typed ? "Used by" : board.kind === "package" ? "Ports" : "Connectors"}>
           {board.connectors.map((c) => (
@@ -188,8 +188,8 @@ function ConnectorPanel({ record: { document }, view, board, connector, canEdit,
         </Section>
       ) : null}
       {connector.pins.length > 0 ? (
-        <Section title="Nets">
-          <ConnectorPins pins={connector.pins} onTrace={(pin) => onTrace({ at: board.id, conn: connector.name, pin })} />
+        <Section title={board.kind === "device" ? "Pins" : "Nets"}>
+          <ConnectorPins pins={connector.pins} unit={board.kind === "device"} onTrace={(pin) => onTrace({ at: board.id, conn: connector.name, pin })} />
         </Section>
       ) : null}
     </>

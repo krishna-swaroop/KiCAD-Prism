@@ -109,7 +109,7 @@ export function connectorBus(pin: { occ: string; conn: string; side: Side; end: 
     const y = pin.end.y + PITCH * (i + 1);
     if ("pin" in row) {
       const sub = open ? memberOf.get(row.pin.number) : undefined;
-      const label = shortNet(row.pin.net) ?? `#${row.pin.number}`;
+      const label = shortNet(row.pin.net) ?? (row.pin.name || `#${row.pin.number}`);
       const labelX = trunkX + dir * (GRID + PITCH);
       entries.push({
         pin: row.pin.number, label, y, entry: [{ x: trunkX, y: y - GRID }, { x: trunkX + dir * GRID, y }],

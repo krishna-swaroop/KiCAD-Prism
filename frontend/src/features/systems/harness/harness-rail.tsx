@@ -11,7 +11,7 @@ import { cadProblem } from "./cad";
 import { EndParts } from "./end-parts";
 import { ChoiceField, ColourField, Coverings, NumberField, PartField, TextField, useAdded } from "./fields";
 import { BundleLengths, HarnessPanel, holding, type Wired } from "./harness-panel";
-import { COVERINGS, NODE_NAMES, SIDES, common, designator, endOf, endTitle, items, leaf, mm, nodeOf, pinOf, pointName, setItems, unconnected } from "./model";
+import { COVERINGS, NODE_NAMES, SIDES, common, designator, endOf, endTitle, items, mm, nodeOf, pinOf, pinTitle, pointName, setItems, unconnected } from "./model";
 import type { Missing } from "./missing";
 import { NetList } from "./net-list";
 import { PatchPanel } from "./patch-panel";
@@ -97,7 +97,8 @@ function WiresPanel({ harness, wires, canEdit, onSelect, onApply, onTrace, onDel
   const has = (key: string) => added(key) || wires.some((w) => { const v = w[key as keyof ViewWire]; return Array.isArray(v) ? v.length > 0 : v !== undefined; });
   const point = (side: "a" | "b") => {
     const [here, there] = side === "a" ? [one!.a, one!.b] : [one!.b, one!.a];
-    const own = pinOf(harness, here)?.net;
+    const pin = pinOf(harness, here);
+    const own = pin && pinTitle(pin);
     if (one!.core === "S" && endOf(harness, here.at)) return <ShieldEnd key={side} harness={harness} wire={one!} side={side} canEdit={canEdit} onApply={onApply} />;
     return (
       <div key={side}>
@@ -105,7 +106,7 @@ function WiresPanel({ harness, wires, canEdit, onSelect, onApply, onTrace, onDel
         <Row label="">
           <button type="button" className="min-w-0 pl-2.5 text-left hover:underline" onClick={() => onSelect([here.at])}>
             {endOf(harness, here.at) ? endTitle(endOf(harness, here.at)!) : NODE_NAMES[nodeOf(harness, here.at)?.kind ?? "splice"]}
-            {own && !unconnected(own) && leaf(own) !== one!.signal ? <span className="block text-muted-foreground"><NetName>{leaf(own)}</NetName></span> : null}
+            {own && own !== one!.signal ? <span className="block text-muted-foreground"><NetName>{own}</NetName></span> : null}
           </button>
         </Row>
       </div>
@@ -178,14 +179,15 @@ function PinPanel({ document, pins, missing, harness, end, number, canEdit, onSe
   const here = { at: end.id, cavity: number };
   const wires = harness.wires.filter((w) => point.wires.includes(w.id));
   const first = wires[0];
+  const unit = document.occurrences?.find((o) => o.id === end.occ)?.kind === "device";
   const asked = missing.flatMap((m) => (m.a.at === end.id && m.a.cavity === number ? [{ ...m, far: m.b }] : m.b.at === end.id && m.b.cavity === number ? [{ ...m, far: m.a }] : []));
   const there = first && (first.a.at === end.id && first.a.cavity === number ? first.b : first.a);
   return (
     <>
       <Head name={`${end.designator}-${number}`} kind="Pin" detail={<button type="button" className="hover:underline" onClick={() => onSelect([end.id])}>{endTitle(end)}</button>}
-        action={end.occ && end.conn && !unconnected(point.net) ? <Button size="xs" variant="outline" onClick={() => onTrace({ at: end.occ!, conn: end.conn!, pin: number })}><Waypoints /> Trace</Button> : null} />
+        action={end.occ && end.conn && (unit || !unconnected(point.net)) ? <Button size="xs" variant="outline" onClick={() => onTrace({ at: end.occ!, conn: end.conn!, pin: number })}><Waypoints /> Trace</Button> : null} />
       <Section>
-        <Row label="Net"><span className="pl-2.5"><NetName>{unconnected(point.net) ? "" : leaf(point.net)}</NetName></span></Row>
+        <Row label={unit ? "Name" : "Net"}><span className="pl-2.5"><NetName>{unit || !unconnected(point.net) ? pinTitle(point) : ""}</NetName></span></Row>
         {point.reserved ? <Fact label="Reserved"><Badge variant="warning">Do not connect</Badge></Fact> : null}
         {point.contact !== null || end.cavities?.[number]?.contact || wires.length ? <Cavity harness={harness} end={end} number={number} what="contact" inherited={point.contact} canEdit={canEdit} onApply={onApply} /> : null}
         {end.seals?.length || end.cavities?.[number]?.seal ? <Cavity harness={harness} end={end} number={number} what="seal" inherited={point.seal} canEdit={canEdit} onApply={onApply} /> : null}

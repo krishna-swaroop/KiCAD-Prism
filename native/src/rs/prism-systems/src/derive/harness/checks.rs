@@ -3,7 +3,7 @@
 use super::out::{EndOut, ProposedWire, WireOut};
 use super::parts::{combined_awg, on_cavity, takes_gauge};
 use super::{Findings, Shared, Work, intent, is_reserved, name_pairs, point_at};
-use crate::connector::Connector;
+use crate::connector::Pin;
 use crate::derive::nets::Union;
 use crate::derive::patches::place_name;
 use crate::derive::{Context, listed};
@@ -86,11 +86,7 @@ pub(super) fn links(
                 patch.pin_of(&link.id, pin).map(str::to_owned)
             }
         };
-        let net = |c: &Connector, n: &str| {
-            let net = c.pin(n)?.net.clone();
-            net.filter(|n| connected(Some(n)))
-                .map(|n| short(&n).to_owned())
-        };
+        let carries = |p: &str, q: &str| carried(ca.pin(p), cb.pin(q));
         // `x` and `y` are cavities here; `signal` is what they carry.
         let mut offer = |x: &str, y: &str, basis: &'static str, signal: Option<String>| {
             let (kx, ky) = ((a.clone(), x.to_owned()), (b.clone(), y.to_owned()));
@@ -125,7 +121,7 @@ pub(super) fn links(
             };
             if wiring.find(&point_at(h, &a, &x)) != wiring.find(&point_at(h, &b, &y)) {
                 open.push(format!("{x} to {y}"));
-                offer(&x, &y, "link", net(&ca, p).or_else(|| net(&cb, q)));
+                offer(&x, &y, "link", carries(p, q));
             }
         }
         if !open.is_empty() {
@@ -134,20 +130,31 @@ pub(super) fn links(
         // What the link's author mapped is what they want; only an unmapped link is guessed at.
         if mapping.is_empty() && stretch.from.is_none() && stretch.to.is_none() {
             for (x, y) in name_pairs(&ca, &cb) {
-                offer(&x, &y, "name", net(&ca, &x).or_else(|| net(&cb, &y)));
+                offer(&x, &y, "name", carries(&x, &y));
             }
             for pin in &ca.pins {
-                let used =
-                    |p: &crate::connector::Pin| connected(p.net.as_deref()) && !is_reserved(p);
+                let used = |p: &Pin| connected(p.net.as_deref()) && !is_reserved(p);
                 let other = cb.pin(&pin.number).filter(|p| used(p) && used(pin));
                 if other.is_some_and(|p| !same_direction(pin, p)) {
                     let n = &pin.number;
-                    offer(n, n, "number", net(&ca, n).or_else(|| net(&cb, n)));
+                    offer(n, n, "number", carries(n, n));
                 }
             }
         }
     }
     proposed
+}
+
+/// What a wire between two pins carries: a net of either, or what a unit calls its pin.
+fn carried(p: Option<&Pin>, q: Option<&Pin>) -> Option<String> {
+    let pins = [p, q].into_iter().flatten();
+    let net = |pin: &Pin| {
+        let net = pin.net.as_deref().filter(|n| connected(Some(n)))?;
+        Some(short(net).to_owned())
+    };
+    pins.clone()
+        .find_map(net)
+        .or_else(|| pins.clone().find_map(|p| p.own_name().map(str::to_owned)))
 }
 
 /// Says which joined pins of `stretch` have no wire here.
@@ -172,8 +179,8 @@ fn unwired(h: &Harness, stretch: &Stretch, open: &[String], findings: &mut Findi
 }
 
 /// Both pins send, or both receive: a wire between them would be a mistake.
-fn same_direction(a: &crate::connector::Pin, b: &crate::connector::Pin) -> bool {
-    let way = |p: &crate::connector::Pin| {
+fn same_direction(a: &Pin, b: &Pin) -> bool {
+    let way = |p: &Pin| {
         crate::derive::mates::direction(p.net.as_deref().map_or("", short))
             .or_else(|| crate::derive::mates::direction(p.name.as_deref().unwrap_or("")))
     };

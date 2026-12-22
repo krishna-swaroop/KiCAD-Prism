@@ -32,8 +32,8 @@ const matches = (filter: string, ...pins: ViewPin[]) => {
   return !needle || pins.some((p) => `${p.number} ${p.name ?? ""} ${p.net ?? ""}`.toLowerCase().includes(needle));
 };
 
-/** A connector's pins; a click follows that pin's net. */
-export function ConnectorPins({ pins, onTrace }: { pins: ViewPin[]; onTrace: (pin: string) => void }) {
+/** A connector's pins; a click follows that pin's net, or on a unit where the pin goes. */
+export function ConnectorPins({ pins, unit, onTrace }: { pins: ViewPin[]; unit?: boolean; onTrace: (pin: string) => void }) {
   const [filter, setFilter] = useState("");
   return (
     <div className="space-y-2 text-xs">
@@ -41,9 +41,9 @@ export function ConnectorPins({ pins, onTrace }: { pins: ViewPin[]; onTrace: (pi
       <ul aria-label="Pins">
         {pins.filter((p) => matches(filter, p)).map((pin) => (
           <li key={pin.number}>
-            <button type="button" disabled={unconnected(pin)} aria-label={`Trace ${pin.number} ${label(pin)}`} onClick={() => onTrace(pin.number)}
+            <button type="button" disabled={!unit && unconnected(pin)} aria-label={`Trace ${pin.number} ${label(pin)}`} onClick={() => onTrace(pin.number)}
               className="group flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 text-left enabled:hover:bg-accent">
-              <Cell pin={pin} />
+              <Cell pin={pin} tone={unit ? "text-foreground" : undefined} />
               <Waypoints className="size-3 shrink-0 text-muted-foreground opacity-0 group-enabled:group-hover:opacity-100" aria-hidden />
             </button>
           </li>

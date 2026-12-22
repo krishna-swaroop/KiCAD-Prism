@@ -131,18 +131,33 @@ pub struct Section {
     pub name: String,
 }
 
-/// A connector of a device that has no catalog part: its pins are numbered from 1.
+/// A connector of a device that has no catalog part: its pins are numbered from 1 unless `pins`
+/// lists them.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TypedConnector {
     pub name: String,
     pub pin_count: u32,
+    /// Every pin, in order, once someone has given their names; `pin_count` of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pins: Option<Vec<TypedPin>>,
     /// Its MPN.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
     /// Where it is on the device's shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<Spot>,
+}
+
+/// A pin as its maker lists it.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TypedPin {
+    /// What the housing calls it, such as `12`, `A3` or `c`.
+    pub number: String,
+    /// The signal on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// A point on a shape and the way it faces, in the thing's own frame.

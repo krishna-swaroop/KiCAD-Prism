@@ -527,12 +527,22 @@ fn typed_interface(connectors: &[TypedConnector]) -> Interface {
         device_connector(&DeviceConnector {
             name: c.name.clone(),
             part: c.part.clone(),
-            pins: (1..=c.pin_count)
-                .map(|n| DevicePin {
-                    pin: Value::from(n.to_string()),
-                    ..DevicePin::default()
-                })
-                .collect(),
+            pins: match &c.pins {
+                Some(pins) => pins
+                    .iter()
+                    .map(|p| DevicePin {
+                        pin: Value::from(p.number.clone()),
+                        name: p.name.clone(),
+                        kind: None,
+                    })
+                    .collect(),
+                None => (1..=c.pin_count)
+                    .map(|n| DevicePin {
+                        pin: Value::from(n.to_string()),
+                        ..DevicePin::default()
+                    })
+                    .collect(),
+            },
             ..DeviceConnector::default()
         })
     };

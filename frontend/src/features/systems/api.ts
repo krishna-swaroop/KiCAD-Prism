@@ -33,8 +33,10 @@ export interface Source {
   revision?: number;
 }
 
-/** A connector of a device with no catalog part; its pins are numbered from 1. */
-export interface TypedConnector { name: string; pinCount: number; part?: string; /** Where it is on the device's shape. */ at?: Spot }
+/** A pin as its maker lists it. */
+export interface TypedPin { number: string; name?: string }
+/** A connector of a device with no catalog part; its pins are numbered from 1 unless `pins` lists all of them. */
+export interface TypedConnector { name: string; pinCount: number; pins?: TypedPin[]; part?: string; /** Where it is on the device's shape. */ at?: Spot }
 /** A point on a shape and the way it faces, in the thing's own frame. */
 export interface Spot { pointMm: [number, number, number]; normal: [number, number, number] }
 export interface DocumentOccurrence { id: string; name: string; kind: OccurrenceKind; source: Source; /** A device's own, when it has no catalog part. */ connectors?: TypedConnector[] }
@@ -393,6 +395,7 @@ export interface TraceStop {
 export interface TracePin {
   conn: string;
   number: string;
+  name?: string | null;
   /** The schematic's net, when the copper has the pin on another. */
   schematicNet: string | null;
   to: { segment: number; conn: string; number: string; connection: TraceConnection }[];

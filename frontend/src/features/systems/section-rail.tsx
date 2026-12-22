@@ -1,5 +1,6 @@
 /** Sections, and the connectors of devices without a catalog part, in the side panel. */
-import { Crosshair, Plus } from "lucide-react";
+import { useState } from "react";
+import { Crosshair, ListOrdered, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -8,6 +9,7 @@ import { cn } from "@/lib/utils";
 
 import { freeName, nextId, usedIds, type Op, type SystemDocument, type TypedConnector } from "./api";
 import { ChoiceField, NumberField, PartField, Removable, TextField } from "./harness/fields";
+import { PinListDialog } from "./pin-list-dialog";
 import { Fact, Head, Item, Row, Section, Title } from "./rail-parts";
 import { thingNames } from "./scene/assembly";
 
@@ -63,13 +65,15 @@ export function newConnector(names: ReadonlySet<string>): string {
 }
 
 /** The connectors of a device that has no catalog part, as someone types them. */
-export function TypedConnectors({ id, connectors, canEdit, pointing, onPoint, onApply }: {
-  id: string; connectors: TypedConnector[]; canEdit: boolean; onApply: (ops: Op[]) => void;
+export function TypedConnectors({ id, document, connectors, canEdit, pointing, onPoint, onApply }: {
+  id: string; document: SystemDocument; connectors: TypedConnector[]; canEdit: boolean; onApply: (ops: Op[]) => void;
   /** The connector the next click in 3D places. */
   pointing?: string | null;
   /** Absent where there is no shape to point at. */
   onPoint?: (name: string | null) => void;
 }) {
+  /** The connector the pin list is open on; an empty name when there is none yet. */
+  const [listing, setListing] = useState<string | null>(null);
   const save = (next: TypedConnector[]) => onApply([{ op: "set-connectors", id, connectors: next }]);
   const put = (i: number, patch: Partial<TypedConnector>) => save(connectors.map((c, j) => (j === i ? JSON.parse(JSON.stringify({ ...c, ...patch })) as TypedConnector : c)));
   const add = () => {
@@ -82,12 +86,24 @@ export function TypedConnectors({ id, connectors, canEdit, pointing, onPoint, on
     put(i, { name });
   };
   return (
-    <Section title="Connectors" action={canEdit ? <Button size="icon-xs" variant="ghost" title="Add connector" aria-label="Add connector" onClick={add}><Plus /></Button> : null}>
+    <Section title="Connectors" action={canEdit ? (
+      <span className="flex items-center gap-1">
+        <Button size="xs" variant="outline" onClick={() => setListing("")}><ListOrdered /> Pin list</Button>
+        <Button size="icon-xs" variant="ghost" title="Add connector" aria-label="Add connector" onClick={add}><Plus /></Button>
+      </span>
+    ) : null}>
+      {listing !== null ? <PinListDialog id={id} document={document} start={listing || undefined} onOpenChange={() => setListing(null)} onApply={onApply} /> : null}
       <div data-fields className="space-y-2">
         {connectors.map((c, i) => (
           <Removable key={`${i}/${c.name}`} what={c.name} disabled={!canEdit} onRemove={() => save(connectors.filter((_, j) => j !== i))}>
             <TextField label={`Name of ${c.name}`} name="Name" mono value={c.name} disabled={!canEdit} onSave={(name) => rename(i, name)} />
-            <NumberField label={`Pins of ${c.name}`} name="Pins" whole min={1} max={2000} value={c.pinCount} disabled={!canEdit} onSave={(n) => { if (n) put(i, { pinCount: n }); }} />
+            {c.pins ? (
+              <Row label="Pins">
+                <button type="button" disabled={!canEdit} className="pl-2.5 text-left enabled:hover:underline" aria-label={`Pins of ${c.name}`} onClick={() => setListing(c.name)}>
+                  {`${c.pinCount} · ${c.pins.filter((p) => p.name).length} named`}
+                </button>
+              </Row>
+            ) : <NumberField label={`Pins of ${c.name}`} name="Pins" whole min={1} max={2000} value={c.pinCount} disabled={!canEdit} onSave={(n) => { if (n) put(i, { pinCount: n }); }} />}
             <PartField label={`Part of ${c.name}`} name="Part" missing="No part" value={c.part || undefined} disabled={!canEdit} onSave={(part) => put(i, { part: part ?? undefined })} />
             {onPoint && canEdit ? (
               <Row label="Place">

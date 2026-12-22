@@ -364,6 +364,43 @@ fn owner<'a>(piece: &Piece, sketch: &'a Sketch) -> Option<&'a str> {
         .map(|d| d.bundle.as_str())
 }
 
+/// A bundle that was cut goes on as its longest part: give each edge without a bundle in `ids` the
+/// one it has most of, when no other edge is that bundle. `length`: of pieces drawn for a bundle.
+fn heirs(
+    ids: &mut [Option<usize>],
+    drawing: &Drawing,
+    harness: &Harness,
+    length: &dyn Fn(&[usize], Option<&str>) -> f64,
+) {
+    let mut parts: Vec<(f64, usize, usize)> = Vec::new();
+    for (e, edge) in drawing.edges.iter().enumerate() {
+        for (b, bundle) in harness.bundles.iter().enumerate() {
+            let mm = length(&edge.pieces, Some(&bundle.id));
+            if mm > 0.0 {
+                parts.push((mm, e, b));
+            }
+        }
+    }
+    parts.sort_by(|p, q| q.0.total_cmp(&p.0));
+    for (_, e, b) in parts {
+        if ids[e].is_none() && !ids.contains(&Some(b)) {
+            ids[e] = Some(b);
+        }
+    }
+}
+
+/// The curves some pieces are of, each once.
+fn curves(sketch: &Sketch, pieces: &[usize]) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for p in pieces {
+        let curve = &sketch.pieces[*p].curve;
+        if !found.contains(curve) {
+            found.push(curve.clone());
+        }
+    }
+    found
+}
+
 /// Compare how `sketch` branches with how `harness` does.
 pub fn shape(harness: &Harness, sketch: &Sketch) -> Shape {
     let bare = |state, reason: Option<Problem>| {
@@ -414,22 +451,7 @@ pub fn shape(harness: &Harness, sketch: &Sketch) -> Shape {
         .map(|s| now.iter().position(|n| n == s))
         .collect();
     let kept: Vec<bool> = ids.iter().map(Option::is_some).collect();
-    // A bundle that was cut goes on as its longest part.
-    let mut parts: Vec<(f64, usize, usize)> = Vec::new();
-    for (e, edge) in drawing.edges.iter().enumerate() {
-        for (b, bundle) in harness.bundles.iter().enumerate() {
-            let mm = length(&edge.pieces, Some(&bundle.id));
-            if mm > 0.0 {
-                parts.push((mm, e, b));
-            }
-        }
-    }
-    parts.sort_by(|p, q| q.0.total_cmp(&p.0));
-    for (_, e, b) in parts {
-        if ids[e].is_none() && !ids.contains(&Some(b)) {
-            ids[e] = Some(b);
-        }
-    }
+    heirs(&mut ids, &drawing, harness, &length);
     let bundles = drawing
         .edges
         .iter()
@@ -441,13 +463,6 @@ pub fn shape(harness: &Harness, sketch: &Sketch) -> Shape {
                 std::mem::swap(&mut a, &mut b);
             }
             let measured = edge.pieces.iter().all(|p| !sketch.pieces[*p].as_drawn);
-            let mut curves: Vec<String> = Vec::new();
-            for p in &edge.pieces {
-                let curve = &sketch.pieces[*p].curve;
-                if !curves.contains(curve) {
-                    curves.push(curve.clone());
-                }
-            }
             Shaped {
                 id: old.map(|o| o.id.clone()),
                 a,
@@ -464,7 +479,7 @@ pub fn shape(harness: &Harness, sketch: &Sketch) -> Shape {
                         })
                     })
                     .collect(),
-                curves,
+                curves: curves(sketch, &edge.pieces),
                 kept: kept[i],
             }
         })

@@ -5,10 +5,11 @@
 //! the graph, whatever a revision froze.
 
 use super::wires::{HarnessPart, HarnessRef, LevelHarness, LevelPatch, Place, Wiring};
+use crate::connector::own_name;
 use crate::document::Source;
 use crate::out::View;
 use crate::sources::{BoardSource, Sources, Status, board_key, revision_key};
-use crate::text::{connected, py_str};
+use crate::text::{connected, py_str, short};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -268,6 +269,23 @@ fn closed(status: &str) -> Option<&'static str> {
 }
 
 impl Graph {
+    /// What a segment is called: its net, or for a bought-in unit's pin the pin's own name.
+    pub fn called(&self, segment: usize) -> Vec<String> {
+        let s = &self.segments[segment];
+        if let Some(net) = &s.net {
+            return vec![short(net).to_owned()];
+        }
+        let unit = &self.units[s.unit];
+        if unit.kind != "device" {
+            return Vec::new();
+        }
+        let pins = s.pins.iter().map(|&p| &unit.pins[p]);
+        pins.filter(|p| unit.parts[p.part].connector)
+            .filter_map(|p| own_name(p.name.as_deref(), &p.number))
+            .map(str::to_owned)
+            .collect()
+    }
+
     pub fn new(
         root: &Level,
         sources: &Sources,

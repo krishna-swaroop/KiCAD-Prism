@@ -1,0 +1,69 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+
+import type { SystemDocument, TypedConnector } from "./api";
+import { applyPinList, parsePinList } from "./pin-list";
+import { PinListDialog } from "./pin-list-dialog";
+
+afterEach(cleanup);
+
+const pin = (conn: string | null, number: string | null, name: string) => ({ conn, number, name });
+
+it("reads a table by its headings, a connector said once and a quoted cell", () => {
+  const csv = 'Item,Connector,Pin No.,Description,Signal Name\r\n1,J1,1,"Main, bus",VBUS\r\n2,,2,,-\r\n3,J2,A,"say ""on""",EN\r\n';
+  expect(parsePinList(csv)).toEqual([pin("J1", "1", "VBUS"), pin("J1", "2", ""), pin("J2", "A", "EN")]);
+});
+
+it("reads a table without headings by its shape", () => {
+  expect(parsePinList("1\tVBUS\n2\tRTN")).toEqual([pin(null, "1", "VBUS"), pin(null, "2", "RTN")]);
+  expect(parsePinList("VBUS\nRTN\n")).toEqual([pin(null, null, "VBUS"), pin(null, null, "RTN")]);
+  expect(parsePinList("P1\t1\tA\nP1\t2\tB")).toEqual([pin("P1", "1", "A"), pin("P1", "2", "B")]);
+  // One row, told apart by the unit's own connector.
+  expect(parsePinList("P1\t1\tA", ["P1"])).toEqual([pin("P1", "1", "A")]);
+  // A third column that is no heading and repeats nothing is not a connector.
+  expect(parsePinList("1\tVBUS\t28 V\n2\tRTN\t0 V")).toEqual([pin(null, "1", "VBUS"), pin(null, "2", "RTN")]);
+});
+
+const J1: TypedConnector = { name: "J1", pinCount: 3, part: "ABC-1" };
+
+it("names the pins that are there, and takes any other list as the connector's own", () => {
+  expect(applyPinList([J1], "J1", [pin(null, "2", "RTN")]).connectors)
+    .toEqual([{ ...J1, pins: [{ number: "1" }, { number: "2", name: "RTN" }, { number: "3" }] }]);
+  const made = applyPinList([J1], "J1", [pin("j1", "A", "VBUS"), pin("j1", "B", ""), pin("j1", "A", "X"), pin("J2", null, "EN")]);
+  expect(made.connectors).toEqual([
+    { ...J1, pinCount: 2, pins: [{ number: "A", name: "VBUS" }, { number: "B" }] },
+    { name: "J2", pinCount: 1, pins: [{ number: "1", name: "EN" }] },
+  ]);
+  expect(made.problems).toEqual(["J1 lists pin A twice"]);
+});
+
+function show() {
+  const onApply = vi.fn();
+  const device = (id: string, name: string) => ({ id, name, kind: "device", source: {}, connectors: [J1] });
+  const document = {
+    occurrences: [device("u1", "Wheel 1"), device("u2", "Wheel 2")],
+    subports: [{ id: "s1", occ: "u1", conn: "J1", name: "Power", pins: ["3"] }],
+  } as unknown as SystemDocument;
+  render(<PinListDialog id="u1" document={document} onOpenChange={vi.fn()} onApply={onApply} />);
+  const paste = (text: string) => fireEvent.paste(screen.getByLabelText("Paste pins"), { clipboardData: { getData: () => text } });
+  return { onApply, paste };
+}
+
+it("stores a pasted list on the unit and its copies", () => {
+  const { onApply, paste } = show();
+  expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+  paste("1\tVBUS\n2\tRTN");
+  fireEvent.click(screen.getByLabelText("Wheel 2"));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  const connectors = [{ ...J1, pins: [{ number: "1", name: "VBUS" }, { number: "2", name: "RTN" }, { number: "3" }] }];
+  expect(onApply).toHaveBeenCalledWith([{ op: "set-connectors", id: "u1", connectors }, { op: "set-connectors", id: "u2", connectors }]);
+});
+
+it("says which used pins a list leaves out, and holds a pin without a number back", () => {
+  const { paste } = show();
+  paste("A\tVBUS\nB\tRTN");
+  expect(screen.getByLabelText("Problems").textContent).toContain("Wheel 1 J1: 3 in use");
+  fireEvent.change(screen.getByLabelText("Number of pin 1"), { target: { value: "" } });
+  expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+});

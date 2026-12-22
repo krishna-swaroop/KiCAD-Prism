@@ -190,9 +190,11 @@ fn hit(graph: &Graph, segment: usize, found: Match, members: &[usize]) -> Hit {
     let mut pins = 0;
     for &m in members {
         let s = &graph.segments[m];
-        if let Some(net) = s.net.as_deref() {
-            let name = short(net).to_owned();
-            if name != found.label && !names.contains(&name) {
+        for name in graph.called(m) {
+            if name != found.label
+                && !found.label.ends_with(&format!(" {name}"))
+                && !names.contains(&name)
+            {
                 names.push(name);
             }
         }

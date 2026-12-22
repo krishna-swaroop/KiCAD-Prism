@@ -6,6 +6,7 @@ use super::harness::{BomItem, BomUse, SystemBomLine, point_at};
 use super::mates::intent;
 use super::nets::Union;
 use super::{Context, listed};
+use crate::connector::Pin;
 use crate::document::Connection;
 use crate::harness::Harness;
 use crate::out::{ConnectionOut, PatchOut, PatchPinOut, Severity, StretchOut};
@@ -13,26 +14,36 @@ use crate::patch::{Half, Patch, PatchKind, PatchPin, Stretch};
 use crate::text::{connected, short, token};
 use std::collections::BTreeSet;
 
-/// The names of the nets a link pin joins: its `a` side's, then its `b` side's.
-fn names(cx: &Context<'_>, on: &PatchPin) -> [Option<String>; 2] {
+/// What a link pin joins, by what `of` says of a pin: its `a` side's, then its `b` side's.
+fn sides(
+    cx: &Context<'_>,
+    on: &PatchPin,
+    of: impl Fn(&Pin) -> Option<String>,
+) -> [Option<String>; 2] {
     let link = cx.document.connections.iter().find(|c| c.id == on.link);
     let Some((a, b, mapping)) = link.and_then(|l| intent(cx, l)) else {
         return [None, None];
     };
-    let net = |c: &crate::connector::Connector, pin: &str| {
-        let net = c.pin(pin)?.net.as_deref();
-        net.filter(|n| connected(Some(n)))
-            .map(|n| short(n).to_owned())
-    };
     let far = mapping.iter().find(|(x, _)| *x == on.pin);
-    [net(&a, &on.pin), far.and_then(|(_, y)| net(&b, y))]
+    [a.pin(&on.pin), far.and_then(|(_, y)| b.pin(y))].map(|pin| of(pin?))
 }
 
-/// What a patch pin carries, by name.
+/// The names of the nets a link pin joins.
+fn nets(cx: &Context<'_>, on: &PatchPin) -> [Option<String>; 2] {
+    sides(cx, on, |pin| {
+        let net = pin.net.as_deref().filter(|n| connected(Some(n)))?;
+        Some(short(net).to_owned())
+    })
+}
+
+/// What a patch pin carries: a net, or else what a unit calls its own pin.
 pub(super) fn signal(cx: &Context<'_>, patch: &Patch, pin: &str) -> Option<String> {
     let on = patch.pins.get(pin)?;
-    on.iter()
-        .find_map(|p| names(cx, p).into_iter().flatten().next())
+    let own = |p: &PatchPin| sides(cx, p, |pin| pin.own_name().map(str::to_owned));
+    let first = |of: &dyn Fn(&PatchPin) -> [Option<String>; 2]| {
+        on.iter().find_map(|p| of(p).into_iter().flatten().next())
+    };
+    first(&|p| nets(cx, p)).or_else(|| first(&own))
 }
 
 /// Where `pin` of `link` is at one end of a stretch, in the harness that carries it.
@@ -192,7 +203,7 @@ fn conflicts(cx: &Context<'_>, patch: &Patch, findings: &mut Findings<'_>) {
     let mut wrong = Vec::new();
     for (pin, on) in patch.pins.iter().filter(|(_, on)| on.len() > 1) {
         let sets = on.iter().map(|p| {
-            let names = names(cx, p).into_iter().flatten();
+            let names = nets(cx, p).into_iter().flatten();
             names.collect::<BTreeSet<_>>()
         });
         let sets: Vec<_> = sets.filter(|s| !s.is_empty()).collect();

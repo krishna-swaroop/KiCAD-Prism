@@ -207,8 +207,9 @@ pub fn trace(
         .map(|(&segment, from)| shown(&graph, segment, from, &through, &place))
         .collect();
     let mut names: Vec<String> = Vec::new();
-    for net in segments.iter().filter_map(|s| s.net.as_deref()) {
-        let name = short(net).to_owned();
+    // Nets first: they are what a design calls it, and a pin's name is what its maker does.
+    order.sort_by_key(|&s| graph.segments[s].net.is_none());
+    for name in order.iter().flat_map(|&s| graph.called(s)) {
         if !names.contains(&name) {
             names.push(name);
         }
