@@ -7,6 +7,8 @@ use crate::harness::{EndKind, Fitting, NodeKind, designator};
 struct Bom<'a> {
     work: &'a Work<'a>,
     lines: Vec<BomLine>,
+    /// Whether an end or node is among those counted.
+    inside: &'a dyn Fn(&str) -> bool,
 }
 
 /// How much of a line an item takes.
@@ -70,7 +72,7 @@ impl Bom<'_> {
 
     fn ends(&mut self, ends: &[EndOut], shared: &Shared<'_>) {
         let h = self.work.harness;
-        for end in ends {
+        for end in ends.iter().filter(|e| (self.inside)(&e.item.id)) {
             let (id, item) = (end.item.id.as_str(), &end.item);
             let place = item.occ.as_deref().zip(item.conn.as_deref());
             // Harnesses that share a connector share its housing: it is bought once.
@@ -102,7 +104,7 @@ impl Bom<'_> {
 
     fn inside(&mut self) {
         let h = self.work.harness;
-        for node in &h.nodes {
+        for node in h.nodes.iter().filter(|n| (self.inside)(&n.id)) {
             let what = match node.kind {
                 NodeKind::Branch => None,
                 NodeKind::Splice => Some("splice"),
@@ -122,7 +124,7 @@ impl Bom<'_> {
                 self.fitting(covering, &node.id, Amount::Each);
             }
         }
-        for bundle in &h.bundles {
+        for bundle in h.bundles.iter().filter(|b| (self.inside)(&b.a)) {
             for covering in &bundle.coverings {
                 self.fitting(covering, &bundle.id, Amount::Cut(bundle.length_mm));
             }
@@ -131,7 +133,9 @@ impl Bom<'_> {
 
     fn cut(&mut self, wires: &[WireOut]) {
         let h = self.work.harness;
-        for wire in wires.iter().filter(|w| w.item.cable.is_none()) {
+        let inside = self.inside;
+        let here = |w: &WireOut| inside(&w.item.a.at);
+        for wire in wires.iter().filter(|w| w.item.cable.is_none() && here(w)) {
             let color = [&wire.item.color, &wire.item.stripe];
             let color: Vec<&str> = color.into_iter().flatten().map(String::as_str).collect();
             let size = wire.gauge.map(|g| format!("{g} AWG"));
@@ -154,6 +158,11 @@ impl Bom<'_> {
             .filter(|c| c.kind == crate::harness::CableKind::Cable)
         {
             let made = super::cable_out(cable, wires);
+            // One whose cores are in several is bought for the first.
+            let first = wires.iter().find(|w| made.wires.contains(&w.item.id));
+            if !first.map_or_else(|| inside_all(h, inside), here) {
+                continue;
+            }
             let cores = made.wires.len()
                 - usize::from(
                     h.wires
@@ -175,15 +184,22 @@ impl Bom<'_> {
     }
 }
 
+/// What nothing places counts for the whole harness only.
+fn inside_all(h: &crate::harness::Harness, inside: &dyn Fn(&str) -> bool) -> bool {
+    h.ends.iter().all(|e| inside(&e.id))
+}
+
 pub(super) fn bom(
     work: &Work<'_>,
     ends: &[EndOut],
     wires: &[WireOut],
     shared: &Shared<'_>,
+    inside: &dyn Fn(&str) -> bool,
 ) -> Vec<BomLine> {
     let mut bom = Bom {
         work,
         lines: Vec::new(),
+        inside,
     };
     bom.ends(ends, shared);
     bom.inside();

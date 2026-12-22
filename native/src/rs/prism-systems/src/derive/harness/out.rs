@@ -20,8 +20,19 @@ pub struct HarnessOut {
     /// Wires that could be added, for the author to accept.
     pub proposed: Vec<ProposedWire>,
     pub bom: Vec<BomLine>,
-    /// How many separate assemblies its inline connectors cut it into.
-    pub assemblies: usize,
+    /// What is built on its own: its inline connectors cut the harness into these.
+    pub assemblies: Vec<AssemblyOut>,
+}
+
+/// A part of the harness that comes apart from the rest at its inline connectors.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct AssemblyOut {
+    /// What its items call it, from 1.
+    pub number: usize,
+    /// The author's name for it, else `Piece 1`.
+    pub name: String,
+    pub ends: Vec<String>,
+    pub bom: Vec<BomLine>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]

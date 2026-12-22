@@ -308,7 +308,17 @@
               ]
             }
           ],
-          "assemblies": 1
+          "assemblies": [
+            {
+              "number": 1,
+              "name": "Piece 1",
+              "ends": [
+                "c1",
+                "c2"
+              ],
+              "bom": []
+            }
+          ]
         }
       ],
       "places": [

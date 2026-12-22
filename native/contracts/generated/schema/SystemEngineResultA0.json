@@ -1067,8 +1067,11 @@
                     "description": "What to buy and cut, in order of first use."
                 },
                 "assemblies": {
-                    "$ref": "#/$defs/Count",
-                    "description": "How many separate assemblies its inline connectors cut it into."
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemHarnessAssembly"
+                    },
+                    "description": "What is built on its own, since its inline connectors cut the harness there; in order of number."
                 }
             },
             "required": [
@@ -2232,6 +2235,10 @@
                     "maximum": 2147483647,
                     "description": "How many cavities; absent unless `inline`."
                 },
+                "piece": {
+                    "type": "string",
+                    "description": "The author's name for the assembly it is in; the first of the assembly's ends with one says it. Absent when unset."
+                },
                 "part": {
                     "type": "string",
                     "description": "The housing's or terminal's MPN; absent when not chosen."
@@ -2821,10 +2828,44 @@
             },
             "description": "One thing to buy or cut."
         },
-        "Count": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "A count of things: a non-negative safe integer."
+        "SystemHarnessAssembly": {
+            "type": "object",
+            "properties": {
+                "number": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647,
+                    "description": "What its items call it, from 1."
+                },
+                "name": {
+                    "type": "string",
+                    "description": "The author's name for it, else `Piece` and its number."
+                },
+                "ends": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The ids of its ends, in document order."
+                },
+                "bom": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemHarnessBomLine"
+                    },
+                    "description": "What to buy and cut for it, in order of first use."
+                }
+            },
+            "required": [
+                "number",
+                "name",
+                "ends",
+                "bom"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A part of a harness that comes apart from the rest at its inline connectors."
         },
         "SystemPlaceSource": {
             "type": "string",
@@ -3020,6 +3061,11 @@
                 "not": {}
             },
             "description": "Who accepted a finding."
+        },
+        "Count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "A count of things: a non-negative safe integer."
         },
         "SystemConnectorChange": {
             "type": "object",

@@ -1181,6 +1181,9 @@ model SystemHarnessEnd {
   @minValue(1)
   ways?: int32;
 
+  /** The author's name for the assembly it is in; the first of the assembly's ends with one says it. Absent when unset. */
+  piece?: string;
+
   /** The housing's or terminal's MPN; absent when not chosen. */
   part?: string;
 
@@ -1509,6 +1512,22 @@ model SystemHarnessBomLine {
   items: string[];
 }
 
+/** A part of a harness that comes apart from the rest at its inline connectors. */
+model SystemHarnessAssembly {
+  /** What its items call it, from 1. */
+  @minValue(1)
+  number: int32;
+
+  /** The author's name for it, else `Piece` and its number. */
+  name: string;
+
+  /** The ids of its ends, in document order. */
+  ends: string[];
+
+  /** What to buy and cut for it, in order of first use. */
+  bom: SystemHarnessBomLine[];
+}
+
 /** A harness: what the document stores of it, and what follows. */
 model SystemHarness {
   /** Its id. */
@@ -1544,8 +1563,8 @@ model SystemHarness {
   /** What to buy and cut, in order of first use. */
   bom: SystemHarnessBomLine[];
 
-  /** How many separate assemblies its inline connectors cut it into. */
-  assemblies: Count;
+  /** What is built on its own, since its inline connectors cut the harness there; in order of number. */
+  assemblies: SystemHarnessAssembly[];
 }
 
 /** Why two connectors are suggested as a mate. */

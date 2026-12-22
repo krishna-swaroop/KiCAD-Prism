@@ -552,7 +552,9 @@ fn an_inline_pair_makes_two_assemblies_and_one_net() {
             )
         ]),
     );
-    assert_eq!(view(&doc).harnesses[0].assemblies, 2);
+    let pieces = view(&doc).harnesses[0].assemblies.clone();
+    let ends: Vec<_> = pieces.iter().map(|p| p.ends.clone()).collect();
+    assert_eq!(ends, [["c1", "c3"], ["c2", "c4"]]);
     let found = follow(&doc, "CAN_H", &[]);
     assert_eq!(reached(&found), ["a", "b"]);
     let wide = json!([add(
@@ -560,6 +562,86 @@ fn an_inline_pair_makes_two_assemblies_and_one_net() {
         &json!([{ "a": cav("c1", "4"), "b": cav("c3", "3") }])
     )]);
     assert_eq!(refused(&doc, &wide).0, "invalid");
+}
+
+/// Two shielded cables that meet at a patch connector, with a bundle on each side.
+fn patched() -> Value {
+    let halves = json!([{ "id": "c3", "kind": "inline", "mate": "c4", "ways": 1, "piece": "Radio side", "part": "PLUG" },
+                        { "id": "c4", "kind": "inline", "mate": "c3", "ways": 1, "part": "SOCKET" }]);
+    let shell = |end: &str| json!({ "at": end, "land": "backshell" });
+    done(
+        &base(),
+        &json!([
+            add("ends", &halves),
+            add("cables", &json!([{ "kind": "cable" }, { "kind": "cable" }])),
+            add(
+                "wires",
+                &json!([
+                    { "a": cav("c1", "3"), "b": cav("c3", "1"), "cable": "cb1", "core": "1" },
+                    { "a": shell("c1"), "b": shell("c3"), "cable": "cb1", "core": "S" },
+                    { "a": cav("c4", "1"), "b": cav("c2", "3"), "cable": "cb2", "core": "1" },
+                    { "a": shell("c4"), "b": shell("c2"), "cable": "cb2", "core": "S" },
+                ])
+            ),
+            add(
+                "bundles",
+                &json!([{ "a": "c1", "b": "c3", "lengthMm": 100 }, { "a": "c4", "b": "c2", "lengthMm": 300 }])
+            ),
+        ]),
+    )
+}
+
+#[test]
+fn each_piece_has_a_name_and_buys_its_own_parts() {
+    let doc = patched();
+    let found = view(&doc);
+    let h = &found.harnesses[0];
+    let names: Vec<&str> = h.assemblies.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Radio side", "Piece 2"]);
+    let has = |i: usize, mpn: &str| {
+        let mut lines = h.assemblies[i].bom.iter();
+        lines.any(|l| l.mpn.as_deref() == Some(mpn))
+    };
+    assert_eq!(
+        [
+            has(0, "PLUG"),
+            has(0, "SOCKET"),
+            has(1, "PLUG"),
+            has(1, "SOCKET")
+        ],
+        [true, false, false, true]
+    );
+    let pieces = h.assemblies.iter().flat_map(|p| &p.bom);
+    let pieces: usize = pieces.map(|l| l.quantity).sum();
+    assert_eq!(pieces, h.bom.iter().map(|l| l.quantity).sum::<usize>());
+}
+
+#[test]
+fn a_shield_goes_on_through_the_shells_of_a_mated_pair() {
+    let doc = patched();
+    let shields: Vec<_> = view(&doc).harnesses[0]
+        .wires
+        .iter()
+        .filter(|w| w.item.is_shield())
+        .map(|w| w.net.clone())
+        .collect();
+    assert_eq!(shields.len(), 2);
+    assert_eq!(shields[0], shields[1]);
+    assert!(!codes(&view(&doc)).contains(&"harness.patch-bypassed"));
+}
+
+#[test]
+fn a_wire_past_a_patch_connector_keeps_its_sides_together() {
+    let doc = done(
+        &patched(),
+        &json!([add(
+            "wires",
+            &json!([{ "a": cav("c1", "4"), "b": cav("c2", "4") }])
+        )]),
+    );
+    let found = view(&doc);
+    assert_eq!(found.harnesses[0].assemblies.len(), 1);
+    assert!(codes(&found).contains(&"harness.patch-bypassed"));
 }
 
 #[test]

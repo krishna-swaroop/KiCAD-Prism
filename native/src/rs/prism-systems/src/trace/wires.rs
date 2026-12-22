@@ -3,7 +3,7 @@
 
 use super::graph::{ConnectionRef, LevelConnection, LevelEnd};
 use crate::derive::point;
-use crate::harness::{EndKind, NodeKind, WireEnd, designator};
+use crate::harness::{EndKind, Land, NodeKind, WireEnd, designator};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -121,7 +121,7 @@ impl<'a> Wiring<'a> {
                     let place = e.occ.clone().zip(e.conn.clone()).zip(at.cavity.clone());
                     if let Some(((occ, conn), cavity)) = place {
                         wiring.places.insert(found.clone(), (occ, conn, cavity));
-                    } else if e.kind != EndKind::Inline || at.land.is_some() {
+                    } else if e.kind != EndKind::Inline || at.land == Some(Land::Open) {
                         let name = e.label.clone().unwrap_or_else(|| designator(&e.id));
                         wiring.loose.insert(found.clone(), name);
                     }

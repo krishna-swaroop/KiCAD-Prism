@@ -415,7 +415,7 @@ def _system_cases() -> list[Case]:
         document = {"schema": "prism.system.v5", "version": 1, "occurrences": occurrences, "connections": connections,
                     "subports": [], "exports": [{"id": "e1", "name": "PWR", "end": ends[0][0]}], "acceptedFindings": [],
                     "layout": {}}
-        harness = {"id": "h1", "name": "Umbilical", "links": ["l1", "l2"], "assemblies": 1,
+        harness = {"id": "h1", "name": "Umbilical", "links": ["l1", "l2"], "assemblies": [{"number": 1, "name": "Piece 1", "ends": ["c1", "c2"], "bom": []}],
                    "ends": [{"id": f"c{n}", "kind": "connector", "occ": f"u{n}", "conn": "J1", "part": "DF13-40S"} for n in (1, 2)],
                    "nodes": [{"id": "s1", "kind": "splice"}],
                    "bundles": [{"id": "b1", "a": "c1", "b": "c2", "lengthMm": 420.0, "diameterMm": 6.1, "minBendMm": 61.0,

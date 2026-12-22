@@ -157,6 +157,7 @@ pub(super) fn harness(
     contacts(work, ends, findings);
     uncatalogued(work, findings);
     missing_parts(work, ends, wires, findings);
+    bypassed(work, ends, findings);
     names(work, findings);
     pairs(work, wires, findings);
     shields(work, findings);
@@ -407,6 +408,43 @@ fn contacts(work: &Work<'_>, ends: &[EndOut], findings: &mut Findings<'_>) {
                 ),
                 [h.id.clone(), format!("{}/{}", h.id, item.id)],
                 &unsealed,
+            );
+        }
+    }
+}
+
+/// Halves of a pair that something else holds together: unplugging them frees nothing.
+fn bypassed(work: &Work<'_>, ends: &[EndOut], findings: &mut Findings<'_>) {
+    let h = work.harness;
+    let wired = |e: &EndOut| {
+        h.wires
+            .iter()
+            .flat_map(Wire::ends)
+            .any(|w| w.at == e.item.id)
+    };
+    for end in ends {
+        let Some(mate) = end
+            .item
+            .mate
+            .as_deref()
+            .filter(|m| *m > end.item.id.as_str())
+        else {
+            continue;
+        };
+        let Some(other) = ends.iter().find(|e| e.item.id == mate) else {
+            continue;
+        };
+        if end.assembly == other.assembly && wired(end) && wired(other) {
+            let id = |e: &EndOut| format!("{}/{}", h.id, e.item.id);
+            findings.add_with(
+                ("harness.patch-bypassed", Severity::Warning),
+                &id(end),
+                format!(
+                    "{}: {} and {} do not come apart, something else joins their sides",
+                    h.name, end.designator, other.designator
+                ),
+                [h.id.clone(), id(end), id(other)],
+                None,
             );
         }
     }

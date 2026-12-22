@@ -7,7 +7,8 @@ mod out;
 mod parts;
 
 pub use out::{
-    BomLine, BundleOut, CableOut, EndOut, EndPin, HarnessOut, NodeOut, ProposedWire, WireOut,
+    AssemblyOut, BomLine, BundleOut, CableOut, EndOut, EndPin, HarnessOut, NodeOut, ProposedWire,
+    WireOut,
 };
 
 use super::findings::Findings;
@@ -34,15 +35,17 @@ pub(crate) fn point(
     let own = format!("{wire}/{side}");
     match end.land {
         Some(Land::Open) => return own,
-        Some(Land::Backshell) => return format!("{}//shell", end.at),
-        None => {}
+        Some(Land::Backshell) | None => {}
     }
     let at = match kind {
         Some((EndKind::Lead, _)) => return own,
-        // Both halves of an inline pair are one point per cavity.
+        // Both halves of an inline pair are one point per cavity, and their shells touch.
         Some((_, Some(mate))) => mate.min(end.at.as_str()),
         _ => end.at.as_str(),
     };
+    if end.land == Some(Land::Backshell) {
+        return format!("{at}//shell");
+    }
     match &end.cavity {
         Some(cavity) => format!("{at}/{cavity}"),
         None => at.to_owned(),
@@ -228,7 +231,24 @@ fn one(
         .collect();
     let proposed = checks::links(work, &mut local, findings);
     checks::harness(work, &ends, &wires, findings);
-    let bom = bom::bom(work, &ends, &wires, shared);
+    let bom = bom::bom(work, &ends, &wires, shared, &|_| true);
+    let held = held(h);
+    let pieces =
+        (1..=held.len()).filter(|n| assembly.iter().any(|(id, a)| a == n && held.contains(id)));
+    let assemblies = pieces
+        .map(|number| {
+            let inside = |id: &str| assembly.get(id) == Some(&number);
+            let own = || h.ends.iter().filter(|e| inside(&e.id));
+            AssemblyOut {
+                number,
+                name: own()
+                    .find_map(|e| e.piece.clone())
+                    .unwrap_or_else(|| format!("Piece {number}")),
+                ends: own().map(|e| e.id.clone()).collect(),
+                bom: bom::bom(work, &ends, &wires, shared, &inside),
+            }
+        })
+        .collect();
     HarnessOut {
         id: h.id.clone(),
         name: h.name.clone(),
@@ -244,7 +264,7 @@ fn one(
             })
             .collect(),
         cables: h.cables.iter().map(|c| cable_out(c, &wires)).collect(),
-        assemblies: assembly.values().copied().max().unwrap_or(0),
+        assemblies,
         ends,
         bundles,
         wires,
@@ -253,8 +273,15 @@ fn one(
     }
 }
 
-/// Item id → its assembly, from 1 in the ends' order. Wires and bundles hold one together;
-/// an inline pair does not, since it comes apart.
+/// The ends and nodes something is on.
+fn held(h: &Harness) -> HashSet<&str> {
+    let wires = h.wires.iter().flat_map(|w| [&w.a.at, &w.b.at]);
+    let bundles = h.bundles.iter().flat_map(|b| [&b.a, &b.b]);
+    wires.chain(bundles).map(String::as_str).collect()
+}
+
+/// Item id → its assembly, from 1 in the ends' order, those nothing is on last. Wires and
+/// bundles hold one together; an inline pair does not, since it comes apart.
 fn assemblies(h: &Harness) -> HashMap<&str, usize> {
     let mut union = Union::default();
     let runs = h.wires.iter().map(|w| (&w.a.at, &w.b.at));
@@ -262,8 +289,13 @@ fn assemblies(h: &Harness) -> HashMap<&str, usize> {
         union.union(a, b);
     }
     let mut numbers: HashMap<String, usize> = HashMap::new();
-    let ids = h.ends.iter().map(|e| e.id.as_str());
-    ids.chain(h.nodes.iter().map(|n| n.id.as_str()))
+    let held = held(h);
+    let ends = h.ends.iter().map(|e| e.id.as_str());
+    let ids = ends.chain(h.nodes.iter().map(|n| n.id.as_str()));
+    let (wired, bare): (Vec<&str>, Vec<&str>) = ids.partition(|id| held.contains(id));
+    wired
+        .into_iter()
+        .chain(bare)
         .map(|id| {
             let next = numbers.len() + 1;
             (id, *numbers.entry(union.find(id)).or_insert(next))

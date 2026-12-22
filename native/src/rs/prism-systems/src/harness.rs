@@ -85,6 +85,9 @@ pub struct HarnessEnd {
     /// How many cavities an inline half has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ways: Option<u32>,
+    /// What the author calls the assembly it is in; the first of its ends with a name says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub piece: Option<String>,
     /// The housing's or the terminal's MPN.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
