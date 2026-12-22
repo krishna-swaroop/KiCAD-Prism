@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
@@ -77,6 +77,18 @@ class ProjectPropertiesResponse(BaseModel):
     project: project_service.Project
     repository: ProjectPropertiesRepository
     files: ProjectPropertiesFiles
+
+
+class ProjectSavedWith(BaseModel):
+    #: Distinct KiCad versions, oldest first.
+    versions: List[str]
+    #: Committed file formats of the documents whose KiCad version is not known.
+    formats: List[int]
+
+
+class ProjectKicadVersions(BaseModel):
+    pcb: Optional[ProjectSavedWith] = None
+    schematic: Optional[ProjectSavedWith] = None
 
 
 @router.get("/{project_id}/properties", response_model=ProjectPropertiesResponse)
@@ -169,6 +181,29 @@ def _build_project_properties(
         ),
     )
     return payload, headers
+
+
+@router.get(
+    "/{project_id}/kicad-versions",
+    response_model=ProjectKicadVersions,
+    summary="KiCad versions that saved a revision's PCB and schematic",
+)
+async def get_project_kicad_versions(
+    project_id: str,
+    response: Response,
+    commit: Optional[str] = None,
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    def _load():
+        project = get_project_for_role_or_404(project_id, user.role)
+        return project_metadata_service.kicad_versions_from_bundle(
+            str(project.id), commit, requested_by=user.email
+        )
+
+    payload, headers = await run_small_read(_load)
+    for name, value in headers.items():
+        response.headers[name] = value
+    return payload
 
 
 @router.get("/{project_id}/overview", response_model=ProjectOverview, summary="Project details and README in one payload")

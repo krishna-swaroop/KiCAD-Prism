@@ -5706,6 +5706,11 @@ class ProjectIn(TypedDict, total=False):
     variants: list[str]
 
 
+class ProjectKicadVersions(TypedDict, total=False):
+    pcb: ProjectSavedWith | None
+    schematic: ProjectSavedWith | None
+
+
 class ProjectMoney(TypedDict, total=True):
     """The lines that cost the most for the build, with their share, and what all the others cost."""
     lines: list[MoneyLine]
@@ -5877,6 +5882,11 @@ class ProjectReleases(TypedDict, total=False):
     releases: list[ProjectRelease]
     resolved_ref_sha: str | None
     total: int | None
+
+
+class ProjectSavedWith(TypedDict, total=True):
+    formats: list[int]
+    versions: list[str]
 
 
 class ProjectSearchHit(TypedDict, total=True):
@@ -10700,6 +10710,15 @@ class GeneratedClient:
             "GET",
             "/api/v1/catalog/import-sessions/{session_id}",
             path_params={"session_id": session_id},
+        )
+
+    def get_project_kicad_versions(self, project_id: str, *, commit: str | None = None) -> ProjectKicadVersions:
+        """KiCad versions that saved a revision's PCB and schematic"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/kicad-versions",
+            path_params={"project_id": project_id},
+            query={"commit": commit},
         )
 
     def get_project_name(self, project_id: str) -> ProjectName:

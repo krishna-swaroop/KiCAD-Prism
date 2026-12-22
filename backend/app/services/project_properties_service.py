@@ -9,13 +9,21 @@ The API never parses a KiCad file for this (ADR §9.6 C8, §9.7 R1). Board
 geometry is not in the member and is not derived here: it comes from
 ``kicad-cli`` through ``kicad_board_stats_service`` at import or sync time and
 is passed in.
+
+``saved_with_from_project_member`` maps the same member's documents to the
+KiCad versions that saved them, for the project Overview.
 """
 
 from __future__ import annotations
 
-from typing import Any, Mapping, Optional
+import re
+from typing import Any, Callable, Mapping, Optional
 
-__all__ = ["card_from_project_member"]
+__all__ = ["card_from_project_member", "saved_with_from_project_member"]
+
+#: The generators KiCad itself writes. Another tool's ``generator_version`` is
+#: that tool's version, not KiCad's.
+_KICAD_GENERATORS = frozenset({"eeschema", "pcbnew"})
 
 
 def _strip_project_directory(project_dir: str, path: str) -> str:
@@ -90,4 +98,52 @@ def card_from_project_member(
     return {
         "schematic": _document_card(member, "root-schematic"),
         "pcb": _document_card(member, "board", board_facts),
+    }
+
+
+def _version_order(version: str) -> tuple[tuple[int, ...], str]:
+    """Numeric order, so ``9.0`` comes before ``10.0``."""
+    return tuple(int(part) for part in re.findall(r"\d+", version)), version
+
+
+def _saved_with(
+    member: Mapping[str, Any], kinds: frozenset[str], upgraded_from: Callable[[str], Optional[int]]
+) -> Optional[dict[str, list]]:
+    versions: set[str] = set()
+    formats: set[int] = set()
+    found = False
+    for document in member.get("documents") or []:
+        if document.get("kind") not in kinds:
+            continue
+        found = True
+        committed_format = upgraded_from(str(document.get("path") or ""))
+        version = document.get("generatorVersion")
+        if committed_format is not None:
+            formats.add(committed_format)
+        elif version and document.get("generator") in _KICAD_GENERATORS:
+            versions.add(version)
+        elif document.get("formatVersion") is not None:
+            formats.add(document["formatVersion"])
+    if not found:
+        return None
+    return {"versions": sorted(versions, key=_version_order), "formats": sorted(formats)}
+
+
+def saved_with_from_project_member(
+    member: Mapping[str, Any], upgraded_from: Callable[[str], Optional[int]]
+) -> dict[str, Optional[dict[str, list]]]:
+    """The KiCad versions that saved the board and the schematic's sheets.
+
+    ``upgraded_from`` gives the committed format of a document Prism upgraded
+    before the parse (``BundleRead.upgraded_from``); that document's
+    ``generatorVersion`` is Prism's own KiCad, not the one that saved it.
+
+    ``versions`` holds each distinct KiCad version. ``formats`` holds the
+    committed file format of every document whose KiCad version is not known:
+    an upgraded one, one KiCad 7 or older wrote, or another tool's. A format
+    number is not a KiCad version. ``None`` when the revision has no such document.
+    """
+    return {
+        "pcb": _saved_with(member, frozenset({"board"}), upgraded_from),
+        "schematic": _saved_with(member, frozenset({"root-schematic", "schematic"}), upgraded_from),
     }

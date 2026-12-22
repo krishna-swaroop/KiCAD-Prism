@@ -1139,6 +1139,11 @@
     "path": "/api/v1/catalog/import-sessions/{session_id}",
     "typed": true
   },
+  "get_project_kicad_versions": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/kicad-versions",
+    "typed": true
+  },
   "get_project_name": {
     "method": "GET",
     "path": "/api/v1/projects/{project_id}/name",
