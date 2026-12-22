@@ -1,0 +1,332 @@
+"""Texas Instruments Store provider (Inventory and Pricing API v2).
+
+No network. A scripted transport stands in for ``transact.ti.com`` under the real
+``SafeHttpClient`` and ``HttpProvider`` stack.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from datetime import date, datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app.services.supply.http_client import HttpResponse, SafeHttpClient  # noqa: E402
+from app.services.supply.models import Incoming, PartMatch, PriceBreak  # noqa: E402
+from app.services.supply.providers import packaging_hints, registry, ti  # noqa: E402
+from app.services.supply.providers.base import (  # noqa: E402
+    AuthError,
+    Blocked,
+    CallCounting,
+    FamilySearch,
+    ProviderConfig,
+    ProviderError,
+    RateLimited,
+    Unavailable,
+)
+from app.services.supply.vocabulary import Lifecycle, Packaging  # noqa: E402
+
+NOW = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
+PUBLIC = "93.184.216.34"
+
+
+def _response(status: int = 200, body: object = None, **headers: str) -> HttpResponse:
+    if isinstance(body, (bytes, bytearray)):
+        payload = bytes(body)
+    elif isinstance(body, str):
+        payload = body.encode("utf-8")
+    elif body is None:
+        payload = b""
+    else:
+        payload = json.dumps(body).encode("utf-8")
+    return HttpResponse(
+        status=status,
+        headers={k.lower().replace("_", "-"): v for k, v in headers.items()},
+        body=payload,
+    )
+
+
+def _token_ok(token: str = "ti-tok-1", expires_in: int = 3600) -> HttpResponse:
+    return _response(200, {"access_token": token, "token_type": "Bearer", "expires_in": expires_in})
+
+
+def _product_payload(**overrides: object) -> dict[str, object]:
+    base: dict[str, object] = {
+        "tiPartNumber": "LM358DR",
+        "genericPartNumber": "LM358",
+        "description": "Dual Operational Amplifier",
+        "buyNowUrl": "https://www.ti.com/product/LM358/part-details/LM358DR",
+        "quantity": 12400,
+        "limit": 10000,
+        "minimumOrderQuantity": 1,
+        "standardPackQuantity": 2500,
+        "packageType": "SOIC (D) | 8",
+        "packageCarrier": "LARGE T&R",
+        "customReel": True,
+        "lifeCycle": "ACTIVE",
+        "rohs": "RoHS Compliant",
+        "exportControlClassificationNumber": "EAR99",
+        "htsCode": "8542.33.0001",
+        "countryOfOrigin": "MY",
+        "pricing": [
+            {
+                "currency": "USD",
+                "priceBreaks": [
+                    {"priceBreakQuantity": 1, "price": 0.42},
+                    {"priceBreakQuantity": 100, "price": 0.28},
+                    {"priceBreakQuantity": 1000, "price": 0.19},
+                ],
+            },
+            {
+                "currency": "INR",
+                "priceBreaks": [
+                    {"priceBreakQuantity": 1, "price": 35.5},
+                    {"priceBreakQuantity": 100, "price": 23.75},
+                ],
+            },
+        ],
+        "futureInventory": [
+            {"forecastQuantity": 5000, "forecastDate": "2027-01-15"},
+        ],
+    }
+    base.update(overrides)
+    return base
+
+
+class ScriptedTransport:
+    def __init__(self, *steps: HttpResponse) -> None:
+        self.steps = list(steps)
+        self.calls: list[dict[str, object]] = []
+
+    def send(self, *, method, target, headers, body, timeout, max_bytes):
+        self.calls.append(
+            {
+                "method": method,
+                "url": target.url,
+                "host": target.host,
+                "headers": dict(headers),
+                "body": body,
+            }
+        )
+        return self.steps.pop(0)
+
+
+def _provider(
+    *steps: HttpResponse,
+    currency: str = "INR",
+    credentials: dict[str, str] | None = None,
+    monotonic=None,
+) -> tuple[ti.TiProvider, ScriptedTransport]:
+    transport = ScriptedTransport(*steps)
+    client = SafeHttpClient(ti.ALLOWED_HOSTS, transport=transport, resolve=lambda _h: [PUBLIC])
+    creds = {"client_id": "ti-cid", "client_secret": "ti-sec"} if credentials is None else credentials
+    config = ProviderConfig(connector_id="c-ti", currency=currency, account="acct-ti", credentials=creds)
+    provider = ti.TiProvider(
+        config,
+        client=client,
+        clock=lambda: NOW,
+        monotonic=monotonic or (lambda: 100.0),
+        sleep=lambda _s: None,
+    )
+    return provider, transport
+
+
+class TiProviderTests(unittest.TestCase):
+    def test_spec_is_registered_with_expected_contract(self) -> None:
+        spec = registry.get_spec("ti")
+        self.assertEqual(spec.label, "TI Store")
+        self.assertEqual(spec.hosts, ("transact.ti.com",))
+        self.assertTrue(spec.search_reads_offers)
+        self.assertTrue(spec.standard_packaging)
+        self.assertTrue(spec.limits_storage)
+        self.assertEqual(spec.max_batch, 1)
+        provider, _ = _provider()
+        self.assertIsInstance(provider, FamilySearch)
+        self.assertIsInstance(provider, CallCounting)
+
+    def test_lookup_mpn_acquires_token_reads_offer_and_reuses_token(self) -> None:
+        provider, transport = _provider(
+            _token_ok("tok-abc"),
+            _response(200, _product_payload()),
+            _response(200, _product_payload(tiPartNumber="TPS22996HQDYCRQ1", quantity=320)),
+        )
+        matches = provider.lookup_mpn("LM358DR", manufacturer="TI")
+        self.assertEqual(len(matches), 1)
+        match = matches[0]
+        self.assertEqual(match.provider, "ti")
+        self.assertEqual(match.sku, "LM358DR")
+        self.assertEqual(match.mpn, "LM358DR")
+        self.assertEqual(match.manufacturer, "Texas Instruments")
+        self.assertEqual(match.product_url, "https://www.ti.com/product/LM358/part-details/LM358DR")
+
+        offer = match.offer
+        self.assertIsNotNone(offer)
+        assert offer is not None
+        self.assertEqual(offer.stock, 12400)
+        self.assertEqual(offer.moq, 1)
+        self.assertEqual(offer.packaging, Packaging.TAPE_REEL)
+        self.assertEqual(offer.reel_size, 2500)
+        self.assertEqual(offer.currency, "INR")
+        self.assertEqual(
+            offer.price_breaks,
+            (PriceBreak(1, Decimal("35.5")), PriceBreak(100, Decimal("23.75"))),
+        )
+        self.assertEqual(offer.lifecycle, Lifecycle.ACTIVE)
+        self.assertEqual(offer.rohs, True)
+        self.assertEqual(offer.incoming, (Incoming(5000, date(2027, 1, 15)),))
+        self.assertEqual(
+            dict(offer.facts),
+            {
+                "rohs_status": "RoHS Compliant",
+                "eccn": "EAR99",
+                "hts_us": "8542.33.0001",
+                "origin_country": "MY",
+            },
+        )
+        # Standard packaging + 1-piece first break => Prism reads cut tape for partial reel sales.
+        self.assertEqual(
+            packaging_hints.sold_as(offer.packaging, offer.reel_size, offer.price_breaks[0].quantity),
+            (Packaging.CUT_TAPE, None, True),
+        )
+
+        # Second call reuses the cached token (only 3 HTTP calls total: 1 token + 2 product calls).
+        second = provider.lookup_mpn("TPS22996HQDYCRQ1")
+        self.assertEqual(len(second), 1)
+        self.assertEqual(second[0].sku, "TPS22996HQDYCRQ1")
+        self.assertEqual(provider.calls, 3)
+        self.assertEqual(len(transport.calls), 3)
+
+        token_call, first_call, _ = transport.calls
+        self.assertEqual(token_call["method"], "POST")
+        self.assertEqual(token_call["url"], ti.TOKEN_URL)
+        form = parse_qs(bytes(token_call["body"]).decode("utf-8"))
+        self.assertEqual(form["grant_type"], ["client_credentials"])
+        self.assertEqual(form["client_id"], ["ti-cid"])
+        self.assertEqual(form["client_secret"], ["ti-sec"])
+
+        parsed = urlsplit(str(first_call["url"]))
+        self.assertEqual(parsed.path, "/v2/store/products/LM358DR")
+        self.assertEqual(parse_qs(parsed.query), {"currency": ["INR"]})
+        self.assertEqual(first_call["headers"]["Authorization"], "Bearer tok-abc")
+
+    def test_lookup_mpn_returns_empty_on_404_and_drops_non_https_links(self) -> None:
+        provider, _ = _provider(
+            _token_ok(),
+            _response(404, {"errors": [{"message": "not found"}]}),
+            _response(200, _product_payload(buyNowUrl="http://insecure.example.com/p")),
+        )
+        self.assertEqual(provider.lookup_mpn("RC0402FR-0710KL"), [])
+        found = provider.lookup_mpn("LM358DR")
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0].product_url, "")
+        assert found[0].offer is not None
+        self.assertEqual(found[0].offer.product_url, "")
+
+    def test_lookup_family_pages_across_gpn_results(self) -> None:
+        page0 = {
+            "content": [_product_payload(tiPartNumber="LM358DR"), _product_payload(tiPartNumber="LM358PWR")],
+            "totalPages": 2,
+            "number": 0,
+        }
+        page1 = {
+            "content": [_product_payload(tiPartNumber="LM358DGKR"), _product_payload(tiPartNumber="LM358DR")],
+            "totalPages": 2,
+            "number": 1,
+        }
+        provider, transport = _provider(_token_ok(), _response(200, page0), _response(200, page1), currency="USD")
+        matches = provider.lookup_family("LM358")
+        self.assertEqual([m.sku for m in matches], ["LM358DR", "LM358PWR", "LM358DGKR"])
+        self.assertEqual(len(transport.calls), 3)
+        q0 = parse_qs(urlsplit(str(transport.calls[1]["url"])).query)
+        q1 = parse_qs(urlsplit(str(transport.calls[2]["url"])).query)
+        self.assertEqual(q0, {"currency": ["USD"], "gpn": ["LM358"], "exclude-evms": ["true"], "page": ["0"], "size": ["20"]})
+        self.assertEqual(q1["page"], ["1"])
+
+    def test_get_offers_skips_404_maps_lifecycle_packaging_and_currency_fallback(self) -> None:
+        provider, _ = _provider(
+            _token_ok(),
+            _response(404, {}),
+            _response(
+                200,
+                _product_payload(
+                    tiPartNumber="OPA211AIDR",
+                    lifeCycle="NRND",
+                    packageCarrier="TRAY",
+                    stopShip=True,
+                    pricing=[{"currency": "USD", "priceBreaks": [{"quantity": 1, "price": 4.5}]}],
+                ),
+            ),
+            _response(
+                200,
+                _product_payload(
+                    tiPartNumber="TPS7A2033PDBVR",
+                    lifeCycle="PREVIEW",
+                    packageCarrier="WAFFLE",
+                    pricing=[{"currency": "USD", "priceBreaks": [{"priceBreakQuantity": 1, "price": 0.15}]}],
+                ),
+            ),
+            currency="EUR",
+        )
+        offers = provider.get_offers(["MISSING", "OPA211AIDR", "OPA211AIDR", "TPS7A2033PDBVR"])
+        self.assertEqual([o.sku for o in offers], ["OPA211AIDR", "TPS7A2033PDBVR"])
+
+        nrnd, preview = offers
+        self.assertEqual(nrnd.lifecycle, Lifecycle.NRND)
+        self.assertTrue(nrnd.discontinued)
+        self.assertEqual(nrnd.packaging, Packaging.TRAY)
+        self.assertIsNone(nrnd.reel_size)
+        # EUR wasn't returned, so it falls back to the first valid currency returned (USD).
+        self.assertEqual(nrnd.currency, "USD")
+        self.assertEqual(nrnd.price_breaks, (PriceBreak(1, Decimal("4.5")),))
+
+        self.assertEqual(preview.lifecycle, Lifecycle.UNKNOWN)
+        self.assertEqual(preview.packaging, Packaging.TRAY)
+
+    def test_get_part_data_and_404_fallback(self) -> None:
+        provider, _ = _provider(_token_ok(), _response(200, _product_payload()), _response(404, {}))
+        match = PartMatch(provider="ti", sku="LM358DR", mpn="LM358DR", manufacturer="Texas Instruments", description="Old")
+        data = provider.get_part_data(match)
+        self.assertEqual(data.description, "Dual Operational Amplifier")
+        self.assertEqual(data.package_name, "SOIC (D) | 8")
+        self.assertIn(("Generic part number", "LM358"), data.parameters)
+
+        missing = provider.get_part_data(PartMatch(provider="ti", sku="GONE", mpn="GONE", manufacturer="Texas Instruments"))
+        self.assertEqual(missing.package_name, "")
+
+    def test_missing_credentials_and_token_renewal_on_401(self) -> None:
+        missing, transport = _provider(credentials={"client_id": "", "client_secret": ""})
+        with self.assertRaises(AuthError):
+            missing.lookup_mpn("LM358DR")
+        self.assertEqual(transport.calls, [])
+
+        provider, transport = _provider(
+            _token_ok("stale"),
+            _response(401, {"error": "expired"}),
+            _token_ok("fresh"),
+            _response(200, _product_payload()),
+        )
+        matches = provider.lookup_mpn("LM358DR")
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(provider.calls, 4)
+        self.assertEqual(transport.calls[3]["headers"]["Authorization"], "Bearer fresh")
+
+    def test_error_responses_map_to_contract_errors(self) -> None:
+        for step, expected in (
+            (_response(429, {}, Retry_After="30"), RateLimited),
+            (_response(503, {}), Unavailable),
+            (_response(200, "<html>Access Denied</html>", Content_Type="text/html"), Blocked),
+            (_response(200, "not-json", Content_Type="application/json"), ProviderError),
+        ):
+            with self.subTest(expected=expected.__name__):
+                provider, _ = _provider(_token_ok(), step)
+                with self.assertRaises(expected):
+                    provider.lookup_mpn("LM358DR")
+
+
+if __name__ == "__main__":
+    unittest.main()

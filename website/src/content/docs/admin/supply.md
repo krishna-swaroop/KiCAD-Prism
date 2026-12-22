@@ -53,6 +53,7 @@ developer portal.
 | **Farnell / Newark / element14** | **API key** | The storefront is the regional site, so choose it carefully: `il.farnell.com` is Israel, `it.farnell.com` is Italy. For a store outside the UK, the euro zone, the US, Canada and India, set the currency, or offers show no price. |
 | **Avnet** | **Client ID**, **Client secret**, **Scope**, **Subscription key** | From the Avnet API portal, once Avnet approves your subscription. Avnet answers by part number only, with one price for the quantity it names (one piece, or its minimum order), so Prism can't price a larger order from it. |
 | **Arrow** | **Login**, **API key**, **Address of this server** | The Pricing & Availability API. The address is the public IP Arrow sees Prism's calls coming from. The storefront picks which regions to keep (ALL keeps every region). Prices stay in each region's currency and Prism converts them. Reads 100 parts a call. |
+| **TI Store** | **Client ID**, **Client secret** | The TI Store Inventory and Pricing API v2 (`transact.ti.com`), available to approved myTI company accounts. One Texas Instruments part per call; set **Currency** to the currency you want prices in (such as `USD`, `EUR` or `INR`). |
 | **LCSC** | None | Offers come from a file you upload (see below). Prism makes no calls. |
 | **JLCPCB (assembly)** | None | From an uploaded file or the jlcparts catalogue, read only for projects built at JLCPCB. Its stock is for JLCPCB's own assembly and never counts in a total. |
 | **CSV import** | None | From an uploaded file, for air-gapped installs and distributors without an API. |
@@ -315,7 +316,7 @@ are kept.
   readings, price breaks, stock-outs and restocks, arrival dates and change
   events are deleted. What still holds today stays, such as the current prices,
   a stock-out not yet over, or an arrival date not yet reached.
-- DigiKey, Mouser, Farnell, Arrow and Avnet don't allow their data to be kept
+- DigiKey, Mouser, Farnell, Arrow, Avnet and TI Store don't allow their data to be kept
   as a database of your own. For these, Prism keeps prices and stock only for
   parts in use: followed at a tier (a tracked project or a watch) or held in
   stock by an inventory source. Any other part keeps its prices and stock for

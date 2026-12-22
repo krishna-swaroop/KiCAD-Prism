@@ -10,6 +10,7 @@ export const VENDOR_COLORS: Readonly<Record<string, string>> = {
   tme: "#183884",
   avnet: "#f59e0b",
   arrow: "#e11d48",
+  ti: "#cc0000",
   // Chosen, not JLCPCB's own: its blue is close to LCSC's.
   jlcpcb: "#7c3aed",
 };
