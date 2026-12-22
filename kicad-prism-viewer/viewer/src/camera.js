@@ -49,6 +49,8 @@ export class CameraController {
     // World height the view must be able to show, when that is more than the scene (the 2D layer grid).
     this.contentScale = 0;
     this._orbitPivot = null;
+    // The last orbit's pivot, which its easing keeps still on screen after the pointer lets go.
+    this._easePivot = null;
   }
 
   setNavigationSensitivity(value) {
@@ -58,14 +60,24 @@ export class CameraController {
 
   update(dt) {
     const amount = 1 - Math.exp(-dt * 14);
-    this.focus = this.focus.map((value, index) => mix(value, this.targetFocus[index], amount));
+    // Ease the focus relative to where the orbit's pivot holds it, or the pivot drifts while the angles ease.
+    const from = sub(this.focus, this.heldFocus(this.basis()));
+    const to = sub(this.targetFocus, this.heldFocus(this.targetBasis()));
     this.azimuth = mixAngle(this.azimuth, this.targetAzimuth, amount);
     this.polar = mixAngle(this.polar, this.targetPolar, amount);
+    this.focus = add(this.heldFocus(this.basis()), from.map((value, index) => mix(value, to[index], amount)));
     this.distance = mix(this.distance, this.targetDistance, amount);
     this.orthoScale = mix(this.orthoScale, this.targetOrthoScale, amount);
     // Within a hair of the target (far below a pixel) the easing lands, so
     // a still view stops redrawing instead of creeping on for seconds.
     if (this.settled()) this.snap();
+  }
+
+  /** The focus that keeps the last orbit's pivot where it was pressed, seen along `basis`; the origin without one. */
+  heldFocus({ right, up, back }) {
+    if (!this._easePivot) return [0, 0, 0];
+    const [lx, ly, lz] = this._easePivot.local;
+    return add(this._easePivot.point, add(add(scale(right, lx), scale(up, ly)), scale(back, lz)));
   }
 
   settled() {
@@ -136,7 +148,7 @@ export class CameraController {
       this.distance = this.targetDistance;
     }
     this.orthographic = next;
-    this._orbitPivot = null;
+    this._orbitPivot = this._easePivot = null;
   }
 
   /**
@@ -216,6 +228,7 @@ export class CameraController {
       point: hit,
       local: [dot(offset, right), dot(offset, up), dot(offset, back)],
     };
+    this._easePivot = this._orbitPivot;
     return hit;
   }
 
@@ -262,14 +275,7 @@ export class CameraController {
     const step = 0.006 * this.navigationSensitivity;
     this.targetAzimuth -= sign * dx * step;
     this.targetPolar = wrapAngle(this.targetPolar - dy * step);
-    if (this._orbitPivot) {
-      const { right, up, back } = this.targetBasis();
-      const [lx, ly, lz] = this._orbitPivot.local;
-      this.targetFocus = add(
-        this._orbitPivot.point,
-        add(add(scale(right, lx), scale(up, ly)), scale(back, lz)),
-      );
-    }
+    if (this._orbitPivot) this.targetFocus = this.heldFocus(this.targetBasis());
   }
 
   /** True while the camera looks at the board from below. */
@@ -277,9 +283,9 @@ export class CameraController {
     return Math.cos(this.targetPolar) < 0;
   }
 
-  /** The point the camera turns about: the one taken at the press, else the focus. */
+  /** The point taken at the press that the camera turns about, or null when it turns about its focus. */
   pivot() {
-    return this._orbitPivot?.point ?? this.focus;
+    return this._orbitPivot?.point ?? null;
   }
 
   /** Move with the pointer: what is at the focus's depth stays under it. */
@@ -332,7 +338,7 @@ export class CameraController {
 
   frame(bounds) {
     if (!bounds) return;
-    this._orbitPivot = null;
+    this._orbitPivot = this._easePivot = null;
     const radius = boundsRadius(bounds);
     this.targetFocus = boundsCenter(bounds);
     this.targetDistance = Math.max(radius * FIT_RADII, this.sceneRadius * 0.02);
@@ -340,7 +346,7 @@ export class CameraController {
   }
 
   setFocus(point) {
-    this._orbitPivot = null;
+    this._orbitPivot = this._easePivot = null;
     this.targetFocus = [...point];
   }
 
@@ -353,7 +359,7 @@ export class CameraController {
   }
 
   setAxis(axis, opposite = false) {
-    this._orbitPivot = null;
+    this._orbitPivot = this._easePivot = null;
     if (axis === "z") {
       this.targetAzimuth = 0;
       this.targetPolar = opposite ? Math.PI : 0;
@@ -367,12 +373,12 @@ export class CameraController {
   }
 
   rotateZ(direction = 1) {
-    this._orbitPivot = null;
+    this._orbitPivot = this._easePivot = null;
     this.targetAzimuth += direction * Math.PI / 2;
   }
 
   flip() {
-    this._orbitPivot = null;
+    this._orbitPivot = this._easePivot = null;
     this.targetPolar = wrapAngle(Math.PI - this.targetPolar);
   }
 }

@@ -52,6 +52,21 @@ test("the mark shows only around a move and then costs nothing", () => {
   assert.equal(projected, asked);
 });
 
+test("the mark fades where the orbit turned, after the camera has let go of it", () => {
+  const marker = new PivotMarker(fakeElement());
+  const asked = [];
+  const project = (point) => {
+    asked.push(point);
+    return { x: 0, y: 0 };
+  };
+  marker.show(0, [1, 2, 3]);
+  marker.update(0, true, project);
+  marker.update(400, false, project);
+  marker.show(500, null);
+  marker.update(500, true, project);
+  assert.deepEqual(asked, [[1, 2, 3], [1, 2, 3], null]);
+});
+
 test("a pivot out of view hides the mark", () => {
   const element = fakeElement();
   const marker = new PivotMarker(element);

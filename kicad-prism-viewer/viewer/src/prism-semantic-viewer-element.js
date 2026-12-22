@@ -85,7 +85,7 @@ function shellHtml() {
         <div id="nav-gizmo">
           <canvas id="axis-gizmo" width="192" height="192" title="Click an axis to align · drag to orbit"></canvas>
           <button id="fit-view" type="button" title="Fit (Home)" aria-label="Fit">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg>
+            <svg viewBox="0 0 14 14" aria-hidden="true"><path d="M5 1H1V5M9 1H13V5M13 9V13H9M5 13H1V9"/></svg>
           </button>
         </div>
         <dl id="scene-stats" hidden></dl>

@@ -2884,7 +2884,14 @@ export class Renderer {
   }
 
   pick(panel, x, y, options) {
-    const operation = this.pickSerial.then(() => this.performPick(panel, x, y, options));
+    const operation = this.pickSerial.then(async () => {
+      // X-ray draws the lit nets over everything else, so they are picked first.
+      if (options.xray) {
+        const lit = await this.performPick(panel, x, y, { ...options, isolateNet: true, showComponents: false });
+        if (lit.kind === "analytic") return lit;
+      }
+      return this.performPick(panel, x, y, options);
+    });
     this.pickSerial = operation.catch(() => 0);
     return operation;
   }

@@ -15,24 +15,29 @@ export class PivotMarker {
   constructor(element) {
     this.element = element;
     this.movedAt = -Infinity;
+    this.point = null;
     if (element) element.toggleAttribute("hidden", true);
   }
 
-  /** The camera panned or orbited. */
-  show(now) {
+  /**
+   * The camera panned or orbited. `point` is the world point it turned about,
+   * where the mark stays while it fades; null marks the camera's focus.
+   */
+  show(now, point) {
     this.movedAt = now;
+    this.point = point;
   }
 
   /**
    * Place the mark for this frame. `held` keeps it while the pointer stays
-   * down; `project` gives the pivot's place in CSS pixels, or null, and is
+   * down; `project` gives a marked point's place in CSS pixels, or null, and is
    * asked only while the mark shows.
    */
   update(now, held, project) {
     if (!this.element || this.movedAt === -Infinity) return;
     if (held) this.movedAt = Math.max(this.movedAt, now);
     const opacity = pivotMarkerOpacity(now - this.movedAt);
-    const at = opacity > 0 ? project() : null;
+    const at = opacity > 0 ? project(this.point) : null;
     this.element.toggleAttribute("hidden", !at);
     if (opacity === 0) this.movedAt = -Infinity;
     if (!at) return;

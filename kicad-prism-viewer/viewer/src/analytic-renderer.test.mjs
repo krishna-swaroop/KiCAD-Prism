@@ -718,6 +718,22 @@ test("every barrel pass, ghosts included, asks whether the barrel is hidden", ()
   assert.match(body("barrelHidden"), /crossesCopper\(b\)/);
 });
 
+test("a separated stack's ghost barrels are picked only where nothing solid is", () => {
+  const draws = [];
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  const aux = { barrelPick: "solid", ghostPick: "ghost" };
+  Object.assign(renderer, { barrels: { count: 3, bindGroup: {} }, activeSet: () => ({ aux }) });
+  const pass = { setBindGroup() {}, setPipeline: (pipeline) => draws.push(pipeline), draw() {} };
+  renderer.separated = false;
+  renderer.encodeBarrels(pass, null, null, true);
+  assert.deepEqual(draws.splice(0), ["solid"]);
+  renderer.separated = true;
+  renderer.encodeBarrels(pass, null, null, true);
+  assert.deepEqual(draws, ["solid", "ghost"]);
+  assert.match(ANALYTIC_BARREL_SHADER, /ghosted\(b\) != \(PICK_PASS == 2u\)/);
+  assert.match(ANALYTIC_BARREL_SHADER, /out\.depth = select\(hitDepth\([^;]*, 0\.0, PICK_PASS == 2u\);/);
+});
+
 test("hiding vias marks the vias' barrels alone and tells the shader", () => {
   const writes = [];
   const data = new ArrayBuffer(2 * 64);

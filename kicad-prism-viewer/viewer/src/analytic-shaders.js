@@ -1106,7 +1106,7 @@ ${LIT_NET_WGSL}
 @group(0) @binding(6) var<storage, read> netMask: array<u32>;
 
 const PICK_TAG = ${ANALYTIC_PICK_TAG}u;
-// 1 in the pick pipeline: every barrel stays pickable, ghost or not.
+// 0 colour, 1 pick, 2 pick of the barrels a separated stack draws as ghosts.
 override PICK_PASS: u32 = 0u;
 const FAR = 1e30;
 fn netLit(operation: u32) -> bool {
@@ -1194,7 +1194,7 @@ fn useLodBarrel(b: Barrel, z: vec2f) -> bool {
   // A separated stack draws only the lit nets' barrels exact: the rest are
   // ghosts (vs_ghost), and their boxes collapse here, before any fragment.
   // Small/distant barrels use the Early-Z cylinder strip (vs_barrel_lod) instead.
-  if ((PICK_PASS == 0u && (ghosted(b) || useLodBarrel(b, z))) || barrelHidden(b)) {
+  if (ghosted(b) != (PICK_PASS == 2u) || (PICK_PASS == 0u && useLodBarrel(b, z)) || barrelHidden(b)) {
     out.position = vec4f(0.0);
     out.world = vec3f(0.0);
     out.barrel = index;
@@ -1601,7 +1601,8 @@ struct PickOut {
   let b = barrels[input.barrel];
   if (hit.t >= FAR || (view.isolate == 1u && !netLit(b.ids.x)) || ((b.ids.w & UNPLATED) != 0u && view.board == 0u)) { discard; }
   var out: PickOut;
-  out.depth = hitDepth(input.world, hit.dir, hit.t);
+  // A ghost is seen through: at the cleared depth, it is picked only where nothing solid is.
+  out.depth = select(hitDepth(input.world, hit.dir, hit.t), 0.0, PICK_PASS == 2u);
   out.pick = vec4u(PICK_TAG, b.ids.x + 1u, 0u, 0u);
   return out;
 }
