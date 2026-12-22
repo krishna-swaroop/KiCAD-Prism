@@ -1213,6 +1213,29 @@ class DocumentPipelineTests(unittest.TestCase):
         self.assertGreater(len(doc.files), 0)
         self.assertTrue(any("kicad-cli unavailable" in warning for warning in warnings))
 
+    def test_the_cover_render_gets_the_model_paths_of_the_builds_bundle(self) -> None:
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from app.release_studio import document_pipeline
+
+        archive = object()
+        design = SimpleNamespace(opened=SimpleNamespace(archive=archive))
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            document_pipeline, "_gather_document_inputs", return_value=(object(), [], {})
+        ), patch.object(document_pipeline, "_skip_optional_sources"), patch.object(
+            document_pipeline.stage_models, "model_references", return_value="paths"
+        ) as references, patch.object(
+            document_pipeline, "compose_documents", side_effect=RuntimeError("far enough")
+        ) as compose:
+            document_pipeline.with_documents(
+                [], closure_root=Path(tmp), config={}, candidate={"_bundle_design": design},
+                output_root=Path(tmp), cli=None, staging=Path(tmp),
+            )
+        references.assert_called_once_with(archive)
+        self.assertEqual(compose.call_args.kwargs["board_render_acquirer"].keywords, {"models": "paths"})
+
 
 
 

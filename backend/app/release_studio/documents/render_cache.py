@@ -12,6 +12,8 @@ by everything that decides its pixels:
   project is open, so a model the render resolves is one of these),
 * the ``KICAD*_3DMODEL_DIR`` and ``KICAD_CONFIG_HOME`` bindings the render
   resolves stock models and user settings through,
+* the model files the board names in folders that change in place, by size and
+  modification time (``model_files.look``),
 * the executor image identity, which pins the image's model library,
 * the render arguments (quality, floor, perspective, rotation, size), and
 * the ``kicad-cli`` version.
@@ -81,12 +83,15 @@ def cache_key(
     render_args: Sequence[str],
     cli_version: str,
     environ: Mapping[str, str] | None = None,
+    files: Mapping[str, str] | None = None,
 ) -> str:
     """The key for one render of *board* with *render_args* on this toolchain.
 
     *render_args* is the render command with the output path and the board's
     location replaced by path-independent markers; those two host paths are not
     render inputs, while the board's own bytes are folded in separately.
+    *files* are the digests of the model files behind each path variable whose
+    folder can change without its fingerprint changing.
     """
 
     parts = [
@@ -110,6 +115,10 @@ def cache_key(
         parts.append(b"library")
         parts.append(name.encode("utf-8"))
         parts.append(fingerprint.encode("utf-8"))
+    for name, digest in sorted((files or {}).items()):
+        parts.append(b"files")
+        parts.append(name.encode("utf-8"))
+        parts.append(digest.encode("ascii"))
     return hashlib.sha256(b"\0".join(parts)).hexdigest()
 
 
