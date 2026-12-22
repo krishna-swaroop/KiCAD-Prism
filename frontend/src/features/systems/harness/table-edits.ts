@@ -1,0 +1,97 @@
+/** The wiring table's cells as text: what one shows, what typing one means, and what a pasted block makes. */
+import type { Op, ViewHarness, ViewWire, WireEnd } from "../api";
+import { WIRE_COLOURS, items, mm, parsePoint, pinOf, pointKey, pointName, refusal, samePoint, setItems } from "./model";
+
+export type Column = "from" | "to" | "awg" | "color" | "stripe" | "part" | "lengthMm" | "label";
+export const COLUMNS: { key: Column; title: string; width: string }[] = [
+  { key: "from", title: "From", width: "w-28" }, { key: "to", title: "To", width: "w-28" }, { key: "awg", title: "AWG", width: "w-14" },
+  { key: "color", title: "Colour", width: "w-20" }, { key: "stripe", title: "Stripe", width: "w-20" }, { key: "part", title: "Part", width: "w-36" },
+  { key: "lengthMm", title: "Length mm", width: "w-20" }, { key: "label", title: "Label", width: "w-32" },
+];
+
+export function cellText(wire: ViewWire, column: Column): string {
+  if (column === "from") return pointName(wire.a);
+  if (column === "to") return pointName(wire.b);
+  return String(wire[column] ?? "");
+}
+
+/** What a wire takes when the cell is empty. */
+export function inherited(wire: ViewWire, column: Column): string {
+  if (column === "awg") return wire.gauge === null ? "" : String(wire.gauge);
+  if (column === "lengthMm") return wire.cutMm === null ? "" : mm(wire.cutMm);
+  return "";
+}
+
+type Parsed = { set: Record<string, unknown> } | { error: string };
+
+/** `text` in `column` of `wire`, or of a new one. Empty takes the value away. */
+export function parseCell(h: ViewHarness, wire: ViewWire | null, column: Column, text: string): Parsed {
+  const value = text.trim();
+  if (column === "from" || column === "to") {
+    const point = parsePoint(h, value);
+    if ("error" in point) return point;
+    if (!wire) return { set: { [column === "from" ? "a" : "b"]: point } };
+    const [own, other] = column === "from" ? [wire.a, wire.b] : [wire.b, wire.a];
+    if (samePoint(own, point)) return { set: {} };
+    const why = refusal(h, other, point, [wire.id]);
+    if (why && !(why.fix === "share" && wire.shared) && !(why.fix === "note" && wire.note)) return { error: why.message };
+    return { set: { [column === "from" ? "a" : "b"]: point } };
+  }
+  if (!value) return { set: { [column]: null } };
+  if (column === "awg") {
+    const awg = Number(value.replace(/\s*awg$/i, ""));
+    return Number.isInteger(awg) && awg >= -3 && awg <= 50 ? { set: { awg } } : { error: `${value} is not a gauge` };
+  }
+  if (column === "lengthMm") {
+    const length = Number(value.replace(/\s*mm$/i, ""));
+    return Number.isFinite(length) && length >= 0 ? { set: { lengthMm: length } } : { error: `${value} is not a length` };
+  }
+  if (column === "color" || column === "stripe") {
+    const [base, stripe] = value.toLowerCase().split("/").map((v) => v.trim());
+    const wrong = [base, stripe].find((c) => c && !WIRE_COLOURS[c === "gray" ? "grey" : c]);
+    if (wrong) return { error: `${wrong} is not a colour` };
+    const name = (c: string) => (c === "gray" ? "grey" : c);
+    return { set: { [column]: name(base), ...(stripe && column === "color" ? { stripe: name(stripe) } : {}) } };
+  }
+  return { set: { [column]: value } };
+}
+
+export interface Pasted { ops: Op[]; added: number; changed: number; refused: string[] }
+
+/** A spreadsheet block pasted at a cell: rows on wires change them, rows past the last make new ones. */
+export function pasteRows(h: ViewHarness, wires: ViewWire[], text: string, row: number, column: Column): Pasted {
+  const lines = text.replace(/\r/g, "").split("\n").filter((l) => l.trim()).map((l) => l.split("\t"));
+  const first = COLUMNS.findIndex((c) => c.key === column);
+  const out: Pasted = { ops: [], added: 0, changed: 0, refused: [] };
+  const taken = new Set<string>();
+  const fresh: Record<string, unknown>[] = [];
+  lines.forEach((cells, i) => {
+    if (i === 0 && COLUMNS.slice(first).some((c, j) => cells[j]?.trim().toLowerCase() === c.title.toLowerCase())) { row -= 1; return; }
+    const wire = wires[row + i] ?? null;
+    const set: Record<string, unknown> = {};
+    const refuse = (why: string) => { out.refused.push(`Row ${i + 1}: ${why}`); };
+    for (const [j, cell] of cells.entries()) {
+      const at = COLUMNS[first + j];
+      if (!at || (!wire && !cell.trim() && at.key !== "from" && at.key !== "to")) continue;
+      const parsed = parseCell(h, wire, at.key, cell);
+      if ("error" in parsed) return refuse(parsed.error);
+      Object.assign(set, parsed.set);
+    }
+    const ends = [set.a ?? wire?.a, set.b ?? wire?.b].filter(Boolean) as WireEnd[];
+    const twice = ends.find((e) => pinOf(h, e) && taken.has(pointKey(e)));
+    if (twice) return refuse(`${pointName(twice)} is used twice`);
+    if (!wire) {
+      if (!set.a || !set.b) return refuse("From and To are needed");
+      const why = refusal(h, set.a as WireEnd, set.b as WireEnd) ?? refusal(h, set.b as WireEnd, set.a as WireEnd);
+      if (why) return refuse(why.message);
+      fresh.push(Object.fromEntries(Object.entries(set).filter(([, v]) => v !== null)));
+      out.added += 1;
+    } else if (Object.keys(set).length) {
+      out.ops.push(setItems(h, "wires", [wire.id], set));
+      out.changed += 1;
+    }
+    for (const e of ends) taken.add(pointKey(e));
+  });
+  if (fresh.length) out.ops.push(items(h, "wires", fresh));
+  return out;
+}

@@ -325,7 +325,8 @@ export function SystemSheet(props: SystemSheetProps) {
         const source = sourceAt(geometry, at, grab);
         if (source) { if (canEdit) props.onUnfold(source.occ, source.conn); return; }
         const id = itemAt(geometry, at);
-        if (geometry.items.some((i) => i.id === id)) props.onOpen(id!);
+        const carried = document.harnesses?.some((h) => h.links.includes(id ?? ""));
+        if (carried || geometry.items.some((i) => i.id === id)) props.onOpen(id!);
       }}
       onContextMenu={openMenu}>
       <svg width="100%" height="100%" viewBox={viewBox} className="block">

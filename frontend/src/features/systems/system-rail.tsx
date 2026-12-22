@@ -1,10 +1,8 @@
-import { useState, type ReactNode } from "react";
-import { ExternalLink, Trash2 } from "lucide-react";
+import { Cable, ExternalLink, Plus } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { useServerState } from "@/lib/server-state";
 import { formatDate } from "@/lib/format-date";
@@ -14,6 +12,7 @@ import {
   type ConnectionEnd, type Op, type SystemDocument, type SystemRecord, type SystemView, type TraceStart, type ViewConnector, type ViewOccurrence,
 } from "./api";
 import { ConnectorPins, PinMap } from "./pin-map";
+import { DeleteButton, Fact, Item, Section, Title } from "./rail-parts";
 import { connectorOf, endName } from "./sheet/rules";
 
 interface RailProps {
@@ -25,56 +24,9 @@ interface RailProps {
   onTrace: (start: TraceStart) => void;
   onApply: (ops: Op[]) => void;
   onDelete: (id: string) => void;
-}
-
-function Section({ title, children }: { title?: ReactNode; children: ReactNode }) {
-  return (
-    <section className="space-y-1.5 border-b px-3 py-3 last:border-b-0">
-      {title ? <h3 className="text-xs font-medium text-muted-foreground">{title}</h3> : null}
-      {children}
-    </section>
-  );
-}
-
-function Fact({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex min-h-6 items-center justify-between gap-3 text-xs">
-      <span className="shrink-0 text-muted-foreground">{label}</span>
-      <span className="min-w-0 truncate">{children}</span>
-    </div>
-  );
-}
-
-/** One line that selects something. */
-function Item({ children, detail, onClick }: { children: ReactNode; detail?: ReactNode; onClick: () => void }) {
-  return (
-    <button type="button" onClick={onClick} className="-mx-1.5 flex w-[calc(100%+0.75rem)] items-center justify-between gap-2 rounded px-1.5 py-1 text-left text-xs hover:bg-accent">
-      <span className="min-w-0 truncate">{children}</span>
-      <span className="shrink-0 text-muted-foreground">{detail}</span>
-    </button>
-  );
-}
-
-/** A name that saves when it is left or Enter is pressed. */
-function Title({ name, canEdit, label, onRename }: { name: string; canEdit: boolean; label: string; onRename: (name: string) => void }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const save = () => {
-    const next = draft?.trim();
-    if (next && next !== name) onRename(next);
-    setDraft(null);
-  };
-  return (
-    <Input aria-label={label} value={draft ?? name} disabled={!canEdit} maxLength={120} onChange={(event) => setDraft(event.target.value)} onBlur={save}
-      className="-mx-2 h-8 border-transparent px-2 text-sm font-semibold hover:border-input disabled:opacity-100"
-      onKeyDown={(event) => {
-        if (event.key === "Enter") event.currentTarget.blur();
-        if (event.key === "Escape") setDraft(null);
-      }} />
-  );
-}
-
-function DeleteButton({ canEdit, onClick }: { canEdit: boolean; onClick: () => void }) {
-  return canEdit ? <Section><Button variant="ghost" size="sm" className="text-destructive" onClick={onClick}><Trash2 /> Delete</Button></Section> : null;
+  onOpenHarness: (id: string) => void;
+  /** Make a harness of these links, or ask which. */
+  onNewHarness: (links: string[] | null) => void;
 }
 
 /** How a connector is used: the mate that takes it, else its links. */
@@ -99,7 +51,7 @@ export function SystemRail(props: RailProps) {
   return <SystemPanel {...props} />;
 }
 
-function SystemPanel({ record, view, canEdit, onSelect, onApply }: RailProps) {
+function SystemPanel({ record, view, canEdit, onSelect, onApply, onOpenHarness, onNewHarness }: RailProps) {
   const revisions = useServerState(["systems", "revisions", record.id, record.latestRevision?.number ?? 0], (signal) => listRevisions(record.id, signal));
   const clear = view.suggestions.filter((s) => !s.ambiguous);
   const count = (kind: string) => view.connections.filter((c) => c.kind === kind).length;
@@ -115,6 +67,16 @@ function SystemPanel({ record, view, canEdit, onSelect, onApply }: RailProps) {
           {view.occurrences.map((o) => (
             <Item key={o.id} onClick={() => onSelect(o.id)} detail={o.status === "ready" ? o.connectors.length : <Badge variant="outline">{o.status}</Badge>}>{o.name}</Item>
           ))}
+        </Section>
+      ) : null}
+      {count("link") > 0 ? (
+        <Section title="Harnesses">
+          {view.harnesses.map((h) => (
+            <Item key={h.id} onClick={() => onOpenHarness(h.id)} detail={`${h.wires.length} ${h.wires.length === 1 ? "wire" : "wires"}`}>{h.name}</Item>
+          ))}
+          {canEdit && view.connections.some((c) => c.kind === "link" && !c.harness) ? (
+            <Button size="sm" variant="outline" onClick={() => onNewHarness(null)}><Plus /> New harness</Button>
+          ) : null}
         </Section>
       ) : null}
       {view.suggestions.length > 0 ? (
@@ -230,10 +192,11 @@ const BASIS: Record<string, string> = {
   geometry: "Pin positions", "pin-map": "Catalog", system: "Set here",
 };
 
-function ConnectionPanel({ record: { document }, view, id, canEdit, onSelect, onTrace, onApply, onDelete }: RailProps & { id: string }) {
+function ConnectionPanel({ record: { document }, view, id, canEdit, onSelect, onTrace, onApply, onDelete, onOpenHarness, onNewHarness }: RailProps & { id: string }) {
   const connection = view.connections.find((c) => c.id === id)!;
   const names = { a: endName(document, connection.a), b: endName(document, connection.b) };
   const select = (end: ConnectionEnd) => onSelect(end.subport ?? connectorKey(end.occ, end.conn));
+  const harness = view.harnesses.find((h) => h.id === connection.harness);
   const authored = document.connections?.some((c) => c.id === id && c.mapping);
   return (
     <>
@@ -244,6 +207,12 @@ function ConnectionPanel({ record: { document }, view, id, canEdit, onSelect, on
         </h2>
         <Fact label="From"><button type="button" className="hover:underline" onClick={() => select(connection.a)}>{names.a}</button></Fact>
         <Fact label="To"><button type="button" className="hover:underline" onClick={() => select(connection.b)}>{names.b}</button></Fact>
+        {connection.kind === "link" ? (
+          <Fact label="Harness">
+            {harness ? <Button size="xs" variant="outline" onClick={() => onOpenHarness(harness.id)}><Cable /> {harness.name}</Button>
+              : canEdit ? <Button size="xs" variant="outline" onClick={() => onNewHarness([id])}><Plus /> Create harness</Button> : "—"}
+          </Fact>
+        ) : null}
         <Fact label="Joined pins">{connection.status === "pending" ? "…" : connection.pins.length}</Fact>
         {connection.basis ? (
           <Fact label="Pins from">

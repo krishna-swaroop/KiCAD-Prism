@@ -174,7 +174,8 @@ pub(super) fn add_harness(b: &mut Batch<'_>, op: &Op) -> Step {
     Ok(())
 }
 
-/// Rename a harness, change its defaults, or change the links it carries.
+/// Rename a harness, change its defaults, or change the links it carries. With `links`,
+/// `ends` puts back ends a removed link took away.
 pub(super) fn set_harness(b: &mut Batch<'_>, op: &Op) -> Step {
     let at = at(b, op, "id")?;
     let mut harness = b.edited(at);
@@ -186,6 +187,16 @@ pub(super) fn set_harness(b: &mut Batch<'_>, op: &Op) -> Step {
     }
     if op.get("links").is_some() {
         harness.links = links(b, op.get("links"), &harness.id)?;
+        // Ends that went with a link come back as they were, under their own ids.
+        for end in op
+            .get("ends")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let fields = end.as_object().cloned().unwrap_or_default();
+            harness.ends.push(read(fields, "ends")?);
+        }
         harness.follow_links(&b.doc);
         harness
             .check()

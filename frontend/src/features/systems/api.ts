@@ -52,8 +52,70 @@ export interface DocumentSubport { id: string; occ: string; conn: string; name: 
 export interface DocumentExport { id: string; name: string; end: ConnectionEnd }
 export interface AcceptedFinding { key: string; note: string; by: string; at: string; fingerprint?: string }
 
-/** Where a block sits on the sheet, and its connectors drawn pin by pin. */
-export interface ItemLayout { x?: number; y?: number; unfolded?: string[] }
+/** Where a block sits on the sheet, and its connectors drawn pin by pin. In a harness, `lx`, `ly` is the place in its layout. */
+export interface ItemLayout { x?: number; y?: number; unfolded?: string[]; lx?: number; ly?: number }
+
+export type HarnessList = "ends" | "nodes" | "bundles" | "wires" | "cables";
+export interface Fitting { kind: string; part?: string; lengthMm?: number }
+export interface HarnessDefaults { awg?: number; part?: string; odMm?: number; endAllowanceMm?: number; bendRatio?: number }
+export type EndKind = "connector" | "inline" | "terminal" | "lead";
+export type NodeKind = "branch" | "splice" | "resistor" | "diode";
+
+/** Where wires finish. `connector` ends come with the harness's links; an `inline` one is half of a pair. */
+export interface HarnessEnd {
+  id: string;
+  kind: EndKind;
+  label?: string;
+  occ?: string;
+  conn?: string;
+  mate?: string;
+  ways?: number;
+  part?: string;
+  /** Contacts and seals to choose from by wire size. */
+  contacts?: string[];
+  seals?: string[];
+  plug?: string;
+  accessories?: Fitting[];
+  /** What a cavity takes instead of the choice by size. */
+  cavities?: Record<string, { contact?: string; seal?: string }>;
+}
+export interface HarnessNode { id: string; kind: NodeKind; label?: string; part?: string; value?: string; coverings?: Fitting[] }
+export interface Bundle { id: string; a: string; b: string; label?: string; lengthMm?: number; coverings?: Fitting[] }
+
+/** One end of a wire: a cavity, a side of a part, or for a shield the backshell. */
+export interface WireEnd { at: string; cavity?: string; land?: "backshell" | "open" }
+export interface Wire {
+  id: string;
+  a: WireEnd;
+  b: WireEnd;
+  label?: string;
+  awg?: number;
+  part?: string;
+  odMm?: number;
+  color?: string;
+  stripe?: string;
+  markers?: string[];
+  lengthMm?: number;
+  cable?: string;
+  /** Its core in the cable; `S` is the shield. */
+  core?: string;
+  twist?: string;
+  shared?: boolean;
+  note?: string;
+}
+export interface Cable { id: string; kind: "cable" | "twist"; label?: string; part?: string; shielded?: boolean; odMm?: number }
+
+export interface DocumentHarness {
+  id: string;
+  name: string;
+  links: string[];
+  defaults?: HarnessDefaults;
+  ends?: HarnessEnd[];
+  nodes?: HarnessNode[];
+  bundles?: Bundle[];
+  wires?: Wire[];
+  cables?: Cable[];
+}
 
 /** Lists the server leaves out while empty. */
 export interface SystemDocument {
@@ -64,6 +126,9 @@ export interface SystemDocument {
   dismissedSuggestions?: string[];
   dismissedSubportSuggestions?: string[];
   acceptedFindings?: AcceptedFinding[];
+  harnesses?: DocumentHarness[];
+  /** Harness → letters → the last number given out; numbers are never used again. */
+  harnessNumbers?: Record<string, Record<string, number>>;
   layout?: Record<string, ItemLayout>;
   retiredIds?: string[];
 }
@@ -104,6 +169,62 @@ export interface ViewConnection extends Omit<DocumentConnection, "mapping"> {
   harness?: string | null;
 }
 
+export interface EndPin {
+  number: string;
+  name: string | null;
+  net: string | null;
+  /** Its board keeps it unconnected. */
+  reserved: boolean;
+  wires: string[];
+  contact: string | null;
+  seal: string | null;
+  plug: string | null;
+}
+export interface ViewEnd extends HarnessEnd { designator: string; name: string | null; assembly: number; pins: EndPin[]; proposedParts: ViewPart[] }
+export interface ViewNode extends HarnessNode { designator: string; assembly: number }
+export interface ViewBundle extends Bundle { designator: string; wires: string[]; diameterMm: number | null; minBendMm: number | null }
+export interface ViewWire extends Wire {
+  designator: string;
+  signal: string | null;
+  net: string | null;
+  /** The size it takes: its own, its part's or the harness's. */
+  gauge: number | null;
+  cutFrom: string | null;
+  diameterMm: number | null;
+  cutMm: number | null;
+  lengthBasis: "typed" | "bundles" | null;
+  route: string[];
+  assembly: number;
+}
+export interface ViewCable extends Cable { designator: string; wires: string[]; cutMm: number | null }
+export interface ProposedWire { a: WireEnd; b: WireEnd; link: string; basis: "link" | "name" | "number"; signal: string | null }
+export interface BomLine {
+  kind: string;
+  mpn: string | null;
+  manufacturer: string | null;
+  description: string | null;
+  quantity: number;
+  lengthMm: number | null;
+  unknownLengths: number;
+  items: string[];
+}
+
+/** A harness with what follows from it. */
+export interface ViewHarness {
+  id: string;
+  name: string;
+  links: string[];
+  defaults: HarnessDefaults;
+  ends: ViewEnd[];
+  nodes: ViewNode[];
+  bundles: ViewBundle[];
+  wires: ViewWire[];
+  cables: ViewCable[];
+  proposed: ProposedWire[];
+  bom: BomLine[];
+  assemblies: number;
+}
+
 export interface ViewFinding {
   key: string;
   code: string;
@@ -113,7 +234,7 @@ export interface ViewFinding {
   accepted: unknown;
   fingerprint?: string | null;
   /** What resolves it, when one step does. */
-  action?: { kind: string } | null;
+  action?: { kind: string; label?: string; ops?: Op[] } | null;
 }
 
 export interface MateSuggestion {
@@ -140,6 +261,7 @@ export interface SystemView {
   retryAfterSeconds: number | null;
   occurrences: ViewOccurrence[];
   connections: ViewConnection[];
+  harnesses: ViewHarness[];
   exports: unknown[];
   subportSuggestions: SubportSuggestion[];
   suggestions: MateSuggestion[];
@@ -326,7 +448,7 @@ export function snap(value: number): number {
 /** Every id the system uses or has used. */
 export function usedIds(document: SystemDocument): Set<string> {
   return new Set([
-    ...[document.occurrences, document.connections, document.subports, document.exports].flatMap((l) => (l ?? []).map((x) => x.id)),
+    ...[document.occurrences, document.connections, document.subports, document.exports, document.harnesses].flatMap((l) => (l ?? []).map((x) => x.id)),
     ...(document.retiredIds ?? []),
   ]);
 }

@@ -589,3 +589,25 @@ fn harnesses_that_share_a_connector_buy_its_housing_once() {
     );
     assert!(codes(&view(&clash)).contains(&"harness.cavity-overlap"));
 }
+
+#[test]
+fn an_end_comes_back_with_its_link_under_its_own_id() {
+    let both = done(
+        &base(),
+        &json!([
+            { "op": "set-harness", "id": "h1", "links": ["l1", "l2"] },
+            set("ends", &json!(["c3"]), &json!({ "part": "HOUSING" })),
+        ]),
+    );
+    let one = done(
+        &both,
+        &json!([{ "op": "set-harness", "id": "h1", "links": ["l1"] }]),
+    );
+    let end = both["harnesses"][0]["ends"][2].clone();
+    assert_eq!(end["id"], "c3");
+    let back = done(
+        &one,
+        &json!([{ "op": "set-harness", "id": "h1", "links": ["l1", "l2"], "ends": [end] }]),
+    );
+    assert_eq!(back["harnesses"], both["harnesses"]);
+}

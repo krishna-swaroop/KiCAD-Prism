@@ -76,8 +76,11 @@ export function ProblemsPanel({ findings, canEdit, onShow, onApply }: {
                   }} />
               ) : canEdit && f.accepted ? (
                 <Button size="xs" variant="ghost" onClick={() => onApply([{ op: "unaccept-finding", key: f.key }])}>Reopen</Button>
-              ) : canEdit && f.severity === "warning" ? (
-                <Button size="xs" variant="ghost" onClick={() => { setNote(""); setAccepting(f.key); }}>Accept</Button>
+              ) : canEdit ? (
+                <>
+                  {f.action?.kind === "edit" && f.action.ops ? <Button size="xs" variant="outline" onClick={() => onApply(f.action!.ops!)}>{f.action.label}</Button> : null}
+                  {f.severity === "warning" ? <Button size="xs" variant="ghost" onClick={() => { setNote(""); setAccepting(f.key); }}>Accept</Button> : null}
+                </>
               ) : null}
             </li>
           ))}

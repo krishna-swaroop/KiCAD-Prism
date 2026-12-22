@@ -5,6 +5,8 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { ResizablePanel } from "@/components/ui/resizable-panel";
+import { StudioTabsList, StudioTabsTrigger } from "@/components/ui/studio-tabs";
+import { Tabs } from "@/components/ui/tabs";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 import { canManageProjects } from "@/lib/roles";
 import { shortcutKeys } from "@/lib/shortcuts";
@@ -14,19 +16,29 @@ import { AddPalette } from "./add-palette";
 import { freeName, nextId, usedIds, type Op, type SystemAddable, type SystemDocument } from "./api";
 import { ChangeReview } from "./change-review";
 import { ExportDialog } from "./export-dialog";
+import { HarnessRail } from "./harness/harness-rail";
+import { harnessTab, HarnessView, type HarnessTab } from "./harness/harness-view";
+import { deleteOps as deleteItems, pointKey, selectedItems } from "./harness/model";
+import { freeLinks, NewHarnessDialog } from "./harness/new-harness-dialog";
 import { NetPalette } from "./net-palette";
 import { ProblemsPanel } from "./problems-panel";
 import { clearSpot } from "./sheet/rules";
 import { sheetGeometry, type Point } from "./sheet/geometry";
 import { sourceUrl, SystemRail } from "./system-rail";
 import { SystemSheet, type SheetTool } from "./system-sheet";
-import { readTraceParams, sheetTrace, withTrace, type TraceRequest } from "./trace";
+import { harnessTrace, readTraceParams, sheetTrace, withTrace, type TraceRequest } from "./trace";
 import { TracePanel } from "./trace-panel";
 import { useSystem, useTrace } from "./use-system";
 
 const UNDO_KEYS = shortcutKeys("mod+z").join(" ");
 const FIND_KEYS = shortcutKeys("mod+f").join(" ");
 const REDO_KEYS = shortcutKeys("mod+shift+z").join(" ");
+
+/** The harness that holds on to what `ops` would take away. */
+function holder(document: SystemDocument, ops: Op[]): string | null {
+  const links = ops.filter((o) => o.op === "disconnect").map((o) => o.id);
+  return document.harnesses?.find((h) => h.links.some((l) => links.includes(l)))?.name ?? null;
+}
 
 /** The ops that delete a selection: a block goes with its connections and exports, a sub-port with what uses it. */
 export function deleteOps(document: SystemDocument, id: string): Op[] {
@@ -56,11 +68,12 @@ export function SystemPage({ user }: { user: User | null }) {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const selected = params.get("select");
-  const select = useCallback((id: string | null) => setParams((now) => {
+  const change = useCallback((patch: Record<string, string | null>, replace = false) => setParams((now) => {
     const next = new URLSearchParams(now);
-    if (id) next.set("select", id); else next.delete("select");
+    for (const [key, value] of Object.entries(patch)) if (value) next.set(key, value); else next.delete(key);
     return next;
-  }, { replace: true }), [setParams]);
+  }, { replace }), [setParams]);
+  const select = useCallback((id: string | null) => change({ select: id }, true), [change]);
   const { copy, record, view, saving, failure, notice, canUndo, canRedo, error, changes } = useSystem(systemId);
   const request = useMemo(() => readTraceParams(params), [params]);
   const follow = useCallback((next: TraceRequest | null) => setParams((now) => withTrace(now, next)), [setParams]);
@@ -75,20 +88,48 @@ export function SystemPage({ user }: { user: User | null }) {
   const [zoom, setZoom] = useState(0);
   // Bumped by Escape: the sheet drops whatever it was in the middle of.
   const [cancelled, setCancelled] = useState(0);
+  const [creating, setCreating] = useState(false);
+  // The last harness looked at, for going back to the tab.
+  const [last, setLast] = useState<string | null>(null);
+  const [pin, setPin] = useState<string | null>(null);
   const canEdit = canManageProjects(user?.role);
   const document = record?.document;
   const lit = useMemo(() => (trace && document ? sheetTrace(trace.segments, document) : null), [trace, document]);
+
+  const open = params.get("harness");
+  const harness = view?.harnesses.find((h) => h.id === open) ?? null;
+  const picked = harness ? selectedItems(selected, harness.id) : [];
+  const wiresLit = useMemo(() => (trace && harness ? harnessTrace(trace.segments, harness.id) ?? new Set<string>() : null), [trace, harness]);
 
   useEffect(() => { if (notice) toast.error(notice.message); }, [notice]);
 
   const remove = (id: string) => {
     const ops = document ? deleteOps(document, id) : [];
-    if (!canEdit || !ops.length) return;
+    if (!canEdit || !document || !ops.length) return;
+    const held = holder(document, ops);
+    if (held) { toast.warning(`${held} uses this`); return; }
     copy.apply(ops);
     select(null);
   };
+  const pickItems = (ids: string[]) => { setPin(null); select(harness && ids.length ? `${harness.id}/${ids.join(",")}` : null); };
+  const removeItems = (ids: string[]) => {
+    if (!canEdit || !harness || !ids.length) return;
+    const result = deleteItems(harness, ids);
+    if ("error" in result) { toast.warning(result.error); return; }
+    copy.apply(result.ops);
+    pickItems([]);
+  };
+  const removePicked = () => { if (harness) removeItems(picked); else if (selected) remove(selected); };
+  const openHarness = (id: string) => { setLast(id); setPin(null); change({ harness: id, select: null }); };
+  const closeHarness = (selection: string | null = null) => change({ harness: null, hview: null, select: selection });
+  const createHarness = (name: string, links: string[]) => {
+    if (!document) return;
+    const id = nextId("h", usedIds(document));
+    copy.apply([{ op: "add-harness", id, name, links }]);
+    openHarness(id);
+  };
   const pickTool = (next: SheetTool) => { setPlacing(null); setTool(next); };
-  const edits = (run: () => void) => () => { if (canEdit) run(); };
+  const edits = (run: () => void) => () => { if (canEdit && !harness) run(); };
   useHotkeys([
     { combo: "v", handler: () => pickTool("select") },
     { combo: "w", handler: edits(() => pickTool("link")) },
@@ -100,12 +141,12 @@ export function SystemPage({ user }: { user: User | null }) {
     { combo: "shift+f", handler: () => setZoom((n) => n + 1) },
     { combo: "mod+z", handler: copy.undo },
     { combo: "mod+shift+z", handler: copy.redo },
-    { combo: "delete", handler: () => { if (selected) remove(selected); } },
-    { combo: "backspace", handler: () => { if (selected) remove(selected); } },
+    { combo: "delete", handler: removePicked },
+    { combo: "backspace", handler: removePicked },
     { combo: "escape", handler: () => {
       setCancelled((n) => n + 1);
       if (placing || tool !== "select") pickTool("select");
-      else if (selected) select(null);
+      else if (selected) { setPin(null); select(null); }
       else if (request) follow(null);
     } },
   ]);
@@ -128,7 +169,24 @@ export function SystemPage({ user }: { user: User | null }) {
     select(id);
   };
   const layout = (id: string, patch: object) => copy.apply([{ op: "set-layout", items: { [id]: { ...document.layout?.[id], ...patch } } }]);
-  const show = (id: string) => { select(id); setZoom((n) => n + 1); };
+  const show = (id: string) => {
+    const [first, item] = id.split("/");
+    if (!document.harnesses?.some((h) => h.id === first)) {
+      if (open) closeHarness(id); else select(id);
+      setZoom((n) => n + 1);
+      return;
+    }
+    setLast(first);
+    setPin(null);
+    const laid = item && (view.harnesses.find((h) => h.id === first)?.bundles.some((b) => b.id === item) || item.startsWith("bp"));
+    change({ harness: first, select: item ? id : null, ...(laid ? { hview: "layout" } : harnessTab(params.get("hview")) === "parts" ? { hview: null } : {}) });
+  };
+  const harnessName = (n: number) => freeName(`Harness ${n}`, (document.harnesses ?? []).map((h) => h.name));
+  const newHarness = (links: string[] | null) => { if (links) createHarness(harnessName((document.harnesses?.length ?? 0) + 1), links); else setCreating(true); };
+  const goHarness = () => {
+    const to = document.harnesses?.find((h) => h.id === last) ?? document.harnesses?.[0];
+    if (to) openHarness(to.id); else if (canEdit && freeLinks(document).length) setCreating(true);
+  };
   const revision = record.latestRevision ? `Revision ${record.latestRevision.number}${record.unexportedChanges ? " · edited" : ""}` : "Not exported";
 
   return (
@@ -137,6 +195,12 @@ export function SystemPage({ user }: { user: User | null }) {
         <Button variant="ghost" size="icon-sm" title="Systems" aria-label="Systems" onClick={() => navigate("/?section=systems")}><ArrowLeft /></Button>
         <h1 className="truncate text-sm font-semibold">{record.name}</h1>
         <span className="shrink-0 text-xs text-muted-foreground">{revision}</span>
+        <Tabs className="ml-3" value={harness ? "harness" : "sheet"} onValueChange={(tab) => { if (tab === "harness") goHarness(); else closeHarness(); }}>
+          <StudioTabsList aria-label="View">
+            <StudioTabsTrigger value="sheet">Sheet</StudioTabsTrigger>
+            <StudioTabsTrigger value="harness" disabled={!document.harnesses?.length && !(canEdit && freeLinks(document).length)}>Harness</StudioTabsTrigger>
+          </StudioTabsList>
+        </Tabs>
         <div className="ml-auto flex items-center gap-1.5">
           <Button variant="outline" size="sm" title={FIND_KEYS} onClick={() => setFinding(true)}><Search /> Find net</Button>
           {view.status === "pending" ? <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" /> Reading boards</span> : null}
@@ -157,6 +221,12 @@ export function SystemPage({ user }: { user: User | null }) {
       </header>
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
+          {harness ? (
+            <HarnessView document={document} harness={harness} harnesses={view.harnesses} tab={harnessTab(params.get("hview"))}
+              onTab={(tab: HarnessTab) => change({ hview: tab === "wiring" ? null : tab }, true)} selected={picked} pin={pin} lit={wiresLit} canEdit={canEdit}
+              fitRequest={fit} cancelled={cancelled} onSelect={pickItems} onPin={(point) => { select(point ? `${harness.id}/${point.at}` : null); setPin(point && pointKey(point)); }}
+              onApply={copy.apply} onFit={() => setFit((n) => n + 1)} onOpen={openHarness} onNew={freeLinks(document).length ? () => setCreating(true) : undefined} />
+          ) : (
           <SystemSheet key={systemId} systemId={systemId} name={record.name} revision={revision} document={document} view={view}
             selected={selected} trace={lit} onSelect={select} tool={tool} onTool={setTool} canEdit={canEdit} cancelled={cancelled}
             placing={placing?.name ?? null} onPlace={place} onAdd={() => setAdding(true)}
@@ -182,21 +252,29 @@ export function SystemPage({ user }: { user: User | null }) {
               select(id);
             }}
             onOpen={(id) => {
+              const carried = document.harnesses?.find((h) => h.links.includes(id));
+              if (carried) { openHarness(carried.id); return; }
               const block = document.occurrences?.find((o) => o.id === id);
               const url = block && sourceUrl(block);
               if (url) navigate(url);
             }}
             onDelete={remove} fitRequest={fit} zoomRequest={zoom} onFit={() => setFit((n) => n + 1)} />
-          <ProblemsPanel findings={view.findings} canEdit={canEdit} onShow={show} onApply={copy.apply} />
+          )}
+          <ProblemsPanel findings={harness ? view.findings.filter((f) => f.items.some((i) => i.split("/")[0] === harness.id)) : view.findings} canEdit={canEdit} onShow={show} onApply={copy.apply} />
         </div>
         <ResizablePanel side="right" storageKey="prism.system.rail" defaultWidth={340} minWidth={280} maxWidth={640} aria-label="Selection"
           className="bg-card">
           <div className="min-h-0 flex-1 overflow-y-auto">
             {request ? (
               <TracePanel request={request} trace={trace} error={untraced} onSelect={show} onTrace={follow} onClose={() => follow(null)} />
+            ) : harness ? (
+              <HarnessRail document={document} harness={harness} selected={picked} pin={pin} canEdit={canEdit} onSelect={pickItems}
+                onPin={(point) => { select(point ? `${harness.id}/${point.at}` : null); setPin(point && pointKey(point)); }} onApply={copy.apply}
+                onTrace={(start) => follow({ start, through: [] })} onDelete={removeItems} onOpenLink={(id) => closeHarness(id)}
+                onDeleteHarness={() => { copy.apply([{ op: "remove-harness", id: harness.id }]); closeHarness(); }} />
             ) : (
               <SystemRail record={record} view={view} selected={selected} canEdit={canEdit} onSelect={select}
-                onTrace={(start) => follow({ start, through: [] })} onApply={copy.apply} onDelete={remove} />
+                onTrace={(start) => follow({ start, through: [] })} onApply={copy.apply} onDelete={remove} onOpenHarness={openHarness} onNewHarness={newHarness} />
             )}
           </div>
         </ResizablePanel>
@@ -205,6 +283,7 @@ export function SystemPage({ user }: { user: User | null }) {
       <NetPalette open={finding} onOpenChange={setFinding} systemId={systemId} etag={record.etag} onPick={(start) => follow({ start, through: [] })} />
       <ChangeReview open={reviewing} onOpenChange={setReviewing} changes={changes} canEdit={canEdit}
         onAccept={(change) => copy.apply([change.accept])} onSelect={show} />
+      {creating ? <NewHarnessDialog document={document} onOpenChange={setCreating} onCreate={createHarness} /> : null}
       {exporting ? <ExportDialog record={record} onOpenChange={setExporting} /> : null}
     </div>
   );

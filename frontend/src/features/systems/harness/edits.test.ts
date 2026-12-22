@@ -1,0 +1,66 @@
+import { expect, it } from "vitest";
+
+import type { Op, SystemDocument } from "../api";
+import { changesBetween, preview, rebase, undoOps } from "../working-copy";
+
+const link = (id: string, a: string, b: string): Op => ({ op: "connect", id, kind: "link", a: { occ: a, conn: "J1" }, b: { occ: b, conn: "J1" } });
+const cav = (at: string, cavity: string) => ({ at, cavity });
+const add = (list: string, items: object[]): Op => ({ op: "add-harness-items", harness: "h1", list, items });
+
+const LINKED = preview({}, [link("l1", "a", "b"), link("l2", "a", "c")]);
+const BASE = preview(LINKED, [
+  { op: "add-harness", id: "h1", name: "Main", links: ["l1"] },
+  add("wires", [{ a: cav("c1", "1"), b: cav("c2", "1"), awg: 22 }, { a: cav("c1", "2"), b: cav("c2", "2") }]),
+]);
+const harness = (doc: SystemDocument) => doc.harnesses![0];
+/** An edit and its undo leave the harnesses as they were. */
+const undone = (from: SystemDocument, ops: Op[]) => {
+  const to = preview(from, ops);
+  expect(changesBetween(from, to)).not.toHaveLength(0);
+  return preview(to, undoOps(to, changesBetween(from, to))!);
+};
+
+it("gives a harness the ends of its links and numbers what is added", () => {
+  expect(harness(BASE).ends!.map((e) => [e.id, e.occ])).toEqual([["c1", "a"], ["c2", "b"]]);
+  expect(harness(BASE).wires!.map((w) => w.id)).toEqual(["w1", "w2"]);
+  const again = preview(BASE, [{ op: "remove-harness-items", harness: "h1", list: "wires", ids: ["w2"] }, add("wires", [{ a: cav("c1", "3"), b: cav("c2", "3") }])]);
+  expect(harness(again).wires!.map((w) => w.id)).toEqual(["w1", "w3"]);
+});
+
+it.each<[string, Op[]]>([
+  ["a field set and one cleared", [{ op: "set-harness-items", harness: "h1", list: "wires", ids: ["w1", "w2"], set: { awg: null, color: "red" } }]],
+  ["wires moved to another pin", [{ op: "move-wires", harness: "h1", from: cav("c1", "1"), to: cav("c1", "9") }]],
+  ["a splice put into a wire", [
+    add("nodes", [{ id: "s1", kind: "splice" }]),
+    { op: "set-harness-items", harness: "h1", list: "wires", ids: ["w1"], set: { b: { at: "s1" } } },
+    add("wires", [{ id: "w3", a: { at: "s1" }, b: cav("c2", "1") }]),
+    { op: "set-layout", items: { "h1/s1": { x: 1, y: 2 } } },
+  ]],
+  ["a removed harness", [{ op: "remove-harness", id: "h1" }]],
+  ["a link more and a default", [{ op: "set-harness", id: "h1", links: ["l1", "l2"], defaults: { awg: 26 } }]],
+])("undoes %s", (_what, ops) => {
+  const back = undone(BASE, ops);
+  expect(changesBetween(BASE, back)).toEqual([]);
+});
+
+it("undoes a new harness, and brings an end back with its link", () => {
+  expect(undone(LINKED, [{ op: "add-harness", id: "h1", name: "Main", links: ["l1"] }]).harnesses).toEqual([]);
+  const both = preview(BASE, [
+    { op: "set-harness", id: "h1", links: ["l1", "l2"] }, { op: "set-harness-items", harness: "h1", list: "ends", ids: ["c3"], set: { part: "P" } },
+  ]);
+  expect(harness(undone(both, [{ op: "set-harness", id: "h1", links: ["l1"] }]))).toEqual(harness(both));
+});
+
+it("renumbers new items someone else's save has overtaken, with what refers to them", () => {
+  const theirs = preview(BASE, [add("nodes", [{ kind: "splice" }]), add("wires", [{ a: cav("c1", "5"), b: { at: "s1" } }])]);
+  const [mine] = rebase([[
+    add("nodes", [{ id: "s1", kind: "splice" }]),
+    add("wires", [{ id: "w3", a: { at: "s1" }, b: cav("c2", "7") }]),
+    { op: "set-layout", items: { "h1/s1": { x: 1, y: 2 } } },
+  ]], theirs);
+  expect(mine).toEqual([
+    add("nodes", [{ id: "s2", kind: "splice" }]),
+    add("wires", [{ id: "w4", a: { at: "s2" }, b: cav("c2", "7") }]),
+    { op: "set-layout", items: { "h1/s2": { x: 1, y: 2 } } },
+  ]);
+});

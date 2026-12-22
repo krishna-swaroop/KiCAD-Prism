@@ -1,0 +1,139 @@
+import { useRef, useState, type KeyboardEvent } from "react";
+import { toast } from "sonner";
+
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
+
+import type { Op, ViewHarness, ViewWire } from "../api";
+import { WIRE_COLOURS, designator, items, refusal } from "./model";
+import { COLUMNS, cellText, inherited, parseCell, pasteRows, type Column } from "./table-edits";
+
+export function WireSwatch({ wire }: { wire: { color?: string; stripe?: string } }) {
+  const fill = (name: string) => WIRE_COLOURS[name.toLowerCase()] ?? name;
+  return (
+    <span aria-hidden className={cn("relative inline-block h-2.5 w-4 shrink-0 overflow-hidden rounded-sm border border-foreground/50", !wire.color && "border-dashed")}
+      style={wire.color ? { background: fill(wire.color) } : undefined}>
+      {wire.stripe ? <span className="absolute inset-x-0 top-1/2 h-0.5 -translate-y-1/2" style={{ background: fill(wire.stripe) }} /> : null}
+    </span>
+  );
+}
+
+const CELL = "h-6 w-full rounded-none border-transparent bg-transparent px-1.5 text-xs shadow-none hover:border-input disabled:opacity-100 dark:bg-transparent";
+
+/** The harness as a table, one wire a row; the last row makes a new one. Cells take a block from a spreadsheet. */
+export function WireTable({ harness, selected, canEdit, onSelect, onApply }: {
+  harness: ViewHarness; selected: string[]; canEdit: boolean; onSelect: (ids: string[]) => void; onApply: (ops: Op[]) => void;
+}) {
+  const table = useRef<HTMLTableElement>(null);
+  const [draft, setDraft] = useState<{ row: string; column: Column; text: string } | null>(null);
+  const [error, setError] = useState<{ row: string; column: Column; message: string } | null>(null);
+  const [blank, setBlank] = useState({ from: "", to: "" });
+  const picked = new Set(selected);
+  const wires = harness.wires;
+
+  const focus = (row: number, column: Column) => {
+    const input = table.current?.querySelector<HTMLInputElement>(`[data-cell="${row}:${column}"]`);
+    input?.focus();
+    input?.select();
+  };
+  const commit = (wire: ViewWire, column: Column, text: string): boolean => {
+    if (text.trim() === cellText(wire, column)) return true;
+    const parsed = parseCell(harness, wire, column, text);
+    if ("error" in parsed) { setError({ row: wire.id, column, message: parsed.error }); return false; }
+    onApply([{ op: "set-harness-items", harness: harness.id, list: "wires", ids: [wire.id], set: parsed.set }]);
+    return true;
+  };
+  const leave = (wire: ViewWire, column: Column) => {
+    if (draft?.row !== wire.id || draft.column !== column) return;
+    if (commit(wire, column, draft.text)) { setDraft(null); setError(null); }
+  };
+  const add = (): boolean => {
+    const [a, b] = [parseCell(harness, null, "from", blank.from), parseCell(harness, null, "to", blank.to)];
+    if ("error" in a) { setError({ row: "new", column: "from", message: a.error }); focus(wires.length, "from"); return false; }
+    if ("error" in b) { setError({ row: "new", column: "to", message: b.error }); focus(wires.length, "to"); return false; }
+    const ends = { a: a.set.a, b: b.set.b } as Pick<ViewWire, "a" | "b">;
+    const [first, second] = [refusal(harness, ends.b, ends.a), refusal(harness, ends.a, ends.b)];
+    if (first || second) { setError({ row: "new", column: first ? "from" : "to", message: (first ?? second)!.message }); return false; }
+    onApply([items(harness, "wires", [ends])]);
+    setBlank({ from: "", to: "" });
+    setError(null);
+    return true;
+  };
+  const keys = (event: KeyboardEvent<HTMLInputElement>, row: number, column: Column) => {
+    const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+    if (step) { event.preventDefault(); focus(row + step, column); }
+    if (event.key === "Escape") { event.stopPropagation(); setDraft(null); setError(null); event.currentTarget.blur(); }
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    if (row === wires.length) { if (add()) requestAnimationFrame(() => focus(row + 1, "from")); } else focus(row + 1, column);
+  };
+  const paste = (text: string, row: number, column: Column) => {
+    const result = pasteRows(harness, wires, text, row, column);
+    if (result.ops.length) onApply(result.ops);
+    setDraft(null);
+    if (result.refused.length) {
+      toast.error(`${result.refused.length} of ${result.refused.length + result.added + result.changed} rows not used`, { description: result.refused.slice(0, 5).join("\n"), descriptionClassName: "whitespace-pre-line" });
+    }
+  };
+  const cell = (row: number, id: string, column: Column, wire: ViewWire | null) => {
+    const wrong = error?.row === id && error.column === column ? error.message : undefined;
+    const own = wire ? cellText(wire, column) : column === "from" || column === "to" ? blank[column] : "";
+    const text = wire && draft?.row === id && draft.column === column ? draft.text : own;
+    return (
+      <Input data-cell={`${row}:${column}`} className={cn(CELL, (column === "from" || column === "to" || column === "awg" || column === "lengthMm") && "font-mono", wrong && "border-destructive")}
+        aria-label={`${wire ? wire.designator : "New wire"} ${COLUMNS.find((c) => c.key === column)!.title}`} aria-invalid={wrong ? true : undefined} title={wrong}
+        list={column === "color" || column === "stripe" ? "wire-colours" : undefined}
+        placeholder={wire ? inherited(wire, column) : column === "from" ? "C1-1" : "C2-1"} disabled={!canEdit} value={text}
+        onChange={(event) => {
+          if (wire) setDraft({ row: id, column, text: event.target.value }); else setBlank({ ...blank, [column]: event.target.value });
+          if (wrong) setError(null);
+        }}
+        onBlur={() => { if (wire) leave(wire, column); }}
+        onKeyDown={(event) => keys(event, row, column)}
+        onPaste={(event) => {
+          const block = event.clipboardData.getData("text/plain");
+          if (!/[\t\n]/.test(block.trimEnd())) return;
+          event.preventDefault();
+          paste(block, row, column);
+        }} />
+    );
+  };
+  const all = wires.length > 0 && wires.every((w) => picked.has(w.id));
+  return (
+    <div className="h-full overflow-auto">
+      <table ref={table} className="w-full min-w-max border-collapse text-xs" aria-label="Wires">
+        <thead className="sticky top-0 z-10 bg-card text-left text-muted-foreground">
+          <tr className="border-b [&>th]:px-1.5 [&>th]:py-1 [&>th]:font-medium">
+            <th className="w-8"><Checkbox aria-label="Select all wires" checked={all} onCheckedChange={() => onSelect(all ? [] : wires.map((w) => w.id))} /></th>
+            <th className="w-20">Wire</th>
+            {COLUMNS.map((c) => <th key={c.key} className={c.width}>{c.title}</th>)}
+            <th className="w-20">Group</th>
+            <th>Net</th>
+          </tr>
+        </thead>
+        <tbody>
+          {wires.map((wire, row) => (
+            <tr key={wire.id} aria-selected={picked.has(wire.id)} className="border-b hover:bg-accent/50 aria-selected:bg-primary/10 [&>td]:p-0">
+              <td className="!px-1.5"><Checkbox aria-label={`Select ${wire.designator}`} checked={picked.has(wire.id)}
+                onCheckedChange={() => onSelect(picked.has(wire.id) ? selected.filter((x) => x !== wire.id) : [...selected, wire.id])} /></td>
+              <td><button type="button" className="flex items-center gap-1.5 px-1.5 font-mono hover:underline" onClick={() => onSelect([wire.id])}><WireSwatch wire={wire} />{wire.designator}</button></td>
+              {COLUMNS.map((c) => <td key={c.key}>{cell(row, wire.id, c.key, wire)}</td>)}
+              <td className="!px-1.5 font-mono text-muted-foreground">{[wire.cable && `${designator(wire.cable)}-${wire.core}`, wire.twist && designator(wire.twist)].filter(Boolean).join(" ")}</td>
+              <td className="max-w-64 truncate !px-1.5" title={wire.signal ?? undefined}>{wire.signal}</td>
+            </tr>
+          ))}
+          {canEdit ? (
+            <tr className="[&>td]:p-0">
+              <td /><td className="!px-1.5 text-muted-foreground">New</td>
+              <td>{cell(wires.length, "new", "from", null)}</td><td>{cell(wires.length, "new", "to", null)}</td>
+              <td colSpan={8} />
+            </tr>
+          ) : null}
+        </tbody>
+      </table>
+      {error ? <p role="alert" className="sticky bottom-0 border-t bg-card px-3 py-1 text-xs text-destructive">{error.message}</p> : null}
+      <datalist id="wire-colours">{Object.keys(WIRE_COLOURS).map((c) => <option key={c} value={c} />)}</datalist>
+    </div>
+  );
+}

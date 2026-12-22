@@ -67,6 +67,13 @@ export function sheetTrace(segments: TraceSegment[], document: SystemDocument): 
   return { ids, connectors, pins };
 }
 
+/** The wires and parts of a harness of this system a trace crosses; null when it does not cross it. */
+export function harnessTrace(segments: TraceSegment[], harness: string): ReadonlySet<string> | null {
+  const crossed = segments.flatMap((s) => [s.from?.connection, ...s.pins.flatMap((p) => p.to.map((far) => far.connection))])
+    .flatMap((c) => (c && c.path === "" && c.harness?.id === harness ? [...c.harness.wires, ...c.harness.parts] : []));
+  return crossed.length ? new Set(crossed.map((d) => d.toLowerCase())) : null;
+}
+
 /** Segments in reading order, each followed by what was reached from it, with how deep it is. */
 export function traceTree(segments: TraceSegment[]): { segment: TraceSegment; index: number; depth: number }[] {
   const out: { segment: TraceSegment; index: number; depth: number }[] = [];
