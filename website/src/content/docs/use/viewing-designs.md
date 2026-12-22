@@ -91,7 +91,7 @@ The **Board display** panel on the left of the **PCB** tab has two parts.
 - **Object opacity** sliders for **Tracks**, **Vias**, **Pads** and **Zones**.
 - **Visibility filters** for **References**, **Values**, **Footprint text**,
   **Hidden text**, **Pad numbers**, **Net names on pads** and **Net names on
-  tracks & vias**.
+  tracks & vias**. **Values** and **Hidden text** start off.
 - **Highlight connected track** emphasizes the copper connected to what you
   select.
 
