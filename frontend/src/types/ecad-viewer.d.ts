@@ -128,11 +128,16 @@ export type EcadPcbObjectVisibilityKind =
     | "padNetNames"
     | "trackNetNames";
 
+/** What copper colours tell apart. */
+export type EcadPcbColorMode = "layer" | "net";
+
 export interface EcadPcbViewState {
     layers: EcadPcbLayerState[];
     objectOpacity: Record<"tracks" | "vias" | "pads" | "zones", number>;
     objectVisibility: Record<EcadPcbObjectVisibilityKind, boolean>;
     highlightTracks: boolean;
+    /** Absent from a viewer that cannot colour copper by net. */
+    colorMode?: EcadPcbColorMode;
 }
 
 /**
@@ -600,6 +605,8 @@ export interface ECadViewerElement extends HTMLElement {
     setPcbObjectOpacity?(kind: "tracks" | "vias" | "pads" | "zones", opacity: number): void;
     setPcbObjectVisibility?(kind: EcadPcbObjectVisibilityKind, visible: boolean): void;
     setPcbTrackHighlight?(enabled: boolean): void;
+    /** Returns whether the mode changed. */
+    setPcbColorMode?(mode: EcadPcbColorMode): boolean;
     getScreenLocation(x: number, y: number): { x: number; y: number } | null;
     requestCrossProbe(request: CrossProbeRequest): Promise<
         | { ok: true; targetContext: "SCH" | "PCB"; generation: number }
