@@ -2185,6 +2185,132 @@ pub struct SystemNetCounts {
     ///After.
     pub after: Count,
 }
+///A net that matches a search.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A net that matches a search.",
+///  "type": "object",
+///  "required": [
+///    "board",
+///    "boards",
+///    "label",
+///    "names",
+///    "pins",
+///    "start"
+///  ],
+///  "properties": {
+///    "board": {
+///      "description": "The names of the packages it is in, then the board it matched on. Order: outermost first.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "boards": {
+///      "description": "How many boards it reaches, that one included.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": 1.0
+///    },
+///    "label": {
+///      "description": "The net or pin that matched, in words.",
+///      "type": "string"
+///    },
+///    "names": {
+///      "description": "The net's other names, in segment order.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "pins": {
+///      "description": "How many connector pins are on it.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": 0.0
+///    },
+///    "start": {
+///      "description": "What matched.",
+///      "$ref": "#/$defs/SystemTraceStart"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemNetHit {
+    ///What matched.
+    pub start: SystemTraceStart,
+    ///The net or pin that matched, in words.
+    pub label: ::std::string::String,
+    ///The names of the packages it is in, then the board it matched on. Order: outermost first.
+    pub board: ::std::vec::Vec<::std::string::String>,
+    ///The net's other names, in segment order.
+    pub names: ::std::vec::Vec<::std::string::String>,
+    ///How many boards it reaches, that one included.
+    pub boards: ::std::num::NonZeroU64,
+    ///How many connector pins are on it.
+    pub pins: i64,
+}
+///The nets that match a search.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "The nets that match a search.",
+///  "type": "object",
+///  "required": [
+///    "kind",
+///    "nets",
+///    "status",
+///    "total"
+///  ],
+///  "properties": {
+///    "kind": {
+///      "description": "The answer.",
+///      "type": "string",
+///      "const": "nets"
+///    },
+///    "nets": {
+///      "description": "Order: best match first, then the ones on most boards.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemNetHit"
+///      }
+///    },
+///    "status": {
+///      "description": "`pending` while a board is still being prepared.",
+///      "$ref": "#/$defs/SystemViewStatus"
+///    },
+///    "total": {
+///      "description": "How many match in all.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": 0.0
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemNetsResult {
+    ///The answer.
+    pub kind: ::std::string::String,
+    ///`pending` while a board is still being prepared.
+    pub status: SystemViewStatus,
+    ///Order: best match first, then the ones on most boards.
+    pub nets: ::std::vec::Vec<SystemNetHit>,
+    ///How many match in all.
+    pub total: i64,
+}
 ///What an occurrence places.
 ///
 /// <details><summary>JSON schema</summary>
@@ -2768,6 +2894,14 @@ pub struct SystemRefusedResult {
 ///    {
 ///      "description": "A revision.",
 ///      "$ref": "#/$defs/SystemRevisionResult"
+///    },
+///    {
+///      "description": "A trace.",
+///      "$ref": "#/$defs/SystemTraceResult"
+///    },
+///    {
+///      "description": "Nets found.",
+///      "$ref": "#/$defs/SystemNetsResult"
 ///    }
 ///  ]
 ///}
@@ -2781,6 +2915,8 @@ pub enum SystemResult {
     ViewResult(SystemViewResult),
     ChangesResult(SystemChangesResult),
     RevisionResult(SystemRevisionResult),
+    TraceResult(SystemTraceResult),
+    NetsResult(SystemNetsResult),
 }
 impl ::std::convert::From<SystemAppliedResult> for SystemResult {
     fn from(value: SystemAppliedResult) -> Self {
@@ -2805,6 +2941,16 @@ impl ::std::convert::From<SystemChangesResult> for SystemResult {
 impl ::std::convert::From<SystemRevisionResult> for SystemResult {
     fn from(value: SystemRevisionResult) -> Self {
         Self::RevisionResult(value)
+    }
+}
+impl ::std::convert::From<SystemTraceResult> for SystemResult {
+    fn from(value: SystemTraceResult) -> Self {
+        Self::TraceResult(value)
+    }
+}
+impl ::std::convert::From<SystemNetsResult> for SystemResult {
+    fn from(value: SystemNetsResult) -> Self {
+        Self::NetsResult(value)
     }
 }
 ///Why a revision cannot be made.
@@ -3511,6 +3657,957 @@ pub struct SystemSubportSuggestion {
     ///The op that stores it.
     pub accept: SystemSubportAccept,
 }
+///Everything a net reaches.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Everything a net reaches.",
+///  "type": "object",
+///  "required": [
+///    "names",
+///    "segments",
+///    "status"
+///  ],
+///  "properties": {
+///    "names": {
+///      "description": "The net's names along the way, each once, in segment order.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "segments": {
+///      "description": "Order: nearest first; the first is where it started.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemTraceSegment"
+///      }
+///    },
+///    "status": {
+///      "description": "`pending` while a board is still being prepared: the trace may be partial.",
+///      "$ref": "#/$defs/SystemViewStatus"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemTrace {
+    ///`pending` while a board is still being prepared: the trace may be partial.
+    pub status: SystemViewStatus,
+    ///The net's names along the way, each once, in segment order.
+    pub names: ::std::vec::Vec<::std::string::String>,
+    ///Order: nearest first; the first is where it started.
+    pub segments: ::std::vec::Vec<SystemTraceSegment>,
+}
+///A mate or link a trace crosses.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A mate or link a trace crosses.",
+///  "type": "object",
+///  "required": [
+///    "id",
+///    "kind",
+///    "path"
+///  ],
+///  "properties": {
+///    "id": {
+///      "description": "Its id, unique in its own system.",
+///      "type": "string"
+///    },
+///    "kind": {
+///      "description": "`mate` or `link`.",
+///      "type": "string"
+///    },
+///    "path": {
+///      "description": "The occurrence ids of the package it is drawn in, joined by `/`; empty in the traced system.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemTraceConnection {
+    ///Its id, unique in its own system.
+    pub id: ::std::string::String,
+    ///`mate` or `link`.
+    pub kind: ::std::string::String,
+    ///The occurrence ids of the package it is drawn in, joined by `/`; empty in the traced system.
+    pub path: ::std::string::String,
+}
+///The pin a connector pin meets.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "The pin a connector pin meets.",
+///  "type": "object",
+///  "required": [
+///    "conn",
+///    "connection",
+///    "number",
+///    "segment"
+///  ],
+///  "properties": {
+///    "conn": {
+///      "description": "Its connector.",
+///      "type": "string"
+///    },
+///    "connection": {
+///      "description": "What joins them.",
+///      "$ref": "#/$defs/SystemTraceConnection"
+///    },
+///    "number": {
+///      "description": "Its number.",
+///      "type": "string"
+///    },
+///    "segment": {
+///      "description": "The index of its segment.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": 0.0
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemTraceFar {
+    ///The index of its segment.
+    pub segment: i64,
+    ///Its connector.
+    pub conn: ::std::string::String,
+    ///Its number.
+    pub number: ::std::string::String,
+    ///What joins them.
+    pub connection: SystemTraceConnection,
+}
+///An active part on a segment.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "An active part on a segment.",
+///  "type": "object",
+///  "required": [
+///    "dnp",
+///    "mpn",
+///    "name",
+///    "number",
+///    "ref",
+///    "type",
+///    "value"
+///  ],
+///  "properties": {
+///    "dnp": {
+///      "description": "Whether it is left off the board.",
+///      "type": "boolean"
+///    },
+///    "mpn": {
+///      "description": "Its part number; null when it has none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "name": {
+///      "description": "The pin's name; null when the source has none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "number": {
+///      "description": "The pin on the net.",
+///      "type": "string"
+///    },
+///    "ref": {
+///      "description": "Its reference.",
+///      "type": "string"
+///    },
+///    "type": {
+///      "description": "The pin's electrical type; null when the source has none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "value": {
+///      "description": "Its value; null when it has none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemTracePart {
+    ///Its reference.
+    #[serde(rename = "ref")]
+    pub ref_: ::std::string::String,
+    ///Its value; null when it has none.
+    pub value: ::std::option::Option<::std::string::String>,
+    ///Its part number; null when it has none.
+    pub mpn: ::std::option::Option<::std::string::String>,
+    ///The pin on the net.
+    pub number: ::std::string::String,
+    ///The pin's name; null when the source has none.
+    pub name: ::std::option::Option<::std::string::String>,
+    ///The pin's electrical type; null when the source has none.
+    #[serde(rename = "type")]
+    pub type_: ::std::option::Option<::std::string::String>,
+    ///Whether it is left off the board.
+    pub dnp: bool,
+}
+///A connector pin on a segment.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A connector pin on a segment.",
+///  "type": "object",
+///  "required": [
+///    "conn",
+///    "name",
+///    "number",
+///    "schematicNet",
+///    "stop",
+///    "to",
+///    "type"
+///  ],
+///  "properties": {
+///    "conn": {
+///      "description": "The connector.",
+///      "type": "string"
+///    },
+///    "name": {
+///      "description": "The pin name; null when the source has none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "number": {
+///      "description": "The pin number.",
+///      "type": "string"
+///    },
+///    "schematicNet": {
+///      "description": "The schematic's net, when the copper has the pin on another; null when they agree.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "stop": {
+///      "description": "Why it goes no further; null when it does.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemTraceStop"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "to": {
+///      "description": "What it meets, in connection order (the document's).",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemTraceFar"
+///      }
+///    },
+///    "type": {
+///      "description": "The electrical type; null when the source has none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemTracePin {
+    ///The connector.
+    pub conn: ::std::string::String,
+    ///The pin number.
+    pub number: ::std::string::String,
+    ///The pin name; null when the source has none.
+    pub name: ::std::option::Option<::std::string::String>,
+    ///The electrical type; null when the source has none.
+    #[serde(rename = "type")]
+    pub type_: ::std::option::Option<::std::string::String>,
+    ///The schematic's net, when the copper has the pin on another; null when they agree.
+    #[serde(rename = "schematicNet")]
+    pub schematic_net: ::std::option::Option<::std::string::String>,
+    ///What it meets, in connection order (the document's).
+    pub to: ::std::vec::Vec<SystemTraceFar>,
+    ///Why it goes no further; null when it does.
+    pub stop: ::std::option::Option<SystemTraceStop>,
+}
+///A pin of a connector or part.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A pin of a connector or part.",
+///  "type": "object",
+///  "required": [
+///    "conn",
+///    "number"
+///  ],
+///  "properties": {
+///    "conn": {
+///      "description": "The reference.",
+///      "type": "string"
+///    },
+///    "number": {
+///      "description": "The pin number.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemTracePinRef {
+    ///The reference.
+    pub conn: ::std::string::String,
+    ///The pin number.
+    pub number: ::std::string::String,
+}
+///How a segment was reached.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "How a segment was reached.",
+///  "type": "object",
+///  "required": [
+///    "a",
+///    "b",
+///    "connection",
+///    "part",
+///    "pins",
+///    "segment"
+///  ],
+///  "properties": {
+///    "a": {
+///      "description": "The pin left by.",
+///      "$ref": "#/$defs/SystemTracePinRef"
+///    },
+///    "b": {
+///      "description": "The pin arrived at.",
+///      "$ref": "#/$defs/SystemTracePinRef"
+///    },
+///    "connection": {
+///      "description": "The connection crossed; null through a series part.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemTraceConnection"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "part": {
+///      "description": "The series part gone through; null across a connection.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "pins": {
+///      "description": "How many of the two segments' pins the connection joins.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": 1.0
+///    },
+///    "segment": {
+///      "description": "The index of the segment before it.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": 0.0
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemTraceReached {
+    ///The index of the segment before it.
+    pub segment: i64,
+    ///The connection crossed; null through a series part.
+    pub connection: ::std::option::Option<SystemTraceConnection>,
+    ///The series part gone through; null across a connection.
+    pub part: ::std::option::Option<::std::string::String>,
+    ///The pin left by.
+    pub a: SystemTracePinRef,
+    ///The pin arrived at.
+    pub b: SystemTracePinRef,
+    ///How many of the two segments' pins the connection joins.
+    pub pins: ::std::num::NonZeroU64,
+}
+///A trace.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A trace.",
+///  "type": "object",
+///  "required": [
+///    "kind",
+///    "trace"
+///  ],
+///  "properties": {
+///    "kind": {
+///      "description": "The answer.",
+///      "type": "string",
+///      "const": "trace"
+///    },
+///    "trace": {
+///      "description": "Null when the system has no such net or pin that the reader may see.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemTrace"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemTraceResult {
+    ///The answer.
+    pub kind: ::std::string::String,
+    ///Null when the system has no such net or pin that the reader may see.
+    pub trace: ::std::option::Option<SystemTrace>,
+}
+///One net on one board or device.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "One net on one board or device.",
+///  "type": "object",
+///  "required": [
+///    "at",
+///    "from",
+///    "kind",
+///    "name",
+///    "net",
+///    "parts",
+///    "pins",
+///    "series",
+///    "source",
+///    "within"
+///  ],
+///  "properties": {
+///    "at": {
+///      "description": "The occurrence ids from the traced system down, joined by `/`.",
+///      "type": "string"
+///    },
+///    "from": {
+///      "description": "How it was reached; null for the first.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemTraceReached"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "kind": {
+///      "description": "`board` or `device`.",
+///      "type": "string"
+///    },
+///    "name": {
+///      "description": "The board's name.",
+///      "type": "string"
+///    },
+///    "net": {
+///      "description": "The net; null for a pin that has none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "parts": {
+///      "description": "Its active parts, sorted by reference, then number, both in natural order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemTracePart"
+///      }
+///    },
+///    "pins": {
+///      "description": "Its connector pins, sorted by reference, then number, both in natural order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemTracePin"
+///      }
+///    },
+///    "series": {
+///      "description": "The series parts it could go on through, sorted by reference in natural order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemTraceSeries"
+///      }
+///    },
+///    "source": {
+///      "description": "Its pinned source.",
+///      "$ref": "#/$defs/SystemSource"
+///    },
+///    "within": {
+///      "description": "The packages it is in. Order: outermost first.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemTraceWithin"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemTraceSegment {
+    ///The occurrence ids from the traced system down, joined by `/`.
+    pub at: ::std::string::String,
+    ///The board's name.
+    pub name: ::std::string::String,
+    ///`board` or `device`.
+    pub kind: ::std::string::String,
+    ///Its pinned source.
+    pub source: SystemSource,
+    ///The packages it is in. Order: outermost first.
+    pub within: ::std::vec::Vec<SystemTraceWithin>,
+    ///The net; null for a pin that has none.
+    pub net: ::std::option::Option<::std::string::String>,
+    ///How it was reached; null for the first.
+    pub from: ::std::option::Option<SystemTraceReached>,
+    ///Its connector pins, sorted by reference, then number, both in natural order.
+    pub pins: ::std::vec::Vec<SystemTracePin>,
+    ///Its active parts, sorted by reference, then number, both in natural order.
+    pub parts: ::std::vec::Vec<SystemTracePart>,
+    ///The series parts it could go on through, sorted by reference in natural order.
+    pub series: ::std::vec::Vec<SystemTraceSeries>,
+}
+///A two-pin part between a segment's net and another signal of the board.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A two-pin part between a segment's net and another signal of the board.",
+///  "type": "object",
+///  "required": [
+///    "dnp",
+///    "id",
+///    "net",
+///    "ref",
+///    "segment",
+///    "value"
+///  ],
+///  "properties": {
+///    "dnp": {
+///      "description": "Whether it is left off the board.",
+///      "type": "boolean"
+///    },
+///    "id": {
+///      "description": "What `through` takes to go on past it.",
+///      "type": "string"
+///    },
+///    "net": {
+///      "description": "The net on its other side.",
+///      "type": "string"
+///    },
+///    "ref": {
+///      "description": "Its reference.",
+///      "type": "string"
+///    },
+///    "segment": {
+///      "description": "The index of the segment on its other side, once the trace went through; else null.",
+///      "oneOf": [
+///        {
+///          "type": "integer",
+///          "maximum": 2147483647.0,
+///          "minimum": -2147483648.0
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "value": {
+///      "description": "Its value; null when it has none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemTraceSeries {
+    ///What `through` takes to go on past it.
+    pub id: ::std::string::String,
+    ///Its reference.
+    #[serde(rename = "ref")]
+    pub ref_: ::std::string::String,
+    ///Its value; null when it has none.
+    pub value: ::std::option::Option<::std::string::String>,
+    ///Whether it is left off the board.
+    pub dnp: bool,
+    ///The net on its other side.
+    pub net: ::std::string::String,
+    ///The index of the segment on its other side, once the trace went through; else null.
+    pub segment: ::std::option::Option<i32>,
+}
+///Where a trace starts: a net, or a pin of a connector or part. With `conn` and `pin`, `net` is ignored.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Where a trace starts: a net, or a pin of a connector or part. With `conn` and `pin`, `net` is ignored.",
+///  "type": "object",
+///  "required": [
+///    "at"
+///  ],
+///  "properties": {
+///    "at": {
+///      "description": "The board's occurrence ids from the system down, joined by `/`; a package's for a pin of its port.",
+///      "type": "string"
+///    },
+///    "conn": {
+///      "description": "The connector's or part's reference; null when a net is given.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "net": {
+///      "description": "The board's net; null when a pin is given.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "pin": {
+///      "description": "The pin number; null when a net is given.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemTraceStart {
+    ///The board's occurrence ids from the system down, joined by `/`; a package's for a pin of its port.
+    pub at: ::std::string::String,
+    ///The board's net; null when a pin is given.
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_present_nullable",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub net: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    ///The connector's or part's reference; null when a net is given.
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_present_nullable",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub conn: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    ///The pin number; null when a net is given.
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_present_nullable",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub pin: ::std::option::Option<::std::option::Option<::std::string::String>>,
+}
+///Where and why a trace ends.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Where and why a trace ends.",
+///  "type": "object",
+///  "required": [
+///    "at",
+///    "reason"
+///  ],
+///  "properties": {
+///    "at": {
+///      "description": "The far connector, or the port's name; null when there is neither.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "reason": {
+///      "description": "Why.",
+///      "$ref": "#/$defs/SystemTraceStopReason"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemTraceStop {
+    ///Why.
+    pub reason: SystemTraceStopReason,
+    ///The far connector, or the port's name; null when there is neither.
+    pub at: ::std::option::Option<::std::string::String>,
+}
+///Why a connector pin goes no further.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Why a connector pin goes no further.",
+///  "type": "string",
+///  "enum": [
+///    "unconnected",
+///    "unmapped",
+///    "exported",
+///    "restricted",
+///    "pending",
+///    "failed",
+///    "missing"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemTraceStopReason {
+    #[serde(rename = "unconnected")]
+    Unconnected,
+    #[serde(rename = "unmapped")]
+    Unmapped,
+    #[serde(rename = "exported")]
+    Exported,
+    #[serde(rename = "restricted")]
+    Restricted,
+    #[serde(rename = "pending")]
+    Pending,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "missing")]
+    Missing,
+}
+impl ::std::fmt::Display for SystemTraceStopReason {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Unconnected => f.write_str("unconnected"),
+            Self::Unmapped => f.write_str("unmapped"),
+            Self::Exported => f.write_str("exported"),
+            Self::Restricted => f.write_str("restricted"),
+            Self::Pending => f.write_str("pending"),
+            Self::Failed => f.write_str("failed"),
+            Self::Missing => f.write_str("missing"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemTraceStopReason {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "unconnected" => Ok(Self::Unconnected),
+            "unmapped" => Ok(Self::Unmapped),
+            "exported" => Ok(Self::Exported),
+            "restricted" => Ok(Self::Restricted),
+            "pending" => Ok(Self::Pending),
+            "failed" => Ok(Self::Failed),
+            "missing" => Ok(Self::Missing),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemTraceStopReason {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemTraceStopReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemTraceStopReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///A package a traced board sits in.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A package a traced board sits in.",
+///  "type": "object",
+///  "required": [
+///    "name",
+///    "revision"
+///  ],
+///  "properties": {
+///    "name": {
+///      "description": "Its name.",
+///      "type": "string"
+///    },
+///    "revision": {
+///      "description": "The revision it pins; null when it pins none.",
+///      "oneOf": [
+///        {
+///          "type": "integer"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemTraceWithin {
+    ///Its name.
+    pub name: ::std::string::String,
+    ///The revision it pins; null when it pins none.
+    pub revision: ::std::option::Option<i64>,
+}
 ///A pin the mapping gives no partner.
 ///
 /// <details><summary>JSON schema</summary>
@@ -4023,6 +5120,16 @@ impl<'de> ::serde::Deserialize<'de> for SystemResult {
         if value.get("kind").and_then(::serde_json::Value::as_str) == Some("revision") {
             return ::serde_json::from_value::<SystemRevisionResult>(value)
                 .map(Self::RevisionResult)
+                .map_err(<D::Error as ::serde::de::Error>::custom);
+        }
+        if value.get("kind").and_then(::serde_json::Value::as_str) == Some("trace") {
+            return ::serde_json::from_value::<SystemTraceResult>(value)
+                .map(Self::TraceResult)
+                .map_err(<D::Error as ::serde::de::Error>::custom);
+        }
+        if value.get("kind").and_then(::serde_json::Value::as_str) == Some("nets") {
+            return ::serde_json::from_value::<SystemNetsResult>(value)
+                .map(Self::NetsResult)
                 .map_err(<D::Error as ::serde::de::Error>::custom);
         }
         Err(<D::Error as ::serde::de::Error>::custom(

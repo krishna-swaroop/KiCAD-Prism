@@ -96,6 +96,34 @@ fn a_revision_is_a_result() {
 }
 
 #[test]
+fn a_trace_and_a_net_search_are_results() {
+    let mut request = example("SystemEngineRequestA0.example.json");
+    let operation = request["operation"].clone();
+    let mut ask = |label: &str, kind: &str, extra: Value| {
+        let mut asked = json!({ "kind": kind, "document": operation["document"],
+                                "sources": operation["sources"], "packages": {} });
+        asked
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        request["operation"] = asked;
+        let path = request_file(label, &request);
+        let answer = run(&["system", "--request", s(&path)]);
+        assert_eq!(answer.code, 0, "{:?}", answer.diagnostics);
+        answer.document["result"].clone()
+    };
+    let found = ask("system-nets", "nets", json!({ "query": "cc1", "limit": 5 }));
+    let start = found["nets"][0]["start"].clone();
+    assert!(start["net"].is_string(), "{found}");
+    let trace = ask("system-trace", "trace", json!({ "start": start }));
+    let segments = trace["trace"]["segments"].as_array().unwrap();
+    assert_eq!(segments.len(), 2, "both boards of the mate");
+    assert_eq!(segments[1]["from"]["connection"]["id"], "c1");
+    let none = json!({ "start": { "at": "power", "net": "no such net" } });
+    assert!(ask("system-no-trace", "trace", none)["trace"].is_null());
+}
+
+#[test]
 fn serve_caches_boards_by_path_and_matches_example_result() {
     use std::io::{BufRead, BufReader, Write};
     use std::process::{Command, Stdio};

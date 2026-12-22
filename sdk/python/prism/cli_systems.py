@@ -82,6 +82,36 @@ def _parts(client: Any, args: argparse.Namespace) -> int:
         [p["reference"], p["value"], p["mpn"], p["pins"]] for p in parts["items"]])
 
 
+def _nets(client: Any, args: argparse.Namespace) -> int:
+    found = client.search_system_nets(args.system, q=args.query, limit=args.limit)
+    return _show(args, found, ["NET", "BOARD", "AT", "ALSO", "BOARDS", "PINS"], [
+        [n["label"], " / ".join(n["board"]), n["start"]["at"], ", ".join(n["names"]), n["boards"], n["pins"]]
+        for n in found["nets"]])
+
+
+def _trace(client: Any, args: argparse.Namespace) -> int:
+    trace = client.trace_system_net(args.system, at=args.at, net=args.net, conn=args.conn, pin=args.pin,
+                                    through=args.through or None)
+    if trace["status"] != "ready":
+        print("A board is still being prepared; this may be incomplete", file=sys.stderr)
+    rows = []
+    for index, segment in enumerate(trace["segments"]):
+        reached = segment.get("from") or {}
+        via = (reached.get("connection") or {}).get("id") or reached.get("part") or ""
+        stops = [f"{p['conn']}.{p['number']} {p['stop']['reason']}" for p in segment["pins"] if p.get("stop")]
+        rows.append([index, reached.get("segment"), via, " / ".join([*(w["name"] for w in segment["within"]), segment["name"]]),
+                     segment["net"], " ".join(f"{p['conn']}.{p['number']}" for p in segment["pins"]),
+                     " ".join(f"{p['ref']}.{p['number']}" for p in segment["parts"]), "; ".join(stops),
+                     " ".join(s["id"] for s in segment["series"] if s["segment"] is None)])
+    return _show(args, trace, ["#", "FROM", "VIA", "BOARD", "NET", "PINS", "PARTS", "STOPS", "SERIES"], rows)
+
+
+def _placements(client: Any, args: argparse.Namespace) -> int:
+    page = client.list_system_placements(project=args.project)
+    return _show(args, page, ["SYSTEM", "NAME", "AT", "BOARD", "COMMIT"], [
+        [p["systemId"], p["system"], p["at"], " / ".join(p["path"]), p["commit"]] for p in page["items"]])
+
+
 def _changes(client: Any, args: argparse.Namespace) -> int:
     review = client.get_system_changes(args.system, occurrence=args.occurrence)
     return _show(args, review, ["OCCURRENCE", "STATUS", "TO", "CONNECTIONS"], [
@@ -203,6 +233,16 @@ def register(commands: Any) -> None:
         view.add_argument(f"--{name}", help=f"only this {name}")
     view.add_argument("--severity", choices=("error", "warning", "info"), help="findings this severe or worse")
     add("parts", "List a placed board's parts", _parts).add_argument("occurrence")
+    nets = add("nets", "Find nets by a name on any board, or by a pin", _nets)
+    nets.add_argument("query", help="part of a net or pin name, or a connector and pin such as 'J4 12'")
+    nets.add_argument("--limit", type=int, default=50, metavar="N")
+    trace = add("trace", "Follow a net from board to board", _trace)
+    trace.add_argument("at", help="the board's occurrence id; inside a package, the path to it (pkg/board)")
+    trace.add_argument("--net", help="the board's net")
+    trace.add_argument("--conn", help="with --pin: a connector or part, instead of --net")
+    trace.add_argument("--pin")
+    trace.add_argument("--through", action="append", metavar="ID", help="go on through this series part; repeatable")
+    add("placements", "Find the systems a board is placed in", _placements, system=False).add_argument("project")
     add("changes", "Show occurrences with a newer source", _changes).add_argument("--occurrence")
     addables = add("addables", "Search what a system can place", _addables, system=False)
     addables.add_argument("query", nargs="?", default="")

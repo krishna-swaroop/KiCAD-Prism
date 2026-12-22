@@ -211,6 +211,41 @@ class SystemStoreTests(unittest.TestCase):
             self.assertIn("restricted", [b["reason"] for b in blocked.exception.extra["blockers"]])
         self.assertEqual(self.engine.parts(inner["document"], "u1", role="designer")["items"], [])
 
+    def test_a_trace_opens_only_what_the_caller_may_see(self) -> None:
+        inner = self.make("Inner", ops=[board("u1", "secret")])
+        self.export(inner)
+        middle = self.make("Middle", ops=[package("p1", inner["id"], 1)])
+        self.export(middle)
+        closed = self.make("Closed", folder="hidden", ops=[board("u1", "open")])
+        self.export(closed)
+        outer = self.make("Outer", ops=[package("p1", middle["id"], 1), package("p2", closed["id"], 1), board("u1", "open")])
+        document = outer["document"]
+        for at, net, seen in (("p1/p1/u1", SECRET_NET, False), ("p2/u1", "VBAT", False), ("u1", "VBAT", True)):
+            start = {"at": at, "net": net}
+            self.assertIsNotNone(self.engine.trace(document, start, role="admin"), at)
+            self.assertEqual(self.engine.trace(document, start, role="designer") is not None, seen, at)
+        asked = self.worker.operations("trace")[-1]
+        self.assertEqual(sorted(asked["packages"]), sorted([f"{middle['id']}@1", f"{inner['id']}@1"]))
+        self.assertEqual({k: b["status"] for k, b in asked["sources"]["boards"].items()},
+                         {f"secret@{COMMIT_A}": "restricted", f"open@{COMMIT_A}": "ready"})
+        found = self.engine.nets(document, "rail", role="designer", limit=9)
+        self.assertEqual((found["nets"], found["total"]), ([], 0))
+
+    def test_a_board_is_found_in_the_systems_the_caller_sees(self) -> None:
+        inner = self.make("Inner", ops=[board("u1", "open")])
+        self.export(inner)
+        hidden = self.make("Hidden", folder="hidden", ops=[board("u7", "open"), board("u8", "secret")])
+        self.export(hidden)
+        self.make("Outer", ops=[package("p1", inner["id"], 1), package("p2", hidden["id"], 1), board("u2", "open")])
+
+        def places(role: str, project: str) -> list[tuple[str, str, list[str]]]:
+            return [(p["system"], p["at"], p["path"]) for p in self.store.placements(role, project)]
+
+        seen = [("Inner", "u1", ["u1"]), ("Outer", "p1/u1", ["p1", "u1"]), ("Outer", "u2", ["u2"])]
+        self.assertEqual(places("designer", "open"), seen)
+        self.assertEqual(places("designer", "secret"), [])
+        self.assertEqual(places("admin", "secret"), [("Hidden", "u8", ["u8"]), ("Outer", "p2/u8", ["p2", "u8"])])
+
     def test_events_follow_the_systems_folder(self) -> None:
         self.make("Seen", ops=[board("u1", "open")])
         hidden = self.make("Unseen", folder="hidden", ops=[board("u1", "open")])
@@ -297,6 +332,25 @@ class SystemStoreTests(unittest.TestCase):
         self.assertIn("Retry-After", waiting.headers)
         self.assertEqual(client.delete(url, headers=now).status_code, 204)
         self.assertEqual(client.get(url).status_code, 404)
+
+    def test_the_routes_find_and_trace_a_net(self) -> None:
+        client = self.client("designer")
+        system = self.make(ops=[board("u1", "open")])
+        url = f"/api/systems/{system['id']}"
+        found = client.get(f"{url}/nets", params={"q": "vb"}).json()
+        self.assertEqual([(n["label"], n["start"]["at"]) for n in found["nets"]], [("VBAT", "u1")])
+        traced = client.get(f"{url}/trace", params={"at": "u1", "net": "VBAT", "through": ["u1/R1", "u1/R2"]})
+        self.assertEqual((traced.status_code, traced.json()["names"]), (200, ["VBAT"]), traced.text)
+        self.assertEqual(traced.headers["ETag"], system["etag"])
+        self.assertEqual(self.worker.operations("trace")[-1]["through"], ["u1/R1", "u1/R2"])
+        gone = client.get(f"{url}/trace", params={"at": "u1", "net": "NOPE"})
+        self.assertEqual((gone.status_code, gone.json()["code"]), (404, "system_net_not_found"))
+        self.assertEqual(client.get(f"{url}/trace", params={"at": "u1", "conn": "J1"}).status_code, 422)
+        self.assertEqual(client.get(f"{url}/nets", params={"q": ""}).status_code, 422)
+        placed = client.get("/api/systems/placements", params={"project": "open"}).json()["items"]
+        self.assertEqual([(p["systemId"], p["at"], p["commit"]) for p in placed], [(system["id"], "u1", COMMIT_A)])
+        self.pending.add("open")
+        self.assertEqual(client.get(f"{url}/nets", params={"q": "vb"}).status_code, 202)
 
     def test_a_missing_revision(self) -> None:
         with self.assertRaises(RevisionNotFound):

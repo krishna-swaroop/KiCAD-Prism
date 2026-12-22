@@ -95,6 +95,8 @@ These tools change nothing in Prism.
 | `list_systems` | the System Builder systems you can see, with their latest revision and whether they changed since |
 | `get_system` | a system's working copy: its boards, devices and packages, connections, sub-ports, exports and accepted findings |
 | `get_system_view` | what a system's connections give: pin maps, nets across boards, suggested mates and findings |
+| `search_system_nets` | nets in a system by their name on any board, or by connector and pin |
+| `trace_system_net` | every board, pin and chip a net reaches across a system, and why it stops where it does |
 | `get_system_changes` | the boards, devices and packages in a system that have a newer version, and what accepting it changes |
 | `list_system_parts` | every part with pins on a board in a system |
 | `list_system_revisions` | a system's exported versions, newest first |

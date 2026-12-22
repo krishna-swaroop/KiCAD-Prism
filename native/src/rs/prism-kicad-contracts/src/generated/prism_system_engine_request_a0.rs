@@ -4879,6 +4879,71 @@ pub struct SystemNesting {
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub containing: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
 }
+///Find nets by any name they go by, or by a pin.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Find nets by any name they go by, or by a pin.",
+///  "type": "object",
+///  "required": [
+///    "document",
+///    "kind",
+///    "limit",
+///    "packages",
+///    "query",
+///    "sources"
+///  ],
+///  "properties": {
+///    "document": {
+///      "description": "The `prism.system.v5` document as JSON text.",
+///      "type": "string"
+///    },
+///    "kind": {
+///      "description": "The operation.",
+///      "type": "string",
+///      "const": "nets"
+///    },
+///    "limit": {
+///      "description": "At most this many nets.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": 1.0
+///    },
+///    "packages": {
+///      "description": "The keys are `systemId@revision`, as a trace's.",
+///      "$ref": "#/$defs/RecordString"
+///    },
+///    "query": {
+///      "description": "Part of a net or pin name, or a connector and pin, such as `J4 12`.",
+///      "type": "string"
+///    },
+///    "sources": {
+///      "description": "As a trace's.",
+///      "$ref": "#/$defs/SystemSources"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemNetsOperation {
+    ///The operation.
+    pub kind: ::std::string::String,
+    ///The `prism.system.v5` document as JSON text.
+    pub document: ::std::string::String,
+    ///As a trace's.
+    pub sources: SystemSources,
+    ///The keys are `systemId@revision`, as a trace's.
+    pub packages: RecordString,
+    ///Part of a net or pin name, or a connector and pin, such as `J4 12`.
+    pub query: ::std::string::String,
+    ///At most this many nets.
+    pub limit: ::std::num::NonZeroU64,
+}
 ///One engine operation.
 ///
 /// <details><summary>JSON schema</summary>
@@ -4902,6 +4967,14 @@ pub struct SystemNesting {
 ///    {
 ///      "description": "Check and freeze a revision.",
 ///      "$ref": "#/$defs/SystemRevisionOperation"
+///    },
+///    {
+///      "description": "Follow a net.",
+///      "$ref": "#/$defs/SystemTraceOperation"
+///    },
+///    {
+///      "description": "Find nets.",
+///      "$ref": "#/$defs/SystemNetsOperation"
 ///    }
 ///  ]
 ///}
@@ -4914,6 +4987,8 @@ pub enum SystemOperation {
     ViewOperation(SystemViewOperation),
     ChangesOperation(SystemChangesOperation),
     RevisionOperation(SystemRevisionOperation),
+    TraceOperation(SystemTraceOperation),
+    NetsOperation(SystemNetsOperation),
 }
 impl ::std::convert::From<SystemApplyOperation> for SystemOperation {
     fn from(value: SystemApplyOperation) -> Self {
@@ -4933,6 +5008,16 @@ impl ::std::convert::From<SystemChangesOperation> for SystemOperation {
 impl ::std::convert::From<SystemRevisionOperation> for SystemOperation {
     fn from(value: SystemRevisionOperation) -> Self {
         Self::RevisionOperation(value)
+    }
+}
+impl ::std::convert::From<SystemTraceOperation> for SystemOperation {
+    fn from(value: SystemTraceOperation) -> Self {
+        Self::TraceOperation(value)
+    }
+}
+impl ::std::convert::From<SystemNetsOperation> for SystemOperation {
+    fn from(value: SystemNetsOperation) -> Self {
+        Self::NetsOperation(value)
     }
 }
 ///A pad in its connector's frame, mm.
@@ -5535,6 +5620,153 @@ pub struct SystemSources {
     #[serde(rename = "latestRevisions")]
     pub latest_revisions: RecordInt32,
 }
+///Follow a net from board to board.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Follow a net from board to board.",
+///  "type": "object",
+///  "required": [
+///    "document",
+///    "kind",
+///    "packages",
+///    "sources",
+///    "start"
+///  ],
+///  "properties": {
+///    "document": {
+///      "description": "The `prism.system.v5` document as JSON text.",
+///      "type": "string"
+///    },
+///    "kind": {
+///      "description": "The operation.",
+///      "type": "string",
+///      "const": "trace"
+///    },
+///    "packages": {
+///      "description": "The keys are `systemId@revision`; each value is that revision's frozen view as JSON text. Only those the reader may open.",
+///      "$ref": "#/$defs/RecordString"
+///    },
+///    "sources": {
+///      "description": "The document's sources and every board of its packages, at any depth. A board that is absent or `restricted` stays closed.",
+///      "$ref": "#/$defs/SystemSources"
+///    },
+///    "start": {
+///      "description": "Where to start.",
+///      "$ref": "#/$defs/SystemTraceStart"
+///    },
+///    "through": {
+///      "description": "Series parts to go on through, by the `id` a trace gives them. In any order.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemTraceOperation {
+    ///The operation.
+    pub kind: ::std::string::String,
+    ///The `prism.system.v5` document as JSON text.
+    pub document: ::std::string::String,
+    ///The document's sources and every board of its packages, at any depth. A board that is absent or `restricted` stays closed.
+    pub sources: SystemSources,
+    ///The keys are `systemId@revision`; each value is that revision's frozen view as JSON text. Only those the reader may open.
+    pub packages: RecordString,
+    ///Where to start.
+    pub start: SystemTraceStart,
+    ///Series parts to go on through, by the `id` a trace gives them. In any order.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub through: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
+}
+///Where a trace starts: a net, or a pin of a connector or part. With `conn` and `pin`, `net` is ignored.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Where a trace starts: a net, or a pin of a connector or part. With `conn` and `pin`, `net` is ignored.",
+///  "type": "object",
+///  "required": [
+///    "at"
+///  ],
+///  "properties": {
+///    "at": {
+///      "description": "The board's occurrence ids from the system down, joined by `/`; a package's for a pin of its port.",
+///      "type": "string"
+///    },
+///    "conn": {
+///      "description": "The connector's or part's reference; null when a net is given.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "net": {
+///      "description": "The board's net; null when a pin is given.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "pin": {
+///      "description": "The pin number; null when a net is given.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemTraceStart {
+    ///The board's occurrence ids from the system down, joined by `/`; a package's for a pin of its port.
+    pub at: ::std::string::String,
+    ///The board's net; null when a pin is given.
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_present_nullable",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub net: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    ///The connector's or part's reference; null when a net is given.
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_present_nullable",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub conn: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    ///The pin number; null when a net is given.
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_present_nullable",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub pin: ::std::option::Option<::std::option::Option<::std::string::String>>,
+}
 ///What to keep of a view.
 ///
 /// <details><summary>JSON schema</summary>
@@ -5674,6 +5906,16 @@ impl<'de> ::serde::Deserialize<'de> for SystemOperation {
         if value.get("kind").and_then(::serde_json::Value::as_str) == Some("revision") {
             return ::serde_json::from_value::<SystemRevisionOperation>(value)
                 .map(Self::RevisionOperation)
+                .map_err(<D::Error as ::serde::de::Error>::custom);
+        }
+        if value.get("kind").and_then(::serde_json::Value::as_str) == Some("trace") {
+            return ::serde_json::from_value::<SystemTraceOperation>(value)
+                .map(Self::TraceOperation)
+                .map_err(<D::Error as ::serde::de::Error>::custom);
+        }
+        if value.get("kind").and_then(::serde_json::Value::as_str) == Some("nets") {
+            return ::serde_json::from_value::<SystemNetsOperation>(value)
+                .map(Self::NetsOperation)
                 .map_err(<D::Error as ::serde::de::Error>::custom);
         }
         Err(<D::Error as ::serde::de::Error>::custom(

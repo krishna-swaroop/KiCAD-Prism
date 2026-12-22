@@ -560,6 +560,19 @@ class SystemsTests(unittest.TestCase):
         self.assertEqual(json.loads(transport.calls[0]["body"]), {"matedGapMm": 1.5, "pinMap": None})
         self.assertIn("1.5", stdout)
 
+    def test_trace_prints_each_hop_and_why_it_stops(self) -> None:
+        def segment(name: str, net: str, reached: dict | None, stop: dict | None) -> dict:
+            return {"at": name.lower(), "name": name, "within": [], "net": net, "from": reached, "parts": [], "series": [],
+                    "pins": [{"conn": "J1", "number": "4", "to": [], "stop": stop}]}
+
+        crossed = {"segment": 0, "connection": {"id": "m1", "kind": "mate", "path": ""}, "part": None}
+        transport = FakeTransport({"status": "ready", "names": ["TX", "RX"], "segments": [
+            segment("OBC", "TX", None, None), segment("IO", "RX", crossed, {"reason": "unconnected", "at": None})]})
+        code, stdout, _stderr = run(["systems", "trace", "sys_1", "obc", "--net", "TX", "--through", "obc/R1"], transport)
+        self.assertEqual(code, 0)
+        self.assertIn("through=obc%2FR1", transport.calls[0]["url"])
+        self.assertRegex(stdout.splitlines()[-1], r"^1\s+0\s+m1\s+IO\s+RX\s+J1\.4\s+J1\.4 unconnected")
+
     def test_list_shows_the_latest_revision(self) -> None:
         code, stdout, _stderr = run(["systems", "list"], FakeTransport({"items": [self.SYSTEM]}))
         self.assertEqual(code, 0)

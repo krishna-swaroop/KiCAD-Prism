@@ -40425,6 +40425,54 @@
         "title": "SystemLatestRevision",
         "type": "object"
       },
+      "SystemNets": {
+        "description": "Nets that match a search, best first. Each has the ``start`` a trace takes, the ``board`` it matched on, its\nother ``names``, and how many ``boards`` and connector ``pins`` it reaches.",
+        "properties": {
+          "nets": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Nets",
+            "type": "array"
+          },
+          "retryAfterSeconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retryafterseconds"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "pending"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "systemId": {
+            "title": "Systemid",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "systemId",
+          "status",
+          "nets",
+          "total"
+        ],
+        "title": "SystemNets",
+        "type": "object"
+      },
       "SystemOps": {
         "properties": {
           "dryRun": {
@@ -40732,6 +40780,58 @@
         "title": "SystemParts",
         "type": "object"
       },
+      "SystemPlacement": {
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "path": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Path",
+            "type": "array"
+          },
+          "system": {
+            "title": "System",
+            "type": "string"
+          },
+          "systemId": {
+            "title": "Systemid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "systemId",
+          "system",
+          "at",
+          "path",
+          "commit"
+        ],
+        "title": "SystemPlacement",
+        "type": "object"
+      },
+      "SystemPlacementPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SystemPlacement"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SystemPlacementPage",
+        "type": "object"
+      },
       "SystemRevision": {
         "description": "An exported version of a system. It never changes.",
         "properties": {
@@ -40916,6 +41016,57 @@
           "updatedAt"
         ],
         "title": "SystemSummary",
+        "type": "object"
+      },
+      "SystemTrace": {
+        "description": "Everything a net reaches, nearest first. A segment is the net on one board: ``from`` says how it was reached,\n``pins`` are its connector pins with what each meets (``to``) or why it stops (``stop``), ``parts`` its chips, and\n``series`` the two-pin parts a trace can go on ``through``.",
+        "properties": {
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Names",
+            "type": "array"
+          },
+          "retryAfterSeconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retryafterseconds"
+          },
+          "segments": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Segments",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "pending"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "systemId": {
+            "title": "Systemid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "systemId",
+          "status",
+          "names",
+          "segments"
+        ],
+        "title": "SystemTrace",
         "type": "object"
       },
       "SystemView": {
@@ -72378,6 +72529,53 @@
         ]
       }
     },
+    "/api/v1/systems/placements": {
+      "get": {
+        "description": "Every place it has in a system you can see, inside packages too.",
+        "operationId": "list_system_placements",
+        "parameters": [
+          {
+            "description": "The board's project.",
+            "in": "query",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "description": "The board's project.",
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Project",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemPlacementPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Find the systems a board is placed in",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
     "/api/v1/systems/{system_id}": {
       "delete": {
         "operationId": "delete_system",
@@ -72529,6 +72727,77 @@
           }
         },
         "summary": "Review a system's available changes",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/nets": {
+      "get": {
+        "description": "Finds a net by its name on any board, packages included. Nets that only share a name are listed apart.",
+        "operationId": "search_system_nets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Part of a net or pin name, or a connector and pin (`J4 12`).",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "description": "Part of a net or pin name, or a connector and pin (`J4 12`).",
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemNets"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "description": "A board is still being prepared; the answer is partial. Retry."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search a system's nets",
         "tags": [
           "systems"
         ]
@@ -72819,6 +73088,139 @@
           }
         },
         "summary": "Read a revision",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/trace": {
+      "get": {
+        "description": "Follows mates and links, packages included. A net never continues by name alone, and stops at a series part\nunless ``through`` names it.",
+        "operationId": "trace_system_net",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The board's occurrence ids from the system down, joined by `/`.",
+            "in": "query",
+            "name": "at",
+            "required": true,
+            "schema": {
+              "description": "The board's occurrence ids from the system down, joined by `/`.",
+              "maxLength": 1000,
+              "minLength": 1,
+              "title": "At",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The board's net.",
+            "in": "query",
+            "name": "net",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The board's net.",
+              "title": "Net"
+            }
+          },
+          {
+            "description": "With `pin`: a connector or part, instead of `net`.",
+            "in": "query",
+            "name": "conn",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `pin`: a connector or part, instead of `net`.",
+              "title": "Conn"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pin",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Pin"
+            }
+          },
+          {
+            "description": "Series parts to go on through, by `series[].id`.",
+            "in": "query",
+            "name": "through",
+            "required": false,
+            "schema": {
+              "default": [],
+              "description": "Series parts to go on through, by `series[].id`.",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 100,
+              "title": "Through",
+              "type": "array"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemTrace"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "description": "A board is still being prepared; the answer is partial. Retry."
+          },
+          "404": {
+            "description": "No such net or pin that you can see (`system_net_not_found`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Follow a net from board to board",
         "tags": [
           "systems"
         ]

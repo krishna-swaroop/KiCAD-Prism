@@ -40,6 +40,14 @@
                 {
                     "$ref": "#/$defs/SystemRevisionOperation",
                     "description": "Check and freeze a revision."
+                },
+                {
+                    "$ref": "#/$defs/SystemTraceOperation",
+                    "description": "Follow a net."
+                },
+                {
+                    "$ref": "#/$defs/SystemNetsOperation",
+                    "description": "Find nets."
                 }
             ],
             "description": "One engine operation."
@@ -187,6 +195,94 @@
             },
             "description": "What a revision of the document would freeze, and what stops it."
         },
+        "SystemTraceOperation": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "const": "trace",
+                    "description": "The operation."
+                },
+                "document": {
+                    "type": "string",
+                    "description": "The `prism.system.v5` document as JSON text."
+                },
+                "sources": {
+                    "$ref": "#/$defs/SystemSources",
+                    "description": "The document's sources and every board of its packages, at any depth. A board that is absent or `restricted` stays closed."
+                },
+                "packages": {
+                    "$ref": "#/$defs/RecordString",
+                    "description": "The keys are `systemId@revision`; each value is that revision's frozen view as JSON text. Only those the reader may open."
+                },
+                "start": {
+                    "$ref": "#/$defs/SystemTraceStart",
+                    "description": "Where to start."
+                },
+                "through": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Series parts to go on through, by the `id` a trace gives them. In any order."
+                }
+            },
+            "required": [
+                "kind",
+                "document",
+                "sources",
+                "packages",
+                "start"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Follow a net from board to board."
+        },
+        "SystemNetsOperation": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "const": "nets",
+                    "description": "The operation."
+                },
+                "document": {
+                    "type": "string",
+                    "description": "The `prism.system.v5` document as JSON text."
+                },
+                "sources": {
+                    "$ref": "#/$defs/SystemSources",
+                    "description": "As a trace's."
+                },
+                "packages": {
+                    "$ref": "#/$defs/RecordString",
+                    "description": "The keys are `systemId@revision`, as a trace's."
+                },
+                "query": {
+                    "type": "string",
+                    "description": "Part of a net or pin name, or a connector and pin, such as `J4 12`."
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647,
+                    "description": "At most this many nets."
+                }
+            },
+            "required": [
+                "kind",
+                "document",
+                "sources",
+                "packages",
+                "query",
+                "limit"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Find nets by any name they go by, or by a pin."
+        },
         "SystemNesting": {
             "type": "object",
             "properties": {
@@ -271,6 +367,62 @@
             },
             "description": "What to keep of a view."
         },
+        "RecordString": {
+            "type": "object",
+            "properties": {},
+            "unevaluatedProperties": {
+                "type": "string"
+            }
+        },
+        "SystemTraceStart": {
+            "type": "object",
+            "properties": {
+                "at": {
+                    "type": "string",
+                    "description": "The board's occurrence ids from the system down, joined by `/`; a package's for a pin of its port."
+                },
+                "net": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The board's net; null when a pin is given."
+                },
+                "conn": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The connector's or part's reference; null when a net is given."
+                },
+                "pin": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The pin number; null when a net is given."
+                }
+            },
+            "required": [
+                "at"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Where a trace starts: a net, or a pin of a connector or part. With `conn` and `pin`, `net` is ignored."
+        },
         "RecordSystemBoardSource": {
             "type": "object",
             "properties": {},
@@ -310,13 +462,6 @@
                 "not": {}
             },
             "description": "The catalog facts a request needs."
-        },
-        "RecordString": {
-            "type": "object",
-            "properties": {},
-            "unevaluatedProperties": {
-                "type": "string"
-            }
         },
         "RecordInt32": {
             "type": "object",

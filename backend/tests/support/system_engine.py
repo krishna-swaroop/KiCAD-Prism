@@ -22,7 +22,7 @@ REAL = os.environ.get("PRISM_TEST_REAL_SYSTEM_ENGINE") == "1"
 
 
 class FakeWorker:
-    """Records every request; answers ``apply``, ``view``, ``changes`` and ``revision``."""
+    """Records every request; answers ``apply``, ``view``, ``changes``, ``trace``, ``nets`` and ``revision``."""
 
     def __init__(self) -> None:
         self.requests: list[dict[str, Any]] = []
@@ -112,6 +112,40 @@ class FakeWorker:
 
     def _changes(self, operation: dict[str, Any]) -> dict[str, Any]:
         return {"kind": "changes", "changes": []}
+
+    def _board_at(self, operation: dict[str, Any], at: str) -> dict[str, Any] | None:
+        occurrences, found = json.loads(operation["document"])["occurrences"], None
+        for step in at.split("/"):
+            found = next((o for o in occurrences if o["id"] == step), None)
+            if found is None:
+                return None
+            source = found["source"]
+            level = operation["packages"].get(f"{source.get('systemId')}@{source.get('revision')}")
+            occurrences = json.loads(level)["occurrences"] if level else []
+        key = f"{found['source'].get('projectId')}@{found['source'].get('commit')}"
+        ready = operation["sources"]["boards"].get(key, {}).get("status") == "ready"
+        return self._boards[key] if ready else None
+
+    def _trace(self, operation: dict[str, Any]) -> dict[str, Any]:
+        start = operation["start"]
+        board = self._board_at(operation, start["at"])
+        nets = {p["net"] for c in (board or {"components": []})["components"] for p in c["pins"]}
+        if start.get("net") not in nets:
+            return {"kind": "trace", "trace": None}
+        return {"kind": "trace", "trace": {"status": self._status(operation), "names": [start["net"]], "segments": [
+            {"at": start["at"], "net": start["net"]}]}}
+
+    def _nets(self, operation: dict[str, Any]) -> dict[str, Any]:
+        hits = [{"start": {"at": occ["id"], "net": p["net"]}, "label": p["net"], "board": [occ["name"]], "names": [],
+                 "boards": 1, "pins": 1}
+                for occ in json.loads(operation["document"])["occurrences"]
+                for c in (self._board_at(operation, occ["id"]) or {"components": []})["components"]
+                for p in c["pins"] if operation["query"].lower() in p["net"].lower()]
+        return {"kind": "nets", "status": self._status(operation), "nets": hits[:operation["limit"]], "total": len(hits)}
+
+    @staticmethod
+    def _status(operation: dict[str, Any]) -> str:
+        return "pending" if any(b["status"] == "pending" for b in operation["sources"]["boards"].values()) else "ready"
 
     def _revision(self, operation: dict[str, Any]) -> dict[str, Any]:
         document = json.loads(operation["document"])

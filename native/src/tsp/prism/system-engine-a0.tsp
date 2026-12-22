@@ -515,6 +515,64 @@ model SystemRevisionOperation {
   systemId: string;
 }
 
+/** Where a trace starts: a net, or a pin of a connector or part. With `conn` and `pin`, `net` is ignored. */
+model SystemTraceStart {
+  /** The board's occurrence ids from the system down, joined by `/`; a package's for a pin of its port. */
+  at: string;
+
+  /** The board's net; null when a pin is given. */
+  net?: string | null;
+
+  /** The connector's or part's reference; null when a net is given. */
+  conn?: string | null;
+
+  /** The pin number; null when a net is given. */
+  pin?: string | null;
+}
+
+/** Follow a net from board to board. */
+model SystemTraceOperation {
+  /** The operation. */
+  kind: "trace";
+
+  /** The `prism.system.v5` document as JSON text. */
+  document: string;
+
+  /** The document's sources and every board of its packages, at any depth. A board that is absent or `restricted` stays closed. */
+  sources: SystemSources;
+
+  /** The keys are `systemId@revision`; each value is that revision's frozen view as JSON text. Only those the reader may open. */
+  packages: Record<string>;
+
+  /** Where to start. */
+  start: SystemTraceStart;
+
+  /** Series parts to go on through, by the `id` a trace gives them. In any order. */
+  through?: string[];
+}
+
+/** Find nets by any name they go by, or by a pin. */
+model SystemNetsOperation {
+  /** The operation. */
+  kind: "nets";
+
+  /** The `prism.system.v5` document as JSON text. */
+  document: string;
+
+  /** As a trace's. */
+  sources: SystemSources;
+
+  /** The keys are `systemId@revision`, as a trace's. */
+  packages: Record<string>;
+
+  /** Part of a net or pin name, or a connector and pin, such as `J4 12`. */
+  query: string;
+
+  /** At most this many nets. */
+  @minValue(1)
+  limit: int32;
+}
+
 /** One engine operation. */
 @oneOf
 union SystemOperation {
@@ -529,6 +587,12 @@ union SystemOperation {
 
   /** Check and freeze a revision. */
   revision: SystemRevisionOperation,
+
+  /** Follow a net. */
+  trace: SystemTraceOperation,
+
+  /** Find nets. */
+  nets: SystemNetsOperation,
 }
 
 /** The input of `prism-kicad system --request`. */
@@ -1224,6 +1288,270 @@ model SystemRevisionResult {
   blockers: SystemRevisionBlocker[];
 }
 
+/** A package a traced board sits in. */
+model SystemTraceWithin {
+  /** Its name. */
+  name: string;
+
+  /** The revision it pins; null when it pins none. */
+  revision: safeint | null;
+}
+
+/** A mate or link a trace crosses. */
+model SystemTraceConnection {
+  /** Its id, unique in its own system. */
+  id: string;
+
+  /** `mate` or `link`. */
+  kind: string;
+
+  /** The occurrence ids of the package it is drawn in, joined by `/`; empty in the traced system. */
+  path: string;
+}
+
+/** A pin of a connector or part. */
+model SystemTracePinRef {
+  /** The reference. */
+  conn: string;
+
+  /** The pin number. */
+  number: string;
+}
+
+/** How a segment was reached. */
+model SystemTraceReached {
+  /** The index of the segment before it. */
+  @minValue(0)
+  segment: int32;
+
+  /** The connection crossed; null through a series part. */
+  connection: SystemTraceConnection | null;
+
+  /** The series part gone through; null across a connection. */
+  part: string | null;
+
+  /** The pin left by. */
+  a: SystemTracePinRef;
+
+  /** The pin arrived at. */
+  b: SystemTracePinRef;
+
+  /** How many of the two segments' pins the connection joins. */
+  @minValue(1)
+  pins: int32;
+}
+
+/** The pin a connector pin meets. */
+model SystemTraceFar {
+  /** The index of its segment. */
+  @minValue(0)
+  segment: int32;
+
+  /** Its connector. */
+  conn: string;
+
+  /** Its number. */
+  number: string;
+
+  /** What joins them. */
+  connection: SystemTraceConnection;
+}
+
+/** Why a connector pin goes no further. */
+enum SystemTraceStopReason {
+  /** Nothing is on the connector. */
+  unconnected,
+
+  /** Something is on the connector, but not on this pin. */
+  unmapped,
+
+  /** The pin is on a port of the system. */
+  exported,
+
+  /** The far side is a board or package the reader may not see. */
+  restricted,
+
+  /** The far side is still being prepared. */
+  pending,
+
+  /** The far side cannot be read. */
+  failed,
+
+  /** The far connector no longer exists. */
+  missing,
+}
+
+/** Where and why a trace ends. */
+model SystemTraceStop {
+  /** Why. */
+  reason: SystemTraceStopReason;
+
+  /** The far connector, or the port's name; null when there is neither. */
+  at: string | null;
+}
+
+/** A connector pin on a segment. */
+model SystemTracePin {
+  /** The connector. */
+  conn: string;
+
+  /** The pin number. */
+  number: string;
+
+  /** The pin name; null when the source has none. */
+  name: string | null;
+
+  /** The electrical type; null when the source has none. */
+  type: string | null;
+
+  /** The schematic's net, when the copper has the pin on another; null when they agree. */
+  schematicNet: string | null;
+
+  /** What it meets, in connection order (the document's). */
+  to: SystemTraceFar[];
+
+  /** Why it goes no further; null when it does. */
+  stop: SystemTraceStop | null;
+}
+
+/** An active part on a segment. */
+model SystemTracePart {
+  /** Its reference. */
+  ref: string;
+
+  /** Its value; null when it has none. */
+  value: string | null;
+
+  /** Its part number; null when it has none. */
+  mpn: string | null;
+
+  /** The pin on the net. */
+  number: string;
+
+  /** The pin's name; null when the source has none. */
+  name: string | null;
+
+  /** The pin's electrical type; null when the source has none. */
+  type: string | null;
+
+  /** Whether it is left off the board. */
+  dnp: boolean;
+}
+
+/** A two-pin part between a segment's net and another signal of the board. */
+model SystemTraceSeries {
+  /** What `through` takes to go on past it. */
+  id: string;
+
+  /** Its reference. */
+  ref: string;
+
+  /** Its value; null when it has none. */
+  value: string | null;
+
+  /** Whether it is left off the board. */
+  dnp: boolean;
+
+  /** The net on its other side. */
+  net: string;
+
+  /** The index of the segment on its other side, once the trace went through; else null. */
+  segment: int32 | null;
+}
+
+/** One net on one board or device. */
+model SystemTraceSegment {
+  /** The occurrence ids from the traced system down, joined by `/`. */
+  at: string;
+
+  /** The board's name. */
+  name: string;
+
+  /** `board` or `device`. */
+  kind: string;
+
+  /** Its pinned source. */
+  source: SystemSource;
+
+  /** The packages it is in. Order: outermost first. */
+  within: SystemTraceWithin[];
+
+  /** The net; null for a pin that has none. */
+  net: string | null;
+
+  /** How it was reached; null for the first. */
+  from: SystemTraceReached | null;
+
+  /** Its connector pins, sorted by reference, then number, both in natural order. */
+  pins: SystemTracePin[];
+
+  /** Its active parts, sorted by reference, then number, both in natural order. */
+  parts: SystemTracePart[];
+
+  /** The series parts it could go on through, sorted by reference in natural order. */
+  series: SystemTraceSeries[];
+}
+
+/** Everything a net reaches. */
+model SystemTrace {
+  /** `pending` while a board is still being prepared: the trace may be partial. */
+  status: SystemViewStatus;
+
+  /** The net's names along the way, each once, in segment order. */
+  names: string[];
+
+  /** Order: nearest first; the first is where it started. */
+  segments: SystemTraceSegment[];
+}
+
+/** A trace. */
+model SystemTraceResult {
+  /** The answer. */
+  kind: "trace";
+
+  /** Null when the system has no such net or pin that the reader may see. */
+  trace: SystemTrace | null;
+}
+
+/** A net that matches a search. */
+model SystemNetHit {
+  /** What matched. */
+  start: SystemTraceStart;
+
+  /** The net or pin that matched, in words. */
+  label: string;
+
+  /** The names of the packages it is in, then the board it matched on. Order: outermost first. */
+  board: string[];
+
+  /** The net's other names, in segment order. */
+  names: string[];
+
+  /** How many boards it reaches, that one included. */
+  @minValue(1)
+  boards: int32;
+
+  /** How many connector pins are on it. */
+  @minValue(0)
+  pins: int32;
+}
+
+/** The nets that match a search. */
+model SystemNetsResult {
+  /** The answer. */
+  kind: "nets";
+
+  /** `pending` while a board is still being prepared. */
+  status: SystemViewStatus;
+
+  /** Order: best match first, then the ones on most boards. */
+  nets: SystemNetHit[];
+
+  /** How many match in all. */
+  @minValue(0)
+  total: int32;
+}
+
 /** One engine answer. */
 @oneOf
 union SystemResult {
@@ -1241,6 +1569,12 @@ union SystemResult {
 
   /** A revision. */
   revision: SystemRevisionResult,
+
+  /** A trace. */
+  trace: SystemTraceResult,
+
+  /** Nets found. */
+  nets: SystemNetsResult,
 }
 
 /** What `prism-kicad system` prints on stdout. */

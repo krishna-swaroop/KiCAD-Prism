@@ -58,6 +58,20 @@ _read("get_system_view", "Derive a system's view",
        "net": {"type": "string", "description": "A system net's id or name."},
        "severity": {"type": "string", "enum": ["error", "warning", "info"], "description": "Findings this severe or worse."}},
       ("system_id",))
+_read("search_system_nets", "Find nets in a system",
+      "Nets by their name on any board, packages included, or by connector and pin. Nets that only share a name are "
+      "separate rows. Each gives the `at` and `net` trace_system_net takes.", _SYSTEM + "/nets",
+      {"system_id": _SYSTEM_ID, "q": {"type": "string", "minLength": 1, "maxLength": 200,
+                                      "description": "Part of a net or pin name, or `J4 12`."},
+       "limit": {"type": "integer", "minimum": 1, "maximum": 200}}, ("system_id", "q"))
+_read("trace_system_net", "Follow a net through a system",
+      "Every board a net reaches across mates and links, packages included: the pins, chips and net name on each, how it "
+      "was reached and why each open pin stops. Stops at series parts; pass their id in `through` to go on.",
+      _SYSTEM + "/trace",
+      {"system_id": _SYSTEM_ID, "at": {"type": "string", "minLength": 1, "description": "Occurrence id, or `package/board`."},
+       "net": {"type": "string"}, "conn": {"type": "string", "description": "With `pin`, instead of `net`."},
+       "pin": {"type": "string"}, "through": {"type": "array", "items": {"type": "string"}, "maxItems": 100}},
+      ("system_id", "at"))
 _read("get_system_changes", "Review a system's changes",
       "Occurrences with a newer source: what changes in their connectors, the connections it touches, and the `to` an "
       "accept-change op takes.", _SYSTEM + "/changes",
@@ -255,6 +269,41 @@ def _view(arguments: dict[str, Any], view: dict[str, Any]) -> Output:
     return out
 
 
+def _nets(arguments: dict[str, Any], found: dict[str, Any]) -> Output:
+    out = Output(more="narrow q")
+    out.scalars({"status": found.get("status"), "total": found.get("total")})
+    return out.table("nets", ["matched", "board", "at", "net", "other_names", "boards", "pins"], [
+        [n.get("label"), " / ".join(n.get("board") or []), n["start"].get("at"), n["start"].get("net"),
+         items(n.get("names") or []), n.get("boards"), n.get("pins")] for n in found.get("nets") or []])
+
+
+def _trace(arguments: dict[str, Any], trace: dict[str, Any]) -> Output:
+    out = Output()
+    out.scalar("status", trace.get("status"))
+    reached, stops, series = [], [], []
+    for index, segment in enumerate(trace.get("segments") or []):
+        came = segment.get("from") or {}
+        by = (came.get("connection") or {}).get("id") or came.get("part")
+        pin = f"{came['a']['conn']}.{came['a']['number']}>{came['b']['conn']}.{came['b']['number']}" if came else None
+        names = [*(w["name"] for w in segment.get("within") or []), segment.get("name")]
+        reached.append([index, came.get("segment"), by, pin, segment.get("at"), " / ".join(names), segment.get("net"),
+                        items(f"{p['conn']}.{p['number']}" for p in segment.get("pins") or []),
+                        items(" ".join(filter(None, (f"{p['ref']}.{p['number']}", p.get("name"), "DNP" if p.get("dnp") else None)))
+                              for p in segment.get("parts") or [])])
+        grouped: dict[tuple[Any, ...], list[str]] = {}
+        for p in segment.get("pins") or []:
+            if stop := p.get("stop"):
+                grouped.setdefault((p["conn"], stop.get("reason"), stop.get("at")), []).append(p["number"])
+        stops += [[index, conn, items(numbers), reason, at] for (conn, reason, at), numbers in grouped.items()]
+        series += [[index, s.get("id"), s.get("value"), 1 if s.get("dnp") else None, s.get("net")]
+                   for s in segment.get("series") or [] if s.get("segment") is None]
+    out.table("segments", ["n", "from", "via", "pins_crossed", "at", "board", "net", "pins", "parts"], reached)
+    out.table("stops", ["n", "connector", "pins", "reason", "far"], stops)
+    if series:
+        out.table("series", ["n", "through", "value", "dnp", "net"], series)
+    return out
+
+
 def _changes(arguments: dict[str, Any], review: dict[str, Any]) -> Output:
     rows = []
     for change in review.get("changes") or []:
@@ -290,6 +339,7 @@ def _created(arguments: dict[str, Any], system: dict[str, Any]) -> Output:
 
 _REVISIONS = Spec(drop=frozenset({"systemId", "exportedBy"}), first=("number", "label"), rename={"exportedAt": "exported"})
 for _name, _render in (("list_systems", _list), ("get_system", _system), ("get_system_view", _view),
+                       ("search_system_nets", _nets), ("trace_system_net", _trace),
                        ("get_system_changes", _changes), ("apply_system_ops", _applied), ("create_system", _created)):
     compact.renders(_name, _render)
 compact.present_auto("list_system_parts", Spec(drop=frozenset({"systemId", "libId"}), first=("reference", "value", "mpn")))

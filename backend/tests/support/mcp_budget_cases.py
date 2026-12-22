@@ -439,6 +439,19 @@ def _system_cases() -> list[Case]:
                     for n in range(boards * 2)]
         parts = [{"reference": f"J{n}", "value": "DF40", "mpn": "DF40C-40DP", "libId": "Conn:DF40", "footprint": "Conn:DF40",
                   "pins": 40} for n in range(boards * 10)]
+        hits = [{"start": {"at": f"u{n}", "net": f"/Interfaces/CAN{n}_P", "conn": None, "pin": None}, "label": f"CAN{n}_P",
+                 "board": [f"BOARD{n}"], "names": [f"OBC{n}_CAN_P"], "boards": 3, "pins": 6} for n in range(boards)]
+        crossed = {"id": "m1", "kind": "mate", "path": ""}
+        segments = [{"at": f"u{n}", "name": f"BOARD{n}", "kind": "board", "source": occurrences[0]["source"], "within": [],
+                     "net": f"/Interfaces/CAN{n}_P",
+                     "from": {"segment": n - 1, "connection": crossed, "part": None, "a": {"conn": "J1", "number": "4"},
+                              "b": {"conn": "J2", "number": "4"}, "pins": 1} if n else None,
+                     "pins": [{"conn": f"J{j}", "number": "4", "name": "4", "type": "passive", "schematicNet": None, "to": [],
+                               "stop": {"reason": "unconnected", "at": None}} for j in range(1, 5)],
+                     "parts": [{"ref": "U4", "value": "TCAN1042", "mpn": "TCAN1042", "number": "7", "name": "CANH",
+                                "type": "bidirectional", "dnp": False}],
+                     "series": [{"id": f"u{n}/R{r}", "ref": f"R{r}", "value": "0", "dnp": False, "net": f"/CAN{n}_P_R",
+                                 "segment": None} for r in range(2)]} for n in range(boards)]
         guarded = {"system_id": system_id, "etag": etag}
         part, component = {"component_id": COMPONENT}, "/api/v1/catalog/components/{component_id}"
         mates = [{"componentId": f"cmp-{n}", "name": "DF40C-40DS", "mpn": "DF40C-40DS-0.4V", "manufacturer": "Hirose",
@@ -450,6 +463,10 @@ def _system_cases() -> list[Case]:
             ("list_systems", {}, ("GET", base), {"items": [summary] * boards}),
             ("get_system", {"system_id": system_id}, ("GET", one), {**summary, "document": document}),
             ("get_system_view", {"system_id": system_id}, ("GET", one + "/view"), view),
+            ("search_system_nets", {"system_id": system_id, "q": "CAN"}, ("GET", one + "/nets"),
+             {"systemId": system_id, "status": "ready", "retryAfterSeconds": None, "nets": hits, "total": len(hits)}),
+            ("trace_system_net", {"system_id": system_id, "at": "u0", "net": "/CAN1_P"}, ("GET", one + "/trace"),
+             {"systemId": system_id, "status": "ready", "retryAfterSeconds": None, "names": ["CAN1_P"], "segments": segments}),
             ("get_system_changes", {"system_id": system_id}, ("GET", one + "/changes"),
              {"systemId": system_id, "etag": etag, "changes": changes}),
             ("list_system_parts", {"system_id": system_id, "occurrence_id": "u0"},

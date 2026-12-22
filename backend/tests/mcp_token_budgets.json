@@ -208,6 +208,9 @@
     "search_system_addables": {
       "bytes": 8400
     },
+    "search_system_nets": {
+      "bytes": 1950
+    },
     "set_catalog_footprint_datums": {
       "bytes": 350
     },
@@ -225,6 +228,9 @@
     },
     "trace_request": {
       "bytes": 5750
+    },
+    "trace_system_net": {
+      "bytes": 6800
     },
     "update_catalog_component": {
       "bytes": 12400
@@ -250,10 +256,10 @@
       "bytes": 55350
     },
     "oauth_viewer": {
-      "bytes": 21850
+      "bytes": 22200
     },
     "pat": {
-      "bytes": 18800
+      "bytes": 19250
     }
   }
 }

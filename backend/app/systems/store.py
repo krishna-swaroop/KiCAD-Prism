@@ -253,6 +253,39 @@ class SystemStore:
             conn.commit()
         return {**stored, "dryRun": False, "changed": True}
 
+    def placements(self, role: Role, project_id: str) -> list[dict[str, Any]]:
+        """Each place a board has in a system the caller can see, inside packages they can see too."""
+        with self._connect() as conn:
+            if role != "admin" and not project_visible(conn, role, project_id):
+                return []
+            rows = conn.execute(f"SELECT s.id, s.name, s.document -> 'occurrences' AS occurrences {_FROM}"
+                                f" WHERE s.deleted_at IS NULL AND {policy.folder_visible_sql('f')} ORDER BY lower(s.name), s.id",
+                                policy.folder_visibility_params(role)).fetchall()
+            inner: dict[tuple[str, int], list[dict[str, Any]]] = {}
+
+            def inside(source: Mapping[str, Any]) -> list[dict[str, Any]]:
+                key = (str(source["systemId"]), int(source["revision"]))
+                if key not in inner:
+                    row = None
+                    if role == "admin" or system_visible(conn, role, key[0]):
+                        row = conn.execute("SELECT document -> 'occurrences' AS occurrences FROM ws_system_revisions"
+                                           " WHERE system_id = %s AND number = %s", key).fetchone()
+                    inner[key] = list(row["occurrences"] or []) if row else []
+                return inner[key]
+
+            def boards(occurrences: list[dict[str, Any]], at: str, path: list[str]) -> list[dict[str, Any]]:
+                found = []
+                for occ in occurrences:
+                    here, names = f"{at}/{occ['id']}" if at else occ["id"], [*path, occ["name"]]
+                    if occ["kind"] == "board" and occ["source"]["projectId"] == project_id:
+                        found.append({"at": here, "path": names, "commit": occ["source"]["commit"]})
+                    elif occ["kind"] == "package":
+                        found += boards(inside(occ["source"]), here, names)
+                return found
+
+            return [{"systemId": row["id"], "system": row["name"], **place}
+                    for row in rows for place in boards(list(row["occurrences"] or []), "", [])]
+
     # -- revisions
 
     def revisions(self, role: Role, system_id: str) -> list[dict[str, Any]]:

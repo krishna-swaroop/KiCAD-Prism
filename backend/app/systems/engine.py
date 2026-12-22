@@ -57,6 +57,10 @@ def _present(values: Mapping[str, Any], keys: Iterable[str]) -> dict[str, Any]:
     return {k: values[k] for k in keys if values.get(k) is not None}
 
 
+def _retry_after(status: str) -> int | None:
+    return RETRY_AFTER_SECONDS if status == "pending" else None
+
+
 # ---------------------------------------------------------------- catalog facts in the engine's shape
 
 
@@ -289,6 +293,25 @@ class Engine:
                  if found.get("latestReleased") and found["latestReleased"] != r}
         return self._read_catalog(mpns, sorted({*devices, *newer})) if newer else facts
 
+    def _packages(self, gathering: _Gathering, occurrences: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+        """The frozen view of each package revision under ``occurrences`` the caller may open, at any depth. Every
+        board in them joins the gathered ones, so the engine knows which stay closed."""
+        packages: dict[str, str] = {}
+        waiting = list(occurrences)
+        while waiting:
+            occ = waiting.pop()
+            source = occ["source"]
+            if occ["kind"] == "board":
+                gathering.board(source["projectId"], source["commit"])
+            elif occ["kind"] == "package" and gathering.reader.system(source["systemId"]):
+                key, stored = f"{source['systemId']}@{source['revision']}", None
+                if key not in packages:
+                    stored = gathering.stored(source["systemId"], int(source["revision"]))
+                if stored is not None:
+                    packages[key] = _text({k: stored["view"].get(k) or [] for k in ("occurrences", "connections", "exports")})
+                    waiting += stored["view"].get("occurrences") or []
+        return packages
+
     # -- operations
 
     def _ask(self, operation: dict[str, Any], paths: Mapping[str, BoardPaths] | None = None) -> dict[str, Any]:
@@ -336,7 +359,7 @@ class Engine:
             operation["filter"] = wanted
         result = self._ask(operation, gathering.paths)
         view = dict(result["view"])
-        view["retryAfterSeconds"] = RETRY_AFTER_SECONDS if view["status"] == "pending" else None
+        view["retryAfterSeconds"] = _retry_after(view["status"])
         if "delta" in result:
             view["delta"] = result["delta"]
         return view
@@ -348,6 +371,26 @@ class Engine:
         if occurrence:
             operation["occurrence"] = occurrence
         return self._ask(operation, gathering.paths)["changes"]
+
+    def _follow(self, document: Mapping[str, Any], role: Role, operation: dict[str, Any]) -> dict[str, Any]:
+        occurrences = document.get("occurrences") or []
+        sources, gathering = self._gather(occurrences, role)
+        packages = self._packages(gathering, occurrences)
+        return self._ask({**operation, "document": _text(document), "sources": sources, "packages": packages},
+                         gathering.paths)
+
+    def trace(self, document: Mapping[str, Any], start: Mapping[str, Any], *, role: Role,
+              through: Iterable[str] = ()) -> dict[str, Any] | None:
+        """Everything a net or pin reaches, packages included, or None when the caller sees no such net."""
+        found = self._follow(document, role, {"kind": "trace", "start": _present(start, ("at", "net", "conn", "pin")),
+                                              "through": list(through)})["trace"]
+        return None if found is None else {**found, "retryAfterSeconds": _retry_after(found["status"])}
+
+    def nets(self, document: Mapping[str, Any], query: str, *, role: Role, limit: int) -> dict[str, Any]:
+        """The nets with a name, or a pin, that matches ``query``."""
+        found = self._follow(document, role, {"kind": "nets", "query": query, "limit": limit})
+        return {"status": found["status"], "retryAfterSeconds": _retry_after(found["status"]), "nets": found["nets"],
+                "total": found["total"]}
 
     def revision(self, document: Mapping[str, Any], system_id: str, *, role: Role) -> dict[str, Any]:
         """What exporting ``document`` would freeze: its whole ``view``, the systems it ``contains`` at any depth,

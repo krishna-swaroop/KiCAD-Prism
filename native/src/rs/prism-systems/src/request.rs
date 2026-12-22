@@ -3,10 +3,10 @@
 use crate::document::Document;
 use crate::sources::{CachedBoard, Sources};
 use crate::view::{self, Filter};
-use crate::{changes, ops, revision};
+use crate::{changes, ops, revision, trace};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
 /// The request's schema id.
@@ -113,7 +113,9 @@ fn hydrate_operation(operation: &mut Operation, cache: &mut BoardCache) -> Resul
         }
         | Operation::View { sources, .. }
         | Operation::Changes { sources, .. }
-        | Operation::Revision { sources, .. } => hydrate_sources(sources, cache),
+        | Operation::Revision { sources, .. }
+        | Operation::Trace { sources, .. }
+        | Operation::Nets { sources, .. } => hydrate_sources(sources, cache),
         Operation::Apply { sources: None, .. } => Ok(()),
     }
 }
@@ -151,6 +153,23 @@ enum Operation {
         #[serde(rename = "systemId")]
         system_id: String,
     },
+    Trace {
+        document: String,
+        sources: Sources,
+        #[serde(default)]
+        packages: BTreeMap<String, String>,
+        start: trace::Start,
+        #[serde(default)]
+        through: Vec<String>,
+    },
+    Nets {
+        document: String,
+        sources: Sources,
+        #[serde(default)]
+        packages: BTreeMap<String, String>,
+        query: String,
+        limit: usize,
+    },
 }
 
 #[derive(Deserialize)]
@@ -164,6 +183,22 @@ fn document(text: &str, field: &'static str) -> Result<Document, InputError> {
         message: format!("not a prism.system.v5 document: {e}"),
     })?;
     Ok(doc)
+}
+
+/// The frozen views of the revisions a trace may enter, from their JSON texts.
+fn levels(
+    packages: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, trace::Level>, InputError> {
+    packages
+        .iter()
+        .map(|(key, text)| {
+            let level = serde_json::from_str(text).map_err(|e| InputError {
+                field: "packages",
+                message: format!("{key} is not a system view: {e}"),
+            })?;
+            Ok((key.clone(), level))
+        })
+        .collect()
 }
 
 /// Run one request, already valid against its schema.
@@ -255,6 +290,28 @@ fn execute(operation: Operation) -> Result<Value, InputError> {
             let made = revision::revision(&document(&doc, "document")?, &sources, &system_id);
             json!({ "kind": "revision", "view": made.view, "contains": made.contains,
                     "blockers": made.blockers })
+        }
+        Operation::Trace {
+            document: doc,
+            sources,
+            packages,
+            start,
+            through,
+        } => {
+            let doc = document(&doc, "document")?;
+            let found = trace::trace(&doc, &sources, &levels(&packages)?, &start, &through);
+            json!({ "kind": "trace", "trace": found })
+        }
+        Operation::Nets {
+            document: doc,
+            sources,
+            packages,
+            query,
+            limit,
+        } => {
+            let doc = document(&doc, "document")?;
+            let found = trace::search(&doc, &sources, &levels(&packages)?, &query, limit);
+            json!({ "kind": "nets", "status": found.status, "nets": found.nets, "total": found.total })
         }
     };
     Ok(json!({ "schema": RESULT_SCHEMA, "result": result }))

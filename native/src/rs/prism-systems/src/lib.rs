@@ -3,7 +3,8 @@
 //! Pure functions over JSON-shaped inputs: the system document's ops
 //! ([`ops::apply`]), each occurrence's interface from the sources the caller read
 //! ([`sources`]), the derived view ([`derive::derive`]), narrowing and comparing
-//! views ([`view`]), change review ([`changes`]) and revisions ([`revision`]). The
+//! views ([`view`]), change review ([`changes`]), revisions ([`revision`]) and
+//! following a net from board to board ([`trace`]). The
 //! backend reads boards, the catalog and revisions and calls this engine through
 //! `prism-kicad system`; nothing here does I/O.
 
@@ -18,6 +19,7 @@ pub mod request;
 pub mod revision;
 pub mod sources;
 pub mod text;
+pub mod trace;
 pub mod view;
 
 use document::Document;

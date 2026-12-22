@@ -44,6 +44,14 @@
                 {
                     "$ref": "#/$defs/SystemRevisionResult",
                     "description": "A revision."
+                },
+                {
+                    "$ref": "#/$defs/SystemTraceResult",
+                    "description": "A trace."
+                },
+                {
+                    "$ref": "#/$defs/SystemNetsResult",
+                    "description": "Nets found."
                 }
             ],
             "description": "One engine answer."
@@ -180,6 +188,72 @@
                 "not": {}
             },
             "description": "A revision as the system would make it now."
+        },
+        "SystemTraceResult": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "const": "trace",
+                    "description": "The answer."
+                },
+                "trace": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemTrace"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Null when the system has no such net or pin that the reader may see."
+                }
+            },
+            "required": [
+                "kind",
+                "trace"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A trace."
+        },
+        "SystemNetsResult": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "const": "nets",
+                    "description": "The answer."
+                },
+                "status": {
+                    "$ref": "#/$defs/SystemViewStatus",
+                    "description": "`pending` while a board is still being prepared."
+                },
+                "nets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemNetHit"
+                    },
+                    "description": "Order: best match first, then the ones on most boards."
+                },
+                "total": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647,
+                    "description": "How many match in all."
+                }
+            },
+            "required": [
+                "kind",
+                "status",
+                "nets",
+                "total"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "The nets that match a search."
         },
         "SystemRefusal": {
             "type": "object",
@@ -435,6 +509,38 @@
             },
             "description": "Why a revision cannot be made."
         },
+        "SystemTrace": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "$ref": "#/$defs/SystemViewStatus",
+                    "description": "`pending` while a board is still being prepared: the trace may be partial."
+                },
+                "names": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The net's names along the way, each once, in segment order."
+                },
+                "segments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemTraceSegment"
+                    },
+                    "description": "Order: nearest first; the first is where it started."
+                }
+            },
+            "required": [
+                "status",
+                "names",
+                "segments"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Everything a net reaches."
+        },
         "SystemViewStatus": {
             "type": "string",
             "enum": [
@@ -442,6 +548,57 @@
                 "pending"
             ],
             "description": "Whether a view is complete."
+        },
+        "SystemNetHit": {
+            "type": "object",
+            "properties": {
+                "start": {
+                    "$ref": "#/$defs/SystemTraceStart",
+                    "description": "What matched."
+                },
+                "label": {
+                    "type": "string",
+                    "description": "The net or pin that matched, in words."
+                },
+                "board": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The names of the packages it is in, then the board it matched on. Order: outermost first."
+                },
+                "names": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The net's other names, in segment order."
+                },
+                "boards": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647,
+                    "description": "How many boards it reaches, that one included."
+                },
+                "pins": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647,
+                    "description": "How many connector pins are on it."
+                }
+            },
+            "required": [
+                "start",
+                "label",
+                "board",
+                "names",
+                "boards",
+                "pins"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A net that matches a search."
         },
         "SystemViewOccurrence": {
             "type": "object",
@@ -1152,6 +1309,142 @@
             ],
             "description": "What stops a revision."
         },
+        "SystemTraceSegment": {
+            "type": "object",
+            "properties": {
+                "at": {
+                    "type": "string",
+                    "description": "The occurrence ids from the traced system down, joined by `/`."
+                },
+                "name": {
+                    "type": "string",
+                    "description": "The board's name."
+                },
+                "kind": {
+                    "type": "string",
+                    "description": "`board` or `device`."
+                },
+                "source": {
+                    "$ref": "#/$defs/SystemSource",
+                    "description": "Its pinned source."
+                },
+                "within": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemTraceWithin"
+                    },
+                    "description": "The packages it is in. Order: outermost first."
+                },
+                "net": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The net; null for a pin that has none."
+                },
+                "from": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemTraceReached"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "How it was reached; null for the first."
+                },
+                "pins": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemTracePin"
+                    },
+                    "description": "Its connector pins, sorted by reference, then number, both in natural order."
+                },
+                "parts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemTracePart"
+                    },
+                    "description": "Its active parts, sorted by reference, then number, both in natural order."
+                },
+                "series": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemTraceSeries"
+                    },
+                    "description": "The series parts it could go on through, sorted by reference in natural order."
+                }
+            },
+            "required": [
+                "at",
+                "name",
+                "kind",
+                "source",
+                "within",
+                "net",
+                "from",
+                "pins",
+                "parts",
+                "series"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "One net on one board or device."
+        },
+        "SystemTraceStart": {
+            "type": "object",
+            "properties": {
+                "at": {
+                    "type": "string",
+                    "description": "The board's occurrence ids from the system down, joined by `/`; a package's for a pin of its port."
+                },
+                "net": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The board's net; null when a pin is given."
+                },
+                "conn": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The connector's or part's reference; null when a net is given."
+                },
+                "pin": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The pin number; null when a net is given."
+                }
+            },
+            "required": [
+                "at"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Where a trace starts: a net, or a pin of a connector or part. With `conn` and `pin`, `net` is ignored."
+        },
         "SystemConnector": {
             "type": "object",
             "properties": {
@@ -1794,6 +2087,301 @@
             },
             "description": "What changed on a kept connector."
         },
+        "SystemTraceWithin": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "Its name."
+                },
+                "revision": {
+                    "anyOf": [
+                        {
+                            "type": "integer"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The revision it pins; null when it pins none."
+                }
+            },
+            "required": [
+                "name",
+                "revision"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A package a traced board sits in."
+        },
+        "SystemTraceReached": {
+            "type": "object",
+            "properties": {
+                "segment": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647,
+                    "description": "The index of the segment before it."
+                },
+                "connection": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemTraceConnection"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The connection crossed; null through a series part."
+                },
+                "part": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The series part gone through; null across a connection."
+                },
+                "a": {
+                    "$ref": "#/$defs/SystemTracePinRef",
+                    "description": "The pin left by."
+                },
+                "b": {
+                    "$ref": "#/$defs/SystemTracePinRef",
+                    "description": "The pin arrived at."
+                },
+                "pins": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647,
+                    "description": "How many of the two segments' pins the connection joins."
+                }
+            },
+            "required": [
+                "segment",
+                "connection",
+                "part",
+                "a",
+                "b",
+                "pins"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "How a segment was reached."
+        },
+        "SystemTracePin": {
+            "type": "object",
+            "properties": {
+                "conn": {
+                    "type": "string",
+                    "description": "The connector."
+                },
+                "number": {
+                    "type": "string",
+                    "description": "The pin number."
+                },
+                "name": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The pin name; null when the source has none."
+                },
+                "type": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The electrical type; null when the source has none."
+                },
+                "schematicNet": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The schematic's net, when the copper has the pin on another; null when they agree."
+                },
+                "to": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemTraceFar"
+                    },
+                    "description": "What it meets, in connection order (the document's)."
+                },
+                "stop": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemTraceStop"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Why it goes no further; null when it does."
+                }
+            },
+            "required": [
+                "conn",
+                "number",
+                "name",
+                "type",
+                "schematicNet",
+                "to",
+                "stop"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A connector pin on a segment."
+        },
+        "SystemTracePart": {
+            "type": "object",
+            "properties": {
+                "ref": {
+                    "type": "string",
+                    "description": "Its reference."
+                },
+                "value": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Its value; null when it has none."
+                },
+                "mpn": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Its part number; null when it has none."
+                },
+                "number": {
+                    "type": "string",
+                    "description": "The pin on the net."
+                },
+                "name": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The pin's name; null when the source has none."
+                },
+                "type": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The pin's electrical type; null when the source has none."
+                },
+                "dnp": {
+                    "type": "boolean",
+                    "description": "Whether it is left off the board."
+                }
+            },
+            "required": [
+                "ref",
+                "value",
+                "mpn",
+                "number",
+                "name",
+                "type",
+                "dnp"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "An active part on a segment."
+        },
+        "SystemTraceSeries": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "What `through` takes to go on past it."
+                },
+                "ref": {
+                    "type": "string",
+                    "description": "Its reference."
+                },
+                "value": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Its value; null when it has none."
+                },
+                "dnp": {
+                    "type": "boolean",
+                    "description": "Whether it is left off the board."
+                },
+                "net": {
+                    "type": "string",
+                    "description": "The net on its other side."
+                },
+                "segment": {
+                    "anyOf": [
+                        {
+                            "type": "integer",
+                            "minimum": -2147483648,
+                            "maximum": 2147483647
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The index of the segment on its other side, once the trace went through; else null."
+                }
+            },
+            "required": [
+                "id",
+                "ref",
+                "value",
+                "dnp",
+                "net",
+                "segment"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A two-pin part between a segment's net and another signal of the board."
+        },
         "SystemPartRef": {
             "type": "object",
             "properties": {
@@ -2049,6 +2637,127 @@
                 "not": {}
             },
             "description": "A connector boolean attribute changed (such as DNP)."
+        },
+        "SystemTraceConnection": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "Its id, unique in its own system."
+                },
+                "kind": {
+                    "type": "string",
+                    "description": "`mate` or `link`."
+                },
+                "path": {
+                    "type": "string",
+                    "description": "The occurrence ids of the package it is drawn in, joined by `/`; empty in the traced system."
+                }
+            },
+            "required": [
+                "id",
+                "kind",
+                "path"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A mate or link a trace crosses."
+        },
+        "SystemTracePinRef": {
+            "type": "object",
+            "properties": {
+                "conn": {
+                    "type": "string",
+                    "description": "The reference."
+                },
+                "number": {
+                    "type": "string",
+                    "description": "The pin number."
+                }
+            },
+            "required": [
+                "conn",
+                "number"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A pin of a connector or part."
+        },
+        "SystemTraceFar": {
+            "type": "object",
+            "properties": {
+                "segment": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647,
+                    "description": "The index of its segment."
+                },
+                "conn": {
+                    "type": "string",
+                    "description": "Its connector."
+                },
+                "number": {
+                    "type": "string",
+                    "description": "Its number."
+                },
+                "connection": {
+                    "$ref": "#/$defs/SystemTraceConnection",
+                    "description": "What joins them."
+                }
+            },
+            "required": [
+                "segment",
+                "conn",
+                "number",
+                "connection"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "The pin a connector pin meets."
+        },
+        "SystemTraceStop": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "$ref": "#/$defs/SystemTraceStopReason",
+                    "description": "Why."
+                },
+                "at": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The far connector, or the port's name; null when there is neither."
+                }
+            },
+            "required": [
+                "reason",
+                "at"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Where and why a trace ends."
+        },
+        "SystemTraceStopReason": {
+            "type": "string",
+            "enum": [
+                "unconnected",
+                "unmapped",
+                "exported",
+                "restricted",
+                "pending",
+                "failed",
+                "missing"
+            ],
+            "description": "Why a connector pin goes no further."
         }
     }
 }

@@ -7290,6 +7290,16 @@ class SystemLatestRevision(TypedDict, total=True):
     number: int
 
 
+class SystemNets(TypedDict, total=False):
+    """Nets that match a search, best first. Each has the ``start`` a trace takes, the ``board`` it matched on, its
+    other ``names``, and how many ``boards`` and connector ``pins`` it reaches."""
+    nets: list[dict[str, Any]]
+    retryAfterSeconds: int | None
+    status: str
+    systemId: str
+    total: int
+
+
 class SystemOps(TypedDict, total=False):
     dryRun: bool
     ops: list[dict[str, Any]]
@@ -7346,6 +7356,18 @@ class SystemParts(TypedDict, total=True):
     systemId: str
 
 
+class SystemPlacement(TypedDict, total=True):
+    at: str
+    commit: str
+    path: list[str]
+    system: str
+    systemId: str
+
+
+class SystemPlacementPage(TypedDict, total=True):
+    items: list[SystemPlacement]
+
+
 class SystemRevision(TypedDict, total=True):
     """An exported version of a system. It never changes."""
     contains: list[str]
@@ -7383,6 +7405,17 @@ class SystemSummary(TypedDict, total=True):
     unexportedChanges: bool
     updatedAt: str
     updatedBy: str
+
+
+class SystemTrace(TypedDict, total=False):
+    """Everything a net reaches, nearest first. A segment is the net on one board: ``from`` says how it was reached,
+    ``pins`` are its connector pins with what each meets (``to``) or why it stops (``stop``), ``parts`` its chips, and
+    ``series`` the two-pin parts a trace can go on ``through``."""
+    names: list[str]
+    retryAfterSeconds: int | None
+    segments: list[dict[str, Any]]
+    status: str
+    systemId: str
 
 
 class SystemView(TypedDict, total=False):
@@ -10969,6 +11002,14 @@ class GeneratedClient:
             path_params={"system_id": system_id, "occurrence_id": occurrence_id},
         )
 
+    def list_system_placements(self, *, project: str) -> SystemPlacementPage:
+        """Find the systems a board is placed in"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/placements",
+            query={"project": project},
+        )
+
     def list_system_revisions(self, system_id: str) -> SystemRevisionPage:
         """List a system's revisions"""
         return self._request(
@@ -12169,6 +12210,15 @@ class GeneratedClient:
             query={"q": q, "system": system, "limit": limit},
         )
 
+    def search_system_nets(self, system_id: str, *, q: str, limit: int = 50) -> SystemNets:
+        """Search a system's nets"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/nets",
+            path_params={"system_id": system_id},
+            query={"q": q, "limit": limit},
+        )
+
     def set_connector_credentials(self, connector_id: str, *, body: dict[str, Any] | None = None) -> SupplyConnector:
         """Set Connector Credentials"""
         return self._request(
@@ -12450,6 +12500,15 @@ class GeneratedClient:
             "GET",
             "/api/v1/ops/requests/{request_id}",
             path_params={"request_id": request_id},
+        )
+
+    def trace_system_net(self, system_id: str, *, at: str, net: str | None = None, conn: str | None = None, pin: str | None = None, through: list[str] = []) -> SystemTrace:
+        """Follow a net from board to board"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/trace",
+            path_params={"system_id": system_id},
+            query={"at": at, "net": net, "conn": conn, "pin": pin, "through": through},
         )
 
     def track_project(self, project_id: str, *, body: dict[str, Any] | None = None) -> ProjectTrackingPreview:

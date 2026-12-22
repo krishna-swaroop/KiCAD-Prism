@@ -14,7 +14,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, Header, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.core import policy, preconditions
+from app.core import errors, policy, preconditions
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
 from app.systems import addables as system_addables, engine as system_engine, store as system_store
 
@@ -109,6 +109,43 @@ class SystemChanges(BaseModel):
     systemId: str
     etag: str
     changes: list[dict[str, Any]]
+
+
+class SystemNets(BaseModel):
+    """Nets that match a search, best first. Each has the ``start`` a trace takes, the ``board`` it matched on, its
+    other ``names``, and how many ``boards`` and connector ``pins`` it reaches."""
+
+    systemId: str
+    status: Literal["ready", "pending"]
+    retryAfterSeconds: int | None = None
+    nets: list[dict[str, Any]]
+    total: int
+
+
+class SystemTrace(BaseModel):
+    """Everything a net reaches, nearest first. A segment is the net on one board: ``from`` says how it was reached,
+    ``pins`` are its connector pins with what each meets (``to``) or why it stops (``stop``), ``parts`` its chips, and
+    ``series`` the two-pin parts a trace can go on ``through``."""
+
+    systemId: str
+    status: Literal["ready", "pending"]
+    retryAfterSeconds: int | None = None
+    names: list[str]
+    segments: list[dict[str, Any]]
+
+
+class SystemPlacement(BaseModel):
+    systemId: str
+    system: str
+    #: The board's occurrence ids from the system down, joined by ``/``, as a trace takes them.
+    at: str
+    #: Their names.
+    path: list[str]
+    commit: str
+
+
+class SystemPlacementPage(BaseModel):
+    items: list[SystemPlacement]
 
 
 class SystemPart(BaseModel):
@@ -217,6 +254,13 @@ def search_system_addables(
                                             devices=policy.role_allows(user.role, "catalog_read"))}
 
 
+@router.get("/placements", response_model=SystemPlacementPage, summary="Find the systems a board is placed in")
+def list_system_placements(project: str = Query(min_length=1, max_length=200, description="The board's project."),
+                           user: AuthenticatedUser = Depends(require_viewer)):
+    """Every place it has in a system you can see, inside packages too."""
+    return {"items": _store.placements(user.role, project)}
+
+
 @router.get("/{system_id}", response_model=SystemOut, summary="Read a system's working copy")
 def get_system(system_id: str, response: Response, user: AuthenticatedUser = Depends(require_viewer)):
     return _with_etag(_store.read(user.role, system_id), response)
@@ -256,6 +300,46 @@ def get_system_view(
         "occurrence": occurrence, "connection": connection, "net": net, "severity": severity})
     _retry(response, view)
     return {"systemId": system_id, "etag": system["etag"], **view}
+
+
+@router.get("/{system_id}/nets", response_model=SystemNets, summary="Search a system's nets", responses=_PENDING)
+def search_system_nets(
+    system_id: str,
+    response: Response,
+    q: str = Query(min_length=1, max_length=200, description="Part of a net or pin name, or a connector and pin (`J4 12`)."),
+    limit: int = Query(default=50, ge=1, le=200),
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    """Finds a net by its name on any board, packages included. Nets that only share a name are listed apart."""
+    system = _with_etag(_store.read(user.role, system_id), response)
+    found = _engine_service().nets(system["document"], q, role=user.role, limit=limit)
+    _retry(response, found)
+    return {"systemId": system_id, **found}
+
+
+@router.get("/{system_id}/trace", response_model=SystemTrace, summary="Follow a net from board to board",
+            responses={**_PENDING, 404: {"description": "No such net or pin that you can see (`system_net_not_found`)."}})
+def trace_system_net(
+    system_id: str,
+    response: Response,
+    at: str = Query(min_length=1, max_length=1000, description="The board's occurrence ids from the system down, joined by `/`."),
+    net: str | None = Query(default=None, max_length=1000, description="The board's net."),
+    conn: str | None = Query(default=None, max_length=200, description="With `pin`: a connector or part, instead of `net`."),
+    pin: str | None = Query(default=None, max_length=200),
+    through: list[str] = Query(default=[], max_length=100, description="Series parts to go on through, by `series[].id`."),
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    """Follows mates and links, packages included. A net never continues by name alone, and stops at a series part
+    unless ``through`` names it."""
+    if net is None and (conn is None or pin is None):
+        raise errors.Invalid("Name a net, or a connector and pin")
+    system = _with_etag(_store.read(user.role, system_id), response)
+    found = _engine_service().trace(system["document"], {"at": at, "net": net, "conn": conn, "pin": pin},
+                                    role=user.role, through=through)
+    if found is None:
+        raise errors.NotFound("This system has no such net", code="system_net_not_found")
+    _retry(response, found)
+    return {"systemId": system_id, **found}
 
 
 @router.get("/{system_id}/changes", response_model=SystemChanges, summary="Review a system's available changes")
