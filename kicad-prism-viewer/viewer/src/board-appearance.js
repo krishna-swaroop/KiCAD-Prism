@@ -12,6 +12,9 @@ import { FINISH_COLORS } from "./bundle-geometry.js";
 // (3d-viewer/3d_canvas/board_adapter.cpp: g_SilkColors, g_FinishColors).
 // Both read at KiCad 9.0.9.1; unchanged at 26c2468939 (10.99).
 
+// Gold alone is not KiCad's (178, 156, 0): with no blue in it, it turns lime
+// under this viewer's light. Gold finishes keep the viewer's own.
+
 // Names as KiCad writes them -> 8-bit RGB.
 const SILK_RGB = {
   Green: [20, 51, 36],
@@ -24,7 +27,6 @@ const SILK_RGB = {
 };
 const FINISH_RGB = {
   copper: [184, 115, 50],
-  gold: [178, 156, 0],
   silver: [213, 213, 213],
   tin: [160, 160, 160],
 };
@@ -85,14 +87,13 @@ export function silkLook(color) {
 
 /**
  * The colour of finished copper, matched by name as KiCad's 3D viewer does
- * (BOARD_ADAPTER::GetLayerColors). "None", KiCad's default, and any other
- * value keep the viewer's gold. As in KiCad it covers the outer copper, the
+ * (BOARD_ADAPTER::GetLayerColors). The gold finishes, "None", KiCad's default,
+ * and any other value have the viewer's gold. As in KiCad it covers the outer copper, the
  * barrels and (Prism only) plated edges.
  */
 export function finishLook(finish) {
   const value = String(finish || "").trim();
   if (/OSP$/.test(value)) return rgba(FINISH_RGB.copper);
-  if (/(IG|gold)$/.test(value)) return rgba(FINISH_RGB.gold);
   if (/^HAL|(tin|nickel)$/.test(value)) return rgba(FINISH_RGB.tin);
   if (/silver$/.test(value)) return rgba(FINISH_RGB.silver);
   return [...FINISH_COLORS.gold];

@@ -38,8 +38,8 @@ test("the mask keeps its colours per side", () => {
   assert.deepEqual(maskLook("#000000FF"), [0, 0, 0, 1]);
 });
 
-test("each KiCad finish has the colour of its 3D viewer", () => {
-  const gold = rgb(178, 156, 0), tin = rgb(160, 160, 160), silver = rgb(213, 213, 213), copper = rgb(184, 115, 50);
+test("each KiCad finish has the colour of its 3D viewer, gold the viewer's own", () => {
+  const gold = FINISH_COLORS.gold, tin = rgb(160, 160, 160), silver = rgb(213, 213, 213), copper = rgb(184, 115, 50);
   assert.deepEqual(APPEARANCE_PRESETS.finish.map((name) => [name, finishLook(name)]), [
     ["ENIG", gold], ["ENEPIG", gold], ["HAL SnPb", tin], ["HAL lead-free", tin], ["Hard gold", gold], ["Immersion tin", tin],
     ["Immersion nickel", tin], ["Immersion silver", silver], ["Immersion gold", gold], ["HT_OSP", copper], ["OSP", copper],
