@@ -113,13 +113,12 @@ export function PinMap({ connection, names, canEdit, onMap, onTrace }: {
 
   return (
     <div className="space-y-2 text-xs">
-      {canEdit && (connection.proposed.length > 0 || byNumber || picked.a.length > 0 || picked.b.length > 0) ? (
+      {canEdit && freeA.length > 0 && freeB.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
-          {picked.a.length + picked.b.length > 0 ? (
-            <Button size="xs" disabled={!ready} onClick={() => join(picked.a, picked.b)}>
-              {`Join ${picked.a.length} to ${picked.b.length}`}
-            </Button>
-          ) : null}
+          {/* Always there: appearing on the first pick, it would push the list out from under the second click. */}
+          <Button size="xs" className="min-w-24 tabular-nums" disabled={!ready} onClick={() => join(picked.a, picked.b)}>
+            {picked.a.length + picked.b.length > 0 ? `Join ${picked.a.length} to ${picked.b.length}` : "Join"}
+          </Button>
           {connection.proposed.length > 0 ? (
             <Button size="xs" variant="outline"
               onClick={() => join(connection.proposed.map((p) => p.a.number), connection.proposed.map((p) => p.b.number))}>

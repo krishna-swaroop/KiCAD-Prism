@@ -64,3 +64,11 @@ it("offers nothing to change without the right to edit", () => {
   expect(screen.queryByRole("button", { name: /Join|Separate/ })).toBeNull();
   expect(onMap).not.toHaveBeenCalled();
 });
+
+it("keeps the join button in place, so the first pick does not move the list", () => {
+  const { a } = show();
+  const button = screen.getByRole("button", { name: "Join" }) as HTMLButtonElement;
+  expect(button.disabled).toBe(true);
+  fireEvent.click(a.getByText("RX"));
+  expect(screen.getByRole("button", { name: "Join 1 to 0" })).toBe(button);
+});
