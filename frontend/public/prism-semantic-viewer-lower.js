@@ -922,10 +922,12 @@ struct View {
   copper: u32,
   // The board's side walls (laminate, or plating on a plated edge).
   edgeColor: vec4f,
-  // What covers or plugs a via from one side: the solder mask's colour.
+  // What covers or plugs a via from one side: that side's solder mask colour (the front's here).
   coverColor: vec4f,
   // Distance LOD: (halfCanvasHeightPx, lodRadiusPx, viasHidden, 0). lodRadiusPx <= 0 disables LOD.
   lodParams: vec4f,
+  // coverColor of the back side.
+  coverBack: vec4f,
 };
 struct Barrel {
   shape: vec4f,
@@ -1420,7 +1422,8 @@ struct PickOut {
   let light = normalize(globals.lightDirection.xyz);
   // Resin and covers are not the net's copper: they keep their own colour.
   if (hit.meets != MEETS_PLATING) {
-    let surfaceColor = select(RESIN, view.coverColor.rgb, hit.meets == MEETS_COVER);
+    let cover = select(view.coverBack.rgb, view.coverColor.rgb, hit.normal.z > 0.0);
+    let surfaceColor = select(RESIN, cover, hit.meets == MEETS_COVER);
     out.color = vec4f(surfaceColor * (0.62 + max(dot(hit.normal, light), 0.0) * 0.72), 1.0);
     return out;
   }

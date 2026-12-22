@@ -643,3 +643,14 @@ test("mesh packs, the shown one, the style and the selection are replayed onto a
   const third = fakeScene({ loadMeshPack: async () => assert.fail("an unloaded pack is not replayed") });
   controller.attach(third.port);
 });
+
+test("a previewed board appearance stays with its scene: the next board starts with its own", () => {
+  const controller = new BoardModeController(createSharedState());
+  const first = fakeScene();
+  controller.attach(first.port);
+  controller.setBoardAppearance({ soldermask: "Black" });
+  assert.deepEqual(first.calls.filter(([name]) => name === "setBoardAppearance"), [["setBoardAppearance", { soldermask: "Black" }]]);
+  const second = fakeScene();
+  controller.attach(second.port);
+  assert.equal(second.calls.some(([name]) => name === "setBoardAppearance"), false);
+});

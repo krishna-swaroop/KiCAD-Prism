@@ -430,7 +430,7 @@ export function RailCheckbox({
     );
 }
 
-function ControlHeading({ children }: { children: ReactNode }) {
+export function ControlHeading({ children }: { children: ReactNode }) {
     return <h3 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{children}</h3>;
 }
 

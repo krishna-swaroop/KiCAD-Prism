@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { AnalyticRenderer, BARREL_LOD_INTERACTIVE_CSS_PX, BARREL_LOD_RADIUS_CSS_PX, FieldTextureCache, WALL_MIN_PIXELS, bucketBarrels, bucketEdgeRange, bucketFanBatch, bucketShapeRange, conductorMask, dilateClip, unionRect, viewEye, withStackupLooks } from "./analytic-renderer.js";
 import { lookAt, mat4Multiply, orthographic, perspective } from "./math.js";
-import { ANALYTIC_BARREL_SHADER, ANALYTIC_SHADER, BARREL_VIA, STENCIL_STEPS } from "./analytic-shaders.js";
+import { ANALYTIC_BARREL_SHADER, ANALYTIC_SHADER, BARREL_VIA, BARREL_VIEW_BYTES, STENCIL_STEPS } from "./analytic-shaders.js";
 
 // WebGPU stencil semantics on one 8-bit value.
 function stencilTest(face, reference, stored, readMask) {
@@ -351,13 +351,27 @@ test("silkscreen never prints in a mask opening", () => {
 });
 
 test("the stackup's mask and paste fill in when no mesh layer gives them", () => {
-  const stackup = { soldermask: { front: [0.05, 0.05, 0.05, 0.85], back: [0.05, 0.05, 0.05, 0.85] }, paste: [0.62, 0.63, 0.65, 1] };
+  const stackup = { soldermask: { front: [0.05, 0.05, 0.05, 0.85], back: [0.9, 0.9, 0.9, 0.83] }, paste: [0.62, 0.63, 0.65, 1] };
   const looks = withStackupLooks({ substrate: { color: [0.3, 0.3, 0.2, 1] } }, stackup);
   assert.deepEqual(looks.soldermask.color, [0.05, 0.05, 0.05, 0.85]);
   assert.deepEqual(looks.paste.color, [0.62, 0.63, 0.65, 1]);
   const mesh = { color: [0.5, 0.1, 0.1, 0.83], metallic: 0, roughness: 0.6 };
   assert.equal(withStackupLooks({ soldermask: mesh }, stackup).soldermask, mesh);
   assert.deepEqual(withStackupLooks({}, null), {});
+});
+
+test("each side draws its own mask and silkscreen colour, and so do its via covers", () => {
+  const looks = withStackupLooks({}, {
+    soldermask: { front: [0.1, 0, 0, 0.8], back: [0, 0, 0.1, 0.8] },
+    silkscreen: { front: [1, 1, 1, 1], back: [0, 0, 0, 1] },
+  });
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  const colour = (role, faceDown) => renderer.lookFor({ role, faceDown }, new Map(), looks, {}).color;
+  assert.deepEqual(colour("mask", false), [0.1, 0, 0, 0.72]);
+  assert.deepEqual(colour("mask", true), [0, 0, 0.1, 0.72]);
+  assert.deepEqual(colour("silk", false), [1, 1, 1, 0.92]);
+  assert.deepEqual(colour("silk", true), [0, 0, 0, 0.92]);
+  assert.match(ANALYTIC_BARREL_SHADER, /select\(view\.coverBack\.rgb, view\.coverColor\.rgb, hit\.normal\.z > 0\.0\)/);
 });
 
 test("the 2D view lays a layer's slices flat at its place in the grid", () => {
@@ -492,7 +506,7 @@ test("writeView deduplicates identical per-frame calls and skips unchanged layer
   renderer.emptyValues = renderer.valuesBuffer;
   renderer.layerOffsets = "layerOffsets";
   renderer.barrelView = "barrelView";
-  renderer.viewScratch = new ArrayBuffer(112);
+  renderer.viewScratch = new ArrayBuffer(BARREL_VIEW_BYTES);
   renderer.layerOffsetsScratch = new Float32Array(256);
   renderer.lastLayerOffsets = new Float32Array(256);
   renderer.layerOffsetsUploaded = false;
@@ -624,7 +638,7 @@ test("writeView encodes barrel distance LOD thresholds and skips LOD on pick or 
     barrelView: "view",
     lastLayerOffsets: new Float32Array(256),
     layerOffsetsUploaded: true,
-    viewScratch: new ArrayBuffer(128),
+    viewScratch: new ArrayBuffer(BARREL_VIEW_BYTES),
     overlay: { mode: 0, range: [0, 1] },
     slices: [],
     boardLooks: () => ({}),

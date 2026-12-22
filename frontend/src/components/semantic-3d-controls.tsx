@@ -12,6 +12,7 @@ import {
     SelectValue,
 } from "@/components/ui/select";
 import {
+    ControlHeading,
     PcbLayerList,
     RailCheckbox,
     RailSectionSwitch,
@@ -19,6 +20,7 @@ import {
     ViewerSideRail,
 } from "./ecad-viewer-controls";
 import type {
+    PrismSemanticAppearancePart,
     PrismSemanticLayerPreset,
     PrismSemanticViewerElement,
     PrismSemanticViewState,
@@ -30,6 +32,63 @@ const LAYER_PRESETS: readonly (readonly [PrismSemanticLayerPreset, string])[] = 
     ["outer", "Outer copper"],
     ["inner", "Inner copper"],
 ];
+
+const APPEARANCE_PARTS: readonly (readonly [PrismSemanticAppearancePart, string])[] = [
+    ["soldermask", "Solder mask"],
+    ["silkscreen", "Silkscreen"],
+    ["finish", "Finish"],
+];
+
+/** The select's value for the board's own look; no preset has this name. */
+const BOARD_OWN = "board";
+
+/** Previews KiCad's mask, silkscreen and finish choices; the viewer holds the override. */
+function BoardAppearance({
+    viewer,
+    appearance,
+}: {
+    viewer: PrismSemanticViewerElement | null;
+    appearance: NonNullable<PrismSemanticViewState["appearance"]>;
+}) {
+    return (
+        <section className="space-y-2" aria-label="Board appearance">
+            <div className="flex h-6 items-center justify-between">
+                <ControlHeading>Board appearance</ControlHeading>
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    className="-mr-2 h-6 px-2 text-[11px]"
+                    disabled={APPEARANCE_PARTS.every(([part]) => appearance[part].value === null)}
+                    onClick={() => viewer?.setBoardAppearance?.(null)}
+                >
+                    Reset
+                </Button>
+            </div>
+            {APPEARANCE_PARTS.map(([part, label]) => {
+                const { board, value, presets } = appearance[part];
+                return (
+                    <div key={part} className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-2 text-xs">
+                        <span>{label}</span>
+                        <Select
+                            value={value ?? BOARD_OWN}
+                            onValueChange={(next) => viewer?.setBoardAppearance?.({ [part]: next === BOARD_OWN ? null : next })}
+                        >
+                            <SelectTrigger size="sm" className="w-full pl-2" aria-label={label}>
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value={BOARD_OWN}>{board ? `Board (${board})` : "Board"}</SelectItem>
+                                {presets.map((preset) => (
+                                    <SelectItem key={preset} value={preset}>{preset}</SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    </div>
+                );
+            })}
+        </section>
+    );
+}
 
 /**
  * The PCB 3D side menu. Same frame and parts as the Schematic/PCB menu; the
@@ -189,6 +248,12 @@ export function Semantic3dControls({
                             onChange={(checked) => viewer?.setRealisticColors?.(checked)}
                         />
                         <Separator />
+                        {viewState?.appearance && (
+                            <>
+                                <BoardAppearance viewer={viewer} appearance={viewState.appearance} />
+                                <Separator />
+                            </>
+                        )}
                         <RailSlider
                             label="Orbit sensitivity"
                             value={viewState?.navigationSensitivity ?? 0.65}
