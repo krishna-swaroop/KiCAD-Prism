@@ -1075,13 +1075,28 @@ def start_thumbnail_job(project_id: str, *, requested_by: str = "") -> Optional[
     row = workspace.get_project_by_id(project_id)
     if not row:
         return None
-    queued = PROJECT_THUMBNAIL.enqueue(
-        {"project_id": project_id},
-        subject=JobSubject.of_project(row, project_id),
-        artifact_key=hashlib.sha256(f"thumbnail:{project_id}".encode("utf-8")).hexdigest(),
-        requested_by=requested_by,
-    )
+    # A waiting render answers a second request; a running one does not, because it may have read
+    # the board or its models before the change this request is for. Then one more waits its turn
+    # under the second key (one active job per key), behind the kind's lock.
+    for name in ("thumbnail", "thumbnail-next"):
+        queued = PROJECT_THUMBNAIL.enqueue(
+            {"project_id": project_id},
+            subject=JobSubject.of_project(row, project_id),
+            artifact_key=hashlib.sha256(f"{name}:{project_id}".encode("utf-8")).hexdigest(),
+            requested_by=requested_by,
+        )
+        if not queued.get("deduplicated") or queued.get("status") in ("queued", "retry_wait"):
+            break
     return str(queued["job_id"])
+
+
+def _thumbnail_locks(subject: JobSubject) -> list[dict[str, str]]:
+    """The repository to read, and the project's thumbnail to itself: renders of one board land in order."""
+
+    return [
+        *repository_lock("read", project_fallback=False)(subject),
+        {"key": f"thumbnail:{subject.project_id}", "mode": "write"},
+    ]
 
 
 def start_project_metadata_job(project_id: str, *, requested_by: str = "") -> Optional[str]:
@@ -1538,7 +1553,7 @@ PROJECT_FETCH = JobKind(
 PROJECT_THUMBNAIL = JobKind(
     "project_thumbnail",
     run_project_thumbnail_job_v3,
-    lock=repository_lock("read", project_fallback=False),
+    lock=_thumbnail_locks,
     max_attempts=2,
 )
 PROJECT_METADATA = JobKind(

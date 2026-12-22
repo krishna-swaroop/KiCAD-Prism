@@ -80,6 +80,21 @@ def project_text_variables(project: Mapping[str, Any] | None) -> dict[str, str]:
     return {str(name): str(value) for name, value in variables.items()}
 
 
+def model_paths(
+    placements: Mapping[str, Any] | None, text_variables: Mapping[str, str] | None = None
+) -> dict[str, frozenset[str]]:
+    """Each distinct 3D model path that names a variable, and the variables it names."""
+
+    found: dict[str, frozenset[str]] = {}
+    footprints = placements.get("footprints") if isinstance(placements, Mapping) else None
+    for footprint in footprints or []:
+        for model in (footprint.get("models") if isinstance(footprint, Mapping) else None) or []:
+            path = model.get("path") if isinstance(model, Mapping) else None
+            if isinstance(path, str) and path and path not in found:
+                found[path] = frozenset(variables_in(path, text_variables))
+    return {path: names for path, names in found.items() if names}
+
+
 def model_variables(placements: Mapping[str, Any] | None, text_variables: Mapping[str, str] | None = None) -> dict[str, int]:
     """Per variable, how many 3D model references name it (a model naming two counts for each)."""
 
@@ -179,7 +194,7 @@ def _model_file(path: str) -> bool:
         return False
 
 
-def _inside(path: str, roots: Iterable[Path | None]) -> bool:
+def inside(path: str, roots: Iterable[Path | None]) -> bool:
     """Whether ``path`` stays under one of ``roots``, read as written and then with links resolved."""
 
     target = os.path.abspath(path)
@@ -226,7 +241,7 @@ def missing_models(
             if expanded is None or "${" in expanded:
                 continue
             expanded = expanded.replace("\\", "/")
-            if not _inside(expanded, (folder_of(name) for name in named)) or not _model_file(expanded):
+            if not inside(expanded, (folder_of(name) for name in named)) or not _model_file(expanded):
                 for name in named:
                     counts[name] = counts.get(name, 0) + 1
     return counts
@@ -296,7 +311,7 @@ def model_problem(
         return None  # it also goes through ${KIPRJMOD}, which is not this server's to know
     expanded = expanded.replace("\\", "/")
     variable = ", ".join(sorted(named))
-    if not _inside(expanded, (folder_of(name) for name in named)) or not _model_file(expanded):
+    if not inside(expanded, (folder_of(name) for name in named)) or not _model_file(expanded):
         return _problem("unresolved", "missing_in_library", f"not in the library behind {variable}", variable)
     unsupported = _unsupported(expanded)
     return {**unsupported, "variable": variable} if unsupported else None

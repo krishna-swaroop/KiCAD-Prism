@@ -17,8 +17,6 @@ mesh (the mesh path went at System Builder v2, stage 0):
 
 from __future__ import annotations
 
-import hashlib
-import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
@@ -97,13 +95,16 @@ def _models_record(opened: reader.OpenedRevision) -> Mapping[str, Any] | None:
     return store.read_models_record(opened.project_id, stored_as, opened.generator_digest) if stored_as else None
 
 
-def _models_tag(opened: reader.OpenedRevision, record: Mapping[str, Any] | None = None) -> str:
-    """Changes when the parts are exported again with other libraries, so the tab reloads the viewer."""
+def _models_tag(opened: reader.OpenedRevision) -> str:
+    """Names the stored parts by their bytes, so the tab reloads the viewer when they are exported again.
 
-    resolved = record if record is not None else _models_record(opened)
-    if resolved is None:
-        return ""
-    return hashlib.sha256(json.dumps(resolved["variables"], sort_keys=True).encode("utf-8")).hexdigest()[:8]
+    The asset URLs name the revision, not the parts, and browsers keep them for
+    good. This is the part of the URL that differs once a refresh or a
+    Regenerate has replaced the GLB (#1427).
+    """
+
+    member = opened.archive.member(COMPONENTS) if opened.archive is not None else None
+    return str((member or {}).get("sha256") or "")[:12]
 
 
 def _variable_report(
@@ -172,7 +173,7 @@ def status(project_id: str, commit: str | None, *, requested_by: str = "") -> di
             "progress": view.progress,
             "available_assets": [name for name, path in MEMBERS.items() if _ready(view, path)],
             # Changes whenever the tab must reload the viewer: a new bundle or a new stage.
-            "revision": ":".join(filter(None, [opened.bundle_key or revision_key, view.stage, _models_tag(opened, record)])),
+            "revision": ":".join(filter(None, [opened.bundle_key or revision_key, view.stage, _models_tag(opened)])),
         },
         "job_id": _job_id(opened),
         "unresolvedVariables": unresolved,
