@@ -69,12 +69,12 @@ function SystemPanel({ record, view, canEdit, onSelect, onApply, onOpenHarness, 
           ))}
         </Section>
       ) : null}
-      {count("link") > 0 ? (
+      {view.harnesses.length > 0 || (canEdit && view.occurrences.length > 0) ? (
         <Section title="Harnesses">
           {view.harnesses.map((h) => (
             <Item key={h.id} onClick={() => onOpenHarness(h.id)} detail={`${h.wires.length} ${h.wires.length === 1 ? "wire" : "wires"}`}>{h.name}</Item>
           ))}
-          {canEdit && view.connections.some((c) => c.kind === "link" && !c.harness) ? (
+          {canEdit ? (
             <Button size="sm" variant="outline" onClick={() => onNewHarness(null)}><Plus /> New harness</Button>
           ) : null}
         </Section>

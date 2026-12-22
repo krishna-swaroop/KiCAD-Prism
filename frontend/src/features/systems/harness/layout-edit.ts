@@ -2,12 +2,13 @@
  * Shaping the harness: runs drawn, moved, merged and split. A draft holds the bundles as they will be, and gives
  * the ops that make them so. The bundles stay a tree, so a run drawn to somewhere already joined moves there.
  */
-import type { Bundle, Fitting, Op, SystemDocument, ViewHarness } from "../api";
+import type { Bundle, Op, SystemDocument, ViewHarness } from "../api";
 import { numberer } from "./edits";
 import type { Point } from "./geometry";
 import { joined, places, unrouted, type Place } from "./layout-model";
 import { girth } from "./loom";
 import { designator, items, setItems } from "./model";
+import { halves, sum, together } from "./runs";
 
 /** Where a run starts or ends: a place, a point along a bundle, or the empty board. */
 export type Spot = { place: string } | { bundle: string; at: Point } | { board: Point };
@@ -18,7 +19,7 @@ const between = (p: Point, q: Point, t: number): Point => ({ x: Math.round(p.x +
 const distance = (p: Point, q: Point) => Math.hypot(p.x - q.x, p.y - q.y);
 
 /** How far along `p`–`q` the point nearest to `at` lies, 0 to 1. */
-function along(p: Point, q: Point, at: Point): number {
+export function along(p: Point, q: Point, at: Point): number {
   const size = (q.x - p.x) ** 2 + (q.y - p.y) ** 2;
   return size ? Math.min(1, Math.max(0, ((at.x - p.x) * (q.x - p.x) + (at.y - p.y) * (q.y - p.y)) / size)) : 0;
 }
@@ -36,22 +37,6 @@ export function landing(all: Place[], h: ViewHarness, at: Point, slack: number):
   }).filter((r) => r.d <= slack).sort((p, q) => p.d - q.d)[0];
   return run ? { bundle: run.id, at: run.on } : { board: at };
 }
-
-/** The coverings of two runs made one: each covers what it covered before. */
-function together(p: Bundle, q: Bundle): Fitting[] | undefined {
-  const cut = (b: Bundle, f: Fitting) => f.lengthMm ?? b.lengthMm;
-  const rest = [...(q.coverings ?? [])];
-  const out = (p.coverings ?? []).map((f) => {
-    const i = rest.findIndex((x) => x.kind === f.kind && x.part === f.part);
-    const [twin] = i < 0 ? [] : rest.splice(i, 1);
-    if (twin && f.lengthMm === undefined && twin.lengthMm === undefined) return f;
-    const [x, y] = [cut(p, f), twin ? cut(q, twin) : 0];
-    return { ...f, lengthMm: x === undefined || y === undefined ? undefined : x + y };
-  });
-  const all = [...out, ...rest.map((f) => ({ ...f, lengthMm: cut(q, f) }))];
-  return all.length ? all : undefined;
-}
-const sum = (p?: number, q?: number) => (p === undefined || q === undefined ? undefined : p + q);
 
 export function layoutDraft(document: SystemDocument, h: ViewHarness) {
   const next = numberer(document, h.id);
@@ -72,21 +57,16 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness) {
   };
   const add = (a: string, b: string, extra: Partial<Bundle> = {}) => { const id = next("bundles"); legs.push({ id, a, b, ...extra }); return id; };
 
-  /** Cuts a run in two at `p`. A typed length is shared out by where the cut is, so the whole stays as it was. */
+  /** Cuts a run in two at `p`. */
   const cut = (bundle: string, p: Point, id = branch(p)) => {
     const leg = legs.find((b) => b.id === bundle)!;
     const [from, to] = [where.get(leg.a)!, where.get(leg.b)!];
     const t = Math.min(0.95, Math.max(0.05, along(from, to, p)));
     where.set(id, between(from, to, t));
     moved.add(id);
-    const share = (mm: number | undefined): [number | undefined, number | undefined] => {
-      if (mm === undefined) return [undefined, undefined];
-      const first = mm < 2 ? mm / 2 : Math.min(mm - 1, Math.max(1, Math.round(mm * t)));
-      return [first, mm - first];
-    };
-    const parts = (side: 0 | 1) => leg.coverings?.map((f) => ({ ...f, lengthMm: share(f.lengthMm)[side] }));
-    add(id, leg.b, { lengthMm: share(leg.lengthMm)[1], coverings: parts(1) });
-    change(leg.id, { b: id, lengthMm: share(leg.lengthMm)[0], coverings: parts(0) });
+    const [first, second] = halves(leg, t);
+    add(id, leg.b, second);
+    change(leg.id, { b: id, ...first });
     return id;
   };
   const resolve = (spot: Spot) => ("place" in spot ? spot.place : "bundle" in spot ? cut(legs.find((b) => b.id === spot.bundle)!.id, spot.at) : branch(spot.board));

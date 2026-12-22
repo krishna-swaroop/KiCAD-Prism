@@ -216,6 +216,14 @@ function Wire({ wire, selected, trace }: { wire: SheetWire; selected: boolean; t
       <polyline points={points} fill="none" stroke={lit ? SCH.brightened : selected ? SELECT : link ? SCH.bus : SCH.wire}
         strokeWidth={link || lit ? BUS : WIRE}
         strokeLinejoin="round" strokeDasharray={wire.blocked ? BLOCKED_DASH : undefined} />
+      {wire.patched ? (
+        <g role="img" aria-label={`${connectionName(wire.id)} patch connector`} fill={SCH.sheetBackground} stroke={SCH.bus} strokeWidth={STROKE * 1.6}>
+          <title>Patch connector</title>
+          <rect x={x - 1.5} y={y - b} width={1.3} height={2 * b} />
+          <rect x={x + 0.2} y={y - b} width={1.3} height={2 * b} />
+          <path d={`M${x - 0.2} ${y} h0.4`} />
+        </g>
+      ) : null}
       {link ? null : (
         <>
           <rect x={x - b - 0.4} y={y - b} width={2 * b + 0.8} height={2 * b} fill={SCH.sheetBackground} />

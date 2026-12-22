@@ -6,6 +6,7 @@
  * its ports. A b2b connection is an orthogonal wire between two pin ends with
  * the mate mark at its middle. Pure: the renderer and the hit tests share it.
  */
+import { patchedLinks } from "../harness/patch";
 import { connectorKey, snap, type ConnectionEnd, type ConnectionKind, type DocumentSubport, type SystemDocument, type SystemView, type ViewConnection, type ViewOccurrence } from "../api";
 import { busBox, connectorBus, rowsBelow, type SheetBus, type SheetEntry, type SheetGroup } from "./connectors";
 import { routeAll, type Box } from "./router";
@@ -63,6 +64,8 @@ export interface SheetWire {
   status: string;
   /** Joined pin count. */
   pinCount: number;
+  /** Its harness is parted by a patch connector on the way. */
+  patched?: boolean;
   /** No path round the bodies: drawn through one, dashed. */
   blocked?: boolean;
 }
@@ -259,6 +262,7 @@ function labels(document: SystemDocument, pins: Map<string, SheetPin>, branches:
 }
 
 export function sheetGeometry(document: SystemDocument, view: SystemView | undefined): SheetGeometry {
+  const patched = patchedLinks(document, view?.harnesses ?? []);
   const occurrences = view?.occurrences ?? (document.occurrences ?? []).map((o) => ({ ...o, status: "pending", connectors: [] }));
   const connections = view?.connections ?? [];
   const origins = new Map(occurrences.map((o, i) => [o.id, origin(document, o.id, i)]));
@@ -323,6 +327,7 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
         mark: marks[i],
         status: p.c.status,
         pinCount: p.c.pins.length,
+        ...(patched.has(p.c.id) ? { patched: true } : {}),
         blocked,
       });
     } else ghosts.push({ key: p.c.key, points, mark: marks[i], ambiguous: p.c.ambiguous });

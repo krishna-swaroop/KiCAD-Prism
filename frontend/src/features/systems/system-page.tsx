@@ -20,7 +20,7 @@ import { useHarnessCad } from "./harness/cad";
 import { HarnessRail } from "./harness/harness-rail";
 import { harnessTab, HarnessView, type HarnessTab } from "./harness/harness-view";
 import { deleteOps as deleteItems, pointKey, selectedItems } from "./harness/model";
-import { freeLinks, NewHarnessDialog } from "./harness/new-harness-dialog";
+import { NewHarnessDialog } from "./harness/new-harness-dialog";
 import { NetPalette } from "./net-palette";
 import { ProblemsPanel } from "./problems-panel";
 import { BodyList, BodyPanel, PlaceSection } from "./scene/place-section";
@@ -130,10 +130,10 @@ export function SystemPage({ user }: { user: User | null }) {
   const removePicked = () => { if (harness) removeItems(picked); else if (selected) remove(selected); };
   const openHarness = (id: string) => { setLast(id); setPin(null); change({ harness: id, view: null, select: null }); };
   const closeHarness = (selection: string | null = null) => change({ harness: null, hview: null, view: null, select: selection });
-  const createHarness = (name: string, links: string[]) => {
+  const createHarness = (name: string, links: string[], ops: Op[] = []) => {
     if (!document) return;
     const id = nextId("h", usedIds(document));
-    copy.apply([{ op: "add-harness", id, name, links }]);
+    copy.apply([...ops, { op: "add-harness", id, name, links }]);
     openHarness(id);
   };
   const pickTool = (next: SheetTool) => { setPlacing(null); setTool(next); };
@@ -196,7 +196,7 @@ export function SystemPage({ user }: { user: User | null }) {
   const newHarness = (links: string[] | null) => { if (links) createHarness(harnessName((document.harnesses?.length ?? 0) + 1), links); else setCreating(true); };
   const goHarness = () => {
     const to = document.harnesses?.find((h) => h.id === last) ?? document.harnesses?.[0];
-    if (to) openHarness(to.id); else if (freeLinks(document).length) setCreating(true); else toast.warning("Draw a link first");
+    if (to) openHarness(to.id); else setCreating(true);
   };
   const body = document.bodies?.find((b) => b.id === selected);
   const sceneItem = scene.scene?.items.find((i) => i.path === selected);
@@ -245,7 +245,7 @@ export function SystemPage({ user }: { user: User | null }) {
               onTab={(tab: HarnessTab) => change({ hview: tab === "wiring" ? null : tab }, true)} selected={picked} pin={pin} lit={wiresLit} canEdit={canEdit}
               cad={cad} source={{ systemId, revision: record.latestRevision?.number ?? null, edited: record.unexportedChanges, unsaved: saving || failure !== null }}
               fitRequest={fit} cancelled={cancelled} onSelect={pickItems} onPin={(point) => { select(point ? `${harness.id}/${point.at}` : null); setPin(point && pointKey(point)); }}
-              onApply={copy.apply} onFit={() => setFit((n) => n + 1)} onOpen={openHarness} onNew={freeLinks(document).length ? () => setCreating(true) : undefined} />
+              onApply={copy.apply} onFit={() => setFit((n) => n + 1)} onOpen={openHarness} onNew={() => setCreating(true)} occurrences={view.occurrences} />
           ) : in3d ? (
             <System3d key={systemId} systemId={systemId} document={document} state={scene} selected={selected} trace={request ? trace : undefined} canEdit={canEdit}
               fitRequest={fit} onSelect={select} onTrace={(start) => follow(start ? { start, through: [] } : null)} onApply={copy.apply} />
@@ -311,7 +311,7 @@ export function SystemPage({ user }: { user: User | null }) {
       <NetPalette open={finding} onOpenChange={setFinding} systemId={systemId} etag={record.etag} onPick={(start) => follow({ start, through: [] })} />
       <ChangeReview open={reviewing} onOpenChange={setReviewing} changes={changes} canEdit={canEdit}
         onAccept={(change) => copy.apply([change.accept])} onSelect={show} />
-      {creating ? <NewHarnessDialog document={document} onOpenChange={setCreating} onCreate={createHarness} /> : null}
+      {creating ? <NewHarnessDialog document={document} occurrences={view.occurrences} onOpenChange={setCreating} onCreate={createHarness} /> : null}
       {exporting ? <ExportDialog record={record} onOpenChange={setExporting} /> : null}
     </div>
   );

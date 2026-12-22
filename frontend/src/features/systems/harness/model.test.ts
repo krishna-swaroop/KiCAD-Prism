@@ -46,7 +46,7 @@ it("reads a pin the way people write it", () => {
   expect(parsePoint(h, "J9-1")).toEqual({ error: "No J9-1 here" });
 });
 
-it.each(["splice", "resistor", "diode", "inline"] as const)("puts a %s into a wire and heals the wire when it goes", (what) => {
+it.each(["splice", "resistor", "diode"] as const)("puts a %s into a wire and heals the wire when it goes", (what) => {
   const { ops, id } = insertOps(BASE, shown(BASE), what, [shown(BASE).wires[0]]);
   const inserted = preview(BASE, ops);
   const h = shown(inserted);

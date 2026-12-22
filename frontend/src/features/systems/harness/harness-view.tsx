@@ -8,15 +8,17 @@ import { StudioTabsList, StudioTabsTrigger } from "@/components/ui/studio-tabs";
 import { Tabs } from "@/components/ui/tabs";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 
-import type { HarnessCad, Op, SystemDocument, ViewHarness, WireEnd } from "../api";
+import type { HarnessCad, Op, SystemDocument, ViewHarness, ViewOccurrence, WireEnd } from "../api";
 import { AutowireDialog } from "./autowire-dialog";
 import { CadStatus } from "./cad";
+import { AddConnectorDialog } from "./connector-pick";
 import { numberer } from "./edits";
 import { LayoutCanvas, type LayoutTool } from "./layout-canvas";
 import { layoutDraft, planned } from "./layout-edit";
 import { places, startOps, unrouted } from "./layout-model";
-import { COVERINGS, NODE_NAMES, groupOps, insertOps, items, setItems } from "./model";
+import { COVERINGS, NODE_NAMES, deleteOps, groupOps, insertOps, items, setItems } from "./model";
 import { OutputsMenu, PrintMenu, type OutputSource } from "./outputs-menu";
+import { patchWires } from "./patch";
 import { PartsTable } from "./parts-table";
 import { WireTable } from "./wire-table";
 import { WiringCanvas } from "./wiring-canvas";
@@ -25,7 +27,7 @@ export type HarnessTab = "wiring" | "layout" | "formboard" | "parts";
 export const harnessTab = (value: string | null): HarnessTab => (value === "layout" || value === "formboard" || value === "parts" ? value : "wiring");
 
 /** A harness: its wiring with the table under it, its layout, that layout at true lengths, or its parts. */
-export function HarnessView({ document, harness, harnesses, tab, onTab, selected, pin, lit, canEdit, source, cad, fitRequest, cancelled, onSelect, onPin, onApply, onFit, onOpen, onNew }: {
+export function HarnessView({ document, harness, harnesses, tab, onTab, selected, pin, lit, canEdit, source, cad, fitRequest, cancelled, onSelect, onPin, onApply, onFit, onOpen, onNew, occurrences }: {
   document: SystemDocument;
   harness: ViewHarness;
   harnesses: ViewHarness[];
@@ -45,11 +47,12 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
   onApply: (ops: Op[]) => void;
   onFit: () => void;
   onOpen: (id: string) => void;
-  /** Absent when every link is in a harness. */
-  onNew?: () => void;
+  onNew: () => void;
+  occurrences: ViewOccurrence[];
 }) {
   const [table, setTable] = useState(false);
   const [proposing, setProposing] = useState(false);
+  const [adding, setAdding] = useState(false);
   const wires = harness.wires.filter((w) => selected.includes(w.id));
   // Escape goes back to Select.
   const [held, setHeld] = useState<{ tool: LayoutTool; epoch: number }>({ tool: "select", epoch: cancelled });
@@ -60,12 +63,17 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
 
   const place = (id: string, patch: object) => onApply([{ op: "set-layout", items: { [`${harness.id}/${id}`]: { ...document.layout?.[`${harness.id}/${id}`], ...patch } } }]);
   const run = ({ ops, id }: { ops: Op[]; id: string }) => { onApply(ops); onSelect([id]); };
-  const insert = (what: "splice" | "resistor" | "diode" | "inline") => {
-    if (wires.length > 1 && what !== "inline") toast.warning("Select one wire");
+  const pieces = harness.assemblies.map((p) => {
+    const runs = harness.bundles.filter((b) => [...harness.ends, ...harness.nodes].some((x) => x.id === b.a && x.assembly === p.number));
+    return { id: p.ends[0], name: p.name, blocked: !runs.length || runs.some((b) => b.lengthMm === undefined) };
+  });
+  const patch = () => { const made = patchWires(document, harness, wires); if ("error" in made) toast.warning(made.error); else run(made); };
+  const insert = (what: "splice" | "resistor" | "diode") => {
+    if (wires.length > 1) toast.warning("Select one wire");
     else {
       const made = insertOps(document, harness, what, wires);
       // On a routed wire it takes its place in the longest run.
-      const longest = what === "inline" ? undefined : harness.bundles.filter((b) => wires[0]?.route.includes(b.id)).sort((p, q) => (q.lengthMm ?? 0) - (p.lengthMm ?? 0))[0];
+      const longest = harness.bundles.filter((b) => wires[0]?.route.includes(b.id)).sort((p, q) => (q.lengthMm ?? 0) - (p.lengthMm ?? 0))[0];
       const at = new Map(places(document, harness).map((p) => [p.id, p]));
       const [a, b] = longest ? [at.get(longest.a)!, at.get(longest.b)!] : [];
       const seat = longest && a && b ? planned(document, harness, (d) => d.seat(made.id, longest.id, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })) : null;
@@ -98,6 +106,7 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
     { combo: "v", handler: () => setTool("select") },
     { combo: "b", handler: layoutKey(() => setTool("bundle")) },
     { combo: "j", handler: layoutKey(() => setTool("branch")) },
+    { combo: "p", handler: layoutKey(() => setTool("patch")) },
     { combo: "m", handler: layoutKey(merge) },
   ]);
   const addWire = (a: WireEnd, b: WireEnd, extra?: object) => {
@@ -113,7 +122,9 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
 
   const canvas = (
     <WiringCanvas key={harness.id} document={document} harness={harness} selected={selected} pin={pin} lit={lit} canEdit={canEdit} fitRequest={fitRequest} cancelled={cancelled}
-      onSelect={onSelect} onPin={onPin} onWire={addWire} onMoveWires={moveWires} onPlace={(id, at) => place(id, at)} onFit={onFit} />
+      onSelect={onSelect} onPin={onPin} onWire={addWire} onMoveWires={moveWires}
+      onRetarget={(id, side, to, extra) => { onApply([setItems(harness, "wires", [id], { [side]: to, ...extra })]); onSelect([id]); }}
+      onRemove={(ids) => { const gone = deleteOps(harness, ids); if ("error" in gone) toast.warning(gone.error); else onApply(gone.ops); }} onPlace={(id, at) => place(id, at)} onFit={onFit} />
   );
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -122,9 +133,9 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
           <DropdownMenuTrigger asChild><Button variant="ghost" size="sm" className="font-semibold"><span className="max-w-48 truncate">{harness.name}</span><ChevronDown /></Button></DropdownMenuTrigger>
           <DropdownMenuContent align="start">
             {harnesses.map((h) => <DropdownMenuItem key={h.id} onSelect={() => onOpen(h.id)}>{h.name}</DropdownMenuItem>)}
-            {canEdit && onNew ? <DropdownMenuItem onSelect={onNew}><Plus /> New harness</DropdownMenuItem> : null}
           </DropdownMenuContent>
         </DropdownMenu>
+        {canEdit ? <Button size="sm" variant="outline" className="mr-2" onClick={onNew}><Plus /> New harness</Button> : null}
         <Tabs value={tab} onValueChange={(v) => onTab(harnessTab(v))}>
           <StudioTabsList aria-label="Harness view">
             <StudioTabsTrigger value="wiring">Wiring</StudioTabsTrigger>
@@ -136,6 +147,7 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
         <div className="ml-auto flex items-center gap-1.5">
           {wiring && canEdit ? (
             <>
+              <Button size="sm" variant="outline" onClick={() => setAdding(true)}><Plus /> Connector</Button>
               <Button size="sm" variant="outline" disabled={!harness.proposed.length} onClick={() => setProposing(true)}><Wand2 /> {harness.proposed.length ? `Autowire ${harness.proposed.length}` : "Autowire"}</Button>
               <Button size="sm" variant="outline" disabled={wires.length < 2} onClick={() => run(groupOps(document, harness, "twist", wires))}><Spline /> Twist</Button>
               <Button size="sm" variant="outline" disabled={!wires.length || wires.some((w) => w.cable)} onClick={() => run(groupOps(document, harness, "cable", wires))}><CableIcon /> Cable</Button>
@@ -145,7 +157,7 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
                   <DropdownMenuItem onSelect={() => insert("splice")}>Splice</DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => insert("resistor")}>Resistor</DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => insert("diode")}>Diode</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => insert("inline")}>Inline connector</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={patch}>Patch connector</DropdownMenuItem>
                   {wires.length ? null : (
                     <>
                       <DropdownMenuItem onSelect={() => addEnd("terminal")}>Terminal</DropdownMenuItem>
@@ -162,10 +174,10 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
           {tab === "formboard" ? (
             <>
               {unknown.length ? <Button size="sm" variant="ghost" className="text-warning" onClick={() => onSelect(unknown.map((b) => b.id))}><TriangleAlert /> {`${unknown.length} without length`}</Button> : null}
-              <PrintMenu harness={harness.id} source={source} blocked={unknown.length > 0 || !harness.bundles.length} />
+              <PrintMenu harness={harness.id} source={source} pieces={pieces} blocked={unknown.length > 0 || !harness.bundles.length} />
             </>
           ) : null}
-          <OutputsMenu harness={harness.id} source={source} />
+          <OutputsMenu harness={harness.id} source={source} pieces={pieces} />
         </div>
       </div>
       {wiring ? canvas : tab === "layout" ? (
@@ -197,6 +209,7 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
           <WireTable harness={harness} selected={selected} canEdit={canEdit} onSelect={onSelect} onApply={onApply} />
         </section>
       ) : null}
+      {adding ? <AddConnectorDialog document={document} occurrences={occurrences} harness={harness} onOpenChange={setAdding} onApply={onApply} /> : null}
       {proposing ? (
         <AutowireDialog harness={harness} onOpenChange={setProposing}
           onAdd={(proposed) => onApply([items(harness, "wires", proposed.map(({ a, b }) => ({ a, b })))])} />

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -6,40 +7,69 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
-import { connectionName, freeName, type SystemDocument } from "../api";
+import { connectionName, freeName, type Op, type SystemDocument, type ViewOccurrence } from "../api";
 import { endName } from "../sheet/rules";
+import { ConnectorPick, linkOps } from "./connector-pick";
 
 /** The links no harness carries yet. */
 export const freeLinks = (document: SystemDocument) => (document.connections ?? [])
   .filter((c) => c.kind === "link" && !document.harnesses?.some((h) => h.links.includes(c.id)));
 
-/** One harness from one or more links. */
-export function NewHarnessDialog({ document, onOpenChange, onCreate }: {
-  document: SystemDocument; onOpenChange: (open: boolean) => void; onCreate: (name: string, links: string[]) => void;
+/** One harness: from links the Sheet has, from connectors picked here, or both. `ops` draw the links that are new. */
+export function NewHarnessDialog({ document, occurrences, onOpenChange, onCreate }: {
+  document: SystemDocument; occurrences: ViewOccurrence[]; onOpenChange: (open: boolean) => void; onCreate: (name: string, links: string[], ops: Op[]) => void;
 }) {
   const links = freeLinks(document);
   const [name, setName] = useState(() => freeName(`Harness ${(document.harnesses?.length ?? 0) + 1}`, (document.harnesses ?? []).map((h) => h.name)));
   const [picked, setPicked] = useState<string[]>(links.length === 1 ? [links[0].id] : []);
-  const ready = name.trim().length > 0 && picked.length > 0;
+  const [from, setFrom] = useState<string | null>(null);
+  const [to, setTo] = useState<string[]>([]);
+  const half = (from === null) !== (to.length === 0);
+  const ready = name.trim().length > 0 && !half && (picked.length > 0 || to.length > 0);
+  const create = () => {
+    if (!ready) return;
+    const made = from ? linkOps(document, from, to) : { ops: [], links: [] };
+    onCreate(name.trim(), [...new Set([...picked, ...made.links])], made.ops);
+    onOpenChange(false);
+  };
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent aria-describedby={undefined}>
         <DialogHeader><DialogTitle>New harness</DialogTitle></DialogHeader>
-        <form id="new-harness" className="space-y-3" onSubmit={(event) => { event.preventDefault(); if (ready) { onCreate(name.trim(), picked); onOpenChange(false); } }}>
+        <form id="new-harness" className="space-y-4" onSubmit={(event) => { event.preventDefault(); create(); }}>
           <div className="space-y-1.5">
             <Label htmlFor="harness-name">Name</Label>
             <Input id="harness-name" value={name} maxLength={120} onChange={(event) => setName(event.target.value)} />
           </div>
-          <fieldset className="space-y-1">
-            <legend className="mb-1.5 text-xs font-medium">Links</legend>
-            {links.map((l) => (
-              <label key={l.id} className="flex items-center gap-2 rounded px-1.5 py-1 text-xs hover:bg-accent">
-                <Checkbox checked={picked.includes(l.id)} onCheckedChange={(on) => setPicked(on ? [...picked, l.id] : picked.filter((x) => x !== l.id))} />
-                <span className="w-8 font-mono">{connectionName(l.id)}</span>
-                <span className="min-w-0 truncate">{`${endName(document, l.a)} – ${endName(document, l.b)}`}</span>
-              </label>
+          <div className="space-y-1.5">
+            <Label>From</Label>
+            <ConnectorPick label="From" document={document} occurrences={occurrences} value={from} without={to} onPick={setFrom} />
+          </div>
+          <div className="space-y-1.5">
+            <Label>To</Label>
+            {to.map((key, i) => (
+              <div key={key} className="flex items-center gap-1">
+                <div className="min-w-0 flex-1">
+                  <ConnectorPick label={`To ${i + 1}`} document={document} occurrences={occurrences} value={key}
+                    without={[...(from ? [from] : []), ...to.filter((k) => k !== key)]} onPick={(next) => setTo(to.map((k) => (k === key ? next : k)))} />
+                </div>
+                <Button type="button" size="icon-sm" variant="ghost" title="Take out" aria-label={`Take out connector ${i + 1}`} onClick={() => setTo(to.filter((k) => k !== key))}><X /></Button>
+              </div>
             ))}
-          </fieldset>
+            <ConnectorPick key={to.length} label="To" document={document} occurrences={occurrences} value={null} without={[...(from ? [from] : []), ...to]} onPick={(key) => setTo([...to, key])} />
+          </div>
+          {links.length ? (
+            <fieldset className="space-y-1">
+              <legend className="mb-1.5 text-xs font-medium">Links on the Sheet</legend>
+              {links.map((l) => (
+                <label key={l.id} className="flex items-center gap-2 rounded-md px-1 py-1 text-sm hover:bg-accent">
+                  <Checkbox checked={picked.includes(l.id)} onCheckedChange={(on) => setPicked(on ? [...picked, l.id] : picked.filter((x) => x !== l.id))} />
+                  <span className="font-mono text-xs">{connectionName(l.id)}</span>
+                  <span className="min-w-0 truncate">{`${endName(document, l.a)} – ${endName(document, l.b)}`}</span>
+                </label>
+              ))}
+            </fieldset>
+          ) : null}
         </form>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>

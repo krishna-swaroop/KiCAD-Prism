@@ -73,7 +73,7 @@ export function fitHarness(derived: ViewHarness | undefined, own: DocumentHarnes
   const ends = fit<HarnessEnd, ViewEnd>(own.ends, derived?.ends, { designator: "", name: null, assembly: 0, pins: [], proposedParts: [] });
   const wired = (e: { at: string; cavity?: string }) => on.has(`${e.at}/${e.cavity}`);
   return {
-    proposed: [], bom: [], assemblies: 0, ...derived, id: own.id, name: own.name, links: own.links, defaults: own.defaults ?? {},
+    proposed: [], bom: [], assemblies: [], ...derived, id: own.id, name: own.name, links: own.links, defaults: own.defaults ?? {},
     ends: ends.map((e) => ({ ...e, pins: e.pins.map((p) => ({ ...p, wires: on.get(`${e.id}/${p.number}`) ?? [] })) })),
     nodes: fit<HarnessNode, ViewNode>(own.nodes, derived?.nodes, { designator: "", assembly: 0 }),
     bundles: fit<Bundle, ViewBundle>(own.bundles, derived?.bundles, { designator: "", wires: [], diameterMm: null, minBendMm: null })

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Plus, Waypoints, X } from "lucide-react";
+import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -7,7 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 
-import { connectionName, type HarnessCad, type Op, type SystemDocument, type TraceStart, type ViewBundle, type ViewCable, type ViewEnd, type ViewHarness, type ViewNode, type ViewWire, type WireEnd } from "../api";
+import { connectionName, type ConnectionEnd, type HarnessCad, type Op, type SystemDocument, type TraceStart, type ViewBundle, type ViewCable, type ViewEnd, type ViewHarness, type ViewNode, type ViewWire, type WireEnd } from "../api";
 import { Fact, Head, Item, Row, Section, Title } from "../rail-parts";
 import { endName } from "../sheet/rules";
 import { cadProblem, toolName } from "./cad";
@@ -15,6 +16,7 @@ import { ColourField, ChoiceField, Fittings, NumberField, PartField, PartList, T
 import {
   COVERINGS, END_NAMES, NODE_NAMES, common, designator, endOf, endTitle, items, leaf, mm, nodeOf, parsePoint, pinOf, pointKey, pointName, refusal, setItems, unconnected, wiresAt,
 } from "./model";
+import { resizeOps } from "./patch";
 import { WireSwatch } from "./wire-table";
 
 interface RailProps {
@@ -83,24 +85,25 @@ function ManyPanel({ harness, selected, canEdit, onSelect, onDelete }: RailProps
   );
 }
 
+/** The end that keeps `links` in the harness: something is on it, and no other link brings it. */
+function holding(document: SystemDocument, harness: ViewHarness, links: string[]): ViewEnd | null {
+  const [out, kept] = [true, false].map((gone) => (document.connections ?? []).filter((c) => harness.links.includes(c.id) && links.includes(c.id) === gone).flatMap((c) => [c.a, c.b]));
+  const among = (list: ConnectionEnd[], e: ViewEnd) => list.some((x) => x.occ === e.occ && x.conn === e.conn);
+  return harness.ends.find((e) => among(out, e) && !among(kept, e)
+    && (harness.wires.some((w) => w.a.at === e.id || w.b.at === e.id) || harness.bundles.some((b) => b.a === e.id || b.b === e.id))) ?? null;
+}
+
 function HarnessPanel({ document, harness, canEdit, onSelect, onApply, onOpenLink, onDeleteHarness }: RailProps) {
   const { defaults, ends } = harness;
   const set = (patch: object) => onApply([{ op: "set-harness", id: harness.id, defaults: patch }]);
   const spare = (document.connections ?? []).filter((c) => c.kind === "link" && !document.harnesses?.some((h) => h.links.includes(c.id)));
   const relink = (links: string[]) => onApply([{ op: "set-harness", id: harness.id, links }]);
-  // An end a wire is on holds its link in the harness.
-  const held = (id: string) => {
-    const link = document.connections?.find((c) => c.id === id);
-    const others = (document.connections ?? []).filter((c) => c.id !== id && harness.links.includes(c.id)).flatMap((c) => [c.a, c.b]);
-    return ends.some((e) => [link?.a, link?.b].some((x) => x?.occ === e.occ && x?.conn === e.conn)
-      && !others.some((x) => x.occ === e.occ && x.conn === e.conn)
-      && (harness.wires.some((w) => w.a.at === e.id || w.b.at === e.id) || harness.bundles.some((b) => b.a === e.id || b.b === e.id)));
-  };
+  const held = (id: string) => holding(document, harness, [id]) !== null;
   return (
     <>
       <Head name={<Title label="Harness name" name={harness.name} canEdit={canEdit} onRename={(name) => onApply([{ op: "set-harness", id: harness.id, name }])} />}
         detail={[plural(harness.wires.length, "wire"), plural(ends.length, "end"), harness.bundles.length ? plural(harness.bundles.length, "bundle") : null,
-          harness.wires.length > 0 && harness.assemblies > 1 ? plural(harness.assemblies, "assembly", "assemblies") : null].filter(Boolean).join(" · ")}
+          harness.assemblies.length > 1 ? plural(harness.assemblies.length, "piece") : null].filter(Boolean).join(" · ")}
         onDelete={canEdit ? onDeleteHarness : undefined} deleteLabel="Delete harness" />
       <Section title="Links" action={canEdit && spare.length ? (
         <DropdownMenu>
@@ -121,6 +124,19 @@ function HarnessPanel({ document, harness, canEdit, onSelect, onApply, onOpenLin
           );
         })}
       </Section>
+      {harness.assemblies.length > 1 ? (
+        <Section title="Pieces">
+          {harness.assemblies.map((p) => {
+            const named = p.ends.filter((id) => endOf(harness, id)?.piece);
+            return (
+              <TextField key={p.number} label={p.ends.map(designator).join(", ")} value={named.length ? endOf(harness, named[0])!.piece : undefined} inherited={p.name} disabled={!canEdit}
+                onSave={(piece) => onApply([
+                  ...(named.length ? [setItems(harness, "ends", named, { piece: null })] : []), ...(piece ? [setItems(harness, "ends", [p.ends[0]], { piece })] : []),
+                ])} />
+            );
+          })}
+        </Section>
+      ) : null}
       <Section title="Wire defaults">
         <NumberField label="Gauge" unit="AWG" whole min={-3} max={50} value={defaults.awg} disabled={!canEdit} onSave={(awg) => set({ awg })} />
         <PartField label="Part" value={defaults.part} disabled={!canEdit} onSave={(part) => set({ part })} />
@@ -244,13 +260,29 @@ function EndPanel(props: RailProps & { end: ViewEnd }) {
   const point = pin?.startsWith(`${end.id}/`) ? end.pins.find((p) => `${end.id}/${p.number}` === pin) : undefined;
   const cavities = end.kind === "connector" || end.kind === "inline";
   const wires = harness.wires.filter((w) => w.a.at === end.id || w.b.at === end.id);
+  // A connector goes with the links that bring it; they stay on the Sheet.
+  const brings = (props.document.connections ?? []).filter((c) => harness.links.includes(c.id) && [c.a, c.b].some((e) => e.occ === end.occ && e.conn === end.conn)).map((c) => c.id);
+  const takeOut = () => {
+    const left = harness.links.filter((id) => !brings.includes(id));
+    const holder = holding(props.document, harness, brings);
+    if (holder) toast.warning(`${holder.designator} has wires or bundles`);
+    else if (!left.length) toast.warning("A harness needs a link");
+    else { onApply([{ op: "set-harness", id: harness.id, links: left }]); onSelect([]); }
+  };
   return (
     <>
-      <Head name={end.designator} kind={END_NAMES[end.kind]} onDelete={canEdit && end.kind !== "connector" ? () => onDelete([end.id]) : undefined} />
+      <Head name={end.designator} kind={END_NAMES[end.kind]} onDelete={!canEdit ? undefined : end.kind === "connector" ? takeOut : () => onDelete([end.id])} deleteLabel={end.kind === "connector" ? "Take out of harness" : undefined} />
       <Section>
         {end.name ? <Fact label="Mates">{end.name}</Fact> : null}
         {end.mate ? <Fact label="Mates"><button type="button" className="hover:underline" onClick={() => onSelect([end.mate!])}>{designator(end.mate)}</button></Fact> : null}
+        {end.mate && harness.assemblies.length > 1 ? <Fact label="Piece">{harness.assemblies.find((p) => p.number === end.assembly)?.name ?? "—"}</Fact> : null}
         <TextField label="Label" value={end.label} disabled={!canEdit} onSave={(label) => set({ label })} />
+        {end.mate ? (
+          <NumberField label="Pins" whole min={1} max={1000} value={end.ways} disabled={!canEdit} onSave={(ways) => {
+            const made = ways === null ? null : resizeOps(harness, end.id, ways);
+            if (made && "error" in made) toast.warning(made.error); else if (made) onApply(made.ops);
+          }} />
+        ) : null}
       </Section>
       {point ? (
         <Section title={`Pin ${point.number}`} action={end.occ && end.conn && !unconnected(point.net)

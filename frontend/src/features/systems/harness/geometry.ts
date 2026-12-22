@@ -3,8 +3,10 @@ import type { SystemDocument, ViewEnd, ViewHarness, ViewNode, WireEnd } from "..
 import { pointKey, SIDES } from "./model";
 
 export const ROW = 22;
-export const HEAD = 42;
-export const CARD = 230;
+export const HEAD = 58;
+export const CARD = 372;
+/** A card's columns, from its left edge: pin, net, then where its wire goes. */
+export const TABLE = { pin: 14, net: 52, to: { x: 206, w: 84 }, cavity: { x: 294, w: 64 } };
 export const PART = { w: 76, h: 26 };
 const GAP = 36;
 const COLUMN = 360;
@@ -47,13 +49,21 @@ export function wiringGeometry(document: SystemDocument, h: ViewHarness, open: R
   const column = columns(document, h);
   const middle = h.ends.some((e) => e.kind === "inline") ? CARD * 2 + 40 + COLUMN : COLUMN;
   const heights = [0, 0, 0];
+  /** How far right the connectors are that an end's wires go to. */
+  const lean = (id: string) => {
+    const far = h.wires.flatMap((w) => (w.a.at === id ? [w.b.at] : w.b.at === id ? [w.a.at] : [])).flatMap((at) => column.get(at) ?? []);
+    return far.length ? far.reduce((a, b) => a + b, 0) / far.length : 1;
+  };
   const cards = h.ends.map((end): Card => {
     const { points, hidden } = rowsOf(h, end, open.has(end.id));
     const height = HEAD + points.length * ROW + (hidden ? ROW : 0) + 6;
     const c = column.get(end.id)!;
     const second = end.kind === "inline" && end.mate !== undefined && Number(end.mate.slice(1)) < Number(end.id.slice(1));
+    // Each half of a pair is on the side of what it is wired to.
+    const over = end.mate ? lean(end.id) - lean(end.mate) : 0;
+    const right = over ? over > 0 : second;
     const own = document.layout?.[`${h.id}/${end.id}`];
-    const x = own?.x ?? (c === 0 ? 0 : c === 2 ? CARD + middle : CARD + COLUMN / 2 + (second ? CARD + 40 : 0));
+    const x = own?.x ?? (c === 0 ? 0 : c === 2 ? CARD + middle : CARD + COLUMN / 2 + (right ? CARD + 40 : 0));
     const y = own?.y ?? heights[c] - (second ? height + GAP : 0);
     if (own?.y === undefined && !second) heights[c] += height + GAP;
     return { end, x, y, h: height, side: 1, hidden, open: open.has(end.id), rows: points.map((point, i) => ({ point, y: y + HEAD + ROW * (i + 0.5) })) };
