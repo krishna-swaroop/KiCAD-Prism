@@ -3,12 +3,33 @@ import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { useServerState } from "@/lib/server-state";
 
 import {
-  readChanges, readSystem, readTrace, readView, type Bundle, type Cable, type DocumentHarness, type HarnessEnd, type HarnessNode, type SystemDocument,
-  type SystemView, type ViewBundle, type ViewCable, type ViewEnd, type ViewHarness, type ViewNode, type ViewWire, type Wire,
+  readChanges, readSystem, readTrace, readView, type Bundle, type Cable, type DocumentConnection, type DocumentHarness, type HarnessEnd, type HarnessNode, type SystemDocument,
+  type SystemView, type ViewBundle, type ViewCable, type ViewConnection, type ViewEnd, type ViewHarness, type ViewNode, type ViewWire, type Wire,
 } from "./api";
 import { routes } from "./harness/layout-model";
 import { withTrace, type TraceRequest } from "./trace";
 import { hasUnsaved, workingCopy } from "./working-copy";
+
+/** A connection's pins joined as the document has them, which the engine may not have answered for yet: the next join
+ *  is added to these, so one read from an older view would undo the last. */
+function joinedAs(derived: ViewConnection, { kind, mapping }: Pick<DocumentConnection, "kind" | "mapping">): Partial<ViewConnection> {
+  const side = (s: "a" | "b") => new Map([...derived.pins.map((p) => p[s]), ...derived.unpaired.filter((u) => u.side === s).map((u) => u.pin)].map((p) => [p.number, p]));
+  const [a, b] = [side("a"), side("b")];
+  const byNumber = mapping?.kind === "by-number" && derived.pins.length === 0;
+  const pairs = mapping?.kind === "pin-map" ? Object.entries(mapping.pinMap)
+    : byNumber ? [...a.keys()].map((n) => [n, n])
+      : !mapping && kind === "link" ? [] : null;
+  if (!pairs) return {};
+  const wanted = pairs.filter(([x, y]) => a.has(x) && b.has(y));
+  const known = new Map(derived.pins.map((p) => [`${p.a.number}/${p.b.number}`, p]));
+  if (wanted.length === known.size && wanted.every(([x, y]) => known.has(`${x}/${y}`))) return {};
+  const taken = { a: new Set(wanted.map(([x]) => x)), b: new Set(wanted.map(([, y]) => y)) };
+  return {
+    pins: wanted.map(([x, y]) => known.get(`${x}/${y}`) ?? { a: a.get(x)!, b: b.get(y)!, net: "" }),
+    unpaired: (["a", "b"] as const).flatMap((s) => [...(s === "a" ? a : b).values()].filter((p) => !taken[s].has(p.number)).map((pin) => ({ side: s, pin }))),
+    proposed: derived.proposed.filter((p) => !taken.a.has(p.a.number) && !taken.b.has(p.b.number)),
+  };
+}
 
 /** The engine's view fitted to a document it may be behind: new items are `pending`, removed ones are gone. */
 export function fitView(view: SystemView | undefined, document: SystemDocument): SystemView {
@@ -23,7 +44,7 @@ export function fitView(view: SystemView | undefined, document: SystemDocument):
     occurrences: (document.occurrences ?? []).map((o) => ({ connectors: [], status: "pending", ...occurrences.get(o.id), ...o })),
     connections: (document.connections ?? []).map((c) => {
       const derived = connections.get(c.id);
-      return { status: "pending", basis: null, pair: null, pins: [], unpaired: [], proposed: [], ...derived, id: c.id, kind: c.kind, a: c.a, b: c.b,
+      return { status: "pending", basis: null, pair: null, pins: [], unpaired: [], proposed: [], ...derived, ...(derived ? joinedAs(derived, c) : {}), id: c.id, kind: c.kind, a: c.a, b: c.b,
         harness: document.harnesses?.find((h) => h.links.includes(c.id))?.id ?? null };
     }),
     harnesses: (document.harnesses ?? []).map((h) => fitHarness(view?.harnesses?.find((x) => x.id === h.id), h)),

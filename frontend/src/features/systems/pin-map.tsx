@@ -74,9 +74,9 @@ function FreePins({ title, pins, picked, joined, disabled, onPick }: {
           <li key={pin.number}>
             <button type="button" disabled={disabled || joined.has(pin.number)} aria-pressed={picked.includes(pin.number)}
               onClick={(event) => press(pin.number, event.shiftKey, event.metaKey || event.ctrlKey)}
-              className={cn("flex w-full justify-between gap-1 rounded px-1 py-0.5 text-left", joined.has(pin.number) && "opacity-50", picked.includes(pin.number) ? "bg-primary/15" : "enabled:hover:bg-accent")}>
+              className={cn("relative flex w-full rounded px-1 py-0.5 text-left", joined.has(pin.number) && "opacity-50", picked.includes(pin.number) ? "bg-primary/15" : "enabled:hover:bg-accent")}>
               <Cell pin={pin} />
-              {joined.has(pin.number) ? <span className="shrink-0 font-mono">{`→ ${joined.get(pin.number)}`}</span> : null}
+              {joined.has(pin.number) ? <span className="absolute right-0 top-0.5 bg-card pl-1 font-mono">{`→ ${joined.get(pin.number)}`}</span> : null}
             </button>
           </li>
         ))}
