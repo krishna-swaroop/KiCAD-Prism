@@ -52,8 +52,17 @@ module.exports = {
                 },
                 warning: {
                     DEFAULT: 'hsl(var(--warning))',
+                    text: 'hsl(var(--warning-text))',
                     foreground: 'hsl(var(--warning-foreground))',
                 },
+                jacket: {
+                    DEFAULT: 'hsl(var(--jacket))',
+                    edge: 'hsl(var(--jacket-edge))',
+                },
+                connector: 'hsl(var(--connector))',
+                casing: 'hsl(var(--wire-casing))',
+                missing: 'hsl(var(--wire-missing))',
+                trace: 'hsl(var(--trace))',
                 kind: {
                     board: 'hsl(var(--kind-board))',
                     module: 'hsl(var(--kind-module))',

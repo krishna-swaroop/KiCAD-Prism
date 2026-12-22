@@ -1,90 +1,126 @@
-import { useState } from "react";
-import { ChevronDown, CircleDashed, Maximize2, Plus, X } from "lucide-react";
+import { ChevronDown, Maximize2, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Switch } from "@/components/ui/switch";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-import { connectionName, type DocumentPatch, type Op, type SystemDocument, type SystemView, type TraceStart } from "../api";
-import { Fact, Head, Item, Row, Section, Title } from "../rail-parts";
+import { connectionName, type Op, type SystemDocument, type TraceStart } from "../api";
+import { AddMenu, Between, Fact, Head, Item, Section, State } from "../rail-parts";
 import { endName } from "../sheet/rules";
-import { ChoiceField } from "./fields";
-import { PatchFields, SaverSection } from "./harness-rail";
-import { PickList } from "./pick-list";
-import { legsOf, reroute, takeOut, waysOnto, wireOps, type LinkPins, type Routed } from "./route";
+import { EndParts, SaverRow, boardPart, fitSaver } from "./end-parts";
+import { HarnessPanel, WireMissing, harnessState, linkState, type Wired } from "./harness-panel";
+import { NetList, lookOf, type WireLine } from "./net-list";
+import { PatchPanel } from "./patch-panel";
+import { dropOnto, legsOf, reroute, takeOut, waysOnto, type LinkPins, type Routed, type Target } from "./route";
 import { linkOf } from "./stretches";
+import { missingIn } from "./missing";
 import { linkTitle } from "./system-wiring";
-import type { Run, WiringModel } from "./system-wiring-geometry";
-import { WireSwatch } from "./wire-table";
+import { EndWires, WireThese, netTitle, pinCount } from "./wire-lines";
 
-interface RailProps {
-  document: SystemDocument;
-  view: SystemView;
-  model: WiringModel;
-  pins: LinkPins;
+interface RailProps extends Wired {
   selected: string[];
-  canEdit: boolean;
   onSelect: (ids: string[]) => void;
-  onApply: (ops: Op[]) => void;
   onDelete: () => void;
   onTrace: (start: TraceStart) => void;
-  onOpen: (harness: string) => void;
+  onOpen: (harness: string, wires?: string[]) => void;
   /** Shows the link on the Sheet, where its pins are mapped. */
   onSheet: (link: string) => void;
 }
 
-/** What is selected in the wiring of all harnesses; what has no harness when nothing is. */
+/** What is selected in the wiring of all harnesses; what still needs something when nothing is. */
 export function SystemWiringRail(props: RailProps) {
-  const { document, selected, pins } = props;
+  const { document, selected, pins, onSelect, onDelete } = props;
   const [id] = selected;
   if (selected.length > 1) return <LinksPanel {...props} />;
   if (id && pins.has(id) && linkOf(document, id)) return <LinkPanel key={id} {...props} id={id} />;
   const patch = document.patches?.find((p) => p.id === id);
-  if (patch) return <PatchPanel key={id} {...props} patch={patch} />;
-  if (document.harnesses?.some((h) => h.id === id)) return <HarnessPanel key={id} {...props} id={id} />;
+  if (patch) return <PatchPanel key={id} {...props} patch={patch} onHarness={(h) => onSelect([h])} onLink={(l) => onSelect([l])} />;
+  if (document.harnesses?.some((h) => h.id === id)) {
+    return <HarnessPanel key={id} {...props} id={id} onOpen={() => props.onOpen(id)} onDelete={onDelete} onLink={(l) => onSelect([l])} onEnd={(e) => { if (e.patch || e.occ) onSelect([e.patch ?? `${e.occ}/${e.conn}`]); else props.onOpen(id); }} />;
+  }
   if (id?.includes("/")) return <ConnectorPanel key={id} {...props} id={id} />;
   return <FreePanel {...props} />;
 }
 
-function WireMissing({ document, model, pins, links, harness, onApply }: Pick<RailProps, "document" | "model" | "pins" | "onApply"> & { links: string[]; harness?: string }) {
-  const { ops, refused } = wireOps(document, pins, links, { harness });
-  const open = links.map((link) => {
-    const runs = model.runs.filter((r) => r.link === link && (!harness || r.harness === harness));
-    return (runs[0]?.strands ?? []).filter((_, i) => runs.some((r) => r.harness && !r.strands[i].done)).length;
-  });
-  const count = open.reduce((a, b) => a + b, 0);
-  if (!count || (!ops.length && !refused.length)) return null;
+function LinkItem({ document, model, link, onSelect }: Pick<RailProps, "document" | "model" | "onSelect"> & { link: string }) {
+  return <Item wrap code={connectionName(link)} onClick={() => onSelect([link])} detail={<State>{linkState(model.runs.filter((r) => r.link === link))}</State>}><Between>{linkTitle(document, link)}</Between></Item>;
+}
+
+function FreePanel(props: RailProps) {
+  const { document, view, model, onSelect } = props;
+  const free = [...new Set(model.runs.filter((r) => !r.harness && !r.testOnly).map((r) => r.link))];
   return (
-    <Button size="sm" onClick={() => {
-      if (ops.length) onApply(ops);
-      if (refused.length) toast.warning(refused.slice(0, 3).join(", "));
-    }}>{`Wire ${count}`}</Button>
+    <>
+      {free.length ? (
+        <Section title="Without a harness" action={free.length > 1 ? <Button size="xs" variant="ghost" onClick={() => onSelect(free)}>Select all</Button> : null}>
+          {free.map((link) => (
+            <Item key={link} wrap code={connectionName(link)} onClick={() => onSelect([link])} detail={linkState(model.runs.filter((r) => r.link === link)) === "Not mapped" ? <State>Not mapped</State> : null}><Between>{linkTitle(document, link)}</Between></Item>
+          ))}
+        </Section>
+      ) : null}
+      {document.harnesses?.length ? (
+        <Section title="Harnesses">
+          {document.harnesses.map((h) => (
+            <Item key={h.id} onClick={() => onSelect([h.id])} detail={<State>{harnessState(view.harnesses.find((x) => x.id === h.id), model.runs.filter((r) => r.harness === h.id))}</State>}><span className="font-medium">{h.name}</span></Item>
+          ))}
+        </Section>
+      ) : null}
+    </>
   );
 }
 
-function LinkItem({ document, model, link, onSelect }: Pick<RailProps, "document" | "model" | "onSelect"> & { link: string }) {
-  const runs = model.runs.filter((r) => r.link === link);
-  const all = runs[0]?.strands.length ?? 0;
-  return <Item code={connectionName(link)} onClick={() => onSelect([link])} detail={all ? `${wholeOf(runs)}/${all}` : "Not mapped"}>{linkTitle(document, link)}</Item>;
+/** The harness that carries a part of a link. */
+function Carrier({ document, value, label, canEdit, onSave }: { document: SystemDocument; value: string | undefined; label: string; canEdit: boolean; onSave: (to: string) => void }) {
+  return (
+    <Select value={value ?? ""} disabled={!canEdit} onValueChange={onSave}>
+      <SelectTrigger size="sm" aria-label={label} className="h-7 w-full border-transparent bg-input/30 px-2.5 text-xs shadow-none hover:border-input data-[size=sm]:h-7 dark:bg-input/30"><SelectValue placeholder="Mixed" /></SelectTrigger>
+      <SelectContent>
+        <SelectItem value="none">No harness</SelectItem>
+        {document.harnesses?.map((h) => <SelectItem key={h.id} value={h.id}>{h.name}</SelectItem>)}
+        <SelectItem value="new">New harness</SelectItem>
+      </SelectContent>
+    </Select>
+  );
 }
-/** Wires made from end to end. */
-const wholeOf = (runs: Run[]) => runs[0]?.strands.filter((_, i) => runs.every((r) => r.strands[i].done)).length ?? 0;
 
-function FreePanel(props: RailProps) {
-  const free = [...new Set(props.model.runs.filter((r) => !r.harness && !r.testOnly).map((r) => r.link))];
-  if (!free.length) return null;
-  return <Section title="Without a harness">{free.map((link) => <LinkItem key={link} {...props} link={link} />)}</Section>;
+function ThroughMenu({ choices, disabled, onPick }: { choices: { id: string; name: string }[]; disabled?: boolean; onPick: (id: string) => void }) {
+  if (!choices.length) return null;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild><Button size="xs" variant="outline" disabled={disabled}><Plus /> Through <ChevronDown /></Button></DropdownMenuTrigger>
+      <DropdownMenuContent align="start">{choices.map((p) => <DropdownMenuItem key={p.id} onSelect={() => onPick(p.id)}>{p.name}</DropdownMenuItem>)}</DropdownMenuContent>
+    </DropdownMenu>
+  );
 }
 
 function LinksPanel(props: RailProps) {
-  const { document, model, pins, selected, canEdit, onDelete, onApply } = props;
+  const { document, model, pins, selected, canEdit, onDelete, onApply, onSelect } = props;
+  const runs = model.runs.filter((r) => selected.includes(r.link));
+  const carriers = new Set(runs.map((r) => r.harness ?? "none"));
+  const send = (target: Target) => {
+    const made = dropOnto(document, pins, selected.map((link) => ({ link, index: 0 })), target, 0, () => true);
+    if (made && "error" in made) toast.warning(made.error); else if (made) onApply(made.ops);
+  };
   return (
     <>
-      <Head name={`${selected.length} links`} onDelete={canEdit ? onDelete : undefined} deleteLabel="Take out of harness" />
-      <Section>
-        {selected.map((link) => <LinkItem key={link} {...props} link={link} />)}
-        {canEdit ? <div className="pt-1"><WireMissing document={document} model={model} pins={pins} links={selected} onApply={onApply} /></div> : null}
+      <Head name={`${selected.length} links`} onTakeOut={canEdit && runs.some((r) => r.harness) ? onDelete : undefined} />
+      {canEdit ? (
+        <Section>
+          <div className="space-y-1.5">
+            <Carrier document={document} label="Harness" canEdit value={carriers.size === 1 ? [...carriers][0] : undefined} onSave={(to) => { if (to === "none") onDelete(); else send(to === "new" ? "new" : { harness: to }); }} />
+            <ThroughMenu choices={document.patches ?? []} onPick={(patch) => send({ patch })} />
+          </div>
+        </Section>
+      ) : null}
+      <Section title="Links" action={canEdit ? <WireMissing document={document} model={model} pins={pins} links={selected} onApply={onApply} /> : null}>
+        {selected.map((link) => (
+          <div key={link} className="group flex items-center gap-1">
+            <div className="min-w-0 flex-1"><LinkItem {...props} link={link} /></div>
+            <Button size="icon-xs" variant="ghost" className="-mr-1.5 opacity-0 focus-visible:opacity-100 group-hover:opacity-100" title="Leave out" aria-label={`Leave out ${connectionName(link)}`} onClick={() => onSelect(selected.filter((x) => x !== link))}><X /></Button>
+          </div>
+        ))}
       </Section>
     </>
   );
@@ -100,161 +136,78 @@ function LinkPanel(props: RailProps & { id: string }) {
   const carriers = legs.map((l) => l.harness);
   const patchOf = (patch: string) => document.patches?.find((p) => p.id === patch)?.name ?? patch;
   const go = (made: Routed) => { if ("error" in made) toast.warning(made.error); else onApply(made.ops); };
-  const choices = { none: "None", ...Object.fromEntries((document.harnesses ?? []).map((h) => [h.id, h.name])), new: "New harness" };
   const others = (document.patches ?? []).filter((p) => !through.some((t) => t.patch === p.id));
+  const stops = [
+    { key: `${link.a.occ}/${link.a.conn}`, name: endName(document, { occ: link.a.occ, conn: link.a.conn }) },
+    ...through.map((t) => ({ key: t.patch, name: patchOf(t.patch) })),
+    { key: `${link.b.occ}/${link.b.conn}`, name: endName(document, { occ: link.b.occ, conn: link.b.conn }) },
+  ];
+  const lines = own.map((p, i): WireLine => {
+    const made = runs.every((r) => r.strands[i].done);
+    const wire = runs.map((r) => r.strands[i].wire).find(Boolean);
+    return {
+      id: p.a, net: netTitle(p.ends, p.net), look: `${made} ${runs.map((r) => r.strands[i].done)} ${lookOf(wire)}`, wire: made ? wire ?? {} : undefined,
+      stops: [{ pin: p.a }, ...runs.slice(0, -1).map((r, k) => ({ place: patchOf(through[k].patch), pin: r.strands[i].b })), { pin: p.b }],
+    };
+  });
   return (
     <>
-      <Head name={linkTitle(document, id)} kind={connectionName(id)} onDelete={canEdit && carriers.some(Boolean) ? onDelete : undefined} deleteLabel="Take out of harness" />
+      <Head name={connectionName(id)} kind={link.testOnly ? <Badge variant="outline">Test only</Badge> : "Link"} onTakeOut={canEdit && carriers.some(Boolean) ? onDelete : undefined} />
       <Section>
-        {legs.map((leg, i) => (
-          <div key={i}>
-            {i ? (
-              <Row label="Through">
-                <button type="button" className="min-w-0 flex-1 truncate pl-2.5 text-left font-medium hover:underline" onClick={() => onSelect([through[i - 1].patch])}>{patchOf(through[i - 1].patch)}</button>
-                {canEdit ? (
-                  <Button size="icon-xs" variant="ghost" title="Take out" aria-label={`Take out ${patchOf(through[i - 1].patch)}`}
-                    onClick={() => go(reroute(document, own, id, through.filter((_, k) => k !== i - 1), carriers.filter((_, k) => k !== i)))}><X /></Button>
+        <ol className="text-xs">
+          {stops.map((stop, i) => (
+            <li key={stop.key} className="relative pl-5">
+              {i < stops.length - 1 ? <span aria-hidden className="absolute bottom-0 left-[3.5px] top-3 w-px translate-y-1 bg-jacket-edge" /> : null}
+              <span aria-hidden className="absolute left-0 top-2.5 size-2 rounded-[2px] border border-foreground/70 bg-connector" />
+              <div className="flex min-h-7 items-center gap-1">
+                <button type="button" className="min-w-0 flex-1 text-left font-medium hover:underline" onClick={() => onSelect([stop.key])}>{stop.name}</button>
+                {canEdit && i && i < stops.length - 1 ? (
+                  <Button size="icon-xs" variant="ghost" className="-mr-1.5 text-muted-foreground" title="Take out" aria-label={`Take out ${stop.name}`} onClick={() => go(reroute(document, own, id, through.filter((_, k) => k !== i - 1), carriers.filter((_, k) => k !== i)))}><X /></Button>
                 ) : null}
-              </Row>
-            ) : null}
-            <div className="flex items-center gap-1">
-              <div className="min-w-0 flex-1">
-                <ChoiceField label={i ? "Then" : "Harness"} value={leg.harness ?? "none"} choices={choices} disabled={!canEdit}
-                  onSave={(to) => go(reroute(document, own, id, through, carriers.map((c, k) => (k === i ? (to === "none" ? null : to) : c))))} />
               </div>
-              {leg.harness ? <Button size="icon-xs" variant="ghost" title="Open wiring" aria-label={`Open ${choices[leg.harness as keyof typeof choices]}`} onClick={() => onOpen(leg.harness!)}><Maximize2 /></Button> : null}
-            </div>
-          </div>
-        ))}
-        {canEdit && others.length ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild><Button size="xs" variant="outline" disabled={!own.length}><Plus /> Through <ChevronDown /></Button></DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              {others.map((p) => <DropdownMenuItem key={p.id} onSelect={() => go(waysOnto(document, own, id, legs.length - 1, { patch: p.id })[0])}>{p.name}</DropdownMenuItem>)}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : null}
-        <Row label="Test only"><Switch aria-label="Test only" checked={!!link.testOnly} disabled={!canEdit} onCheckedChange={(testOnly) => onApply([{ op: "set-link", id, testOnly }])} /></Row>
+              {i < legs.length ? (
+                <div className="flex items-center gap-1 pb-1">
+                  <Carrier document={document} label={`Harness from ${stop.name}`} canEdit={canEdit} value={legs[i].harness ?? "none"} onSave={(to) => go(reroute(document, own, id, through, carriers.map((c, k) => (k === i ? (to === "none" ? null : to) : c))))} />
+                  {legs[i].harness ? <Button size="icon-xs" variant="ghost" className="-mr-1.5 text-muted-foreground" title="Open wiring" aria-label="Open wiring" onClick={() => onOpen(legs[i].harness!)}><Maximize2 /></Button> : null}
+                </div>
+              ) : null}
+            </li>
+          ))}
+        </ol>
+        {canEdit ? <div className="pt-1"><ThroughMenu choices={others} disabled={!own.length} onPick={(patch) => go(waysOnto(document, own, id, legs.length - 1, { patch })[0])} /></div> : null}
       </Section>
       {own.length ? (
-        <Section title={<>Nets<span className="ml-1.5 font-normal text-muted-foreground">{`${wholeOf(runs)}/${own.length}`}</span></>}
-          action={canEdit && carriers.every(Boolean) ? <WireMissing document={document} model={model} pins={pins} links={[id]} onApply={onApply} /> : null}>
-          {own.map((p, i) => {
-            const made = runs.every((r) => r.strands[i].done);
-            const stops = runs.findIndex((r) => !r.strands[i].done);
-            const wire = runs.map((r) => r.strands[i].wire).find(Boolean);
-            return (
-              <div key={p.a} className="flex min-h-7 items-center gap-1">
-                <button type="button" className="-ml-1 flex min-w-0 flex-1 items-center gap-2 rounded px-1 py-1 text-left text-xs hover:bg-accent" onClick={() => onTrace({ at: link.a.occ, conn: link.a.conn, pin: p.a })}>
-                  {made ? <WireSwatch wire={wire?.color ? wire : { color: "transparent" }} /> : <CircleDashed aria-label="Missing" className="size-3.5 w-4 shrink-0 text-muted-foreground" />}
-                  <span className="min-w-0 flex-1 break-words">{p.net || "—"}</span>
-                  <span className="shrink-0 font-mono text-muted-foreground">{stops > 0 ? `to ${patchOf(through[stops - 1].patch)}` : `${p.a} → ${p.b}`}</span>
-                </button>
-                {canEdit && !made && carriers.every(Boolean) ? (
-                  <Button size="xs" variant="ghost" onClick={() => { const { ops, refused } = wireOps(document, pins, [id], { pin: p.a }); if (ops.length) onApply(ops); else toast.warning(refused[0]); }}>Wire</Button>
-                ) : null}
-              </div>
-            );
-          })}
+        <Section title="Nets" action={canEdit && carriers.every(Boolean) ? <WireMissing document={document} model={model} pins={pins} links={[id]} onApply={onApply} /> : null}>
+          <NetList lines={lines} onPick={(ids) => onTrace({ at: link.a.occ, conn: link.a.conn, pin: ids[0] })}
+            action={(some) => (canEdit && !some[0].wire && carriers.every(Boolean) ? <WireThese document={document} pins={pins} wanted={some.map((l) => ({ link: id, pin: l.id }))} onApply={onApply} /> : null)} />
         </Section>
-      ) : <Section><Button size="sm" onClick={() => onSheet(id)}>Map pins on Sheet</Button></Section>}
-    </>
-  );
-}
-
-function HarnessPanel(props: RailProps & { id: string }) {
-  const { document, view, model, pins, id, canEdit, onApply, onDelete, onOpen } = props;
-  const harness = document.harnesses!.find((h) => h.id === id)!;
-  const links = [...new Set(model.runs.filter((r) => r.harness === id).map((r) => r.link))];
-  const shown = view.harnesses.find((h) => h.id === id);
-  const bare = shown?.ends.filter((e) => (e.kind === "connector" || e.kind === "patch") && !e.part).map((e) => e.conn ?? document.patches?.find((p) => p.id === e.patch)?.name ?? e.designator) ?? [];
-  const unknown = shown?.bundles.filter((b) => b.lengthMm === undefined).map((b) => b.designator) ?? [];
-  return (
-    <>
-      <Head name={<Title label="Name" name={harness.name} canEdit={canEdit} onRename={(name) => onApply([{ op: "set-harness", id, name }])} />} onDelete={canEdit ? onDelete : undefined}
-        action={<Button size="sm" variant="outline" onClick={() => onOpen(id)}><Maximize2 /> Open</Button>} />
-      {bare.length || unknown.length ? (
-        <Section>
-          {bare.length ? <Fact label="No housing">{bare.join(", ")}</Fact> : null}
-          {unknown.length ? <Fact label="No length">{unknown.join(", ")}</Fact> : null}
-        </Section>
-      ) : null}
-      {links.length ? (
-        <Section title="Links" action={canEdit ? <WireMissing document={document} model={model} pins={pins} links={links} harness={id} onApply={onApply} /> : null}>
-          {links.map((link) => <LinkItem key={link} {...props} link={link} />)}
-        </Section>
-      ) : null}
+      ) : runs.some((r) => r.unread) ? null : <Section><Button size="sm" onClick={() => onSheet(id)}>Map pins on Sheet</Button></Section>}
     </>
   );
 }
 
 function ConnectorPanel(props: RailProps & { id: string }) {
-  const { document, model, id, canEdit, onApply } = props;
+  const { document, view, model, pins, id, canEdit, onApply, onOpen } = props;
   const [occ, conn] = [id.slice(0, id.indexOf("/")), id.slice(id.indexOf("/") + 1)];
   const links = [...new Set(model.runs.filter((r) => [r.a, r.b].includes(`c:${id}`)).map((r) => r.link))];
+  const ends = view.harnesses.flatMap((h) => h.ends.filter((e) => e.occ === occ && e.conn === conn).map((end) => ({ h, end })));
+  const all = view.occurrences.find((o) => o.id === occ)?.connectors.find((c) => c.name === conn)?.pins ?? [];
+  const used = new Set(ends.flatMap(({ end }) => end.pins.filter((p) => p.wires.length).map((p) => p.number)));
   return (
     <>
-      <Head name={endName(document, { occ, conn })} kind="Connector" />
+      <Head name={endName(document, { occ, conn })} kind="Connector" detail={all.length ? pinCount(all.length, all.filter((p) => !used.has(p.number)).length) : undefined} />
       <Section title="Links">{links.map((link) => <LinkItem key={link} {...props} link={link} />)}</Section>
-      <SaverSection document={document} at={id} canEdit={canEdit} onApply={onApply} />
-    </>
-  );
-}
-
-function PatchPanel(props: RailProps & { patch: DocumentPatch }) {
-  const { document, view, patch, canEdit, onApply, onDelete, onSelect } = props;
-  const [moving, setMoving] = useState<string | null>(null);
-  const shown = view.patches.find((p) => p.id === patch.id);
-  const rows = shown?.pins ?? [];
-  const used = rows.filter((r) => r.on.length || r.a.length || r.b.length);
-  const [near, far] = shown?.harnesses ?? [[], []];
-  const names = (ids: string[]) => ids.map((h) => (
-    <button key={h} type="button" className="mr-2 hover:underline" onClick={() => onSelect([h])}>{document.harnesses?.find((x) => x.id === h)?.name}</button>
-  ));
-  const signal = (row: (typeof rows)[number]) => row.net?.split("/").pop() ?? row.on.map((x) => props.pins.get(x.link)?.find((p) => p.a === x.pin)?.net).find(Boolean) ?? "";
-  // Which end of its link is on half `a`.
-  const ends = (row: (typeof rows)[number]) => row.on.map(({ link, pin }) => {
-    const own = linkOf(document, link)!;
-    const other = props.pins.get(link)?.find((p) => p.a === pin)?.b ?? "";
-    const pair = [`${own.a.conn}-${pin}`, `${own.b.conn}-${other}`];
-    return own.through?.find((t) => t.patch === patch.id)?.half === "b" ? pair.reverse() : pair;
-  });
-  const end = (text: string[], wired: boolean) => <span className={wired ? undefined : "opacity-60"} title={wired ? undefined : "Not wired"}>{wired ? "" : "◌ "}{text.join(", ")}</span>;
-  return (
-    <>
-      <Head name={patch.name} kind="Patch connector" onDelete={canEdit ? onDelete : undefined} deleteLabel="Take out and join" />
-      <Section>
-        <PatchFields document={document} patch={patch} canEdit={canEdit} onApply={onApply} />
-        {near.length ? <Fact label="From">{names(near)}</Fact> : null}
-        {far.length ? <Fact label="To">{names(far)}</Fact> : null}
-      </Section>
-      {used.length ? (
-        <Section title={<>Pins<span className="ml-1.5 font-normal text-muted-foreground">{`${used.length} of ${patch.pinCount}`}</span></>}>
-              {used.map((row) => {
-                const button = (
-                  <Button size="xs" variant="outline" className="w-12 justify-between font-mono" aria-label={`Pin ${row.number}`} aria-haspopup="listbox" disabled={!canEdit} onClick={() => setMoving(row.number)}>{row.number}<ChevronDown /></Button>
-                );
-                return (
-                  <div key={row.number} className="flex items-center gap-2 py-0.5 text-xs">
-                      {moving === row.number ? (
-                        <PickList label={`Move pin ${row.number} to`} value={row.number} onClose={() => setMoving(null)}
-                          options={rows.map((r) => ({ value: r.number, code: r.number, label: signal(r), ...(r.on.length || r.a.length || r.b.length ? r.number === row.number ? {} : { detail: "Swap" } : { detail: "Spare" }) }))}
-                          onPick={(to) => {
-                            setMoving(null);
-                            if (to === row.number) return;
-                            onApply([{ op: "move-patch-pins", id: patch.id, moves: { [row.number]: to, ...(used.some((r) => r.number === to) ? { [to]: row.number } : {}) } }]);
-                          }}>{button}</PickList>
-                      ) : button}
-                    <div className="min-w-0 flex-1">
-                      <div className="break-words font-medium">{signal(row) || "—"}</div>
-                      <div className="text-muted-foreground">{end(ends(row).map(([a]) => a), row.a.length > 0)} → {end(ends(row).map(([, b]) => b), row.b.length > 0)}</div>
-                    </div>
-                  </div>
-                );
-              })}
+      {ends.map(({ h, end }, i) => <EndParts key={h.id} document={document} view={view} harness={h} end={end} title={`${h.name} · ${end.designator}`} saver={i === 0} canEdit={canEdit} onApply={onApply} />)}
+      {ends.map(({ h, end }) => (
+        <EndWires key={h.id} document={document} pins={pins} harness={h.id} end={end.id} wires={h.wires} missing={missingIn(document, h, model.runs, pins)} canEdit={canEdit}
+          title={ends.length > 1 ? `Wires · ${h.name}` : "Wires"} onPick={(wires) => onOpen(h.id, wires)} onApply={onApply} />
+      ))}
+      {ends.length ? null : (
+        <Section title="Parts" action={canEdit && !document.savers?.[id] ? <AddMenu label="Add a part" choices={[{ key: "saver", name: "Connector saver" }]} onAdd={() => onApply([fitSaver(id)])} /> : null}>
+          <Fact label="Mates with"><span className="font-mono">{boardPart(view, occ, conn) ?? "—"}</span></Fact>
+          <SaverRow document={document} at={id} canEdit={canEdit} onApply={onApply} />
         </Section>
-      ) : null}
-      <SaverSection document={document} at={patch.id} canEdit={canEdit} onApply={onApply} />
+      )}
     </>
   );
 }

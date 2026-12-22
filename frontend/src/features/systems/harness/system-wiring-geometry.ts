@@ -13,7 +13,7 @@ const COLUMN = 430;
 
 /** `c:occ/conn`, `p:pc1`, or `h:h1` for a harness with no links yet. */
 export type CardKey = string;
-export interface Run { key: string; link: string; index: number; stretch: Stretch; harness: string | null; a: CardKey; b: CardKey; strands: Strand[]; done: number; testOnly: boolean }
+export interface Run { key: string; link: string; index: number; stretch: Stretch; harness: string | null; a: CardKey; b: CardKey; strands: Strand[]; done: number; testOnly: boolean; /** Its boards are still being read. */ unread: boolean }
 export interface WiringModel { runs: Run[]; cards: CardKey[] }
 export interface SystemCard { key: CardKey; x: number; y: number; w: number; h: number; /** Link → the top of its place on the card. */ ports: Map<string, number> }
 /** A run as drawn: `d` is 1 when it goes right from `a`. Its wires lie side by side around `y1` and `y2`. */
@@ -24,7 +24,7 @@ export const connectorCard = (occ: string, conn: string): CardKey => `c:${occ}/$
 export const sizeOf = (count: number) => Math.max(16, count * PITCH);
 
 /** Every link of the Sheet as the stretches it goes in, whoever carries them. */
-export function wiringModel(document: SystemDocument, pins: LinkPins): WiringModel {
+export function wiringModel(document: SystemDocument, pins: LinkPins, unread?: ReadonlySet<string>): WiringModel {
   const links = (document.connections ?? []).filter((c): c is DocumentConnection => c.kind === "link");
   const runs = links.flatMap((link) => {
     const legs = legsOf(document, link);
@@ -32,7 +32,7 @@ export function wiringModel(document: SystemDocument, pins: LinkPins): WiringMod
       const { stretch: s } = leg;
       const strands = strandsOf(document, leg, pins.get(link.id) ?? []);
       return {
-        key: stretchKey(s), link: link.id, index, stretch: s, harness: leg.harness, strands, done: strands.filter((x) => x.done).length, testOnly: !!link.testOnly,
+        key: stretchKey(s), link: link.id, index, stretch: s, harness: leg.harness, strands, done: strands.filter((x) => x.done).length, testOnly: !!link.testOnly, unread: unread?.has(link.id) ?? false,
         a: s.from ? `p:${s.from}` : connectorCard(link.a.occ, link.a.conn), b: s.to ? `p:${s.to}` : connectorCard(link.b.occ, link.b.conn),
       };
     });
@@ -223,3 +223,51 @@ export function runBand({ x1, y1, x2, y2, d }: RunLine, count: number, grow: num
 }
 /** How far wire `i` of `n` is from the middle of its run. */
 export const offsetOf = (i: number, n: number) => (i + 0.5) * PITCH - (n * PITCH) / 2;
+
+export interface NetRow { name: string; count: number; /** The nets it stands for. */ nets: string[] }
+/** The other net of a pair, `X_P` and `X_N`, whatever follows the letter. */
+const partner = (net: string): string | null => {
+  const at = [...net.matchAll(/_([PN])(?=$|_)/gi)].at(-1);
+  if (!at) return null;
+  const other = ({ P: "N", N: "P", p: "n", n: "p" } as Record<string, string>)[at[1]];
+  return `${net.slice(0, at.index + 1)}${other}${net.slice(at.index + 2)}`;
+};
+/** The nets on a connector in pin order, one row each; the two of a pair share one. */
+export function netRows(nets: readonly string[]): NetRow[] {
+  const counts = new Map<string, number>();
+  for (const net of nets) counts.set(net, (counts.get(net) ?? 0) + 1);
+  const rows: NetRow[] = [];
+  const told = new Set<string>();
+  for (const [net, count] of counts) {
+    if (told.has(net)) continue;
+    const other = partner(net);
+    if (other && counts.has(other)) {
+      told.add(other);
+      const at = [...net.matchAll(/_([PN])(?=$|_)/gi)].at(-1)!.index;
+      rows.push({ name: `${net.slice(0, at)}_P/N${net.slice(at + 2)}`, count: count + counts.get(other)!, nets: [net, other] });
+    } else rows.push({ name: net || "—", count, nets: [net] });
+  }
+  return rows;
+}
+/** Names cut to `room` letters so that no two different ones read the same: what first tells them apart stays. */
+export function shortenedApart(names: readonly string[], room: number): Map<string, string> {
+  const out = new Map([...new Set(names)].map((name) => [name, shortened(name, room)]));
+  const alike = new Map<string, string[]>();
+  for (const [name, text] of out) alike.set(text, [...(alike.get(text) ?? []), name]);
+  for (const same of alike.values()) {
+    if (same.length < 2) continue;
+    let at = 0;
+    while (same.every((name) => name[at] === same[0][at])) at += 1;
+    for (const name of same) {
+      const rest = name.slice(at);
+      out.set(name, rest.length + 1 < room ? `${name.slice(0, room - 1 - rest.length)}…${rest}` : `…${shortened(rest, room - 1)}`);
+    }
+  }
+  return out;
+}
+/** A name that fits `room` letters, cut in the middle: its end tells one net from the next. */
+export function shortened(name: string, room: number): string {
+  if (name.length <= room) return name;
+  const tail = Math.max(1, Math.ceil((room - 1) / 2));
+  return `${name.slice(0, Math.max(1, room - 1 - tail))}…${name.slice(-tail)}`;
+}

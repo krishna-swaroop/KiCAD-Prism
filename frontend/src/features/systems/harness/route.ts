@@ -13,10 +13,11 @@ import { designator, items, leaf, removeItems, unconnected } from "./model";
 import { endsOf, linkOf, otherHalf, sameStretch, stopKey, stopsOf, stretch, stretchKey } from "./stretches";
 
 /** One wire a link asks for: the pin at each end, and its net. */
-export interface LinkPin { a: string; b: string; net: string }
+/** `ends` is what each board calls the net, empty where its pin has none. */
+export interface LinkPin { a: string; b: string; net: string; ends?: [string, string] }
 export type LinkPins = ReadonlyMap<string, LinkPin[]>;
 /** A wire a stretch of a link asks for. `wire` is absent when a splice or part joins the pins, or nothing does. */
-export interface Strand { a: string | null; b: string | null; net: string; wire?: Wire; done: boolean }
+export interface Strand { a: string | null; b: string | null; net: string; ends?: [string, string]; wire?: Wire; done: boolean }
 /** One stretch of a link and who carries it. */
 export interface Leg { stretch: Stretch; harness: string | null }
 export type Routed = { ops: Op[]; after: SystemDocument; /** Bundles that went with what moved. */ bundles: number } | { error: string };
@@ -31,8 +32,13 @@ const isLinked = (e: HarnessEnd) => e.kind === "connector" || e.kind === "patch"
 export function linkPins(view: Pick<SystemView, "connections">): Map<string, LinkPin[]> {
   return new Map(view.connections.filter((c) => c.kind === "link").map((c) => [c.id, c.pins.map((p) => ({
     a: p.a.number, b: p.b.number, net: leaf([p.a.net, p.b.net].find((n) => !unconnected(n))),
+    ends: [p.a.net, p.b.net].map((n) => (unconnected(n) ? "" : leaf(n))) as [string, string],
   }))]));
 }
+
+/** The links whose boards are still being read, so whether they are mapped is not known. */
+export const unreadLinks = (view: Pick<SystemView, "connections" | "status">): Set<string> => (
+  new Set(view.connections.filter((c) => !c.pins.length && (view.status === "pending" || c.status === "pending")).map((c) => c.id)));
 
 /** The link's stretches in order, each with the harness that carries it. */
 export function legsOf(document: SystemDocument, link: Pick<DocumentConnection, "id" | "through">): Leg[] {
@@ -84,7 +90,7 @@ export function strandsOf(document: SystemDocument, leg: Leg, pins: LinkPin[]): 
     const a = s.from === undefined ? p.a : seatOf(document, s.from, s.link, p.a);
     const b = s.to === undefined ? p.b : seatOf(document, s.to, s.link, p.a);
     const [x, y] = [`${ea?.id}/${a}`, `${eb?.id}/${b}`];
-    return { a, b, net: p.net, wire: direct.get(`${x} ${y}`), done: !!joined && !!ea && !!eb && a !== null && b !== null && joined(x) === joined(y) };
+    return { a, b, net: p.net, ends: p.ends, wire: direct.get(`${x} ${y}`), done: !!joined && !!ea && !!eb && a !== null && b !== null && joined(x) === joined(y) };
   });
 }
 

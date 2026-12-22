@@ -16,15 +16,15 @@ import { isCarried } from "./stretches";
 const keyOf = (e: ConnectionEnd) => `${e.occ}/${e.conn}`;
 const endFrom = (key: string): ConnectionEnd => { const at = key.indexOf("/"); return { occ: key.slice(0, at), conn: key.slice(at + 1) }; };
 
-/** Every connector of the system; one that is mated is last and says so. */
+/** Every connector of the system by board; one that is mated says so. */
 export function connectorOptions(document: SystemDocument, occurrences: ViewOccurrence[], without: string[]): Option[] {
   const all = occurrences.flatMap((o) => o.connectors.map((c): Option => {
     const end = { occ: o.id, conn: c.name };
     const mated = refusal("link", end, null, { document, occurrences });
     const link = document.connections?.find((x) => x.kind === "link" && [x.a, x.b].some((e) => keyOf(e) === keyOf(end)));
-    return { value: keyOf(end), code: c.name, label: nameOf(document, o.id), ...(mated ? { detail: "Mated", held: true } : link ? { detail: connectionName(link.id) } : {}) };
+    return { value: keyOf(end), code: c.name, group: nameOf(document, o.id), label: [`${c.pinCount} pins`, c.mpn].filter(Boolean).join(" · "), ...(mated ? { detail: "Mated", held: true } : link ? { detail: connectionName(link.id) } : {}) };
   }));
-  return all.filter((o) => !without.includes(o.value)).sort((p, q) => Number(p.held ?? false) - Number(q.held ?? false));
+  return all.filter((o) => !without.includes(o.value));
 }
 
 /** A connector of any board, from a list that narrows as one types. */
@@ -40,7 +40,7 @@ export function ConnectorPick({ label, document, occurrences, value, without, on
   if (!open) return button;
   const options = connectorOptions(document, occurrences, without);
   return (
-    <PickList label={label} options={options} value={value ?? undefined} onClose={() => setOpen(false)} onPick={(key) => {
+    <PickList modal label={label} options={options} value={value ?? undefined} onClose={() => setOpen(false)} onPick={(key) => {
       const why = refusal("link", endFrom(key), null, { document, occurrences });
       if (why) { toast.warning(why); return; }
       setOpen(false);

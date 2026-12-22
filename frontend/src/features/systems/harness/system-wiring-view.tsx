@@ -9,7 +9,7 @@ import { useHotkeys } from "@/hooks/use-hotkeys";
 import { cn } from "@/lib/utils";
 
 import type { Op, SystemDocument, ViewHarness } from "../api";
-import { harnessTab, type HarnessTab } from "./harness-view";
+import { WIDE, harnessTab, type HarnessTab } from "./harness-view";
 import type { LinkPins } from "./route";
 import { SystemWiring } from "./system-wiring";
 import { arranged, placeCards, type WiringModel } from "./system-wiring-geometry";
@@ -26,12 +26,14 @@ export function SystemWiringView({ document, model, pins, harnesses, selected, l
   useHotkeys([{ combo: "p", handler: () => { if (canEdit) setHeld(patching ? null : cancelled); } }]);
   let [done, all] = [0, 0];
   const free = new Set<string>();
+  const unmapped = new Set<string>();
   for (const link of pins.keys()) {
     const runs = model.runs.filter((r) => r.link === link);
     if (!runs.length || runs[0].testOnly) continue;
     all += runs[0].strands.length;
     done += runs[0].strands.filter((_, i) => runs.every((r) => r.strands[i].done)).length;
     if (runs.some((r) => !r.harness)) free.add(link);
+    if (!runs[0].strands.length && !runs[0].unread) unmapped.add(link);
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -49,19 +51,20 @@ export function SystemWiringView({ document, model, pins, harnesses, selected, l
             <StudioTabsTrigger value="parts" disabled={!harnesses.length}>Parts</StudioTabsTrigger>
           </StudioTabsList>
         </Tabs>
-        {all ? <span className={cn("ml-3 truncate text-xs", done === all ? "text-success" : "text-muted-foreground")}>{`${done}/${all} wired`}</span> : null}
-        {free.size ? <Button size="xs" variant="ghost" className="text-warning" onClick={() => onSelect([...free])}>{`${free.size} without a harness`}</Button> : null}
+        {all ? <span className={cn("ml-3 shrink-0 whitespace-nowrap text-xs", done === all && !unmapped.size ? "text-success" : "text-muted-foreground")}>{`${done}/${all} wired`}</span> : null}
+        {free.size ? <Button size="xs" variant="ghost" className="text-warning-text max-[1400px]:hidden" onClick={() => onSelect([...free])}>{`${free.size} without a harness`}</Button> : null}
+        {unmapped.size ? <Button size="xs" variant="ghost" className="text-warning-text max-[1240px]:hidden" onClick={() => onSelect([...unmapped])}>{`${unmapped.size} not mapped`}</Button> : null}
         <div className="ml-auto flex items-center gap-1.5">
-          <Button size="sm" variant={missing ? "secondary" : "outline"} aria-pressed={missing} onClick={() => setMissing(!missing)}><CircleDashed /> Missing only</Button>
+          <Button size="sm" variant={missing ? "secondary" : "outline"} aria-pressed={missing} title="Missing only" onClick={() => setMissing(!missing)}><CircleDashed /> <span className={WIDE}>Missing only</span></Button>
           {canEdit ? (
             <>
-              <Button size="sm" variant={patching ? "secondary" : "outline"} aria-pressed={patching} title="Patch connector (P)" onClick={() => setHeld(patching ? null : cancelled)}><Plug /> Patch connector</Button>
-              <Button size="sm" variant="outline" disabled={!model.cards.length} onClick={() => { onApply(placeCards(document, arranged(model))); onFit(); }}><LayoutGrid /> Arrange</Button>
+              <Button size="sm" variant={patching ? "secondary" : "outline"} aria-pressed={patching} title="Patch connector (P)" onClick={() => setHeld(patching ? null : cancelled)}><Plug /> <span className={WIDE}>Patch connector</span></Button>
+              <Button size="sm" variant="outline" title="Arrange" disabled={!model.cards.length} onClick={() => { onApply(placeCards(document, arranged(model))); onFit(); }}><LayoutGrid /> <span className={WIDE}>Arrange</span></Button>
             </>
           ) : null}
         </div>
       </div>
-      <SystemWiring document={document} model={model} pins={pins} harnesses={harnesses} selected={selected} lit={lit} missing={missing} patching={patching} canEdit={canEdit} fitRequest={fitRequest} cancelled={cancelled}
+      <SystemWiring document={document} model={model} pins={pins} selected={selected} lit={lit} missing={missing} patching={patching} canEdit={canEdit} fitRequest={fitRequest} cancelled={cancelled}
         onSelect={onSelect} onOpen={onOpen} onPatched={() => setHeld(null)} onApply={onApply} onFit={onFit} />
     </div>
   );

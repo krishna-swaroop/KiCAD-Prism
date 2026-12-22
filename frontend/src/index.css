@@ -39,7 +39,15 @@
   --success: 142.1 76.2% 36.3%;
   --success-foreground: 355.7 100% 97.3%;
   --warning: 32.1 94.6% 43.7%;
+  --warning-text: 26 90.5% 37%;
   --warning-foreground: 20.5 90.2% 4.3%;
+  /* The wiring of harnesses: their area, the connectors on it and the wires. */
+  --jacket: 200 40% 91%;
+  --jacket-edge: 198 30% 50%;
+  --connector: 0 0% 100%;
+  --wire-casing: 222 30% 25%;
+  --wire-missing: 32.1 94.6% 37%;
+  --trace: 292 84% 45%;
   --border: 214.3 31.8% 91.4%;
   --input: 214.3 31.8% 91.4%;
   --ring: 221.2 83.2% 53.3%;
@@ -74,7 +82,14 @@
   --success: 142.1 70.6% 45.3%;
   --success-foreground: 144.9 80.4% 10%;
   --warning: 37.7 92.1% 50.2%;
+  --warning-text: 37.7 92.1% 50.2%;
   --warning-foreground: 20.5 90.2% 4.3%;
+  --jacket: 200 55% 12%;
+  --jacket-edge: 198 34% 40%;
+  --connector: 217.2 32.6% 17.5%;
+  --wire-casing: 215 25% 72%;
+  --wire-missing: 37.7 92.1% 50.2%;
+  --trace: 292 91% 73%;
   --border: 217.2 32.6% 17.5%;
   --input: 217.2 32.6% 17.5%;
   --ring: 224.3 76.3% 48%;

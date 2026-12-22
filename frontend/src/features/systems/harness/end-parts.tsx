@@ -1,0 +1,59 @@
+import type { ReactNode } from "react";
+
+import type { Op, SystemDocument, SystemView, ViewEnd, ViewHarness } from "../api";
+import { AddMenu, Fact, Section } from "../rail-parts";
+import { FittingRows, PartField, PartList, Removable, fittingChoices, useAdded } from "./fields";
+import { setItems } from "./model";
+
+const ACCESSORIES = ["backshell", "boot", "strain relief", "label"];
+
+export const boardPart = (view: SystemView, occ: string | undefined, conn: string | undefined): string | null => (
+  view.occurrences.find((o) => o.id === occ)?.connectors.find((c) => c.name === conn)?.mpn ?? null);
+
+/** A connector saver, which sits on a connector whatever harness goes there. */
+export function SaverRow({ document, at, canEdit, onApply }: { document: SystemDocument; at: string; canEdit: boolean; onApply: (ops: Op[]) => void }) {
+  const saver = document.savers?.[at];
+  if (!saver) return null;
+  return (
+    <Removable what="connector saver" disabled={!canEdit} onRemove={() => onApply([{ op: "set-savers", items: { [at]: null } }])}>
+      <PartField label="Connector saver" inherited="Part" value={saver.part} disabled={!canEdit} onSave={(part) => onApply([{ op: "set-savers", items: { [at]: part ? { part } : {} } }])} />
+    </Removable>
+  );
+}
+export const fitSaver = (at: string): Op => ({ op: "set-savers", items: { [at]: {} } });
+
+/** All the parts that finish a harness on a connector; what is rare is added from the title. */
+export function EndParts({ document, view, harness, end, title = "Parts", saver = true, canEdit, onApply }: {
+  document: SystemDocument; view: SystemView; harness: ViewHarness; end: ViewEnd; title?: ReactNode; /** False where the saver is said elsewhere. */ saver?: boolean; canEdit: boolean; onApply: (ops: Op[]) => void;
+}) {
+  const [added, add] = useAdded();
+  const set = (patch: object) => onApply([setItems(harness, "ends", [end.id], patch)]);
+  const cavities = end.kind === "connector" || end.kind === "patch";
+  const at = end.patch ?? `${end.occ}/${end.conn}`;
+  const board = boardPart(view, end.occ, end.conn);
+  const seals = added("seals") || !!end.seals?.length;
+  const plug = added("plug") || end.plug !== undefined;
+  const choices = [
+    ...(cavities && !seals ? [{ key: "seals", name: "Seals" }] : []), ...(cavities && !plug ? [{ key: "plug", name: "Cavity plugs" }] : []),
+    ...fittingChoices(ACCESSORIES), ...(cavities && saver && !document.savers?.[at] ? [{ key: "saver", name: "Connector saver" }] : []),
+  ];
+  return (
+    <Section title={title} action={canEdit ? (
+      <AddMenu label="Add a part" choices={choices} onAdd={(key) => {
+        if (key === "seals" || key === "plug") add(key);
+        else if (key === "saver") onApply([fitSaver(at)]);
+        else set({ accessories: [...(end.accessories ?? []), { kind: key }] });
+      }} />
+    ) : null}>
+      <div data-fields>
+        {end.kind === "connector" ? <Fact label="Mates with"><span className="font-mono" title={board ?? undefined}>{board ?? "—"}</span></Fact> : null}
+        {end.kind === "lead" ? null : <PartField label={cavities ? "Housing" : "Terminal"} missing={cavities ? "No housing" : "No terminal"} value={end.part} offered={end.proposedParts} disabled={!canEdit} onSave={(part) => set({ part })} />}
+        {cavities ? <PartList label="Contacts" missing={end.pins.some((p) => p.wires.length && !p.contact) ? "No contacts" : undefined} values={end.contacts ?? []} disabled={!canEdit} onSave={(contacts) => set({ contacts: contacts.length ? contacts : null })} /> : null}
+        {seals ? <PartList label="Seals" values={end.seals ?? []} disabled={!canEdit} onSave={(all) => set({ seals: all.length ? all : null })} /> : null}
+        {plug ? <PartField label="Cavity plugs" value={end.plug} disabled={!canEdit} onSave={(mpn) => set({ plug: mpn })} /> : null}
+        <FittingRows values={end.accessories ?? []} disabled={!canEdit} onSave={(accessories) => set({ accessories })} />
+        {cavities && saver ? <SaverRow document={document} at={at} canEdit={canEdit} onApply={onApply} /> : null}
+      </div>
+    </Section>
+  );
+}

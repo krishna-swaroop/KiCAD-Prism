@@ -71,8 +71,7 @@ function SegmentView({ segment, depth, request, onSelect, onTrace }: {
             </button>
           ) : <span className="font-medium">{from.part}</span>}
           {carried ? <span className="text-foreground">{` · ${carried}`}</span> : null}
-          <span className="font-mono">{` ${from.a.conn}.${from.a.number} → ${from.b.conn}.${from.b.number}`}</span>
-          {from.pins > 1 ? ` · ${from.pins} pins` : null}
+          <span className="block font-mono">{`${from.a.conn}.${from.a.number} → ${from.b.conn}.${from.b.number}`}{from.pins > 1 ? ` · ${from.pins} pins` : null}</span>
         </div>
       ) : null}
       <div className="flex items-start gap-1">
@@ -97,7 +96,7 @@ function SegmentView({ segment, depth, request, onSelect, onTrace }: {
         ))}
       </ul>
       {differs.length > 0 ? (
-        <div className="mt-1 text-warning">
+        <div className="mt-1 text-warning-text">
           {groupBy(differs, (p) => p.schematicNet!).map(([net, pins]) => (
             <div key={net}>{`Schematic: ${net} at ${pins.map((p) => `${p.conn}.${p.number}`).join(", ")}`}</div>
           ))}

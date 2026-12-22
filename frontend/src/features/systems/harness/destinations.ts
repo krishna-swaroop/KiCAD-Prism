@@ -14,6 +14,9 @@ export function placeName(h: ViewHarness, id: string): string {
   return conn ? `${designator(id)} ${conn}` : designator(id);
 }
 
+/** The same in a cell: a connector's own name, without its board. */
+export const placeCode = (h: ViewHarness, id: string): string => [designator(id), endOf(h, id)?.conn?.split(" ").at(-1)].filter(Boolean).join(" ");
+
 /** What can be said of a place's pins; null where a wire just ends. */
 export function pinsOf(h: ViewHarness, id: string): string[] | null {
   const end = endOf(h, id);
@@ -22,10 +25,10 @@ export function pinsOf(h: ViewHarness, id: string): string[] | null {
   return (node && SIDES[node.kind]) ?? null;
 }
 
-export interface Option { value: string; code: string; label: string; detail?: string; /** Someone or something else has it. */ held?: boolean }
+export interface Option { value: string; code: string; label: string; detail?: string; /** Its heading in the list. */ group?: string; /** Someone or something else has it. */ held?: boolean }
 
 const holds = (option: Option, words: string[]) => {
-  const text = `${option.code} ${option.label} ${option.detail ?? ""}`.toLowerCase();
+  const text = `${option.group ?? ""} ${option.code} ${option.label} ${option.detail ?? ""}`.toLowerCase();
   return words.every((w) => text.includes(w));
 };
 
@@ -35,7 +38,11 @@ export function filtered(options: Option[], text: string): Option[] {
   if (!typed) return options;
   const found = options.filter((o) => holds(o, typed.split(/\s+/)));
   const rank = (o: Option) => { const parts = o.code.toLowerCase().split(" "); return parts.includes(typed) ? 0 : parts.some((p) => p.startsWith(typed)) ? 1 : 2; };
-  return [...found].sort((p, q) => rank(p) - rank(q));
+  const best = new Map<string | undefined, number>();
+  for (const o of found) best.set(o.group, Math.min(best.get(o.group) ?? 3, rank(o)));
+  const order = [...best.keys()];
+  // A group stays together, the one with the best match first.
+  return [...found].sort((p, q) => (p.group === q.group ? rank(p) - rank(q) : best.get(p.group)! - best.get(q.group)! || order.indexOf(p.group) - order.indexOf(q.group)));
 }
 
 /** Everything a wire from `from` can go to: what is proposed for it first, its own connector last. */

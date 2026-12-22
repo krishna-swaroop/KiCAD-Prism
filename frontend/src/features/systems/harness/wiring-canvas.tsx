@@ -8,16 +8,20 @@ import { cn } from "@/lib/utils";
 import type { SystemDocument, ViewHarness, ViewWire, WireEnd } from "../api";
 import { focusSoon } from "../focus";
 import { useSvgViewport } from "../use-svg-viewport";
-import { destinations, pinOptions, pinsOf, placeName, placeOptions } from "./destinations";
+import { destinations, pinOptions, pinsOf, placeCode, placeName, placeOptions } from "./destinations";
 import { CARD, HEAD, PART, ROW, TABLE, curve, groupMarks, path, wiringGeometry, type Card, type Part, type Point, type Port, type WiringGeometry } from "./geometry";
 import {
   WIRE_COLOURS, designator, endTitle, leaf, netAt, netsDiffer, pinOf, pointKey, pointName, refusal, samePoint, unconnected, wiresAt, type Refusal,
 } from "./model";
+import type { Missing } from "./missing";
 import { PickList } from "./pick-list";
+import { shortened, shortenedApart } from "./system-wiring-geometry";
 
 interface WiringCanvasProps {
   document: SystemDocument;
   harness: ViewHarness;
+  /** The wires its links still ask for. */
+  missing: readonly Missing[];
   selected: string[];
   /** The pin picked, as `c1/12`. */
   pin: string | null;
@@ -65,20 +69,25 @@ function WirePath({ wire, a, b, selected, faded }: { wire: ViewWire; a: Port; b:
 const clip = (text: string, room: number) => (text.length > room ? `${text.slice(0, room - 1)}…` : text);
 
 /** One cell of a card's connection table. */
-function Cell({ at, name, x, y, w, text, more, editable }: { at: string; name: "to" | "cavity"; x: number; y: number; w: number; text: string; more?: boolean; editable: boolean }) {
+function Cell({ at, name, x, y, w, text, more, open, editable }: { at: string; name: "to" | "cavity"; x: number; y: number; w: number; text: string; more?: boolean; /** Something should be here. */ open?: boolean; editable: boolean }) {
   return (
     <g data-cell={editable ? `${at} ${name}` : undefined} className={cn("group/cell", editable && "cursor-pointer")}>
       <rect x={x} y={y - 9} width={w} height={18} rx={3} className={cn("fill-background/60", editable ? "stroke-border group-hover/cell:stroke-foreground/50" : "stroke-transparent")} />
-      <text x={x + 6} y={y + 4} fontSize={11} className={cn("select-none font-mono", more ? "fill-muted-foreground" : "fill-foreground")}>{clip(text, Math.floor((w - 18) / 6.6))}</text>
+      <text x={x + 6} y={y + 4} fontSize={11} className={cn("select-none", open ? "fill-warning-text" : "font-mono", more ? "fill-muted-foreground" : !open && "fill-foreground")}>{shortened(text, Math.floor((w - 18) / 6.6))}</text>
       {editable ? <path d={`M${x + w - 12} ${y - 1.5}l3 3l3 -3`} fill="none" strokeWidth={1.2} className="stroke-muted-foreground" /> : null}
     </g>
   );
 }
 
-function EndCard({ card, harness, selected, pin, from, moving, faded, canEdit, pending }: {
-  card: Card; harness: ViewHarness; selected: boolean; pin: string | null; from: WireEnd | null; moving: string[]; faded: boolean; canEdit: boolean; pending: Pending | null;
+function EndCard({ card, harness, selected, pin, from, moving, faded, canEdit, pending, asked }: {
+  asked: ReadonlySet<string>; card: Card; harness: ViewHarness; selected: boolean; pin: string | null; from: WireEnd | null; moving: string[]; faded: boolean; canEdit: boolean; pending: Pending | null;
 }) {
   const { end, x, y, side } = card;
+  const netOf = (point: WireEnd) => {
+    const known = pinOf(harness, point);
+    return known && !unconnected(known.net) ? leaf(known.net) : (end.kind === "patch" ? netAt(harness, point) : null) ?? (known?.name === point.cavity ? undefined : known?.name) ?? point.land ?? "";
+  };
+  const short = shortenedApart(card.rows.map((r) => netOf(r.point)), 24);
   const housing = end.part ?? (end.kind === "connector" || end.kind === "patch" ? "No housing" : "No part");
   return (
     <g opacity={faded ? 0.3 : 1}>
@@ -87,7 +96,7 @@ function EndCard({ card, harness, selected, pin, from, moving, faded, canEdit, p
         <text x={x + 10} y={y + 17} fontSize={12} className="select-none fill-foreground font-semibold">
           {end.designator}<tspan dx={6} className="font-normal">{clip(endTitle(end), 26)}</tspan>
         </text>
-        <text x={x + 10} y={y + 32} fontSize={10} className={cn("select-none", end.part ? "fill-muted-foreground" : "fill-warning")}>{clip(housing, 36)}</text>
+        <text x={x + 10} y={y + 32} fontSize={10} className={cn("select-none", end.part ? "fill-muted-foreground" : "fill-warning-text")}>{clip(housing, 36)}</text>
         <line x1={x} x2={x + CARD} y1={y + HEAD - 20} y2={y + HEAD - 20} className="stroke-border" />
         {([["Pin", TABLE.pin], ["Net", TABLE.net], ["To", TABLE.to.x + 6], ["Pin", TABLE.cavity.x + 6]] as const).map(([title, at]) => (
           <text key={at} x={x + at} y={y + HEAD - 7} fontSize={10} className="select-none fill-muted-foreground">{title}</text>
@@ -97,12 +106,12 @@ function EndCard({ card, harness, selected, pin, from, moving, faded, canEdit, p
         const known = pinOf(harness, point);
         const wires = wiresAt(harness, point);
         const ok = from !== null && !refusal(harness, from, point, moving);
-        const net = known && !unconnected(known.net) ? leaf(known.net) : (end.kind === "patch" ? netAt(harness, point) : null) ?? known?.name ?? point.land ?? "";
         const picked = pin === pointKey(point);
         const [to, ...others] = destinations(harness, point);
         const place = pending && samePoint(pending.from, point) ? pending.at : to?.to.at;
         const cavity = place === to?.to.at ? to?.to.cavity ?? to?.to.land : undefined;
-        const [first, second] = others.length ? [`${others.length + 1} wires`, ""] : [place ? placeName(harness, place) : "", cavity ?? ""];
+        const open = !wires.length && !place && asked.has(pointKey(point));
+        const [first, second] = others.length ? [`${others.length + 1} wires`, ""] : [place ? placeCode(harness, place) : open ? "Not wired" : "", cavity ?? ""];
         return (
           <g key={pointKey(point)} data-point={pointKey(point)} className="cursor-crosshair" opacity={from && !ok && !samePoint(from, point) ? 0.35 : 1}>
             <title>{[pointName(point), known?.net, known?.reserved ? "Reserved" : null].filter(Boolean).join("  ")}</title>
@@ -110,10 +119,10 @@ function EndCard({ card, harness, selected, pin, from, moving, faded, canEdit, p
             <text x={x + TABLE.pin} y={at + 4} fontSize={11} className="select-none fill-foreground font-mono">{point.cavity ?? ""}</text>
             <text x={x + TABLE.net} y={at + 4} fontSize={11}
               className={cn("select-none", known?.reserved ? "fill-muted-foreground line-through" : unconnected(known?.net) && end.kind !== "patch" ? "fill-muted-foreground" : "fill-foreground")}>
-              {clip(net, 24)}
+              {short.get(netOf(point))}
             </text>
             {/* A shield's landing and a pin with several wires are changed on the wire. */}
-            <Cell at={pointKey(point)} name="to" x={x + TABLE.to.x} y={at} w={TABLE.to.w} text={first} more={others.length > 0} editable={canEdit && !others.length && !point.land} />
+            <Cell at={pointKey(point)} name="to" x={x + TABLE.to.x} y={at} w={TABLE.to.w} text={first} open={open} more={others.length > 0} editable={canEdit && !others.length && !point.land} />
             <Cell at={pointKey(point)} name="cavity" x={x + TABLE.cavity.x} y={at} w={TABLE.cavity.w} text={second}
               editable={canEdit && !others.length && !point.land && !!place && pinsOf(harness, place) !== null} />
             <circle cx={side > 0 ? x + CARD : x} cy={at} r={ok ? 6 : 4} strokeWidth={1.5}
@@ -166,15 +175,20 @@ function PartMark({ part: { node, x, y }, harness, selected, from, faded }: { pa
 }
 
 /** Everything but the wire being drawn, so a drag does not draw it all again. */
-const Drawing = memo(function Drawing({ harness, g, selected, pin, lit, from, moving, canEdit, pending }: {
-  harness: ViewHarness; g: WiringGeometry; selected: string[]; pin: string | null; lit: ReadonlySet<string> | null; from: WireEnd | null; moving: string[];
+const Drawing = memo(function Drawing({ missing, harness, g, selected, pin, lit, from, moving, canEdit, pending }: {
+  missing: readonly Missing[]; harness: ViewHarness; g: WiringGeometry; selected: string[]; pin: string | null; lit: ReadonlySet<string> | null; from: WireEnd | null; moving: string[];
   canEdit: boolean; pending: Pending | null;
 }) {
   const picked = new Set(selected);
   const off = (id: string) => lit !== null && !lit.has(id);
   const touched = new Set(lit ? harness.wires.filter((w) => lit.has(w.id)).flatMap((w) => [w.a.at, w.b.at]) : []);
+  const asked = useMemo(() => new Set(missing.flatMap((m) => [pointKey(m.a), pointKey(m.b)])), [missing]);
   return (
     <>
+      {missing.map((m) => {
+        const [a, b] = [g.ports.get(pointKey(m.a)), g.ports.get(pointKey(m.b))];
+        return a && b ? <path key={m.id} d={path(curve(a, b))} fill="none" pointerEvents="none" opacity={lit ? 0.15 : 1} strokeWidth={1.25} strokeDasharray="3 5" className="stroke-muted-foreground" /> : null;
+      })}
       {harness.wires.map((w) => {
         const [a, b] = [g.ports.get(pointKey(w.a)), g.ports.get(pointKey(w.b))];
         return a && b ? <WirePath key={w.id} wire={w} a={a} b={b} selected={picked.has(w.id)} faded={off(w.id) || moving.includes(w.id)} /> : null;
@@ -191,7 +205,7 @@ const Drawing = memo(function Drawing({ harness, g, selected, pin, lit, from, mo
         );
       })}
       {g.cards.map((c) => (
-        <EndCard key={c.end.id} card={c} harness={harness} selected={picked.has(c.end.id)} pin={pin} from={from} moving={moving} faded={lit !== null && !touched.has(c.end.id)}
+        <EndCard key={c.end.id} asked={asked} card={c} harness={harness} selected={picked.has(c.end.id)} pin={pin} from={from} moving={moving} faded={lit !== null && !touched.has(c.end.id)}
           canEdit={canEdit} pending={pending?.from.at === c.end.id ? pending : null} />
       ))}
       {g.parts.map((p) => <PartMark key={p.node.id} part={p} harness={harness} selected={picked.has(p.node.id)} from={from} faded={lit !== null && !touched.has(p.node.id)} />)}
@@ -210,7 +224,7 @@ interface Pending { from: WireEnd; at: string }
 
 /** The harness pin by pin, each connector a table of where its wires go. Pick a connector and a pin there, or drag from a free pin to draw a wire, from a wired one to move its wires. */
 export function WiringCanvas(props: WiringCanvasProps) {
-  const { document, harness, selected, pin, lit, canEdit, cancelled } = props;
+  const { document, harness, missing, selected, pin, lit, canEdit, cancelled } = props;
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [drag, setDrag] = useState<{ value: Drag; epoch: number } | null>(null);
   const [refused, setRefused] = useState<{ apply: (extra: { shared?: true; note?: string }) => void; why: Refusal; left: number; top: number; epoch: number } | null>(null);
@@ -224,8 +238,8 @@ export function WiringCanvas(props: WiringCanvasProps) {
     if (live?.kind !== "item" || !live.moved) return document;
     return { ...document, layout: { ...document.layout, [`${harness.id}/${live.id}`]: { ...document.layout?.[`${harness.id}/${live.id}`], ...live.at } } };
   }, [document, harness.id, live]);
-  const g = useMemo(() => wiringGeometry(placed, harness, open), [placed, harness, open]);
-  const settled = useMemo(() => wiringGeometry(document, harness, open).bounds, [document, harness, open]);
+  const g = useMemo(() => wiringGeometry(placed, harness, open, missing), [placed, harness, open, missing]);
+  const settled = useMemo(() => wiringGeometry(document, harness, open, missing).bounds, [document, harness, open, missing]);
   const { host, size, camera, setCamera, world, viewBox } = useSvgViewport(settled, {
     scrollPans: true,
     fitRequest: props.fitRequest, minZoom: 0.1, maxZoom: 4, fitPadding: 0.95, maxFitZoom: 1.2, ignoreWheelSelector: "[data-overlay]",
@@ -384,14 +398,14 @@ export function WiringCanvas(props: WiringCanvasProps) {
       }}>
       {viewBox ? (
         <svg className="absolute inset-0 size-full" viewBox={viewBox}>
-          <Drawing harness={harness} g={g} selected={selected} pin={pin} lit={lit} from={still.from} moving={still.moving} canEdit={canEdit} pending={pending} />
+          <Drawing missing={missing} harness={harness} g={g} selected={selected} pin={pin} lit={lit} from={still.from} moving={still.moving} canEdit={canEdit} pending={pending} />
           {ghost ? anchors.map((a, i) => (
             <path key={i} d={path(curve(a, ends || { ...ghost.at, dir: 0 }))} fill="none" pointerEvents="none" strokeWidth={3} strokeDasharray="8 5"
-              className={why ? "stroke-destructive" : differs ? "stroke-warning" : "stroke-primary"} />
+              className={why ? "stroke-red-600 dark:stroke-red-400" : differs ? "stroke-warning" : "stroke-primary"} />
           )) : null}
           {ghost && camera ? (
             <text x={ghost.at.x + 14 / camera.zoom} y={ghost.at.y - 12 / camera.zoom} fontSize={12 / camera.zoom} pointerEvents="none"
-              className={cn("font-medium", why ? "fill-destructive" : differs ? "fill-warning" : "fill-foreground")}>{label}</text>
+              className={cn("font-medium", why ? "fill-red-600 dark:fill-red-400" : differs ? "fill-warning-text" : "fill-foreground")}>{label}</text>
           ) : null}
         </svg>
       ) : null}
@@ -420,7 +434,7 @@ export function WiringCanvas(props: WiringCanvasProps) {
       {blocked ? (
         <div data-overlay role="alert" className="absolute z-10 flex items-center gap-2 rounded-md border bg-popover px-2.5 py-1.5 text-xs shadow-md"
           style={{ left: Math.max(8, Math.min(blocked.left + 10, (host.current?.clientWidth ?? 600) - 360)), top: blocked.top + 10 }}>
-          <span className="text-destructive">{blocked.why.message}</span>
+          <span className="text-red-600 dark:text-red-400">{blocked.why.message}</span>
           {blocked.why.fix === "share" ? <Button size="xs" variant="outline" onClick={() => override({ shared: true })}>Share pin</Button> : null}
           {blocked.why.fix === "note" ? (
             <Input ref={focusSoon} className="h-6 w-44" aria-label="Reason" placeholder="Reason" value={note} maxLength={500} onChange={(event) => setNote(event.target.value)}

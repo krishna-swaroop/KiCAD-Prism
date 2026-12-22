@@ -1,18 +1,17 @@
 /** Inputs of the harness rail. Each saves when it is left; empty takes the value away and shows what is inherited. */
-import { useState, type FocusEvent, type ReactNode } from "react";
-import { Plus, Search, X } from "lucide-react";
+import { useRef, useState, type FocusEvent, type ReactNode } from "react";
+import { Search, X } from "lucide-react";
 
 import { AsyncSearchPicker } from "@/components/workspace/async-search-picker";
 import { listComponents } from "@/components/workspace/catalog-client";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 import { cn } from "@/lib/utils";
 
 import type { Fitting, ViewPart } from "../api";
-import { Row, Section } from "../rail-parts";
+import { AddMenu, Row, Section } from "../rail-parts";
 import { WIRE_COLOURS } from "./model";
 import { WireSwatch } from "./wire-table";
 
@@ -23,6 +22,12 @@ interface FieldProps<T> {
   /** What it takes when empty. */
   inherited?: string;
   unit?: string;
+  /** Said in the empty field when something waits for it. */
+  missing?: string;
+  /** The label, when it is more than text. */
+  name?: ReactNode;
+  /** Without a label beside it. */
+  bare?: boolean;
   disabled: boolean;
   onSave: (value: T | null) => void;
 }
@@ -31,36 +36,46 @@ interface FieldProps<T> {
 const within = (event: FocusEvent<HTMLElement>) => event.relatedTarget instanceof Element
   && (event.currentTarget.contains(event.relatedTarget) || event.relatedTarget.closest("[data-radix-popper-content-wrapper]") !== null);
 
-const INPUT = "h-7 w-full px-2.5 text-xs";
+/** No border until it is pointed at or typed in. */
+const INPUT = "h-7 w-full border-transparent bg-input/30 px-2.5 text-xs shadow-none hover:border-input focus-visible:border-ring aria-invalid:border-destructive disabled:opacity-100 disabled:hover:border-transparent dark:bg-input/30";
 
-export function TextField({ label, value, mixed, inherited, unit, disabled, onSave, parse, mono, tool }: FieldProps<string> & {
+/** On to the next field of a list of them, or out. */
+function leave(input: HTMLInputElement) {
+  const all = [...(input.closest("[data-fields]")?.querySelectorAll<HTMLInputElement>("input:not(:disabled)") ?? [])];
+  const next = all[all.indexOf(input) + 1];
+  if (next) { next.focus(); next.select(); } else input.blur();
+}
+
+export function TextField({ label, name, bare, missing, value, mixed, inherited, unit, disabled, onSave, parse, mono, tool }: FieldProps<string> & {
   /** Null refuses what was typed. */
   parse?: (text: string) => string | null; mono?: boolean; /** A button inside the input, given what is typed in it. */ tool?: (text: string) => ReactNode;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [wrong, setWrong] = useState(false);
-  const save = () => {
-    if (draft === null) return;
+  // Enter saves and then leaves the field, which must not save again.
+  const saved = useRef(false);
+  const save = (): boolean => {
+    if (draft === null) return true;
     const text = draft.trim();
     const next = text && parse ? parse(text) : text;
-    if (next === null) { setWrong(true); return; }
+    if (next === null) { setWrong(true); return false; }
     setDraft(null);
     if (next !== (value ?? "") || (mixed && next)) onSave(next || null);
+    return true;
   };
-  return (
-    <Row label={label}>
-      <div className="relative w-full" onBlur={(event) => { if (!within(event)) save(); }}>
-        <Input className={cn(INPUT, "tabular-nums", mono && "font-mono", tool ? "pr-8" : unit && "pr-10")} aria-label={label} aria-invalid={wrong || undefined} disabled={disabled} maxLength={120}
-          value={draft ?? value ?? ""} placeholder={mixed ? "Mixed" : inherited} onChange={(event) => { setDraft(event.target.value); setWrong(false); }}
+  const field = (
+      <div className="relative w-full" onBlur={(event) => { if (!saved.current && !within(event)) save(); }}>
+        <Input className={cn(INPUT, "tabular-nums", mono && "font-mono", tool ? "pr-8" : unit && "pr-10", missing && !mixed && !inherited && "placeholder:font-sans placeholder:text-warning-text")} aria-label={label} aria-invalid={wrong || undefined} disabled={disabled} maxLength={120}
+          value={draft ?? value ?? ""} placeholder={mixed ? "Mixed" : inherited ?? missing} onChange={(event) => { setDraft(event.target.value); setWrong(false); }}
           onKeyDown={(event) => {
-            if (event.key === "Enter") { save(); event.currentTarget.blur(); }
+            if (event.key === "Enter" && save()) { saved.current = true; leave(event.currentTarget); saved.current = false; }
             if (event.key === "Escape") { event.stopPropagation(); setDraft(null); setWrong(false); }
           }} />
         {tool ? <span className="absolute inset-y-0 right-0.5 flex items-center">{tool(draft ?? value ?? "")}</span>
           : unit ? <span className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-muted-foreground">{unit}</span> : null}
       </div>
-    </Row>
   );
+  return bare ? field : <Row label={name ?? label}>{field}</Row>;
 }
 
 export function NumberField({ min = 0, max = 1_000_000, whole, onSave, value, ...rest }: FieldProps<number> & { min?: number; max?: number; whole?: boolean }) {
@@ -126,18 +141,16 @@ export function PartField({ offered = [], ...props }: FieldProps<string> & { off
     <>
       <TextField key={props.value ?? ""} {...props} mono tool={props.disabled ? undefined : (text) => <PartSearch id={`part-${props.label}`} suggest={text} onPick={props.onSave} />} />
       {!props.disabled && !props.value && open.length ? (
-        <Row label="">
-          <div className="flex flex-wrap gap-1">
-            {open.slice(0, 4).map((p) => <Button key={p.componentId} size="xs" variant="outline" className="font-mono" title={p.name ?? undefined} onClick={() => props.onSave(p.mpn)}>{p.mpn}</Button>)}
-          </div>
-        </Row>
+        <div className="flex flex-wrap justify-end gap-1 py-1">
+          {open.slice(0, 4).map((p) => <Button key={p.componentId} size="xs" variant="outline" className="font-mono" title={p.name ?? undefined} onClick={() => props.onSave(p.mpn)}>{p.mpn}</Button>)}
+        </div>
       ) : null}
     </>
   );
 }
 
 /** Several parts to choose from, such as an end's contacts. */
-export function PartList({ label, values, disabled, onSave }: { label: string; values: string[]; disabled: boolean; onSave: (values: string[]) => void }) {
+export function PartList({ label, values, missing, disabled, onSave }: { label: string; missing?: string; values: string[]; disabled: boolean; onSave: (values: string[]) => void }) {
   const [text, setText] = useState("");
   const add = (mpn: string) => { const next = mpn.trim(); setText(""); if (next && !values.includes(next)) onSave([...values, next]); };
   return (
@@ -151,7 +164,7 @@ export function PartList({ label, values, disabled, onSave }: { label: string; v
       {disabled && values.length ? null : (
         <Row label={values.length ? "" : label}>
           <div className="relative w-full" onBlur={(event) => { if (!within(event)) add(text); }}>
-            <Input className={cn(INPUT, "pr-8 font-mono")} aria-label={`Add to ${label}`} placeholder={values.length ? "Add another" : undefined} disabled={disabled} value={text} maxLength={120}
+            <Input className={cn(INPUT, "pr-8 font-mono", missing && !values.length && "placeholder:font-sans placeholder:text-warning-text")} aria-label={`Add to ${label}`} placeholder={values.length ? "Add another" : missing} disabled={disabled} value={text} maxLength={120}
               onChange={(event) => setText(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") add(text); }} />
             {disabled ? null : <span className="absolute inset-y-0 right-0.5 flex items-center"><PartSearch id={`list-${label}`} suggest={text} onPick={add} /></span>}
           </div>
@@ -163,29 +176,44 @@ export function PartList({ label, values, disabled, onSave }: { label: string; v
 
 const named = (kind: string) => kind.charAt(0).toUpperCase() + kind.slice(1);
 
-/** Backshells, boots, braid and the like, as a section of their own. */
-export function Fittings({ title, kinds, values, disabled, cut, onSave }: {
-  title: string; kinds: string[]; values: Fitting[]; disabled: boolean; /** The length one takes when none is typed; absent for parts that have none. */ cut?: string; onSave: (values: Fitting[] | null) => void;
+/** Backshells, boots, braid and the like. */
+export function FittingRows({ values, disabled, cut, onSave }: {
+  values: Fitting[]; disabled: boolean; /** The length one takes when none is typed; absent for parts that have none. */ cut?: string; onSave: (values: Fitting[] | null) => void;
 }) {
   const save = (next: Fitting[]) => onSave(next.length ? next : null);
   const put = (i: number, patch: { [K in keyof Fitting]?: Fitting[K] | null }) => save(values.map((f, j) => (
     j === i ? Object.fromEntries(Object.entries({ ...f, ...patch }).filter(([, v]) => v !== null)) as unknown as Fitting : f)));
+  return values.map((f, i) => (
+    <Removable key={`${i}/${f.kind}`} what={f.kind} disabled={disabled} onRemove={() => save(values.filter((_, j) => j !== i))}>
+      <PartField label={named(f.kind)} inherited="Part" value={f.part} disabled={disabled} onSave={(part) => put(i, { part })} />
+      {cut === undefined ? null : <NumberField label={`${named(f.kind)} length`} name="Length" unit="mm" value={f.lengthMm} inherited={cut} disabled={disabled} onSave={(lengthMm) => put(i, { lengthMm })} />}
+    </Removable>
+  ));
+}
+
+/** Rows that can be taken away again. */
+export function Removable({ what, disabled, onRemove, children }: { what: string; disabled: boolean; onRemove: () => void; children: ReactNode }) {
   return (
-    <Section title={title} action={disabled ? null : (
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild><Button size="icon-xs" variant="ghost" title="Add" aria-label={`Add to ${title.toLowerCase()}`}><Plus /></Button></DropdownMenuTrigger>
-        <DropdownMenuContent align="end">{kinds.map((kind) => <DropdownMenuItem key={kind} onSelect={() => save([...values, { kind }])}>{named(kind)}</DropdownMenuItem>)}</DropdownMenuContent>
-      </DropdownMenu>
-    )}>
-      {values.map((f, i) => (
-        <div key={`${i}/${f.kind}`} className="flex items-start gap-0.5">
-          <div className="min-w-0 flex-1">
-            <PartField label={named(f.kind)} inherited="Part" value={f.part} disabled={disabled} onSave={(part) => put(i, { part })} />
-            {cut === undefined ? null : <NumberField label="Length" unit="mm" value={f.lengthMm} inherited={cut} disabled={disabled} onSave={(lengthMm) => put(i, { lengthMm })} />}
-          </div>
-          {disabled ? null : <Button size="icon-xs" variant="ghost" className="-mr-1.5 mt-1" title="Remove" aria-label={`Remove ${f.kind}`} onClick={() => save(values.filter((_, j) => j !== i))}><X /></Button>}
-        </div>
-      ))}
+    <div className="flex items-start gap-0.5">
+      <div className="min-w-0 flex-1">{children}</div>
+      {disabled ? null : <Button size="icon-xs" variant="ghost" className="-mr-1.5 mt-1 text-muted-foreground" title="Remove" aria-label={`Remove ${what}`} onClick={onRemove}><X /></Button>}
+    </div>
+  );
+}
+
+export const fittingChoices = (kinds: string[]) => kinds.map((kind) => ({ key: kind, name: named(kind) }));
+
+export function Coverings({ kinds, values, disabled, cut, onSave }: { kinds: string[]; values: Fitting[]; disabled: boolean; cut: string; onSave: (values: Fitting[] | null) => void }) {
+  if (disabled && !values.length) return null;
+  return (
+    <Section title="Coverings" action={disabled ? null : <AddMenu label="Add a covering" choices={fittingChoices(kinds)} onAdd={(kind) => onSave([...values, { kind }])} />}>
+      <FittingRows values={values} disabled={disabled} cut={cut} onSave={onSave} />
     </Section>
   );
+}
+
+/** Fields that stay away until they are added or have a value. */
+export function useAdded(): [(key: string) => boolean, (key: string) => void] {
+  const [added, setAdded] = useState<ReadonlySet<string>>(new Set());
+  return [(key) => added.has(key), (key) => setAdded(new Set([...added, key]))];
 }

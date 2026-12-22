@@ -4,6 +4,7 @@ import type { Op, SystemDocument } from "../api";
 import { changesBetween, preview, undoOps } from "../working-copy";
 import { holdPlaces, placesOf, wiringModel } from "./system-wiring-geometry";
 import { addPatch, direct, dropOnto, legsOf, reroute, strandsOf, takeOut, waysOnto, wireOps, type LinkPin, type Routed } from "./route";
+import { missingIn, wireEach } from "./missing";
 import { linkOf } from "./stretches";
 
 const PINS: LinkPin[] = [{ a: "1", b: "4", net: "CAN_P" }, { a: "2", b: "5", net: "CAN_N" }, { a: "3", b: "6", net: "GND" }];
@@ -111,4 +112,15 @@ it("leaves everything where it is when a link is dropped", () => {
   expect([way(drop.after, "l1"), way(drop.after, "l2")]).toEqual([["a>b h1"], ["a>b h1"]]);
   const kept = preview(drop.after, holdPlaces(START, model, drop.after));
   expect(placesOf(kept, wiringModel(kept, pins))).toEqual(places);
+});
+
+it("knows which pins of a harness its links still want joined, and makes just those", () => {
+  const some = preview(deck, wireEach(deck, pins, [{ link: "l1", pin: "2" }], "h1").ops);
+  const left = (document: SystemDocument, id: string) => missingIn(document, document.harnesses!.find((h) => h.id === id) as never, wiringModel(document, pins).runs, pins);
+  expect(left(some, "h1").map((m) => [m.pin, m.net, m.a.cavity, m.b.cavity])).toEqual([["1", "CAN_P", "1", "1"], ["3", "GND", "3", "3"]]);
+  expect(left(some, "h2")).toHaveLength(3);
+  const all = preview(some, wireEach(some, pins, left(some, "h1"), "h1").ops);
+  expect(left(all, "h1")).toEqual([]);
+  const ids = all.harnesses!.find((h) => h.id === "h1")!.wires!.map((w) => w.id);
+  expect(new Set(ids).size).toBe(3);
 });

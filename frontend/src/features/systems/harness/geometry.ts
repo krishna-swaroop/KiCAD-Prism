@@ -1,5 +1,6 @@
 /** Where the wiring view draws each end, part and wire. Pixels at zoom 1. */
 import type { SystemDocument, ViewEnd, ViewHarness, ViewNode, WireEnd } from "../api";
+import type { Missing } from "./missing";
 import { pointKey, SIDES } from "./model";
 import { endsOf } from "./stretches";
 
@@ -7,7 +8,7 @@ export const ROW = 22;
 export const HEAD = 58;
 export const CARD = 372;
 /** A card's columns, from its left edge: pin, net, then where its wire goes. */
-export const TABLE = { pin: 14, net: 52, to: { x: 206, w: 84 }, cavity: { x: 294, w: 64 } };
+export const TABLE = { pin: 14, net: 52, to: { x: 212, w: 78 }, cavity: { x: 294, w: 64 } };
 export const PART = { w: 76, h: 26 };
 const GAP = 36;
 const COLUMN = 360;
@@ -19,12 +20,12 @@ export interface Card { end: ViewEnd; x: number; y: number; h: number; side: 1 |
 export interface Part { node: ViewNode; x: number; y: number }
 export interface WiringGeometry { cards: Card[]; parts: Part[]; ports: Map<string, Port>; bounds: { x: number; y: number; w: number; h: number } }
 
-/** The pins a card lists: those wired or proposed, or all when it is open or has none. */
-function rowsOf(h: ViewHarness, end: ViewEnd, open: boolean): { points: WireEnd[]; hidden: number } {
+/** The pins a card lists: those wired, asked for or proposed, or all when it is open or has none. */
+function rowsOf(h: ViewHarness, end: ViewEnd, open: boolean, missing: readonly Missing[]): { points: WireEnd[]; hidden: number } {
   const lands = h.wires.flatMap((w) => [w.a, w.b]).filter((e) => e.at === end.id && e.land);
   const extra = [...new Map(lands.map((e) => [pointKey(e), e])).values()];
   if (end.kind === "terminal" || end.kind === "lead") return { points: [{ at: end.id }], hidden: 0 };
-  const proposed = new Set(h.proposed.flatMap((p) => [pointKey(p.a), pointKey(p.b)]));
+  const proposed = new Set([...h.proposed, ...missing].flatMap((p) => [pointKey(p.a), pointKey(p.b)]));
   const all = end.pins.map((p) => ({ at: end.id, cavity: p.number }));
   const used = all.filter((e, i) => end.pins[i].wires.length > 0 || proposed.has(pointKey(e)));
   const shown = open || !used.length ? all : used;
@@ -44,12 +45,12 @@ function columns(document: SystemDocument, h: ViewHarness): Map<string, number> 
   return out;
 }
 
-export function wiringGeometry(document: SystemDocument, h: ViewHarness, open: ReadonlySet<string>): WiringGeometry {
+export function wiringGeometry(document: SystemDocument, h: ViewHarness, open: ReadonlySet<string>, missing: readonly Missing[] = []): WiringGeometry {
   const column = columns(document, h);
   const middle = COLUMN;
   const heights = [0, 0, 0];
   const cards = h.ends.map((end): Card => {
-    const { points, hidden } = rowsOf(h, end, open.has(end.id));
+    const { points, hidden } = rowsOf(h, end, open.has(end.id), missing);
     const height = HEAD + points.length * ROW + (hidden ? ROW : 0) + 6;
     const c = column.get(end.id)!;
     const own = document.layout?.[`${h.id}/${end.id}`];

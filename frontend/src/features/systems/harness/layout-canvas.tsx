@@ -247,7 +247,7 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
             return (
               <g key={`${a} ${b}`} pointerEvents="none" opacity={dimmed(carried)}>
                 <path d={line(p, q)} strokeWidth={1.5} strokeDasharray="6 5" className="stroke-warning" />
-                <text x={(p.x + q.x) / 2} y={(p.y + q.y) / 2 - 6} fontSize={11} textAnchor="middle" style={HALO} className="select-none fill-warning stroke-background">{carried.length}</text>
+                <text x={(p.x + q.x) / 2} y={(p.y + q.y) / 2 - 6} fontSize={11} textAnchor="middle" style={HALO} className="select-none fill-warning-text stroke-background">{carried.length}</text>
               </g>
             );
           })}
@@ -346,7 +346,7 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
             return (
               <text key={b.id} data-item={b.id} transform={`translate(${(from.x + to.x) / 2} ${(from.y + to.y) / 2}) rotate(${angle})`} y={-clear} fontSize={12} textAnchor="middle" style={HALO}
                 opacity={dimmed(b.wires)} className="cursor-pointer select-none stroke-background tabular-nums">
-                <tspan className={cn("font-medium", routed !== null ? "fill-primary" : problem || b.lengthMm === undefined ? "fill-warning" : "fill-foreground")}>{length}</tspan>
+                <tspan className={cn("font-medium", routed !== null ? "fill-primary" : problem || b.lengthMm === undefined ? "fill-warning-text" : "fill-foreground")}>{length}</tspan>
                 <tspan className="fill-muted-foreground">{rest}</tspan>
               </text>
             );

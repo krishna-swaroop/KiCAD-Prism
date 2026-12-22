@@ -1,24 +1,23 @@
 import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { Maximize2, Minus, Plus } from "lucide-react";
+import { Ban, Maximize2, Minus, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-import { connectionName, type Op, type SystemDocument, type ViewHarness } from "../api";
+import { connectionName, type DocumentPatch, type Op, type SystemDocument } from "../api";
 import { useSvgViewport } from "../use-svg-viewport";
 import type { Point } from "./geometry";
 import { WIRE_COLOURS } from "./model";
 import { addPatch, dropOnto, type LinkPins, type Target } from "./route";
 import {
-  holdPlaces, offsetOf, placesOf, runBand, runPath, sizeOf, systemGeometry, wiringModel, PITCH, type CardKey, type Run, type RunLine, type SystemCard, type SystemWiringGeometry, type WiringModel,
+  holdPlaces, netRows, offsetOf, placesOf, runBand, runPath, shortened, shortenedApart, sizeOf, systemGeometry, wiringModel, PITCH, type CardKey, type Run, type RunLine, type SystemCard, type SystemWiringGeometry, type WiringModel,
 } from "./system-wiring-geometry";
 
 interface SystemWiringProps {
   document: SystemDocument;
   model: WiringModel;
   pins: LinkPins;
-  harnesses: ViewHarness[];
   selected: string[];
   /** The wires a followed net crosses, by harness; the rest fades. */
   lit: ReadonlyMap<string, ReadonlySet<string>> | null;
@@ -61,13 +60,13 @@ function Labels({ run, line }: { run: Run; line: RunLine }) {
   const { d } = line;
   const [near, far] = d > 0 ? ["start", "end"] as const : ["end", "start"] as const;
   return (
-    <g fontSize={4.6} pointerEvents="none" className="select-none fill-foreground stroke-background font-mono" strokeWidth={2.4} strokeLinejoin="round" style={{ paintOrder: "stroke" }}>
+    <g fontSize={4.6} pointerEvents="none" className={cn("select-none fill-foreground font-mono", run.harness ? "stroke-jacket" : "stroke-background")} strokeWidth={2.4} strokeLinejoin="round" style={{ paintOrder: "stroke" }}>
       {run.strands.map((s, i) => {
         const off = offsetOf(i, run.strands.length) + 1.6;
         return (
           <g key={i}>
-            <text x={line.x1 + d * 3} y={line.y1 + off} textAnchor={near}><tspan className="fill-muted-foreground">{s.a}</tspan><tspan dx={3}>{s.net}</tspan></text>
-            <text x={line.x2 - d * 3} y={line.y2 + off} textAnchor={far}>{run.b.startsWith("c:") && d > 0 ? <tspan>{s.net}</tspan> : null}<tspan dx={3} className="fill-muted-foreground">{s.b}</tspan>{run.b.startsWith("c:") && d < 0 ? <tspan dx={3}>{s.net}</tspan> : null}</text>
+            <text x={line.x1 + d * 3} y={line.y1 + off} textAnchor={near}><tspan className="fill-muted-foreground">{s.a}</tspan><tspan dx={3}>{run.a.startsWith("c:") ? s.ends?.[0] ?? s.net : s.net}</tspan></text>
+            <text x={line.x2 - d * 3} y={line.y2 + off} textAnchor={far}>{run.b.startsWith("c:") && d > 0 ? <tspan>{s.ends?.[1] ?? s.net}</tspan> : null}<tspan dx={3} className="fill-muted-foreground">{s.b}</tspan>{run.b.startsWith("c:") && d < 0 ? <tspan dx={3}>{s.ends?.[1] ?? s.net}</tspan> : null}</text>
           </g>
         );
       })}
@@ -75,61 +74,103 @@ function Labels({ run, line }: { run: Run; line: RunLine }) {
   );
 }
 
-/** The wires of one stretch: made ones in their colours, the others dashed. One path a colour, however many wires. */
-function Wires({ run, line, lit = null, fresh = false }: { run: Run; line: RunLine; lit?: ReadonlySet<string> | null; /** Not stored yet. */ fresh?: boolean }) {
+type Look = "rest" | "faded" | "traced" | "fresh" | "missing";
+/** Wires that look alike, as one path a colour however many there are. */
+function WireSet({ run, line, picks, look, far }: { run: Run; line: RunLine; picks: number[]; look: Look; /** Too small to show more than a line. */ far?: boolean }) {
   const n = run.strands.length;
-  const groups = new Map<string, { d: string; colour?: string; stripe?: string; faded: boolean }>();
-  let [open, shut] = ["", ""];
-  run.strands.forEach((s, i) => {
+  let [cased, plain, open] = ["", "", ""];
+  const [colours, stripes] = [new Map<string, string>(), new Map<string, string>()];
+  for (const i of picks) {
+    const { wire, done } = run.strands[i];
     const d = runPath(line, offsetOf(i, n));
-    const faded = lit !== null && !(s.wire && lit.has(s.wire.id));
-    if (!s.done) { if (faded) shut += d; else open += d; return; }
-    const key = `${s.wire?.color} ${s.wire?.stripe} ${faded}`;
-    const group = groups.get(key) ?? { d: "", colour: colourOf(s.wire?.color), stripe: colourOf(s.wire?.stripe), faded };
-    group.d += d;
-    groups.set(key, group);
-  });
+    const [colour, stripe] = [colourOf(wire?.color), colourOf(wire?.stripe)];
+    if (!done) open += d;
+    else if (!colour) plain += d;
+    else {
+      cased += d;
+      colours.set(colour, (colours.get(colour) ?? "") + d);
+      if (stripe) stripes.set(stripe, (stripes.get(stripe) ?? "") + d);
+    }
+  }
+  const made = cased + plain;
+  if (look === "fresh") {
+    return (
+      <>
+        {made ? <path d={made} className="stroke-primary" strokeWidth={2} /> : null}
+        {open ? <path d={open} className="stroke-primary" strokeWidth={1.75} strokeDasharray="3 5" /> : null}
+      </>
+    );
+  }
+  const traced = look === "traced";
+  return (
+    <>
+      <g opacity={look === "faded" ? 0.15 : look === "missing" ? 0.22 : 1}>
+        {traced && made ? <><path d={made} className="stroke-jacket" strokeWidth={8} /><path d={made} className="stroke-trace" strokeWidth={6} /></> : null}
+        {cased && !traced ? <path d={cased} className="stroke-casing" strokeWidth={4.4} /> : null}
+        {[...colours].map(([c, d]) => <path key={c} d={d} stroke={c} strokeWidth={traced ? 2.4 : 3.2} />)}
+        {[...stripes].map(([c, d]) => <path key={c} d={d} stroke={c} strokeWidth={1.3} strokeDasharray="7 7" />)}
+        {plain && far && !traced ? <path d={plain} className="stroke-muted-foreground" strokeWidth={1.25} /> : null}
+        {plain && !(far && !traced) ? (
+          <>
+            {traced ? null : <path d={plain} className="stroke-casing" strokeWidth={3.2} />}
+            <path d={plain} className={run.harness ? "stroke-jacket" : "stroke-background"} strokeWidth={1.6} />
+          </>
+        ) : null}
+        {open && look !== "missing" ? <path d={open} className="stroke-muted-foreground" strokeWidth={1.25} strokeDasharray="3 5" /> : null}
+      </g>
+      {open && look === "missing" ? <path d={open} className="stroke-missing" strokeWidth={2} strokeDasharray="3 5" /> : null}
+    </>
+  );
+}
+
+const crosses = (run: Run, i: number, lit: ReadonlySet<string>) => { const { wire } = run.strands[i]; return !!wire && lit.has(wire.id); };
+
+/** The wires of one stretch: made ones in their colours, the others dashed. */
+function Wires({ run, line, lit = null, look = "rest", far }: { far?: boolean; run: Run; line: RunLine; lit?: ReadonlySet<string> | null; look?: "rest" | "fresh" | "missing" }) {
+  if (run.unread) return <path d={runBand(line, 0, -3)} pointerEvents="none" className="animate-pulse fill-muted-foreground/30 motion-reduce:animate-none" />;
+  if (!run.strands.length) return <path d={runBand(line, 0, -3)} fill="none" pointerEvents="none" className={look === "fresh" ? "stroke-primary" : "stroke-muted-foreground"} strokeWidth={1.25} strokeDasharray="2 4" />;
+  const all = run.strands.map((_, i) => i);
   return (
     <g fill="none" pointerEvents="none">
-      {[...groups].map(([key, g]) => (
-        <g key={key} opacity={g.faded ? 0.12 : 1}>
-          <path d={g.d} className={fresh ? "stroke-primary" : "stroke-foreground/60"} strokeWidth={4} />
-          <path d={g.d} stroke={g.colour} className={g.colour ? undefined : "stroke-card"} strokeWidth={2.8} />
-          {g.stripe ? <path d={g.d} stroke={g.stripe} strokeWidth={1.2} strokeDasharray="7 7" /> : null}
-        </g>
-      ))}
-      {open ? <path d={open} className={fresh ? "stroke-primary" : "stroke-muted-foreground"} strokeWidth={fresh ? 1.8 : 1.2} strokeDasharray="4 4" /> : null}
-      {shut ? <path d={shut} opacity={0.15} className="stroke-muted-foreground" strokeWidth={1.2} strokeDasharray="4 4" /> : null}
-      {n ? null : <path d={runPath(line)} className={fresh ? "stroke-primary/50" : "stroke-muted-foreground/50"} strokeWidth={8} strokeDasharray="3 5" />}
+      {lit ? <WireSet run={run} line={line} picks={all.filter((i) => !crosses(run, i, lit))} look="faded" far={far} /> : <WireSet run={run} line={line} picks={all} look={look} far={far} />}
+      {lit ? <WireSet run={run} line={line} picks={all.filter((i) => crosses(run, i, lit))} look="traced" /> : null}
     </g>
   );
 }
 
 const sameLine = (p: RunLine, q: RunLine) => p.x1 === q.x1 && p.y1 === q.y1 && p.x2 === q.x2 && p.y2 === q.y2 && p.d === q.d;
 
-const Ribbon = memo(function Ribbon({ run, line, selected, lit, faded, labels, grow }: { grow: number; run: Run; line: RunLine; selected: boolean; lit: ReadonlySet<string> | null; faded: boolean; labels: boolean }) {
+const Ribbon = memo(function Ribbon({ run, line, selected, lit, missing, moving, labels, grow }: {
+  grow: number; run: Run; line: RunLine; selected: boolean; lit: ReadonlySet<string> | null; missing: boolean; /** It is being dragged away. */ moving: boolean; labels: boolean;
+}) {
   const n = run.strands.length;
-  const text = !n ? "Not mapped" : `${run.testOnly ? "Test " : ""}${run.done}/${n}`;
-  const w = text.length * 6.4 + 16;
-  const [x, y] = [(line.x1 + line.x2) / 2, (line.y1 + line.y2) / 2];
   const whole = n > 0 && run.done === n;
+  const net = lit ? run.strands.find((_, i) => crosses(run, i, lit))?.net : undefined;
+  const homeless = !run.harness && !run.testOnly;
+  const text = net ?? (run.unread || lit || moving || (missing && whole) ? "" : !n ? (homeless ? "No harness, not mapped" : "Not mapped") : `${run.testOnly ? "Test " : homeless ? "No harness " : ""}${run.done}/${n}`);
+  const tick = whole && net === undefined;
+  const w = text.length * 6.4 + 18 + (tick ? 14 : 0);
+  const [x, y] = [(line.x1 + line.x2) / 2, (line.y1 + line.y2) / 2];
   return (
-    <g data-run={run.key} className="cursor-pointer" opacity={faded ? 0.15 : 1}>
-      <path d={runBand(line, n, 5)} fill="transparent" />
-      {selected ? <path d={runBand(line, n, 5)} pointerEvents="none" className="fill-primary/35" /> : null}
-      <Wires run={run} line={line} lit={lit} />
-      {labels ? <Labels run={run} line={line} /> : (
-        <>
-          <rect x={x - (w * grow) / 2} y={y - 10 * grow} width={w * grow} height={20 * grow} rx={10 * grow} strokeWidth={grow} className={cn("fill-card", whole ? "stroke-success" : !n || (!run.harness && !run.testOnly) ? "stroke-warning" : "stroke-border")} />
-          <text x={x} y={y + 4 * grow} fontSize={11 * grow} textAnchor="middle" className={cn("select-none", whole ? "fill-success" : "fill-foreground")}>{text}</text>
-        </>
+    <g data-run={run.key} className="cursor-pointer" opacity={moving ? 0.2 : lit && !net ? 0.6 : 1}>
+      <path d={runBand(line, n, 5)} className={selected && lit ? "fill-transparent stroke-primary/35" : selected ? "fill-primary/15 stroke-primary" : "fill-transparent hover:fill-foreground/5 hover:stroke-foreground/70"} strokeWidth={selected ? 2 : 1.5} />
+      <Wires run={run} line={line} lit={lit} look={missing ? "missing" : "rest"} far={grow >= 1.6} />
+      {labels ? <Labels run={run} line={line} /> : !text ? null : (
+        <g transform={`translate(${x} ${y}) scale(${grow})`}>
+          <rect x={-w / 2} y={-10} width={w} height={20} rx={10} strokeWidth={net !== undefined || !n || homeless ? 1.75 : 1}
+            className={cn("fill-background", net !== undefined ? "stroke-trace" : whole ? "stroke-success" : !n || homeless ? "stroke-warning" : "stroke-jacket-edge")} />
+          {tick ? <path d={`M${-w / 2 + 9} 0.5l3 3l5.5 -6.5`} fill="none" className="stroke-success" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" /> : null}
+          <text x={tick ? 7 : 0} y={4} fontSize={11} textAnchor="middle" className="select-none fill-foreground font-medium">{text}</text>
+        </g>
       )}
     </g>
   );
-}, (p, q) => p.run === q.run && sameLine(p.line, q.line) && p.selected === q.selected && p.lit === q.lit && p.faded === q.faded && p.labels === q.labels && p.grow === q.grow);
+}, (p, q) => p.run === q.run && sameLine(p.line, q.line) && p.selected === q.selected && p.lit === q.lit && p.missing === q.missing && p.moving === q.moving && p.labels === q.labels && p.grow === q.grow);
+
+type DropState = "can" | "cannot" | "drop" | null;
 
 /** The area of a harness: a band round its links and connectors. */
-const Area = memo(function Area({ id, runs, g, selected, state }: { id: string; runs: Run[]; g: SystemWiringGeometry; selected: boolean; state: "can" | "cannot" | "drop" | null }) {
+const Area = memo(function Area({ id, runs, g, selected, state }: { id: string; runs: Run[]; g: SystemWiringGeometry; selected: boolean; state: DropState }) {
   const lines = runs.map((r) => ({ r, line: g.lines.get(r.key)! }));
   const ends = [...new Set(runs.flatMap((r) => [r.a, r.b]).filter((key) => key.startsWith("c:")))].map((key) => g.cards.get(key)!);
   // Links that share no connector are still one harness: a band joins them.
@@ -148,18 +189,20 @@ const Area = memo(function Area({ id, runs, g, selected, state }: { id: string; 
       {middles.length > 1 ? <path d={spine} fill="none" className={stroke} strokeWidth={26 + grow * 2} strokeLinejoin="round" /> : null}
     </>
   );
-  const edge = selected || state === "drop" || state === "can";
+  const [grown, stroke, fill] = state === "drop" ? [2.5, "stroke-primary", "fill-primary"]
+    : state === "can" ? [1.75, "stroke-[color-mix(in_srgb,hsl(var(--primary))_75%,hsl(var(--background)))]", "fill-[color-mix(in_srgb,hsl(var(--primary))_75%,hsl(var(--background)))]"]
+      : selected ? [2.25, "stroke-primary", "fill-primary"] : [1.25, "stroke-jacket-edge group-hover:stroke-muted-foreground", "fill-jacket-edge group-hover:fill-muted-foreground"];
   return (
-    <g data-area={id} opacity={state === "cannot" ? 0.4 : 1}>
-      <g opacity={edge ? 1 : 0.4}>{layer(1.5, edge ? "stroke-primary" : "stroke-muted-foreground", edge ? "fill-primary" : "fill-muted-foreground")}</g>
-      {layer(0, state === "drop" ? "stroke-accent" : "stroke-muted", state === "drop" ? "fill-accent" : "fill-muted")}
+    <g data-area={id} className="group" opacity={state === "cannot" ? 0.35 : 1}>
+      {layer(grown, stroke, fill)}
+      {state === "drop" ? layer(0, "stroke-[color-mix(in_srgb,hsl(var(--primary))_22%,hsl(var(--jacket)))]", "fill-[color-mix(in_srgb,hsl(var(--primary))_22%,hsl(var(--jacket)))]") : layer(0, "stroke-jacket", "fill-jacket")}
     </g>
   );
 });
 
-/** A harness's name, how much of it is wired and what it lacks, above its highest link. Drawn `grow` times as large, to be read from far. */
-const AreaName = memo(function AreaName({ id, name, runs, g, selected, state, needs, grow }: {
-  id: string; name: string; runs: Run[]; g: SystemWiringGeometry; selected: boolean; state: "can" | "cannot" | "drop" | null; needs: string[]; grow: number;
+/** A harness's name, how much of it is wired and how many of its links have no pins mapped, above its highest link. Drawn `grow` times as large, to be read from far. */
+const AreaName = memo(function AreaName({ id, name, runs, g, selected, state, unmapped, grow }: {
+  id: string; name: string; runs: Run[]; g: SystemWiringGeometry; selected: boolean; state: DropState; unmapped: number; grow: number;
 }) {
   const top = runs.reduce((best, r) => {
     const line = g.lines.get(r.key)!;
@@ -167,75 +210,151 @@ const AreaName = memo(function AreaName({ id, name, runs, g, selected, state, ne
     return y < best.y ? { x: (line.x1 + line.x2) / 2, y } : best;
   }, { x: 0, y: Infinity });
   const [done, all] = runs.reduce(([a, b], r) => [a + r.done, b + r.strands.length], [0, 0]);
-  const count = `${done}/${all}`;
-  const w = name.length * 6.8 + count.length * 6.6 + (needs.length ? 20 : 0) + 30;
+  // Links with no pins mapped have nothing to count, so they must not read as done.
+  const known = runs.every((r) => r.strands.length);
+  const count = all && !runs.some((r) => r.unread) ? `${done}/${all}` : "";
+  const whole = known && done === all;
+  const w = name.length * 7.4 + count.length * 6.6 + (unmapped || whole ? 20 : 0) + 30;
   return (
-    <g data-area={id} data-name={id} opacity={state === "cannot" ? 0.4 : 1} className="cursor-grab" transform={`translate(${top.x} ${top.y - 18}) scale(${grow})`}>
-      <rect x={-w / 2} y={-24} width={w} height={24} rx={6} className={cn("fill-card", selected ? "stroke-primary" : "stroke-border")} />
-      <text x={-w / 2 + 10} y={-8} fontSize={12} className="select-none fill-foreground font-semibold">
-        {name}<tspan dx={8} className={cn("font-normal", all && done === all ? "fill-success" : "fill-muted-foreground")}>{count}</tspan>
-        {needs.length ? <tspan dx={8} className="fill-warning">▲</tspan> : null}
+    <g data-area={id} data-name={id} opacity={state === "cannot" ? 0.35 : 1} className="cursor-grab" transform={`translate(${top.x} ${top.y - 18}) scale(${grow})`}>
+      <rect x={-w / 2} y={-24} width={w} height={24} rx={6} strokeWidth={selected || state === "drop" ? 2 : 1.25} className={cn("fill-background", selected || state === "drop" ? "stroke-primary" : "stroke-jacket-edge hover:stroke-foreground/70")} />
+      <text x={-w / 2 + 10} y={-8} fontSize={13} pointerEvents="none" className="select-none fill-foreground font-semibold">
+        {name}<tspan dx={8} fontSize={12} className="fill-muted-foreground font-normal">{count}</tspan>
+        {unmapped ? <tspan dx={8} fontSize={11} className="fill-warning-text">▲</tspan> : null}
       </text>
-      {needs.length ? <title>{needs.join("\n")}</title> : null}
+      {whole ? <path d={`M${w / 2 - 19} -12l3 3l5.5 -6.5`} fill="none" className="stroke-success" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" /> : null}
+      {unmapped ? <title>{`${unmapped} ${unmapped === 1 ? "link" : "links"} not mapped`}</title> : null}
     </g>
   );
 });
 
-function Card({ card, document, selected, faded, state, grow }: { grow: number; card: SystemCard; document: SystemDocument; selected: boolean; faded: boolean; state: "can" | "cannot" | "drop" | null }) {
-  const { key, x, y, w, h } = card;
-  const id = key.slice(2);
-  const edge = cn("fill-card", state === "drop" || state === "can" || selected ? "stroke-primary" : "stroke-muted-foreground/60");
-  const width = state === "drop" ? 3 : selected || state === "can" ? 2 : 1;
-  if (key.startsWith("h:")) {
-    return (
-      <g data-card={key} data-area={id} opacity={state === "cannot" ? 0.4 : 1} className="cursor-grab">
-        <rect x={x} y={y} width={w} height={h} rx={12} strokeDasharray="5 4" strokeWidth={width} className={edge} />
-        <text x={x + 14} y={y + 33} fontSize={12} className="select-none fill-foreground font-semibold">{document.harnesses?.find((x1) => x1.id === id)?.name}</text>
-      </g>
-    );
-  }
-  if (key.startsWith("p:")) {
-    const patch = document.patches!.find((p) => p.id === id)!;
-    const used = Object.values(patch.pins ?? {}).filter((on) => on.length).length;
-    const [mid, top, tall] = [x + w / 2, y + HEAD_ROOM, Math.max(10, h - HEAD_ROOM - 8)];
-    const half = (at: number, width1: number, solid: boolean) => <rect x={mid + at} y={top} width={width1} height={tall} rx={2} className={solid ? "fill-muted-foreground" : "fill-border stroke-muted-foreground"} />;
-    return (
-      <g data-card={key} opacity={faded || state === "cannot" ? 0.35 : 1} className="cursor-grab">
-        {patch.mounting === "panel" ? <path d={`M${mid} ${y - 18}V${y + h + 18}`} strokeWidth={6} className="stroke-muted-foreground/50" /> : null}
-        <rect x={x} y={y} width={w} height={h} rx={5} strokeWidth={width} className={edge} />
-        <text x={mid} y={y + 18} fontSize={12 * Math.min(1.3, grow)} textAnchor="middle" className="select-none fill-foreground font-semibold">{patch.name}</text>
-        {patch.kind === "feed-through" ? <>{half(-17, 8, false)}{half(-7, 14, true)}{half(9, 8, false)}</> : <>{half(-13, 11, false)}{half(1, 11, true)}</>}
-        {document.savers?.[id] ? <rect x={x + w - 10} y={top} width={5} height={tall} rx={2} className="fill-warning/50 stroke-warning" /> : null}
-        <text x={mid} y={y + h + 4 + 11 * grow} fontSize={11 * grow} textAnchor="middle" strokeWidth={4} strokeLinejoin="round" style={{ paintOrder: "stroke" }} className="select-none fill-muted-foreground stroke-background">{`${used}/${patch.pinCount} pins`}</text>
-      </g>
-    );
-  }
-  const slash = id.indexOf("/");
-  const [board, conn] = [document.occurrences?.find((o) => o.id === id.slice(0, slash))?.name ?? id.slice(0, slash), id.slice(slash + 1)];
-  // A tall card has room for a larger name.
-  const size = 12 * Math.min(grow, h / 40, 2);
-  const room = Math.floor((w - 20) / (size * 0.58)) - conn.length;
+/** The name of a harness a drop makes, in the middle of what it takes. */
+function NewName({ name, x, y, grow }: { name: string; x: number; y: number; grow: number }) {
+  const w = name.length * 7.4 + 20;
   return (
-    <g data-card={key} opacity={faded ? 0.35 : 1} className="cursor-grab">
-      <title>{`${board} ${conn}`}</title>
-      <rect x={x} y={y} width={w} height={h} rx={6} strokeWidth={width} className={edge} />
-      <text x={x + 10} y={y + 7 + size} fontSize={size} className="select-none fill-foreground font-semibold">{conn}<tspan dx={6} className="fill-muted-foreground font-normal">{board.length > room ? `${board.slice(0, Math.max(0, room - 1))}…` : board}</tspan></text>
-      {document.savers?.[id] ? <rect x={x + w - 10} y={y + HEAD_ROOM} width={5} height={h - HEAD_ROOM - 8} rx={2} className="fill-warning/50 stroke-warning" /> : null}
+    <g transform={`translate(${x} ${y}) scale(${grow})`}>
+      <rect x={-w / 2} y={-12} width={w} height={24} rx={6} strokeWidth={2} className="fill-background stroke-primary" />
+      <text y={4.5} fontSize={13} textAnchor="middle" className="fill-foreground font-semibold">{name}</text>
     </g>
   );
 }
-const HEAD_ROOM = 27;
 
-/** What a harness still lacks besides wires. */
-function lacks(h: ViewHarness): string[] {
-  const ends = h.ends.filter((e) => (e.kind === "connector" || e.kind === "patch") && !e.part).length;
-  const lengths = h.bundles.filter((b) => b.lengthMm === undefined).length;
-  return [...(ends ? [`${ends} without a housing`] : []), ...(lengths ? [`${lengths} ${lengths === 1 ? "bundle" : "bundles"} without length`] : [])];
+/** One link's place on a card: its wires on the side they leave by, `y` from the top of the card. */
+interface Seat { run: Run; side: 1 | -1; y: number; /** The card is the link's `b`. */ far: boolean }
+interface FaceProps {
+  kind: "connector" | "patch" | "harness"; name: string; board?: string; w: number; h: number; seats: Seat[]; patch?: DocumentPatch; saver: boolean;
+  selected: boolean; state: DropState; grow: number; missing: boolean; lit: ReadonlyMap<string, ReadonlySet<string>> | null;
 }
+const HEAD_ROOM = 27;
+const MONO = 0.61;
+
+/** The pins of a link, a mark for each wire: solid when it is made. `inset` and `long` are across the card's edge. */
+function Marks({ seats, w, inset, long, missing, lit }: { lit: FaceProps["lit"]; seats: Seat[]; w: number; inset: number; long: number; missing: boolean }) {
+  let [made, open, traced] = ["", "", ""];
+  for (const { run, side, y } of seats) {
+    const x = side > 0 ? w - inset : inset;
+    run.strands.forEach((s, i) => { const d = `M${x} ${y + offsetOf(i, run.strands.length)}h${-side * long}`; if (lit && run.harness && crosses(run, i, lit.get(run.harness) ?? EMPTY)) traced += d; else if (s.done) made += d; else open += d; });
+  }
+  return (
+    <>
+      {made ? <path d={made} className="stroke-foreground/80" opacity={missing || lit ? 0.25 : 1} strokeWidth={3.4} /> : null}
+      {traced ? <path d={traced} className="stroke-trace" strokeWidth={4.4} /> : null}
+      {open ? <path d={open} className={missing ? "stroke-missing" : "stroke-muted-foreground/85"} strokeWidth={missing ? 2 : 1.25} /> : null}
+    </>
+  );
+}
+
+/** What a card shows, from its own corner, so that moving it draws nothing anew. */
+const Face = memo(function Face({ kind, name, board = "", w, h, seats, patch, saver, selected, state, grow, missing, lit }: FaceProps) {
+  const strong = state === "drop" || selected;
+  const reached = !!lit && seats.some(({ run }) => run.harness && run.strands.some((_, i) => crosses(run, i, lit.get(run.harness!) ?? EMPTY)));
+  const edge = cn("fill-connector", strong || state === "can" ? "stroke-primary" : reached ? "stroke-trace" : "stroke-muted-foreground/85");
+  const width = state === "drop" ? 2.5 : selected ? 2.25 : state === "can" || reached ? 1.75 : 1;
+  const cap = saver ? <rect x={w - 4} y={HEAD_ROOM} width={8} height={Math.max(10, h - HEAD_ROOM - 8)} rx={2} strokeWidth={1.5} className="fill-background stroke-foreground/80" /> : null;
+  if (kind === "harness") {
+    return (
+      <>
+        <rect width={w} height={h} rx={12} strokeDasharray="5 4" strokeWidth={strong ? 2.25 : 1.25} className={cn("fill-jacket/50", strong || state === "can" ? "stroke-primary" : "stroke-jacket-edge")} />
+        <text x={14} y={h / 2 + 5} fontSize={13} className="select-none fill-foreground font-semibold">{name}</text>
+      </>
+    );
+  }
+  if (kind === "patch") {
+    const [mid, tall] = [w / 2, Math.max(10, h - HEAD_ROOM - 6)];
+    const used = Object.values(patch!.pins ?? {}).filter((on) => on.length).length;
+    return (
+      <>
+        {patch!.mounting === "panel" ? <path d={`M${mid} -22V${h + 22}`} strokeWidth={7} className="stroke-muted-foreground/60" /> : null}
+        <rect width={w} height={h} rx={5} strokeWidth={width} className={edge} />
+        <text x={mid} y={18} fontSize={13 * Math.min(1.3, grow)} textAnchor="middle" className="select-none fill-foreground font-semibold">{name}</text>
+        {patch!.kind === "feed-through" ? <rect x={mid - 7} y={HEAD_ROOM} width={14} height={tall} rx={2} className="fill-muted-foreground" /> : <path d={`M${mid} ${HEAD_ROOM}v${tall}`} strokeWidth={1.5} className="stroke-muted-foreground" />}
+        <Marks seats={seats} w={w} inset={7} long={22} missing={missing} lit={lit} />
+        {cap}
+        <text x={mid} y={h + 4 + 11 * grow} fontSize={11 * grow} textAnchor="middle" strokeWidth={4} strokeLinejoin="round" style={{ paintOrder: "stroke" }} className="select-none fill-muted-foreground stroke-background">{`${used}/${patch!.pinCount} pins`}</text>
+      </>
+    );
+  }
+  const far = grow >= 1.6;
+  const size = far ? Math.min(26, h * 0.4) : 13;
+  // Clear of the pin marks on the left edge.
+  const left = far && seats.some((s) => s.side < 0) ? 21 : 10;
+  const room = Math.floor((w - 10 - left - name.length * size * 0.6) / (size * 0.5));
+  const row = 12.5 * grow;
+  const letters = 10 * grow;
+  return (
+    <>
+      <title>{`${board} ${name}`}</title>
+      <rect width={w} height={h} rx={6} strokeWidth={width} className={edge} />
+      <text x={left} y={far ? h / 2 + size * 0.36 : 19} fontSize={size} className="select-none fill-foreground font-semibold">{name}<tspan dx={6} fontSize={far ? size * 0.8 : 12} className="fill-muted-foreground font-normal">{shortened(board, Math.max(3, room))}</tspan></text>
+      {far ? null : seats.map(({ run, side, y, far: b }) => {
+        const nameAt = (i: number) => run.strands[i].ends?.[b ? 1 : 0] ?? run.strands[i].net;
+        const all = netRows(run.strands.map((_, i) => nameAt(i)));
+        const on = lit && run.harness ? lit.get(run.harness) ?? EMPTY : EMPTY;
+        const traced = lit ? new Set(run.strands.flatMap((_, i) => (crosses(run, i, on) ? [nameAt(i)] : []))) : null;
+        const top = y - sizeOf(run.strands.length) / 2;
+        const fit = Math.max(1, Math.floor((sizeOf(run.strands.length) + 4) / row));
+        const shown = all.length > fit ? all.slice(0, fit - 1) : all;
+        const [from, to] = side > 0 ? [10, w - 14] : [14, w - 10];
+        const chars = Math.floor((to - from) / (letters * MONO)) - 3;
+        const short = shortenedApart(shown.map((r) => r.name), chars);
+        return run.unread ? null : (
+          <g key={run.key} fontSize={letters} className="select-none font-mono">
+            {shown.map((r, i) => (
+              <g key={r.name} opacity={traced && !r.nets.some((net) => traced.has(net)) ? 0.35 : 1} className={cn("fill-foreground/85", traced && r.nets.some((net) => traced.has(net)) && "font-bold")}>
+                <text x={from} y={top + row * i + letters * 0.9}>{short.get(r.name)}</text>
+                {r.count > 1 ? <text x={to} y={top + row * i + letters * 0.9} textAnchor="end" className="fill-muted-foreground">{r.count}</text> : null}
+              </g>
+            ))}
+            {shown.length < all.length ? <text x={from} y={top + row * shown.length + letters * 0.9} className="fill-muted-foreground">{`+${all.length - shown.length}`}</text> : null}
+          </g>
+        );
+      })}
+      <Marks seats={seats} w={w} inset={0} long={7} missing={missing} lit={lit} />
+      {cap}
+    </>
+  );
+}, (p, q) => p.seats.length === q.seats.length && p.seats.every((s, i) => s.run === q.seats[i].run && s.side === q.seats[i].side && s.y === q.seats[i].y)
+  && (["kind", "name", "board", "w", "h", "patch", "saver", "selected", "state", "grow", "missing", "lit"] as const).every((key) => p[key] === q[key]));
+
+function Card({ card, document, faded, ...face }: Pick<FaceProps, "seats" | "selected" | "state" | "grow" | "missing" | "lit"> & { card: SystemCard; document: SystemDocument; faded: boolean }) {
+  const { key, x, y, w, h } = card;
+  const id = key.slice(2);
+  const patch = key.startsWith("p:") ? document.patches!.find((p) => p.id === id) : undefined;
+  const slash = id.indexOf("/");
+  const [name, board] = key.startsWith("h:") ? [document.harnesses?.find((o) => o.id === id)?.name ?? "", ""] : patch ? [patch.name, ""]
+    : [id.slice(slash + 1), document.occurrences?.find((o) => o.id === id.slice(0, slash))?.name ?? id.slice(0, slash)];
+  return (
+    <g data-card={key} data-area={key.startsWith("h:") ? id : undefined} transform={`translate(${x} ${y})`} opacity={faded || face.state === "cannot" ? 0.35 : 1} className="cursor-grab">
+      <Face kind={key.startsWith("h:") ? "harness" : patch ? "patch" : "connector"} name={name} board={board} w={w} h={h} patch={patch} saver={!!document.savers?.[id]} {...face} />
+    </g>
+  );
+}
+
+const unmappedIn = (runs: Run[]) => new Set(runs.filter((r) => !r.strands.length && !r.unread).map((r) => r.link)).size;
 
 /** Every link of the system and the harnesses that carry them. Drag a link onto a harness or patch connector to send it that way: what the drop does is drawn before it is made. */
 export function SystemWiring(props: SystemWiringProps) {
-  const { document, model, pins, harnesses, selected, lit, missing, patching, canEdit, cancelled } = props;
+  const { document, model, pins, selected, lit, missing, patching, canEdit, cancelled } = props;
   const [drag, setDrag] = useState<{ value: Drag; epoch: number } | null>(null);
   const press = useRef<Press | null>(null);
   const tip = useRef<HTMLDivElement>(null);
@@ -256,7 +375,10 @@ export function SystemWiring(props: SystemWiringProps) {
     for (const r of model.runs) if (r.harness) out.set(r.harness, [...(out.get(r.harness) ?? []), r]);
     return out;
   }, [model]);
-  const needs = useMemo(() => new Map(harnesses.map((h) => [h.id, lacks(h)])), [harnesses]);
+  const seatsOf = (card: SystemCard): Seat[] => model.runs.flatMap((run) => {
+    const line = g.lines.get(run.key)!;
+    return [...(run.a === card.key ? [{ run, side: line.d, y: line.y1 - card.y, far: false }] : []), ...(run.b === card.key ? [{ run, side: line.d > 0 ? -1 as const : 1 as const, y: line.y2 - card.y, far: true }] : [])];
+  });
 
   const links = live?.kind === "link" ? live : null;
   const rightward = (link: string) => g.lines.get(model.runs.find((r) => r.link === link)!.key)!.d > 0;
@@ -309,7 +431,7 @@ export function SystemWiring(props: SystemWiringProps) {
     const grown = [...geometry.cards.values()].filter((c) => c.key.startsWith("p:") && mine.some((r) => r.a === c.key || r.b === c.key) && c.h !== g.cards.get(c.key)?.h);
     return { grown, runs: mine.map((run) => ({ run, line: geometry.lines.get(run.key)! })), harnesses: new Set(mine.map((r) => r.harness)), document: result.after };
   }, [result, links, model, pins, g]);
-  const stateOf = (key: string): "can" | "cannot" | "drop" | null => {
+  const stateOf = (key: string): DropState => {
     if (!links) return null;
     if (links.over === key && result && !("error" in result)) return "drop";
     if (ghost && key.startsWith("h:") && ghost.harnesses.has(key.slice(2))) return "drop";
@@ -470,27 +592,25 @@ export function SystemWiring(props: SystemWiringProps) {
             const line = g.lines.get(run.key)!;
             return (
               <Ribbon key={run.key} run={run} line={line} selected={picked.has(run.link)} lit={dark ? lit.get(run.harness ?? "") ?? EMPTY : null}
-                faded={(missing && run.strands.length > 0 && run.done === run.strands.length) || (links?.links.some((l) => l.link === run.link) ?? false)} labels={zoomed && inView(line)} grow={grow} />
+                missing={missing} moving={links?.links.some((l) => l.link === run.link) ?? false} labels={zoomed && inView(line)} grow={grow} />
             );
           })}
           {[...g.cards.values()].map((card) => (
-            <Card key={card.key} card={card} document={document} selected={picked.has(card.key.slice(2))} faded={dark && !reached.has(card.key)} state={card.key.startsWith("c:") ? null : stateOf(card.key)} grow={grow} />
+            <Card key={card.key} card={card} document={document} seats={seatsOf(card)} missing={missing} lit={lit} selected={picked.has(card.key.slice(2))} faded={dark && !reached.has(card.key)} state={card.key.startsWith("c:") ? null : stateOf(card.key)} grow={grow} />
           ))}
           {(document.harnesses ?? []).map((h) => {
             const runs = byHarness.get(h.id);
-            return runs ? <AreaName key={h.id} id={h.id} name={h.name} runs={runs} g={g} selected={picked.has(h.id)} state={stateOf(`h:${h.id}`)} needs={needs.get(h.id) ?? NONE} grow={grow} /> : null;
+            return runs ? <AreaName key={h.id} id={h.id} name={h.name} runs={runs} g={g} selected={picked.has(h.id)} state={stateOf(`h:${h.id}`)} unmapped={unmappedIn(runs)} grow={grow} /> : null;
           })}
           {ghost ? (
             <g pointerEvents="none">
               {ghost.grown.map((c) => <rect key={c.key} x={c.x} y={c.y} width={c.w} height={c.h} rx={5} strokeWidth={2} strokeDasharray="6 4" className="fill-none stroke-primary" />)}
               {ghost.runs.map(({ run, line }) => (
                 <g key={run.key}>
-                  <path d={runBand(line, run.strands.length, 6)} className="fill-background/80 stroke-primary/60" />
-                  <Wires run={run} line={line} fresh />
+                  <path d={runBand(line, run.strands.length, 6)} strokeWidth={1.5} className="fill-background/85 stroke-primary" />
+                  <Wires run={run} line={line} look="fresh" />
                   {run.harness && !document.harnesses?.some((h) => h.id === run.harness) ? (
-                    <text x={(line.x1 + line.x2) / 2} y={(line.y1 + line.y2) / 2 - sizeOf(run.strands.length) / 2 - 18} fontSize={13} textAnchor="middle" strokeWidth={5} style={{ paintOrder: "stroke" }} className="fill-primary stroke-background font-semibold">
-                      {ghost.document.harnesses!.find((h) => h.id === run.harness)!.name}
-                    </text>
+                    <NewName name={ghost.document.harnesses!.find((h) => h.id === run.harness)!.name} x={(line.x1 + line.x2) / 2} y={(line.y1 + line.y2) / 2} grow={grow} />
                   ) : null}
                 </g>
               ))}
@@ -500,7 +620,7 @@ export function SystemWiring(props: SystemWiringProps) {
       ) : null}
       {links?.over && result ? (
         <div ref={tip} data-overlay role="status" className="pointer-events-none absolute z-10 grid gap-0.5 rounded-md border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-md">
-          {said ? <span className="font-semibold">{said.title}</span> : <span className="font-medium text-destructive">{"error" in result ? result.error : ""}</span>}
+          {said ? <span className="font-semibold">{said.title}</span> : <span className="flex items-center gap-1.5 font-medium"><Ban aria-hidden className="size-3.5 text-red-600 dark:text-red-400" />{"error" in result ? result.error : ""}</span>}
           {said?.lines.map((text) => <span key={text} className="text-muted-foreground">{text}</span>)}
           {result.ways > 1 ? <span className="flex items-center gap-1.5"><kbd className="rounded border bg-muted px-1 font-mono">F</kbd> Other way</span> : null}
         </div>
@@ -516,7 +636,6 @@ export function SystemWiring(props: SystemWiringProps) {
 
 /** How large names are drawn at a zoom: larger from far and smaller from near, in steps so that most frames change nothing. */
 const growth = (zoom: number) => 2 ** (Math.round(Math.log2(zoom < 0.9 ? Math.min(3.5, 0.9 / zoom) : zoom > 1.6 ? 1.6 / zoom : 1) * 4) / 4);
-const NONE: string[] = [];
 const EMPTY: ReadonlySet<string> = new Set();
 
 /** What people call a link: its two connectors. */

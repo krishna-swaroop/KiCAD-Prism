@@ -875,3 +875,10 @@ fn a_part_the_catalog_does_not_have_is_reported_on_its_end() {
     assert!(found.message.starts_with("TH is not in the catalog"));
     assert_eq!(json!(found.items), json!(["h1", "h1/c1"]));
 }
+
+#[test]
+fn a_wire_between_pins_with_no_net_carries_none() {
+    let wire = json!([{ "a": cav("c1", "5"), "b": cav("c2", "5"), "note": "Spare" }]);
+    let after = view(&done(&base(), &json!([add("wires", &wire)])));
+    assert_eq!(after.harnesses[0].wires[0].signal, None);
+}

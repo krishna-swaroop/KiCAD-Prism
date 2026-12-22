@@ -42,7 +42,7 @@ export function AutowireDialog({ harness, onOpenChange, onAdd }: {
                       <td><Checkbox aria-label={`${pointName(w.a)} to ${pointName(w.b)}`} checked={!left.has(key(w))} onCheckedChange={(v) => flip([key(w)], v === true)} /></td>
                       <td className="truncate"><span className="font-mono">{pointName(w.a)}</span> <span className="text-muted-foreground">{name(w.a)}</span></td>
                       <td className="truncate"><span className="font-mono">{pointName(w.b)}</span> <span className="text-muted-foreground">{name(w.b)}</span></td>
-                      <td className={basis !== "link" && netsDiffer(harness, w.a, w.b) ? "truncate text-warning" : "truncate"} title={nets(w)}>{nets(w)}</td>
+                      <td className={basis !== "link" && netsDiffer(harness, w.a, w.b) ? "truncate text-warning-text" : "truncate"} title={nets(w)}>{nets(w)}</td>
                     </tr>
                   ))}
                 </tbody>

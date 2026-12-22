@@ -12,7 +12,7 @@ import { COLUMNS, cellText, inherited, parseCell, pasteRows, type Column } from 
 export function WireSwatch({ wire }: { wire: { color?: string; stripe?: string } }) {
   const fill = (name: string) => WIRE_COLOURS[name.toLowerCase()] ?? name;
   return (
-    <span aria-hidden className={cn("relative inline-block h-2.5 w-4 shrink-0 overflow-hidden rounded-sm border border-foreground/50", !wire.color && "border-dashed")}
+    <span aria-hidden className={cn("relative inline-block h-2.5 w-4 shrink-0 overflow-hidden rounded-sm border border-foreground/50")}
       style={wire.color ? { background: fill(wire.color) } : undefined}>
       {wire.stripe ? <span className="absolute inset-x-0 top-1/2 h-0.5 -translate-y-1/2" style={{ background: fill(wire.stripe) }} /> : null}
     </span>

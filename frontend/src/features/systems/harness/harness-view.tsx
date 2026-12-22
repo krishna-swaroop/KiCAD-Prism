@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Cable as CableIcon, ChevronDown, Layers, Merge, Plus, Spline, Split, Table2, TriangleAlert, Wand2, Waypoints } from "lucide-react";
+import { Cable as CableIcon, ChevronDown, Layers, Merge, Plug, Plus, Spline, Split, Table2, TriangleAlert, Wand2, Waypoints } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,7 @@ import { LayoutCanvas, type LayoutTool } from "./layout-canvas";
 import { layoutDraft, planned } from "./layout-edit";
 import { places, startOps, unrouted } from "./layout-model";
 import { COVERINGS, NODE_NAMES, deleteOps, groupOps, insertOps, items, setItems } from "./model";
+import type { Missing } from "./missing";
 import { OutputsMenu, PrintMenu, type OutputSource } from "./outputs-menu";
 import { patchWires } from "./patch";
 import { PartsTable } from "./parts-table";
@@ -24,12 +25,16 @@ import { WireTable } from "./wire-table";
 import { WiringCanvas } from "./wiring-canvas";
 
 export type HarnessTab = "wiring" | "layout" | "formboard" | "parts";
+/** For a button's label that a narrow window has no room for; its icon and title stay. */
+export const WIDE = "max-[1400px]:sr-only";
 export const harnessTab = (value: string | null): HarnessTab => (value === "layout" || value === "formboard" || value === "parts" ? value : "wiring");
 
 /** A harness: its wiring with the table under it, its layout, that layout at true lengths, or its parts. */
-export function HarnessView({ document, harness, harnesses, tab, onTab, selected, pin, lit, canEdit, source, cad, fitRequest, cancelled, onSelect, onPin, onApply, onFit, onOpen, onAll, onHold, onNew, occurrences }: {
+export function HarnessView({ document, harness, harnesses, tab, onTab, selected, pin, lit, canEdit, source, cad, fitRequest, cancelled, onSelect, onPin, onApply, onFit, onOpen, onAll, onHold, onNew, occurrences, missing }: {
   document: SystemDocument;
   harness: ViewHarness;
+  /** The wires its links still ask for. */
+  missing: readonly Missing[];
   harnesses: ViewHarness[];
   tab: HarnessTab;
   onTab: (tab: HarnessTab) => void;
@@ -123,7 +128,7 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
   };
 
   const canvas = (
-    <WiringCanvas key={harness.id} document={document} harness={harness} selected={selected} pin={pin} lit={lit} canEdit={canEdit} fitRequest={fitRequest} cancelled={cancelled}
+    <WiringCanvas key={harness.id} document={document} harness={harness} missing={missing} selected={selected} pin={pin} lit={lit} canEdit={canEdit} fitRequest={fitRequest} cancelled={cancelled}
       onSelect={onSelect} onPin={onPin} onWire={addWire} onMoveWires={moveWires}
       onRetarget={(id, side, to, extra) => { onApply([setItems(harness, "wires", [id], { [side]: to, ...extra })]); onSelect([id]); }}
       onRemove={(ids) => { const gone = deleteOps(harness, ids); if ("error" in gone) toast.warning(gone.error); else onApply(gone.ops); }} onPlace={(id, at) => place(id, at)} onFit={onFit} />
@@ -151,10 +156,10 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
         <div className="ml-auto flex items-center gap-1.5">
           {wiring && canEdit ? (
             <>
-              <Button size="sm" variant="outline" onClick={() => setAdding(true)}><Plus /> Connector</Button>
-              <Button size="sm" variant="outline" disabled={!harness.proposed.length} onClick={() => setProposing(true)}><Wand2 /> {harness.proposed.length ? `Autowire ${harness.proposed.length}` : "Autowire"}</Button>
-              <Button size="sm" variant="outline" disabled={wires.length < 2} onClick={() => run(groupOps(document, harness, "twist", wires))}><Spline /> Twist</Button>
-              <Button size="sm" variant="outline" disabled={!wires.length || wires.some((w) => w.cable)} onClick={() => run(groupOps(document, harness, "cable", wires))}><CableIcon /> Cable</Button>
+              <Button size="sm" variant="outline" title="Add connector" onClick={() => setAdding(true)}><Plug /> <span className={WIDE}>Connector</span></Button>
+              <Button size="sm" variant="outline" title="Autowire" disabled={!harness.proposed.length} onClick={() => setProposing(true)}><Wand2 /> <span className={WIDE}>Autowire</span> {harness.proposed.length || null}</Button>
+              <Button size="sm" variant="outline" title="Twist" disabled={wires.length < 2} onClick={() => run(groupOps(document, harness, "twist", wires))}><Spline /> <span className={WIDE}>Twist</span></Button>
+              <Button size="sm" variant="outline" title="Cable" disabled={!wires.length || wires.some((w) => w.cable)} onClick={() => run(groupOps(document, harness, "cable", wires))}><CableIcon /> <span className={WIDE}>Cable</span></Button>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild><Button size="sm" variant="outline"><Plus /> {wires.length ? "Insert" : "Add"}</Button></DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
@@ -172,12 +177,12 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
               </DropdownMenu>
             </>
           ) : null}
-          {wiring ? <Button size="sm" variant={table ? "secondary" : "outline"} aria-pressed={table} title="Table (D)" onClick={() => setTable(!table)}><Table2 /> Table</Button> : null}
+          {wiring ? <Button size="sm" variant={table ? "secondary" : "outline"} aria-pressed={table} title="Table (D)" onClick={() => setTable(!table)}><Table2 /> <span className={WIDE}>Table</span></Button> : null}
           {tab === "layout" && cad ? <CadStatus harness={harness} cad={cad} canEdit={canEdit} onApply={onApply} /> : null}
           {tab === "layout" && canEdit && loose ? <Button size="sm" onClick={routeWires}><Waypoints /> {`Route ${loose} ${loose === 1 ? "wire" : "wires"}`}</Button> : null}
           {tab === "formboard" ? (
             <>
-              {unknown.length ? <Button size="sm" variant="ghost" className="text-warning" onClick={() => onSelect(unknown.map((b) => b.id))}><TriangleAlert /> {`${unknown.length} without length`}</Button> : null}
+              {unknown.length ? <Button size="sm" variant="ghost" className="text-warning-text" onClick={() => onSelect(unknown.map((b) => b.id))}><TriangleAlert /> {`${unknown.length} without length`}</Button> : null}
               <PrintMenu harness={harness.id} source={source} blocked={unknown.length > 0 || !harness.bundles.length} />
             </>
           ) : null}

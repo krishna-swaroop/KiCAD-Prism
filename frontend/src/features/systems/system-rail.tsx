@@ -201,10 +201,9 @@ function ConnectionPanel({ record: { document }, view, id, canEdit, onSelect, on
   const authored = document.connections?.some((c) => c.id === id && c.mapping);
   return (
     <>
-      <Head name={connectionName(id)} kind={connection.kind === "mate" ? "Mate" : "Link"} onDelete={canEdit ? () => onDelete(id) : undefined} />
+      <Head name={connectionName(id)} kind={connection.kind === "mate" ? "Mate" : "Link"} onDelete={canEdit ? () => onDelete(id) : undefined}
+        detail={<><button type="button" className="hover:underline" onClick={() => select(connection.a)}>{names.a}</button>{" – "}<button type="button" className="inline-block hover:underline" onClick={() => select(connection.b)}>{names.b}</button></>} />
       <Section>
-        <Fact label="From"><button type="button" className="hover:underline" onClick={() => select(connection.a)}>{names.a}</button></Fact>
-        <Fact label="To"><button type="button" className="hover:underline" onClick={() => select(connection.b)}>{names.b}</button></Fact>
         {connection.kind === "link" ? (
           <Row label="Harness">
             {carriers.length || (canEdit && free) ? (
@@ -227,19 +226,18 @@ function ConnectionPanel({ record: { document }, view, id, canEdit, onSelect, on
         {connection.kind === "link" ? (
           <Row label="Test only"><Switch aria-label="Test only" checked={!!connection.testOnly} disabled={!canEdit} onCheckedChange={(testOnly) => onApply([{ op: "set-link", id, testOnly }])} /></Row>
         ) : null}
-        <Fact label="Joined pins">{connection.status === "pending" ? "…" : connection.pins.length}</Fact>
-        {/* Always there: appearing with the first join, it would move the pins. */}
-        <Fact label="Pins from">
-          {connection.basis ? BASIS[connection.basis] ?? connection.basis : "—"}
-          {canEdit && authored && connection.kind === "mate" ? (
-            <Button size="xs" variant="ghost" className="ml-1" onClick={() => onApply([{ op: "set-mapping", id, mapping: null }])}>Reset</Button>
-          ) : null}
-        </Fact>
+        {/* A link's pins are always joined here. */}
+        {connection.kind === "mate" ? (
+          <Fact label="Pins from">
+            {connection.basis ? BASIS[connection.basis] ?? connection.basis : "—"}
+            {canEdit && authored ? <Button size="xs" variant="ghost" className="ml-1" onClick={() => onApply([{ op: "set-mapping", id, mapping: null }])}>Reset</Button> : null}
+          </Fact>
+        ) : null}
       </Section>
-      <Section>
+      {connection.status === "pending" && !connection.pins.length && !connection.unpaired.length ? null : <Section>
         <PinMap connection={connection} names={names} canEdit={canEdit} onMap={(mapping) => onApply([{ op: "set-mapping", id, mapping }])}
           onTrace={(pin) => onTrace({ at: connection.a.occ, conn: connection.a.conn, pin })} />
-      </Section>
+      </Section>}
     </>
   );
 }
