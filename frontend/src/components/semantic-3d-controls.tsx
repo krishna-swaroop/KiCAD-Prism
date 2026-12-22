@@ -169,6 +169,11 @@ export function Semantic3dControls({
                             onChange={(checked) => viewer?.setShowBoard?.(checked)}
                         />
                         <RailCheckbox
+                            label="Vias"
+                            checked={viewState?.showVias ?? true}
+                            onChange={(checked) => viewer?.setShowVias?.(checked)}
+                        />
+                        <RailCheckbox
                             label="Components"
                             checked={viewState?.showComponents ?? true}
                             onChange={(checked) => viewer?.setShowComponents?.(checked)}

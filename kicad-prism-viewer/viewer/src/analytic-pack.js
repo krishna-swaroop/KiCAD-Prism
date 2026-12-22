@@ -1,4 +1,5 @@
 import init, { AnalyticPack } from "../vendor/prism-kicad-wasm/prism_kicad_analytic.js";
+import { BARREL_SPAN_SHIFT, BARREL_VIA } from "./analytic-shaders.js";
 import provenance from "../vendor/prism-kicad-wasm/provenance.json" with { type: "json" };
 
 /** File name the served WASM has next to the element bundle. */
@@ -399,6 +400,8 @@ export const BARREL_FLAGS = Object.freeze({
   filled: 1 << 8,
   capped: 1 << 9,
   castellated: 1 << 10,
+  // Set here, not by the pack (`AnalyticRenderer.markVias`): a via's hole, not a pad's.
+  via: BARREL_VIA,
 });
 const BARREL_INSTANCE_FLOATS = 16;
 
@@ -432,13 +435,15 @@ export function castellationEdge(edges, centre, reach) {
  * drawn copper slices (`{ key, layerId, z, bottom }`, z the face the slice
  * shows): world metres, y up, each `shape (x, y, half length, angle)`,
  * `size (radius, plating, top z, bottom z)`, `ids (operation, top layer,
- * bottom layer, flags)` (`BARREL_FLAGS`) and `edge (normal x, normal y,
+ * bottom layer, flags)` (`BARREL_FLAGS`, with the span's first and last
+ * conductor from `BARREL_SPAN_SHIFT`) and `edge (normal x, normal y,
  * offset, 0)`: a castellated hole keeps only the board's side of its edge
  * (`castellationEdge`, from `outline`: the dielectric outline edges, board
  * mm), any other the whole plane. A barrel spans its conductors less any a backdrill bores
  * (from its side through its until-slice, inclusive), from the top face of
  * the first to the bottom face of the last. Barrels whose span has no drawn
- * slice are skipped.
+ * slice are skipped. `layers` lists the layer id of each conductor in the
+ * stack's order (null when not drawn).
  */
 export function planBarrels(header, barrels, slices, outline = null) {
   const conductors = (header.stack?.slices || [])
@@ -475,12 +480,14 @@ export function planBarrels(header, barrels, slices, outline = null) {
     }
     const at = placed * BARREL_INSTANCE_FLOATS;
     floats.set([f[0] / 1000, -f[1] / 1000, f[2] / 1000, -f[3], f[4] / 1000, f[5] / 1000, top.top, bottom.bottom], at);
-    words.set([w[0], top.layerId, bottom.layerId, w[5]], at + 8);
+    const reach = conductors.indexOf(span[0]) | (conductors.indexOf(span[span.length - 1]) << 5);
+    words.set([w[0], top.layerId, bottom.layerId, w[5] | (reach << BARREL_SPAN_SHIFT)], at + 8);
     const edge = (w[5] & BARREL_FLAGS.castellated) ? castellationEdge(outline, [f[0], f[1]], f[4] + f[2]) : null;
     floats.set(edge ? [edge.normal[0], edge.normal[1], edge.offset, 0] : [0, 0, 1, 0], at + 12);
     placed += 1;
   }
-  return { data: data.slice(0, placed * BARREL_INSTANCE_FLOATS * 4), count: placed, skipped };
+  const layers = conductors.map((conductor) => drawn.get(conductor.key)?.layerId ?? null);
+  return { data: data.slice(0, placed * BARREL_INSTANCE_FLOATS * 4), count: placed, skipped, layers };
 }
 
 const WALL_FLOATS = 12;
