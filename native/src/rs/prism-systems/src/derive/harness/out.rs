@@ -3,6 +3,7 @@
 
 use crate::harness::{Bundle, Cable, Defaults, HarnessEnd, Node, Wire, WireEnd};
 use crate::out::PartRef;
+use crate::patch::{Saver, Stretch};
 use serde::Serialize;
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -10,7 +11,7 @@ use serde::Serialize;
 pub struct HarnessOut {
     pub id: String,
     pub name: String,
-    pub links: Vec<String>,
+    pub links: Vec<Stretch>,
     pub defaults: Defaults,
     pub ends: Vec<EndOut>,
     pub nodes: Vec<NodeOut>,
@@ -20,19 +21,6 @@ pub struct HarnessOut {
     /// Wires that could be added, for the author to accept.
     pub proposed: Vec<ProposedWire>,
     pub bom: Vec<BomLine>,
-    /// What is built on its own: its inline connectors cut the harness into these.
-    pub assemblies: Vec<AssemblyOut>,
-}
-
-/// A part of the harness that comes apart from the rest at its inline connectors.
-#[derive(Clone, Debug, Serialize, PartialEq)]
-pub struct AssemblyOut {
-    /// What its items call it, from 1.
-    pub number: usize,
-    /// The author's name for it, else `Piece 1`.
-    pub name: String,
-    pub ends: Vec<String>,
-    pub bom: Vec<BomLine>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -41,9 +29,11 @@ pub struct EndOut {
     #[serde(flatten)]
     pub item: HarnessEnd,
     pub designator: String,
-    /// The connector it mates, as `Board J1`; null for the others.
+    /// What it mates, as `Board J1` or a patch connector's name; null for the others.
     pub name: Option<String>,
-    /// Which assembly it is in, from 1.
+    /// The connector saver on what it mates; null without one.
+    pub saver: Option<Saver>,
+    /// Which of the harness's parts it is in, from 1; one harness should be one.
     pub assembly: usize,
     /// Its cavities, in the connector's order.
     pub pins: Vec<EndPin>,

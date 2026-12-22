@@ -852,8 +852,132 @@ model SystemViewConnection {
   /** Free pins whose net or pin names agree, unless the catalog maps the connection. In natural order of A's pin. They join no nets until the author maps them; absent when none. */
   proposed?: SystemProposedPair[];
 
-  /** The harness that carries a link; its wires then join the nets, not the mapping, which says what they should join. Null when none does. */
+  /** The ids of the harnesses that carry a link, in document order; their wires then join the nets, not the mapping, which says what they should join. */
+  harnesses: string[];
+
+  /** The patch connectors a link goes through, in order from `a` to `b`. */
+  through: SystemThrough[];
+
+  /** A link's way, stretch by stretch: one for each way its pins go, in the order met. Empty for a mate. */
+  stretches: SystemStretch[];
+
+  /** How many of a link's mapped pins are wired from end to end. */
+  @minValue(0)
+  wired: int32;
+
+  /** Whether a link is for testing only. */
+  testOnly: boolean;
+}
+
+/** A half of a patch connector. */
+enum SystemPatchHalf {
+  /** One half. */
+  a,
+
+  /** The other. */
+  b,
+}
+
+/** A patch connector on a link's way. */
+model SystemThrough {
+  /** The patch connector's id. */
+  patch: string;
+
+  /** The half that faces the link's `a` end. */
+  half: SystemPatchHalf;
+}
+
+/** A link between two stops: patch connectors, or its own ends. */
+model SystemStretch {
+  /** The patch connector it starts at; null at the link's `a` end. */
+  from: string | null;
+
+  /** The patch connector it finishes at; null at the link's `b` end. */
+  to: string | null;
+
+  /** The harness that carries it; null while none does. */
   harness: string | null;
+
+  /** How many of the link's mapped pins go this way. */
+  @minValue(0)
+  pins: int32;
+
+  /** How many of them have a wire here. */
+  @minValue(0)
+  wired: int32;
+}
+
+/** How a patch connector is made. */
+enum SystemPatchKind {
+  /** Two halves that mate, each on its harness. */
+  plugSocket: "plug-socket",
+
+  /** A part of its own that both harnesses mate, pin 1 to pin 1. */
+  feedThrough: "feed-through",
+}
+
+/** How a patch connector is held. */
+enum SystemPatchMounting {
+  /** By nothing but its harnesses. */
+  loose,
+
+  /** On a panel or bracket. */
+  panel,
+}
+
+/** A link's pin on a patch connector's pin. */
+model SystemPatchLinkPin {
+  /** The link's id. */
+  link: string;
+
+  /** The pin's number on the link's `a` connector. */
+  pin: string;
+}
+
+/** A pin of a patch connector, the same on both halves. */
+model SystemPatchPin {
+  /** Its number. */
+  number: string;
+
+  /** The link pins it carries, in the author's order. */
+  on: SystemPatchLinkPin[];
+
+  /** What it carries, by name; null when nothing named is on it. */
+  net: string | null;
+
+  /** The wires on it at half `a`, as `h1/w3`, in document order. */
+  a: string[];
+
+  /** The wires on it at half `b`, in document order. */
+  b: string[];
+}
+
+/** Where harnesses plug into each other. */
+model SystemPatch {
+  /** Its id. */
+  id: string;
+
+  /** Its name. */
+  name: string;
+
+  /** How it is made. */
+  kind: SystemPatchKind;
+
+  /** How it is held. */
+  mounting: SystemPatchMounting;
+
+  /** How many pins each half has. */
+  @minValue(1)
+  pinCount: int32;
+
+  /** The feed-through's MPN; null when not chosen, or for a plug and socket. */
+  part: string | null;
+
+  /** The ids of the harnesses on each half, in order: half `a`'s, then half `b`'s, each in document order. */
+  harnesses: string[][];
+
+  /** Its pins, in order from 1. */
+  pins: SystemPatchPin[];
 }
 
 /** A pin pair a link could join, for the author to accept. */
@@ -1055,6 +1179,12 @@ model SystemView {
   /** Harnesses, in document order. */
   harnesses: SystemHarness[];
 
+  /** Patch connectors, in document order. */
+  patches: SystemPatch[];
+
+  /** The parts no harness brings, in order: feed-throughs, then connector savers. */
+  parts: SystemHarnessBomLine[];
+
   /** Where every occurrence, then every body, sits, in document order. */
   places: SystemPlace[];
 
@@ -1096,8 +1226,8 @@ enum SystemHarnessEndKind {
   /** Mates a connector of the system. */
   connector,
 
-  /** Half of a connector pair inside the harness. */
-  inline,
+  /** Mates a half of a patch connector. */
+  patch,
 
   /** One lug or stud that joins its wires. */
   terminal,
@@ -1154,6 +1284,12 @@ model SystemHarnessPin {
   plug: string | null;
 }
 
+/** A feed-through on a connector that wears in its place. */
+model SystemSaver {
+  /** Its MPN; absent when not chosen. */
+  part?: string;
+}
+
 /** Where wires finish. */
 model SystemHarnessEnd {
   /** Its id, unique in the harness. */
@@ -1174,15 +1310,11 @@ model SystemHarnessEnd {
   /** The connector it mates; absent unless `connector`. */
   conn?: string;
 
-  /** The other half; absent unless `inline`. */
-  mate?: string;
+  /** The patch connector it mates; absent unless `patch`. */
+  patch?: string;
 
-  /** How many cavities; absent unless `inline`. */
-  @minValue(1)
-  ways?: int32;
-
-  /** The author's name for the assembly it is in; the first of the assembly's ends with one says it. Absent when unset. */
-  piece?: string;
+  /** The half of it; absent unless `patch`. */
+  half?: SystemPatchHalf;
 
   /** The housing's or terminal's MPN; absent when not chosen. */
   part?: string;
@@ -1202,10 +1334,13 @@ model SystemHarnessEnd {
   /** The cavities that do not follow the choice; the keys are cavity numbers. Absent when none. */
   cavities?: Record<SystemHarnessCavity>;
 
-  /** The connector it mates, in words; null for the other kinds. */
+  /** What it mates, in words; null for a terminal or lead. */
   name: string | null;
 
-  /** Which assembly it is in, from 1. */
+  /** The connector saver on what it mates; null without one. */
+  saver: SystemSaver | null;
+
+  /** Which of the harness's parts it is in, from 1. A finished harness has one. */
   @minValue(1)
   assembly: int32;
 
@@ -1254,7 +1389,7 @@ model SystemHarnessNode {
   /** Boots and the like, in the author's order; absent when none. */
   coverings?: SystemHarnessFitting[];
 
-  /** Which assembly it is in, from 1. */
+  /** Which of the harness's parts it is in, from 1. */
   @minValue(1)
   assembly: int32;
 }
@@ -1411,7 +1546,7 @@ model SystemWire {
   /** The ids of the bundles it runs through, in order from its `a` end. */
   route: string[];
 
-  /** Which assembly it is in, from 1. */
+  /** Which of the harness's parts it is in, from 1. */
   @minValue(1)
   assembly: int32;
 }
@@ -1512,20 +1647,16 @@ model SystemHarnessBomLine {
   items: string[];
 }
 
-/** A part of a harness that comes apart from the rest at its inline connectors. */
-model SystemHarnessAssembly {
-  /** What its items call it, from 1. */
-  @minValue(1)
-  number: int32;
+/** What a harness carries: a link, whole or between patch connectors. */
+model SystemHarnessLink {
+  /** The link's id. */
+  link: string;
 
-  /** The author's name for it, else `Piece` and its number. */
-  name: string;
+  /** The patch connector it starts at; absent at the link's `a` end. */
+  from?: string;
 
-  /** The ids of its ends, in document order. */
-  ends: string[];
-
-  /** What to buy and cut for it, in order of first use. */
-  bom: SystemHarnessBomLine[];
+  /** The patch connector it finishes at; absent at the link's `b` end. */
+  to?: string;
 }
 
 /** A harness: what the document stores of it, and what follows. */
@@ -1536,8 +1667,8 @@ model SystemHarness {
   /** Its name. */
   name: string;
 
-  /** The links it carries, in the author's order. */
-  links: string[];
+  /** What it carries, in the author's order. */
+  links: SystemHarnessLink[];
 
   /** What its wires and bundles take unless they say otherwise. */
   defaults: SystemHarnessDefaults;
@@ -1562,9 +1693,6 @@ model SystemHarness {
 
   /** What to buy and cut, in order of first use. */
   bom: SystemHarnessBomLine[];
-
-  /** What is built on its own, since its inline connectors cut the harness there; in order of number. */
-  assemblies: SystemHarnessAssembly[];
 }
 
 /** Why two connectors are suggested as a mate. */
@@ -1969,8 +2097,11 @@ model SystemTraceConnection {
   /** The occurrence ids of the package it is drawn in, joined by `/`; empty in the traced system. */
   path: string;
 
-  /** The harness that carries it; null when none does. */
-  harness: SystemTraceHarness | null;
+  /** The harnesses crossed, in order; empty for a mate, or a link in no harness. */
+  harnesses: SystemTraceHarness[];
+
+  /** The names of the patch connectors gone through, in order. */
+  patches: string[];
 }
 
 /** The harness a trace crosses. */

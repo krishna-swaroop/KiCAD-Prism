@@ -17,9 +17,9 @@ import { barLength, board, hinge, swung, type Hinge, type Turns } from "./formbo
 import { along, landing, planned, type Plan, type Spot } from "./layout-edit";
 import { facings, places, unrouted, type Place } from "./layout-model";
 import { Coverings, degrees, Fitted, LayoutDefs, Shape } from "./layout-symbols";
-import { halfOf, girth, loom, STRAND } from "./loom";
+import { girth, loom, STRAND } from "./loom";
 import { designator, endTitle, mm, WIRE_COLOURS } from "./model";
-import { patches, patchOps } from "./patch";
+import { patchOps } from "./patch";
 
 export type LayoutTool = "select" | "bundle" | "branch" | "patch";
 const TOOLS = [
@@ -251,11 +251,6 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
               </g>
             );
           })}
-          {/* The halves of a patch connector plug into each other. */}
-          {patches(shown.harness).map(({ a, b }) => {
-            const [p, q] = [at.get(a.id), at.get(b.id)];
-            return p && q ? <path key={a.id} d={line(p, q)} pointerEvents="none" strokeWidth={2} strokeDasharray="3 5" className="stroke-primary" /> : null;
-          })}
           {runs.map(({ bundle: b, from, to, width }) => (
             <g key={b.id} data-item={b.id} className="cursor-pointer" opacity={dimmed(b.wires)}>
               <path d={line(from, to)} stroke="transparent" strokeWidth={width + 16} />
@@ -313,11 +308,7 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
             const lines = p.end ? [designator(p.id), endTitle(p.end).slice(0, 30), ...(p.end.part ? [p.end.part.slice(0, 30)] : [])] : [designator(p.id)];
             // Clear of the housing, whichever way it is turned.
             const reach = 54 + Math.abs(way.x) * (Math.max(...lines.map((l) => l.length)) * 3.1) + Math.abs(way.y) * lines.length * 7;
-            // What a patch half plugs into sits where its name would go, so one half is named above and the other below.
-            const across = p.end?.mate ? { x: -way.y, y: way.x } : null;
-            const turn = across && (Math.abs(across.y) > 0.3 ? Math.sign(across.y) : 1) * (p.id < p.end!.mate! ? -1 : 1);
-            const off = halfOf(p) + 14 + (across ? Math.abs(across.x) * Math.max(...lines.map((l) => l.length)) * 3.1 + Math.abs(across.y) * lines.length * 7 : 0);
-            const text = across ? { x: p.x - way.x * 20 + across.x * off * turn!, y: p.y - way.y * 20 + across.y * off * turn! - lines.length * 7 + 11 } : p.end ? { x: p.x - way.x * reach, y: p.y - way.y * reach - lines.length * 7 + 11 } : { x: p.x, y: p.y + (branch ? thick / 2 : Math.max(12, thick / 2)) + 20 };
+            const text = p.end ? { x: p.x - way.x * reach, y: p.y - way.y * reach - lines.length * 7 + 11 } : { x: p.x, y: p.y + (branch ? thick / 2 : Math.max(12, thick / 2)) + 20 };
             const tone = target ? "stroke-success" : on ? "stroke-primary" : "stroke-foreground/70";
             return (
               <g key={p.id} data-item={p.id} className={cn("group", tool !== "select" ? "cursor-crosshair" : canEdit ? "cursor-grab" : "cursor-pointer")}>

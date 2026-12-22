@@ -12,6 +12,7 @@ use crate::document::{
     AcceptedFinding, Body, Connection, Document, End, Export, Kind, Occurrence, Source, Subport,
 };
 use crate::harness::Harness;
+use crate::patch::Patch;
 use crate::sources::Sources;
 use crate::text::py_str;
 use serde::{Deserialize, Serialize};
@@ -140,7 +141,7 @@ pub fn apply_checked(
 type Handler = fn(&mut Batch<'_>, &Op) -> Step;
 
 /// Every op this engine applies, by name.
-const HANDLERS: [(&str, Handler); 34] = [
+const HANDLERS: [(&str, Handler); 42] = [
     ("add-occurrence", add_occurrence),
     ("remove-occurrence", remove_occurrence),
     ("rename-occurrence", rename_occurrence),
@@ -168,6 +169,14 @@ const HANDLERS: [(&str, Handler); 34] = [
     ("add-body", place::add_body),
     ("set-body", place::set_body),
     ("remove-body", place::remove_body),
+    ("add-patch", patch::add_patch),
+    ("set-patch", patch::set_patch),
+    ("remove-patch", patch::remove_patch),
+    ("set-patch-pins", patch::set_pins),
+    ("move-patch-pins", patch::move_pins),
+    ("set-through", patch::set_through),
+    ("set-link", patch::set_link),
+    ("set-savers", patch::set_savers),
     ("add-harness", harness::add_harness),
     ("set-harness", harness::set_harness),
     ("remove-harness", harness::remove_harness),
@@ -179,6 +188,7 @@ const HANDLERS: [(&str, Handler); 34] = [
 
 mod harness;
 mod mapping;
+mod patch;
 mod place;
 
 fn handler(name: &str) -> Option<Handler> {
@@ -368,7 +378,9 @@ trait Item {
 macro_rules! item {
     ($($t:ty),*) => { $(impl Item for $t { fn id(&self) -> &str { &self.id } })* };
 }
-item!(Occurrence, Connection, Subport, Export, Harness, Body);
+item!(
+    Occurrence, Connection, Subport, Export, Harness, Body, Patch
+);
 
 fn position<T: Item>(items: &[T], id: Option<&Value>, label: &str) -> Step<usize> {
     let wanted = id.and_then(Value::as_str);
@@ -449,6 +461,7 @@ impl Batch<'_> {
             .chain(d.exports.iter().map(Item::id))
             .chain(d.harnesses.iter().map(Item::id))
             .chain(d.bodies.iter().map(Item::id))
+            .chain(d.patches.iter().map(Item::id))
             .collect()
     }
 
@@ -623,6 +636,8 @@ fn remove_occurrence(b: &mut Batch<'_>, op: &Op) -> Step {
         b.retire(subport);
     }
     b.doc.occurrences.retain(|o| o.id != id);
+    let own = format!("{id}/");
+    b.doc.savers.retain(|key, _| !key.starts_with(&own));
     b.retire(id);
     Ok(())
 }
@@ -705,12 +720,24 @@ fn connect(b: &mut Batch<'_>, op: &Op) -> Step {
         ));
     }
     let mapping = mapping::authored(op.get("mapping"))?;
+    let through = op
+        .get("through")
+        .cloned()
+        .unwrap_or_else(|| Value::Array(Vec::new()));
+    let through = serde_json::from_value::<Vec<crate::patch::Through>>(through)
+        .map_err(|e| reject("invalid", format!("through: {e}")))?;
+    patch::through_checked(b, kind, &through)?;
+    let test_only = op
+        .get("testOnly")
+        .map_or(Ok(false), |v| flag(Some(v), "testOnly"))?;
     b.doc.connections.push(Connection {
         id,
         kind: kind.to_owned(),
         a,
         b: z,
         mapping,
+        through,
+        test_only: test_only && !is_mate,
     });
     Ok(())
 }
@@ -727,10 +754,13 @@ fn pair<'e>(x: &'e End, y: &'e End) -> [(&'e str, &'e str, Option<&'e str>); 2] 
 
 fn disconnect(b: &mut Batch<'_>, op: &Op) -> Step {
     let at = position(&b.doc.connections, op.get("id"), "connection")?;
-    if let Some(harness) = b.doc.harness_of(&b.doc.connections[at].id) {
+    if let Some(harness) = b.doc.harnesses_of(&b.doc.connections[at].id).next() {
         return Err(reject("in-use", format!("in use by {}", harness.name)));
     }
     let id = b.doc.connections.remove(at).id;
+    for patch in &mut b.doc.patches {
+        patch.clear(&id);
+    }
     b.retire(id);
     Ok(())
 }

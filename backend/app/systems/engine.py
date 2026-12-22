@@ -321,7 +321,7 @@ class Engine:
                     stored = gathering.stored(source["systemId"], int(source["revision"]))
                 if stored is not None:
                     packages[key] = _text({k: stored["view"].get(k) or []
-                                           for k in ("occurrences", "connections", "exports", "harnesses")})
+                                           for k in ("occurrences", "connections", "exports", "harnesses", "patches")})
                     waiting += stored["view"].get("occurrences") or []
         return packages
 

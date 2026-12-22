@@ -16,13 +16,13 @@ from app.core import errors
 WIRE_COLUMNS = (
     "wire", "signal", "from", "from_connector", "from_pin", "from_pin_name", "to", "to_connector", "to_pin", "to_pin_name",
     "awg", "color", "stripe", "part", "cable", "core", "twist", "label", "markers", "cut_length_mm", "length_source",
-    "bundles", "assembly", "note",
+    "bundles", "note",
 )
 CONNECTOR_COLUMNS = (
     "connector", "name", "part", "pin", "pin_name", "net", "status", "wire", "signal", "awg", "color", "stripe", "to", "to_pin",
     "contact", "seal", "plug",
 )
-MATING_COLUMNS = ("connector", "label", "part", "piece", "mates", "mates_label", "mates_part", "mates_piece", "pins")
+MATING_COLUMNS = ("connector", "label", "part", "mates", "mates_part", "mates_harnesses", "saver", "pins")
 BOM_COLUMNS = ("kind", "mpn", "manufacturer", "description", "quantity", "length_mm", "unknown_lengths", "used_on")
 
 #: How a wire finishes when it takes no cavity.
@@ -39,16 +39,19 @@ class HarnessNotFound(errors.NotFound):
     default_detail = "This system has no such harness"
 
 
-class PieceNotFound(errors.NotFound):
-    code = "system_harness_piece_not_found"
-    default_detail = "This harness has no such piece"
-
-
 def harness(view: Mapping[str, Any], harness_id: str) -> Mapping[str, Any]:
+    """The view's harness, with what is on the far half of each patch connector it ``meets``."""
     found = next((h for h in view.get("harnesses") or [] if h["id"] == harness_id), None)
     if found is None:
         raise HarnessNotFound()
-    return found
+    names = {h["id"]: h["name"] for h in view["harnesses"]}
+    patches = {p["id"]: p for p in view.get("patches") or []}
+    meets = {}
+    for end in found["ends"]:
+        if end["kind"] == "patch" and (patch := patches.get(end["patch"])):
+            far = patch["harnesses"][1 if end["half"] == "a" else 0]
+            meets[end["id"]] = {"part": patch.get("part"), "harnesses": [names[i] for i in far if i != harness_id]}
+    return {**found, "meets": meets}
 
 
 def number(value: float | None) -> str:
@@ -56,25 +59,9 @@ def number(value: float | None) -> str:
     return "" if value is None else f"{value:.1f}".removesuffix(".0")
 
 
-def piece(h: Mapping[str, Any], end_id: str) -> Mapping[str, Any]:
-    """The harness as only the piece ``end_id`` is in: what is built on its own, up to its patch connectors."""
-    found = next((p for p in h["assemblies"] if end_id in p["ends"]), None)
-    if found is None:
-        raise PieceNotFound()
-    inside = {item["id"] for item in [*h["ends"], *h["nodes"]] if item["assembly"] == found["number"]}
-    wires = [w for w in h["wires"] if w["a"]["at"] in inside]
-    grouped = {w.get(key) for w in wires for key in ("cable", "twist")}
-    return {**h, "name": f"{h['name']} {found['name']}", "whole": h, "bom": found["bom"],
-            "ends": [e for e in h["ends"] if e["id"] in inside], "nodes": [n for n in h["nodes"] if n["id"] in inside],
-            "bundles": [b for b in h["bundles"] if b["a"] in inside], "wires": wires,
-            "cables": [c for c in h["cables"] if c["id"] in grouped]}
-
-
 def place_names(h: Mapping[str, Any]) -> dict[str, str]:
     """What each place is called next to its designator."""
-    called = designators(h.get("whole", h))
-    return {p["id"]: p.get("name") or p.get("label") or (f"Mates {called[p['mate']]}" if p.get("mate") else "")
-            for p in [*h["ends"], *h["nodes"]]}
+    return {p["id"]: p.get("name") or p.get("label") or "" for p in [*h["ends"], *h["nodes"]]}
 
 
 def designators(h: Mapping[str, Any]) -> dict[str, str]:
@@ -100,7 +87,7 @@ def wire_rows(h: Mapping[str, Any]) -> list[Row]:
             "cable": called.get(w.get("cable") or ""), "core": w.get("core"), "twist": called.get(w.get("twist") or ""),
             "label": w.get("label"), "markers": w.get("markers") or [], "cut_length_mm": w.get("cutMm"),
             "length_source": SOURCES[w.get("lengthBasis")], "bundles": [called[b] for b in w["route"]],
-            "assembly": w["assembly"], "note": w.get("note"),
+            "note": w.get("note"),
         })
     return rows
 
@@ -144,24 +131,22 @@ def connector_rows(h: Mapping[str, Any]) -> list[Row]:
 
 
 def mating_rows(h: Mapping[str, Any]) -> list[Row]:
-    """What plugs into what on assembly: every connector into its board, and each patch pair once."""
-    whole = h.get("whole", h)
-    ends = {e["id"]: e for e in whole["ends"]}
-    pieces = {e: p["name"] for p in whole["assemblies"] for e in p["ends"]}
-    rows, seen = [], set()
+    """What this harness plugs into on assembly, connector by connector: a board or device, or a patch connector and the
+    harnesses on its other half. ``saver`` is the connector saver between them."""
+    met = h.get("meets") or {}
+    rows = []
     for end in h["ends"]:
-        if end["kind"] not in ("connector", "inline") or end["id"] in seen:
+        if end["kind"] not in ("connector", "patch"):
             continue
-        mate = ends.get(end.get("mate") or "", {})
-        seen.add(mate.get("id"))
-        rows.append({"connector": end["designator"], "label": end.get("label"), "part": end.get("part"), "piece": pieces.get(end["id"]),
-                     "mates": mate.get("designator") or end.get("name"), "mates_label": mate.get("label"), "mates_part": mate.get("part"),
-                     "mates_piece": pieces.get(mate.get("id", "")), "pins": len(end["pins"])})
+        saver, patch = end.get("saver"), met.get(end["id"]) or {}
+        rows.append({"connector": end["designator"], "label": end.get("label"), "part": end.get("part"), "mates": end.get("name"),
+                     "mates_part": patch.get("part"), "mates_harnesses": patch.get("harnesses") or [],
+                     "saver": None if saver is None else saver.get("part") or "Yes", "pins": len(end["pins"])})
     return rows
 
 
 def bom_rows(h: Mapping[str, Any]) -> list[Row]:
-    """The engine's count. ``length_mm`` is what is known; it is empty when no piece's length is."""
+    """The engine's count. ``length_mm`` is what is known; it is empty when none of its lengths is."""
     return [{
         "kind": b["kind"], "mpn": b.get("mpn"), "manufacturer": b.get("manufacturer"), "description": b.get("description"),
         "quantity": b["quantity"], "length_mm": b.get("lengthMm") if b["quantity"] > b["unknownLengths"] else None,
@@ -192,5 +177,5 @@ TABLES = {
     "matings.csv": (MATING_COLUMNS, mating_rows),
 }
 
-__all__ = ["BOM_COLUMNS", "CONNECTOR_COLUMNS", "HarnessNotFound", "LANDS", "MATING_COLUMNS", "PieceNotFound", "SOURCES", "TABLES", "WIRE_COLUMNS", "bom_rows",
-           "connector_rows", "csv_text", "designators", "end_rows", "harness", "mating_rows", "number", "piece", "place_names", "wire_rows"]
+__all__ = ["BOM_COLUMNS", "CONNECTOR_COLUMNS", "HarnessNotFound", "LANDS", "MATING_COLUMNS", "SOURCES", "TABLES", "WIRE_COLUMNS", "bom_rows",
+           "connector_rows", "csv_text", "designators", "end_rows", "harness", "mating_rows", "number", "place_names", "wire_rows"]

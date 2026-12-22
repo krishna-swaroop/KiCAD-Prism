@@ -172,7 +172,24 @@
             }
           ],
           "unpaired": [],
-          "harness": null
+          "harnesses": [],
+          "through": [
+            {
+              "patch": "pc1",
+              "half": "a"
+            }
+          ],
+          "stretches": [
+            {
+              "from": null,
+              "to": "pc1",
+              "harness": "h1",
+              "pins": 1,
+              "wired": 1
+            }
+          ],
+          "wired": 0,
+          "testOnly": false
         }
       ],
       "nets": [
@@ -241,7 +258,10 @@
           "id": "h1",
           "name": "Umbilical",
           "links": [
-            "l1"
+            {
+              "link": "l1",
+              "to": "pc1"
+            }
           ],
           "defaults": {
             "awg": 26
@@ -255,7 +275,8 @@
               "name": null,
               "assembly": 1,
               "pins": [],
-              "proposedParts": []
+              "proposedParts": [],
+              "saver": null
             },
             {
               "id": "t2",
@@ -264,7 +285,10 @@
               "name": null,
               "assembly": 1,
               "pins": [],
-              "proposedParts": []
+              "proposedParts": [],
+              "saver": {
+                "part": "SAVER-9"
+              }
             }
           ],
           "nodes": [],
@@ -307,17 +331,6 @@
                 "W1"
               ]
             }
-          ],
-          "assemblies": [
-            {
-              "number": 1,
-              "name": "Piece 1",
-              "ends": [
-                "c1",
-                "c2"
-              ],
-              "bom": []
-            }
           ]
         }
       ],
@@ -326,10 +339,33 @@
           "id": "base",
           "source": "set",
           "via": null,
-          "translationMm": [0, 0, 11.6],
-          "rotation": [0, 0, 0, 1],
-          "measured": { "tool": "solidcraft", "design": "Stack" },
-          "boundsMm": { "minMm": [0, 0, -0.8], "maxMm": [100, 60, 0.8] }
+          "translationMm": [
+            0,
+            0,
+            11.6
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "measured": {
+            "tool": "solidcraft",
+            "design": "Stack"
+          },
+          "boundsMm": {
+            "minMm": [
+              0,
+              0,
+              -0.8
+            ],
+            "maxMm": [
+              100,
+              60,
+              0.8
+            ]
+          }
         }
       ],
       "subportSuggestions": [],
@@ -425,7 +461,53 @@
         "warning": 0,
         "info": 3,
         "accepted": 0
-      }
+      },
+      "patches": [
+        {
+          "id": "pc1",
+          "name": "PC1",
+          "kind": "feed-through",
+          "mounting": "panel",
+          "pinCount": 1,
+          "part": "FEED-1",
+          "harnesses": [
+            [
+              "h1"
+            ],
+            []
+          ],
+          "pins": [
+            {
+              "number": "1",
+              "on": [
+                {
+                  "link": "l1",
+                  "pin": "1"
+                }
+              ],
+              "net": "GND",
+              "a": [
+                "h1/w1"
+              ],
+              "b": []
+            }
+          ]
+        }
+      ],
+      "parts": [
+        {
+          "kind": "feed-through",
+          "mpn": "FEED-1",
+          "manufacturer": null,
+          "description": null,
+          "quantity": 1,
+          "lengthMm": null,
+          "unknownLengths": 0,
+          "items": [
+            "PC1"
+          ]
+        }
+      ]
     }
   }
 }

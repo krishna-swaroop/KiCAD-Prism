@@ -14,6 +14,7 @@ mod harness;
 mod mates;
 pub mod nets;
 mod parts;
+mod patches;
 mod place;
 mod subports;
 pub mod suggestions;
@@ -148,7 +149,11 @@ pub fn derive(
     harness::join(&cx, &mut union);
     nets::join_packages(&cx, &mut union, false);
     let nets = nets::nets(&union, &mut connections);
-    let harnesses = harness::harnesses(&cx, &mut union, &nets, &mut findings);
+    let mut wiring = harness::wiring(&cx);
+    let harnesses = harness::harnesses(&cx, &mut union, &mut wiring, &nets, &mut findings);
+    patches::progress(&cx, &mut wiring, &mut connections);
+    let patches = patches::patches(&cx, &mut findings);
+    let parts = patches::parts(&cx, &mut findings);
     let places = place::places(&cx, &connections);
     let exports = exports::exports(&cx, union, &mut findings);
     board_safety_findings(&cx, &mut findings);
@@ -164,6 +169,8 @@ pub fn derive(
         nets,
         exports,
         harnesses,
+        patches,
+        parts,
         places,
         subport_suggestions,
         suggestions,

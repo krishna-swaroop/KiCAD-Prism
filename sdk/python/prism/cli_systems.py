@@ -78,15 +78,21 @@ def _view(client: Any, args: argparse.Namespace) -> int:
         _json(view)
         return 0
     print(f"{view['status']}: " + ", ".join(f"{view['counts'].get(k, 0)} {k}" for k in ("error", "warning", "info")))
-    _table(["CONNECTION", "A", "B", "STATUS", "PINS"], [
-        [c["id"], _end(c["a"]), _end(c["b"]), c["status"], len(c.get("pins") or [])] for c in view["connections"]])
+    _table(["CONNECTION", "A", "B", "THROUGH", "STATUS", "PINS", "WIRED"], [
+        [c["id"], _end(c["a"]), _end(c["b"]), " ".join(t["patch"] for t in c.get("through") or []),
+         c["status"] + (", test only" if c.get("testOnly") else ""), len(c.get("pins") or []),
+         c.get("wired", 0) if c["kind"] == "link" else ""] for c in view["connections"]])
+    if view.get("patches"):
+        _table(["PATCH", "NAME", "KIND", "MOUNTING", "PINS USED", "HARNESSES"], [
+            [p["id"], p["name"], p["kind"], p["mounting"], f"{sum(1 for n in p['pins'] if n['on'])} of {p['pinCount']}",
+             " | ".join(" ".join(half) or "-" for half in p["harnesses"])] for p in view["patches"]])
     if args.connection:
         _table(["A PIN", "A NET", "B PIN", "B NET"], [
             [p["a"]["number"], p["a"].get("net") or "", p["b"]["number"], p["b"].get("net") or ""]
             for c in view["connections"] for p in c.get("pins") or []])
     if view.get("harnesses"):
         _table(["HARNESS", "NAME", "LINKS", "WIRES", "TO WIRE"], [
-            [h["id"], h["name"], ", ".join(h["links"]), len(h["wires"]), len(h["proposed"])] for h in view["harnesses"]])
+            [h["id"], h["name"], ", ".join(_carried(k) for k in h["links"]), len(h["wires"]), len(h["proposed"])] for h in view["harnesses"]])
     if args.harness:
         for harness in view["harnesses"]:
             _table(["WIRE", "FROM", "TO", "SIGNAL", "AWG", "COLOR", "CUT MM"], [
@@ -125,8 +131,8 @@ def _trace(client: Any, args: argparse.Namespace) -> int:
     for index, segment in enumerate(trace["segments"]):
         reached = segment.get("from") or {}
         connection = reached.get("connection") or {}
-        crossed = connection.get("harness") or {}
-        via = " ".join(filter(None, [connection.get("id"), *(crossed.get("wires") or []), *(crossed.get("parts") or [])]))
+        crossed = [i for h in connection.get("harnesses") or [] for i in (*h["wires"], *h["parts"])]
+        via = " ".join(filter(None, [connection.get("id"), *crossed, *(connection.get("patches") or [])]))
         via = via or reached.get("part") or ""
         stops = [f"{p['conn']}.{p['number']} {p['stop']['reason']}" for p in segment["pins"] if p.get("stop")]
         rows.append([index, reached.get("segment"), via, " / ".join([*(w["name"] for w in segment["within"]), segment["name"]]),
@@ -222,8 +228,15 @@ def _add_model(client: Any, args: argparse.Namespace) -> int:
         [model["key"], model["name"], " ".join(f"{b - a:.1f}" for a, b in zip(model["boundsMm"]["minMm"], model["boundsMm"]["maxMm"]))]])
 
 
+def _carried(link: dict[str, Any]) -> str:
+    """`l1`, or `l1 (pc1 to end)` for a link the harness carries only part of the way."""
+    if not link.get("from") and not link.get("to"):
+        return str(link["link"])
+    return f"{link['link']} ({link.get('from') or 'start'} to {link.get('to') or 'end'})"
+
+
 def _output(client: Any, args: argparse.Namespace) -> int:
-    body = client.get_harness_output(args.system, args.harness, args.file, revision=args.revision, paper=args.paper, piece=args.piece)
+    body = client.get_harness_output(args.system, args.harness, args.file, revision=args.revision, paper=args.paper)
     raw = body if isinstance(body, bytes) else str(body).encode("utf-8")
     if args.output == "-":
         sys.stdout.buffer.write(raw)
@@ -518,7 +531,6 @@ def register(commands: Any) -> None:
     output.add_argument("harness")
     output.add_argument("file", choices=("drawing.pdf", "formboard.pdf", "wires.csv", "connectors.csv", "bom.csv", "matings.csv"))
     output.add_argument("--revision", type=int, metavar="N", help="an exported revision; without it, the working copy as a draft")
-    output.add_argument("--piece", metavar="END", help="only the piece this end is in (c4), up to its patch connectors")
     output.add_argument("--paper", choices=("a4", "a3", "single"), help="what formboard.pdf prints on: sheets to join (a4), or a single one")
     output.add_argument("-o", "--output", metavar="FILE", help="where to write it, or - for standard output")
     link = add("link", "Keep a system's boards, or one harness, in step with a design in SolidCraft", _link)

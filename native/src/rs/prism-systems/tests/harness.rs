@@ -457,7 +457,7 @@ fn a_trace_names_the_wire_and_a_splice_reaches_every_leg() {
         .as_ref()
         .unwrap();
     assert_eq!(from.id, "l2");
-    assert_eq!(from.harness.as_ref().unwrap().wires, ["W5", "W7"]);
+    assert_eq!(from.harnesses[0].wires, ["W5", "W7"]);
     let net = view(&doc)
         .nets
         .into_iter()
@@ -513,7 +513,7 @@ fn a_part_in_the_harness_stops_a_trace_until_asked_past() {
         .connection
         .as_ref()
         .unwrap();
-    assert_eq!(crossed.harness.as_ref().unwrap().parts, ["R1"]);
+    assert_eq!(crossed.harnesses[0].parts, ["R1"]);
 
     let stop = |net: &str| {
         follow(&doc, net, &[]).segments[0].pins[0]
@@ -537,111 +537,222 @@ fn a_part_in_the_harness_stops_a_trace_until_asked_past() {
     );
 }
 
-#[test]
-fn an_inline_pair_makes_two_assemblies_and_one_net() {
-    let halves = json!([{ "id": "c3", "kind": "inline", "mate": "c4", "ways": 2 },
-                        { "id": "c4", "kind": "inline", "mate": "c3", "ways": 2 }]);
-    let doc = done(
-        &base(),
-        &json!([
-            add("ends", &halves),
-            add(
-                "wires",
-                &json!([{ "a": cav("c1", "3"), "b": cav("c3", "1") },
-                             { "a": cav("c4", "1"), "b": cav("c2", "3") }])
-            )
-        ]),
-    );
-    let pieces = view(&doc).harnesses[0].assemblies.clone();
-    let ends: Vec<_> = pieces.iter().map(|p| p.ends.clone()).collect();
-    assert_eq!(ends, [["c1", "c3"], ["c2", "c4"]]);
-    let found = follow(&doc, "CAN_H", &[]);
-    assert_eq!(reached(&found), ["a", "b"]);
-    let wide = json!([add(
-        "wires",
-        &json!([{ "a": cav("c1", "4"), "b": cav("c3", "3") }])
-    )]);
-    assert_eq!(refused(&doc, &wide).0, "invalid");
-}
-
-/// Two shielded cables that meet at a patch connector, with a bundle on each side.
+/// `l1` goes through PC1, a 6-pin patch connector: H1 brings it from A, H2 takes it on to B.
+/// CAN_H is on PC1 pin 1 and CAN_L on pin 2, each side with a shielded cable.
 fn patched() -> Value {
-    let halves = json!([{ "id": "c3", "kind": "inline", "mate": "c4", "ways": 1, "piece": "Radio side", "part": "PLUG" },
-                        { "id": "c4", "kind": "inline", "mate": "c3", "ways": 1, "part": "SOCKET" }]);
     let shell = |end: &str| json!({ "at": end, "land": "backshell" });
-    done(
-        &base(),
-        &json!([
-            add("ends", &halves),
-            add("cables", &json!([{ "kind": "cable" }, { "kind": "cable" }])),
-            add(
+    let side = |harness: &str, from: [&str; 2], to: [&str; 2]| {
+        let on = |list: &str, items: Value| json!({ "op": "add-harness-items", "harness": harness, "list": list, "items": items });
+        [
+            on("cables", json!([{ "kind": "cable" }])),
+            on(
                 "wires",
-                &json!([
-                    { "a": cav("c1", "3"), "b": cav("c3", "1"), "cable": "cb1", "core": "1" },
-                    { "a": shell("c1"), "b": shell("c3"), "cable": "cb1", "core": "S" },
-                    { "a": cav("c4", "1"), "b": cav("c2", "3"), "cable": "cb2", "core": "1" },
-                    { "a": shell("c4"), "b": shell("c2"), "cable": "cb2", "core": "S" },
-                ])
+                json!([
+                    { "a": cav("c1", from[0]), "b": cav("c2", to[0]), "cable": "cb1", "core": "1" },
+                    { "a": cav("c1", from[1]), "b": cav("c2", to[1]), "cable": "cb1", "core": "2" },
+                    { "a": shell("c1"), "b": shell("c2"), "cable": "cb1", "core": "S" },
+                ]),
             ),
-            add(
-                "bundles",
-                &json!([{ "a": "c1", "b": "c3", "lengthMm": 100 }, { "a": "c4", "b": "c2", "lengthMm": 300 }])
-            ),
-        ]),
-    )
+        ]
+    };
+    let mut ops = vec![
+        json!({ "op": "add-patch", "id": "pc1", "name": "PC1", "pinCount": 6, "mounting": "panel" }),
+        json!({ "op": "set-through", "id": "l1", "through": [{ "patch": "pc1" }] }),
+        json!({ "op": "set-patch-pins", "id": "pc1", "pins": { "1": [{ "link": "l1", "pin": "3" }], "2": [{ "link": "l1", "pin": "4" }] } }),
+        json!({ "op": "set-harness", "id": "h1", "links": [{ "link": "l1", "to": "pc1" }] }),
+        json!({ "op": "add-harness", "id": "h2", "name": "Deck", "links": [{ "link": "l1", "from": "pc1" }] }),
+    ];
+    // H1's end on B went with the link's far half; its patch end took the next number.
+    ops.extend(side("h2", ["1", "2"], ["3", "4"]));
+    let [cable, wires] = side("h1", ["3", "4"], ["1", "2"]);
+    let wires = serde_json::from_str(&wires.to_string().replace("\"c2\"", "\"c3\"")).unwrap();
+    ops.extend([cable, wires]);
+    done(&base(), &json!(ops))
 }
 
 #[test]
-fn each_piece_has_a_name_and_buys_its_own_parts() {
+fn a_link_through_a_patch_connector_is_wired_only_end_to_end() {
     let doc = patched();
     let found = view(&doc);
-    let h = &found.harnesses[0];
-    let names: Vec<&str> = h.assemblies.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(names, ["Radio side", "Piece 2"]);
-    let has = |i: usize, mpn: &str| {
-        let mut lines = h.assemblies[i].bom.iter();
-        lines.any(|l| l.mpn.as_deref() == Some(mpn))
+    let link = &found.connections[0];
+    assert_eq!(link.harnesses, ["h1", "h2"]);
+    assert_eq!(link.wired, 2);
+    // Pins 1 and 2 of the link are on no pin of PC1, so they would go straight to B.
+    assert_eq!(link.stretches.len(), 3);
+    let by = |from: Option<&str>, to: Option<&str>| {
+        let same = |s: &&prism_systems::out::StretchOut| {
+            s.from.as_deref() == from && s.to.as_deref() == to
+        };
+        let s = link.stretches.iter().find(same).expect("the stretch");
+        (s.harness.clone(), s.pins, s.wired)
     };
-    assert_eq!(
-        [
-            has(0, "PLUG"),
-            has(0, "SOCKET"),
-            has(1, "PLUG"),
-            has(1, "SOCKET")
-        ],
-        [true, false, false, true]
+    assert_eq!(by(None, Some("pc1")), (Some("h1".into()), 2, 2));
+    assert_eq!(by(Some("pc1"), None), (Some("h2".into()), 2, 2));
+    assert_eq!(by(None, None), (None, 2, 0));
+    let codes: Vec<&str> = found.findings.iter().map(|f| f.code).collect();
+    assert!(codes.contains(&"patch.no-pin"));
+    assert!(!codes.contains(&"patch.bypassed"));
+    assert!(!codes.contains(&"harness.link-unwired"));
+
+    let half = done(
+        &doc,
+        &json!([{ "op": "remove-harness-items", "harness": "h2", "list": "wires", "ids": ["w1"] }]),
     );
-    let pieces = h.assemblies.iter().flat_map(|p| &p.bom);
-    let pieces: usize = pieces.map(|l| l.quantity).sum();
-    assert_eq!(pieces, h.bom.iter().map(|l| l.quantity).sum::<usize>());
+    let found = view(&half);
+    assert_eq!(found.connections[0].wired, 1);
+    let proposed = &found.harnesses[1].proposed;
+    assert_eq!(proposed.len(), 1);
+    assert_eq!(
+        (
+            proposed[0].a.cavity.as_deref(),
+            proposed[0].b.cavity.as_deref(),
+            proposed[0].signal.as_deref()
+        ),
+        (Some("1"), Some("3"), Some("CAN_H"))
+    );
+    assert!(found.harnesses[0].proposed.is_empty());
 }
 
 #[test]
-fn a_shield_goes_on_through_the_shells_of_a_mated_pair() {
-    let doc = patched();
-    let shields: Vec<_> = view(&doc).harnesses[0]
-        .wires
+fn a_patch_connector_shows_its_pinout_and_joins_its_halves() {
+    let found = view(&patched());
+    let patch = &found.patches[0];
+    assert_eq!(patch.harnesses, [["h1"], ["h2"]]);
+    let pin = &patch.pins[0];
+    assert_eq!(pin.net.as_deref(), Some("CAN_H"));
+    assert_eq!(
+        (pin.a.as_slice(), pin.b.as_slice()),
+        (&["h1/w1".to_owned()][..], &["h2/w1".to_owned()][..])
+    );
+    assert_eq!(patch.pins.len(), 6);
+    let shield = |h: usize| found.harnesses[h].wires[2].net.clone();
+    assert_eq!(shield(0), shield(1));
+
+    let trace = follow(&patched(), "CAN_H", &[]);
+    assert_eq!(reached(&trace), ["a", "b"]);
+    let crossed = trace.segments[1]
+        .from
+        .as_ref()
+        .unwrap()
+        .connection
+        .as_ref()
+        .unwrap();
+    assert_eq!(crossed.id, "l1");
+    assert_eq!(crossed.patches, ["PC1"]);
+    let names: Vec<_> = crossed
+        .harnesses
         .iter()
-        .filter(|w| w.item.is_shield())
-        .map(|w| w.net.clone())
+        .map(|h| (h.id.as_str(), h.wires.clone()))
         .collect();
-    assert_eq!(shields.len(), 2);
-    assert_eq!(shields[0], shields[1]);
-    assert!(!codes(&view(&doc)).contains(&"harness.patch-bypassed"));
+    assert_eq!(
+        names,
+        [("h1", vec!["W1".to_owned()]), ("h2", vec!["W1".to_owned()])]
+    );
+    // With the far harness gone the trace says where it stops.
+    let cut = done(&patched(), &json!([{ "op": "remove-harness", "id": "h2" }]));
+    let stop = follow(&cut, "CAN_H", &[]).segments[0].pins[0]
+        .stop
+        .clone()
+        .unwrap();
+    assert_eq!((stop.reason, stop.at.as_deref()), ("loose", Some("PC1")));
 }
 
 #[test]
-fn a_wire_past_a_patch_connector_keeps_its_sides_together() {
+fn moving_a_patch_pin_moves_the_wires_of_both_harnesses() {
     let doc = done(
         &patched(),
-        &json!([add(
-            "wires",
-            &json!([{ "a": cav("c1", "4"), "b": cav("c2", "4") }])
-        )]),
+        &json!([{ "op": "move-patch-pins", "id": "pc1", "moves": { "1": "2", "2": "5" } }]),
     );
     let found = view(&doc);
-    assert_eq!(found.harnesses[0].assemblies.len(), 1);
-    assert!(codes(&found).contains(&"harness.patch-bypassed"));
+    assert_eq!(found.connections[0].wired, 2);
+    assert_eq!(found.patches[0].pins[1].net.as_deref(), Some("CAN_H"));
+    assert_eq!(found.patches[0].pins[4].b, ["h2/w2"]);
+    let onto = json!([{ "op": "move-patch-pins", "id": "pc1", "moves": { "1": "2" } }]);
+    assert_eq!(refused(&patched(), &onto).0, "cavity-taken");
+    let small = json!([{ "op": "set-patch", "id": "pc1", "set": { "pinCount": 1 } }]);
+    assert_eq!(refused(&patched(), &small).0, "in-use");
+}
+
+#[test]
+fn a_patch_connector_in_use_stays() {
+    let doc = patched();
+    for op in [
+        json!({ "op": "remove-patch", "id": "pc1" }),
+        json!({ "op": "set-through", "id": "l1", "through": [] }),
+        json!({ "op": "set-through", "id": "l1", "through": [{ "patch": "pc1", "half": "b" }] }),
+        json!({ "op": "disconnect", "id": "l1" }),
+        json!({ "op": "add-harness", "id": "h3", "name": "Third", "links": [{ "link": "l1", "from": "pc1" }] }),
+    ] {
+        assert_eq!(refused(&doc, &json!([op])).0, "in-use", "{op}");
+    }
+    let gone = done(
+        &doc,
+        &json!([{ "op": "remove-harness", "id": "h1" }, { "op": "remove-harness", "id": "h2" },
+                { "op": "set-through", "id": "l1", "through": [] }, { "op": "remove-patch", "id": "pc1" }]),
+    );
+    assert!(gone.get("patches").is_none());
+}
+
+#[test]
+fn a_wire_on_the_wrong_patch_pin_is_an_error() {
+    let doc = done(
+        &patched(),
+        &json!([{ "op": "add-harness-items", "harness": "h1", "list": "wires",
+                  "items": [{ "a": cav("c1", "2"), "b": { "at": "c3", "cavity": "2" }, "shared": true }] }]),
+    );
+    let found = view(&doc);
+    let wrong = found
+        .findings
+        .iter()
+        .find(|f| f.code == "harness.patch-mismatch")
+        .expect("the finding");
+    assert!(wrong.message.contains("CAN_L"), "{}", wrong.message);
+    assert!(!codes(&view(&patched())).contains(&"harness.patch-mismatch"));
+    let both = done(
+        &patched(),
+        &json!([{ "op": "set-patch-pins", "id": "pc1", "pins": { "2": [{ "link": "l1", "pin": "4" }, { "link": "l1", "pin": "2" }] } }]),
+    );
+    assert!(
+        view(&both)
+            .findings
+            .iter()
+            .any(|f| f.code == "patch.pin-conflict")
+    );
+}
+
+#[test]
+fn savers_and_feed_throughs_are_parts_of_the_system() {
+    let doc = done(
+        &patched(),
+        &json!([{ "op": "set-savers", "items": { "a/JA": { "part": "SAVE" }, "b/JB": { "part": "SAVE" }, "pc1": {} } },
+                { "op": "set-patch", "id": "pc1", "set": { "kind": "feed-through", "part": "FEED" } }]),
+    );
+    let found = view(&doc);
+    let lines: Vec<_> = found
+        .parts
+        .iter()
+        .map(|l| (l.kind.as_str(), l.mpn.as_deref(), l.quantity))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            ("feed-through", Some("FEED"), 1),
+            ("connector-saver", Some("SAVE"), 2),
+            ("connector-saver", None, 1)
+        ]
+    );
+    assert!(found.findings.iter().any(|f| f.code == "saver.no-part"));
+    assert_eq!(found.connections[0].wired, 2);
+}
+
+#[test]
+fn only_a_link_is_for_testing() {
+    let doc = done(
+        &base(),
+        &json!([{ "op": "set-link", "id": "l2", "testOnly": true }]),
+    );
+    assert!(view(&doc).connections[1].test_only);
+    assert!(!view(&doc).connections[0].test_only);
 }
 
 #[test]
@@ -679,12 +790,15 @@ fn an_end_comes_back_with_its_link_under_its_own_id() {
         &json!([
             { "op": "set-harness", "id": "h1", "links": ["l1", "l2"] },
             set("ends", &json!(["c3"]), &json!({ "part": "HOUSING" })),
+            { "op": "set-layout", "items": { "h1/c1": { "lx": 1.0 }, "h1/c3": { "lx": 9.0 } } },
         ]),
     );
     let one = done(
         &both,
         &json!([{ "op": "set-harness", "id": "h1", "links": ["l1"] }]),
     );
+    // Its place in the layout goes with it; the others keep theirs.
+    assert_eq!(one["layout"], json!({ "h1/c1": { "lx": 1.0 } }));
     let end = both["harnesses"][0]["ends"][2].clone();
     assert_eq!(end["id"], "c3");
     let back = done(

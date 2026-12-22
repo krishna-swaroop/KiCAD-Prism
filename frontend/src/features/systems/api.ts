@@ -46,7 +46,32 @@ export interface DocumentConnection {
   a: ConnectionEnd;
   b: ConnectionEnd;
   mapping?: Mapping;
+  /** The patch connectors a link goes through, from `a`. */
+  through?: Through[];
+  /** A link used only on the test bench. */
+  testOnly?: boolean;
 }
+
+export type Half = "a" | "b";
+/** `half` faces the link's `a` end. */
+export interface Through { patch: string; half: Half }
+/** A link, or the part of it between two patch connectors; without `from` or `to`, from or to the link's own end. */
+export interface Stretch { link: string; from?: string; to?: string }
+export type PatchKind = "plug-socket" | "feed-through";
+export type Mounting = "loose" | "panel";
+/** Where harnesses plug into each other. Each pin holds the link pins it carries, by their number at the link's `a`. */
+export interface DocumentPatch {
+  id: string;
+  name: string;
+  kind?: PatchKind;
+  mounting?: Mounting;
+  pinCount: number;
+  /** A feed-through's; the halves of a plug and socket belong to the harnesses. */
+  part?: string;
+  pins?: Record<string, { link: string; pin: string }[]>;
+}
+/** A feed-through that takes the wear of a connector it sits on. */
+export interface Saver { part?: string }
 
 export interface DocumentSubport { id: string; occ: string; conn: string; name: string; pins: string[] }
 export interface DocumentExport { id: string; name: string; end: ConnectionEnd }
@@ -59,20 +84,19 @@ export interface ItemLayout { x?: number; y?: number; unfolded?: string[]; lx?: 
 export type HarnessList = "ends" | "nodes" | "bundles" | "wires" | "cables";
 export interface Fitting { kind: string; part?: string; lengthMm?: number }
 export interface HarnessDefaults { awg?: number; part?: string; odMm?: number; endAllowanceMm?: number; bendRatio?: number }
-export type EndKind = "connector" | "inline" | "terminal" | "lead";
+export type EndKind = "connector" | "patch" | "terminal" | "lead";
 export type NodeKind = "branch" | "splice" | "resistor" | "diode";
 
-/** Where wires finish. `connector` ends come with the harness's links; an `inline` one is half of a pair. */
+/** Where wires finish. `connector` and `patch` ends come with the harness's links. */
 export interface HarnessEnd {
   id: string;
   kind: EndKind;
   label?: string;
   occ?: string;
   conn?: string;
-  mate?: string;
-  ways?: number;
-  /** The author's name for the piece it is in. */
-  piece?: string;
+  /** The patch connector it plugs into, and on which half. */
+  patch?: string;
+  half?: Half;
   part?: string;
   /** Contacts and seals to choose from by wire size. */
   contacts?: string[];
@@ -113,7 +137,7 @@ export interface Cable { id: string; kind: "cable" | "twist"; label?: string; pa
 export interface DocumentHarness {
   id: string;
   name: string;
-  links: string[];
+  links: Stretch[];
   defaults?: HarnessDefaults;
   ends?: HarnessEnd[];
   nodes?: HarnessNode[];
@@ -137,6 +161,9 @@ export interface SystemDocument {
   dismissedSubportSuggestions?: string[];
   acceptedFindings?: AcceptedFinding[];
   harnesses?: DocumentHarness[];
+  patches?: DocumentPatch[];
+  /** `occurrence/connector`, or a patch connector's id → its saver. */
+  savers?: Record<string, Saver>;
   /** Harness → letters → the last number given out; numbers are never used again. */
   harnessNumbers?: Record<string, Record<string, number>>;
   layout?: Record<string, ItemLayout>;
@@ -179,8 +206,12 @@ export interface ViewConnection extends Omit<DocumentConnection, "mapping"> {
   unpaired: { side: "a" | "b"; pin: ViewPin }[];
   /** Free pins whose nets have the same name on both sides, for the author to accept. */
   proposed: { a: ViewPin; b: ViewPin }[];
-  /** The harness that carries a link. */
-  harness?: string | null;
+  /** The harnesses that carry a link. */
+  harnesses: string[];
+  /** The link's way, stretch by stretch, with how many of its mapped pins go there and have a wire. */
+  stretches: { from: string | null; to: string | null; harness: string | null; pins: number; wired: number }[];
+  /** Mapped pins wired from end to end. */
+  wired: number;
 }
 
 export interface EndPin {
@@ -223,13 +254,21 @@ export interface BomLine {
   items: string[];
 }
 
-export interface HarnessPiece { number: number; name: string; ends: string[]; bom: BomLine[] }
+export interface ViewPatchPin { number: string; on: { link: string; pin: string }[]; net: string | null; a: string[]; b: string[] }
+export interface ViewPatch extends Omit<DocumentPatch, "pins" | "part"> {
+  kind: PatchKind;
+  mounting: Mounting;
+  part: string | null;
+  /** The harnesses on half `a`, then on `b`. */
+  harnesses: [string[], string[]];
+  pins: ViewPatchPin[];
+}
 
 /** A harness with what follows from it. */
 export interface ViewHarness {
   id: string;
   name: string;
-  links: string[];
+  links: Stretch[];
   defaults: HarnessDefaults;
   ends: ViewEnd[];
   nodes: ViewNode[];
@@ -238,8 +277,6 @@ export interface ViewHarness {
   cables: ViewCable[];
   proposed: ProposedWire[];
   bom: BomLine[];
-  /** What is built on its own: patch connectors cut the harness into these. */
-  assemblies: HarnessPiece[];
 }
 
 export interface ViewFinding {
@@ -279,6 +316,9 @@ export interface SystemView {
   occurrences: ViewOccurrence[];
   connections: ViewConnection[];
   harnesses: ViewHarness[];
+  patches: ViewPatch[];
+  /** Feed-throughs and connector savers, which no harness brings. */
+  parts: BomLine[];
   exports: unknown[];
   subportSuggestions: SubportSuggestion[];
   suggestions: MateSuggestion[];
@@ -300,8 +340,10 @@ export interface TraceConnection {
   id: string;
   kind: ConnectionKind | "harness";
   path: string;
-  /** The harness that carries it, with the designators of the wires and parts crossed. */
-  harness: { id: string; name: string; wires: string[]; parts: string[] } | null;
+  /** The harnesses that carry it, each with the designators of the wires and parts crossed. */
+  harnesses: { id: string; name: string; wires: string[]; parts: string[] }[];
+  /** The patch connectors gone through, by name. */
+  patches: string[];
 }
 
 export interface TraceStop {
@@ -465,7 +507,7 @@ export function snap(value: number): number {
 /** Every id the system uses or has used. */
 export function usedIds(document: SystemDocument): Set<string> {
   return new Set([
-    ...[document.occurrences, document.connections, document.subports, document.exports, document.harnesses, document.bodies].flatMap((l) => (l ?? []).map((x) => x.id)),
+    ...[document.occurrences, document.connections, document.subports, document.exports, document.harnesses, document.patches, document.bodies].flatMap((l) => (l ?? []).map((x) => x.id)),
     ...(document.retiredIds ?? []),
   ]);
 }
@@ -490,9 +532,9 @@ export function connectionName(id: string): string {
 export type FormboardPaper = "a4" | "a3" | "single";
 export type HarnessOutput = "drawing.pdf" | "formboard.pdf" | "wires.csv" | "connectors.csv" | "bom.csv" | "matings.csv";
 
-/** Save a harness's file, or only the piece's that the end `piece` is in: from a revision, or from the working copy as a draft. */
-export async function downloadHarnessOutput(systemId: string, harness: string, output: HarnessOutput, revision: number | null, piece: string | null, paper?: FormboardPaper): Promise<void> {
-  const query = new URLSearchParams({ ...(revision === null ? {} : { revision: String(revision) }), ...(piece ? { piece } : {}), ...(paper ? { paper } : {}) });
+/** Save a harness's file: from a revision, or from the working copy as a draft. */
+export async function downloadHarnessOutput(systemId: string, harness: string, output: HarnessOutput, revision: number | null, paper?: FormboardPaper): Promise<void> {
+  const query = new URLSearchParams({ ...(revision === null ? {} : { revision: String(revision) }), ...(paper ? { paper } : {}) });
   const response = await fetchChecked(`/api/systems/${encodeURIComponent(systemId)}/harnesses/${encodeURIComponent(harness)}/${output}${query.size ? `?${query}` : ""}`);
   const href = URL.createObjectURL(await response.blob());
   const anchor = window.document.createElement("a");

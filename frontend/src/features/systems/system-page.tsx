@@ -13,7 +13,7 @@ import { shortcutKeys } from "@/lib/shortcuts";
 import type { User } from "@/types/auth";
 
 import { AddPalette } from "./add-palette";
-import { freeName, nextId, usedIds, type Op, type SystemAddable, type SystemDocument } from "./api";
+import { freeName, nextId, usedIds, type Op, type Stretch, type SystemAddable, type SystemDocument } from "./api";
 import { ChangeReview } from "./change-review";
 import { ExportDialog } from "./export-dialog";
 import { useHarnessCad } from "./harness/cad";
@@ -21,6 +21,7 @@ import { HarnessRail } from "./harness/harness-rail";
 import { harnessTab, HarnessView, type HarnessTab } from "./harness/harness-view";
 import { deleteOps as deleteItems, pointKey, selectedItems } from "./harness/model";
 import { NewHarnessDialog } from "./harness/new-harness-dialog";
+import { joinOps } from "./harness/patch";
 import { NetPalette } from "./net-palette";
 import { ProblemsPanel } from "./problems-panel";
 import { BodyList, BodyPanel, PlaceSection } from "./scene/place-section";
@@ -41,7 +42,7 @@ const REDO_KEYS = shortcutKeys("mod+shift+z").join(" ");
 /** The harness that holds on to what `ops` would take away. */
 function holder(document: SystemDocument, ops: Op[]): string | null {
   const links = ops.filter((o) => o.op === "disconnect").map((o) => o.id);
-  return document.harnesses?.find((h) => h.links.some((l) => links.includes(l)))?.name ?? null;
+  return document.harnesses?.find((h) => h.links.some((l) => links.includes(l.link)))?.name ?? null;
 }
 
 /** The ops that delete a selection: a block goes with its connections and exports, a sub-port with what uses it. */
@@ -121,7 +122,16 @@ export function SystemPage({ user }: { user: User | null }) {
   };
   const pickItems = (ids: string[]) => { setPin(null); select(harness && ids.length ? `${harness.id}/${ids.join(",")}` : null); };
   const removeItems = (ids: string[]) => {
-    if (!canEdit || !harness || !ids.length) return;
+    if (!canEdit || !document || !harness || !ids.length) return;
+    const patch = ids.length === 1 ? harness.ends.find((e) => e.id === ids[0])?.patch : undefined;
+    if (patch) {
+      const joined = joinOps(document, patch);
+      if ("error" in joined) { toast.warning(joined.error); return; }
+      copy.apply(joined.ops);
+      if (joined.lost.length) toast.warning(`${joined.lost.join(", ")} went no further`);
+      if (joined.harness && joined.harness !== harness.id) openHarness(joined.harness); else pickItems([]);
+      return;
+    }
     const result = deleteItems(harness, ids);
     if ("error" in result) { toast.warning(result.error); return; }
     copy.apply(result.ops);
@@ -130,7 +140,7 @@ export function SystemPage({ user }: { user: User | null }) {
   const removePicked = () => { if (harness) removeItems(picked); else if (selected) remove(selected); };
   const openHarness = (id: string) => { setLast(id); setPin(null); change({ harness: id, view: null, select: null }); };
   const closeHarness = (selection: string | null = null) => change({ harness: null, hview: null, view: null, select: selection });
-  const createHarness = (name: string, links: string[], ops: Op[] = []) => {
+  const createHarness = (name: string, links: Stretch[], ops: Op[] = []) => {
     if (!document) return;
     const id = nextId("h", usedIds(document));
     copy.apply([...ops, { op: "add-harness", id, name, links }]);
@@ -193,7 +203,7 @@ export function SystemPage({ user }: { user: User | null }) {
     change({ harness: first, view: null, select: item ? id : null, ...(laid ? { hview: "layout" } : harnessTab(params.get("hview")) === "parts" ? { hview: null } : {}) });
   };
   const harnessName = (n: number) => freeName(`Harness ${n}`, (document.harnesses ?? []).map((h) => h.name));
-  const newHarness = (links: string[] | null) => { if (links) createHarness(harnessName((document.harnesses?.length ?? 0) + 1), links); else setCreating(true); };
+  const newHarness = (links: Stretch[] | null) => { if (links) createHarness(harnessName((document.harnesses?.length ?? 0) + 1), links); else setCreating(true); };
   const goHarness = () => {
     const to = document.harnesses?.find((h) => h.id === last) ?? document.harnesses?.[0];
     if (to) openHarness(to.id); else setCreating(true);
@@ -275,7 +285,7 @@ export function SystemPage({ user }: { user: User | null }) {
               select(id);
             }}
             onOpen={(id) => {
-              const carried = document.harnesses?.find((h) => h.links.includes(id));
+              const carried = document.harnesses?.find((h) => h.links.some((s) => s.link === id));
               if (carried) { openHarness(carried.id); return; }
               const block = document.occurrences?.find((o) => o.id === id);
               const url = block && sourceUrl(block);
@@ -293,7 +303,7 @@ export function SystemPage({ user }: { user: User | null }) {
             ) : harness ? (
               <HarnessRail document={document} harness={harness} cad={cad} selected={picked} pin={pin} canEdit={canEdit} onSelect={pickItems}
                 onPin={(point) => { select(point ? `${harness.id}/${point.at}` : null); setPin(point && pointKey(point)); }} onApply={copy.apply}
-                onTrace={(start) => follow({ start, through: [] })} onDelete={removeItems} onOpenLink={(id) => closeHarness(id)}
+                onTrace={(start) => follow({ start, through: [] })} onDelete={removeItems} onOpenLink={(id) => closeHarness(id)} onOpenHarness={openHarness}
                 onDeleteHarness={() => { copy.apply([{ op: "remove-harness", id: harness.id }]); closeHarness(); }} />
             ) : body ? (
               <BodyPanel body={body} item={sceneItem} canEdit={canEdit} onApply={copy.apply} onDelete={() => remove(body.id)} />

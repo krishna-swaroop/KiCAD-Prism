@@ -227,8 +227,11 @@ def _document(out: Output, document: dict[str, Any]) -> None:
         for s in document.get("subports") or []])
     out.table("exports", ["id", "name", "end"], [
         [e.get("id"), e.get("name"), _end(e.get("end"))] for e in document.get("exports") or []])
+    if document.get("patches"):
+        out.table("patches", ["id", "name", "pins", "used"], [
+            [p.get("id"), p.get("name"), p.get("pinCount"), len(p.get("pins") or {})] for p in document["patches"]])
     out.table("harnesses", ["id", "name", "links", "ends", "wires"], [
-        [h.get("id"), h.get("name"), items(h.get("links") or []), len(h.get("ends") or []), len(h.get("wires") or [])]
+        [h.get("id"), h.get("name"), items(_carried(k) for k in h.get("links") or []), len(h.get("ends") or []), len(h.get("wires") or [])]
         for h in document.get("harnesses") or []])
     out.table("accepted_findings", ["key", "note"], [
         [f.get("key"), f.get("note")] for f in document.get("acceptedFindings") or []])
@@ -250,10 +253,16 @@ def _at(end: dict[str, Any]) -> str:
     return ".".join(filter(None, [end.get("at"), end.get("cavity") or end.get("land")]))
 
 
+def _carried(link: dict[str, Any]) -> str:
+    """`l1`, or `l1:pc1>` for a link carried only from pc1 on."""
+    way = f":{link.get('from') or ''}>{link.get('to') or ''}" if link.get("from") or link.get("to") else ""
+    return f"{link['link']}{way}"
+
+
 def _harness(out: Output, harness: dict[str, Any]) -> None:
     """One harness in full: what a wire op names, and what each item takes."""
     out.table("ends", ["id", "kind", "mates", "part", "label"], [
-        [e.get("id"), e.get("kind"), f"{e['occ']}/{e['conn']}" if e.get("conn") else e.get("mate"), e.get("part"), e.get("label")]
+        [e.get("id"), e.get("kind"), f"{e['occ']}/{e['conn']}" if e.get("conn") else ":".join(filter(None, [e.get("patch"), e.get("half")])) or None, e.get("part"), e.get("label")]
         for e in harness.get("ends") or []])
     out.table("nodes", ["id", "kind", "part", "value", "label"], [
         [n.get("id"), n.get("kind"), n.get("part"), n.get("value"), n.get("label")] for n in harness.get("nodes") or []])
@@ -280,9 +289,10 @@ def _view(arguments: dict[str, Any], view: dict[str, Any]) -> Output:
     out.table("occurrences", ["id", "name", "kind", "status", "connectors"], [
         [o.get("id"), o.get("name"), o.get("kind"), o.get("status"), items(c.get("name") for c in o.get("connectors") or [])]
         for o in view.get("occurrences") or []])
-    out.table("connections", ["id", "kind", "a", "b", "status", "basis", "pins", "unpaired"], [
+    out.table("connections", ["id", "kind", "a", "b", "status", "basis", "pins", "wired", "through", "test", "unpaired"], [
         [c.get("id"), c.get("kind"), _end(c.get("a")), _end(c.get("b")), c.get("status"), c.get("basis"),
-         len(c.get("pins") or []), len(c.get("unpaired") or []) or None] for c in view.get("connections") or []])
+         len(c.get("pins") or []), c.get("wired") if c.get("kind") == "link" else None,
+         items(f"{t['patch']}:{t['half']}" for t in c.get("through") or []), 1 if c.get("testOnly") else None, len(c.get("unpaired") or []) or None] for c in view.get("connections") or []])
     if arguments.get("connection"):
         out.table("pins", ["connection", "a", "a_net", "b", "b_net", "net"], [
             [c.get("id"), p["a"].get("number"), p["a"].get("net"), p["b"].get("number"), p["b"].get("net"), p.get("net")]
@@ -296,11 +306,19 @@ def _view(arguments: dict[str, Any], view: dict[str, Any]) -> Output:
         [e.get("id"), e.get("name"), _end(e.get("end")), len(e.get("pins") or [])] for e in view.get("exports") or []])
     if view.get("harnesses"):
         out.table("harnesses", ["id", "name", "links", "wires", "proposed"], [
-            [h.get("id"), h.get("name"), items(h.get("links") or []), len(h.get("wires") or []), len(h.get("proposed") or [])]
+            [h.get("id"), h.get("name"), items(_carried(k) for k in h.get("links") or []), len(h.get("wires") or []), len(h.get("proposed") or [])]
             for h in view["harnesses"]])
         if arguments.get("harness"):
             for harness in view["harnesses"]:
                 _harness(out, harness)
+    if view.get("patches"):
+        out.table("patches", ["id", "name", "kind", "mounting", "pins", "part", "harnesses_a", "harnesses_b"], [
+            [p.get("id"), p.get("name"), p.get("kind"), p.get("mounting"), p.get("pinCount"), p.get("part"), *(items(h) for h in p["harnesses"])]
+            for p in view["patches"]])
+        if arguments.get("harness"):
+            out.table("patch_pins", ["patch", "pin", "net", "link_pins"], [
+                [p["id"], n["number"], n.get("net"), items(f"{o['link']}.{o['pin']}" for o in n["on"])]
+                for p in view["patches"] for n in p["pins"] if n["on"]])
     if view.get("suggestions"):
         out.table("suggested_mates", ["key", "a", "b"], [
             [s.get("key"), _end(s.get("a")), _end(s.get("b"))] for s in view["suggestions"]])
@@ -335,8 +353,8 @@ def _trace(arguments: dict[str, Any], trace: dict[str, Any]) -> Output:
     for index, segment in enumerate(trace.get("segments") or []):
         came = segment.get("from") or {}
         connection = came.get("connection") or {}
-        crossed = connection.get("harness") or {}
-        by = " ".join(filter(None, [connection.get("id"), *(crossed.get("wires") or []), *(crossed.get("parts") or [])])) or came.get("part")
+        crossed = [i for h in connection.get("harnesses") or [] for i in (*h["wires"], *h["parts"])]
+        by = " ".join(filter(None, [connection.get("id"), *crossed, *(connection.get("patches") or [])])) or came.get("part")
         pin = f"{came['a']['conn']}.{came['a']['number']}>{came['b']['conn']}.{came['b']['number']}" if came else None
         names = [*(w["name"] for w in segment.get("within") or []), segment.get("name")]
         reached.append([index, came.get("segment"), by, pin, segment.get("at"), " / ".join(names), segment.get("net"),

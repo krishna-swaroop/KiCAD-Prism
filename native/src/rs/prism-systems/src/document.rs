@@ -1,6 +1,7 @@
 //! The stored `prism.system.v5` document: authored decisions only.
 
 use crate::harness::{Harness, Measured};
+use crate::patch::{Patch, Saver, Stretch, Through};
 use crate::pose::{Pose, Vec3};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -27,6 +28,12 @@ pub struct Document {
     pub subports: Vec<Subport>,
     #[serde(default)]
     pub exports: Vec<Export>,
+    /// Where harnesses plug into each other.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub patches: Vec<Patch>,
+    /// Connector savers, by `occ/conn`, or by the id of the patch connector they are on.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub savers: BTreeMap<String, Saver>,
     #[serde(default)]
     pub harnesses: Vec<Harness>,
     /// Harness id → designator letters → the highest number given out, so that no number is
@@ -70,11 +77,21 @@ impl Document {
         }
     }
 
-    /// The harness that carries this link.
-    pub fn harness_of(&self, link: &str) -> Option<&Harness> {
+    /// The harnesses that carry any of this link, in document order.
+    pub fn harnesses_of<'a>(&'a self, link: &'a str) -> impl Iterator<Item = &'a Harness> {
         self.harnesses
             .iter()
-            .find(|h| h.links.iter().any(|l| l == link))
+            .filter(move |h| h.links.iter().any(|s| s.link == link))
+    }
+
+    /// The harness that carries this stretch.
+    pub fn harness_of(&self, stretch: &Stretch) -> Option<&Harness> {
+        self.harnesses.iter().find(|h| h.links.contains(stretch))
+    }
+
+    /// The patch connector with this id.
+    pub fn patch(&self, id: &str) -> Option<&Patch> {
+        self.patches.iter().find(|p| p.id == id)
     }
 
     /// The occurrence with this id.
@@ -187,6 +204,7 @@ pub struct End {
 
 /// A connection between two connectors or sub-ports (a `mate`, board to board, or a `link` that a harness will carry).
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct Connection {
     pub id: String,
     pub kind: String,
@@ -195,6 +213,12 @@ pub struct Connection {
     /// The authored pin mapping; absent when the catalog decides (a mate) or nobody has yet (a link).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mapping: Option<AuthoredMapping>,
+    /// The patch connectors a link goes through, from `a` to `b`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub through: Vec<Through>,
+    /// A link for testing only: it does not fly.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub test_only: bool,
 }
 
 /// A pin mapping the system's author decided: pin number to pin number,

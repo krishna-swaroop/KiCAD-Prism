@@ -52,9 +52,13 @@ function SegmentView({ segment, depth, request, onSelect, onTrace }: {
   const { from } = segment;
   const outer = from?.connection?.path === "";
   const landing = from ? `${from.b.conn}.${from.b.number}` : undefined;
-  const harness = from?.connection?.harness;
-  const crossed = harness ? [...harness.wires, ...harness.parts] : [];
-  const carried = harness ? `${harness.name} ${crossed.slice(0, SHOWN).join(", ")}${crossed.length > SHOWN ? ` +${crossed.length - SHOWN}` : ""}`.trim() : null;
+  const carried = [
+    ...(from?.connection?.patches ?? []),
+    ...(from?.connection?.harnesses ?? []).map((h) => {
+      const crossed = [...h.wires, ...h.parts];
+      return `${h.name} ${crossed.slice(0, SHOWN).join(", ")}${crossed.length > SHOWN ? ` +${crossed.length - SHOWN}` : ""}`.trim();
+    }),
+  ].join(" · ") || null;
   const [sch, pcb] = [boardUrl(segment, "sch", landing), boardUrl(segment, "pcb", landing)];
   const differs = segment.pins.filter((p) => p.schematicNet);
   return (

@@ -1,5 +1,6 @@
-//! Where a harness's wires lead from each of its cavities: other cavities, a loose end, or a
-//! part in the harness that the trace stops at.
+//! Where the harnesses' wires lead from each cavity: other cavities, a loose end, or a part in
+//! a harness that the trace stops at. A patch connector is passed: it joins what is on its
+//! two halves.
 
 use super::graph::{ConnectionRef, LevelConnection, LevelEnd};
 use crate::derive::point;
@@ -12,13 +13,25 @@ pub(super) struct LevelHarness {
     pub id: String,
     name: String,
     #[serde(default)]
-    links: Vec<String>,
+    links: Vec<LevelStretch>,
     #[serde(default)]
     ends: Vec<HarnessEnd>,
     #[serde(default)]
     nodes: Vec<HarnessNode>,
     #[serde(default)]
     wires: Vec<HarnessWire>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct LevelStretch {
+    link: String,
+}
+
+/// A patch connector, as its name.
+#[derive(Clone, Debug, Deserialize)]
+pub(super) struct LevelPatch {
+    id: String,
+    name: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -33,7 +46,7 @@ struct HarnessEnd {
     #[serde(default)]
     conn: Option<String>,
     #[serde(default)]
-    mate: Option<String>,
+    patch: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -87,67 +100,110 @@ pub(super) struct Lead {
     pub loose: Vec<String>,
 }
 
-/// What a walk along the wires met: each point with the wires and parts on the way to it.
+/// What a walk along the wires met: each point with what was crossed on the way to it.
 struct Met {
     point: String,
-    wires: Vec<String>,
-    parts: Vec<String>,
+    harnesses: Vec<HarnessRef>,
+    patches: Vec<String>,
 }
 
+/// `crossed` with one more wire or part of `harness`.
+fn onward(
+    crossed: &[HarnessRef],
+    harness: &LevelHarness,
+    add: impl Fn(&mut HarnessRef),
+) -> Vec<HarnessRef> {
+    let mut crossed = crossed.to_vec();
+    let at = crossed
+        .iter()
+        .position(|h| h.id == harness.id)
+        .unwrap_or_else(|| {
+            crossed.push(HarnessRef {
+                id: harness.id.clone(),
+                name: harness.name.clone(),
+                wires: Vec::new(),
+                parts: Vec::new(),
+            });
+            crossed.len() - 1
+        });
+    add(&mut crossed[at]);
+    crossed
+}
+
+/// A wire on a point: the harness it is in, its id, and the point at its other end.
+type Run<'a> = (&'a LevelHarness, &'a str, String);
+
+/// The wires of every harness of one system.
 pub(super) struct Wiring<'a> {
-    harness: &'a LevelHarness,
+    harnesses: &'a [LevelHarness],
+    patches: &'a [LevelPatch],
     path: &'a str,
-    /// Point → each wire on it, and the point at that wire's other end.
-    runs: HashMap<String, Vec<(&'a str, String)>>,
+    runs: HashMap<String, Vec<Run<'a>>>,
     places: HashMap<String, Place>,
     loose: HashMap<String, String>,
 }
 
 impl<'a> Wiring<'a> {
-    pub fn new(harness: &'a LevelHarness, path: &'a str) -> Self {
+    pub fn new(harnesses: &'a [LevelHarness], patches: &'a [LevelPatch], path: &'a str) -> Self {
         let mut wiring = Self {
-            harness,
+            harnesses,
+            patches,
             path,
             runs: HashMap::new(),
             places: HashMap::new(),
             loose: HashMap::new(),
         };
-        let end = |id: &str| harness.ends.iter().find(|e| e.id == id);
-        for wire in &harness.wires {
-            let points = [("a", &wire.a), ("b", &wire.b)].map(|(side, at)| {
-                let kind = end(&at.at).map(|e| (e.kind, e.mate.as_deref()));
-                let found = point(kind, &wire.id, side, at);
-                if let Some(e) = end(&at.at) {
-                    let place = e.occ.clone().zip(e.conn.clone()).zip(at.cavity.clone());
-                    if let Some(((occ, conn), cavity)) = place {
-                        wiring.places.insert(found.clone(), (occ, conn, cavity));
-                    } else if e.kind != EndKind::Inline || at.land == Some(Land::Open) {
-                        let name = e.label.clone().unwrap_or_else(|| designator(&e.id));
-                        wiring.loose.insert(found.clone(), name);
+        for harness in harnesses {
+            let end = |id: &str| harness.ends.iter().find(|e| e.id == id);
+            for wire in &harness.wires {
+                let points = [("a", &wire.a), ("b", &wire.b)].map(|(side, at)| {
+                    let kind = end(&at.at).map(|e| (e.kind, e.patch.as_deref()));
+                    let found = point(&harness.id, kind, &wire.id, side, at);
+                    if let Some(e) = end(&at.at) {
+                        let place = e.occ.clone().zip(e.conn.clone()).zip(at.cavity.clone());
+                        if let Some(((occ, conn), cavity)) = place {
+                            wiring.places.insert(found.clone(), (occ, conn, cavity));
+                        } else if e.kind != EndKind::Patch || at.land == Some(Land::Open) {
+                            let name = e.label.clone().unwrap_or_else(|| designator(&e.id));
+                            wiring.loose.insert(found.clone(), name);
+                        }
                     }
-                }
-                found
-            });
-            let [a, b] = points;
-            let run = |to: &str| (wire.id.as_str(), to.to_owned());
-            wiring.runs.entry(a.clone()).or_default().push(run(&b));
-            wiring.runs.entry(b).or_default().push(run(&a));
+                    found
+                });
+                let [a, b] = points;
+                let run = |to: &str| (harness, wire.id.as_str(), to.to_owned());
+                wiring.runs.entry(a.clone()).or_default().push(run(&b));
+                wiring.runs.entry(b).or_default().push(run(&a));
+            }
         }
         wiring
     }
 
-    /// The part's id for `through`, and the point on its other side.
-    fn across(&self, point: &str) -> Option<(&'a HarnessNode, String, String)> {
-        let (at, side) = point.split_once('/')?;
-        let node = self.harness.nodes.iter().find(|n| n.id == at)?;
+    /// The patch connector a point is on.
+    fn patch(&self, point: &str) -> Option<&'a LevelPatch> {
+        let (at, _) = point.split_once('/')?;
+        self.patches.iter().find(|p| p.id == at)
+    }
+
+    /// The part a point is a side of, its harness, its id for `through`, and the point on its
+    /// other side.
+    fn across(&self, point: &str) -> Option<(&'a LevelHarness, &'a HarnessNode, String, String)> {
+        let (inside, rest) = point.split_once('/')?;
+        let (at, side) = rest.split_once('/')?;
+        let harness = self.harnesses.iter().find(|h| h.id == inside)?;
+        let node = harness.nodes.iter().find(|n| n.id == at)?;
         let other = node.kind.sides().iter().find(|s| **s != side)?;
         let within = if self.path.is_empty() {
             String::new()
         } else {
             format!("{}/", self.path)
         };
-        let id = format!("{within}{}/{at}", self.harness.id);
-        Some((node, id, format!("{at}/{other}")))
+        Some((
+            harness,
+            node,
+            format!("{within}{inside}/{at}"),
+            format!("{inside}/{at}/{other}"),
+        ))
     }
 
     /// Walk from `start` along the wires, stopping at cavities, and at parts not in `through`.
@@ -155,49 +211,47 @@ impl<'a> Wiring<'a> {
         let mut seen: HashSet<String> = HashSet::from([start.to_owned()]);
         let mut met = vec![Met {
             point: start.to_owned(),
-            wires: Vec::new(),
-            parts: Vec::new(),
+            harnesses: Vec::new(),
+            patches: Vec::new(),
         }];
         let mut at = 0;
         while at < met.len() {
-            let (here, wires, parts) = (
+            let (here, crossed, patches) = (
                 met[at].point.clone(),
-                met[at].wires.clone(),
-                met[at].parts.clone(),
+                met[at].harnesses.clone(),
+                met[at].patches.clone(),
             );
             at += 1;
             if at > 1 && self.places.contains_key(&here) {
                 continue;
             }
-            for (wire, next) in self.runs.get(&here).into_iter().flatten() {
+            for (harness, wire, next) in self.runs.get(&here).into_iter().flatten() {
                 if seen.insert(next.clone()) {
-                    let mut wires = wires.clone();
-                    wires.push(designator(wire));
+                    let mut patches = patches.clone();
+                    patches.extend(self.patch(next).map(|p| p.name.clone()));
                     met.push(Met {
                         point: next.clone(),
-                        wires,
-                        parts: parts.clone(),
+                        harnesses: onward(&crossed, harness, |h| h.wires.push(designator(wire))),
+                        patches,
                     });
                 }
             }
-            if let Some((node, id, other)) = self.across(&here)
+            if let Some((harness, node, id, other)) = self.across(&here)
                 && through.contains(id.as_str())
                 && seen.insert(other.clone())
             {
-                let mut parts = parts.clone();
-                parts.push(designator(&node.id));
                 met.push(Met {
                     point: other,
-                    wires: wires.clone(),
-                    parts,
+                    harnesses: onward(&crossed, harness, |h| h.parts.push(designator(&node.id))),
+                    patches,
                 });
             }
         }
         met
     }
 
-    /// The link that joins two connectors in this harness, or the harness itself where none
-    /// does, such as two boards that meet only at a splice.
+    /// The link that joins two connectors along these harnesses, or the first harness itself
+    /// where none does, such as two boards that meet only at a splice.
     fn reference(
         &self,
         links: &[LevelConnection],
@@ -206,20 +260,21 @@ impl<'a> Wiring<'a> {
         met: &Met,
     ) -> ConnectionRef {
         let on = |end: &LevelEnd, place: &Place| end.occ == place.0 && end.conn == place.1;
+        let carried = |id: &str| {
+            let crossed = |h: &&LevelHarness| met.harnesses.iter().any(|m| m.id == h.id);
+            let mut harnesses = self.harnesses.iter().filter(crossed);
+            harnesses.any(|h| h.links.iter().any(|s| s.link == id))
+        };
         let link = links.iter().find(|l| {
-            self.harness.links.contains(&l.id)
-                && ((on(&l.a, a) && on(&l.b, b)) || (on(&l.a, b) && on(&l.b, a)))
+            carried(&l.id) && ((on(&l.a, a) && on(&l.b, b)) || (on(&l.a, b) && on(&l.b, a)))
         });
+        let first = met.harnesses.first().map(|h| h.id.clone());
         ConnectionRef {
-            id: link.map_or(&self.harness.id, |l| &l.id).clone(),
+            id: link.map_or_else(|| first.unwrap_or_default(), |l| l.id.clone()),
             kind: link.map_or("harness", |l| l.kind.as_str()).to_owned(),
             path: self.path.to_owned(),
-            harness: Some(HarnessRef {
-                id: self.harness.id.clone(),
-                name: self.harness.name.clone(),
-                wires: met.wires.clone(),
-                parts: met.parts.clone(),
-            }),
+            harnesses: met.harnesses.clone(),
+            patches: met.patches.clone(),
         }
     }
 
@@ -233,13 +288,17 @@ impl<'a> Wiring<'a> {
                 let mut lead = Lead::default();
                 for met in self.walk(start, through).iter().skip(1) {
                     if let Some(far) = self.places.get(&met.point) {
-                        let reference = self.reference(links, place, far, met);
-                        lead.cavities.push((far.clone(), reference));
+                        // Another harness's wire on the same pin leads back here.
+                        if far != place {
+                            let reference = self.reference(links, place, far, met);
+                            lead.cavities.push((far.clone(), reference));
+                        }
                     } else if let Some(name) = self.loose.get(&met.point) {
                         lead.loose.push(name.clone());
-                    } else if let Some((node, id, other)) = self.across(&met.point) {
+                    } else if let Some((harness, node, id, other)) = self.across(&met.point) {
                         // The side a trace comes out of is not a second meeting of the part.
-                        if met.parts.last() == Some(&designator(&node.id)) {
+                        let last = met.harnesses.last().and_then(|h| h.parts.last());
+                        if last == Some(&designator(&node.id)) {
                             continue;
                         }
                         let beyond = self.walk(&other, through);
@@ -247,12 +306,17 @@ impl<'a> Wiring<'a> {
                             id,
                             reference: designator(&node.id),
                             value: node.value.clone(),
-                            harness: self.harness.name.clone(),
+                            harness: harness.name.clone(),
                             far: beyond
                                 .iter()
                                 .find_map(|m| self.places.get(&m.point).filter(|p| *p != place))
                                 .cloned(),
                         });
+                    } else if let Some(patch) = self.patch(&met.point)
+                        && self.runs.get(&met.point).is_none_or(|r| r.len() < 2)
+                    {
+                        // Nothing is wired on its other half.
+                        lead.loose.push(patch.name.clone());
                     }
                 }
                 (place.clone(), lead)

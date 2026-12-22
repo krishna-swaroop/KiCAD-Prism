@@ -3,7 +3,8 @@
 
 use super::{Batch, MAX_NAME, MAX_NOTE, Op, Reject, Step, flag, name, position, reject};
 use crate::derive::is_reserved;
-use crate::harness::{CableKind, EndKind, Harness, NodeKind, Wire, WireEnd, numbered};
+use crate::harness::{CableKind, EndKind, Harness, HarnessEnd, NodeKind, Wire, WireEnd, numbered};
+use crate::patch::Stretch;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -39,7 +40,6 @@ fn sane(field: &str, value: &Value) -> Step {
             let n = number.as_f64().unwrap_or(f64::NAN);
             let ok = match field {
                 "awg" => (-3.0..=50.0).contains(&n),
-                "ways" => (1.0..=1000.0).contains(&n),
                 "lengthMm" | "endAllowanceMm" => (0.0..=MAX_MM).contains(&n),
                 _ => n > 0.0 && n <= MAX_MM,
             };
@@ -107,33 +107,45 @@ fn ids(op: &Op) -> Step<Vec<String>> {
         .ok_or_else(|| reject("invalid", "ids must list the items"))
 }
 
-/// The links an op names: each a link, and in no other harness.
-fn links(b: &Batch<'_>, value: Option<&Value>, own: &str) -> Step<Vec<String>> {
+/// The stretches an op names, each of a link that goes that way, and in no other harness.
+/// A link's id alone is the whole link.
+fn links(b: &Batch<'_>, value: Option<&Value>, own: &str) -> Step<Vec<Stretch>> {
     let list = value
         .and_then(Value::as_array)
-        .ok_or_else(|| reject("invalid", "links must be a list of link ids"))?;
-    let mut found: Vec<String> = Vec::with_capacity(list.len());
-    for id in list {
-        let link = &b.doc.connections[position(&b.doc.connections, Some(id), "link")?];
+        .ok_or_else(|| reject("invalid", "links must list links, or stretches of them"))?;
+    let mut found: Vec<Stretch> = Vec::with_capacity(list.len());
+    for item in list {
+        let stretch = match item {
+            Value::String(link) => Stretch {
+                link: link.clone(),
+                ..Stretch::default()
+            },
+            other => serde_json::from_value(other.clone())
+                .map_err(|e| reject("invalid", format!("links: {e}")))?,
+        };
+        let id = json!(stretch.link);
+        let link = &b.doc.connections[position(&b.doc.connections, Some(&id), "link")?];
         if link.kind != "link" {
             return Err(reject(
                 "not-a-link",
                 format!("{} is a mate, which has no wires", link.id),
             ));
         }
-        let other = b
-            .doc
-            .harnesses
-            .iter()
-            .find(|h| h.id != own && h.links.contains(&link.id));
-        if let Some(other) = other {
+        if link.stops(&stretch).is_none() {
+            return Err(reject(
+                "not-found",
+                format!("{} does not go that way", link.id),
+            ));
+        }
+        let holds = |h: &&Harness| h.id != own && h.links.contains(&stretch);
+        if let Some(other) = b.doc.harnesses.iter().find(holds) {
             return Err(reject(
                 "in-use",
                 format!("{} is in {}", link.id, other.name),
             ));
         }
-        if !found.contains(&link.id) {
-            found.push(link.id.clone());
+        if !found.contains(&stretch) {
+            found.push(stretch);
         }
     }
     Ok(found)
@@ -166,7 +178,7 @@ pub(super) fn add_harness(b: &mut Batch<'_>, op: &Op) -> Step {
     };
     (harness.id, harness.name, harness.links) = (id, name, links);
     harness.follow_links(&b.doc);
-    harness.check().map_err(refused)?;
+    harness.check(&b.doc.patches).map_err(refused)?;
     b.reserved(&harness, |_| true)?;
     b.doc.harnesses.push(harness);
     let at = b.doc.harnesses.len() - 1;
@@ -199,9 +211,20 @@ pub(super) fn set_harness(b: &mut Batch<'_>, op: &Op) -> Step {
         }
         harness.follow_links(&b.doc);
         harness
-            .check()
+            .check(&b.doc.patches)
             .map_err(|(_, detail)| reject("in-use", detail))?;
     }
+    // An end that left with its link takes its place in the layout along.
+    let left = |key: &String| {
+        let own = key.strip_prefix(&harness.id)?.strip_prefix('/')?;
+        let was = |h: &Harness| h.ends.iter().any(|e| e.id == own);
+        (was(&b.doc.harnesses[at]) && !was(&harness)).then_some(())
+    };
+    let gone: Vec<String> = (b.doc.layout.keys())
+        .filter(|key| left(key).is_some())
+        .cloned()
+        .collect();
+    b.doc.layout.retain(|key, _| !gone.contains(key));
     b.store(at, harness);
     Ok(())
 }
@@ -257,12 +280,12 @@ fn letters(list: &str, item: &Map<String, Value>) -> Step<&'static str> {
     let bad = |choices: &str| reject("invalid", format!("kind must be one of {choices}"));
     match list {
         "ends" => match serde_json::from_value::<EndKind>(kind) {
-            Ok(EndKind::Connector) => Err(reject(
+            Ok(EndKind::Connector | EndKind::Patch) => Err(reject(
                 "invalid",
                 "a connector end comes with the harness's links; add the link",
             )),
             Ok(kind) => Ok(kind.letters()),
-            Err(_) => Err(bad("inline, terminal, lead")),
+            Err(_) => Err(bad("terminal, lead")),
         },
         "nodes" => serde_json::from_value::<NodeKind>(kind)
             .map(NodeKind::letters)
@@ -333,7 +356,7 @@ pub(super) fn add_items(b: &mut Batch<'_>, op: &Op) -> Step {
             .wires
             .sort_by_key(|w| w.id[1..].parse::<u32>().unwrap_or(u32::MAX));
     }
-    harness.check().map_err(refused)?;
+    harness.check(&b.doc.patches).map_err(refused)?;
     b.reserved(&harness, |w| list == "wires" && added.contains(&w.id))?;
     b.store(at, harness);
     Ok(())
@@ -344,7 +367,9 @@ pub(super) fn set_items(b: &mut Batch<'_>, op: &Op) -> Step {
     let at = at(b, op, "harness")?;
     let mut harness = b.edited(at);
     let (list, ids, set) = (list(op), ids(op)?, object(op, "set")?);
-    let bound = ["occ", "conn"].iter().any(|k| set.contains_key(*k));
+    let bound = ["occ", "conn", "patch", "half"]
+        .iter()
+        .any(|k| set.contains_key(*k));
     if list == "ends" && bound {
         return Err(reject(
             "invalid",
@@ -366,7 +391,7 @@ pub(super) fn set_items(b: &mut Batch<'_>, op: &Op) -> Step {
         }
         Ok(())
     })?;
-    harness.check().map_err(refused)?;
+    harness.check(&b.doc.patches).map_err(refused)?;
     let moved = list == "wires" && ["a", "b", "note"].iter().any(|k| set.contains_key(*k));
     b.reserved(&harness, |w| moved && ids.contains(&w.id))?;
     b.store(at, harness);
@@ -378,12 +403,8 @@ pub(super) fn remove_items(b: &mut Batch<'_>, op: &Op) -> Step {
     let at = at(b, op, "harness")?;
     let mut harness = b.edited(at);
     let (list, ids) = (list(op), ids(op)?);
-    let fixed = |id: &&String| {
-        list == "ends"
-            && harness
-                .end(id)
-                .is_some_and(|e| e.kind == EndKind::Connector)
-    };
+    let fixed =
+        |id: &&String| list == "ends" && harness.end(id).is_some_and(HarnessEnd::follows_links);
     if let Some(id) = ids.iter().find(fixed) {
         return Err(reject(
             "in-use",
@@ -398,7 +419,7 @@ pub(super) fn remove_items(b: &mut Batch<'_>, op: &Op) -> Step {
         Ok(())
     })?;
     harness
-        .check()
+        .check(&b.doc.patches)
         .map_err(|(_, detail)| reject("in-use", detail))?;
     for id in &ids {
         b.doc.layout.shift_remove(&format!("{}/{id}", harness.id));
@@ -425,7 +446,7 @@ pub(super) fn move_wires(b: &mut Batch<'_>, op: &Op) -> Step {
     if moved.is_empty() {
         return Err(reject("not-found", "no wire is there"));
     }
-    harness.check().map_err(refused)?;
+    harness.check(&b.doc.patches).map_err(refused)?;
     b.reserved(&harness, |w| moved.contains(&w.id))?;
     b.store(at, harness);
     Ok(())
@@ -433,7 +454,7 @@ pub(super) fn move_wires(b: &mut Batch<'_>, op: &Op) -> Step {
 
 impl Batch<'_> {
     /// The harness at `at`, to change and [`Batch::store`].
-    fn edited(&self, at: usize) -> Harness {
+    pub(super) fn edited(&self, at: usize) -> Harness {
         let mut harness = self.doc.harnesses[at].clone();
         let numbers = self.doc.harness_numbers.get(&harness.id);
         harness.last_numbers = numbers.cloned().unwrap_or_default();

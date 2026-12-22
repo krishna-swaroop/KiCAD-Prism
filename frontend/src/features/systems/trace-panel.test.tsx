@@ -62,9 +62,9 @@ it("goes on through a series part only when asked", () => {
 
 it("names the harness and the wires that carry a hop", () => {
   const [first, second] = trace.segments;
-  const harness = { id: "h1", name: "Radio loom", wires: ["W3"], parts: ["R1"] };
-  const from = { ...second.from!, connection: { ...second.from!.connection!, id: "l1", kind: "link" as const, harness } };
+  const carrier = { id: "h1", name: "Radio loom", wires: ["W3"], parts: ["R1"] };
+  const from = { ...second.from!, connection: { ...second.from!.connection!, id: "l1", kind: "link" as const, harnesses: [carrier], patches: ["PC1"] } };
   render(<MemoryRouter><TracePanel request={{ start: { at: "a", net: "/CAN_P" }, through: [] }} error={null}
     trace={{ ...trace, segments: [first, { ...second, from }] }} onSelect={vi.fn()} onTrace={vi.fn()} onClose={vi.fn()} /></MemoryRouter>);
-  expect(screen.getByText("· Radio loom W3, R1")).toBeTruthy();
+  expect(screen.getByText("· PC1 · Radio loom W3, R1")).toBeTruthy();
 });

@@ -9,21 +9,21 @@
  */
 import { ApiHttpError } from "@/lib/api";
 
-import { addedHarness, applyHarnessOp, harnessParts, renumbered, undoHarnessOps, type HarnessChange } from "./harness/edits";
-import { applyOps, nextId, readSystem, usedIds, type Op, type SystemDocument, type SystemRecord } from "./api";
+import { addedHarness, applyHarnessOp, applyPatchOp, harnessParts, renumbered, undoHarnessOps, type HarnessChange } from "./harness/edits";
+import { applyOps, nextId, readSystem, usedIds, type DocumentPatch, type Op, type Through, type SystemDocument, type SystemRecord } from "./api";
 
-type ListName = "occurrences" | "connections" | "subports" | "exports";
+type ListName = "occurrences" | "connections" | "subports" | "exports" | "patches";
 type Item = { id: string } & Record<string, unknown>;
 
 /** One thing an edit changed: an item, its layout, or a remembered key. */
 interface Change {
-  list: ListName | HarnessChange["list"] | "layout" | "acceptedFindings" | "dismissedSuggestions" | "dismissedSubportSuggestions";
+  list: ListName | HarnessChange["list"] | "layout" | "savers" | "acceptedFindings" | "dismissedSuggestions" | "dismissedSubportSuggestions";
   id: string;
   before: unknown;
   after: unknown;
 }
 
-const LISTS: ListName[] = ["occurrences", "subports", "connections", "exports"];
+const LISTS: ListName[] = ["occurrences", "subports", "patches", "connections", "exports"];
 const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 
 function canonical(value: unknown): string {
@@ -38,6 +38,7 @@ function parts(document: SystemDocument): Map<string, { list: Change["list"]; id
   for (const list of LISTS) for (const item of document[list] ?? []) add(list, item.id, item);
   for (const part of harnessParts(document)) add(part.list, part.id, part.value);
   for (const [id, value] of Object.entries(document.layout ?? {})) add("layout", id, value);
+  for (const [key, saver] of Object.entries(document.savers ?? {})) add("savers", key, saver);
   for (const f of document.acceptedFindings ?? []) add("acceptedFindings", f.key, { note: f.note, fingerprint: f.fingerprint });
   for (const key of document.dismissedSuggestions ?? []) add("dismissedSuggestions", key, true);
   for (const key of document.dismissedSubportSuggestions ?? []) add("dismissedSubportSuggestions", key, true);
@@ -56,10 +57,10 @@ export function changesBetween(before: SystemDocument, after: SystemDocument): C
 const without = (value: Item, ...keys: string[]) => Object.fromEntries(Object.entries(value).filter(([k]) => !keys.includes(k)));
 
 const ADD: Record<ListName, string> = {
-  occurrences: "add-occurrence", connections: "connect", subports: "add-subport", exports: "export",
+  occurrences: "add-occurrence", connections: "connect", subports: "add-subport", exports: "export", patches: "add-patch",
 };
 const REMOVE: Record<ListName, string> = {
-  occurrences: "remove-occurrence", connections: "disconnect", subports: "delete-subport", exports: "unexport",
+  occurrences: "remove-occurrence", connections: "disconnect", subports: "delete-subport", exports: "unexport", patches: "remove-patch",
 };
 
 /** The ops that turn an item from `from` into `to`, both present. */
@@ -79,13 +80,47 @@ function editOps(list: ListName, id: string, from: Item, to: Item): Op[] | null 
       take("source", { op: "accept-change", id, to: now.commit ?? now.revisionId ?? now.revision });
     }
   }
-  if (list === "connections") take("mapping", { op: "set-mapping", id, mapping: to.mapping ?? null });
+  if (list === "connections") {
+    take("mapping", { op: "set-mapping", id, mapping: to.mapping ?? null });
+    take("testOnly", { op: "set-link", id, testOnly: to.testOnly ?? false });
+    // Its way changes in two steps, around the harnesses that go it.
+    left = left.filter((k) => k !== "through");
+  }
+  if (list === "patches") {
+    const set = Object.fromEntries(left.filter((k) => k !== "pins").map((k) => [k, to[k] ?? null]));
+    if ("pinCount" in set) set.pinCount = Math.max(from.pinCount as number, to.pinCount as number);
+    if (Object.keys(set).length) ops.push({ op: "set-patch", id, set });
+    left = [];
+  }
   if (list === "subports") {
     take("name", { op: "rename-subport", id, name: to.name });
     take("pins", { op: "set-subport-pins", id, pins: to.pins });
   }
   if (list === "exports") take("name", { op: "rename-export", id, name: to.name });
   return left.length ? null : ops;
+}
+
+/** Puts back the way links take and the pins of patch connectors: `before` lets the harnesses go either way, `after`
+ *  leaves only the way it was. */
+function undoPatches(changes: Change[]): { before: Op[]; after: Op[] } {
+  const [before, after]: [Op[], Op[]] = [[], []];
+  const of = (list: ListName) => changes.filter((c) => c.list === list && c.before !== undefined);
+  for (const c of of("connections")) {
+    const [was, now] = [c.before, c.after].map((v) => (v as { through?: Through[] } | undefined)?.through ?? []);
+    if (c.after === undefined || same(was, now)) continue;
+    const both = [...was];
+    for (const [i, t] of now.entries()) if (!was.some((x) => x.patch === t.patch)) both.splice(both.findIndex((x) => x.patch === now[i - 1]?.patch) + 1, 0, t);
+    before.push({ op: "set-through", id: c.id, through: both });
+    if (!same(both, was)) after.push({ op: "set-through", id: c.id, through: was });
+  }
+  for (const c of of("patches")) {
+    const [was, now] = [c.before, c.after] as [DocumentPatch, DocumentPatch | undefined];
+    const pins = Object.fromEntries([...new Set([...Object.keys(was.pins ?? {}), ...Object.keys(now?.pins ?? {})])]
+      .filter((k) => !same(was.pins?.[k], now?.pins?.[k])).map((k) => [k, was.pins?.[k] ?? null]));
+    if (Object.keys(pins).length) after.push({ op: "set-patch-pins", id: c.id, pins });
+    if (now && now.pinCount > was.pinCount) after.push({ op: "set-patch", id: c.id, set: { pinCount: was.pinCount } });
+  }
+  return { before, after };
 }
 
 /** The ops that put back what `changes` changed, or null when `document` no longer holds what they left. */
@@ -102,19 +137,31 @@ export function undoOps(document: SystemDocument, changes: Change[]): Op[] | nul
   const harness = undoHarnessOps(changes.filter((c): c is HarnessChange => c.list.startsWith("harness")));
   ops.push(...harness.before);
   // Take out what depends on something before it, then put things back in the opposite order.
-  for (const c of ordered(["connections", "exports", "subports", "occurrences"], (x) => x.before === undefined)) {
+  const added = ordered(["connections", "exports", "subports", "occurrences"], (x) => x.before === undefined);
+  // What a harness still holds waits until it has let go.
+  const left = document.harnesses?.filter((h) => !harness.before.some((o) => o.id === h.id)) ?? [];
+  const waits = added.some((c) => left.some((h) => h.links.some((s) => s.link === c.id)));
+  const removals: Op[] = [];
+  for (const c of added) {
     gone.add(c.id);
-    ops.push({ op: REMOVE[c.list as ListName], id: c.id });
+    removals.push({ op: REMOVE[c.list as ListName], id: c.id });
   }
+  if (!waits) ops.push(...removals);
   for (const c of ordered(LISTS, (x) => x.after === undefined)) {
-    ops.push({ op: ADD[c.list as ListName], ...(c.before as Item), restore: true });
+    const { pins, ...patch } = c.before as Item;
+    ops.push({ op: ADD[c.list as ListName], ...(c.list === "patches" ? patch : { ...patch, ...(pins ? { pins } : {}) }), restore: true });
   }
   for (const c of ordered(LISTS, (x) => x.before !== undefined && x.after !== undefined)) {
     const edits = editOps(c.list as ListName, c.id, c.after as Item, c.before as Item);
     if (!edits) return null;
     ops.push(...edits);
   }
-  ops.push(...harness.after);
+  const patches = undoPatches(changes);
+  ops.push(...patches.before, ...harness.after, ...patches.after);
+  if (waits) ops.push(...removals);
+  for (const c of ordered(["patches"], (x) => x.before === undefined)) ops.push({ op: "remove-patch", id: c.id });
+  const savers = changes.filter((c) => c.list === "savers" && !(c.after !== undefined && gone.has(c.id.split("/")[0])));
+  if (savers.length) ops.push({ op: "set-savers", items: Object.fromEntries(savers.map((c) => [c.id, c.before ?? null])) });
   for (const id of harness.gone) gone.add(id);
   for (const c of changes) {
     if (c.list === "layout" && !gone.has(c.id) && !gone.has(c.id.split("/")[0])) layout[c.id] = c.before ?? null;
@@ -156,6 +203,7 @@ export function preview(document: SystemDocument, ops: Op[]): SystemDocument {
       case "remove-occurrence": {
         for (const s of doc.subports ?? []) if (s.occ === id) drop(s.id);
         doc.subports = (doc.subports ?? []).filter((s) => s.occ !== id);
+        if (doc.savers) doc.savers = Object.fromEntries(Object.entries(doc.savers).filter(([at]) => !at.startsWith(`${id}/`)));
         edit("occurrences", id, () => null); drop(id); break;
       }
       case "disconnect": edit("connections", id, () => null); drop(id); break;
@@ -176,7 +224,7 @@ export function preview(document: SystemDocument, ops: Op[]): SystemDocument {
       }
       case "dismiss-suggestion": doc.dismissedSuggestions = [...(doc.dismissedSuggestions ?? []), String(given.key)]; break;
       case "add-harness": Object.assign(doc, addedHarness(doc, given)); break;
-      default: Object.assign(doc, applyHarnessOp(doc, op, given)); break;
+      default: Object.assign(doc, applyPatchOp(applyHarnessOp(doc, op, given), op, given)); break;
     }
   }
   return doc;
@@ -187,10 +235,10 @@ const LIST_OF = new Map<string, ListName | "harnesses">([...LISTS.map((list) => 
 /** `op` with the ids in `names` replaced, wherever an op holds an id. */
 function renamed(op: Op, names: ReadonlyMap<string, string>): Op {
   const walk = (value: unknown, key: string): unknown => {
-    if (typeof value === "string") return ["id", "ids", "occ", "subport", "harness", "links"].includes(key) ? names.get(value) ?? value : value;
+    if (typeof value === "string") return ["id", "ids", "occ", "subport", "harness", "links", "link", "patch", "from", "to"].includes(key) ? names.get(value) ?? value : value;
     if (Array.isArray(value)) return value.map((v) => walk(v, key));
     if (!value || typeof value !== "object") return value;
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [key === "items" ? k.replace(/^[^/]+/, (id) => names.get(id) ?? id) : k, walk(v, k)]));
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [key === "items" || key === "savers" ? k.replace(/^[^/]+/, (id) => names.get(id) ?? id) : k, walk(v, k)]));
   };
   // The ids inside a harness are its own; only the harness itself can have been renamed.
   if (op.harness) return { ...op, harness: names.get(String(op.harness)) ?? op.harness };

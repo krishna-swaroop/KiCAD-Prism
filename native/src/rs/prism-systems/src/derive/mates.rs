@@ -77,7 +77,15 @@ fn connection(
         pins: Vec::new(),
         unpaired: Vec::new(),
         proposed: Vec::new(),
-        harness: cx.document.harness_of(cid).map(|h| h.id.clone()),
+        harnesses: cx
+            .document
+            .harnesses_of(cid)
+            .map(|h| h.id.clone())
+            .collect(),
+        through: connection.through.clone(),
+        stretches: Vec::new(),
+        wired: 0,
+        test_only: connection.test_only,
     };
     if !(cx.ready(&a.occ) && cx.ready(&b.occ)) {
         entry.status = "unknown";
@@ -98,7 +106,7 @@ fn connection(
             }
             None => {
                 offer(&ca, &cb, (&HashSet::new(), &HashSet::new()), &mut entry);
-                if entry.harness.is_some() {
+                if !entry.harnesses.is_empty() {
                     // Its wires say what it joins.
                     return entry;
                 }
@@ -567,7 +575,7 @@ fn rows(
     let (mut renamed, mut one_sided) = (Vec::new(), Vec::new());
     for (pa, pb) in rows {
         let node_a = node(&a.occ, &a.conn, pa);
-        if entry.harness.is_none() {
+        if entry.harnesses.is_empty() {
             union.union(&node_a, &node(&b.occ, &b.conn, pb));
         } else {
             union.find(&node_a);

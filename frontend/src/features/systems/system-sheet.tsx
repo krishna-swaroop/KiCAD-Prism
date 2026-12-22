@@ -9,6 +9,7 @@ import {
   connectorKey, snap, type ConnectionEnd, type ConnectionKind, type SystemDocument, type SystemView,
 } from "./api";
 import { focusSoon } from "./focus";
+import { isCarried } from "./harness/stretches";
 import { PartPicker } from "./part-picker";
 import {
   annotationAt, contentBounds, itemAt, route, sheetGeometry, sourceAt, type Point, type Port, type SheetGeometry, type Source,
@@ -327,7 +328,7 @@ export function SystemSheet(props: SystemSheetProps) {
         const source = sourceAt(geometry, at, grab);
         if (source) { if (canEdit) props.onUnfold(source.occ, source.conn); return; }
         const id = itemAt(geometry, at);
-        const carried = document.harnesses?.some((h) => h.links.includes(id ?? ""));
+        const carried = isCarried(document, id ?? "");
         if (carried || geometry.items.some((i) => i.id === id)) props.onOpen(id!);
       }}
       onContextMenu={openMenu}>

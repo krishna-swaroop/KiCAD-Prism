@@ -9,10 +9,11 @@ import { formatDate } from "@/lib/format-date";
 
 import {
   connectionName, connectorKey, listRevisions, nextId, usedIds,
-  type ConnectionEnd, type Op, type SystemDocument, type SystemRecord, type SystemView, type TraceStart, type ViewConnector, type ViewOccurrence,
+  type ConnectionEnd, type Op, type Stretch, type SystemDocument, type SystemRecord, type SystemView, type TraceStart, type ViewConnector, type ViewOccurrence,
 } from "./api";
 import { ConnectorPins, PinMap } from "./pin-map";
 import { Fact, Head, Item, Row, Section, Title } from "./rail-parts";
+import { freeStretches } from "./harness/stretches";
 import { connectorOf, endName } from "./sheet/rules";
 
 interface RailProps {
@@ -26,7 +27,7 @@ interface RailProps {
   onDelete: (id: string) => void;
   onOpenHarness: (id: string) => void;
   /** Make a harness of these links, or ask which. */
-  onNewHarness: (links: string[] | null) => void;
+  onNewHarness: (links: Stretch[] | null) => void;
 }
 
 /** How a connector is used: the mate that takes it, else its links. */
@@ -191,10 +192,11 @@ function ConnectionPanel({ record: { document }, view, id, canEdit, onSelect, on
   const connection = view.connections.find((c) => c.id === id)!;
   const names = { a: endName(document, connection.a), b: endName(document, connection.b) };
   const select = (end: ConnectionEnd) => onSelect(end.subport ?? connectorKey(end.occ, end.conn));
-  const harness = view.harnesses.find((h) => h.id === connection.harness);
+  const carriers = view.harnesses.filter((h) => connection.harnesses.includes(h.id));
+  const [free] = freeStretches(document).filter((s) => s.link === id);
   // The harnesses that already end on one of its connectors.
   const at = [connection.a, connection.b].map((e) => connectorKey(e.occ, e.conn));
-  const near = (document.harnesses ?? []).filter((h) => document.connections?.some((c) => h.links.includes(c.id)
+  const near = (document.harnesses ?? []).filter((h) => !connection.harnesses.includes(h.id) && document.connections?.some((c) => h.links.some((s) => s.link === c.id)
     && [c.a, c.b].some((e) => at.includes(connectorKey(e.occ, e.conn)))));
   const authored = document.connections?.some((c) => c.id === id && c.mapping);
   return (
@@ -205,18 +207,25 @@ function ConnectionPanel({ record: { document }, view, id, canEdit, onSelect, on
         <Fact label="To"><button type="button" className="hover:underline" onClick={() => select(connection.b)}>{names.b}</button></Fact>
         {connection.kind === "link" ? (
           <Row label="Harness">
-            {harness ? <Button size="xs" variant="outline" onClick={() => onOpenHarness(harness.id)}><Cable /> {harness.name}</Button>
-              : canEdit ? (
-                <span className="flex flex-wrap gap-1.5">
-                  {near.map((h) => (
-                    <Button key={h.id} size="xs" variant="outline" onClick={() => { onApply([{ op: "set-harness", id: h.id, links: [...h.links, id] }]); onOpenHarness(h.id); }}>
-                      <Plus /> {`Add to ${h.name}`}
-                    </Button>
-                  ))}
-                  <Button size="xs" variant="outline" onClick={() => onNewHarness([id])}><Plus /> Create harness</Button>
-                </span>
-              ) : <span className="pl-2.5">—</span>}
+            {carriers.length || (canEdit && free) ? (
+              <span className="flex flex-wrap gap-1.5">
+                {carriers.map((h) => <Button key={h.id} size="xs" variant="outline" onClick={() => onOpenHarness(h.id)}><Cable /> {h.name}</Button>)}
+                {canEdit && free ? (
+                  <>
+                    {near.map((h) => (
+                      <Button key={h.id} size="xs" variant="outline" onClick={() => { onApply([{ op: "set-harness", id: h.id, links: [...h.links, free] }]); onOpenHarness(h.id); }}>
+                        <Plus /> {`Add to ${h.name}`}
+                      </Button>
+                    ))}
+                    <Button size="xs" variant="outline" onClick={() => onNewHarness([free])}><Plus /> Create harness</Button>
+                  </>
+                ) : null}
+              </span>
+            ) : <span className="pl-2.5">—</span>}
           </Row>
+        ) : null}
+        {connection.kind === "link" ? (
+          <Row label="Test only"><Switch aria-label="Test only" checked={!!connection.testOnly} disabled={!canEdit} onCheckedChange={(testOnly) => onApply([{ op: "set-link", id, testOnly }])} /></Row>
         ) : null}
         <Fact label="Joined pins">{connection.status === "pending" ? "…" : connection.pins.length}</Fact>
         {/* Always there: appearing with the first join, it would move the pins. */}

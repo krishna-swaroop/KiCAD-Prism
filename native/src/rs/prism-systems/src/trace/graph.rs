@@ -4,7 +4,7 @@
 //! exports, however deep. A board the reader may not see stays closed: no pin of it enters
 //! the graph, whatever a revision froze.
 
-use super::wires::{HarnessPart, HarnessRef, LevelHarness, Place, Wiring};
+use super::wires::{HarnessPart, HarnessRef, LevelHarness, LevelPatch, Place, Wiring};
 use crate::document::Source;
 use crate::out::View;
 use crate::sources::{BoardSource, Sources, Status, board_key, revision_key};
@@ -27,6 +27,8 @@ pub struct Level {
     exports: Vec<LevelExport>,
     #[serde(default)]
     harnesses: Vec<LevelHarness>,
+    #[serde(default)]
+    patches: Vec<LevelPatch>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -74,7 +76,7 @@ pub(super) struct LevelConnection {
     #[serde(default)]
     pins: Vec<LevelRow>,
     #[serde(default)]
-    harness: Option<String>,
+    harnesses: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -94,7 +96,8 @@ struct LevelExport {
 impl From<&View> for Level {
     fn from(view: &View) -> Self {
         let shown = json!({ "occurrences": view.occurrences, "connections": view.connections,
-                            "exports": view.exports, "harnesses": view.harnesses });
+                            "exports": view.exports, "harnesses": view.harnesses,
+                            "patches": view.patches });
         serde_json::from_value(shown).unwrap_or_default()
     }
 }
@@ -112,8 +115,10 @@ pub struct ConnectionRef {
     pub id: String,
     pub kind: String,
     pub path: String,
-    /// The harness that carries it, and the wires crossed; null for a connection without one.
-    pub harness: Option<HarnessRef>,
+    /// The harnesses that carry it, and the wires crossed in each, in order.
+    pub harnesses: Vec<HarnessRef>,
+    /// The patch connectors gone through, by name, in order.
+    pub patches: Vec<String>,
 }
 
 pub(super) struct Part {
@@ -313,11 +318,9 @@ impl Graph {
         for connection in &level.connections {
             self.connect(level, &built, connection, path);
         }
-        for harness in &level.harnesses {
-            let leads = Wiring::new(harness, path).leads(&level.connections, reader.through);
-            for (from, lead) in leads {
-                self.wire(level, &built, &from, lead);
-            }
+        let wiring = Wiring::new(&level.harnesses, &level.patches, path);
+        for (from, lead) in wiring.leads(&level.connections, reader.through) {
+            self.wire(level, &built, &from, lead);
         }
         built
     }
@@ -386,7 +389,8 @@ impl Graph {
             id: connection.id.clone(),
             kind: connection.kind.clone(),
             path: path.to_owned(),
-            harness: None,
+            harnesses: Vec::new(),
+            patches: Vec::new(),
         };
         let label = |end: &LevelEnd| {
             let name = level.occurrences.iter().find(|o| o.id == end.occ);
@@ -403,14 +407,14 @@ impl Graph {
                     .push(Use {
                         far: label(end),
                         closed: far.as_ref().err().copied().or(pending),
-                        wired: connection.harness.is_some(),
+                        wired: !connection.harnesses.is_empty(),
                     });
             }
         }
         let (Ok((ua, ca)), Ok((ub, cb))) = (a, b) else {
             return;
         };
-        if connection.harness.is_some() {
+        if !connection.harnesses.is_empty() {
             return;
         }
         for row in &connection.pins {

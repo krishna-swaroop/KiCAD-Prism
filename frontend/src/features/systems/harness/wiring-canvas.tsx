@@ -79,7 +79,7 @@ function EndCard({ card, harness, selected, pin, from, moving, faded, canEdit, p
   card: Card; harness: ViewHarness; selected: boolean; pin: string | null; from: WireEnd | null; moving: string[]; faded: boolean; canEdit: boolean; pending: Pending | null;
 }) {
   const { end, x, y, side } = card;
-  const housing = end.part ?? (end.kind === "connector" || end.kind === "inline" ? "No housing" : "No part");
+  const housing = end.part ?? (end.kind === "connector" || end.kind === "patch" ? "No housing" : "No part");
   return (
     <g opacity={faded ? 0.3 : 1}>
       <g data-item={end.id} data-handle className="cursor-grab">
@@ -97,7 +97,7 @@ function EndCard({ card, harness, selected, pin, from, moving, faded, canEdit, p
         const known = pinOf(harness, point);
         const wires = wiresAt(harness, point);
         const ok = from !== null && !refusal(harness, from, point, moving);
-        const net = known && !unconnected(known.net) ? leaf(known.net) : (end.kind === "inline" ? netAt(harness, point) : null) ?? known?.name ?? point.land ?? "";
+        const net = known && !unconnected(known.net) ? leaf(known.net) : (end.kind === "patch" ? netAt(harness, point) : null) ?? known?.name ?? point.land ?? "";
         const picked = pin === pointKey(point);
         const [to, ...others] = destinations(harness, point);
         const place = pending && samePoint(pending.from, point) ? pending.at : to?.to.at;
@@ -109,7 +109,7 @@ function EndCard({ card, harness, selected, pin, from, moving, faded, canEdit, p
             <rect x={x - (side < 0 ? 12 : 0)} y={at - ROW / 2} width={CARD + 12} height={ROW} className={picked ? "fill-primary/15" : "fill-transparent hover:fill-accent"} />
             <text x={x + TABLE.pin} y={at + 4} fontSize={11} className="select-none fill-foreground font-mono">{point.cavity ?? ""}</text>
             <text x={x + TABLE.net} y={at + 4} fontSize={11}
-              className={cn("select-none", known?.reserved ? "fill-muted-foreground line-through" : unconnected(known?.net) && end.kind !== "inline" ? "fill-muted-foreground" : "fill-foreground")}>
+              className={cn("select-none", known?.reserved ? "fill-muted-foreground line-through" : unconnected(known?.net) && end.kind !== "patch" ? "fill-muted-foreground" : "fill-foreground")}>
               {clip(net, 24)}
             </text>
             {/* A shield's landing and a pin with several wires are changed on the wire. */}

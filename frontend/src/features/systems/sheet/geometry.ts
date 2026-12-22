@@ -262,7 +262,7 @@ function labels(document: SystemDocument, pins: Map<string, SheetPin>, branches:
 }
 
 export function sheetGeometry(document: SystemDocument, view: SystemView | undefined): SheetGeometry {
-  const patched = patchedLinks(document, view?.harnesses ?? []);
+  const patched = patchedLinks(document);
   const occurrences = view?.occurrences ?? (document.occurrences ?? []).map((o) => ({ ...o, status: "pending", connectors: [] }));
   const connections = view?.connections ?? [];
   const origins = new Map(occurrences.map((o, i) => [o.id, origin(document, o.id, i)]));

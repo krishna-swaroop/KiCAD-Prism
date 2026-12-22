@@ -367,6 +367,20 @@
                     },
                     "description": "Harnesses, in document order."
                 },
+                "patches": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemPatch"
+                    },
+                    "description": "Patch connectors, in document order."
+                },
+                "parts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemHarnessBomLine"
+                    },
+                    "description": "The parts no harness brings, in order: feed-throughs, then connector savers."
+                },
                 "places": {
                     "type": "array",
                     "items": {
@@ -407,6 +421,8 @@
                 "nets",
                 "exports",
                 "harnesses",
+                "patches",
+                "parts",
                 "places",
                 "subportSuggestions",
                 "suggestions",
@@ -862,16 +878,36 @@
                     },
                     "description": "Free pins whose net or pin names agree, unless the catalog maps the connection. In natural order of A's pin. They join no nets until the author maps them; absent when none."
                 },
-                "harness": {
-                    "anyOf": [
-                        {
-                            "type": "string"
-                        },
-                        {
-                            "type": "null"
-                        }
-                    ],
-                    "description": "The harness that carries a link; its wires then join the nets, not the mapping, which says what they should join. Null when none does."
+                "harnesses": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The ids of the harnesses that carry a link, in document order; their wires then join the nets, not the mapping, which says what they should join."
+                },
+                "through": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemThrough"
+                    },
+                    "description": "The patch connectors a link goes through, in order from `a` to `b`."
+                },
+                "stretches": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemStretch"
+                    },
+                    "description": "A link's way, stretch by stretch: one for each way its pins go, in the order met. Empty for a mate."
+                },
+                "wired": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647,
+                    "description": "How many of a link's mapped pins are wired from end to end."
+                },
+                "testOnly": {
+                    "type": "boolean",
+                    "description": "Whether a link is for testing only."
                 }
             },
             "required": [
@@ -885,7 +921,11 @@
                 "pair",
                 "pins",
                 "unpaired",
-                "harness"
+                "harnesses",
+                "through",
+                "stretches",
+                "wired",
+                "testOnly"
             ],
             "unevaluatedProperties": {
                 "not": {}
@@ -1009,9 +1049,9 @@
                 "links": {
                     "type": "array",
                     "items": {
-                        "type": "string"
+                        "$ref": "#/$defs/SystemHarnessLink"
                     },
-                    "description": "The links it carries, in the author's order."
+                    "description": "What it carries, in the author's order."
                 },
                 "defaults": {
                     "$ref": "#/$defs/SystemHarnessDefaults",
@@ -1065,13 +1105,6 @@
                         "$ref": "#/$defs/SystemHarnessBomLine"
                     },
                     "description": "What to buy and cut, in order of first use."
-                },
-                "assemblies": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/$defs/SystemHarnessAssembly"
-                    },
-                    "description": "What is built on its own, since its inline connectors cut the harness there; in order of number."
                 }
             },
             "required": [
@@ -1085,13 +1118,163 @@
                 "wires",
                 "cables",
                 "proposed",
-                "bom",
-                "assemblies"
+                "bom"
             ],
             "unevaluatedProperties": {
                 "not": {}
             },
             "description": "A harness: what the document stores of it, and what follows."
+        },
+        "SystemPatch": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "Its id."
+                },
+                "name": {
+                    "type": "string",
+                    "description": "Its name."
+                },
+                "kind": {
+                    "$ref": "#/$defs/SystemPatchKind",
+                    "description": "How it is made."
+                },
+                "mounting": {
+                    "$ref": "#/$defs/SystemPatchMounting",
+                    "description": "How it is held."
+                },
+                "pinCount": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647,
+                    "description": "How many pins each half has."
+                },
+                "part": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The feed-through's MPN; null when not chosen, or for a plug and socket."
+                },
+                "harnesses": {
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "description": "The ids of the harnesses on each half, in order: half `a`'s, then half `b`'s, each in document order."
+                },
+                "pins": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemPatchPin"
+                    },
+                    "description": "Its pins, in order from 1."
+                }
+            },
+            "required": [
+                "id",
+                "name",
+                "kind",
+                "mounting",
+                "pinCount",
+                "part",
+                "harnesses",
+                "pins"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Where harnesses plug into each other."
+        },
+        "SystemHarnessBomLine": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "description": "Such as `housing`, `contact`, `wire` or a fitting's own kind."
+                },
+                "mpn": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Its MPN; null when not chosen."
+                },
+                "manufacturer": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Its manufacturer; null when unknown."
+                },
+                "description": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "What it is, where the MPN does not say; null when there is nothing to add."
+                },
+                "quantity": {
+                    "$ref": "#/$defs/Count",
+                    "description": "How many pieces."
+                },
+                "lengthMm": {
+                    "anyOf": [
+                        {
+                            "type": "number"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Their total length, mm, of those whose length is known; null for what is not cut."
+                },
+                "unknownLengths": {
+                    "$ref": "#/$defs/Count",
+                    "description": "How many pieces have an unknown length."
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The designators of the items that take it, in document order."
+                }
+            },
+            "required": [
+                "kind",
+                "mpn",
+                "manufacturer",
+                "description",
+                "quantity",
+                "lengthMm",
+                "unknownLengths",
+                "items"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "One thing to buy or cut."
         },
         "SystemPlace": {
             "type": "object",
@@ -2033,6 +2216,88 @@
             },
             "description": "A pin pair a link could join, for the author to accept."
         },
+        "SystemThrough": {
+            "type": "object",
+            "properties": {
+                "patch": {
+                    "type": "string",
+                    "description": "The patch connector's id."
+                },
+                "half": {
+                    "$ref": "#/$defs/SystemPatchHalf",
+                    "description": "The half that faces the link's `a` end."
+                }
+            },
+            "required": [
+                "patch",
+                "half"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A patch connector on a link's way."
+        },
+        "SystemStretch": {
+            "type": "object",
+            "properties": {
+                "from": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The patch connector it starts at; null at the link's `a` end."
+                },
+                "to": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The patch connector it finishes at; null at the link's `b` end."
+                },
+                "harness": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The harness that carries it; null while none does."
+                },
+                "pins": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647,
+                    "description": "How many of the link's mapped pins go this way."
+                },
+                "wired": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647,
+                    "description": "How many of them have a wire here."
+                }
+            },
+            "required": [
+                "from",
+                "to",
+                "harness",
+                "pins",
+                "wired"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A link between two stops: patch connectors, or its own ends."
+        },
         "SystemLocalNet": {
             "type": "object",
             "properties": {
@@ -2167,6 +2432,30 @@
             },
             "description": "What a revision freezes for a package port."
         },
+        "SystemHarnessLink": {
+            "type": "object",
+            "properties": {
+                "link": {
+                    "type": "string",
+                    "description": "The link's id."
+                },
+                "from": {
+                    "type": "string",
+                    "description": "The patch connector it starts at; absent at the link's `a` end."
+                },
+                "to": {
+                    "type": "string",
+                    "description": "The patch connector it finishes at; absent at the link's `b` end."
+                }
+            },
+            "required": [
+                "link"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "What a harness carries: a link, whole or between patch connectors."
+        },
         "SystemHarnessDefaults": {
             "type": "object",
             "properties": {
@@ -2225,19 +2514,13 @@
                     "type": "string",
                     "description": "The connector it mates; absent unless `connector`."
                 },
-                "mate": {
+                "patch": {
                     "type": "string",
-                    "description": "The other half; absent unless `inline`."
+                    "description": "The patch connector it mates; absent unless `patch`."
                 },
-                "ways": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 2147483647,
-                    "description": "How many cavities; absent unless `inline`."
-                },
-                "piece": {
-                    "type": "string",
-                    "description": "The author's name for the assembly it is in; the first of the assembly's ends with one says it. Absent when unset."
+                "half": {
+                    "$ref": "#/$defs/SystemPatchHalf",
+                    "description": "The half of it; absent unless `patch`."
                 },
                 "part": {
                     "type": "string",
@@ -2281,13 +2564,24 @@
                             "type": "null"
                         }
                     ],
-                    "description": "The connector it mates, in words; null for the other kinds."
+                    "description": "What it mates, in words; null for a terminal or lead."
+                },
+                "saver": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemSaver"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The connector saver on what it mates; null without one."
                 },
                 "assembly": {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 2147483647,
-                    "description": "Which assembly it is in, from 1."
+                    "description": "Which of the harness's parts it is in, from 1. A finished harness has one."
                 },
                 "pins": {
                     "type": "array",
@@ -2309,6 +2603,7 @@
                 "designator",
                 "kind",
                 "name",
+                "saver",
                 "assembly",
                 "pins",
                 "proposedParts"
@@ -2356,7 +2651,7 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 2147483647,
-                    "description": "Which assembly it is in, from 1."
+                    "description": "Which of the harness's parts it is in, from 1."
                 }
             },
             "required": [
@@ -2618,7 +2913,7 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 2147483647,
-                    "description": "Which assembly it is in, from 1."
+                    "description": "Which of the harness's parts it is in, from 1."
                 }
             },
             "required": [
@@ -2746,126 +3041,78 @@
             },
             "description": "A wire the author could add."
         },
-        "SystemHarnessBomLine": {
-            "type": "object",
-            "properties": {
-                "kind": {
-                    "type": "string",
-                    "description": "Such as `housing`, `contact`, `wire` or a fitting's own kind."
-                },
-                "mpn": {
-                    "anyOf": [
-                        {
-                            "type": "string"
-                        },
-                        {
-                            "type": "null"
-                        }
-                    ],
-                    "description": "Its MPN; null when not chosen."
-                },
-                "manufacturer": {
-                    "anyOf": [
-                        {
-                            "type": "string"
-                        },
-                        {
-                            "type": "null"
-                        }
-                    ],
-                    "description": "Its manufacturer; null when unknown."
-                },
-                "description": {
-                    "anyOf": [
-                        {
-                            "type": "string"
-                        },
-                        {
-                            "type": "null"
-                        }
-                    ],
-                    "description": "What it is, where the MPN does not say; null when there is nothing to add."
-                },
-                "quantity": {
-                    "$ref": "#/$defs/Count",
-                    "description": "How many pieces."
-                },
-                "lengthMm": {
-                    "anyOf": [
-                        {
-                            "type": "number"
-                        },
-                        {
-                            "type": "null"
-                        }
-                    ],
-                    "description": "Their total length, mm, of those whose length is known; null for what is not cut."
-                },
-                "unknownLengths": {
-                    "$ref": "#/$defs/Count",
-                    "description": "How many pieces have an unknown length."
-                },
-                "items": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    },
-                    "description": "The designators of the items that take it, in document order."
-                }
-            },
-            "required": [
-                "kind",
-                "mpn",
-                "manufacturer",
-                "description",
-                "quantity",
-                "lengthMm",
-                "unknownLengths",
-                "items"
+        "SystemPatchKind": {
+            "type": "string",
+            "enum": [
+                "plug-socket",
+                "feed-through"
             ],
-            "unevaluatedProperties": {
-                "not": {}
-            },
-            "description": "One thing to buy or cut."
+            "description": "How a patch connector is made."
         },
-        "SystemHarnessAssembly": {
+        "SystemPatchMounting": {
+            "type": "string",
+            "enum": [
+                "loose",
+                "panel"
+            ],
+            "description": "How a patch connector is held."
+        },
+        "SystemPatchPin": {
             "type": "object",
             "properties": {
                 "number": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 2147483647,
-                    "description": "What its items call it, from 1."
-                },
-                "name": {
                     "type": "string",
-                    "description": "The author's name for it, else `Piece` and its number."
+                    "description": "Its number."
                 },
-                "ends": {
+                "on": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemPatchLinkPin"
+                    },
+                    "description": "The link pins it carries, in the author's order."
+                },
+                "net": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "What it carries, by name; null when nothing named is on it."
+                },
+                "a": {
                     "type": "array",
                     "items": {
                         "type": "string"
                     },
-                    "description": "The ids of its ends, in document order."
+                    "description": "The wires on it at half `a`, as `h1/w3`, in document order."
                 },
-                "bom": {
+                "b": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/$defs/SystemHarnessBomLine"
+                        "type": "string"
                     },
-                    "description": "What to buy and cut for it, in order of first use."
+                    "description": "The wires on it at half `b`, in document order."
                 }
             },
             "required": [
                 "number",
-                "name",
-                "ends",
-                "bom"
+                "on",
+                "net",
+                "a",
+                "b"
             ],
             "unevaluatedProperties": {
                 "not": {}
             },
-            "description": "A part of a harness that comes apart from the rest at its inline connectors."
+            "description": "A pin of a patch connector, the same on both halves."
+        },
+        "Count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "A count of things: a non-negative safe integer."
         },
         "SystemPlaceSource": {
             "type": "string",
@@ -3061,11 +3308,6 @@
                 "not": {}
             },
             "description": "Who accepted a finding."
-        },
-        "Count": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "A count of things: a non-negative safe integer."
         },
         "SystemConnectorChange": {
             "type": "object",
@@ -3513,6 +3755,14 @@
             ],
             "description": "Which end of a connection."
         },
+        "SystemPatchHalf": {
+            "type": "string",
+            "enum": [
+                "a",
+                "b"
+            ],
+            "description": "A half of a patch connector."
+        },
         "SystemDatum": {
             "type": "object",
             "properties": {
@@ -3584,7 +3834,7 @@
             "type": "string",
             "enum": [
                 "connector",
-                "inline",
+                "patch",
                 "terminal",
                 "lead"
             ],
@@ -3620,6 +3870,19 @@
             "unevaluatedProperties": {
                 "$ref": "#/$defs/SystemHarnessCavity"
             }
+        },
+        "SystemSaver": {
+            "type": "object",
+            "properties": {
+                "part": {
+                    "type": "string",
+                    "description": "Its MPN; absent when not chosen."
+                }
+            },
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A feed-through on a connector that wears in its place."
         },
         "SystemHarnessPin": {
             "type": "object",
@@ -3768,6 +4031,27 @@
                 "number"
             ],
             "description": "Why a wire is proposed."
+        },
+        "SystemPatchLinkPin": {
+            "type": "object",
+            "properties": {
+                "link": {
+                    "type": "string",
+                    "description": "The link's id."
+                },
+                "pin": {
+                    "type": "string",
+                    "description": "The pin's number on the link's `a` connector."
+                }
+            },
+            "required": [
+                "link",
+                "pin"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A link's pin on a patch connector's pin."
         },
         "SystemImportAction": {
             "type": "object",
@@ -3948,23 +4232,27 @@
                     "type": "string",
                     "description": "The occurrence ids of the package it is drawn in, joined by `/`; empty in the traced system."
                 },
-                "harness": {
-                    "anyOf": [
-                        {
-                            "$ref": "#/$defs/SystemTraceHarness"
-                        },
-                        {
-                            "type": "null"
-                        }
-                    ],
-                    "description": "The harness that carries it; null when none does."
+                "harnesses": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemTraceHarness"
+                    },
+                    "description": "The harnesses crossed, in order; empty for a mate, or a link in no harness."
+                },
+                "patches": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The names of the patch connectors gone through, in order."
                 }
             },
             "required": [
                 "id",
                 "kind",
                 "path",
-                "harness"
+                "harnesses",
+                "patches"
             ],
             "unevaluatedProperties": {
                 "not": {}

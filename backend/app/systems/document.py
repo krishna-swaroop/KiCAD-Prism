@@ -1,7 +1,7 @@
 """The ``prism.system.v5`` document: a system's authored decisions.
 
 It holds occurrences and their pinned sources, mates and links, sub-ports,
-exports, harnesses, where things sit in 3D, dismissed suggestions, accepted findings and the sheet layout.
+exports, harnesses, patch connectors, connector savers, where things sit in 3D, dismissed suggestions, accepted findings and the sheet layout.
 Everything else is derived on read. The ops that edit it are applied by the
 engine (``native/src/rs/prism-systems/src/ops.rs``), all or nothing.
 """
@@ -42,10 +42,10 @@ def design(document: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def harness_parts(document: Mapping[str, Any]) -> set[str] | None:
-    """Every MPN the document's harnesses name, or None when it has no harness."""
-    harnesses = document.get("harnesses") or []
+    """Every MPN the document's harnesses, patch connectors and connector savers name, or None when it has none of them."""
+    holders = [*(document.get("harnesses") or []), *(document.get("patches") or []), *(document.get("savers") or {}).values()]
     found: set[str] = set()
-    waiting: list[Any] = list(harnesses)
+    waiting: list[Any] = list(holders)
     while waiting:
         value = waiting.pop()
         if isinstance(value, list):
@@ -57,7 +57,7 @@ def harness_parts(document: Mapping[str, Any]) -> set[str] | None:
                     found.update(named)
                 else:
                     waiting.append(item)
-    return found if harnesses else None
+    return found if holders else None
 
 
 def _reads(op: Any) -> bool:

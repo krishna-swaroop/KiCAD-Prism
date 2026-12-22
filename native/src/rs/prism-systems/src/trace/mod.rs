@@ -233,6 +233,14 @@ fn ordered(graph: &Graph, segment: usize) -> Vec<usize> {
     pins
 }
 
+fn add_all(list: &mut Vec<String>, more: &[String]) {
+    for item in more {
+        if !list.contains(item) {
+            list.push(item.clone());
+        }
+    }
+}
+
 /// The segments one crossing away, each once, in pin order.
 fn neighbours(
     graph: &Graph,
@@ -259,15 +267,15 @@ fn neighbours(
             };
             if let Some((_, how)) = found.iter_mut().find(same) {
                 how.pins += 1;
-                let sum = how.connection.as_mut().and_then(|c| c.harness.as_mut());
-                if let Some((sum, more)) = sum.zip(crossing.connection.harness.as_ref()) {
-                    for (list, items) in
-                        [(&mut sum.wires, &more.wires), (&mut sum.parts, &more.parts)]
-                    {
-                        for item in items {
-                            if !list.contains(item) {
-                                list.push(item.clone());
+                if let Some(sum) = how.connection.as_mut() {
+                    add_all(&mut sum.patches, &crossing.connection.patches);
+                    for more in &crossing.connection.harnesses {
+                        match sum.harnesses.iter_mut().find(|h| h.id == more.id) {
+                            Some(own) => {
+                                add_all(&mut own.wires, &more.wires);
+                                add_all(&mut own.parts, &more.parts);
                             }
+                            None => sum.harnesses.push(more.clone()),
                         }
                     }
                 }

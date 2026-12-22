@@ -88,7 +88,7 @@ def _places(layout: Mapping[str, Any], h: Mapping[str, Any]) -> dict[str, _Place
     rows, at = [0, 0, 0], {}
     for item, node in [*((e, False) for e in h["ends"]), *((n, True) for n in h["nodes"])]:
         own = layout.get(f"{h['id']}/{item['id']}") or {}
-        column = 1 if node or item["kind"] == "inline" else 0 if rows[0] <= rows[2] else 2
+        column = 1 if node or item["kind"] == "patch" else 0 if rows[0] <= rows[2] else 2
         row, rows[column] = rows[column], rows[column] + 1
         x, y = own.get("lx"), own.get("ly")
         at[item["id"]] = (float(column * 360 if x is None else x), float(row * 150 + (70 if column == 1 else 0) if y is None else y))
@@ -280,11 +280,6 @@ def _notes(h: Mapping[str, Any]) -> list[str]:
         out.append(f"Cut lengths taken from bundles include {number(given['endAllowanceMm'])} mm at each end.")
     if given.get("bendRatio"):
         out.append(f"Minimum bend radius is {number(given['bendRatio'])} times the bundle diameter.")
-    pieces = h["assemblies"]
-    if "whole" in h:
-        out.append(f"One of {len(pieces)} pieces of {h['whole']['name']}, joined at patch connectors on assembly.")
-    elif len(pieces) > 1:
-        out.append(f"Built in {len(pieces)} pieces, joined at patch connectors: {', '.join(p['name'] for p in pieces)}.")
     return [_text(note, "sans") for note in out]
 
 
@@ -470,11 +465,12 @@ def _cable_table(h: Mapping[str, Any]) -> list[Table]:
 
 
 def _mating_table(h: Mapping[str, Any]) -> list[Table]:
-    """What plugs into what, once a harness is built in pieces."""
-    if len(h["assemblies"]) < 2:
+    """What it plugs into, where that is more than the boards its connector tables name."""
+    rows = [(r["connector"], r["label"], r["part"], r["mates"], r["mates_part"], ", ".join(r["mates_harnesses"]), r["saver"], r["pins"])
+            for r in outputs.mating_rows(h)]
+    if not any(e["kind"] == "patch" or e.get("saver") for e in h["ends"]):
         return []
-    rows = [(r["connector"], r["label"], r["part"], r["piece"], r["mates"], r["mates_part"], r["mates_piece"], r["pins"]) for r in outputs.mating_rows(h)]
-    return [_table("MATING LIST", (("PLUG", 14), ("NAME", 24), ("PART", 34), ("PIECE", 32), ("INTO", 32), ("PART", 34), ("PIECE", 32), ("PINS", 12)), rows)]
+    return [_table("MATING LIST", (("PLUG", 14), ("NAME", 24), ("PART", 34), ("INTO", 32), ("PART", 34), ("FROM HARNESS", 40), ("SAVER", 30), ("PINS", 12)), rows)]
 
 
 def _bom_table(h: Mapping[str, Any]) -> list[Table]:

@@ -1,5 +1,6 @@
 /** How harness edits show before they are stored, and the ops that take them back. The working copy calls these. */
-import type { DocumentHarness, HarnessEnd, HarnessList, Op, SystemDocument, Wire, WireEnd } from "../api";
+import type { DocumentHarness, DocumentPatch, HarnessEnd, HarnessList, Op, Stretch, SystemDocument, Wire, WireEnd } from "../api";
+import { asStretch, linkOf, stopKey, stopsOf } from "./stretches";
 
 type Item = { id: string } & Record<string, unknown>;
 type Fields = Record<string, unknown>;
@@ -13,7 +14,7 @@ const text = (value: unknown) => JSON.stringify(value);
 
 /** The letters the ids of an item take; the engine numbers them the same way. */
 export function lettersOf(list: HarnessList, kind?: unknown): string {
-  if (list === "ends") return kind === "inline" || kind === "connector" ? "c" : "t";
+  if (list === "ends") return kind === "patch" || kind === "connector" ? "c" : "t";
   if (list === "nodes") return { branch: "bp", splice: "s", resistor: "r", diode: "d" }[String(kind)] ?? "s";
   if (list === "cables") return kind === "twist" ? "tw" : "cb";
   return list === "bundles" ? "b" : "w";
@@ -44,7 +45,7 @@ function patch(from: Fields, to: Fields): Fields {
 
 /** `before` goes ahead of the system's own undo ops, `after` behind them; `gone` is what they take out. */
 export function undoHarnessOps(changes: HarnessChange[]): { before: Op[]; after: Op[]; gone: string[] } {
-  const [before, after, gone]: [Op[], Op[], string[]] = [[], [], []];
+  const [before, after, last, gone]: [Op[], Op[], Op[], string[]] = [[], [], [], []];
   const at = (c: HarnessChange) => (c.list === "harnesses" ? c.id : c.list.slice("harness:".length).split("/")[0]);
   for (const harness of new Set(changes.map(at))) {
     const mine = changes.filter((c) => at(c) === harness);
@@ -58,13 +59,14 @@ export function undoHarnessOps(changes: HarnessChange[]): { before: Op[]; after:
     if (meta && meta.after === undefined) {
       const { name, links, defaults } = meta.before as DocumentHarness;
       const content = { defaults, ...Object.fromEntries(HARNESS_LISTS.map((list) => [list, of(list).map((c) => c.before)])) };
-      after.push({ op: "add-harness", id: harness, name, links, content, restore: true });
+      // Once the others have let go of what it carried.
+      last.push({ op: "add-harness", id: harness, name, links, content, restore: true });
       continue;
     }
     // Connector ends come and go with the links.
-    const linked = (c: HarnessChange) => ((c.before ?? c.after) as HarnessEnd).kind === "connector";
-    // A run that moved is lifted and put back, since on the way it could close a loop.
-    const ran = (c: HarnessChange) => { const [p, q] = [c.before, c.after] as (Fields | undefined)[]; return c.list.endsWith("/bundles") && !!p && !!q && (p.a !== q.a || p.b !== q.b); };
+    const linked = (c: HarnessChange) => ["connector", "patch"].includes(((c.before ?? c.after) as HarnessEnd).kind);
+    // A bundle or wire that moved is lifted and put back: on the way it could close a loop, or take a pin still in use.
+    const ran = (c: HarnessChange) => { const [p, q] = [c.before, c.after] as (Fields | undefined)[]; return /\/(bundles|wires)$/.test(c.list) && !!p && !!q && (text(p.a) !== text(q.a) || text(p.b) !== text(q.b)); };
     const back = (list: HarnessList) => of(list).filter((c) => (c.after === undefined || ran(c)) && !(list === "ends" && linked(c)));
     const out = (list: HarnessList) => of(list).filter((c) => (c.before === undefined || ran(c)) && !(list === "ends" && linked(c)));
     const add = (list: HarnessList) => {
@@ -77,6 +79,8 @@ export function undoHarnessOps(changes: HarnessChange[]): { before: Op[]; after:
       gone.push(...out(list).filter((c) => !ran(c)).map((c) => `${harness}/${c.id}`));
     };
     remove("wires"); remove("bundles");
+    // Ends a link brought go with it.
+    gone.push(...of("ends").filter((c) => c.before === undefined && linked(c)).map((c) => `${harness}/${c.id}`));
     if (meta) {
       const set = patch(meta.after as Fields, meta.before as Fields);
       const defaults = patch((meta.after as DocumentHarness).defaults as Fields, (meta.before as DocumentHarness).defaults as Fields);
@@ -101,20 +105,20 @@ export function undoHarnessOps(changes: HarnessChange[]): { before: Op[]; after:
     add("bundles"); add("wires");
     remove("cables"); remove("nodes"); remove("ends");
   }
-  return { before, after, gone };
+  return { before, after: [...after, ...last], gone };
 }
 
 /** The ends the links give a harness: known ones stay, new ones take the next numbers. */
-function followLinks(document: SystemDocument, links: string[], ends: HarnessEnd[], next: () => string): HarnessEnd[] {
-  const key = (e: { occ?: string; conn?: string }) => `${e.occ}/${e.conn}`;
-  const wanted = links.flatMap((id) => document.connections?.filter((c) => c.id === id) ?? []).flatMap((c) => [c.a, c.b]);
-  const keys = new Set(wanted.map(key));
-  const kept = ends.filter((e) => e.kind !== "connector" || keys.has(key(e)));
-  const have = new Set(kept.map(key));
-  for (const { occ, conn } of wanted) {
-    if (have.has(key({ occ, conn }))) continue;
-    have.add(key({ occ, conn }));
-    kept.push({ id: next(), kind: "connector", occ, conn });
+function followLinks(document: SystemDocument, links: Stretch[], ends: HarnessEnd[], next: () => string): HarnessEnd[] {
+  const wanted = links.flatMap((s) => { const link = linkOf(document, s.link); return (link && stopsOf(link, s)) ?? []; });
+  const keys = new Set(wanted.map(stopKey));
+  const follows = (e: HarnessEnd) => e.kind === "connector" || e.kind === "patch";
+  const kept = ends.filter((e) => !follows(e) || keys.has(stopKey(e)));
+  const have = new Set(kept.filter(follows).map(stopKey));
+  for (const stop of wanted) {
+    if (have.has(stopKey(stop))) continue;
+    have.add(stopKey(stop));
+    kept.push({ id: next(), kind: "patch" in stop ? "patch" : "connector", ...stop });
   }
   return kept;
 }
@@ -141,7 +145,8 @@ function stored(document: SystemDocument, harness: DocumentHarness): SystemDocum
 }
 
 export function addedHarness(document: SystemDocument, given: Fields): SystemDocument {
-  const { id, name, links, content } = given as unknown as DocumentHarness & { content?: Partial<DocumentHarness> };
+  const { id, name, content, ...rest } = given as unknown as DocumentHarness & { content?: Partial<DocumentHarness> };
+  const links = rest.links.map(asStretch);
   const harness = { ...content, id, name, links } as DocumentHarness;
   harness.ends = followLinks(document, links, content?.ends ?? [], (() => {
     const next = numberer(stored(document, harness), id);
@@ -164,12 +169,15 @@ export function applyHarnessOp(document: SystemDocument, op: string, given: Fiel
   const put = (next: Fields[]) => stored(document, { ...harness, [list]: next });
   switch (op) {
     case "set-harness": {
-      const { name, links, defaults, ends } = given as Partial<DocumentHarness>;
+      const { name, defaults, ends, ...rest } = given as Partial<DocumentHarness>;
+      const links = rest.links?.map(asStretch);
       const next = numberer(document, harness.id);
-      return stored(document, {
+      const now = links ? followLinks(document, links, [...(harness.ends ?? []), ...(ends ?? [])], () => next("ends", "connector")) : harness.ends;
+      const left = new Set(harness.ends?.filter((e) => !now?.some((x) => x.id === e.id)).map((e) => `${harness.id}/${e.id}`));
+      const layout = left.size ? { layout: Object.fromEntries(Object.entries(document.layout ?? {}).filter(([key]) => !left.has(key))) } : {};
+      return stored({ ...document, ...layout }, {
         ...harness, name: name ?? harness.name, links: links ?? harness.links,
-        defaults: laid((harness.defaults ?? {}) as Fields, (defaults ?? {}) as Fields),
-        ends: links ? followLinks(document, links, [...(harness.ends ?? []), ...(ends ?? [])], () => next("ends", "connector")) : harness.ends,
+        defaults: laid((harness.defaults ?? {}) as Fields, (defaults ?? {}) as Fields), ends: now,
       });
     }
     case "remove-harness": return {
@@ -198,6 +206,44 @@ export function applyHarnessOp(document: SystemDocument, op: string, given: Fiel
   }
 }
 
+/** `document` after one op on patch connectors, the links through them, or connector savers; else as it was. */
+export function applyPatchOp(document: SystemDocument, op: string, given: Fields): SystemDocument {
+  const args = given as { id?: string; set?: Fields; pins?: Record<string, DocumentPatch["pins"] | null>; moves?: Record<string, string>; through?: { patch: string }[] };
+  const each = (id: unknown, change: (p: DocumentPatch) => DocumentPatch) => document.patches?.map((p) => (p.id === id ? change(p) : p));
+  const link = (set: Fields) => document.connections?.map((c) => (c.id === args.id ? { ...c, ...set } : c));
+  const laidPins = (pins: object) => Object.fromEntries(Object.entries(pins).filter(([, on]) => (on as unknown[] | null)?.length));
+  switch (op) {
+    case "add-patch": { const { restore: _, ...item } = given; return { ...document, patches: [...(document.patches ?? []), item as unknown as DocumentPatch] }; }
+    case "set-patch": return { ...document, patches: each(args.id, (p) => laid(p as unknown as Fields, args.set ?? {}) as unknown as DocumentPatch) };
+    case "remove-patch": return {
+      ...document, patches: document.patches?.filter((p) => p.id !== args.id), retiredIds: [...(document.retiredIds ?? []), args.id!],
+      savers: Object.fromEntries(Object.entries(document.savers ?? {}).filter(([key]) => key !== args.id)),
+    };
+    case "set-patch-pins": return { ...document, patches: each(args.id, (p) => ({ ...p, pins: laidPins({ ...p.pins, ...args.pins }) })) };
+    case "move-patch-pins": {
+      const to = (pin: string) => args.moves?.[pin] ?? pin;
+      const pins: NonNullable<DocumentPatch["pins"]> = {};
+      for (const [pin, on] of Object.entries(document.patches?.find((p) => p.id === args.id)?.pins ?? {})) pins[to(pin)] = [...(pins[to(pin)] ?? []), ...on];
+      return {
+        ...document, patches: each(args.id, (p) => ({ ...p, pins })),
+        harnesses: document.harnesses?.map((h) => {
+          const here = new Set(h.ends?.filter((e) => e.patch === args.id).map((e) => e.id));
+          const moved = (e: WireEnd) => (here.has(e.at) && e.cavity ? { ...e, cavity: to(e.cavity) } : e);
+          return here.size ? { ...h, wires: h.wires?.map((w) => ({ ...w, a: moved(w.a), b: moved(w.b) })) } : h;
+        }),
+      };
+    }
+    case "set-through": {
+      const over = new Set(args.through?.map((t) => t.patch));
+      const off = (p: DocumentPatch) => ({ ...p, pins: laidPins(Object.fromEntries(Object.entries(p.pins ?? {}).map(([pin, on]) => [pin, on.filter((x) => x.link !== args.id)]))) });
+      return { ...document, connections: link({ through: args.through }), patches: document.patches?.map((p) => (over.has(p.id) ? p : off(p))) };
+    }
+    case "set-link": return { ...document, connections: link({ testOnly: given.testOnly }) };
+    case "set-savers": return { ...document, savers: laid((document.savers ?? {}) as Fields, given.items as Fields) as SystemDocument["savers"] };
+    default: return document;
+  }
+}
+
 /** `edits` with new harness items renumbered past the numbers `document` has already given out. */
 export function renumbered(edits: Op[][], document: SystemDocument): Op[][] {
   const last = structuredClone(document.harnessNumbers ?? {});
@@ -205,7 +251,7 @@ export function renumbered(edits: Op[][], document: SystemDocument): Op[][] {
   const rename = (harness: unknown, value: unknown, key: string): unknown => {
     if (typeof value === "string") {
       if (key === "layout") return value.replace(/^([^/]+)\/(.+)$/, (all, h, id) => (names.has(all) ? `${h}/${names.get(all)}` : `${h}/${id}`));
-      return ["id", "ids", "at", "a", "b", "mate", "cable", "twist"].includes(key) ? names.get(`${harness}/${value}`) ?? value : value;
+      return ["id", "ids", "at", "a", "b", "cable", "twist"].includes(key) ? names.get(`${harness}/${value}`) ?? value : value;
     }
     if (Array.isArray(value)) return value.map((v) => rename(harness, v, key));
     if (!value || typeof value !== "object") return value;

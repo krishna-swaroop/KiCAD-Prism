@@ -2,11 +2,16 @@
 
 use super::out::{EndOut, ProposedWire, WireOut};
 use super::parts::{combined_awg, on_cavity, takes_gauge};
-use super::{Findings, Shared, Work, intent, is_reserved, name_pairs};
+use super::{Findings, Shared, Work, intent, is_reserved, name_pairs, point_at};
+use crate::connector::Connector;
 use crate::derive::nets::Union;
+use crate::derive::patches::place_name;
 use crate::derive::{Context, listed};
-use crate::harness::{CableKind, EndKind, HarnessEnd, NodeKind, Wire, WireEnd, designator};
+use crate::harness::{
+    CableKind, EndKind, Harness, HarnessEnd, NodeKind, Wire, WireEnd, designator,
+};
 use crate::out::{Action, EditAction, Severity};
+use crate::patch::{Stop, Stretch};
 use crate::text::{connected, short, token};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -25,8 +30,8 @@ pub(super) fn overlaps(cx: &Context<'_>, shared: &Shared<'_>, findings: &mut Fin
             ("harness.cavity-overlap", Severity::Error),
             &format!("{occ}/{}", token(conn)),
             format!(
-                "{} {conn}: two harnesses have a wire on pin {}",
-                cx.name(occ),
+                "{}: two harnesses have a wire on pin {}",
+                place_name(cx, (occ, conn)),
                 listed(&cavities)
             ),
             users.into_iter().chain([occ]),
@@ -36,10 +41,10 @@ pub(super) fn overlaps(cx: &Context<'_>, shared: &Shared<'_>, findings: &mut Fin
 }
 
 /// The wires the harness's links ask for and do not have, and the pins they could join.
-/// `local` holds what its wires already join.
+/// `wiring` holds what the wires already join.
 pub(super) fn links(
     work: &Work<'_>,
-    local: &mut Union,
+    wiring: &mut Union,
     findings: &mut Findings<'_>,
 ) -> Vec<ProposedWire> {
     let h = work.harness;
@@ -50,90 +55,120 @@ pub(super) fn links(
         .filter_map(|e| Some((e.at.clone(), e.cavity.clone()?)))
         .collect();
     let mut proposed = Vec::new();
-    for id in &h.links {
-        let Some(link) = work.cx.document.connections.iter().find(|c| c.id == *id) else {
+    for stretch in &h.links {
+        let Some(link) = work
+            .cx
+            .document
+            .connections
+            .iter()
+            .find(|c| c.id == stretch.link)
+        else {
             continue;
         };
-        let at = |occ: &str, conn: &str| {
-            let here =
-                |e: &&HarnessEnd| e.occ.as_deref() == Some(occ) && e.conn.as_deref() == Some(conn);
+        let at = |stop: &Stop| {
+            let here = |e: &&HarnessEnd| e.stop().as_ref() == Some(stop);
             h.ends.iter().find(here).map(|e| e.id.clone())
         };
-        let (Some(a), Some(b)) = (at(&link.a.occ, &link.a.conn), at(&link.b.occ, &link.b.conn))
+        let Some((a, b)) = link
+            .stops(stretch)
+            .and_then(|[from, to]| at(&from).zip(at(&to)))
         else {
             continue;
         };
         let Some((ca, cb, mapping)) = intent(work.cx, link) else {
             continue;
         };
-        let mut offer =
-            |x: &str, y: &str, basis: &'static str, open: &mut HashSet<(String, String)>| {
-                let (kx, ky) = ((a.clone(), x.to_owned()), (b.clone(), y.to_owned()));
-                if open.contains(&kx) || open.contains(&ky) {
-                    return;
-                }
-                let end = |at: &str, cavity: &str| WireEnd {
-                    at: at.to_owned(),
-                    cavity: Some(cavity.to_owned()),
-                    land: None,
-                };
-                let net = |c: &crate::connector::Connector, n: &str| {
-                    let net = c.pin(n)?.net.clone();
-                    net.filter(|n| connected(Some(n)))
-                        .map(|n| short(&n).to_owned())
-                };
-                proposed.push(ProposedWire {
-                    a: end(&a, x),
-                    b: end(&b, y),
-                    link: link.id.clone(),
-                    basis,
-                    signal: net(&ca, x).or_else(|| net(&cb, y)),
-                });
-                open.insert(kx);
-                open.insert(ky);
+        // The cavity a link pin has at each end of the stretch.
+        let on = |patch: &Option<String>, pin: &str, own: &str| match patch {
+            None => Some(own.to_owned()),
+            Some(id) => {
+                let patch = work.cx.document.patch(id)?;
+                patch.pin_of(&link.id, pin).map(str::to_owned)
+            }
+        };
+        let net = |c: &Connector, n: &str| {
+            let net = c.pin(n)?.net.clone();
+            net.filter(|n| connected(Some(n)))
+                .map(|n| short(&n).to_owned())
+        };
+        // `x` and `y` are cavities here; `signal` is what they carry.
+        let mut offer = |x: &str, y: &str, basis: &'static str, signal: Option<String>| {
+            let (kx, ky) = ((a.clone(), x.to_owned()), (b.clone(), y.to_owned()));
+            if taken.contains(&kx) || taken.contains(&ky) {
+                return;
+            }
+            let end = |at: &str, cavity: &str| WireEnd {
+                at: at.to_owned(),
+                cavity: Some(cavity.to_owned()),
+                land: None,
             };
+            proposed.push(ProposedWire {
+                a: end(&a, x),
+                b: end(&b, y),
+                link: link.id.clone(),
+                basis,
+                signal,
+            });
+            taken.insert(kx);
+            taken.insert(ky);
+        };
         let mut open: Vec<String> = Vec::new();
-        for (x, y) in &mapping {
-            if ca.pin(x).is_none() || cb.pin(y).is_none() {
+        for (p, q) in &mapping {
+            if ca.pin(p).is_none()
+                || cb.pin(q).is_none()
+                || !link.way(work.cx.document, Some(p)).contains(stretch)
+            {
                 continue;
             }
-            if local.find(&format!("{a}/{x}")) != local.find(&format!("{b}/{y}")) {
+            let Some((x, y)) = on(&stretch.from, p, p).zip(on(&stretch.to, p, q)) else {
+                continue;
+            };
+            if wiring.find(&point_at(h, &a, &x)) != wiring.find(&point_at(h, &b, &y)) {
                 open.push(format!("{x} to {y}"));
-                offer(x, y, "link", &mut taken);
+                offer(&x, &y, "link", net(&ca, p).or_else(|| net(&cb, q)));
             }
         }
         if !open.is_empty() {
-            let subject = format!("{}/{}", h.id, link.id);
-            findings.add_grouped(
-                ("harness.link-unwired", Severity::Warning),
-                &subject,
-                format!(
-                    "{}: {} of {}'s joined pins have no wire: {}",
-                    h.name,
-                    open.len(),
-                    designator(&link.id),
-                    listed(&open)
-                ),
-                [h.id.as_str(), link.id.as_str()],
-                &open,
-            );
+            unwired(h, stretch, &open, findings);
         }
         // What the link's author mapped is what they want; only an unmapped link is guessed at.
-        if mapping.is_empty() {
+        if mapping.is_empty() && stretch.from.is_none() && stretch.to.is_none() {
             for (x, y) in name_pairs(&ca, &cb) {
-                offer(&x, &y, "name", &mut taken);
+                offer(&x, &y, "name", net(&ca, &x).or_else(|| net(&cb, &y)));
             }
             for pin in &ca.pins {
                 let used =
                     |p: &crate::connector::Pin| connected(p.net.as_deref()) && !is_reserved(p);
                 let other = cb.pin(&pin.number).filter(|p| used(p) && used(pin));
                 if other.is_some_and(|p| !same_direction(pin, p)) {
-                    offer(&pin.number, &pin.number, "number", &mut taken);
+                    let n = &pin.number;
+                    offer(n, n, "number", net(&ca, n).or_else(|| net(&cb, n)));
                 }
             }
         }
     }
     proposed
+}
+
+/// Says which joined pins of `stretch` have no wire here.
+fn unwired(h: &Harness, stretch: &Stretch, open: &[String], findings: &mut Findings<'_>) {
+    let mut subject = format!("{}/{}", h.id, stretch.link);
+    for stop in [&stretch.from, &stretch.to].into_iter().flatten() {
+        subject = format!("{subject}/{stop}");
+    }
+    findings.add_grouped(
+        ("harness.link-unwired", Severity::Warning),
+        &subject,
+        format!(
+            "{}: {} of {}'s joined pins have no wire: {}",
+            h.name,
+            open.len(),
+            designator(&stretch.link),
+            listed(open)
+        ),
+        [h.id.as_str(), stretch.link.as_str()],
+        open,
+    );
 }
 
 /// Both pins send, or both receive: a wire between them would be a mistake.
@@ -157,7 +192,7 @@ pub(super) fn harness(
     contacts(work, ends, findings);
     uncatalogued(work, findings);
     missing_parts(work, ends, wires, findings);
-    bypassed(work, ends, findings);
+    crossed(work, findings);
     names(work, findings);
     pairs(work, wires, findings);
     shields(work, findings);
@@ -277,7 +312,7 @@ fn given_pins<'a>(work: &Work<'a>, occ: &str, conn: &str) -> Option<Vec<&'a str>
     let links = doc
         .connections
         .iter()
-        .filter(|c| work.harness.links.contains(&c.id));
+        .filter(|c| work.harness.links.iter().any(|s| s.link == c.id));
     let mut pins = Vec::new();
     for end in links
         .flat_map(|c| [&c.a, &c.b])
@@ -413,39 +448,67 @@ fn contacts(work: &Work<'_>, ends: &[EndOut], findings: &mut Findings<'_>) {
     }
 }
 
-/// Halves of a pair that something else holds together: unplugging them frees nothing.
-fn bypassed(work: &Work<'_>, ends: &[EndOut], findings: &mut Findings<'_>) {
+/// Wires from a pin to a patch connector pin that carries something else.
+fn crossed(work: &Work<'_>, findings: &mut Findings<'_>) {
     let h = work.harness;
-    let wired = |e: &EndOut| {
-        h.wires
-            .iter()
-            .flat_map(Wire::ends)
-            .any(|w| w.at == e.item.id)
-    };
-    for end in ends {
-        let Some(mate) = end
-            .item
-            .mate
-            .as_deref()
-            .filter(|m| *m > end.item.id.as_str())
-        else {
-            continue;
-        };
-        let Some(other) = ends.iter().find(|e| e.item.id == mate) else {
-            continue;
-        };
-        if end.assembly == other.assembly && wired(end) && wired(other) {
-            let id = |e: &EndOut| format!("{}/{}", h.id, e.item.id);
-            findings.add_with(
-                ("harness.patch-bypassed", Severity::Warning),
-                &id(end),
-                format!(
-                    "{}: {} and {} do not come apart, something else joins their sides",
-                    h.name, end.designator, other.designator
-                ),
-                [h.id.clone(), id(end), id(other)],
-                None,
-            );
+    let doc = work.cx.document;
+    for wire in &h.wires {
+        for (near, far) in [(&wire.a, &wire.b), (&wire.b, &wire.a)] {
+            let (Some(e), Some(patch)) =
+                (h.end(&near.at), h.end(&far.at).and_then(|e| work.patch(e)))
+            else {
+                continue;
+            };
+            let (Some(pin), Some(cavity)) = (work.pin(near), far.cavity.as_deref()) else {
+                continue;
+            };
+            let Some(on) = patch.pins.get(cavity) else {
+                continue;
+            };
+            // The pins the links on it have on this connector, or a net of the same name.
+            let here = |end: &crate::document::End| {
+                Some(end.occ.as_str()) == e.occ.as_deref()
+                    && Some(end.conn.as_str()) == e.conn.as_deref()
+            };
+            let own = pin.net.as_deref().filter(|n| connected(Some(n)));
+            let meant = on.iter().any(|p| {
+                let Some(link) = doc.connections.iter().find(|c| c.id == p.link) else {
+                    return true;
+                };
+                let Some((ca, cb, mapping)) = intent(work.cx, link) else {
+                    return true;
+                };
+                let far = mapping.iter().find(|(x, _)| *x == p.pin).map(|(_, y)| y);
+                let sides = [(&link.a, &ca, Some(&p.pin)), (&link.b, &cb, far)];
+                sides.into_iter().any(|(end, c, n)| {
+                    here(end)
+                        && n.is_some_and(|n| {
+                            *n == pin.number
+                                || own.is_some() && c.pin(n).and_then(|q| q.net.as_deref()) == own
+                        })
+                })
+            });
+            if !meant {
+                let carries = crate::derive::patches::signal(work.cx, patch, cavity);
+                findings.add(
+                    "harness.patch-mismatch",
+                    Severity::Error,
+                    &format!("{}/{}", h.id, wire.id),
+                    format!(
+                        "{}: {} pin {} is on {} pin {cavity}, which carries {}",
+                        designator(&wire.id),
+                        work.end_name(e),
+                        pin.number,
+                        patch.name,
+                        carries.as_deref().unwrap_or("something else")
+                    ),
+                    [
+                        h.id.clone(),
+                        format!("{}/{}", h.id, wire.id),
+                        patch.id.clone(),
+                    ],
+                );
+            }
         }
     }
 }
@@ -457,7 +520,7 @@ fn missing_parts(work: &Work<'_>, ends: &[EndOut], wires: &[WireOut], findings: 
             .map(|e| e.designator.clone())
             .collect()
     };
-    let housed = |e: &&EndOut| matches!(e.item.kind, EndKind::Connector | EndKind::Inline);
+    let housed = |e: &&EndOut| matches!(e.item.kind, EndKind::Connector | EndKind::Patch);
     let bare = names(&|e| housed(e) && e.item.part.is_none());
     whole(
         work,
@@ -504,7 +567,7 @@ fn names(work: &Work<'_>, findings: &mut Findings<'_>) {
         .document
         .connections
         .iter()
-        .filter(|c| h.links.contains(&c.id))
+        .filter(|c| h.links.iter().any(|s| s.link == c.id))
     {
         for (x, y) in intent(work.cx, link).map(|(_, _, m)| m).unwrap_or_default() {
             let end = |e: &crate::document::End, pin: String| (e.occ.clone(), e.conn.clone(), pin);

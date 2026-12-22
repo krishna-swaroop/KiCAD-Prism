@@ -74104,25 +74104,6 @@
             }
           },
           {
-            "description": "An end's id: only the piece of the harness it is in, up to the patch connectors.",
-            "in": "query",
-            "name": "piece",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 40,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "An end's id: only the piece of the harness it is in, up to the patch connectors.",
-              "title": "Piece"
-            }
-          },
-          {
             "description": "What `formboard.pdf` prints on: sheets to join, or a single one as large as the harness.",
             "in": "query",
             "name": "paper",
@@ -74149,7 +74130,7 @@
             "description": "The file."
           },
           "404": {
-            "description": "No such system, revision, harness or piece."
+            "description": "No such system, revision or harness."
           },
           "409": {
             "description": "A board is still being prepared (`system_pending`). Retry."

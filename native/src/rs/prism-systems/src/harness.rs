@@ -4,18 +4,20 @@
 //! per thing. Numbers count up per letter and are never given to another item.
 
 use crate::document::Document;
+use crate::patch::{Half, Patch, Stop, Stretch};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// A harness: the links it carries, and what it is made of.
+/// A harness: one assembly, the links it carries, and what it is made of.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Harness {
     pub id: String,
     pub name: String,
-    /// The links it carries. Each is in one harness at most.
+    /// What it carries: links, whole or between patch connectors. Each stretch is in one
+    /// harness at most.
     #[serde(default)]
-    pub links: Vec<String>,
+    pub links: Vec<Stretch>,
     #[serde(default)]
     pub defaults: Defaults,
     #[serde(default)]
@@ -59,8 +61,8 @@ pub enum EndKind {
     /// Mates a connector of the system. Comes and goes with the harness's links.
     #[default]
     Connector,
-    /// Half of a connector pair inside the harness; `mate` is the other half.
-    Inline,
+    /// Mates a half of a patch connector, and comes and goes with the links too.
+    Patch,
     /// One lug or stud that joins every wire on it.
     Terminal,
     /// Bare or supplier-terminated wires that stay apart.
@@ -81,13 +83,9 @@ pub struct HarnessEnd {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conn: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mate: Option<String>,
-    /// How many cavities an inline half has.
+    pub patch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ways: Option<u32>,
-    /// What the author calls the assembly it is in; the first of its ends with a name says it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub piece: Option<String>,
+    pub half: Option<Half>,
     /// The housing's or the terminal's MPN.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
@@ -304,8 +302,39 @@ pub(crate) fn numbered(id: &str) -> Option<(&str, u32)> {
 impl EndKind {
     pub(crate) fn letters(self) -> &'static str {
         match self {
-            Self::Connector | Self::Inline => "c",
+            Self::Connector | Self::Patch => "c",
             Self::Terminal | Self::Lead => "t",
+        }
+    }
+}
+
+impl HarnessEnd {
+    /// Whether it comes and goes with the harness's links.
+    pub(crate) fn follows_links(&self) -> bool {
+        matches!(self.kind, EndKind::Connector | EndKind::Patch)
+    }
+
+    /// The connector or patch half it mates.
+    pub(crate) fn stop(&self) -> Option<Stop> {
+        match self.kind {
+            EndKind::Connector => Some(Stop::Connector {
+                occ: self.occ.clone()?,
+                conn: self.conn.clone()?,
+            }),
+            EndKind::Patch => Some(Stop::Half {
+                patch: self.patch.clone()?,
+                half: self.half?,
+            }),
+            EndKind::Terminal | EndKind::Lead => None,
+        }
+    }
+
+    /// What it mates, as two names no other connector has: `(occ, conn)`, or a patch
+    /// connector and its half.
+    pub(crate) fn place(&self) -> Option<(&str, &str)> {
+        match self.kind {
+            EndKind::Patch => Some((self.patch.as_deref()?, self.half?.as_str())),
+            _ => self.occ.as_deref().zip(self.conn.as_deref()),
         }
     }
 }
@@ -372,50 +401,52 @@ impl Harness {
         format!("{letters}{last}")
     }
 
-    /// Give the harness an end for each connector its links join. Ends no link needs go,
-    /// unless a wire or bundle is still on them: [`Harness::check`] then says so.
+    /// Give the harness an end for each connector and patch half its links reach. Ends no link
+    /// needs go, unless a wire or bundle is still on them: [`Harness::check`] then says so.
     pub(crate) fn follow_links(&mut self, document: &Document) {
-        let mut wanted: Vec<(String, String)> = Vec::new();
-        for link in self.links.clone() {
-            let Some(link) = document.connections.iter().find(|c| c.id == link) else {
-                continue;
-            };
-            for end in [&link.a, &link.b] {
-                let key = (end.occ.clone(), end.conn.clone());
-                if !wanted.contains(&key) {
-                    wanted.push(key);
+        let mut wanted: Vec<Stop> = Vec::new();
+        for stretch in &self.links {
+            let link = document.connections.iter().find(|c| c.id == stretch.link);
+            for stop in link.and_then(|l| l.stops(stretch)).into_iter().flatten() {
+                if !wanted.contains(&stop) {
+                    wanted.push(stop);
                 }
             }
         }
-        let place = |e: &HarnessEnd| Some((e.occ.clone()?, e.conn.clone()?));
-        self.ends.retain(|e| {
-            e.kind != EndKind::Connector || place(e).is_some_and(|key| wanted.contains(&key))
-        });
-        for (occ, conn) in wanted {
-            let known = self
-                .ends
-                .iter()
-                .any(|e| e.occ.as_ref() == Some(&occ) && e.conn.as_ref() == Some(&conn));
-            if !known {
-                let id = self.next_id("c");
-                self.ends.push(HarnessEnd {
+        self.ends
+            .retain(|e| !e.follows_links() || e.stop().is_some_and(|s| wanted.contains(&s)));
+        for stop in wanted {
+            if self.ends.iter().any(|e| e.stop().as_ref() == Some(&stop)) {
+                continue;
+            }
+            let id = self.next_id("c");
+            let blank = HarnessEnd::default();
+            self.ends.push(match stop {
+                Stop::Connector { occ, conn } => HarnessEnd {
                     id,
                     occ: Some(occ),
                     conn: Some(conn),
-                    ..HarnessEnd::default()
-                });
-            }
+                    ..blank
+                },
+                Stop::Half { patch, half } => HarnessEnd {
+                    id,
+                    kind: EndKind::Patch,
+                    patch: Some(patch),
+                    half: Some(half),
+                    ..blank
+                },
+            });
         }
     }
 
     /// Whether the harness holds together: every id is of its kind and used once, and every
     /// reference names something that can take it. Whether the design is right is for the
     /// findings.
-    pub(crate) fn check(&self) -> Result<(), Problem> {
+    pub(crate) fn check(&self, patches: &[Patch]) -> Result<(), Problem> {
         self.check_ids()?;
-        self.check_ends()?;
+        self.check_ends(patches)?;
         self.check_bundles()?;
-        self.check_wires()
+        self.check_wires(patches)
     }
 
     fn check_ids(&self) -> Result<(), Problem> {
@@ -441,40 +472,23 @@ impl Harness {
         Ok(())
     }
 
-    fn check_ends(&self) -> Result<(), Problem> {
+    fn check_ends(&self, patches: &[Patch]) -> Result<(), Problem> {
         for end in &self.ends {
-            let id = &end.id;
-            let bound = end.occ.is_some() && end.conn.is_some();
+            let bound = [end.occ.is_some(), end.conn.is_some()];
+            let halved = [end.patch.is_some(), end.half.is_some()];
             let shaped = match end.kind {
-                EndKind::Connector => bound && end.mate.is_none() && end.ways.is_none(),
-                EndKind::Inline => {
-                    end.occ.is_none() && end.conn.is_none() && end.ways.is_some_and(|w| w > 0)
+                EndKind::Connector => bound == [true; 2] && halved == [false; 2],
+                EndKind::Patch => {
+                    let known = |id: &String| patches.iter().any(|p| p.id == *id);
+                    bound == [false; 2]
+                        && end.half.is_some()
+                        && end.patch.as_ref().is_some_and(known)
                 }
-                EndKind::Terminal | EndKind::Lead => {
-                    end.occ.is_none()
-                        && end.conn.is_none()
-                        && end.mate.is_none()
-                        && end.ways.is_none()
-                }
+                EndKind::Terminal | EndKind::Lead => bound == [false; 2] && halved == [false; 2],
             };
             if !shaped {
-                let detail = "an inline end has ways and a mate, a terminal or lead neither";
-                return Err(("invalid", format!("{id}: {detail}")));
-            }
-            if end.kind == EndKind::Inline {
-                let mate = end.mate.as_deref().and_then(|m| self.end(m));
-                let answered = mate.is_some_and(|m| {
-                    m.kind == EndKind::Inline
-                        && m.id != *id
-                        && m.mate.as_ref() == Some(id)
-                        && m.ways == end.ways
-                });
-                if !answered {
-                    return Err((
-                        "not-found",
-                        format!("{id} needs its other half, with as many ways"),
-                    ));
-                }
+                let detail = "a connector end names its board's connector, a patch end its half, others neither";
+                return Err(("invalid", format!("{}: {detail}", end.id)));
             }
         }
         Ok(())
@@ -512,12 +526,12 @@ impl Harness {
         Ok(())
     }
 
-    fn check_wires(&self) -> Result<(), Problem> {
+    fn check_wires(&self, patches: &[Patch]) -> Result<(), Problem> {
         // Cavity → the wire on it that nobody marked as sharing.
         let mut taken: HashMap<(&str, &str), &str> = HashMap::new();
         for wire in &self.wires {
             for end in wire.ends() {
-                self.check_wire_end(wire, end)?;
+                self.check_wire_end(wire, end, patches)?;
                 let on_connector = self.end(&end.at).is_some();
                 if let (true, false, Some(cavity)) = (on_connector, wire.shared, &end.cavity)
                     && let Some(other) = taken.insert((&end.at, cavity), &wire.id)
@@ -568,23 +582,22 @@ impl Harness {
         }
     }
 
-    fn check_wire_end(&self, wire: &Wire, end: &WireEnd) -> Result<(), Problem> {
+    fn check_wire_end(&self, wire: &Wire, end: &WireEnd, patches: &[Patch]) -> Result<(), Problem> {
         let (id, at) = (&wire.id, &end.at);
         let bare = end.cavity.is_none() && end.land.is_none();
         if let Some(found) = self.end(at) {
             let ok = match found.kind {
-                EndKind::Connector | EndKind::Inline => end.cavity.is_some() != end.land.is_some(),
+                EndKind::Connector | EndKind::Patch => end.cavity.is_some() != end.land.is_some(),
                 EndKind::Terminal | EndKind::Lead => bare,
             };
-            let ways = found.ways.unwrap_or(u32::MAX);
-            let in_range = found.kind != EndKind::Inline
-                || end.cavity.as_deref().is_none_or(|c| {
-                    c.parse::<u32>()
-                        .is_ok_and(|n| (1..=ways).contains(&n) && n.to_string() == c)
-                });
-            return match (ok, in_range) {
-                (true, true) => Ok(()),
-                (true, false) => Err(("invalid", format!("{id}: {at} has cavities 1 to {ways}"))),
+            let patch = patches.iter().find(|p| Some(&p.id) == found.patch.as_ref());
+            let lost = patch.filter(|p| end.cavity.as_deref().is_some_and(|c| !p.has(c)));
+            return match (ok, lost) {
+                (true, None) => Ok(()),
+                (true, Some(p)) => Err((
+                    "invalid",
+                    format!("{id}: {} has pins 1 to {}", p.name, p.pin_count),
+                )),
                 _ => Err((
                     "invalid",
                     format!(

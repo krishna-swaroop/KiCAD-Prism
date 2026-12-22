@@ -1,6 +1,7 @@
 /** Where the wiring view draws each end, part and wire. Pixels at zoom 1. */
 import type { SystemDocument, ViewEnd, ViewHarness, ViewNode, WireEnd } from "../api";
 import { pointKey, SIDES } from "./model";
+import { endsOf } from "./stretches";
 
 export const ROW = 22;
 export const HEAD = 58;
@@ -30,42 +31,31 @@ function rowsOf(h: ViewHarness, end: ViewEnd, open: boolean): { points: WireEnd[
   return { points: [...shown, ...extra], hidden: all.length - used.length };
 }
 
-/** 0 left, 1 middle, 2 right: a link's ends face each other. */
+/** 0 left, 2 right: a link's ends face each other. */
 function columns(document: SystemDocument, h: ViewHarness): Map<string, number> {
   const out = new Map<string, number>();
-  const at = (e: { occ: string; conn: string }) => h.ends.find((x) => x.occ === e.occ && x.conn === e.conn)?.id;
-  for (const id of h.links) {
-    const link = document.connections?.find((c) => c.id === id);
-    const [a, b] = link ? [at(link.a), at(link.b)] : [];
+  for (const s of h.links) {
+    const [a, b] = endsOf(document, h, s).map((e) => e?.id);
     if (!a || !b) continue;
     if (!out.has(a)) out.set(a, out.has(b) ? 2 - out.get(b)! : 0);
     if (!out.has(b)) out.set(b, 2 - out.get(a)!);
   }
-  for (const e of h.ends) if (!out.has(e.id)) out.set(e.id, e.kind === "inline" ? 1 : 2);
+  for (const e of h.ends) if (!out.has(e.id)) out.set(e.id, 2);
   return out;
 }
 
 export function wiringGeometry(document: SystemDocument, h: ViewHarness, open: ReadonlySet<string>): WiringGeometry {
   const column = columns(document, h);
-  const middle = h.ends.some((e) => e.kind === "inline") ? CARD * 2 + 40 + COLUMN : COLUMN;
+  const middle = COLUMN;
   const heights = [0, 0, 0];
-  /** How far right the connectors are that an end's wires go to. */
-  const lean = (id: string) => {
-    const far = h.wires.flatMap((w) => (w.a.at === id ? [w.b.at] : w.b.at === id ? [w.a.at] : [])).flatMap((at) => column.get(at) ?? []);
-    return far.length ? far.reduce((a, b) => a + b, 0) / far.length : 1;
-  };
   const cards = h.ends.map((end): Card => {
     const { points, hidden } = rowsOf(h, end, open.has(end.id));
     const height = HEAD + points.length * ROW + (hidden ? ROW : 0) + 6;
     const c = column.get(end.id)!;
-    const second = end.kind === "inline" && end.mate !== undefined && Number(end.mate.slice(1)) < Number(end.id.slice(1));
-    // Each half of a pair is on the side of what it is wired to.
-    const over = end.mate ? lean(end.id) - lean(end.mate) : 0;
-    const right = over ? over > 0 : second;
     const own = document.layout?.[`${h.id}/${end.id}`];
-    const x = own?.x ?? (c === 0 ? 0 : c === 2 ? CARD + middle : CARD + COLUMN / 2 + (right ? CARD + 40 : 0));
-    const y = own?.y ?? heights[c] - (second ? height + GAP : 0);
-    if (own?.y === undefined && !second) heights[c] += height + GAP;
+    const x = own?.x ?? (c === 0 ? 0 : CARD + middle);
+    const y = own?.y ?? heights[c];
+    if (own?.y === undefined) heights[c] += height + GAP;
     return { end, x, y, h: height, side: 1, hidden, open: open.has(end.id), rows: points.map((point, i) => ({ point, y: y + HEAD + ROW * (i + 0.5) })) };
   });
   const centre = new Map(cards.map((c) => [c.end.id, c.x + CARD / 2]));
@@ -73,9 +63,7 @@ export function wiringGeometry(document: SystemDocument, h: ViewHarness, open: R
   for (const card of cards) {
     const far = pairs.flatMap((w) => (w.a.at === card.end.id ? [w.b.at] : w.b.at === card.end.id ? [w.a.at] : [])).flatMap((id) => centre.get(id) ?? []);
     const mine = centre.get(card.end.id)!;
-    const mate = card.end.mate ? centre.get(card.end.mate) : undefined;
-    if (mate !== undefined) card.side = mate > mine ? -1 : 1;
-    else if (far.length) card.side = far.reduce((a, b) => a + b, 0) / far.length >= mine ? 1 : -1;
+    if (far.length) card.side = far.reduce((a, b) => a + b, 0) / far.length >= mine ? 1 : -1;
     else card.side = column.get(card.end.id) === 2 ? -1 : 1;
   }
   const ports = new Map<string, Port>();

@@ -116,7 +116,8 @@ pub(super) fn end_out(
     let known = connector
         .into_iter()
         .flat_map(|c| c.pins.iter().map(|p| p.number.clone()));
-    let counted = (1..=end.ways.unwrap_or(0)).map(|n| n.to_string());
+    let patch = work.patch(end);
+    let counted = (1..=patch.map_or(0, |p| p.pin_count)).map(|n| n.to_string());
     // A wire on a cavity the connector no longer has still shows where it was put.
     let wired = work.harness.wires.iter().flat_map(Wire::ends);
     let wired = wired
@@ -128,7 +129,7 @@ pub(super) fn end_out(
             numbers.push(number);
         }
     }
-    let place = end.occ.as_deref().zip(end.conn.as_deref());
+    let place = end.place();
     let owns = place.is_none_or(|p| shared.owner.get(&p) == Some(&work.harness.id.as_str()));
     let pins = numbers
         .into_iter()
@@ -141,7 +142,9 @@ pub(super) fn end_out(
             let fitted = !wires.is_empty();
             EndPin {
                 name: pin.and_then(|p| p.name.clone()),
-                net: pin.and_then(|p| p.net.clone()),
+                net: pin.and_then(|p| p.net.clone()).or_else(|| {
+                    patch.and_then(|p| crate::derive::patches::signal(work.cx, p, &number))
+                }),
                 reserved: pin.is_some_and(is_reserved),
                 contact: fitted
                     .then(|| contact(work, end, &number, &wires))
@@ -160,7 +163,16 @@ pub(super) fn end_out(
         .unwrap_or_default();
     EndOut {
         designator: designator(&end.id),
-        name: (end.kind == EndKind::Connector).then(|| work.end_name(end)),
+        name: matches!(end.kind, EndKind::Connector | EndKind::Patch).then(|| work.end_name(end)),
+        saver: place.and_then(|(at, conn)| {
+            let savers = &work.cx.document.savers;
+            let own = if patch.is_some() {
+                savers.get(at)
+            } else {
+                savers.get(&format!("{at}/{conn}"))
+            };
+            own.cloned()
+        }),
         assembly,
         pins,
         proposed_parts: proposed,

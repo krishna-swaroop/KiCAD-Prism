@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { useServerState } from "@/lib/server-state";
 
 import {
-  readChanges, readSystem, readTrace, readView, type Bundle, type Cable, type DocumentConnection, type DocumentHarness, type HarnessEnd, type HarnessNode, type SystemDocument,
+  readChanges, readSystem, readTrace, readView, type Bundle, type Cable, type ViewPatch, type DocumentConnection, type DocumentHarness, type HarnessEnd, type HarnessNode, type SystemDocument,
   type SystemView, type ViewBundle, type ViewCable, type ViewConnection, type ViewEnd, type ViewHarness, type ViewNode, type ViewWire, type Wire,
 } from "./api";
 import { routes } from "./harness/layout-model";
@@ -44,17 +44,38 @@ export function fitView(view: SystemView | undefined, document: SystemDocument):
     occurrences: (document.occurrences ?? []).map((o) => ({ connectors: [], status: "pending", ...occurrences.get(o.id), ...o })),
     connections: (document.connections ?? []).map((c) => {
       const derived = connections.get(c.id);
-      return { status: "pending", basis: null, pair: null, pins: [], unpaired: [], proposed: [], ...derived, ...(derived ? joinedAs(derived, c) : {}), id: c.id, kind: c.kind, a: c.a, b: c.b,
-        harness: document.harnesses?.find((h) => h.links.includes(c.id))?.id ?? null };
+      return { status: "pending", basis: null, pair: null, pins: [], unpaired: [], proposed: [], stretches: [], wired: 0, ...derived, ...(derived ? joinedAs(derived, c) : {}), id: c.id, kind: c.kind, a: c.a, b: c.b,
+        through: c.through, testOnly: c.testOnly, harnesses: (document.harnesses ?? []).filter((h) => h.links.some((s) => s.link === c.id)).map((h) => h.id) };
     }),
-    harnesses: (document.harnesses ?? []).map((h) => fitHarness(view?.harnesses?.find((x) => x.id === h.id), h)),
+    harnesses: (document.harnesses ?? []).map((h) => fitHarness(view?.harnesses?.find((x) => x.id === h.id), h, document)),
+    patches: fitPatches(view?.patches, document),
+    parts: view?.parts ?? [],
     suggestions: (view?.suggestions ?? []).filter((s) => !dismissed.has(s.key) && free(s.a) && free(s.b)),
     subportSuggestions: (view?.subportSuggestions ?? []).filter((s) => !dismissed.has(s.key) && placed.has(s.occ)),
   };
 }
 
+/** The patch connectors as the document has them, with the names the engine last gave their nets. */
+function fitPatches(derived: ViewPatch[] | undefined, document: SystemDocument): ViewPatch[] {
+  return (document.patches ?? []).map((p) => {
+    const known = new Map(derived?.find((x) => x.id === p.id)?.pins.map((x) => [JSON.stringify(x.on), x.net]));
+    const on = (half: "a" | "b") => (document.harnesses ?? []).flatMap((h) => (h.ends ?? []).filter((e) => e.patch === p.id && e.half === half).map((end) => ({ h, end })));
+    const [a, b] = [on("a"), on("b")];
+    const wires = (side: typeof a, cavity: string) => side.flatMap(({ h, end }) => (h.wires ?? [])
+      .filter((w) => [w.a, w.b].some((e) => e.at === end.id && e.cavity === cavity)).map((w) => `${h.id}/${w.id}`));
+    return {
+      kind: "plug-socket", mounting: "loose", ...p, part: p.part ?? null, harnesses: [a.map(({ h }) => h.id), b.map(({ h }) => h.id)],
+      pins: Array.from({ length: p.pinCount }, (_, i) => {
+        const number = String(i + 1);
+        const held = p.pins?.[number] ?? [];
+        return { number, on: held, net: held.length ? known.get(JSON.stringify(held)) ?? null : null, a: wires(a, number), b: wires(b, number) };
+      }),
+    };
+  });
+}
+
 /** `own` as the page shows it, with what the engine last said of its items. */
-export function fitHarness(derived: ViewHarness | undefined, own: DocumentHarness): ViewHarness {
+export function fitHarness(derived: ViewHarness | undefined, own: DocumentHarness, document: SystemDocument = {}): ViewHarness {
   const fit = <T extends { id: string }, V extends T>(items: T[] | undefined, known: V[] | undefined, blank: Omit<V, keyof T>): V[] => {
     const byId = new Map(known?.map((k) => [k.id, k]));
     // A stored field the author cleared is gone from the document but still in the older view.
@@ -72,9 +93,18 @@ export function fitHarness(derived: ViewHarness | undefined, own: DocumentHarnes
   }
   const ends = fit<HarnessEnd, ViewEnd>(own.ends, derived?.ends, { designator: "", name: null, assembly: 0, pins: [], proposedParts: [] });
   const wired = (e: { at: string; cavity?: string }) => on.has(`${e.at}/${e.cavity}`);
+  const patches = new Map(document.patches?.map((p) => [p.id, p]));
+  // A half's pins follow the patch connector, which may have grown since.
+  const pinsOf = (e: ViewEnd) => {
+    const patch = e.patch ? patches.get(e.patch) : undefined;
+    if (!patch) return e.pins;
+    const known = new Map(e.pins.map((p) => [p.number, p]));
+    return Array.from({ length: patch.pinCount }, (_, i) => known.get(String(i + 1))
+      ?? { number: String(i + 1), name: null, net: null, reserved: false, wires: [], contact: null, seal: null, plug: null });
+  };
   return {
-    proposed: [], bom: [], assemblies: [], ...derived, id: own.id, name: own.name, links: own.links, defaults: own.defaults ?? {},
-    ends: ends.map((e) => ({ ...e, pins: e.pins.map((p) => ({ ...p, wires: on.get(`${e.id}/${p.number}`) ?? [] })) })),
+    proposed: [], bom: [], ...derived, id: own.id, name: own.name, links: own.links, defaults: own.defaults ?? {},
+    ends: ends.map((e) => ({ ...e, name: patches.get(e.patch ?? "")?.name ?? e.name, pins: pinsOf(e).map((p) => ({ ...p, wires: on.get(`${e.id}/${p.number}`) ?? [] })) })),
     nodes: fit<HarnessNode, ViewNode>(own.nodes, derived?.nodes, { designator: "", assembly: 0 }),
     bundles: fit<Bundle, ViewBundle>(own.bundles, derived?.bundles, { designator: "", wires: [], diameterMm: null, minBendMm: null })
       .map((b) => ({ ...b, wires: wires.filter((w) => w.route.includes(b.id)).map((w) => w.id) })),

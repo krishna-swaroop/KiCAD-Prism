@@ -63,10 +63,6 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
 
   const place = (id: string, patch: object) => onApply([{ op: "set-layout", items: { [`${harness.id}/${id}`]: { ...document.layout?.[`${harness.id}/${id}`], ...patch } } }]);
   const run = ({ ops, id }: { ops: Op[]; id: string }) => { onApply(ops); onSelect([id]); };
-  const pieces = harness.assemblies.map((p) => {
-    const runs = harness.bundles.filter((b) => [...harness.ends, ...harness.nodes].some((x) => x.id === b.a && x.assembly === p.number));
-    return { id: p.ends[0], name: p.name, blocked: !runs.length || runs.some((b) => b.lengthMm === undefined) };
-  });
   const patch = () => { const made = patchWires(document, harness, wires); if ("error" in made) toast.warning(made.error); else run(made); };
   const insert = (what: "splice" | "resistor" | "diode") => {
     if (wires.length > 1) toast.warning("Select one wire");
@@ -174,10 +170,10 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
           {tab === "formboard" ? (
             <>
               {unknown.length ? <Button size="sm" variant="ghost" className="text-warning" onClick={() => onSelect(unknown.map((b) => b.id))}><TriangleAlert /> {`${unknown.length} without length`}</Button> : null}
-              <PrintMenu harness={harness.id} source={source} pieces={pieces} blocked={unknown.length > 0 || !harness.bundles.length} />
+              <PrintMenu harness={harness.id} source={source} blocked={unknown.length > 0 || !harness.bundles.length} />
             </>
           ) : null}
-          <OutputsMenu harness={harness.id} source={source} pieces={pieces} />
+          <OutputsMenu harness={harness.id} source={source} />
         </div>
       </div>
       {wiring ? canvas : tab === "layout" ? (

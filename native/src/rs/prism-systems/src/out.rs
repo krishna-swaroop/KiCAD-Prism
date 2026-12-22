@@ -2,9 +2,11 @@
 //! (the API, SDK and MCP serve them unchanged): a missing value is `null`.
 
 use crate::connector::{Datum, Pad, Pin};
+use crate::derive::BomLine;
 use crate::derive::HarnessOut;
 use crate::document::{AuthoredMapping, End, Source};
 use crate::harness::Measured;
+use crate::patch::{Mounting, PatchKind, PatchPin, Through};
 use crate::pose::{Pose, Vec3};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -114,9 +116,60 @@ pub struct ConnectionOut {
     /// join no nets until the author accepts them into the mapping.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub proposed: Vec<ProposedPair>,
-    /// The harness that carries a link. Its wires then join the nets, not the mapping, which
+    /// The harnesses that carry a link. Their wires then join the nets, not the mapping, which
     /// says what they should join.
+    pub harnesses: Vec<String>,
+    /// The patch connectors a link goes through, from `a`.
+    pub through: Vec<Through>,
+    /// The link's way, stretch by stretch, for pins that go the same way.
+    pub stretches: Vec<StretchOut>,
+    /// How many of a link's mapped pins are wired from end to end.
+    pub wired: usize,
+    /// The link is for testing only.
+    #[serde(rename = "testOnly")]
+    pub test_only: bool,
+}
+
+/// A link between two patch connectors, or one and the link's own end (null).
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct StretchOut {
+    pub from: Option<String>,
+    pub to: Option<String>,
+    /// The harness that carries it; null while none does.
     pub harness: Option<String>,
+    /// How many of the link's mapped pins go this way.
+    pub pins: usize,
+    /// How many of them have a wire here.
+    pub wired: usize,
+}
+
+/// A patch connector: its pinout, and what plugs into it.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchOut {
+    pub id: String,
+    pub name: String,
+    pub kind: PatchKind,
+    pub mounting: Mounting,
+    pub pin_count: u32,
+    pub part: Option<String>,
+    /// The harnesses on half `a`, then those on half `b`.
+    pub harnesses: [Vec<String>; 2],
+    pub pins: Vec<PatchPinOut>,
+}
+
+/// One pin of a patch connector, the same on both halves.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct PatchPinOut {
+    pub number: String,
+    /// The link pins it carries.
+    pub on: Vec<PatchPin>,
+    /// What it carries, by name.
+    pub net: Option<String>,
+    /// The wires on it at half `a`, as `h1/w3`.
+    pub a: Vec<String>,
+    /// The wires on it at half `b`.
+    pub b: Vec<String>,
 }
 
 /// A pin pair a link could join, for the author to accept.
@@ -263,6 +316,9 @@ pub struct View {
     pub nets: Vec<Net>,
     pub exports: Vec<ExportOut>,
     pub harnesses: Vec<HarnessOut>,
+    pub patches: Vec<PatchOut>,
+    /// Feed-throughs and connector savers, which no harness brings.
+    pub parts: Vec<BomLine>,
     /// Where every occurrence and body sits in 3D.
     pub places: Vec<BodyPose>,
     /// Sub-ports the boards' nets suggest, never stored until accepted.

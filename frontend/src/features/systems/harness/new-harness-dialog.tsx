@@ -7,21 +7,17 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
-import { connectionName, freeName, type Op, type SystemDocument, type ViewOccurrence } from "../api";
-import { endName } from "../sheet/rules";
+import { connectionName, freeName, type Op, type Stretch, type SystemDocument, type ViewOccurrence } from "../api";
 import { ConnectorPick, linkOps } from "./connector-pick";
-
-/** The links no harness carries yet. */
-export const freeLinks = (document: SystemDocument) => (document.connections ?? [])
-  .filter((c) => c.kind === "link" && !document.harnesses?.some((h) => h.links.includes(c.id)));
+import { freeStretches, linkOf, stretchKey, stretchName } from "./stretches";
 
 /** One harness: from links the Sheet has, from connectors picked here, or both. `ops` draw the links that are new. */
 export function NewHarnessDialog({ document, occurrences, onOpenChange, onCreate }: {
-  document: SystemDocument; occurrences: ViewOccurrence[]; onOpenChange: (open: boolean) => void; onCreate: (name: string, links: string[], ops: Op[]) => void;
+  document: SystemDocument; occurrences: ViewOccurrence[]; onOpenChange: (open: boolean) => void; onCreate: (name: string, links: Stretch[], ops: Op[]) => void;
 }) {
-  const links = freeLinks(document);
+  const links = freeStretches(document);
   const [name, setName] = useState(() => freeName(`Harness ${(document.harnesses?.length ?? 0) + 1}`, (document.harnesses ?? []).map((h) => h.name)));
-  const [picked, setPicked] = useState<string[]>(links.length === 1 ? [links[0].id] : []);
+  const [picked, setPicked] = useState<string[]>(links.length === 1 ? [stretchKey(links[0])] : []);
   const [from, setFrom] = useState<string | null>(null);
   const [to, setTo] = useState<string[]>([]);
   const half = (from === null) !== (to.length === 0);
@@ -29,7 +25,7 @@ export function NewHarnessDialog({ document, occurrences, onOpenChange, onCreate
   const create = () => {
     if (!ready) return;
     const made = from ? linkOps(document, from, to) : { ops: [], links: [] };
-    onCreate(name.trim(), [...new Set([...picked, ...made.links])], made.ops);
+    onCreate(name.trim(), [...links.filter((s) => picked.includes(stretchKey(s))), ...made.links.filter((s) => !picked.includes(stretchKey(s)))], made.ops);
     onOpenChange(false);
   };
   return (
@@ -61,13 +57,16 @@ export function NewHarnessDialog({ document, occurrences, onOpenChange, onCreate
           {links.length ? (
             <fieldset className="space-y-1">
               <legend className="mb-1.5 text-xs font-medium">Links on the Sheet</legend>
-              {links.map((l) => (
-                <label key={l.id} className="flex items-center gap-2 rounded-md px-1 py-1 text-sm hover:bg-accent">
-                  <Checkbox checked={picked.includes(l.id)} onCheckedChange={(on) => setPicked(on ? [...picked, l.id] : picked.filter((x) => x !== l.id))} />
-                  <span className="font-mono text-xs">{connectionName(l.id)}</span>
-                  <span className="min-w-0 truncate">{`${endName(document, l.a)} – ${endName(document, l.b)}`}</span>
-                </label>
-              ))}
+              {links.map((s) => {
+                const key = stretchKey(s);
+                return (
+                  <label key={key} className="flex items-center gap-2 rounded-md px-1 py-1 text-sm hover:bg-accent">
+                    <Checkbox checked={picked.includes(key)} onCheckedChange={(on) => setPicked(on ? [...picked, key] : picked.filter((x) => x !== key))} />
+                    <span className="font-mono text-xs">{connectionName(s.link)}</span>
+                    <span className="min-w-0 truncate">{stretchName(document, linkOf(document, s.link), s)}</span>
+                  </label>
+                );
+              })}
             </fieldset>
           ) : null}
         </form>

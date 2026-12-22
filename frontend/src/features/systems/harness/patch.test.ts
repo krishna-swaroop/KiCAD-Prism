@@ -2,12 +2,9 @@ import { expect, it } from "vitest";
 
 import type { Op, SystemDocument, ViewHarness } from "../api";
 import { fitView } from "../use-system";
-import { preview } from "../working-copy";
+import { changesBetween, preview, undoOps } from "../working-copy";
 import { linkOps } from "./connector-pick";
-import { undoHarnessOps, harnessParts, type HarnessChange } from "./edits";
-import { wiringGeometry } from "./geometry";
-import { deleteOps } from "./model";
-import { patchedLinks, patches, patchOps, patchWires, resizeOps } from "./patch";
+import { joinOps, patchedLinks, patchOps, patchWires, resizeOps } from "./patch";
 
 const add = (list: string, what: object[]): Op => ({ op: "add-harness-items", harness: "h1", list, items: what });
 const cav = (at: string, cavity: string) => ({ at, cavity });
@@ -28,62 +25,75 @@ const BASE = preview({}, [
 ]);
 const shown = (document: SystemDocument): ViewHarness => fitView(null as never, document).harnesses[0];
 const made = (document: SystemDocument, result: { ops: Op[] } | { error: string }) => { if ("error" in result) throw new Error(result.error); return preview(document, result.ops); };
+const all = (document: SystemDocument) => fitView(null as never, document).harnesses;
+const cutAt = (n: number, t = 0.5) => made(BASE, patchOps(BASE, shown(BASE), shown(BASE).bundles[n], t));
 const at = (h: ViewHarness) => h.wires.map((w) => `${w.id} ${[w.a, w.b].map((e) => `${e.at}${e.cavity ? `-${e.cavity}` : " shell"}`).join(" ")}${w.cable ? ` ${w.cable}` : ""}`);
 
-it("cuts a bundle with everything in it, each wire on its own pin and shields shell to shell", () => {
-  const h = shown(made(BASE, patchOps(BASE, shown(BASE), shown(BASE).bundles[0], 0.25)));
-  expect(patches(h).map(({ a, b }) => [a.id, b.id, a.ways])).toEqual([["c4", "c5", 3]]);
-  expect(h.bundles.map((b) => [b.a, b.b, b.lengthMm, b.coverings?.length ?? 0])).toEqual([["c1", "c4", 50, 1], ["bp1", "c2", 100, 0], ["c3", "bp1", undefined, 0], ["c5", "bp1", 150, 1]]);
-  expect(at(h)).toEqual([
-    "w1 c1-1 c4-1 cb1", "w2 c1-2 c4-2 cb1", "w3 c1 shell c4 shell cb1", "w4 c4-3 c1-3",
-    "w5 c5-1 c2-1 cb2", "w6 c5-2 c2-2 cb2", "w7 c5 shell c2 shell cb2", "w8 c3-1 c5-3",
+it("cuts a harness in two, each wire on through its own pin and shields shell to shell", () => {
+  const cut = cutAt(0, 0.25);
+  const [near, far] = all(cut);
+  expect(cut.patches).toEqual([{ id: "pc1", name: "PC1", pinCount: 3 }]);
+  expect(cut.connections!.map((c) => c.through)).toEqual([[{ patch: "pc1", half: "a" }], [{ patch: "pc1", half: "a" }]]);
+  expect([near.name, near.links, far.name, far.links]).toEqual(["Main", [{ link: "l1", to: "pc1" }, { link: "l2", to: "pc1" }], "Main 2", [{ link: "l1", from: "pc1" }, { link: "l2", from: "pc1" }]]);
+  expect([near, far].map((h) => h.bundles.map((b) => [b.a, b.b, b.lengthMm, b.coverings?.length ?? 0]))).toEqual([
+    [["c1", "c4", 50, 1]], [["bp1", "c2", 100, 0], ["c3", "bp1", undefined, 0], ["c4", "bp1", 150, 1]],
   ]);
-  // Everything stays routed, on its own side.
-  expect(h.wires.every((w) => w.route.length)).toBe(true);
-  expect(h.cables.map((c) => [c.id, c.part, c.wires.length])).toEqual([["cb1", "CBL", 3], ["tw1", undefined, 2], ["cb2", "CBL", 3], ["tw2", undefined, 2]]);
-  expect(h.wires.map((w) => [w.color, w.lengthMm]).filter(([, mm]) => mm !== undefined)).toEqual([]);
-  expect(h.wires[4].color).toBe("red");
-});
-
-it("leaves the harness as it was when either half is deleted", () => {
-  const cut = made(BASE, patchOps(BASE, shown(BASE), shown(BASE).bundles[0], 0.25));
-  for (const half of ["c4", "c5"]) {
-    const back = shown(made(cut, deleteOps(shown(cut), [half])));
-    const was = shown(BASE);
-    expect(at(back)).toEqual(at(was));
-    expect(back.bundles.map((b) => [b.id, [b.a, b.b].sort().join(), b.lengthMm, b.coverings?.length ?? 0])).toEqual(was.bundles.map((b) => [b.id, [b.a, b.b].sort().join(), b.lengthMm, b.coverings?.length ?? 0]));
-    expect([back.cables.map((c) => c.id), back.ends.length]).toEqual([["cb1", "tw1"], 3]);
+  expect(at(near)).toEqual(["w1 c1-1 c4-1 cb1", "w2 c1-2 c4-2 cb1", "w3 c1 shell c4 shell cb1", "w4 c4-3 c1-3"]);
+  expect(at(far)).toEqual(["w1 c4-1 c2-1 cb1", "w2 c4-2 c2-2 cb1", "w3 c4 shell c2 shell cb1", "w4 c3-1 c4-3"]);
+  for (const h of [near, far]) {
+    expect(h.wires.every((w) => w.route.length && w.lengthMm === undefined)).toBe(true);
+    expect(h.cables.map((c) => [c.id, c.part, c.wires.length])).toEqual([["cb1", "CBL", 3], ["tw1", undefined, 2]]);
+    expect(h.wires[0].color).toBe("red");
   }
 });
 
-it("puts each half beside what it is wired to, whichever way the bundle was drawn", () => {
-  for (const bundle of [{ a: "c1", b: "c2" }, { a: "c2", b: "c1" }]) {
-    const document = preview({}, [link("l1", "b"), { op: "add-harness", id: "h1", name: "Main", links: ["l1"] }, add("bundles", [bundle]), add("wires", [{ a: cav("c1", "1"), b: cav("c2", "1") }])]);
-    const cut = made(document, patchOps(document, shown(document), shown(document).bundles[0]));
-    const g = wiringGeometry(cut, shown(cut), new Set());
-    expect([...g.cards].sort((p, q) => p.x - q.x).map((c) => c.end.id)).toEqual(bundle.a === "c1" ? ["c1", "c3", "c4", "c2"] : ["c1", "c4", "c3", "c2"]);
-  }
+it("makes one harness of the two again when the patch connector goes", () => {
+  const joined = joinOps(cutAt(0, 0.25), "pc1");
+  const back = made(cutAt(0, 0.25), joined);
+  const [h, ...rest] = all(back);
+  expect([rest.length, back.patches, h.links, "lost" in joined && joined.lost]).toEqual([0, [], [{ link: "l1" }, { link: "l2" }], []]);
+  const [occ, node] = [new Map(h.ends.map((e) => [e.id, e.occ])), h.nodes[0].id];
+  const name = (id: string) => occ.get(id) ?? (id === node ? "bp" : id);
+  expect(h.wires.map((w) => [`${name(w.a.at)}-${w.a.cavity ?? "shell"}`, `${name(w.b.at)}-${w.b.cavity ?? "shell"}`].sort().join(" ")).sort())
+    .toEqual(["a-1 b-1", "a-2 b-2", "a-3 c-1", "a-shell b-shell"]);
+  expect(h.bundles.map((b) => [[name(b.a), name(b.b)].sort().join(" "), b.lengthMm, b.coverings?.length ?? 0]).sort()).toEqual([["a bp", 200, 1], ["b bp", 100, 0], ["bp c", undefined, 0]]);
+  expect(h.cables.map((c) => [c.part, c.wires.length])).toEqual([["CBL", 3], [undefined, 2]]);
 });
 
-it("undoes a cut", () => {
-  const cut = made(BASE, patchOps(BASE, shown(BASE), shown(BASE).bundles[0], 0.25));
-  const [was, now] = [BASE, cut].map((d) => new Map(harnessParts(d).map((p) => [`${p.list}/${p.id}`, p])));
-  const changes = [...new Set([...was.keys(), ...now.keys()])].flatMap((key): HarnessChange[] => {
-    const [p, q] = [was.get(key), now.get(key)];
-    return JSON.stringify(p?.value) === JSON.stringify(q?.value) ? [] : [{ list: (p ?? q)!.list, id: (p ?? q)!.id, before: p?.value, after: q?.value }];
-  });
-  const back = preview(cut, undoHarnessOps(changes).after);
-  expect(at(shown(back))).toEqual(at(shown(BASE)));
-  expect(shown(back).ends).toHaveLength(3);
+it("undoes a cut and a join", () => {
+  const same = (p: SystemDocument, q: SystemDocument) => {
+    const text = (d: SystemDocument) => all(d).map((h) => [h.id, h.links, h.ends.map((e) => e.id).sort(), at(h).sort(), h.bundles.map((b) => [b.id, b.a, b.b, b.lengthMm]).sort()]);
+    expect(text(p)).toEqual(text(q));
+    expect(p.layout ?? {}).toEqual(q.layout ?? {});
+    expect([p.connections, p.patches ?? []]).toEqual([q.connections!.map((c) => ({ ...c, through: c.through ?? p.connections!.find((x) => x.id === c.id)!.through })), q.patches ?? []]);
+  };
+  const cut = cutAt(0);
+  same(preview(cut, undoOps(cut, changesBetween(BASE, cut))!), BASE);
+  const back = made(cut, joinOps(cut, "pc1"));
+  same(preview(back, undoOps(back, changesBetween(cut, back))!), cut);
+});
+
+it("names what is beyond the cut after the harness", () => {
+  const named = preview(BASE, [{ op: "set-harness", id: "h1", name: "Deck 1" }]);
+  expect(all(made(named, patchOps(named, shown(named), shown(named).bundles[0])))[1].name).toBe("Deck 2");
+});
+
+it("cuts a link that goes through one already", () => {
+  const once = cutAt(1);
+  const near = all(once)[0];
+  const twice = made(once, patchOps(once, near, near.bundles.find((b) => b.a === "c1")!));
+  expect(twice.connections!.map((c) => c.through?.map((t) => t.patch))).toEqual([["pc2", "pc1"], ["pc2"]]);
+  expect(all(twice).map((h) => h.links)).toEqual([
+    [{ link: "l1", to: "pc2" }, { link: "l2", to: "pc2" }], [{ link: "l1", from: "pc1" }], [{ link: "l1", from: "pc2", to: "pc1" }, { link: "l2", from: "pc2" }],
+  ]);
 });
 
 it("cuts the bundle that has just the wires picked, with their shield; else only the wires", () => {
   const h = shown(BASE);
-  const whole = shown(made(BASE, patchWires(BASE, h, h.wires.slice(0, 2))));
-  expect(whole.bundles).toHaveLength(4);
-  expect(whole.wires).toHaveLength(7);
-  const some = shown(made(BASE, patchWires(BASE, h, [h.wires[0]])));
-  expect([some.bundles.length, some.wires.length]).toEqual([3, 5]);
+  const whole = made(BASE, patchWires(BASE, h, h.wires.slice(0, 2)));
+  expect(all(whole).map((x) => [x.bundles.length, x.wires.length])).toEqual([[3, 4], [1, 3]]);
+  // Another way round leaves the two sides joined.
+  expect(patchWires(BASE, h, [h.wires[0]])).toEqual({ error: "Something else joins the two sides" });
   const bare = preview(BASE, [{ op: "remove-harness-items", harness: "h1", list: "wires", ids: ["w4"] }]);
   expect(patchOps(bare, shown(bare), shown(bare).bundles[2])).toEqual({ error: "B3 has no wires" });
 });
@@ -91,24 +101,20 @@ it("cuts the bundle that has just the wires picked, with their shield; else only
 it("draws the links a new harness needs, and uses one the sheet has", () => {
   const document = preview({}, [link("l1", "b")]);
   expect(linkOps(document, "b/J1", ["a/J1", "c/J2"])).toEqual({
-    links: ["l1", "l2"], ops: [{ op: "connect", id: "l2", kind: "link", a: { occ: "b", conn: "J1" }, b: { occ: "c", conn: "J2" } }],
+    links: [{ link: "l1" }, { link: "l2" }], ops: [{ op: "connect", id: "l2", kind: "link", a: { occ: "b", conn: "J1" }, b: { occ: "c", conn: "J2" } }],
   });
   // A link that is in a harness is not taken from it.
-  expect(linkOps(BASE, "a/J1", ["b/J1"]).links).toEqual(["l3"]);
+  expect(linkOps(BASE, "a/J1", ["b/J1"]).links).toEqual([{ link: "l3" }]);
 });
 
-it("marks the links a patch connector is on", () => {
-  const cut = made(BASE, patchOps(BASE, shown(BASE), shown(BASE).bundles[1]));
-  // As the engine numbers them: c2 is alone beyond the pair.
-  const h = shown(cut);
-  const parted = { ...h, ends: h.ends.map((e) => ({ ...e, assembly: ["c2", "c5"].includes(e.id) ? 2 : 1 })) };
-  expect([...patchedLinks(cut, [parted])]).toEqual(["l1"]);
-  expect(patchedLinks(BASE, [shown(BASE)]).size).toBe(0);
+it("marks the links that go through a patch connector", () => {
+  expect([...patchedLinks(cutAt(1))]).toEqual(["l1"]);
+  expect(patchedLinks(BASE).size).toBe(0);
 });
 
 it("gives both halves spare pins, and keeps the pins that have a wire", () => {
-  const cut = made(BASE, patchOps(BASE, shown(BASE), shown(BASE).bundles[0]));
-  const more = shown(made(cut, resizeOps(shown(cut), "c5", 6)));
-  expect(more.ends.filter((e) => e.mate).map((e) => e.ways)).toEqual([6, 6]);
-  expect(resizeOps(more, "c4", 2)).toEqual({ error: "C4-3 has a wire" });
+  const cut = cutAt(0);
+  const more = made(cut, resizeOps(cut, "pc1", 6));
+  expect(all(more).map((h) => h.ends.find((e) => e.patch)!.pins.length)).toEqual([6, 6]);
+  expect(resizeOps(more, "pc1", 2)).toEqual({ error: "C4-3 has a wire" });
 });

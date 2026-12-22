@@ -7,10 +7,11 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 
-import { connectionName, nextId, usedIds, type ConnectionEnd, type Op, type SystemDocument, type ViewHarness, type ViewOccurrence } from "../api";
+import { connectionName, nextId, usedIds, type ConnectionEnd, type Op, type SystemDocument, type Stretch, type ViewHarness, type ViewOccurrence } from "../api";
 import { endName, nameOf, refusal } from "../sheet/rules";
 import type { Option } from "./destinations";
 import { PickList } from "./pick-list";
+import { isCarried } from "./stretches";
 
 const keyOf = (e: ConnectionEnd) => `${e.occ}/${e.conn}`;
 const endFrom = (key: string): ConnectionEnd => { const at = key.indexOf("/"); return { occ: key.slice(0, at), conn: key.slice(at + 1) }; };
@@ -49,17 +50,17 @@ export function ConnectorPick({ label, document, occurrences, value, without, on
 }
 
 /** Links between `from` and each of `to`: those the Sheet has and no harness carries, else new ones. */
-export function linkOps(document: SystemDocument, from: string, to: string[]): { ops: Op[]; links: string[] } {
+export function linkOps(document: SystemDocument, from: string, to: string[]): { ops: Op[]; links: Stretch[] } {
   const used = usedIds(document);
   const ops: Op[] = [];
-  const links = to.map((far) => {
-    const known = document.connections?.find((c) => c.kind === "link" && !document.harnesses?.some((h) => h.links.includes(c.id))
+  const links = to.map((far): Stretch => {
+    const known = document.connections?.find((c) => c.kind === "link" && !c.through?.length && !isCarried(document, c.id)
       && [keyOf(c.a), keyOf(c.b)].sort().join() === [from, far].sort().join());
-    if (known) return known.id;
+    if (known) return { link: known.id };
     const id = nextId("l", used);
     used.add(id);
     ops.push({ op: "connect", id, kind: "link", a: endFrom(from), b: endFrom(far) });
-    return id;
+    return { link: id };
   });
   return { ops, links };
 }

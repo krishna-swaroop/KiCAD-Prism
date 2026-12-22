@@ -7,8 +7,7 @@ mod out;
 mod parts;
 
 pub use out::{
-    AssemblyOut, BomLine, BundleOut, CableOut, EndOut, EndPin, HarnessOut, NodeOut, ProposedWire,
-    WireOut,
+    BomLine, BundleOut, CableOut, EndOut, EndPin, HarnessOut, NodeOut, ProposedWire, WireOut,
 };
 
 use super::findings::Findings;
@@ -18,46 +17,65 @@ use super::{Context, is_reserved, node};
 use crate::connector::{Connector, Pin};
 use crate::harness::{EndKind, Harness, HarnessEnd, Land, Wire, WireEnd, designator};
 use crate::out::Net;
+use crate::patch::Patch;
 use crate::text::{connected, short};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Marks a point that is on no board, so that no net shows it.
 pub(super) const VIRTUAL: char = '~';
 
-/// Where a wire's end is inside its harness: a cavity, a splice, a side of a part. Two wire
-/// ends at one point touch. `kind` is the harness end's kind and mate, or None at a node.
+/// Where a wire's end is among all the harnesses: a cavity, a splice, a side of a part, or a
+/// pin of a patch connector, which is one point for both halves. Two wire ends at one point
+/// touch. `kind` is the harness end's kind and patch connector, or None at a node.
 pub(crate) fn point(
+    harness: &str,
     kind: Option<(EndKind, Option<&str>)>,
     wire: &str,
     side: &str,
     end: &WireEnd,
 ) -> String {
-    let own = format!("{wire}/{side}");
-    match end.land {
-        Some(Land::Open) => return own,
-        Some(Land::Backshell) | None => {}
-    }
-    let at = match kind {
-        Some((EndKind::Lead, _)) => return own,
-        // Both halves of an inline pair are one point per cavity, and their shells touch.
-        Some((_, Some(mate))) => mate.min(end.at.as_str()),
-        _ => end.at.as_str(),
+    let at = match (end.land, kind) {
+        (Some(Land::Open), _) | (_, Some((EndKind::Lead, _))) => {
+            return format!("{harness}/{wire}/{side}");
+        }
+        (_, Some((_, Some(patch)))) => patch.to_owned(),
+        _ => format!("{harness}/{}", end.at),
     };
     if end.land == Some(Land::Backshell) {
         return format!("{at}//shell");
     }
     match &end.cavity {
         Some(cavity) => format!("{at}/{cavity}"),
-        None => at.to_owned(),
+        None => at,
+    }
+}
+
+/// The point a cavity of a harness's end is.
+pub(super) fn point_at(harness: &Harness, end: &str, cavity: &str) -> String {
+    match harness.end(end).and_then(|e| e.patch.as_deref()) {
+        Some(patch) => format!("{patch}/{cavity}"),
+        None => format!("{}/{end}/{cavity}", harness.id),
     }
 }
 
 /// The two points a wire joins.
 fn points(harness: &Harness, wire: &Wire) -> [String; 2] {
     [("a", &wire.a), ("b", &wire.b)].map(|(side, end)| {
-        let kind = harness.end(&end.at).map(|e| (e.kind, e.mate.as_deref()));
-        point(kind, &wire.id, side, end)
+        let kind = harness.end(&end.at).map(|e| (e.kind, e.patch.as_deref()));
+        point(&harness.id, kind, &wire.id, side, end)
     })
+}
+
+/// What the wires of all the harnesses join, point by point.
+pub(super) fn wiring(cx: &Context<'_>) -> Union {
+    let mut union = Union::default();
+    for harness in &cx.document.harnesses {
+        for wire in &harness.wires {
+            let [a, b] = points(harness, wire);
+            union.union(&a, &b);
+        }
+    }
+    union
 }
 
 /// One harness while it is worked out.
@@ -72,6 +90,11 @@ impl<'a> Work<'a> {
         self.cx.connector(end.occ.as_deref()?, end.conn.as_deref()?)
     }
 
+    /// The patch connector an end mates a half of.
+    pub fn patch(&self, end: &HarnessEnd) -> Option<&'a Patch> {
+        self.cx.document.patch(end.patch.as_deref()?)
+    }
+
     pub fn pin(&self, end: &WireEnd) -> Option<&'a Pin> {
         self.connector(self.harness.end(&end.at)?)?
             .pin(end.cavity.as_deref()?)
@@ -81,7 +104,10 @@ impl<'a> Work<'a> {
     pub fn end_name(&self, end: &HarnessEnd) -> String {
         match (&end.occ, &end.conn) {
             (Some(occ), Some(conn)) => format!("{} {conn}", self.cx.name(occ)),
-            _ => end.label.clone().unwrap_or_else(|| designator(&end.id)),
+            _ => match self.patch(end) {
+                Some(patch) => patch.name.clone(),
+                None => end.label.clone().unwrap_or_else(|| designator(&end.id)),
+            },
         }
     }
 
@@ -93,7 +119,7 @@ impl<'a> Work<'a> {
                 let pin = self.pin(end)?;
                 Some(node(e.occ.as_deref()?, e.conn.as_deref()?, pin))
             });
-            real.unwrap_or_else(|| format!("{VIRTUAL}{}/{point}", self.harness.id))
+            real.unwrap_or_else(|| format!("{VIRTUAL}{point}"))
         })
     }
 
@@ -131,7 +157,8 @@ pub(super) fn join(cx: &Context<'_>, union: &mut Union) {
     }
 }
 
-/// Which harness ends share a connector, and which of them brings its housing.
+/// Which harness ends share a connector or a patch half, and which of them brings its housing.
+/// Both are named as [`HarnessEnd::place`] does.
 pub(super) struct Shared<'a> {
     /// `(occ, conn, cavity)` → the harnesses with a wire on it, in document order.
     pub cavities: BTreeMap<(&'a str, &'a str, &'a str), Vec<&'a str>>,
@@ -147,7 +174,7 @@ fn shared<'a>(cx: &Context<'a>) -> Shared<'a> {
     let mut with_part: HashSet<(&str, &str)> = HashSet::new();
     for harness in &cx.document.harnesses {
         for end in &harness.ends {
-            let (Some(occ), Some(conn)) = (end.occ.as_deref(), end.conn.as_deref()) else {
+            let Some((occ, conn)) = end.place() else {
                 continue;
             };
             if end.part.is_some() && with_part.insert((occ, conn)) {
@@ -171,6 +198,7 @@ fn shared<'a>(cx: &Context<'a>) -> Shared<'a> {
 pub(super) fn harnesses(
     cx: &Context<'_>,
     union: &mut Union,
+    wiring: &mut Union,
     nets: &[Net],
     findings: &mut Findings<'_>,
 ) -> Vec<HarnessOut> {
@@ -186,13 +214,23 @@ pub(super) fn harnesses(
     cx.document
         .harnesses
         .iter()
-        .map(|harness| one(&Work { cx, harness }, union, &ids, &shared, findings))
+        .map(|harness| {
+            one(
+                &Work { cx, harness },
+                union,
+                wiring,
+                &ids,
+                &shared,
+                findings,
+            )
+        })
         .collect()
 }
 
 fn one(
     work: &Work<'_>,
     union: &mut Union,
+    wiring: &mut Union,
     nets: &HashMap<String, &Net>,
     shared: &Shared<'_>,
     findings: &mut Findings<'_>,
@@ -200,11 +238,6 @@ fn one(
     let h = work.harness;
     let assembly = assemblies(h);
     let routes = Routes::new(h);
-    let mut local = Union::default();
-    for wire in &h.wires {
-        let [a, b] = points(h, wire);
-        local.union(&a, &b);
-    }
     let wires: Vec<WireOut> = h
         .wires
         .iter()
@@ -229,26 +262,9 @@ fn one(
         .iter()
         .map(|b| bundle_out(work, b, &wires))
         .collect();
-    let proposed = checks::links(work, &mut local, findings);
+    let proposed = checks::links(work, wiring, findings);
     checks::harness(work, &ends, &wires, findings);
-    let bom = bom::bom(work, &ends, &wires, shared, &|_| true);
-    let held = held(h);
-    let pieces =
-        (1..=held.len()).filter(|n| assembly.iter().any(|(id, a)| a == n && held.contains(id)));
-    let assemblies = pieces
-        .map(|number| {
-            let inside = |id: &str| assembly.get(id) == Some(&number);
-            let own = || h.ends.iter().filter(|e| inside(&e.id));
-            AssemblyOut {
-                number,
-                name: own()
-                    .find_map(|e| e.piece.clone())
-                    .unwrap_or_else(|| format!("Piece {number}")),
-                ends: own().map(|e| e.id.clone()).collect(),
-                bom: bom::bom(work, &ends, &wires, shared, &inside),
-            }
-        })
-        .collect();
+    let bom = bom::bom(work, &ends, &wires, shared);
     HarnessOut {
         id: h.id.clone(),
         name: h.name.clone(),
@@ -264,7 +280,6 @@ fn one(
             })
             .collect(),
         cables: h.cables.iter().map(|c| cable_out(c, &wires)).collect(),
-        assemblies,
         ends,
         bundles,
         wires,
@@ -280,8 +295,8 @@ fn held(h: &Harness) -> HashSet<&str> {
     wires.chain(bundles).map(String::as_str).collect()
 }
 
-/// Item id → its assembly, from 1 in the ends' order, those nothing is on last. Wires and
-/// bundles hold one together; an inline pair does not, since it comes apart.
+/// Item id → which of the harness's parts it is in, from 1 in the ends' order, those nothing is
+/// on last. Wires and bundles hold one together, so a finished harness has one.
 fn assemblies(h: &Harness) -> HashMap<&str, usize> {
     let mut union = Union::default();
     let runs = h.wires.iter().map(|w| (&w.a.at, &w.b.at));

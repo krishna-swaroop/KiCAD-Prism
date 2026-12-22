@@ -46,7 +46,8 @@ pub fn filtered(mut view: View, filter: &Filter) -> View {
     }
     if let Some(cid) = filter.connection.as_deref().filter(|c| !c.is_empty()) {
         view.connections.retain(|c| c.id == cid);
-        view.harnesses.retain(|h| h.links.iter().any(|l| l == cid));
+        view.harnesses
+            .retain(|h| h.links.iter().any(|l| l.link == cid));
         let ids: HashSet<String> = view
             .connections
             .iter()
@@ -58,7 +59,9 @@ pub fn filtered(mut view: View, filter: &Filter) -> View {
     if let Some(id) = filter.harness.as_deref().filter(|h| !h.is_empty()) {
         view.harnesses.retain(|h| h.id == id);
         view.connections
-            .retain(|c| c.harness.as_deref() == Some(id));
+            .retain(|c| c.harnesses.iter().any(|h| h == id));
+        view.patches
+            .retain(|p| p.harnesses.iter().flatten().any(|h| h == id));
         let wires = view.harnesses.iter().flat_map(|h| &h.wires);
         let ids: HashSet<String> = wires.filter_map(|w| w.net.clone()).collect();
         view.nets.retain(|n| ids.contains(&n.id));

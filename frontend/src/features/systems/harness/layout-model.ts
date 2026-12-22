@@ -13,7 +13,7 @@ export function places(document: SystemDocument, h: ViewHarness): Place[] {
   ];
   return all.map((p) => {
     const own = document.layout?.[`${h.id}/${p.id}`];
-    const column = "node" in p || ("end" in p && p.end.kind === "inline") ? 1 : rows[0] <= rows[2] ? 0 : 2;
+    const column = "node" in p || ("end" in p && p.end.kind === "patch") ? 1 : rows[0] <= rows[2] ? 0 : 2;
     const row = rows[column];
     rows[column] += 1;
     return { ...p, x: own?.lx ?? column * 360, y: own?.ly ?? row * 150 + (column === 1 ? 70 : 0) };
