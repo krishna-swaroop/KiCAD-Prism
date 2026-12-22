@@ -98,7 +98,7 @@ fn kept_member(key: &str, value: &Value, regrouped: bool) -> bool {
             "wired",
             "testOnly",
             "patches",
-            "parts",
+            "bom",
         ]
         .contains(&key);
     let counts =

@@ -472,6 +472,223 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemAuthoredMappingKin
         value.parse()
     }
 }
+///An item that takes a part.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "An item that takes a part.",
+///  "type": "object",
+///  "required": [
+///    "id",
+///    "name"
+///  ],
+///  "properties": {
+///    "id": {
+///      "description": "Its id in the harness, or in the system: a patch connector's id, or `occurrence/connector`.",
+///      "type": "string"
+///    },
+///    "name": {
+///      "description": "What it is called.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemBomItem {
+    ///Its id in the harness, or in the system: a patch connector's id, or `occurrence/connector`.
+    pub id: ::std::string::String,
+    ///What it is called.
+    pub name: ::std::string::String,
+}
+///One thing to buy or cut for the whole system.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "One thing to buy or cut for the whole system.",
+///  "type": "object",
+///  "required": [
+///    "description",
+///    "kind",
+///    "lengthMm",
+///    "manufacturer",
+///    "mpn",
+///    "quantity",
+///    "unknownLengths",
+///    "uses"
+///  ],
+///  "properties": {
+///    "description": {
+///      "description": "What it is, where the MPN does not say; null when there is nothing to add.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "kind": {
+///      "description": "Such as `housing`, `contact`, `wire`, `feed-through`, `connector-saver` or a fitting's own kind.",
+///      "type": "string"
+///    },
+///    "lengthMm": {
+///      "description": "Their total length, mm, of those whose length is known; null for what is not cut.",
+///      "oneOf": [
+///        {
+///          "type": "number"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "manufacturer": {
+///      "description": "Its manufacturer; null when unknown.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "mpn": {
+///      "description": "Its MPN; null when not chosen.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "quantity": {
+///      "description": "How many pieces.",
+///      "$ref": "#/$defs/Count"
+///    },
+///    "unknownLengths": {
+///      "description": "How many pieces have an unknown length.",
+///      "$ref": "#/$defs/Count"
+///    },
+///    "uses": {
+///      "description": "What takes them, in document order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemBomUse"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemBomLine {
+    ///Such as `housing`, `contact`, `wire`, `feed-through`, `connector-saver` or a fitting's own kind.
+    pub kind: ::std::string::String,
+    ///Its MPN; null when not chosen.
+    pub mpn: ::std::option::Option<::std::string::String>,
+    ///Its manufacturer; null when unknown.
+    pub manufacturer: ::std::option::Option<::std::string::String>,
+    ///What it is, where the MPN does not say; null when there is nothing to add.
+    pub description: ::std::option::Option<::std::string::String>,
+    ///How many pieces.
+    pub quantity: Count,
+    ///Their total length, mm, of those whose length is known; null for what is not cut.
+    #[serde(rename = "lengthMm")]
+    pub length_mm: ::std::option::Option<f64>,
+    ///How many pieces have an unknown length.
+    #[serde(rename = "unknownLengths")]
+    pub unknown_lengths: Count,
+    ///What takes them, in document order.
+    pub uses: ::std::vec::Vec<SystemBomUse>,
+}
+///How much of a line one harness takes, or the system itself.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "How much of a line one harness takes, or the system itself.",
+///  "type": "object",
+///  "required": [
+///    "harness",
+///    "items",
+///    "lengthMm",
+///    "quantity",
+///    "unknownLengths"
+///  ],
+///  "properties": {
+///    "harness": {
+///      "description": "The harness; null for a feed-through or a connector saver, which no harness brings.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "items": {
+///      "description": "The items that take them, in document order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemBomItem"
+///      }
+///    },
+///    "lengthMm": {
+///      "description": "Their length, mm, of those whose length is known; null for what is not cut.",
+///      "oneOf": [
+///        {
+///          "type": "number"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "quantity": {
+///      "description": "How many of the pieces.",
+///      "$ref": "#/$defs/Count"
+///    },
+///    "unknownLengths": {
+///      "description": "How many of them have an unknown length.",
+///      "$ref": "#/$defs/Count"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemBomUse {
+    ///The harness; null for a feed-through or a connector saver, which no harness brings.
+    pub harness: ::std::option::Option<::std::string::String>,
+    ///How many of the pieces.
+    pub quantity: Count,
+    ///Their length, mm, of those whose length is known; null for what is not cut.
+    #[serde(rename = "lengthMm")]
+    pub length_mm: ::std::option::Option<f64>,
+    ///How many of them have an unknown length.
+    #[serde(rename = "unknownLengths")]
+    pub unknown_lengths: Count,
+    ///The items that take them, in document order.
+    pub items: ::std::vec::Vec<SystemBomItem>,
+}
 ///A connector boolean attribute changed (such as DNP).
 ///
 /// <details><summary>JSON schema</summary>
@@ -505,6 +722,52 @@ pub struct SystemBoolChange {
     pub from: bool,
     ///After.
     pub to: bool,
+}
+///A box, mm.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A box, mm.",
+///  "type": "object",
+///  "required": [
+///    "maxMm",
+///    "minMm"
+///  ],
+///  "properties": {
+///    "maxMm": {
+///      "description": "Its greatest corner. Order: x, y, z.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      },
+///      "maxItems": 3,
+///      "minItems": 3
+///    },
+///    "minMm": {
+///      "description": "Its least corner. Order: x, y, z.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      },
+///      "maxItems": 3,
+///      "minItems": 3
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemBounds {
+    ///Its least corner. Order: x, y, z.
+    #[serde(rename = "minMm")]
+    pub min_mm: [f64; 3usize],
+    ///Its greatest corner. Order: x, y, z.
+    #[serde(rename = "maxMm")]
+    pub max_mm: [f64; 3usize],
 }
 ///A cable or twisted group.
 ///
@@ -670,6 +933,233 @@ impl ::std::convert::TryFrom<&::std::string::String> for SystemCableKind {
     }
 }
 impl ::std::convert::TryFrom<::std::string::String> for SystemCableKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///A bundle and the CAD route named after it.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A bundle and the CAD route named after it.",
+///  "type": "object",
+///  "required": [
+///    "bundle",
+///    "lengthMm",
+///    "odMm",
+///    "path",
+///    "reason",
+///    "state"
+///  ],
+///  "properties": {
+///    "bundle": {
+///      "description": "The bundle's id.",
+///      "type": "string"
+///    },
+///    "lengthMm": {
+///      "description": "The route's length, mm; null unless measured.",
+///      "oneOf": [
+///        {
+///          "type": "number"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "odMm": {
+///      "description": "The diameter CAD draws, mm; null when it has none.",
+///      "oneOf": [
+///        {
+///          "type": "number"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "path": {
+///      "description": "Where the route runs, each point x, y, z in mm. Order: from the route's first anchor to its last.",
+///      "type": "array",
+///      "items": {
+///        "type": "array",
+///        "items": {
+///          "type": "number"
+///        }
+///      }
+///    },
+///    "reason": {
+///      "description": "Why it cannot be measured: `lost-anchor`, `too-short`, `reversal`, `bend-does-not-fit` or `not-one-path`; null otherwise.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "state": {
+///      "description": "How they compare.",
+///      "$ref": "#/$defs/SystemCadState"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemCadBundle {
+    ///The bundle's id.
+    pub bundle: ::std::string::String,
+    ///How they compare.
+    pub state: SystemCadState,
+    ///The route's length, mm; null unless measured.
+    #[serde(rename = "lengthMm")]
+    pub length_mm: ::std::option::Option<f64>,
+    ///The diameter CAD draws, mm; null when it has none.
+    #[serde(rename = "odMm")]
+    pub od_mm: ::std::option::Option<f64>,
+    ///Where the route runs, each point x, y, z in mm. Order: from the route's first anchor to its last.
+    pub path: ::std::vec::Vec<::std::vec::Vec<f64>>,
+    ///Why it cannot be measured: `lost-anchor`, `too-short`, `reversal`, `bend-does-not-fit` or `not-one-path`; null otherwise.
+    pub reason: ::std::option::Option<::std::string::String>,
+}
+///A harness against a CAD design.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A harness against a CAD design.",
+///  "type": "object",
+///  "required": [
+///    "bundles",
+///    "kind",
+///    "unmatched"
+///  ],
+///  "properties": {
+///    "bundles": {
+///      "description": "Order: the document's bundle order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemCadBundle"
+///      }
+///    },
+///    "kind": {
+///      "description": "The answer.",
+///      "type": "string",
+///      "const": "cad"
+///    },
+///    "unmatched": {
+///      "description": "Names of routes that belong to no bundle of this harness. Order: the design's.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemCadResult {
+    ///The answer.
+    pub kind: ::std::string::String,
+    ///Order: the document's bundle order.
+    pub bundles: ::std::vec::Vec<SystemCadBundle>,
+    ///Names of routes that belong to no bundle of this harness. Order: the design's.
+    pub unmatched: ::std::vec::Vec<::std::string::String>,
+}
+///How a bundle and its CAD route compare.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "How a bundle and its CAD route compare.",
+///  "type": "string",
+///  "enum": [
+///    "same",
+///    "changed",
+///    "broken",
+///    "ambiguous",
+///    "missing"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemCadState {
+    #[serde(rename = "same")]
+    Same,
+    #[serde(rename = "changed")]
+    Changed,
+    #[serde(rename = "broken")]
+    Broken,
+    #[serde(rename = "ambiguous")]
+    Ambiguous,
+    #[serde(rename = "missing")]
+    Missing,
+}
+impl ::std::fmt::Display for SystemCadState {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Same => f.write_str("same"),
+            Self::Changed => f.write_str("changed"),
+            Self::Broken => f.write_str("broken"),
+            Self::Ambiguous => f.write_str("ambiguous"),
+            Self::Missing => f.write_str("missing"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemCadState {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "same" => Ok(Self::Same),
+            "changed" => Ok(Self::Changed),
+            "broken" => Ok(Self::Broken),
+            "ambiguous" => Ok(Self::Ambiguous),
+            "missing" => Ok(Self::Missing),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemCadState {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemCadState {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemCadState {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,
@@ -1925,7 +2415,6 @@ pub struct SystemFindingsDelta {
 ///  "description": "A harness: what the document stores of it, and what follows.",
 ///  "type": "object",
 ///  "required": [
-///    "assemblies",
 ///    "bom",
 ///    "bundles",
 ///    "cables",
@@ -1939,10 +2428,6 @@ pub struct SystemFindingsDelta {
 ///    "wires"
 ///  ],
 ///  "properties": {
-///    "assemblies": {
-///      "description": "How many separate assemblies its inline connectors cut it into.",
-///      "$ref": "#/$defs/Count"
-///    },
 ///    "bom": {
 ///      "description": "What to buy and cut, in order of first use.",
 ///      "type": "array",
@@ -1980,10 +2465,10 @@ pub struct SystemFindingsDelta {
 ///      "type": "string"
 ///    },
 ///    "links": {
-///      "description": "The links it carries, in the author's order.",
+///      "description": "What it carries, in the author's order.",
 ///      "type": "array",
 ///      "items": {
-///        "type": "string"
+///        "$ref": "#/$defs/SystemHarnessLink"
 ///      }
 ///    },
 ///    "name": {
@@ -2023,8 +2508,8 @@ pub struct SystemHarness {
     pub id: ::std::string::String,
     ///Its name.
     pub name: ::std::string::String,
-    ///The links it carries, in the author's order.
-    pub links: ::std::vec::Vec<::std::string::String>,
+    ///What it carries, in the author's order.
+    pub links: ::std::vec::Vec<SystemHarnessLink>,
     ///What its wires and bundles take unless they say otherwise.
     pub defaults: SystemHarnessDefaults,
     ///Its ends, in document order.
@@ -2041,8 +2526,6 @@ pub struct SystemHarness {
     pub proposed: ::std::vec::Vec<SystemProposedWire>,
     ///What to buy and cut, in order of first use.
     pub bom: ::std::vec::Vec<SystemHarnessBomLine>,
-    ///How many separate assemblies its inline connectors cut it into.
-    pub assemblies: Count,
 }
 ///One thing to buy or cut.
 ///
@@ -2213,6 +2696,10 @@ pub struct SystemHarnessBomLine {
 ///      "description": "Its length, mm; absent when unknown.",
 ///      "type": "number"
 ///    },
+///    "measured": {
+///      "description": "The CAD design the length came from; absent when typed.",
+///      "$ref": "#/$defs/SystemMeasured"
+///    },
 ///    "minBendMm": {
 ///      "description": "Its least bend radius, mm; null without a diameter or a bend ratio.",
 ///      "oneOf": [
@@ -2257,6 +2744,9 @@ pub struct SystemHarnessBundle {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub length_mm: ::std::option::Option<f64>,
+    ///The CAD design the length came from; absent when typed.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub measured: ::std::option::Option<SystemMeasured>,
     ///Sleeves, braids and tapes, in the author's order; absent when none.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub coverings: ::std::option::Option<::std::vec::Vec<SystemHarnessFitting>>,
@@ -2402,7 +2892,8 @@ impl ::std::default::Default for SystemHarnessDefaults {
 ///    "kind",
 ///    "name",
 ///    "pins",
-///    "proposedParts"
+///    "proposedParts",
+///    "saver"
 ///  ],
 ///  "properties": {
 ///    "accessories": {
@@ -2413,7 +2904,7 @@ impl ::std::default::Default for SystemHarnessDefaults {
 ///      }
 ///    },
 ///    "assembly": {
-///      "description": "Which assembly it is in, from 1.",
+///      "description": "Which of the harness's parts it is in, from 1. A finished harness has one.",
 ///      "type": "integer",
 ///      "maximum": 2147483647.0,
 ///      "minimum": 1.0
@@ -2437,6 +2928,10 @@ impl ::std::default::Default for SystemHarnessDefaults {
 ///      "description": "Its fixed designator, such as `C1`.",
 ///      "type": "string"
 ///    },
+///    "half": {
+///      "description": "The half of it; absent unless `patch`.",
+///      "$ref": "#/$defs/SystemPatchHalf"
+///    },
 ///    "id": {
 ///      "description": "Its id, unique in the harness.",
 ///      "type": "string"
@@ -2449,12 +2944,8 @@ impl ::std::default::Default for SystemHarnessDefaults {
 ///      "description": "The author's own name for it; absent when unset.",
 ///      "type": "string"
 ///    },
-///    "mate": {
-///      "description": "The other half; absent unless `inline`.",
-///      "type": "string"
-///    },
 ///    "name": {
-///      "description": "The connector it mates, in words; null for the other kinds.",
+///      "description": "What it mates, in words; null for a terminal or lead.",
 ///      "oneOf": [
 ///        {
 ///          "type": "string"
@@ -2470,6 +2961,10 @@ impl ::std::default::Default for SystemHarnessDefaults {
 ///    },
 ///    "part": {
 ///      "description": "The housing's or terminal's MPN; absent when not chosen.",
+///      "type": "string"
+///    },
+///    "patch": {
+///      "description": "The patch connector it mates; absent unless `patch`.",
 ///      "type": "string"
 ///    },
 ///    "pins": {
@@ -2490,18 +2985,23 @@ impl ::std::default::Default for SystemHarnessDefaults {
 ///        "$ref": "#/$defs/SystemPartRef"
 ///      }
 ///    },
+///    "saver": {
+///      "description": "The connector saver on what it mates; null without one.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemSaver"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
 ///    "seals": {
 ///      "description": "Seals to choose from. Order: the author's. Absent when none.",
 ///      "type": "array",
 ///      "items": {
 ///        "type": "string"
 ///      }
-///    },
-///    "ways": {
-///      "description": "How many cavities; absent unless `inline`.",
-///      "type": "integer",
-///      "maximum": 2147483647.0,
-///      "minimum": 1.0
 ///    }
 ///  },
 ///  "additionalProperties": false
@@ -2526,12 +3026,12 @@ pub struct SystemHarnessEnd {
     ///The connector it mates; absent unless `connector`.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub conn: ::std::option::Option<::std::string::String>,
-    ///The other half; absent unless `inline`.
+    ///The patch connector it mates; absent unless `patch`.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-    pub mate: ::std::option::Option<::std::string::String>,
-    ///How many cavities; absent unless `inline`.
+    pub patch: ::std::option::Option<::std::string::String>,
+    ///The half of it; absent unless `patch`.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-    pub ways: ::std::option::Option<::std::num::NonZeroU64>,
+    pub half: ::std::option::Option<SystemPatchHalf>,
     ///The housing's or terminal's MPN; absent when not chosen.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub part: ::std::option::Option<::std::string::String>,
@@ -2550,9 +3050,11 @@ pub struct SystemHarnessEnd {
     ///The cavities that do not follow the choice; the keys are cavity numbers. Absent when none.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub cavities: ::std::option::Option<RecordSystemHarnessCavity>,
-    ///The connector it mates, in words; null for the other kinds.
+    ///What it mates, in words; null for a terminal or lead.
     pub name: ::std::option::Option<::std::string::String>,
-    ///Which assembly it is in, from 1.
+    ///The connector saver on what it mates; null without one.
+    pub saver: ::std::option::Option<SystemSaver>,
+    ///Which of the harness's parts it is in, from 1. A finished harness has one.
     pub assembly: ::std::num::NonZeroU64,
     ///Its cavities, in the connector's order.
     pub pins: ::std::vec::Vec<SystemHarnessPin>,
@@ -2570,7 +3072,7 @@ pub struct SystemHarnessEnd {
 ///  "type": "string",
 ///  "enum": [
 ///    "connector",
-///    "inline",
+///    "patch",
 ///    "terminal",
 ///    "lead"
 ///  ]
@@ -2592,8 +3094,8 @@ pub struct SystemHarnessEnd {
 pub enum SystemHarnessEndKind {
     #[serde(rename = "connector")]
     Connector,
-    #[serde(rename = "inline")]
-    Inline,
+    #[serde(rename = "patch")]
+    Patch,
     #[serde(rename = "terminal")]
     Terminal,
     #[serde(rename = "lead")]
@@ -2603,7 +3105,7 @@ impl ::std::fmt::Display for SystemHarnessEndKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
             Self::Connector => f.write_str("connector"),
-            Self::Inline => f.write_str("inline"),
+            Self::Patch => f.write_str("patch"),
             Self::Terminal => f.write_str("terminal"),
             Self::Lead => f.write_str("lead"),
         }
@@ -2614,7 +3116,7 @@ impl ::std::str::FromStr for SystemHarnessEndKind {
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
             "connector" => Ok(Self::Connector),
-            "inline" => Ok(Self::Inline),
+            "patch" => Ok(Self::Patch),
             "terminal" => Ok(Self::Terminal),
             "lead" => Ok(Self::Lead),
             _ => Err("invalid value".into()),
@@ -2761,6 +3263,47 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessLand {
         value.parse()
     }
 }
+///What a harness carries: a link, whole or between patch connectors.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "What a harness carries: a link, whole or between patch connectors.",
+///  "type": "object",
+///  "required": [
+///    "link"
+///  ],
+///  "properties": {
+///    "from": {
+///      "description": "The patch connector it starts at; absent at the link's `a` end.",
+///      "type": "string"
+///    },
+///    "link": {
+///      "description": "The link's id.",
+///      "type": "string"
+///    },
+///    "to": {
+///      "description": "The patch connector it finishes at; absent at the link's `b` end.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemHarnessLink {
+    ///The link's id.
+    pub link: ::std::string::String,
+    ///The patch connector it starts at; absent at the link's `a` end.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub from: ::std::option::Option<::std::string::String>,
+    ///The patch connector it finishes at; absent at the link's `b` end.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub to: ::std::option::Option<::std::string::String>,
+}
 ///A point inside the harness.
 ///
 /// <details><summary>JSON schema</summary>
@@ -2777,7 +3320,7 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessLand {
 ///  ],
 ///  "properties": {
 ///    "assembly": {
-///      "description": "Which assembly it is in, from 1.",
+///      "description": "Which of the harness's parts it is in, from 1.",
 ///      "type": "integer",
 ///      "maximum": 2147483647.0,
 ///      "minimum": 1.0
@@ -2839,7 +3382,7 @@ pub struct SystemHarnessNode {
     ///Boots and the like, in the author's order; absent when none.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub coverings: ::std::option::Option<::std::vec::Vec<SystemHarnessFitting>>,
-    ///Which assembly it is in, from 1.
+    ///Which of the harness's parts it is in, from 1.
     pub assembly: ::std::num::NonZeroU64,
 }
 ///What a node is.
@@ -3519,6 +4062,40 @@ pub struct SystemMateSuggestion {
     ///How well the two boards' nets agree across the pins, to choose between rivals.
     pub nets: SystemNetAgreement,
 }
+///The CAD design a length came from.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "The CAD design a length came from.",
+///  "type": "object",
+///  "required": [
+///    "design",
+///    "tool"
+///  ],
+///  "properties": {
+///    "design": {
+///      "description": "The design's name.",
+///      "type": "string"
+///    },
+///    "tool": {
+///      "description": "The CAD tool, such as `solidcraft`.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemMeasured {
+    ///The CAD tool, such as `solidcraft`.
+    pub tool: ::std::string::String,
+    ///The design's name.
+    pub design: ::std::string::String,
+}
 ///A connector's MPN changed.
 ///
 /// <details><summary>JSON schema</summary>
@@ -4095,6 +4672,425 @@ pub struct SystemPartRef {
     ///Its manufacturer; null when it has none.
     pub manufacturer: ::std::option::Option<::std::string::String>,
 }
+///Where harnesses plug into each other.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Where harnesses plug into each other.",
+///  "type": "object",
+///  "required": [
+///    "harnesses",
+///    "id",
+///    "kind",
+///    "mounting",
+///    "name",
+///    "part",
+///    "pinCount",
+///    "pins"
+///  ],
+///  "properties": {
+///    "harnesses": {
+///      "description": "The ids of the harnesses on each half, in order: half `a`'s, then half `b`'s, each in document order.",
+///      "type": "array",
+///      "items": {
+///        "type": "array",
+///        "items": {
+///          "type": "string"
+///        }
+///      }
+///    },
+///    "id": {
+///      "description": "Its id.",
+///      "type": "string"
+///    },
+///    "kind": {
+///      "description": "How it is made.",
+///      "$ref": "#/$defs/SystemPatchKind"
+///    },
+///    "mounting": {
+///      "description": "How it is held.",
+///      "$ref": "#/$defs/SystemPatchMounting"
+///    },
+///    "name": {
+///      "description": "Its name.",
+///      "type": "string"
+///    },
+///    "part": {
+///      "description": "The feed-through's MPN; null when not chosen, or for a plug and socket.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "pinCount": {
+///      "description": "How many pins each half has.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": 1.0
+///    },
+///    "pins": {
+///      "description": "Its pins, in order from 1.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemPatchPin"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemPatch {
+    ///Its id.
+    pub id: ::std::string::String,
+    ///Its name.
+    pub name: ::std::string::String,
+    ///How it is made.
+    pub kind: SystemPatchKind,
+    ///How it is held.
+    pub mounting: SystemPatchMounting,
+    ///How many pins each half has.
+    #[serde(rename = "pinCount")]
+    pub pin_count: ::std::num::NonZeroU64,
+    ///The feed-through's MPN; null when not chosen, or for a plug and socket.
+    pub part: ::std::option::Option<::std::string::String>,
+    ///The ids of the harnesses on each half, in order: half `a`'s, then half `b`'s, each in document order.
+    pub harnesses: ::std::vec::Vec<::std::vec::Vec<::std::string::String>>,
+    ///Its pins, in order from 1.
+    pub pins: ::std::vec::Vec<SystemPatchPin>,
+}
+///A half of a patch connector.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A half of a patch connector.",
+///  "type": "string",
+///  "enum": [
+///    "a",
+///    "b"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemPatchHalf {
+    #[serde(rename = "a")]
+    A,
+    #[serde(rename = "b")]
+    B,
+}
+impl ::std::fmt::Display for SystemPatchHalf {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::A => f.write_str("a"),
+            Self::B => f.write_str("b"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemPatchHalf {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "a" => Ok(Self::A),
+            "b" => Ok(Self::B),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemPatchHalf {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemPatchHalf {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemPatchHalf {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///How a patch connector is made.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "How a patch connector is made.",
+///  "type": "string",
+///  "enum": [
+///    "plug-socket",
+///    "feed-through"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemPatchKind {
+    #[serde(rename = "plug-socket")]
+    PlugSocket,
+    #[serde(rename = "feed-through")]
+    FeedThrough,
+}
+impl ::std::fmt::Display for SystemPatchKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::PlugSocket => f.write_str("plug-socket"),
+            Self::FeedThrough => f.write_str("feed-through"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemPatchKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "plug-socket" => Ok(Self::PlugSocket),
+            "feed-through" => Ok(Self::FeedThrough),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemPatchKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemPatchKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemPatchKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///A link's pin on a patch connector's pin.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A link's pin on a patch connector's pin.",
+///  "type": "object",
+///  "required": [
+///    "link",
+///    "pin"
+///  ],
+///  "properties": {
+///    "link": {
+///      "description": "The link's id.",
+///      "type": "string"
+///    },
+///    "pin": {
+///      "description": "The pin's number on the link's `a` connector.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemPatchLinkPin {
+    ///The link's id.
+    pub link: ::std::string::String,
+    ///The pin's number on the link's `a` connector.
+    pub pin: ::std::string::String,
+}
+///How a patch connector is held.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "How a patch connector is held.",
+///  "type": "string",
+///  "enum": [
+///    "loose",
+///    "panel"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemPatchMounting {
+    #[serde(rename = "loose")]
+    Loose,
+    #[serde(rename = "panel")]
+    Panel,
+}
+impl ::std::fmt::Display for SystemPatchMounting {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Loose => f.write_str("loose"),
+            Self::Panel => f.write_str("panel"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemPatchMounting {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "loose" => Ok(Self::Loose),
+            "panel" => Ok(Self::Panel),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemPatchMounting {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemPatchMounting {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemPatchMounting {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///A pin of a patch connector, the same on both halves.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A pin of a patch connector, the same on both halves.",
+///  "type": "object",
+///  "required": [
+///    "a",
+///    "b",
+///    "net",
+///    "number",
+///    "on"
+///  ],
+///  "properties": {
+///    "a": {
+///      "description": "The wires on it at half `a`, as `h1/w3`, in document order.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "b": {
+///      "description": "The wires on it at half `b`, in document order.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "net": {
+///      "description": "What it carries, by name; null when nothing named is on it.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "number": {
+///      "description": "Its number.",
+///      "type": "string"
+///    },
+///    "on": {
+///      "description": "The link pins it carries, in the author's order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemPatchLinkPin"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemPatchPin {
+    ///Its number.
+    pub number: ::std::string::String,
+    ///The link pins it carries, in the author's order.
+    pub on: ::std::vec::Vec<SystemPatchLinkPin>,
+    ///What it carries, by name; null when nothing named is on it.
+    pub net: ::std::option::Option<::std::string::String>,
+    ///The wires on it at half `a`, as `h1/w3`, in document order.
+    pub a: ::std::vec::Vec<::std::string::String>,
+    ///The wires on it at half `b`, in document order.
+    pub b: ::std::vec::Vec<::std::string::String>,
+}
 ///A pin as the view shows it.
 ///
 /// <details><summary>JSON schema</summary>
@@ -4269,6 +5265,186 @@ pub struct SystemPinRow {
     pub b: SystemPin,
     ///The system net id it joins.
     pub net: ::std::string::String,
+}
+///Where an occurrence or body sits in the system's frame: right-handed, Z out of a board's top, a board's zero halfway through it.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Where an occurrence or body sits in the system's frame: right-handed, Z out of a board's top, a board's zero halfway through it.",
+///  "type": "object",
+///  "required": [
+///    "boundsMm",
+///    "id",
+///    "measured",
+///    "rotation",
+///    "source",
+///    "translationMm",
+///    "via"
+///  ],
+///  "properties": {
+///    "boundsMm": {
+///      "description": "The box round it in its own frame; null when its size is not known.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemBounds"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "id": {
+///      "description": "The occurrence or body.",
+///      "type": "string"
+///    },
+///    "measured": {
+///      "description": "The CAD design it was read from; null when it was not.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemMeasured"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "rotation": {
+///      "description": "Its unit quaternion. Order: x, y, z, w.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      },
+///      "maxItems": 4,
+///      "minItems": 4
+///    },
+///    "source": {
+///      "description": "What decided it.",
+///      "$ref": "#/$defs/SystemPlaceSource"
+///    },
+///    "translationMm": {
+///      "description": "Its origin, mm. Order: x, y, z.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      },
+///      "maxItems": 3,
+///      "minItems": 3
+///    },
+///    "via": {
+///      "description": "The mate that lined it up; null when none did.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemPlace {
+    ///The occurrence or body.
+    pub id: ::std::string::String,
+    ///What decided it.
+    pub source: SystemPlaceSource,
+    ///The mate that lined it up; null when none did.
+    pub via: ::std::option::Option<::std::string::String>,
+    ///Its origin, mm. Order: x, y, z.
+    #[serde(rename = "translationMm")]
+    pub translation_mm: [f64; 3usize],
+    ///Its unit quaternion. Order: x, y, z, w.
+    pub rotation: [f64; 4usize],
+    ///The CAD design it was read from; null when it was not.
+    pub measured: ::std::option::Option<SystemMeasured>,
+    ///The box round it in its own frame; null when its size is not known.
+    #[serde(rename = "boundsMm")]
+    pub bounds_mm: ::std::option::Option<SystemBounds>,
+}
+///What decided where something sits.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "What decided where something sits.",
+///  "type": "string",
+///  "enum": [
+///    "set",
+///    "mate",
+///    "unplaced"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemPlaceSource {
+    #[serde(rename = "set")]
+    Set,
+    #[serde(rename = "mate")]
+    Mate,
+    #[serde(rename = "unplaced")]
+    Unplaced,
+}
+impl ::std::fmt::Display for SystemPlaceSource {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Set => f.write_str("set"),
+            Self::Mate => f.write_str("mate"),
+            Self::Unplaced => f.write_str("unplaced"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemPlaceSource {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "set" => Ok(Self::Set),
+            "mate" => Ok(Self::Mate),
+            "unplaced" => Ok(Self::Unplaced),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemPlaceSource {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemPlaceSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemPlaceSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 ///A pin pair a link could join, for the author to accept.
 ///
@@ -4486,6 +5662,10 @@ pub struct SystemRefusedResult {
 ///    {
 ///      "description": "Nets found.",
 ///      "$ref": "#/$defs/SystemNetsResult"
+///    },
+///    {
+///      "description": "Bundles against CAD.",
+///      "$ref": "#/$defs/SystemCadResult"
 ///    }
 ///  ]
 ///}
@@ -4501,6 +5681,7 @@ pub enum SystemResult {
     RevisionResult(SystemRevisionResult),
     TraceResult(SystemTraceResult),
     NetsResult(SystemNetsResult),
+    CadResult(SystemCadResult),
 }
 impl ::std::convert::From<SystemAppliedResult> for SystemResult {
     fn from(value: SystemAppliedResult) -> Self {
@@ -4535,6 +5716,11 @@ impl ::std::convert::From<SystemTraceResult> for SystemResult {
 impl ::std::convert::From<SystemNetsResult> for SystemResult {
     fn from(value: SystemNetsResult) -> Self {
         Self::NetsResult(value)
+    }
+}
+impl ::std::convert::From<SystemCadResult> for SystemResult {
+    fn from(value: SystemCadResult) -> Self {
+        Self::CadResult(value)
     }
 }
 ///Why a revision cannot be made.
@@ -4703,6 +5889,38 @@ pub struct SystemRevisionResult {
     pub contains: ::std::vec::Vec<::std::string::String>,
     ///Empty when the revision can be made; pending, errors, cycle, in that order.
     pub blockers: ::std::vec::Vec<SystemRevisionBlocker>,
+}
+///A feed-through on a connector that wears in its place.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A feed-through on a connector that wears in its place.",
+///  "type": "object",
+///  "properties": {
+///    "part": {
+///      "description": "Its MPN; absent when not chosen.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemSaver {
+    ///Its MPN; absent when not chosen.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub part: ::std::option::Option<::std::string::String>,
+}
+impl ::std::default::Default for SystemSaver {
+    fn default() -> Self {
+        Self {
+            part: Default::default(),
+        }
+    }
 }
 ///A finding's severity.
 ///
@@ -5020,6 +6238,86 @@ pub struct SystemStatusChange {
     ///Its status after; null when it no longer exists.
     pub after: ::std::option::Option<SystemConnectionStatus>,
 }
+///A link between two stops: patch connectors, or its own ends.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A link between two stops: patch connectors, or its own ends.",
+///  "type": "object",
+///  "required": [
+///    "from",
+///    "harness",
+///    "pins",
+///    "to",
+///    "wired"
+///  ],
+///  "properties": {
+///    "from": {
+///      "description": "The patch connector it starts at; null at the link's `a` end.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "harness": {
+///      "description": "The harness that carries it; null while none does.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "pins": {
+///      "description": "How many of the link's mapped pins go this way.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": 0.0
+///    },
+///    "to": {
+///      "description": "The patch connector it finishes at; null at the link's `b` end.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "wired": {
+///      "description": "How many of them have a wire here.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": 0.0
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemStretch {
+    ///The patch connector it starts at; null at the link's `a` end.
+    pub from: ::std::option::Option<::std::string::String>,
+    ///The patch connector it finishes at; null at the link's `b` end.
+    pub to: ::std::option::Option<::std::string::String>,
+    ///The harness that carries it; null while none does.
+    pub harness: ::std::option::Option<::std::string::String>,
+    ///How many of the link's mapped pins go this way.
+    pub pins: i64,
+    ///How many of them have a wire here.
+    pub wired: i64,
+}
 ///The op that accepts a sub-port suggestion; the client adds the new sub-port's `id`.
 ///
 /// <details><summary>JSON schema</summary>
@@ -5241,6 +6539,40 @@ pub struct SystemSubportSuggestion {
     ///The op that stores it.
     pub accept: SystemSubportAccept,
 }
+///A patch connector on a link's way.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A patch connector on a link's way.",
+///  "type": "object",
+///  "required": [
+///    "half",
+///    "patch"
+///  ],
+///  "properties": {
+///    "half": {
+///      "description": "The half that faces the link's `a` end.",
+///      "$ref": "#/$defs/SystemPatchHalf"
+///    },
+///    "patch": {
+///      "description": "The patch connector's id.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemThrough {
+    ///The patch connector's id.
+    pub patch: ::std::string::String,
+    ///The half that faces the link's `a` end.
+    pub half: SystemPatchHalf,
+}
 ///Everything a net reaches.
 ///
 /// <details><summary>JSON schema</summary>
@@ -5297,22 +6629,19 @@ pub struct SystemTrace {
 ///  "description": "A mate or link a trace crosses.",
 ///  "type": "object",
 ///  "required": [
-///    "harness",
+///    "harnesses",
 ///    "id",
 ///    "kind",
+///    "patches",
 ///    "path"
 ///  ],
 ///  "properties": {
-///    "harness": {
-///      "description": "The harness that carries it; null when none does.",
-///      "oneOf": [
-///        {
-///          "$ref": "#/$defs/SystemTraceHarness"
-///        },
-///        {
-///          "type": "null"
-///        }
-///      ]
+///    "harnesses": {
+///      "description": "The harnesses crossed, in order; empty for a mate, or a link in no harness.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemTraceHarness"
+///      }
 ///    },
 ///    "id": {
 ///      "description": "Its id, unique in its own system.",
@@ -5321,6 +6650,13 @@ pub struct SystemTrace {
 ///    "kind": {
 ///      "description": "`mate` or `link`; `harness` where the wires join two connectors that no link does.",
 ///      "type": "string"
+///    },
+///    "patches": {
+///      "description": "The names of the patch connectors gone through, in order.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
 ///    },
 ///    "path": {
 ///      "description": "The occurrence ids of the package it is drawn in, joined by `/`; empty in the traced system.",
@@ -5340,8 +6676,10 @@ pub struct SystemTraceConnection {
     pub kind: ::std::string::String,
     ///The occurrence ids of the package it is drawn in, joined by `/`; empty in the traced system.
     pub path: ::std::string::String,
-    ///The harness that carries it; null when none does.
-    pub harness: ::std::option::Option<SystemTraceHarness>,
+    ///The harnesses crossed, in order; empty for a mate, or a link in no harness.
+    pub harnesses: ::std::vec::Vec<SystemTraceHarness>,
+    ///The names of the patch connectors gone through, in order.
+    pub patches: ::std::vec::Vec<::std::string::String>,
 }
 ///The pin a connector pin meets.
 ///
@@ -6362,6 +7700,7 @@ pub struct SystemUnpairedPin {
 ///  "description": "The derived view of a system.",
 ///  "type": "object",
 ///  "required": [
+///    "bom",
 ///    "connections",
 ///    "counts",
 ///    "exports",
@@ -6369,11 +7708,20 @@ pub struct SystemUnpairedPin {
 ///    "harnesses",
 ///    "nets",
 ///    "occurrences",
+///    "patches",
+///    "places",
 ///    "status",
 ///    "subportSuggestions",
 ///    "suggestions"
 ///  ],
 ///  "properties": {
+///    "bom": {
+///      "description": "What to buy and cut for the system: every harness's parts together in document order, then feed-throughs and connector savers.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemBomLine"
+///      }
+///    },
 ///    "connections": {
 ///      "description": "Connections, in document order.",
 ///      "type": "array",
@@ -6420,6 +7768,20 @@ pub struct SystemUnpairedPin {
 ///        "$ref": "#/$defs/SystemViewOccurrence"
 ///      }
 ///    },
+///    "patches": {
+///      "description": "Patch connectors, in document order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemPatch"
+///      }
+///    },
+///    "places": {
+///      "description": "Where every occurrence, then every body, sits, in document order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemPlace"
+///      }
+///    },
 ///    "status": {
 ///      "description": "Whether every source was read.",
 ///      "$ref": "#/$defs/SystemViewStatus"
@@ -6458,6 +7820,12 @@ pub struct SystemView {
     pub exports: ::std::vec::Vec<SystemExport>,
     ///Harnesses, in document order.
     pub harnesses: ::std::vec::Vec<SystemHarness>,
+    ///Patch connectors, in document order.
+    pub patches: ::std::vec::Vec<SystemPatch>,
+    ///What to buy and cut for the system: every harness's parts together in document order, then feed-throughs and connector savers.
+    pub bom: ::std::vec::Vec<SystemBomLine>,
+    ///Where every occurrence, then every body, sits, in document order.
+    pub places: ::std::vec::Vec<SystemPlace>,
     ///Sub-ports the boards' nets suggest, by occurrence and connector order; never stored until accepted.
     #[serde(rename = "subportSuggestions")]
     pub subport_suggestions: ::std::vec::Vec<SystemSubportSuggestion>,
@@ -6480,14 +7848,18 @@ pub struct SystemView {
 ///    "a",
 ///    "b",
 ///    "basis",
-///    "harness",
+///    "harnesses",
 ///    "id",
 ///    "kind",
 ///    "mapping",
 ///    "pair",
 ///    "pins",
 ///    "status",
-///    "unpaired"
+///    "stretches",
+///    "testOnly",
+///    "through",
+///    "unpaired",
+///    "wired"
 ///  ],
 ///  "properties": {
 ///    "a": {
@@ -6509,16 +7881,12 @@ pub struct SystemView {
 ///        }
 ///      ]
 ///    },
-///    "harness": {
-///      "description": "The harness that carries a link; its wires then join the nets, not the mapping, which says what they should join. Null when none does.",
-///      "oneOf": [
-///        {
-///          "type": "string"
-///        },
-///        {
-///          "type": "null"
-///        }
-///      ]
+///    "harnesses": {
+///      "description": "The ids of the harnesses that carry a link, in document order; their wires then join the nets, not the mapping, which says what they should join.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
 ///    },
 ///    "id": {
 ///      "description": "Its id.",
@@ -6568,12 +7936,36 @@ pub struct SystemView {
 ///      "description": "Its mapping state.",
 ///      "$ref": "#/$defs/SystemConnectionStatus"
 ///    },
+///    "stretches": {
+///      "description": "A link's way, stretch by stretch: one for each way its pins go, in the order met. Empty for a mate.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemStretch"
+///      }
+///    },
+///    "testOnly": {
+///      "description": "Whether a link is for testing only.",
+///      "type": "boolean"
+///    },
+///    "through": {
+///      "description": "The patch connectors a link goes through, in order from `a` to `b`.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemThrough"
+///      }
+///    },
 ///    "unpaired": {
 ///      "description": "Pins without a partner: A's, then B's, each in connector order.",
 ///      "type": "array",
 ///      "items": {
 ///        "$ref": "#/$defs/SystemUnpairedPin"
 ///      }
+///    },
+///    "wired": {
+///      "description": "How many of a link's mapped pins are wired from end to end.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": 0.0
 ///    }
 ///  },
 ///  "additionalProperties": false
@@ -6606,8 +7998,17 @@ pub struct SystemViewConnection {
     ///Free pins whose net or pin names agree, unless the catalog maps the connection. In natural order of A's pin. They join no nets until the author maps them; absent when none.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub proposed: ::std::option::Option<::std::vec::Vec<SystemProposedPair>>,
-    ///The harness that carries a link; its wires then join the nets, not the mapping, which says what they should join. Null when none does.
-    pub harness: ::std::option::Option<::std::string::String>,
+    ///The ids of the harnesses that carry a link, in document order; their wires then join the nets, not the mapping, which says what they should join.
+    pub harnesses: ::std::vec::Vec<::std::string::String>,
+    ///The patch connectors a link goes through, in order from `a` to `b`.
+    pub through: ::std::vec::Vec<SystemThrough>,
+    ///A link's way, stretch by stretch: one for each way its pins go, in the order met. Empty for a mate.
+    pub stretches: ::std::vec::Vec<SystemStretch>,
+    ///How many of a link's mapped pins are wired from end to end.
+    pub wired: i64,
+    ///Whether a link is for testing only.
+    #[serde(rename = "testOnly")]
+    pub test_only: bool,
 }
 ///An occurrence with its source status and connectors.
 ///
@@ -6832,7 +8233,7 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemViewStatus {
 ///      "$ref": "#/$defs/SystemWireEnd"
 ///    },
 ///    "assembly": {
-///      "description": "Which assembly it is in, from 1.",
+///      "description": "Which of the harness's parts it is in, from 1.",
 ///      "type": "integer",
 ///      "maximum": 2147483647.0,
 ///      "minimum": 1.0
@@ -7075,7 +8476,7 @@ pub struct SystemWire {
     pub length_basis: ::std::option::Option<SystemWireLengthBasis>,
     ///The ids of the bundles it runs through, in order from its `a` end.
     pub route: ::std::vec::Vec<::std::string::String>,
-    ///Which assembly it is in, from 1.
+    ///Which of the harness's parts it is in, from 1.
     pub assembly: ::std::num::NonZeroU64,
 }
 ///Why a wire is proposed.
@@ -7356,6 +8757,11 @@ impl<'de> ::serde::Deserialize<'de> for SystemResult {
         if value.get("kind").and_then(::serde_json::Value::as_str) == Some("nets") {
             return ::serde_json::from_value::<SystemNetsResult>(value)
                 .map(Self::NetsResult)
+                .map_err(<D::Error as ::serde::de::Error>::custom);
+        }
+        if value.get("kind").and_then(::serde_json::Value::as_str) == Some("cad") {
+            return ::serde_json::from_value::<SystemCadResult>(value)
+                .map(Self::CadResult)
                 .map_err(<D::Error as ::serde::de::Error>::custom);
         }
         Err(<D::Error as ::serde::de::Error>::custom(

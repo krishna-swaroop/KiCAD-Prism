@@ -95,6 +95,15 @@ class HarnessOutputTests(unittest.TestCase):
         self.assertIn("170.5 + 1", " ".join(words))
         self.assertIn("Unknown", words)
 
+    def test_the_systems_bom_says_which_harness_takes_what(self) -> None:
+        def use(of: str | None, *names: str) -> dict:
+            return {"harness": of, "quantity": len(names), "lengthMm": None, "unknownLengths": 0, "items": [{"id": n.lower(), "name": n} for n in names]}
+        wire = {"kind": "wire", "mpn": "M22759", "quantity": 3, "lengthMm": 0.0, "unknownLengths": 3, "uses": [use("h1", "W1", "W2"), use("h2", "W1")]}
+        feed = {"kind": "feed-through", "mpn": None, "quantity": 1, "lengthMm": None, "unknownLengths": 0, "uses": [use(None, "PC1")]}
+        first, second = outputs.system_bom_rows({"harnesses": [harness(), harness(id="h2", name="Deck")], "bom": [wire, feed]})
+        self.assertEqual((first["used_on"], first["length_mm"], first["unknown_lengths"]), ("Main: W1 W2; Deck: W1", None, 3))
+        self.assertEqual((second["used_on"], second["mpn"]), ("PC1", None))
+
     def test_the_drawing_says_which_version_it_is(self) -> None:
         self.assertIn("Status: Exported, CDR", printed(harness(), label="CDR")[0])
         sheets = printed(harness(), revision=None, partial=True)

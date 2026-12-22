@@ -234,6 +234,12 @@ class SystemStoreTests(StoreCase):
             self.assertEqual((waiting.status_code, waiting.json()["code"]), (409, "system_pending"))
             self.assertIn("retry-after", waiting.headers)
             self.assertEqual(client.get(f"{base}/bom.csv?revision=1").status_code, 200)
+            whole = f"/api/systems/{system['id']}/bom.csv"
+            self.assertEqual(client.get(whole).json()["code"], "system_pending")
+            frozen = client.get(f"{whole}?revision=1")
+            self.assertIn('filename="Sat-1-rev1-bom.csv"', frozen.headers["content-disposition"])
+            self.assertIn("Umbilical: C1 C2", frozen.text)
+            self.assertEqual(client.get(f"{whole}?revision=9").status_code, 404)
 
     @unittest.skipUnless(REAL, "needs the real engine")
     def test_a_cad_design_is_compared_and_never_changes_the_system(self) -> None:

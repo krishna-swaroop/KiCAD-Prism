@@ -494,7 +494,7 @@
           ]
         }
       ],
-      "parts": [
+      "bom": [
         {
           "kind": "feed-through",
           "mpn": "FEED-1",
@@ -503,8 +503,19 @@
           "quantity": 1,
           "lengthMm": null,
           "unknownLengths": 0,
-          "items": [
-            "PC1"
+          "uses": [
+            {
+              "harness": null,
+              "quantity": 1,
+              "lengthMm": null,
+              "unknownLengths": 0,
+              "items": [
+                {
+                  "id": "pc1",
+                  "name": "PC1"
+                }
+              ]
+            }
           ]
         }
       ]

@@ -693,6 +693,41 @@ def delete_harness_cad(system_id: str, harness_id: str, user: AuthenticatedUser 
     _cad_links.remove(system_id, harness_id)
 
 
+def _printable(role: Any, system_id: str, revision: int | None) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], bool, str, str]:
+    """The system, then the document, view, whether some of it is hidden, label and date of a revision or the working copy."""
+    system = _store.read(role, system_id)
+    if revision is None:
+        document, label, date = system["document"], "", system["updatedAt"]
+        view = _engine_service().view(document, role=role)
+        partial = not _engine_service().sees_all(document.get("occurrences") or [], role=role)
+    else:
+        found = _store.revision(role, system_id, revision, engine=_engine_service())
+        document, view, partial, label, date = found["document"], found["view"], found["partial"], found["label"], found["exportedAt"]
+    # Half a wire list looks like a whole one, so nothing is printed from a partial view.
+    if view["status"] == "pending":
+        raise errors.Conflict("A board in this system is still being prepared. Try again shortly.", code="system_pending",
+                              headers={"Retry-After": str(view.get("retryAfterSeconds") or 5)})
+    return system, document, view, partial, label, date
+
+
+@router.get("/{system_id}/bom.csv", response_class=Response, summary="Download a system's harness BOM",
+            responses={200: {"content": {"text/csv": {}}, "description": "The file."},
+                       404: {"description": "No such system or revision, or a revision with no BOM of the whole system (`system_bom_not_found`)."},
+                       409: {"description": "A board is still being prepared (`system_pending`). Retry."}})
+def get_system_bom(
+    system_id: str,
+    revision: int | None = Query(default=None, ge=1, description="An exported revision. Without it, the working copy, marked as a draft."),
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    """What to buy and cut for all its harnesses together, with feed-throughs and connector savers. The boards' own parts are not in it."""
+    system, _, view, *_ = _printable(user.role, system_id, revision)
+    if view.get("bom") is None:
+        raise errors.NotFound(f"Revision {revision} was exported without a BOM of the whole system. Export the system again.", code="system_bom_not_found")
+    name = _file_name(system["name"], "draft" if revision is None else f"rev{revision}", "bom") + ".csv"
+    body = harness_outputs.csv_text(harness_outputs.BOM_COLUMNS, harness_outputs.system_bom_rows(view))
+    return Response(content=body, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
 @router.get("/{system_id}/harnesses/{harness_id}/{output}", response_class=Response, summary="Download a harness output",
             responses={200: {"content": {"application/pdf": {}, "text/csv": {}}, "description": "The file."},
                        404: {"description": "No such system, revision or harness."},
@@ -709,18 +744,7 @@ def get_harness_output(
     """The drawing holds the layout and every table, `formboard.pdf` the harness at 1:1, and the CSV files one table each;
     `matings.csv` says what plugs into what. A board you cannot see
     keeps its pins and nets out, as in the view."""
-    system = _store.read(user.role, system_id)
-    if revision is None:
-        document, label, date = system["document"], "", system["updatedAt"]
-        view = _engine_service().view(document, role=user.role)
-        partial = not _engine_service().sees_all(document.get("occurrences") or [], role=user.role)
-    else:
-        found = _store.revision(user.role, system_id, revision, engine=_engine_service())
-        document, view, partial, label, date = found["document"], found["view"], found["partial"], found["label"], found["exportedAt"]
-    # Half a wire list looks like a whole one, so nothing is printed from a partial view.
-    if view["status"] == "pending":
-        raise errors.Conflict("A board in this system is still being prepared. Try again shortly.", code="system_pending",
-                              headers={"Retry-After": str(view.get("retryAfterSeconds") or 5)})
+    system, document, view, partial, label, date = _printable(user.role, system_id, revision)
     try:
         harness = harness_outputs.harness(view, harness_id)
     except harness_outputs.HarnessNotFound:

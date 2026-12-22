@@ -2,8 +2,8 @@
 //! (the API, SDK and MCP serve them unchanged): a missing value is `null`.
 
 use crate::connector::{Datum, Pad, Pin};
-use crate::derive::BomLine;
 use crate::derive::HarnessOut;
+use crate::derive::SystemBomLine;
 use crate::document::{AuthoredMapping, End, Source};
 use crate::harness::Measured;
 use crate::patch::{Mounting, PatchKind, PatchPin, Through};
@@ -317,8 +317,8 @@ pub struct View {
     pub exports: Vec<ExportOut>,
     pub harnesses: Vec<HarnessOut>,
     pub patches: Vec<PatchOut>,
-    /// Feed-throughs and connector savers, which no harness brings.
-    pub parts: Vec<BomLine>,
+    /// What to buy and cut for every harness together, then the feed-throughs and connector savers.
+    pub bom: Vec<SystemBomLine>,
     /// Where every occurrence and body sits in 3D.
     pub places: Vec<BodyPose>,
     /// Sub-ports the boards' nets suggest, never stored until accepted.

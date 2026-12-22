@@ -23,8 +23,8 @@ export interface OutputSource {
   unsaved: boolean;
 }
 
-/** A harness's files, from the last revision and from the working copy when that differs. */
-export function OutputsMenu({ harness, source }: { harness: string; source: OutputSource }) {
+/** A harness's files, or without one the system's BOM, from the last revision and from the working copy when that differs. */
+export function OutputsMenu({ harness, source }: { harness: string | null; source: OutputSource }) {
   const [busy, setBusy] = useState(false);
   const { systemId, revision, edited, unsaved } = source;
   const get = async (file: HarnessOutput, from: number | null) => {
@@ -34,7 +34,7 @@ export function OutputsMenu({ harness, source }: { harness: string; source: Outp
   const group = (label: string, from: number | null, disabled = false) => (
     <DropdownMenuGroup aria-label={label}>
       <DropdownMenuLabel>{label}</DropdownMenuLabel>
-      {FILES.map(({ file, name, kind }) => (
+      {FILES.filter((f) => harness !== null || f.file === "bom.csv").map(({ file, name, kind }) => (
         <DropdownMenuItem key={file} disabled={disabled} onSelect={() => void get(file, from)}>
           {kind === "PDF" ? <FileText /> : <Table2 />} {name} <span className="ml-auto pl-6 text-xs text-muted-foreground">{kind}</span>
         </DropdownMenuItem>

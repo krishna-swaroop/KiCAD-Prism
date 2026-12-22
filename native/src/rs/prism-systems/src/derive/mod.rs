@@ -27,7 +27,8 @@ use crate::text::{connected, prefix, py_str, token};
 use findings::Findings;
 pub(crate) use harness::point;
 pub use harness::{
-    BomLine, BundleOut, CableOut, EndOut, EndPin, HarnessOut, NodeOut, ProposedWire, WireOut,
+    BomItem, BomLine, BomUse, BundleOut, CableOut, EndOut, EndPin, HarnessOut, NodeOut,
+    ProposedWire, SystemBomLine, WireOut,
 };
 pub(crate) use place::turned;
 use std::collections::BTreeMap;
@@ -153,7 +154,7 @@ pub fn derive(
     let harnesses = harness::harnesses(&cx, &mut union, &mut wiring, &nets, &mut findings);
     patches::progress(&cx, &mut wiring, &mut connections);
     let patches = patches::patches(&cx, &mut findings);
-    let parts = patches::parts(&cx, &mut findings);
+    let bom = harness::system_bom(&harnesses, patches::parts(&cx, &mut findings));
     let places = place::places(&cx, &connections);
     let exports = exports::exports(&cx, union, &mut findings);
     board_safety_findings(&cx, &mut findings);
@@ -170,7 +171,7 @@ pub fn derive(
         exports,
         harnesses,
         patches,
-        parts,
+        bom,
         places,
         subport_suggestions,
         suggestions,

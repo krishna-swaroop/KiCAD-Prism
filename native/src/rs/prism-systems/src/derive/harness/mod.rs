@@ -6,8 +6,10 @@ mod checks;
 mod out;
 mod parts;
 
+pub(crate) use bom::system as system_bom;
 pub use out::{
-    BomLine, BundleOut, CableOut, EndOut, EndPin, HarnessOut, NodeOut, ProposedWire, WireOut,
+    BomItem, BomLine, BomUse, BundleOut, CableOut, EndOut, EndPin, HarnessOut, NodeOut,
+    ProposedWire, SystemBomLine, WireOut,
 };
 
 use super::findings::Findings;

@@ -10552,6 +10552,15 @@ class GeneratedClient:
             query={"at": at, "file": file},
         )
 
+    def get_system_bom(self, system_id: str, *, revision: int | None = None) -> Any:
+        """Download a system's harness BOM"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/bom.csv",
+            path_params={"system_id": system_id},
+            query={"revision": revision},
+        )
+
     def get_system_cad(self, system_id: str) -> SystemCad:
         """Read where a system's CAD design has things"""
         return self._request(

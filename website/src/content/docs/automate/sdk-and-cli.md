@@ -167,6 +167,7 @@ Tables are the default output. Add `--json` to print the API's response instead,
 | `prism systems apply <system> <plan> [--dry-run] [--etag E]` | applies a JSON file of edits (or `-` for stdin) to a system's working copy, all or nothing |
 | `prism systems export <system> [--label L]` | exports a system as its next revision; `prism systems revisions <system>` lists them |
 | `prism systems output <system> <harness> <file> [--revision N] [--paper a4\|a3\|single] [-o FILE]` | downloads a harness's `drawing.pdf`, `formboard.pdf` (1:1, on the paper given), `wires.csv`, `connectors.csv`, `bom.csv` or `matings.csv` (what plugs into what); without `--revision`, the working copy marked as a draft |
+| `prism systems bom <system> [--revision N] [-o FILE]` | downloads what to buy and cut for all the system's harnesses together, with feed-throughs and connector savers |
 | `prism systems scene <system>` | lists where each board and part sits in 3D |
 | `prism systems add-model <system> <file>` | brings in a GLB or STEP file for viewing; an `add-body` edit places it |
 | `prism systems link <system> [--design NAME] [--read-only] [--once]` | keeps where everything sits in step with an open SolidCraft design. Prism's boards and parts go in as components; moving one in either program moves it in the other. A place set in SolidCraft, and any part you add there, shows in Prism's 3D tab for you to accept. In SolidCraft, turn on **Preferences > Assistant > Agents through MCP > Let AI agents connect** first |

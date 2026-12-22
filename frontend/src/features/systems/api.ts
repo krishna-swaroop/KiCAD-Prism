@@ -262,6 +262,18 @@ export interface BomLine {
   unknownLengths: number;
   items: string[];
 }
+/** `id` is the item's in its harness, or in the system: a patch connector's, or `occ/conn`. */
+export interface BomItem { id: string; name: string }
+export interface BomUse {
+  /** Null for a feed-through or connector saver, which no harness brings. */
+  harness: string | null;
+  quantity: number;
+  lengthMm: number | null;
+  unknownLengths: number;
+  items: BomItem[];
+}
+/** One thing to buy or cut for the whole system. */
+export interface SystemBomLine extends Omit<BomLine, "items"> { uses: BomUse[] }
 
 export interface ViewPatchPin { number: string; on: { link: string; pin: string }[]; net: string | null; a: string[]; b: string[] }
 export interface ViewPatch extends Omit<DocumentPatch, "pins" | "part"> {
@@ -326,8 +338,8 @@ export interface SystemView {
   connections: ViewConnection[];
   harnesses: ViewHarness[];
   patches: ViewPatch[];
-  /** Feed-throughs and connector savers, which no harness brings. */
-  parts: BomLine[];
+  /** Every harness's parts together, then feed-throughs and connector savers. */
+  bom: SystemBomLine[];
   exports: unknown[];
   subportSuggestions: SubportSuggestion[];
   suggestions: MateSuggestion[];
@@ -541,10 +553,10 @@ export function connectionName(id: string): string {
 export type FormboardPaper = "a4" | "a3" | "single";
 export type HarnessOutput = "drawing.pdf" | "formboard.pdf" | "wires.csv" | "connectors.csv" | "bom.csv" | "matings.csv";
 
-/** Save a harness's file: from a revision, or from the working copy as a draft. */
-export async function downloadHarnessOutput(systemId: string, harness: string, output: HarnessOutput, revision: number | null, paper?: FormboardPaper): Promise<void> {
+/** Save a harness's file, or without `harness` the system's: from a revision, or from the working copy as a draft. */
+export async function downloadHarnessOutput(systemId: string, harness: string | null, output: HarnessOutput, revision: number | null, paper?: FormboardPaper): Promise<void> {
   const query = new URLSearchParams({ ...(revision === null ? {} : { revision: String(revision) }), ...(paper ? { paper } : {}) });
-  const response = await fetchChecked(`/api/systems/${encodeURIComponent(systemId)}/harnesses/${encodeURIComponent(harness)}/${output}${query.size ? `?${query}` : ""}`);
+  const response = await fetchChecked(`/api/systems/${encodeURIComponent(systemId)}${harness === null ? "" : `/harnesses/${encodeURIComponent(harness)}`}/${output}${query.size ? `?${query}` : ""}`);
   const href = URL.createObjectURL(await response.blob());
   const anchor = window.document.createElement("a");
   anchor.href = href;

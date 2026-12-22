@@ -137,3 +137,36 @@ pub struct BomLine {
     pub unknown_lengths: usize,
     pub items: Vec<String>,
 }
+
+/// One thing to buy or cut for the whole system, and what takes it.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemBomLine {
+    pub kind: String,
+    pub mpn: Option<String>,
+    pub manufacturer: Option<String>,
+    pub description: Option<String>,
+    pub quantity: usize,
+    pub length_mm: Option<f64>,
+    pub unknown_lengths: usize,
+    pub uses: Vec<BomUse>,
+}
+
+/// How much of a line one harness takes, or the system itself.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BomUse {
+    /// None for what no harness brings: feed-throughs and connector savers.
+    pub harness: Option<String>,
+    pub quantity: usize,
+    pub length_mm: Option<f64>,
+    pub unknown_lengths: usize,
+    pub items: Vec<BomItem>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct BomItem {
+    /// In its harness, or in the system: a patch connector's id or `occ/conn`.
+    pub id: String,
+    pub name: String,
+}

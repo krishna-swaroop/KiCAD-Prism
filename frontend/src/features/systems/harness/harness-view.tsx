@@ -22,7 +22,7 @@ import { COVERINGS, NODE_NAMES, deleteOps, groupOps, insertOps, items, setItems 
 import type { Missing } from "./missing";
 import { OutputsMenu, PrintMenu, type OutputSource } from "./outputs-menu";
 import { patchWires } from "./patch";
-import { PartsTable } from "./parts-table";
+import { ownParts, PartsTable } from "./parts-table";
 import { WireTable } from "./wire-table";
 import { WiringCanvas } from "./wiring-canvas";
 
@@ -34,12 +34,14 @@ export const harnessTab = (value: string | null): HarnessTab => (value === "form
 export const atScale = (params: URLSearchParams) => params.get("scale") === "1" || params.get("hview") === "formboard";
 
 /** A harness: its wiring with the table under it, its layout, drawn freely or to scale, or its parts. */
-export function HarnessView({ document, harness, harnesses, tab, onTab, toScale, onToScale, selected, pin, lit, canEdit, source, cad, fitRequest, cancelled, onSelect, onPin, onApply, onFit, onOpen, onAll, onHold, onNew, occurrences, missing }: {
+export function HarnessView({ document, harness, harnesses, reading, tab, onTab, toScale, onToScale, selected, pin, lit, canEdit, source, cad, fitRequest, cancelled, onSelect, onPin, onApply, onFit, onOpen, onAll, onHold, onNew, occurrences, missing }: {
   document: SystemDocument;
   harness: ViewHarness;
   /** The wires its links still ask for. */
   missing: readonly Missing[];
   harnesses: ViewHarness[];
+  /** Boards are still being read. */
+  reading: boolean;
   tab: HarnessTab;
   onTab: (tab: HarnessTab) => void;
   toScale: boolean;
@@ -217,7 +219,7 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, toScale,
               </DropdownMenu>
             </>
           )} />
-      ) : <PartsTable harness={harness} onSelect={onSelect} />}
+      ) : <PartsTable lines={ownParts(harness)} reading={reading} onOpen={(_, ids) => onSelect(ids)} />}
       {wiring && table ? (
         <section aria-label="Wire table" className="h-2/5 shrink-0 border-t bg-card">
           <WireTable harness={harness} selected={selected} canEdit={canEdit} onSelect={onSelect} onApply={onApply} />

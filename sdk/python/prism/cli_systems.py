@@ -237,11 +237,19 @@ def _carried(link: dict[str, Any]) -> str:
 
 def _output(client: Any, args: argparse.Namespace) -> int:
     body = client.get_harness_output(args.system, args.harness, args.file, revision=args.revision, paper=args.paper)
+    return _save(body, args.output, f"{args.harness}-{args.file}")
+
+
+def _bom(client: Any, args: argparse.Namespace) -> int:
+    return _save(client.get_system_bom(args.system, revision=args.revision), args.output, f"{args.system}-bom.csv")
+
+
+def _save(body: Any, output: str | None, name: str) -> int:
     raw = body if isinstance(body, bytes) else str(body).encode("utf-8")
-    if args.output == "-":
+    if output == "-":
         sys.stdout.buffer.write(raw)
         return 0
-    path = Path(args.output or f"{args.harness}-{args.file}")
+    path = Path(output or name)
     path.write_bytes(raw)
     print(path)
     return 0
@@ -489,7 +497,7 @@ def register(commands: Any) -> None:
             parser.add_argument("system", help="system id")
         if write:
             parser.add_argument("--etag", metavar="E", help="refuse if the system changed since this was read")
-        if name not in ("delete", "output", "link"):
+        if name not in ("delete", "output", "bom", "link"):
             parser.add_argument("--json", action="store_true", help="print the raw JSON")
         parser.set_defaults(handler=handler)
         return parser
@@ -533,6 +541,9 @@ def register(commands: Any) -> None:
     output.add_argument("--revision", type=int, metavar="N", help="an exported revision; without it, the working copy as a draft")
     output.add_argument("--paper", choices=("a4", "a3", "single"), help="what formboard.pdf prints on: sheets to join (a4), or a single one")
     output.add_argument("-o", "--output", metavar="FILE", help="where to write it, or - for standard output")
+    bom = add("bom", "Download the BOM of all a system's harnesses", _bom)
+    bom.add_argument("--revision", type=int, metavar="N", help="an exported revision; without it, the working copy as a draft")
+    bom.add_argument("-o", "--output", metavar="FILE", help="where to write it, or - for standard output")
     link = add("link", "Keep a system's boards, or one harness, in step with a design in SolidCraft", _link)
     link.add_argument("harness", nargs="?", help="a harness to draw and measure; without it, where everything sits")
     link.add_argument("--design", metavar="NAME", help="an open design's name or path; without it, the active one")

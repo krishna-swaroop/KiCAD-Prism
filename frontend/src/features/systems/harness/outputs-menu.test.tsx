@@ -8,8 +8,8 @@ import { OutputsMenu, PrintMenu, type OutputSource } from "./outputs-menu";
 vi.mock("@/lib/api", async (original) => ({ ...(await original<object>()), fetchChecked: vi.fn() }));
 afterEach(cleanup);
 
-const open = (source: Partial<OutputSource>) => {
-  render(<OutputsMenu harness="h1" source={{ systemId: "sys_1", revision: 3, edited: false, unsaved: false, ...source }} />);
+const open = (source: Partial<OutputSource>, harness: string | null = "h1") => {
+  render(<OutputsMenu harness={harness} source={{ systemId: "sys_1", revision: 3, edited: false, unsaved: false, ...source }} />);
   fireEvent.keyDown(screen.getByRole("button", { name: "Download" }), { key: "Enter" });
   return screen.getAllByRole("group").map((g) => g.getAttribute("aria-label"));
 };
@@ -33,6 +33,14 @@ it("saves the chosen file under the name the server gives it", async () => {
   fireEvent.click(within(screen.getByRole("group", { name: "Revision 3" })).getByRole("menuitem", { name: /Wire list/ }));
   await vi.waitFor(() => expect(names).toEqual(["Sat-Main-rev3-wires.csv"]));
   expect(vi.mocked(fetchChecked).mock.calls[0][0]).toBe("/api/systems/sys_1/harnesses/h1/wires.csv?revision=3");
+});
+
+it("has the BOM alone for the system", async () => {
+  vi.mocked(fetchChecked).mockClear();
+  open({}, null);
+  expect(screen.getAllByRole("menuitem").map((x) => x.textContent)).toEqual([" BOM CSV"]);
+  fireEvent.click(screen.getByRole("menuitem"));
+  await vi.waitFor(() => expect(vi.mocked(fetchChecked).mock.calls[0][0]).toBe("/api/systems/sys_1/bom.csv?revision=3"));
 });
 
 it("prints a revision whatever the draft still lacks", async () => {

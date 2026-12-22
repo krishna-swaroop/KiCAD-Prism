@@ -729,8 +729,9 @@ fn savers_and_feed_throughs_are_parts_of_the_system() {
     );
     let found = view(&doc);
     let lines: Vec<_> = found
-        .parts
+        .bom
         .iter()
+        .filter(|l| l.uses.iter().all(|u| u.harness.is_none()))
         .map(|l| (l.kind.as_str(), l.mpn.as_deref(), l.quantity))
         .collect();
     assert_eq!(
@@ -741,6 +742,12 @@ fn savers_and_feed_throughs_are_parts_of_the_system() {
             ("connector-saver", None, 1)
         ]
     );
+    let ids = |i: usize| -> Vec<&str> {
+        let own = found.bom.iter().filter(|l| l.kind == "connector-saver");
+        let items = own.flat_map(|l| &l.uses[0].items);
+        items.map(|x| x.id.as_str()).skip(i).collect()
+    };
+    assert_eq!(ids(0), ["a/JA", "b/JB", "pc1"]);
     assert!(found.findings.iter().any(|f| f.code == "saver.no-part"));
     assert_eq!(found.connections[0].wired, 2);
 }
@@ -775,6 +782,27 @@ fn harnesses_that_share_a_connector_buy_its_housing_once() {
             .sum()
     };
     assert_eq!((housings(0), housings(1)), (1, 0));
+    let of = |kind: &str, mpn: Option<&str>| {
+        let same =
+            |l: &&prism_systems::derive::SystemBomLine| l.kind == kind && l.mpn.as_deref() == mpn;
+        found.bom.iter().find(same).unwrap()
+    };
+    assert_eq!(
+        (
+            of("housing", Some("HSG")).quantity,
+            of("housing", Some("HSG")).uses.len()
+        ),
+        (1, 1)
+    );
+    // Both harnesses have wires with no contact chosen: one line, with what each takes.
+    let open = of("contact", None);
+    let each: Vec<_> = open
+        .uses
+        .iter()
+        .map(|u| (u.harness.as_deref(), u.quantity))
+        .collect();
+    assert_eq!(each[1], (Some("h2"), 2));
+    assert_eq!(open.quantity, each.iter().map(|(_, n)| n).sum::<usize>());
     assert!(!codes(&found).contains(&"harness.cavity-overlap"));
     let clash = done(
         &doc,

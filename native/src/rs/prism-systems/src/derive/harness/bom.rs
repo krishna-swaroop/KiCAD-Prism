@@ -1,6 +1,6 @@
 //! What to buy and cut for a harness.
 
-use super::out::{BomLine, EndOut, WireOut};
+use super::out::{BomItem, BomLine, BomUse, EndOut, HarnessOut, SystemBomLine, WireOut};
 use super::{Shared, Work};
 use crate::harness::{EndKind, Fitting, NodeKind, designator};
 
@@ -87,6 +87,10 @@ impl Bom<'_> {
                 self.fitting(fitting, id, Amount::Each);
             }
             for pin in &end.pins {
+                // A wired cavity needs a contact, chosen or not.
+                if what == Some("housing") && !pin.wires.is_empty() && pin.contact.is_none() {
+                    self.add("contact", None, None, id, Amount::Each);
+                }
                 for (kind, mpn) in [
                     ("contact", &pin.contact),
                     ("seal", &pin.seal),
@@ -189,4 +193,47 @@ pub(super) fn bom(
     bom.inside();
     bom.cut(wires);
     bom.lines
+}
+
+/// The parts of every harness together, then `rest`, which no harness brings.
+pub(crate) fn system(harnesses: &[HarnessOut], rest: Vec<SystemBomLine>) -> Vec<SystemBomLine> {
+    let mut lines: Vec<SystemBomLine> = Vec::new();
+    for h in harnesses {
+        for line in &h.bom {
+            let named = |name: &String| BomItem {
+                id: name.to_lowercase(),
+                name: name.clone(),
+            };
+            let taken = BomUse {
+                harness: Some(h.id.clone()),
+                quantity: line.quantity,
+                length_mm: line.length_mm,
+                unknown_lengths: line.unknown_lengths,
+                items: line.items.iter().map(named).collect(),
+            };
+            let same = |l: &&mut SystemBomLine| {
+                (&l.kind, &l.mpn, &l.description) == (&line.kind, &line.mpn, &line.description)
+                    && l.length_mm.is_some() == line.length_mm.is_some()
+            };
+            if let Some(own) = lines.iter_mut().find(same) {
+                own.quantity += line.quantity;
+                own.unknown_lengths += line.unknown_lengths;
+                own.length_mm = own.length_mm.zip(line.length_mm).map(|(p, q)| p + q);
+                own.uses.push(taken);
+            } else {
+                lines.push(SystemBomLine {
+                    kind: line.kind.clone(),
+                    mpn: line.mpn.clone(),
+                    manufacturer: line.manufacturer.clone(),
+                    description: line.description.clone(),
+                    quantity: line.quantity,
+                    length_mm: line.length_mm,
+                    unknown_lengths: line.unknown_lengths,
+                    uses: vec![taken],
+                });
+            }
+        }
+    }
+    lines.extend(rest);
+    lines
 }

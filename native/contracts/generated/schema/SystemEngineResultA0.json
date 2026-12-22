@@ -374,12 +374,12 @@
                     },
                     "description": "Patch connectors, in document order."
                 },
-                "parts": {
+                "bom": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/$defs/SystemHarnessBomLine"
+                        "$ref": "#/$defs/SystemBomLine"
                     },
-                    "description": "The parts no harness brings, in order: feed-throughs, then connector savers."
+                    "description": "What to buy and cut for the system: every harness's parts together in document order, then feed-throughs and connector savers."
                 },
                 "places": {
                     "type": "array",
@@ -422,7 +422,7 @@
                 "exports",
                 "harnesses",
                 "patches",
-                "parts",
+                "bom",
                 "places",
                 "subportSuggestions",
                 "suggestions",
@@ -1194,12 +1194,12 @@
             },
             "description": "Where harnesses plug into each other."
         },
-        "SystemHarnessBomLine": {
+        "SystemBomLine": {
             "type": "object",
             "properties": {
                 "kind": {
                     "type": "string",
-                    "description": "Such as `housing`, `contact`, `wire` or a fitting's own kind."
+                    "description": "Such as `housing`, `contact`, `wire`, `feed-through`, `connector-saver` or a fitting's own kind."
                 },
                 "mpn": {
                     "anyOf": [
@@ -1253,12 +1253,12 @@
                     "$ref": "#/$defs/Count",
                     "description": "How many pieces have an unknown length."
                 },
-                "items": {
+                "uses": {
                     "type": "array",
                     "items": {
-                        "type": "string"
+                        "$ref": "#/$defs/SystemBomUse"
                     },
-                    "description": "The designators of the items that take it, in document order."
+                    "description": "What takes them, in document order."
                 }
             },
             "required": [
@@ -1269,12 +1269,12 @@
                 "quantity",
                 "lengthMm",
                 "unknownLengths",
-                "items"
+                "uses"
             ],
             "unevaluatedProperties": {
                 "not": {}
             },
-            "description": "One thing to buy or cut."
+            "description": "One thing to buy or cut for the whole system."
         },
         "SystemPlace": {
             "type": "object",
@@ -3041,6 +3041,88 @@
             },
             "description": "A wire the author could add."
         },
+        "SystemHarnessBomLine": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "description": "Such as `housing`, `contact`, `wire` or a fitting's own kind."
+                },
+                "mpn": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Its MPN; null when not chosen."
+                },
+                "manufacturer": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Its manufacturer; null when unknown."
+                },
+                "description": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "What it is, where the MPN does not say; null when there is nothing to add."
+                },
+                "quantity": {
+                    "$ref": "#/$defs/Count",
+                    "description": "How many pieces."
+                },
+                "lengthMm": {
+                    "anyOf": [
+                        {
+                            "type": "number"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Their total length, mm, of those whose length is known; null for what is not cut."
+                },
+                "unknownLengths": {
+                    "$ref": "#/$defs/Count",
+                    "description": "How many pieces have an unknown length."
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The designators of the items that take it, in document order."
+                }
+            },
+            "required": [
+                "kind",
+                "mpn",
+                "manufacturer",
+                "description",
+                "quantity",
+                "lengthMm",
+                "unknownLengths",
+                "items"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "One thing to buy or cut."
+        },
         "SystemPatchKind": {
             "type": "string",
             "enum": [
@@ -3113,6 +3195,59 @@
             "type": "integer",
             "minimum": 0,
             "description": "A count of things: a non-negative safe integer."
+        },
+        "SystemBomUse": {
+            "type": "object",
+            "properties": {
+                "harness": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The harness; null for a feed-through or a connector saver, which no harness brings."
+                },
+                "quantity": {
+                    "$ref": "#/$defs/Count",
+                    "description": "How many of the pieces."
+                },
+                "lengthMm": {
+                    "anyOf": [
+                        {
+                            "type": "number"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Their length, mm, of those whose length is known; null for what is not cut."
+                },
+                "unknownLengths": {
+                    "$ref": "#/$defs/Count",
+                    "description": "How many of them have an unknown length."
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemBomItem"
+                    },
+                    "description": "The items that take them, in document order."
+                }
+            },
+            "required": [
+                "harness",
+                "quantity",
+                "lengthMm",
+                "unknownLengths",
+                "items"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "How much of a line one harness takes, or the system itself."
         },
         "SystemPlaceSource": {
             "type": "string",
@@ -4052,6 +4187,27 @@
                 "not": {}
             },
             "description": "A link's pin on a patch connector's pin."
+        },
+        "SystemBomItem": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "Its id in the harness, or in the system: a patch connector's id, or `occurrence/connector`."
+                },
+                "name": {
+                    "type": "string",
+                    "description": "What it is called."
+                }
+            },
+            "required": [
+                "id",
+                "name"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "An item that takes a part."
         },
         "SystemImportAction": {
             "type": "object",

@@ -154,6 +154,14 @@ def bom_rows(h: Mapping[str, Any]) -> list[Row]:
     } for b in h["bom"]]
 
 
+def system_bom_rows(view: Mapping[str, Any]) -> list[Row]:
+    """``bom_rows`` for the whole system. ``used_on`` names each harness and what in it takes the part."""
+    names = {h["id"]: h["name"] for h in view["harnesses"]}
+    used = [[(names.get(u["harness"]) or "", " ".join(i["name"] for i in u["items"])) for u in b["uses"]] for b in view["bom"]]
+    rows = bom_rows({"bom": [{**b, "items": []} for b in view["bom"]]})
+    return [{**row, "used_on": "; ".join(f"{name}: {items}" if name else items for name, items in uses)} for row, uses in zip(rows, used)]
+
+
 def _cell(value: Any) -> str:
     if isinstance(value, list):
         return " ".join(str(v) for v in value)
@@ -178,4 +186,5 @@ TABLES = {
 }
 
 __all__ = ["BOM_COLUMNS", "CONNECTOR_COLUMNS", "HarnessNotFound", "LANDS", "MATING_COLUMNS", "SOURCES", "TABLES", "WIRE_COLUMNS", "bom_rows",
-           "connector_rows", "csv_text", "designators", "end_rows", "harness", "mating_rows", "number", "place_names", "wire_rows"]
+           "connector_rows", "csv_text", "designators", "end_rows", "harness", "mating_rows", "number", "place_names",
+           "system_bom_rows", "wire_rows"]

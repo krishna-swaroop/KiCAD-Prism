@@ -49,7 +49,7 @@ export function fitView(view: SystemView | undefined, document: SystemDocument):
     }),
     harnesses: (document.harnesses ?? []).map((h) => fitHarness(view?.harnesses?.find((x) => x.id === h.id), h, document)),
     patches: fitPatches(view?.patches, document),
-    parts: view?.parts ?? [],
+    bom: view?.bom ?? [],
     suggestions: (view?.suggestions ?? []).filter((s) => !dismissed.has(s.key) && free(s.a) && free(s.b)),
     subportSuggestions: (view?.subportSuggestions ?? []).filter((s) => !dismissed.has(s.key) && placed.has(s.occ)),
   };

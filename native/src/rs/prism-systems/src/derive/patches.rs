@@ -2,7 +2,7 @@
 //! how far each link is wired, and the parts that belong to no one harness.
 
 use super::findings::Findings;
-use super::harness::{BomLine, point_at};
+use super::harness::{BomItem, BomUse, SystemBomLine, point_at};
 use super::mates::intent;
 use super::nets::Union;
 use super::{Context, listed};
@@ -247,17 +247,22 @@ fn unassigned(cx: &Context<'_>, patch: &Patch, findings: &mut Findings<'_>) {
 }
 
 /// The parts no harness brings: feed-throughs and connector savers.
-pub(super) fn parts(cx: &Context<'_>, findings: &mut Findings<'_>) -> Vec<BomLine> {
-    let mut lines: Vec<BomLine> = Vec::new();
-    let mut add = |kind: &str, mpn: Option<&str>, item: String| {
-        let same = |l: &&mut BomLine| l.kind == kind && l.mpn.as_deref() == mpn;
+pub(super) fn parts(cx: &Context<'_>, findings: &mut Findings<'_>) -> Vec<SystemBomLine> {
+    let mut lines: Vec<SystemBomLine> = Vec::new();
+    let mut add = |kind: &str, mpn: Option<&str>, id: &str, name: String| {
+        let item = BomItem {
+            id: id.to_owned(),
+            name,
+        };
+        let same = |l: &&mut SystemBomLine| l.kind == kind && l.mpn.as_deref() == mpn;
         if let Some(line) = lines.iter_mut().find(same) {
             line.quantity += 1;
-            line.items.push(item);
+            line.uses[0].quantity += 1;
+            line.uses[0].items.push(item);
             return;
         }
         let part = mpn.and_then(|m| cx.catalog.by_mpn(m));
-        lines.push(BomLine {
+        lines.push(SystemBomLine {
             kind: kind.to_owned(),
             mpn: mpn.map(str::to_owned),
             manufacturer: part.and_then(|p| p.manufacturer.clone()),
@@ -265,12 +270,23 @@ pub(super) fn parts(cx: &Context<'_>, findings: &mut Findings<'_>) -> Vec<BomLin
             quantity: 1,
             length_mm: None,
             unknown_lengths: 0,
-            items: vec![item],
+            uses: vec![BomUse {
+                harness: None,
+                quantity: 1,
+                length_mm: None,
+                unknown_lengths: 0,
+                items: vec![item],
+            }],
         });
     };
     let through = |p: &&Patch| p.kind == PatchKind::FeedThrough;
     for patch in cx.document.patches.iter().filter(through) {
-        add("feed-through", patch.part.as_deref(), patch.name.clone());
+        add(
+            "feed-through",
+            patch.part.as_deref(),
+            &patch.id,
+            patch.name.clone(),
+        );
     }
     for (key, saver) in &cx.document.savers {
         let name = place_name(cx, key.split_once('/').unwrap_or((key, "")));
@@ -284,7 +300,7 @@ pub(super) fn parts(cx: &Context<'_>, findings: &mut Findings<'_>) -> Vec<BomLin
                 items,
             );
         }
-        add("connector-saver", saver.part.as_deref(), name);
+        add("connector-saver", saver.part.as_deref(), key, name);
     }
     lines
 }

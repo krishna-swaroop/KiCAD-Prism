@@ -1182,8 +1182,8 @@ model SystemView {
   /** Patch connectors, in document order. */
   patches: SystemPatch[];
 
-  /** The parts no harness brings, in order: feed-throughs, then connector savers. */
-  parts: SystemHarnessBomLine[];
+  /** What to buy and cut for the system: every harness's parts together in document order, then feed-throughs and connector savers. */
+  bom: SystemBomLine[];
 
   /** Where every occurrence, then every body, sits, in document order. */
   places: SystemPlace[];
@@ -1645,6 +1645,60 @@ model SystemHarnessBomLine {
 
   /** The designators of the items that take it, in document order. */
   items: string[];
+}
+
+/** One thing to buy or cut for the whole system. */
+model SystemBomLine {
+  /** Such as `housing`, `contact`, `wire`, `feed-through`, `connector-saver` or a fitting's own kind. */
+  kind: string;
+
+  /** Its MPN; null when not chosen. */
+  mpn: string | null;
+
+  /** Its manufacturer; null when unknown. */
+  manufacturer: string | null;
+
+  /** What it is, where the MPN does not say; null when there is nothing to add. */
+  description: string | null;
+
+  /** How many pieces. */
+  quantity: Count;
+
+  /** Their total length, mm, of those whose length is known; null for what is not cut. */
+  lengthMm: float64 | null;
+
+  /** How many pieces have an unknown length. */
+  unknownLengths: Count;
+
+  /** What takes them, in document order. */
+  uses: SystemBomUse[];
+}
+
+/** How much of a line one harness takes, or the system itself. */
+model SystemBomUse {
+  /** The harness; null for a feed-through or a connector saver, which no harness brings. */
+  harness: string | null;
+
+  /** How many of the pieces. */
+  quantity: Count;
+
+  /** Their length, mm, of those whose length is known; null for what is not cut. */
+  lengthMm: float64 | null;
+
+  /** How many of them have an unknown length. */
+  unknownLengths: Count;
+
+  /** The items that take them, in document order. */
+  items: SystemBomItem[];
+}
+
+/** An item that takes a part. */
+model SystemBomItem {
+  /** Its id in the harness, or in the system: a patch connector's id, or `occurrence/connector`. */
+  id: string;
+
+  /** What it is called. */
+  name: string;
 }
 
 /** What a harness carries: a link, whole or between patch connectors. */
