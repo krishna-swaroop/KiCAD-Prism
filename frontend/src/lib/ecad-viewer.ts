@@ -22,6 +22,7 @@ import type {
     SchematicNetclassMembers,
     EcadNetStatistics,
     EcadNetStatisticsRef,
+    EcadPcbColorMode,
     EcadPcbObjectVisibilityKind,
     EcadPcbViewState,
     EcadSchematicPageState,
@@ -491,6 +492,10 @@ export class EcadViewer {
 
     setPcbTrackHighlight(enabled: boolean): void {
         this.#updatePcb((element) => element.setPcbTrackHighlight?.(enabled));
+    }
+
+    setPcbColorMode(mode: EcadPcbColorMode): void {
+        this.#updatePcb((element) => element.setPcbColorMode?.(mode));
     }
 
     #defined(): Promise<unknown> {

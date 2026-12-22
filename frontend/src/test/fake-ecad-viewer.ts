@@ -3,6 +3,7 @@ import { vi } from "vitest";
 import type {
     ECadViewerElement,
     EcadMeasureState,
+    EcadPcbColorMode,
     EcadPcbObjectVisibilityKind,
     EcadPcbViewState,
     EcadSchematicPageState,
@@ -56,6 +57,7 @@ export class FakeEcadViewer extends HTMLElement implements ECadViewerElement {
     setPcbObjectVisibility?: ECadViewerElement["setPcbObjectVisibility"];
     setPcbLayerVisibility?: ECadViewerElement["setPcbLayerVisibility"];
     applyPcbLayerPreset?: ECadViewerElement["applyPcbLayerPreset"];
+    setPcbColorMode?: ECadViewerElement["setPcbColorMode"];
     getSchematicPages?: () => EcadSchematicPageState[];
     getActiveSchematicPage?: ECadViewerElement["getActiveSchematicPage"];
 
@@ -117,6 +119,11 @@ export function fakeEcadViewer(options: FakeEcadViewerOptions = {}): FakeEcadVie
             return true;
         });
         viewer.applyPcbLayerPreset = vi.fn();
+        viewer.setPcbColorMode = vi.fn((mode: EcadPcbColorMode) => {
+            if (!state || state.colorMode === mode) return false;
+            state.colorMode = mode;
+            return true;
+        });
     }
     if (options.pages) {
         const pages = options.pages;

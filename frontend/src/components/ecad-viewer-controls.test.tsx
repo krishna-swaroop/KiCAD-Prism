@@ -17,7 +17,10 @@ function adapted(view: "sch" | "pcb", options: FakeEcadViewerOptions) {
  * The slice of <ecad-viewer> the PCB objects tab talks to: a state snapshot,
  * the visibility setter, and the event surface the panel subscribes to.
  */
-function stubPcbViewer(overrides: Partial<EcadPcbViewState["objectVisibility"]> = {}) {
+function stubPcbViewer(
+  overrides: Partial<EcadPcbViewState["objectVisibility"]> = {},
+  colorMode?: EcadPcbViewState["colorMode"],
+) {
   const state: EcadPcbViewState = {
     layers: [{ name: "F.Cu", color: "#c83434", visible: true, highlighted: false }],
     objectOpacity: { tracks: 1, vias: 1, pads: 1, zones: 0.6 },
@@ -32,9 +35,10 @@ function stubPcbViewer(overrides: Partial<EcadPcbViewState["objectVisibility"]> 
       ...overrides,
     },
     highlightTracks: true,
+    colorMode,
   };
   const { element, viewer } = adapted("pcb", { pcb: state });
-  return { viewer, state, setPcbObjectVisibility: element.setPcbObjectVisibility };
+  return { viewer, state, setPcbObjectVisibility: element.setPcbObjectVisibility, setPcbColorMode: element.setPcbColorMode };
 }
 
 describe("EcadViewerControls PCB objects tab", () => {
@@ -55,6 +59,27 @@ describe("EcadViewerControls PCB objects tab", () => {
     expect(setPcbObjectVisibility).toHaveBeenCalledWith("trackNetNames", false);
     // The panel re-reads the viewer after every mutation, so the box follows.
     expect(view.getByRole("checkbox", { name: "Net names on tracks & vias" }).getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("colours copper by layer or by net", () => {
+    const { viewer, setPcbColorMode } = stubPcbViewer({}, "layer");
+    const view = render(<EcadViewerControls context="PCB" viewer={viewer} />);
+    fireEvent.click(view.getByRole("button", { name: "Objects & filters" }));
+
+    const group = within(view.getByRole("group", { name: "Colour by" }));
+    const pressed = (name: string) => group.getByRole("button", { name }).getAttribute("aria-pressed");
+    expect([pressed("Layer"), pressed("Net")]).toEqual(["true", "false"]);
+
+    fireEvent.click(group.getByRole("button", { name: "Net" }));
+    expect(setPcbColorMode).toHaveBeenCalledWith("net");
+    expect([pressed("Layer"), pressed("Net")]).toEqual(["false", "true"]);
+  });
+
+  it("offers no colour choice for a viewer without one", () => {
+    const { viewer } = stubPcbViewer();
+    const view = render(<EcadViewerControls context="PCB" viewer={viewer} />);
+    fireEvent.click(view.getByRole("button", { name: "Objects & filters" }));
+    expect(view.queryByRole("group", { name: "Colour by" })).toBeNull();
   });
 
   it("reflects a viewer that already has pad numbers off", () => {
