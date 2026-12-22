@@ -5566,12 +5566,12 @@ function isExtraTouch(event) {
 
 /** Mark the camera's pivot around a pan or orbit. 2D has no orbit to mark. */
 function showPivotMarker() {
-  if (state.mode === "3d") pivotMarker?.show(performance.now());
+  if (state.mode === "3d") pivotMarker?.show(performance.now(), camera.pivot());
 }
 
 function updatePivotMarker(now) {
-  pivotMarker?.update(now, state.dragging && state.mode === "3d", () => (state.mode === "3d" && panel
-    ? projectToViewport(panel.matrix, camera.pivot(), { x: 0, y: 0, width: canvas.clientWidth, height: canvas.clientHeight })
+  pivotMarker?.update(now, state.dragging && state.mode === "3d", (point) => (state.mode === "3d" && panel
+    ? projectToViewport(panel.matrix, point ?? camera.focus, { x: 0, y: 0, width: canvas.clientWidth, height: canvas.clientHeight })
     : null));
 }
 
@@ -5930,7 +5930,7 @@ function worldRayAt(clientX, clientY) {
 let pickSequence = 0;
 
 async function pickAt(event) {
-  if (!panel) return;
+  if (!pickReady()) return;
   const sequence = ++pickSequence;
   const rect = canvas.getBoundingClientRect();
   state.selectionAnchor = {
@@ -5953,7 +5953,7 @@ async function pickAt(event) {
  * which owns the menu. The selection is left alone.
  */
 async function contextPickAt(event) {
-  if (!panel || !contextMenuCallback) return;
+  if (!pickReady() || !contextMenuCallback) return;
   const hit = await pickHitAtEvent(event);
   // In a system scene the part may be on any board.
   const hitBoard = system ? system.placements.get(hit.occurrenceKey)?.board : board;
@@ -5967,6 +5967,11 @@ async function contextPickAt(event) {
     reference: reference || undefined,
     value: String(component?.value || feature?.value || "") || undefined,
   });
+}
+
+/** Whether a frame has drawn: a pick reads what it showed. */
+function pickReady() {
+  return Boolean(panel && (system || (board.renderer && lastFrameInputs)));
 }
 
 function pickHitAtEvent(event) {
@@ -5997,25 +6002,13 @@ async function pickHit(x, y) {
   return hit;
 }
 
+/** Pick what the last frame drew, from the inputs it was drawn with. */
 function pickBoardHit(x, y) {
-  return board.renderer.pick(panel, x, y, {
-    activeNetId: state.activeNetId,
-    selectedFeatureId: state.selectedFeatureId,
-    layerOffsets: stackupOffsets(),
-    visibleLayers: state.mode === "3d" ? board.visible3dLayers : board.compareLayers,
-    showBoard: boardShown(),
-    showComponents: state.showComponents,
-    componentOpacity: clamp(1 - state.separation / 0.1, 0, 1),
-    boardOpacity: 1 - state.separation * 0.72,
-    isolateNet: state.isolateNet,
-    compareMode: state.mode === "layer",
-    compareOffsets,
-    visibleTileIds: state.mode === "3d" ? board.visibleTileIds : null,
-  });
+  return board.renderer.pick(panel, x, y, lastFrameInputs);
 }
 
 async function pickHitAt(clientX, clientY) {
-  if (!panel || !(system || board.renderer)) return null;
+  if (!pickReady()) return null;
   const rect = canvas.getBoundingClientRect();
   const hit = await pickHit((clientX - rect.left) * canvas.width / rect.width, (clientY - rect.top) * canvas.height / rect.height);
   // What a click there would select: the same mapping as selectFeature.

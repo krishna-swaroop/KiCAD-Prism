@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CameraController, DEFAULT_NAVIGATION_SENSITIVITY } from "./camera.js";
+import { projectToViewport } from "./occurrences.js";
 
 test("the camera's easing lands on its target instead of creeping on", () => {
   const camera = new CameraController([-0.05, -0.04, -0.001, 0.05, 0.04, 0.001]);
@@ -223,13 +224,31 @@ test("a camera already past the limit neither jumps nor sticks", () => {
   }
 });
 
-test("the pivot is the pressed point while orbiting, else the focus", () => {
+test("an orbit's pivot stays put on screen while the camera eases, held or let go", () => {
   const bounds = [-0.1, -0.08, -0.001, 0.1, 0.08, 0.001];
   const camera = new CameraController(bounds);
-  assert.deepEqual(camera.pivot(), camera.focus);
+  const pivot = camera.beginOrbitPivot(0.5, -0.3, 1200, 700, false, bounds);
+  const at = () => projectToViewport(camera.matrix(1200, 700), pivot, { x: 0, y: 0, width: 1200, height: 700 });
+  const start = at();
+  for (let frame = 0; frame < 60; frame += 1) {
+    if (frame < 20) camera.orbit(50, 20);
+    if (frame === 20) camera.clearOrbitPivot();
+    camera.update(1 / 60);
+    assert.ok(Math.hypot(at().x - start.x, at().y - start.y) < 0.5, `frame ${frame}`);
+  }
+  // A pan after the orbit still lands on its target.
+  camera.pan(80, 30, 700);
+  for (let frame = 0; frame < 200; frame += 1) camera.update(1 / 60);
+  assert.deepEqual(camera.focus, camera.targetFocus);
+});
+
+test("the pivot is the pressed point while orbiting, else none (the focus)", () => {
+  const bounds = [-0.1, -0.08, -0.001, 0.1, 0.08, 0.001];
+  const camera = new CameraController(bounds);
+  assert.equal(camera.pivot(), null);
   const hit = camera.beginOrbitPivot(0.2, 0.1, 1200, 800, false, bounds);
   camera.orbit(40, 10);
   assert.deepEqual(camera.pivot(), hit);
   camera.pan(5, 5, 800);
-  assert.deepEqual(camera.pivot(), camera.focus);
+  assert.equal(camera.pivot(), null);
 });

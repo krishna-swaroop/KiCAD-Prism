@@ -651,17 +651,19 @@ function barrelSharedFor(device) {
 function auxiliaryPipelineSet(renderer, create, samples = renderer.sampleCount || 1) {
   const { barrelPipelineLayout: layout, barrelModule: module, wallModule } = barrelSharedFor(renderer.device);
   const depthFormat = renderer.depthFormat;
+  // `pick`: 0 colour, 1 pick, 2 pick of the ghosts (PICK_PASS in the shader).
   const makeBarrel = (format, pick) => create({
-    label: `analytic-barrel${pick ? "-pick" : ""}`,
+    label: `analytic-barrel${["", "-pick", "-ghost-pick"][pick]}`,
     layout,
-    vertex: { module, entryPoint: "vs_barrel", constants: { PICK_PASS: pick ? 1 : 0 } },
+    vertex: { module, entryPoint: "vs_barrel", constants: { PICK_PASS: pick } },
     fragment: {
       module,
       entryPoint: pick ? "fs_barrel_pick" : "fs_barrel",
+      constants: pick ? { PICK_PASS: pick } : undefined,
       targets: [{ format }],
     },
     primitive: { topology: "triangle-list", cullMode: "back" },
-    depthStencil: { format: depthFormat, depthWriteEnabled: true, depthCompare: "greater" },
+    depthStencil: { format: depthFormat, depthWriteEnabled: pick !== 2, depthCompare: pick === 2 ? "equal" : "greater" },
     multisample: { count: pick ? 1 : samples },
   });
   const makeWall = (blended) => create({
@@ -674,7 +676,7 @@ function auxiliaryPipelineSet(renderer, create, samples = renderer.sampleCount |
     multisample: { count: samples },
   });
   return {
-    barrelColor: makeBarrel(renderer.format, false),
+    barrelColor: makeBarrel(renderer.format, 0),
     barrelLod: create({
       label: "analytic-barrel-lod",
       layout,
@@ -684,7 +686,8 @@ function auxiliaryPipelineSet(renderer, create, samples = renderer.sampleCount |
       depthStencil: { format: depthFormat, depthWriteEnabled: true, depthCompare: "greater" },
       multisample: { count: samples },
     }),
-    barrelPick: makeBarrel("rg32uint", true),
+    barrelPick: makeBarrel("rg32uint", 1),
+    ghostPick: makeBarrel("rg32uint", 2),
     ghost: create({
       label: "analytic-ghost-barrel",
       layout,
@@ -1238,6 +1241,10 @@ export class AnalyticRenderer {
     }
     pass.setPipeline(pick ? aux.barrelPick : aux.barrelColor);
     this.drawBarrelTiles(pass, 36, pick);
+    if (pick && this.separated) {
+      pass.setPipeline(aux.ghostPick);
+      this.drawBarrelTiles(pass, 36, pick);
+    }
     return 1;
   }
 

@@ -461,27 +461,28 @@ input {
   width: 28px;
   height: 28px;
   padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--panel-raised);
-  color: var(--muted);
+  /* The gizmo sphere's fill and edge, at rest and under the pointer. */
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.14);
+  color: #334155;
   cursor: pointer;
   pointer-events: auto;
 }
 
 #fit-view:hover,
 #fit-view:focus-visible {
-  color: var(--foreground);
+  border-color: rgba(226, 232, 240, 0.34);
+  background: rgba(15, 23, 42, 0.28);
+  color: #0f172a;
 }
 
 #fit-view svg {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   fill: none;
   stroke: currentColor;
   stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 
 #pivot-marker {
