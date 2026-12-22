@@ -217,7 +217,7 @@ fn a_pin_that_goes_nowhere_says_why() {
     let chips: Vec<_> = found.segments[0]
         .parts
         .iter()
-        .map(|p| (p.reference.as_str(), p.number.as_str()))
+        .map(|p| (p.reference.as_str(), p.pins[0].number.as_str()))
         .collect();
     // The pull-down is no way on, and not worth naming.
     assert_eq!(chips, [("U1", "7")]);
@@ -442,4 +442,24 @@ fn a_board_still_being_prepared_leaves_the_trace_pending() {
     // Its revision froze its connectors, so the trace still reaches it, without its chips.
     assert_eq!((found.status, ats(&found).len()), ("pending", 3));
     assert!(found.segments[2].parts.is_empty());
+}
+
+#[test]
+fn a_part_with_many_pins_on_the_net_is_listed_once() {
+    let chip: &[(&str, &str)] = &[("10", "GND"), ("2", "GND"), ("3", "/TX")];
+    let boards = [("a", board(&[("J1", &[("1", "GND")]), ("U1", chip)]))];
+    let found = system(&[place("a")], &[], &boards).net("a", "GND", &[]);
+    let [part] = &found.segments[0].parts[..] else {
+        panic!("one part");
+    };
+    let on: Vec<_> = part.pins.iter().map(|p| p.number.as_str()).collect();
+    assert_eq!((part.reference.as_str(), on), ("U1", vec!["2", "10"]));
+}
+
+#[test]
+fn a_sheets_name_is_matched_only_in_a_path() {
+    let boards = [("a", board(&[("J1", &[("1", "/IO GND/VBUS")])]))];
+    let s = system(&[place("a")], &[], &boards);
+    assert!(s.find("GND").is_empty());
+    assert_eq!(s.find("gnd/vbus").len(), 1);
 }

@@ -1369,7 +1369,7 @@
                     "items": {
                         "$ref": "#/$defs/SystemTracePart"
                     },
-                    "description": "Its active parts, sorted by reference, then number, both in natural order."
+                    "description": "Its active parts, sorted by reference in natural order."
                 },
                 "series": {
                     "type": "array",
@@ -2280,45 +2280,24 @@
                     ],
                     "description": "Its part number; null when it has none."
                 },
-                "number": {
-                    "type": "string",
-                    "description": "The pin on the net."
-                },
-                "name": {
-                    "anyOf": [
-                        {
-                            "type": "string"
-                        },
-                        {
-                            "type": "null"
-                        }
-                    ],
-                    "description": "The pin's name; null when the source has none."
-                },
-                "type": {
-                    "anyOf": [
-                        {
-                            "type": "string"
-                        },
-                        {
-                            "type": "null"
-                        }
-                    ],
-                    "description": "The pin's electrical type; null when the source has none."
-                },
                 "dnp": {
                     "type": "boolean",
                     "description": "Whether it is left off the board."
+                },
+                "pins": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemTracePartPin"
+                    },
+                    "description": "Its pins on the net, sorted by number in natural order."
                 }
             },
             "required": [
                 "ref",
                 "value",
                 "mpn",
-                "number",
-                "name",
-                "type",
-                "dnp"
+                "dnp",
+                "pins"
             ],
             "unevaluatedProperties": {
                 "not": {}
@@ -2745,6 +2724,46 @@
                 "not": {}
             },
             "description": "Where and why a trace ends."
+        },
+        "SystemTracePartPin": {
+            "type": "object",
+            "properties": {
+                "number": {
+                    "type": "string",
+                    "description": "Its number."
+                },
+                "name": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Its name; null when the source has none."
+                },
+                "type": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Its electrical type; null when the source has none."
+                }
+            },
+            "required": [
+                "number",
+                "name",
+                "type"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A pin of an active part."
         },
         "SystemTraceStopReason": {
             "type": "string",

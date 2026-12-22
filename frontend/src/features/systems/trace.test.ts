@@ -1,0 +1,57 @@
+import { describe, expect, it } from "vitest";
+
+import { connectionName, type SystemDocument, type TraceSegment } from "./api";
+import { boardUrl, readTraceParams, sheetTrace, traceTree, withTrace } from "./trace";
+
+const via = (id: string, path = "") => ({ id, kind: "mate" as const, path });
+const pin = (conn: string, number: string, to: [number, string, string, ReturnType<typeof via>][] = []) => ({
+  conn, number, schematicNet: null, to: to.map(([segment, c, n, connection]) => ({ segment, conn: c, number: n, connection })), stop: null,
+});
+const reached = (segment: number) => ({ segment, connection: via("m1"), part: null, a: { conn: "J1", number: "1" }, b: { conn: "J2", number: "9" }, pins: 1 });
+const segment = (at: string, pins: ReturnType<typeof pin>[], from: number | null = null): TraceSegment => ({
+  at, name: at, source: { projectId: "p 1", commit: "abc" }, within: [], net: "/CAN_P", from: from === null ? null : reached(from), pins, parts: [], series: [],
+});
+
+const document = {
+  occurrences: [{ id: "a" }, { id: "p" }, { id: "b" }],
+  connections: [
+    { id: "m1", kind: "mate", a: { occ: "a", conn: "J1" }, b: { occ: "p", conn: "PORT" } },
+    { id: "m2", kind: "mate", a: { occ: "b", conn: "J1" }, b: { occ: "a", conn: "J3" } },
+  ],
+} as unknown as SystemDocument;
+
+describe("sheetTrace", () => {
+  it("lights the wires, connectors and pins on the net, and only those", () => {
+    const lit = sheetTrace([segment("a", [pin("J1", "4", [[1, "J2", "9", via("m1")]]), pin("J7", "2")])], document);
+    expect([...lit.ids].sort()).toEqual(["a", "m1"]);
+    expect([...lit.connectors].sort()).toEqual(["a/J1", "a/J7"]);
+    expect([...lit.pins].sort()).toEqual(["a/J1/4", "a/J7/2"]);
+  });
+
+  it("lights a package by the port the net enters, not by a connection of the same id inside it", () => {
+    const lit = sheetTrace([segment("p/x", [pin("J2", "9", [[0, "J1", "4", via("m1")]]), pin("J5", "1", [[2, "J1", "1", via("m2", "p")]])])], document);
+    expect([...lit.ids].sort()).toEqual(["m1", "p"]);
+    expect([...lit.pins]).toEqual(["p/PORT/9"]);
+  });
+});
+
+it("lists each board under the one it was reached from", () => {
+  const order = traceTree([segment("a", []), segment("b", [], 0), segment("c", [], 0), segment("d", [], 1)]);
+  expect(order.map((o) => `${o.segment.at}${o.depth}`)).toEqual(["a0", "b1", "d2", "c1"]);
+});
+
+it("keeps a trace in the URL beside the rest of the page's state", () => {
+  const request = { start: { at: "p/x", net: "/A,B&C" }, through: ["x/R1", "x/R2"] };
+  const params = withTrace(new URLSearchParams("select=m1&through=old"), request);
+  expect(params.get("select")).toBe("m1");
+  expect(readTraceParams(new URLSearchParams(params.toString()))).toEqual(request);
+  expect(withTrace(params, null).toString()).toBe("select=m1");
+  expect(readTraceParams(new URLSearchParams("at=a&conn=J1"))).toBeNull();
+});
+
+it("opens a hop on its part, with its net, at the pinned commit", () => {
+  const url = new URL(boardUrl(segment("a", []), "sch", "J2")!, "http://x");
+  expect(url.pathname).toBe("/project/p%201");
+  expect(Object.fromEntries(url.searchParams)).toEqual({ section: "visualizers", tab: "sch", commit: "abc", sel: "J2", nets: "%2FCAN_P" });
+  expect(connectionName("m1")).toBe("M1");
+});

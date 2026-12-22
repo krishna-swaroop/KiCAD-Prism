@@ -16,6 +16,7 @@ import {
 import { connectorOf, refusal } from "./sheet/rules";
 import { SheetSvg } from "./sheet/sheet-svg";
 import { SCH } from "./sheet/theme";
+import type { SheetTrace } from "./trace";
 import { useSubportPick } from "./sheet/use-subport-pick";
 import { useSvgViewport, type SvgCamera } from "./use-svg-viewport";
 
@@ -50,6 +51,8 @@ export interface SystemSheetProps {
   document: SystemDocument;
   view: SystemView;
   selected: string | null;
+  /** The net being followed: what is on it is lit, the rest fades. */
+  trace: SheetTrace | null;
   onSelect: (id: string | null) => void;
   tool: SheetTool;
   onTool: (tool: SheetTool) => void;
@@ -326,7 +329,7 @@ export function SystemSheet(props: SystemSheetProps) {
       }}
       onContextMenu={openMenu}>
       <svg width="100%" height="100%" viewBox={viewBox} className="block">
-        <SheetSvg geometry={geometry} title={props.name} revision={props.revision} selected={selected}
+        <SheetSvg geometry={geometry} title={props.name} revision={props.revision} selected={selected} trace={props.trace}
           hot={hover ? endKey(hover) : draft ? endKey(draft.from) : null} drawing={drawing} targets={targets}
           picked={picked ? { key: connectorKey(picked.occ, picked.conn), pins: new Set(picked.pins) } : null} />
         {placing && cursor ? <PlaceGhost at={cursor} label={placing} /> : null}

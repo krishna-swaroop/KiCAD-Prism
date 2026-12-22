@@ -149,6 +149,56 @@ export interface SystemPart { reference: string; value: string; mpn: string | nu
 export interface SystemAddable { kind: OccurrenceKind; name: string; detail: string | null; source: Source | null }
 export interface SystemRevision { number: number; label: string; exportedBy: string; exportedAt: string }
 
+/** Where a trace starts: a board's net, or a connector and pin. `at` is occurrence ids joined by `/`. */
+export interface TraceStart { at: string; net?: string | null; conn?: string | null; pin?: string | null }
+
+export interface NetHit { start: TraceStart; label: string; board: string[]; names: string[]; boards: number; pins: number }
+
+/** `path` is the package a connection is drawn in; empty on this sheet. */
+export interface TraceConnection { id: string; kind: ConnectionKind; path: string }
+
+export interface TraceStop {
+  reason: "unconnected" | "unmapped" | "exported" | "restricted" | "pending" | "failed" | "missing";
+  at: string | null;
+}
+
+export interface TracePin {
+  conn: string;
+  number: string;
+  /** The schematic's net, when the copper has the pin on another. */
+  schematicNet: string | null;
+  to: { segment: number; conn: string; number: string; connection: TraceConnection }[];
+  stop: TraceStop | null;
+}
+
+export interface TracePart { ref: string; value: string | null; mpn: string | null; dnp: boolean; pins: { number: string; name: string | null }[] }
+/** A two-pin part a trace can go on through; `segment` once it has. */
+export interface TraceSeries { id: string; ref: string; value: string | null; dnp: boolean; net: string; segment: number | null }
+
+/** One net on one board. */
+export interface TraceSegment {
+  at: string;
+  name: string;
+  source: Source;
+  within: { name: string; revision: number | null }[];
+  net: string | null;
+  from: {
+    segment: number;
+    connection: TraceConnection | null;
+    part: string | null;
+    a: { conn: string; number: string };
+    b: { conn: string; number: string };
+    pins: number;
+  } | null;
+  pins: TracePin[];
+  parts: TracePart[];
+  series: TraceSeries[];
+}
+
+interface Derived { status: "ready" | "pending"; retryAfterSeconds: number | null }
+export interface SystemTrace extends Derived { names: string[]; segments: TraceSegment[] }
+export interface SystemPlacement { systemId: string; system: string; at: string; path: string[] }
+
 export interface PinChange { pin: string; from: string | null; to: string | null }
 
 export interface ConnectorChange {
@@ -212,6 +262,19 @@ export function applyOps(id: string, etag: string, ops: Op[]): Promise<SystemRec
 
 export function readView(id: string, signal?: AbortSignal): Promise<SystemView> {
   return fetchJson(at(id, "/view"), { signal }, "Could not load the boards");
+}
+
+export function searchNets(id: string, q: string, signal?: AbortSignal): Promise<Derived & { nets: NetHit[]; total: number }> {
+  return fetchJson(at(id, `/nets?${new URLSearchParams({ q })}`), { signal }, "Could not search nets");
+}
+
+/** `query` is the trace's part of the page's URL, which the API takes as it is. */
+export function readTrace(id: string, query: string, signal?: AbortSignal): Promise<SystemTrace> {
+  return fetchJson(at(id, `/trace?${query}`), { signal }, "Could not trace the net");
+}
+
+export function listPlacements(project: string, signal?: AbortSignal): Promise<{ items: SystemPlacement[] }> {
+  return fetchJson(`/api/systems/placements?${new URLSearchParams({ project })}`, { signal }, "Could not load systems");
 }
 
 export function readChanges(id: string, signal?: AbortSignal): Promise<{ changes: SystemChange[] }> {

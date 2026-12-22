@@ -1425,17 +1425,23 @@ model SystemTracePart {
   /** Its part number; null when it has none. */
   mpn: string | null;
 
-  /** The pin on the net. */
-  number: string;
-
-  /** The pin's name; null when the source has none. */
-  name: string | null;
-
-  /** The pin's electrical type; null when the source has none. */
-  type: string | null;
-
   /** Whether it is left off the board. */
   dnp: boolean;
+
+  /** Its pins on the net, sorted by number in natural order. */
+  pins: SystemTracePartPin[];
+}
+
+/** A pin of an active part. */
+model SystemTracePartPin {
+  /** Its number. */
+  number: string;
+
+  /** Its name; null when the source has none. */
+  name: string | null;
+
+  /** Its electrical type; null when the source has none. */
+  type: string | null;
 }
 
 /** A two-pin part between a segment's net and another signal of the board. */
@@ -1485,7 +1491,7 @@ model SystemTraceSegment {
   /** Its connector pins, sorted by reference, then number, both in natural order. */
   pins: SystemTracePin[];
 
-  /** Its active parts, sorted by reference, then number, both in natural order. */
+  /** Its active parts, sorted by reference in natural order. */
   parts: SystemTracePart[];
 
   /** The series parts it could go on through, sorted by reference in natural order. */

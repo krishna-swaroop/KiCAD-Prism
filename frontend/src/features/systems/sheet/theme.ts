@@ -7,6 +7,7 @@
 export const SCH = {
   background: "rgb(194, 194, 194)",
   sheetBackground: "rgb(255, 255, 255)",
+  brightened: "rgb(255, 0, 255)",
   bus: "rgb(0, 0, 132)",
   componentBody: "rgb(255, 255, 194)",
   componentOutline: "rgb(132, 0, 0)",

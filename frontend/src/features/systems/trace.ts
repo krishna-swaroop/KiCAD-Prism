@@ -1,0 +1,89 @@
+/** A trace on the page: which net it follows (kept in the URL) and what it lights on the sheet. */
+import { buildViewStateParams } from "@/lib/view-state-url";
+
+import { connectorKey, type SystemDocument, type TraceSegment, type TraceStart } from "./api";
+
+export interface TraceRequest {
+  start: TraceStart;
+  /** Series parts it goes on through. */
+  through: string[];
+}
+
+const KEYS = ["at", "net", "conn", "pin", "through"] as const;
+
+export function readTraceParams(params: URLSearchParams): TraceRequest | null {
+  const [at, net, conn, pin] = KEYS.map((key) => params.get(key));
+  if (!at) return null;
+  const through = params.getAll("through");
+  if (conn && pin) return { start: { at, conn, pin }, through };
+  return net ? { start: { at, net }, through } : null;
+}
+
+/** `params` with the trace replaced, or dropped. */
+export function withTrace(params: URLSearchParams, request: TraceRequest | null): URLSearchParams {
+  const next = new URLSearchParams(params);
+  for (const key of KEYS) next.delete(key);
+  if (!request) return next;
+  for (const key of ["at", "net", "conn", "pin"] as const) {
+    const value = request.start[key];
+    if (value) next.set(key, value);
+  }
+  for (const id of request.through) next.append("through", id);
+  return next;
+}
+
+/** What a trace lights on the sheet. */
+export interface SheetTrace {
+  /** Blocks, connections. */
+  ids: ReadonlySet<string>;
+  /** Connectors: `occ/conn`. */
+  connectors: ReadonlySet<string>;
+  /** Pins: `occ/conn/number`. */
+  pins: ReadonlySet<string>;
+}
+
+/** A board inside a package lights the package, and the port the trace goes in by. */
+export function sheetTrace(segments: TraceSegment[], document: SystemDocument): SheetTrace {
+  const [ids, connectors, pins] = [new Set<string>(), new Set<string>(), new Set<string>()];
+  const connections = new Map((document.connections ?? []).map((c) => [c.id, c]));
+  const light = (occ: string, conn: string, number: string) => {
+    connectors.add(connectorKey(occ, conn));
+    pins.add(`${connectorKey(occ, conn)}/${number}`);
+  };
+  for (const segment of segments) {
+    const [own, ...inner] = segment.at.split("/");
+    ids.add(own);
+    for (const pin of segment.pins) {
+      if (!inner.length) light(own, pin.conn, pin.number);
+      for (const far of pin.to) {
+        const connection = far.connection.path === "" ? connections.get(far.connection.id) : undefined;
+        if (!connection) continue;
+        ids.add(connection.id);
+        const near = [connection.a, connection.b].find((e) => e.occ === own && (inner.length > 0 || e.conn === pin.conn));
+        if (near) light(near.occ, near.conn, pin.number);
+      }
+    }
+  }
+  return { ids, connectors, pins };
+}
+
+/** Segments in reading order, each followed by what was reached from it, with how deep it is. */
+export function traceTree(segments: TraceSegment[]): { segment: TraceSegment; index: number; depth: number }[] {
+  const out: { segment: TraceSegment; index: number; depth: number }[] = [];
+  const visit = (index: number, depth: number) => {
+    out.push({ segment: segments[index], index, depth });
+    segments.forEach((s, i) => { if (s.from?.segment === index) visit(i, depth + 1); });
+  };
+  if (segments.length) visit(0, 0);
+  return out;
+}
+
+/** The net on that board, at the commit the system pins, on a part when one is named. */
+export function boardUrl(segment: TraceSegment, tab: "sch" | "pcb", part?: string): string | null {
+  const { projectId, commit } = segment.source;
+  if (!projectId) return null;
+  const params = buildViewStateParams({
+    section: "visualizers", tab, commit, sel: part ? [part] : undefined, nets: segment.net ? [segment.net] : undefined,
+  });
+  return `/project/${encodeURIComponent(projectId)}?${params}`;
+}

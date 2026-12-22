@@ -74,6 +74,7 @@ import { registerProjectViewerState } from "@/lib/project-viewer-state";
 import { applyViewState } from "@/lib/view-state-apply";
 import { isAbortError } from "@/lib/jobs";
 import { buildViewStateParams, parseViewState } from "@/lib/view-state-url";
+import { TraceInSystem } from "@/features/systems/trace-in-system";
 import {
     projectAssemblyState,
     physicalVisibility,
@@ -1713,6 +1714,7 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
                                 highlightedNets={highlightsVisibleInActiveView ? highlightedNetEntries : undefined}
                                 onInspectHighlightedNet={inspectHighlighted}
                                 onRemoveHighlightedNet={removeHighlighted}
+                                netAction={(net) => <TraceInSystem projectId={projectId} net={net} />}
                                 onOpenChange={(open) => {
                                     if (!open) dispatchMode({ type: "rail", tab: null });
                                 }}

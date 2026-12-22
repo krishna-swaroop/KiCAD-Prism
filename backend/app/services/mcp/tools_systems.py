@@ -277,6 +277,12 @@ def _nets(arguments: dict[str, Any], found: dict[str, Any]) -> Output:
          items(n.get("names") or []), n.get("boards"), n.get("pins")] for n in found.get("nets") or []])
 
 
+def _part(part: dict[str, Any]) -> str:
+    pins = part["pins"]
+    on = [f"{part['ref']}.{pins[0]['number']}", pins[0].get("name")] if len(pins) == 1 else [f"{part['ref']} {len(pins)} pins"]
+    return " ".join(filter(None, [*on, "DNP" if part.get("dnp") else None]))
+
+
 def _trace(arguments: dict[str, Any], trace: dict[str, Any]) -> Output:
     out = Output()
     out.scalar("status", trace.get("status"))
@@ -288,8 +294,7 @@ def _trace(arguments: dict[str, Any], trace: dict[str, Any]) -> Output:
         names = [*(w["name"] for w in segment.get("within") or []), segment.get("name")]
         reached.append([index, came.get("segment"), by, pin, segment.get("at"), " / ".join(names), segment.get("net"),
                         items(f"{p['conn']}.{p['number']}" for p in segment.get("pins") or []),
-                        items(" ".join(filter(None, (f"{p['ref']}.{p['number']}", p.get("name"), "DNP" if p.get("dnp") else None)))
-                              for p in segment.get("parts") or [])])
+                        items(_part(p) for p in segment.get("parts") or [])])
         grouped: dict[tuple[Any, ...], list[str]] = {}
         for p in segment.get("pins") or []:
             if stop := p.get("stop"):

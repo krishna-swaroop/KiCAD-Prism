@@ -448,8 +448,8 @@ def _system_cases() -> list[Case]:
                               "b": {"conn": "J2", "number": "4"}, "pins": 1} if n else None,
                      "pins": [{"conn": f"J{j}", "number": "4", "name": "4", "type": "passive", "schematicNet": None, "to": [],
                                "stop": {"reason": "unconnected", "at": None}} for j in range(1, 5)],
-                     "parts": [{"ref": "U4", "value": "TCAN1042", "mpn": "TCAN1042", "number": "7", "name": "CANH",
-                                "type": "bidirectional", "dnp": False}],
+                     "parts": [{"ref": "U4", "value": "TCAN1042", "mpn": "TCAN1042", "dnp": False,
+                                "pins": [{"number": "7", "name": "CANH", "type": "bidirectional"}]}],
                      "series": [{"id": f"u{n}/R{r}", "ref": f"R{r}", "value": "0", "dnp": False, "net": f"/CAN{n}_P_R",
                                  "segment": None} for r in range(2)]} for n in range(boards)]
         guarded = {"system_id": system_id, "etag": etag}

@@ -11,9 +11,9 @@ import { formatDate } from "@/lib/format-date";
 
 import {
   connectionName, connectorKey, listRevisions, nextId, usedIds,
-  type ConnectionEnd, type Op, type SystemDocument, type SystemRecord, type SystemView, type ViewConnector, type ViewOccurrence,
+  type ConnectionEnd, type Op, type SystemDocument, type SystemRecord, type SystemView, type TraceStart, type ViewConnector, type ViewOccurrence,
 } from "./api";
-import { PinMap } from "./pin-map";
+import { ConnectorPins, PinMap } from "./pin-map";
 import { connectorOf, endName } from "./sheet/rules";
 
 interface RailProps {
@@ -22,6 +22,7 @@ interface RailProps {
   selected: string | null;
   canEdit: boolean;
   onSelect: (id: string | null) => void;
+  onTrace: (start: TraceStart) => void;
   onApply: (ops: Op[]) => void;
   onDelete: (id: string) => void;
 }
@@ -174,7 +175,7 @@ function BlockPanel({ record: { document }, board, canEdit, onSelect, onApply, o
   );
 }
 
-function ConnectorPanel({ record: { document }, view, board, connector, canEdit, onSelect, onApply }: RailProps & { board: ViewOccurrence; connector: ViewConnector }) {
+function ConnectorPanel({ record: { document }, view, board, connector, canEdit, onSelect, onTrace, onApply }: RailProps & { board: ViewOccurrence; connector: ViewConnector }) {
   const here = (e: { occ: string; conn: string }) => e.occ === board.id && e.conn === connector.name;
   const connections = view.connections.filter((c) => here(c.a) || here(c.b));
   const subports = (document.subports ?? []).filter(here);
@@ -216,6 +217,11 @@ function ConnectorPanel({ record: { document }, view, board, connector, canEdit,
           ))}
         </Section>
       ) : null}
+      {connector.pins.length > 0 ? (
+        <Section title="Nets">
+          <ConnectorPins pins={connector.pins} onTrace={(pin) => onTrace({ at: board.id, conn: connector.name, pin })} />
+        </Section>
+      ) : null}
     </>
   );
 }
@@ -224,7 +230,7 @@ const BASIS: Record<string, string> = {
   geometry: "Pin positions", "pin-map": "Catalog", system: "Set here",
 };
 
-function ConnectionPanel({ record: { document }, view, id, canEdit, onSelect, onApply, onDelete }: RailProps & { id: string }) {
+function ConnectionPanel({ record: { document }, view, id, canEdit, onSelect, onTrace, onApply, onDelete }: RailProps & { id: string }) {
   const connection = view.connections.find((c) => c.id === id)!;
   const names = { a: endName(document, connection.a), b: endName(document, connection.b) };
   const select = (end: ConnectionEnd) => onSelect(end.subport ?? connectorKey(end.occ, end.conn));
@@ -249,7 +255,8 @@ function ConnectionPanel({ record: { document }, view, id, canEdit, onSelect, on
         ) : null}
       </Section>
       <Section>
-        <PinMap connection={connection} names={names} canEdit={canEdit} onMap={(mapping) => onApply([{ op: "set-mapping", id, mapping }])} />
+        <PinMap connection={connection} names={names} canEdit={canEdit} onMap={(mapping) => onApply([{ op: "set-mapping", id, mapping }])}
+          onTrace={(pin) => onTrace({ at: connection.a.occ, conn: connection.a.conn, pin })} />
       </Section>
       <DeleteButton canEdit={canEdit} onClick={() => onDelete(id)} />
     </>

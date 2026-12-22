@@ -3806,10 +3806,8 @@ pub struct SystemTraceFar {
 ///  "required": [
 ///    "dnp",
 ///    "mpn",
-///    "name",
-///    "number",
+///    "pins",
 ///    "ref",
-///    "type",
 ///    "value"
 ///  ],
 ///  "properties": {
@@ -3828,35 +3826,16 @@ pub struct SystemTraceFar {
 ///        }
 ///      ]
 ///    },
-///    "name": {
-///      "description": "The pin's name; null when the source has none.",
-///      "oneOf": [
-///        {
-///          "type": "string"
-///        },
-///        {
-///          "type": "null"
-///        }
-///      ]
-///    },
-///    "number": {
-///      "description": "The pin on the net.",
-///      "type": "string"
+///    "pins": {
+///      "description": "Its pins on the net, sorted by number in natural order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemTracePartPin"
+///      }
 ///    },
 ///    "ref": {
 ///      "description": "Its reference.",
 ///      "type": "string"
-///    },
-///    "type": {
-///      "description": "The pin's electrical type; null when the source has none.",
-///      "oneOf": [
-///        {
-///          "type": "string"
-///        },
-///        {
-///          "type": "null"
-///        }
-///      ]
 ///    },
 ///    "value": {
 ///      "description": "Its value; null when it has none.",
@@ -3884,15 +3863,66 @@ pub struct SystemTracePart {
     pub value: ::std::option::Option<::std::string::String>,
     ///Its part number; null when it has none.
     pub mpn: ::std::option::Option<::std::string::String>,
-    ///The pin on the net.
-    pub number: ::std::string::String,
-    ///The pin's name; null when the source has none.
-    pub name: ::std::option::Option<::std::string::String>,
-    ///The pin's electrical type; null when the source has none.
-    #[serde(rename = "type")]
-    pub type_: ::std::option::Option<::std::string::String>,
     ///Whether it is left off the board.
     pub dnp: bool,
+    ///Its pins on the net, sorted by number in natural order.
+    pub pins: ::std::vec::Vec<SystemTracePartPin>,
+}
+///A pin of an active part.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A pin of an active part.",
+///  "type": "object",
+///  "required": [
+///    "name",
+///    "number",
+///    "type"
+///  ],
+///  "properties": {
+///    "name": {
+///      "description": "Its name; null when the source has none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "number": {
+///      "description": "Its number.",
+///      "type": "string"
+///    },
+///    "type": {
+///      "description": "Its electrical type; null when the source has none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemTracePartPin {
+    ///Its number.
+    pub number: ::std::string::String,
+    ///Its name; null when the source has none.
+    pub name: ::std::option::Option<::std::string::String>,
+    ///Its electrical type; null when the source has none.
+    #[serde(rename = "type")]
+    pub type_: ::std::option::Option<::std::string::String>,
 }
 ///A connector pin on a segment.
 ///
@@ -4208,7 +4238,7 @@ pub struct SystemTraceResult {
 ///      ]
 ///    },
 ///    "parts": {
-///      "description": "Its active parts, sorted by reference, then number, both in natural order.",
+///      "description": "Its active parts, sorted by reference in natural order.",
 ///      "type": "array",
 ///      "items": {
 ///        "$ref": "#/$defs/SystemTracePart"
@@ -4263,7 +4293,7 @@ pub struct SystemTraceSegment {
     pub from: ::std::option::Option<SystemTraceReached>,
     ///Its connector pins, sorted by reference, then number, both in natural order.
     pub pins: ::std::vec::Vec<SystemTracePin>,
-    ///Its active parts, sorted by reference, then number, both in natural order.
+    ///Its active parts, sorted by reference in natural order.
     pub parts: ::std::vec::Vec<SystemTracePart>,
     ///The series parts it could go on through, sorted by reference in natural order.
     pub series: ::std::vec::Vec<SystemTraceSeries>,

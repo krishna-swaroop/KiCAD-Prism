@@ -101,7 +101,7 @@ def _trace(client: Any, args: argparse.Namespace) -> int:
         stops = [f"{p['conn']}.{p['number']} {p['stop']['reason']}" for p in segment["pins"] if p.get("stop")]
         rows.append([index, reached.get("segment"), via, " / ".join([*(w["name"] for w in segment["within"]), segment["name"]]),
                      segment["net"], " ".join(f"{p['conn']}.{p['number']}" for p in segment["pins"]),
-                     " ".join(f"{p['ref']}.{p['number']}" for p in segment["parts"]), "; ".join(stops),
+                     " ".join(p["ref"] for p in segment["parts"]), "; ".join(stops),
                      " ".join(s["id"] for s in segment["series"] if s["segment"] is None)])
     return _show(args, trace, ["#", "FROM", "VIA", "BOARD", "NET", "PINS", "PARTS", "STOPS", "SERIES"], rows)
 

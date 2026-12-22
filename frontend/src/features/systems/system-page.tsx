@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, GitPullRequestArrow, Loader2, Redo2, Undo2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ArrowLeft, GitPullRequestArrow, Loader2, Redo2, Search, Undo2 } from "lucide-react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -14,14 +14,18 @@ import { AddPalette } from "./add-palette";
 import { freeName, nextId, usedIds, type Op, type SystemAddable, type SystemDocument } from "./api";
 import { ChangeReview } from "./change-review";
 import { ExportDialog } from "./export-dialog";
+import { NetPalette } from "./net-palette";
 import { ProblemsPanel } from "./problems-panel";
 import { clearSpot } from "./sheet/rules";
 import { sheetGeometry, type Point } from "./sheet/geometry";
 import { sourceUrl, SystemRail } from "./system-rail";
 import { SystemSheet, type SheetTool } from "./system-sheet";
-import { useSystem } from "./use-system";
+import { readTraceParams, sheetTrace, withTrace, type TraceRequest } from "./trace";
+import { TracePanel } from "./trace-panel";
+import { useSystem, useTrace } from "./use-system";
 
 const UNDO_KEYS = shortcutKeys("mod+z").join(" ");
+const FIND_KEYS = shortcutKeys("mod+f").join(" ");
 const REDO_KEYS = shortcutKeys("mod+shift+z").join(" ");
 
 /** The ops that delete a selection: a block goes with its connections and exports, a sub-port with what uses it. */
@@ -58,6 +62,10 @@ export function SystemPage({ user }: { user: User | null }) {
     return next;
   }, { replace: true }), [setParams]);
   const { copy, record, view, saving, failure, notice, canUndo, canRedo, error, changes } = useSystem(systemId);
+  const request = useMemo(() => readTraceParams(params), [params]);
+  const follow = useCallback((next: TraceRequest | null) => setParams((now) => withTrace(now, next)), [setParams]);
+  const { trace, error: untraced } = useTrace(systemId, record?.etag ?? null, request);
+  const [finding, setFinding] = useState(false);
   const [tool, setTool] = useState<SheetTool>("select");
   const [adding, setAdding] = useState(false);
   const [placing, setPlacing] = useState<SystemAddable | null>(null);
@@ -69,6 +77,7 @@ export function SystemPage({ user }: { user: User | null }) {
   const [cancelled, setCancelled] = useState(0);
   const canEdit = canManageProjects(user?.role);
   const document = record?.document;
+  const lit = useMemo(() => (trace && document ? sheetTrace(trace.segments, document) : null), [trace, document]);
 
   useEffect(() => { if (notice) toast.error(notice.message); }, [notice]);
 
@@ -86,6 +95,7 @@ export function SystemPage({ user }: { user: User | null }) {
     { combo: "b", handler: edits(() => pickTool("mate")) },
     { combo: "e", handler: edits(() => pickTool("export")) },
     { combo: "a", handler: edits(() => setAdding(true)) },
+    { combo: "mod+f", handler: () => setFinding(true) },
     { combo: "f", handler: () => setFit((n) => n + 1) },
     { combo: "shift+f", handler: () => setZoom((n) => n + 1) },
     { combo: "mod+z", handler: copy.undo },
@@ -95,7 +105,8 @@ export function SystemPage({ user }: { user: User | null }) {
     { combo: "escape", handler: () => {
       setCancelled((n) => n + 1);
       if (placing || tool !== "select") pickTool("select");
-      else select(null);
+      else if (selected) select(null);
+      else if (request) follow(null);
     } },
   ]);
 
@@ -127,6 +138,7 @@ export function SystemPage({ user }: { user: User | null }) {
         <h1 className="truncate text-sm font-semibold">{record.name}</h1>
         <span className="shrink-0 text-xs text-muted-foreground">{revision}</span>
         <div className="ml-auto flex items-center gap-1.5">
+          <Button variant="outline" size="sm" title={FIND_KEYS} onClick={() => setFinding(true)}><Search /> Find net</Button>
           {view.status === "pending" ? <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" /> Reading boards</span> : null}
           {failure ? (
             <span role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
@@ -146,7 +158,7 @@ export function SystemPage({ user }: { user: User | null }) {
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
           <SystemSheet key={systemId} systemId={systemId} name={record.name} revision={revision} document={document} view={view}
-            selected={selected} onSelect={select} tool={tool} onTool={setTool} canEdit={canEdit} cancelled={cancelled}
+            selected={selected} trace={lit} onSelect={select} tool={tool} onTool={setTool} canEdit={canEdit} cancelled={cancelled}
             placing={placing?.name ?? null} onPlace={place} onAdd={() => setAdding(true)}
             onMove={(id, at) => layout(id, at)}
             onConnect={(kind, a, b) => {
@@ -180,12 +192,17 @@ export function SystemPage({ user }: { user: User | null }) {
         <ResizablePanel side="right" storageKey="prism.system.rail" defaultWidth={340} minWidth={280} maxWidth={640} aria-label="Selection"
           className="bg-card">
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <SystemRail record={record} view={view} selected={selected} canEdit={canEdit} onSelect={select}
-              onApply={copy.apply} onDelete={remove} />
+            {request ? (
+              <TracePanel request={request} trace={trace} error={untraced} onSelect={show} onTrace={follow} onClose={() => follow(null)} />
+            ) : (
+              <SystemRail record={record} view={view} selected={selected} canEdit={canEdit} onSelect={select}
+                onTrace={(start) => follow({ start, through: [] })} onApply={copy.apply} onDelete={remove} />
+            )}
           </div>
         </ResizablePanel>
       </div>
       <AddPalette open={adding} onOpenChange={setAdding} systemId={systemId} onPick={(item) => { setTool("select"); setPlacing(item); }} />
+      <NetPalette open={finding} onOpenChange={setFinding} systemId={systemId} etag={record.etag} onPick={(start) => follow({ start, through: [] })} />
       <ChangeReview open={reviewing} onOpenChange={setReviewing} changes={changes} canEdit={canEdit}
         onAccept={(change) => copy.apply([change.accept])} onSelect={show} />
       {exporting ? <ExportDialog record={record} onOpenChange={setExporting} /> : null}

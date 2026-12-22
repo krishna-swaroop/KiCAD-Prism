@@ -5,6 +5,7 @@ import {
   type SheetPin, type SheetWire,
 } from "./geometry";
 import { connectionName } from "../api";
+import type { SheetTrace } from "../trace";
 import { SCH } from "./theme";
 
 const FONT = "Inter, ui-sans-serif, sans-serif";
@@ -31,8 +32,11 @@ const BUS = 0.1524 * 4;
 const SELECT = "#2563eb";
 const PICKED = "rgba(37, 99, 235, 0.18)";
 
+/** What is off the followed net stays readable behind it. */
+const fade = (trace: SheetTrace | null, lit = false) => (trace && !lit ? 0.25 : undefined);
+
 /** A connector's bus: the trunk, then per row a 45° entry, wire, pin number and net label; members carry their sub-port's colour. */
-function Bus({ bus, picked }: { bus: SheetBus; picked: ReadonlySet<string> }) {
+function Bus({ bus, picked, trace }: { bus: SheetBus; picked: ReadonlySet<string>; trace: SheetTrace | null }) {
   const dir = bus.side === "right" ? 1 : -1;
   const x0 = bus.trunk[1].x;
   return (
@@ -41,16 +45,18 @@ function Bus({ bus, picked }: { bus: SheetBus; picked: ReadonlySet<string> }) {
         <rect key={`pick-${e.pin}`} x={Math.min(x0, e.outer) - 0.4} y={e.y - PITCH / 2 - 0.3}
           width={Math.abs(e.outer - x0) + 0.8} height={PITCH} fill={PICKED} />
       ) : null))}
-      <polyline points={bus.trunk.map((p) => `${p.x},${p.y}`).join(" ")} fill="none" stroke={SCH.bus} strokeWidth={BUS}
+      <polyline opacity={fade(trace, trace?.connectors.has(`${bus.occ}/${bus.conn}`))} points={bus.trunk.map((p) => `${p.x},${p.y}`).join(" ")} fill="none" stroke={SCH.bus} strokeWidth={BUS}
         strokeLinejoin="round" />
-      {bus.entries.map((e) => (
-        <g key={e.pin} data-entry={e.pin}>
+      {bus.entries.map((e) => {
+        const lit = trace?.pins.has(`${bus.occ}/${bus.conn}/${e.pin}`) ?? false;
+        return (
+        <g key={e.pin} data-entry={e.pin} opacity={fade(trace, lit)}>
           {e.colour ? (
             <line x1={x0 - dir * 0.55} y1={e.y - GRID / 2} x2={x0 - dir * 0.55} y2={e.y + GRID / 2} stroke={e.colour} strokeWidth={0.55} />
           ) : null}
           <line x1={e.entry[0].x} y1={e.entry[0].y} x2={e.entry[1].x} y2={e.entry[1].y} stroke={SCH.bus} strokeWidth={STROKE * 1.5} />
-          <line x1={e.entry[1].x} y1={e.y} x2={e.labelAt.x - dir * 0.3} y2={e.y} stroke={SCH.wire} strokeWidth={WIRE} />
-          <Text at={{ x: e.labelAt.x, y: e.y - 0.3 }} fill={e.colour ?? SCH.labelLocal} weight={e.colour ? 500 : 400}
+          <line x1={e.entry[1].x} y1={e.y} x2={e.labelAt.x - dir * 0.3} y2={e.y} stroke={lit ? SCH.brightened : SCH.wire} strokeWidth={lit ? WIRE * 2 : WIRE} />
+          <Text at={{ x: e.labelAt.x, y: e.y - 0.3 }} fill={lit ? SCH.brightened : e.colour ?? SCH.labelLocal} weight={e.colour ? 500 : 400}
             anchor={dir > 0 ? "start" : "end"}>
             {e.label}
           </Text>
@@ -59,7 +65,8 @@ function Bus({ bus, picked }: { bus: SheetBus; picked: ReadonlySet<string> }) {
             {e.pin}
           </Text>
         </g>
-      ))}
+        );
+      })}
     </g>
   );
 }
@@ -69,7 +76,8 @@ function Bus({ bus, picked }: { bus: SheetBus; picked: ReadonlySet<string> }) {
  * its colour, the pin count on its wire like a pin number. Open, a column beside the net labels
  * with a dashed tick and dot on each member; folded, a 45° entry off the trunk.
  */
-function Group({ group, selected, hot }: { group: SheetGroup; selected: boolean; hot: boolean }) {
+function Group({ group, selected, hot, trace }: { group: SheetGroup; selected: boolean; hot: boolean; trace: SheetTrace | null }) {
+  const lit = trace?.connectors.has(`${group.occ}/${group.conn}`);
   const dir = group.side === "right" ? 1 : -1;
   const n = 0.95;
   const { y } = group.at;
@@ -77,7 +85,7 @@ function Group({ group, selected, hot }: { group: SheetGroup; selected: boolean;
   const d = `M${x0} ${y - n} H${x1 - dir * n} L${x1} ${y} L${x1 - dir * n} ${y + n} H${x0} Z`;
   const c = group.column;
   return (
-    <g data-group={group.id}>
+    <g data-group={group.id} opacity={fade(trace, lit)}>
       {c ? (
         <>
           <line x1={c.x} y1={c.top} x2={c.x} y2={c.bottom} stroke={group.colour} strokeWidth={0.35} />
@@ -104,13 +112,14 @@ function Group({ group, selected, hot }: { group: SheetGroup; selected: boolean;
 }
 
 /** An export: KiCad's hierarchical label, a pointed box with the export name beside it. */
-function HierLabel({ label, selected }: { label: SheetLabel; selected: boolean }) {
+function HierLabel({ label, selected, trace }: { label: SheetLabel; selected: boolean; trace: SheetTrace | null }) {
+  const lit = trace?.connectors.has(`${label.end.occ}/${label.end.conn}`);
   const dir = label.side === "right" ? 1 : -1;
   const { x, y } = label.at;
   const s = 0.635;
   const d = `M${x} ${y} l${dir * s} ${-s} h${dir * 2 * s} v${2 * s} h${-dir * 2 * s} z`;
   return (
-    <g data-label={label.id}>
+    <g data-label={label.id} opacity={fade(trace, lit)}>
       {selected ? (
         <rect x={Math.min(x, x + dir * label.w) - 0.4} y={y - GRID} width={label.w + 0.8} height={2 * GRID} fill={SCH.shadow} rx={0.3} />
       ) : null}
@@ -120,7 +129,7 @@ function HierLabel({ label, selected }: { label: SheetLabel; selected: boolean }
   );
 }
 
-function Pin({ pin, isSheet, hot, selected }: { pin: SheetPin; isSheet: boolean; hot: boolean; selected: boolean }) {
+function Pin({ pin, isSheet, hot, selected, lit }: { pin: SheetPin; isSheet: boolean; hot: boolean; selected: boolean; lit: boolean }) {
   const dir = pin.side === "right" ? 1 : -1;
   const edge = isSheet ? pin.end.x : pin.end.x - dir * PIN_LENGTH;
   const y = pin.end.y;
@@ -132,18 +141,19 @@ function Pin({ pin, isSheet, hot, selected }: { pin: SheetPin; isSheet: boolean;
       : `M${edge} ${y - s} h${2 * s} l${s} ${s} l${-s} ${s} h${-2 * s} z`;
     return (
       <g>
-        <path d={d} fill="none" stroke={SCH.labelHier} strokeWidth={STROKE} />
-        <Text at={{ x: edge - dir * 3.3, y: y + TEXT * 0.35 }} fill={SCH.labelHier} anchor={pin.side === "right" ? "end" : "start"}>
+        <path d={d} fill="none" stroke={lit ? SCH.brightened : SCH.labelHier} strokeWidth={lit ? STROKE * 2 : STROKE} />
+        <Text at={{ x: edge - dir * 3.3, y: y + TEXT * 0.35 }} fill={lit ? SCH.brightened : SCH.labelHier} anchor={pin.side === "right" ? "end" : "start"}>
           {pin.name}
         </Text>
         {hot ? <circle cx={pin.end.x} cy={y} r={0.5} fill="none" stroke={SCH.wire} strokeWidth={STROKE} /> : null}
       </g>
     );
   }
+  const colour = lit ? SCH.brightened : selected ? SELECT : null;
   return (
     <g>
-      <line x1={edge} y1={y} x2={pin.end.x} y2={y} stroke={selected ? SELECT : SCH.pin} strokeWidth={selected ? STROKE * 2.4 : STROKE} />
-      <Text at={{ x: edge - dir * 0.6, y: y + TEXT * 0.35 }} fill={selected ? SELECT : SCH.pinName} weight={selected ? 600 : 400}
+      <line x1={edge} y1={y} x2={pin.end.x} y2={y} stroke={colour ?? SCH.pin} strokeWidth={colour ? STROKE * 2.4 : STROKE} />
+      <Text at={{ x: edge - dir * 0.6, y: y + TEXT * 0.35 }} fill={colour ?? SCH.pinName} weight={selected ? 600 : 400}
         anchor={pin.side === "right" ? "end" : "start"}>
         {pin.name}
       </Text>
@@ -163,12 +173,12 @@ function PinShadow({ pin }: { pin: SheetPin }) {
     stroke={SELECT} strokeWidth={0.12} rx={0.4} />;
 }
 
-function Item({ item, selected, hotPin, selectedPin }: {
-  item: SheetItem; selected: boolean; hotPin: string | null; selectedPin: string | null;
+function Item({ item, selected, hotPin, selectedPin, trace }: {
+  item: SheetItem; selected: boolean; hotPin: string | null; selectedPin: string | null; trace: SheetTrace | null;
 }) {
   const isSheet = item.kind === "sheet";
   return (
-    <g data-item={item.id} role="group" aria-label={item.name}>
+    <g data-item={item.id} role="group" aria-label={item.name} opacity={fade(trace, trace?.ids.has(item.id))}>
       {selected ? <Shadow x={item.x} y={item.y} w={item.w} h={item.h} /> : null}
       <rect x={item.x} y={item.y} width={item.w} height={item.h}
         fill={isSheet ? SCH.sheetBackground : SCH.componentBody}
@@ -180,7 +190,8 @@ function Item({ item, selected, hotPin, selectedPin }: {
       {item.pins.map((pin) => (
         <g key={pin.conn} role="img" aria-label={`${item.name} ${pin.conn}`}>
           {selectedPin === `${pin.occ}/${pin.conn}` ? <PinShadow pin={pin} /> : null}
-          <Pin pin={pin} isSheet={isSheet} hot={hotPin === `${pin.occ}/${pin.conn}`} selected={selectedPin === `${pin.occ}/${pin.conn}`} />
+          <Pin pin={pin} isSheet={isSheet} hot={hotPin === `${pin.occ}/${pin.conn}`} selected={selectedPin === `${pin.occ}/${pin.conn}`}
+            lit={trace?.connectors.has(`${pin.occ}/${pin.conn}`) ?? false} />
         </g>
       ))}
     </g>
@@ -190,18 +201,20 @@ function Item({ item, selected, hotPin, selectedPin }: {
 /** A wire with no path round the bodies: drawn through one, dashed. */
 const BLOCKED_DASH = "1.6 0.8";
 
-function Wire({ wire, selected }: { wire: SheetWire; selected: boolean }) {
+function Wire({ wire, selected, trace }: { wire: SheetWire; selected: boolean; trace: SheetTrace | null }) {
+  const lit = trace?.ids.has(wire.id) ?? false;
   const link = wire.kind === "link";
   const points = wire.points.map((p) => `${p.x},${p.y}`).join(" ");
   const { x, y } = wire.mark;
   const b = 0.9;
   const label = link && wire.pinCount ? `${connectionName(wire.id)} · ${wire.pinCount}` : connectionName(wire.id);
   return (
-    <g data-wire={wire.id} data-wire-kind={wire.kind}>
+    <g data-wire={wire.id} data-wire-kind={wire.kind} data-lit={lit || undefined} opacity={fade(trace, lit)}>
       {selected ? (
         <polyline points={points} fill="none" stroke={SCH.shadow} strokeWidth={link ? 1.6 : 1.4} strokeLinejoin="round" strokeLinecap="round" />
       ) : null}
-      <polyline points={points} fill="none" stroke={selected ? SELECT : link ? SCH.bus : SCH.wire} strokeWidth={link ? BUS : WIRE}
+      <polyline points={points} fill="none" stroke={lit ? SCH.brightened : selected ? SELECT : link ? SCH.bus : SCH.wire}
+        strokeWidth={link || lit ? BUS : WIRE}
         strokeLinejoin="round" strokeDasharray={wire.blocked ? BLOCKED_DASH : undefined} />
       {link ? null : (
         <>
@@ -262,6 +275,7 @@ export interface SheetSvgProps {
   title: string;
   revision: string;
   selected: string | null;
+  trace: SheetTrace | null;
   /** The end under the cursor: `occ/conn` or a sub-port id. */
   hot: string | null;
   /** The wire being drawn, and whether it may end where it is. */
@@ -275,28 +289,30 @@ export interface SheetSvgProps {
 const NONE: ReadonlySet<string> = new Set();
 
 /** Everything on the sheet, in millimetres; the caller wraps it in the camera's transform. */
-export function SheetSvg({ geometry, title, revision, selected, hot, drawing, targets, picked }: SheetSvgProps) {
+export function SheetSvg({ geometry, title, revision, selected, trace, hot, drawing, targets, picked }: SheetSvgProps) {
   return (
     <g>
       <Worksheet page={geometry.page} title={title} revision={revision} />
       {geometry.ghosts.map((ghost) => (
-        <g key={ghost.key} data-suggestion={ghost.key}>
+        <g key={ghost.key} data-suggestion={ghost.key} opacity={fade(trace)}>
           <Ghost points={ghost.points} colour={selected === ghost.key ? SELECT : SCH.hidden} selected={selected === ghost.key} />
         </g>
       ))}
-      {geometry.wires.map((wire) => <Wire key={wire.id} wire={wire} selected={selected === wire.id} />)}
+      {geometry.wires.map((wire) => <Wire key={wire.id} wire={wire} selected={selected === wire.id} trace={trace} />)}
       {geometry.buses.map((bus) => {
         const key = `${bus.occ}/${bus.conn}`;
-        return <Bus key={key} bus={bus} picked={picked?.key === key ? picked.pins : NONE} />;
+        return <Bus key={key} bus={bus} picked={picked?.key === key ? picked.pins : NONE} trace={trace} />;
       })}
       {geometry.groups.map((group) => (
-        <Group key={group.id} group={group} selected={selected === group.id} hot={hot === group.id} />
+        <Group key={group.id} group={group} selected={selected === group.id} hot={hot === group.id} trace={trace} />
       ))}
-      {geometry.labels.map((label) => <HierLabel key={label.id} label={label} selected={selected === label.id} />)}
+      {geometry.labels.map((label) => <HierLabel key={label.id} label={label} selected={selected === label.id} trace={trace} />)}
       {geometry.items.map((item) => (
-        <Item key={item.id} item={item} selected={selected === item.id} hotPin={hot} selectedPin={selected} />
+        <Item key={item.id} item={item} selected={selected === item.id} hotPin={hot} selectedPin={selected} trace={trace} />
       ))}
-      {geometry.markers.map((marker) => <Marker key={marker.item} at={marker.at} severity={marker.severity} />)}
+      <g opacity={fade(trace)}>
+        {geometry.markers.map((marker) => <Marker key={marker.item} at={marker.at} severity={marker.severity} />)}
+      </g>
       {targets.map((t) => <Target key={t.id} at={t.at} over={drawing !== null && t.id === hot} />)}
       {drawing ? <Ghost points={drawing.points} colour={drawing.ok ? "#16a34a" : SELECT} selected /> : null}
     </g>

@@ -68,7 +68,9 @@ fn matches(graph: &Graph, segment: usize, query: &str, asked: &str) -> Option<Ma
         }
     };
     if let Some(net) = &s.net
-        && let Some(r) = rank(short(net), query).or_else(|| rank(net, query))
+        // A sheet's name is only meant when the path is given: it is not the net's.
+        && let Some(r) = rank(short(net), query)
+            .or_else(|| query.contains('/').then(|| rank(net, query)).flatten())
     {
         let start = Start {
             at: unit.id.clone(),

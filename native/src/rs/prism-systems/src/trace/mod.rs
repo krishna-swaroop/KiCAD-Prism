@@ -70,16 +70,22 @@ pub struct ConnectorPin {
 
 /// A chip, test point or other active part on a segment.
 #[derive(Clone, Debug, Serialize, PartialEq)]
-pub struct PartPin {
+pub struct ActivePart {
     #[serde(rename = "ref")]
     pub reference: String,
     pub value: Option<String>,
     pub mpn: Option<String>,
+    pub dnp: bool,
+    /// Its pins on the net.
+    pub pins: Vec<PartPin>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct PartPin {
     pub number: String,
     pub name: Option<String>,
     #[serde(rename = "type")]
     pub kind: Option<String>,
-    pub dnp: bool,
 }
 
 /// A two-pin part between this net and another of the same board.
@@ -131,7 +137,7 @@ pub struct Segment {
     pub net: Option<String>,
     pub from: Option<Reached>,
     pub pins: Vec<ConnectorPin>,
-    pub parts: Vec<PartPin>,
+    pub parts: Vec<ActivePart>,
     pub series: Vec<Series>,
 }
 
@@ -321,7 +327,8 @@ fn shown(
 ) -> Segment {
     let u = graph.segments[segment].unit;
     let unit = &graph.units[u];
-    let (mut pins, mut parts, mut between) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut pins, mut between) = (Vec::new(), Vec::new());
+    let mut parts: Vec<ActivePart> = Vec::new();
     for p in ordered(graph, segment) {
         let pin = &unit.pins[p];
         let part = &unit.parts[pin.part];
@@ -341,15 +348,23 @@ fn shown(
                 net: other.net.clone().unwrap_or_default(),
             });
         } else if !PASSIVE.contains(&letters(&part.reference)) {
-            parts.push(PartPin {
-                reference: part.reference.clone(),
-                value: part.value.clone(),
-                mpn: part.mpn.clone(),
-                number: pin.number.clone(),
-                name: pin.name.clone(),
-                kind: pin.kind.clone(),
-                dnp: part.dnp,
-            });
+            // Pins come sorted by reference, so a part's are together.
+            if parts.last().is_none_or(|p| p.reference != part.reference) {
+                parts.push(ActivePart {
+                    reference: part.reference.clone(),
+                    value: part.value.clone(),
+                    mpn: part.mpn.clone(),
+                    dnp: part.dnp,
+                    pins: Vec::new(),
+                });
+            }
+            if let Some(on) = parts.last_mut() {
+                on.pins.push(PartPin {
+                    number: pin.number.clone(),
+                    name: pin.name.clone(),
+                    kind: pin.kind.clone(),
+                });
+            }
         }
     }
     Segment {
