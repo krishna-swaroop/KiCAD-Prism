@@ -23,6 +23,9 @@ import { deleteOps as deleteItems, pointKey, selectedItems } from "./harness/mod
 import { freeLinks, NewHarnessDialog } from "./harness/new-harness-dialog";
 import { NetPalette } from "./net-palette";
 import { ProblemsPanel } from "./problems-panel";
+import { BodyList, BodyPanel, PlaceSection } from "./scene/place-section";
+import { System3d } from "./scene/system-3d";
+import { useScene } from "./scene/use-scene";
 import { clearSpot } from "./sheet/rules";
 import { sheetGeometry, type Point } from "./sheet/geometry";
 import { sourceUrl, SystemRail } from "./system-rail";
@@ -45,6 +48,7 @@ function holder(document: SystemDocument, ops: Op[]): string | null {
 export function deleteOps(document: SystemDocument, id: string): Op[] {
   if (document.connections?.some((c) => c.id === id)) return [{ op: "disconnect", id }];
   if (document.exports?.some((x) => x.id === id)) return [{ op: "unexport", id }];
+  if (document.bodies?.some((b) => b.id === id)) return [{ op: "remove-body", id }];
   const block = document.occurrences?.some((o) => o.id === id);
   if (!block && !document.subports?.some((s) => s.id === id)) return [];
   const uses = (end: { occ: string; subport?: string | null }) => (block ? end.occ === id : end.subport === id);
@@ -99,6 +103,8 @@ export function SystemPage({ user }: { user: User | null }) {
 
   const open = params.get("harness");
   const harness = view?.harnesses.find((h) => h.id === open) ?? null;
+  const in3d = !harness && params.get("view") === "3d";
+  const scene = useScene(systemId, record, in3d);
   const cad = useHarnessCad(systemId, harness?.id ?? null, record?.etag ?? null);
   const picked = harness ? selectedItems(selected, harness.id) : [];
   const wiresLit = useMemo(() => (trace && harness ? harnessTrace(trace.segments, harness.id) ?? new Set<string>() : null), [trace, harness]);
@@ -122,8 +128,8 @@ export function SystemPage({ user }: { user: User | null }) {
     pickItems([]);
   };
   const removePicked = () => { if (harness) removeItems(picked); else if (selected) remove(selected); };
-  const openHarness = (id: string) => { setLast(id); setPin(null); change({ harness: id, select: null }); };
-  const closeHarness = (selection: string | null = null) => change({ harness: null, hview: null, select: selection });
+  const openHarness = (id: string) => { setLast(id); setPin(null); change({ harness: id, view: null, select: null }); };
+  const closeHarness = (selection: string | null = null) => change({ harness: null, hview: null, view: null, select: selection });
   const createHarness = (name: string, links: string[]) => {
     if (!document) return;
     const id = nextId("h", usedIds(document));
@@ -134,7 +140,7 @@ export function SystemPage({ user }: { user: User | null }) {
   const edits = (run: () => void) => () => { if (canEdit) run(); };
   useHotkeys([
     // The harness has tools of its own, on some of the same keys.
-    ...(harness ? [] : [
+    ...(harness || in3d ? [] : [
       { combo: "v", handler: () => pickTool("select") },
       { combo: "w", handler: edits(() => pickTool("link")) },
       { combo: "b", handler: edits(() => pickTool("mate")) },
@@ -177,14 +183,14 @@ export function SystemPage({ user }: { user: User | null }) {
   const show = (id: string) => {
     const [first, item] = id.split("/");
     if (!document.harnesses?.some((h) => h.id === first)) {
-      if (open) closeHarness(id); else select(id);
+      if (open || in3d) closeHarness(id); else select(id);
       setZoom((n) => n + 1);
       return;
     }
     setLast(first);
     setPin(null);
     const laid = item && (view.harnesses.find((h) => h.id === first)?.bundles.some((b) => b.id === item) || item.startsWith("bp"));
-    change({ harness: first, select: item ? id : null, ...(laid ? { hview: "layout" } : harnessTab(params.get("hview")) === "parts" ? { hview: null } : {}) });
+    change({ harness: first, view: null, select: item ? id : null, ...(laid ? { hview: "layout" } : harnessTab(params.get("hview")) === "parts" ? { hview: null } : {}) });
   };
   const harnessName = (n: number) => freeName(`Harness ${n}`, (document.harnesses ?? []).map((h) => h.name));
   const newHarness = (links: string[] | null) => { if (links) createHarness(harnessName((document.harnesses?.length ?? 0) + 1), links); else setCreating(true); };
@@ -192,6 +198,9 @@ export function SystemPage({ user }: { user: User | null }) {
     const to = document.harnesses?.find((h) => h.id === last) ?? document.harnesses?.[0];
     if (to) openHarness(to.id); else if (canEdit && freeLinks(document).length) setCreating(true);
   };
+  const body = document.bodies?.find((b) => b.id === selected);
+  const sceneItem = scene.scene?.items.find((i) => i.path === selected);
+  const sitsAt = selected ? scene.changes.moved.get(selected) ?? scene.own.get(selected) : undefined;
   const revision = record.latestRevision ? `Revision ${record.latestRevision.number}${record.unexportedChanges ? " · edited" : ""}` : "Not exported";
 
   return (
@@ -200,10 +209,15 @@ export function SystemPage({ user }: { user: User | null }) {
         <Button variant="ghost" size="icon-sm" title="Systems" aria-label="Systems" onClick={() => navigate("/?section=systems")}><ArrowLeft /></Button>
         <h1 className="truncate text-sm font-semibold">{record.name}</h1>
         <span className="shrink-0 text-xs text-muted-foreground">{revision}</span>
-        <Tabs className="ml-3" value={harness ? "harness" : "sheet"} onValueChange={(tab) => { if (tab === "harness") goHarness(); else closeHarness(); }}>
+        <Tabs className="ml-3" value={harness ? "harness" : in3d ? "3d" : "sheet"} onValueChange={(tab) => {
+          if (tab === "harness") goHarness();
+          else if (tab === "3d") change({ harness: null, hview: null, view: "3d", ...(harness ? { select: null } : {}) });
+          else closeHarness(harness ? null : selected);
+        }}>
           <StudioTabsList aria-label="View">
             <StudioTabsTrigger value="sheet">Sheet</StudioTabsTrigger>
             <StudioTabsTrigger value="harness" disabled={!document.harnesses?.length && !(canEdit && freeLinks(document).length)}>Harness</StudioTabsTrigger>
+            <StudioTabsTrigger value="3d">3D</StudioTabsTrigger>
           </StudioTabsList>
         </Tabs>
         <div className="ml-auto flex items-center gap-1.5">
@@ -232,6 +246,9 @@ export function SystemPage({ user }: { user: User | null }) {
               cad={cad} source={{ systemId, revision: record.latestRevision?.number ?? null, edited: record.unexportedChanges, unsaved: saving || failure !== null }}
               fitRequest={fit} cancelled={cancelled} onSelect={pickItems} onPin={(point) => { select(point ? `${harness.id}/${point.at}` : null); setPin(point && pointKey(point)); }}
               onApply={copy.apply} onFit={() => setFit((n) => n + 1)} onOpen={openHarness} onNew={freeLinks(document).length ? () => setCreating(true) : undefined} />
+          ) : in3d ? (
+            <System3d key={systemId} systemId={systemId} document={document} state={scene} selected={selected} trace={request ? trace : undefined} canEdit={canEdit}
+              fitRequest={fit} onSelect={select} onTrace={(start) => follow(start ? { start, through: [] } : null)} onApply={copy.apply} />
           ) : (
           <SystemSheet key={systemId} systemId={systemId} name={record.name} revision={revision} document={document} view={view}
             selected={selected} trace={lit} onSelect={select} tool={tool} onTool={setTool} canEdit={canEdit} cancelled={cancelled}
@@ -278,10 +295,15 @@ export function SystemPage({ user }: { user: User | null }) {
                 onPin={(point) => { select(point ? `${harness.id}/${point.at}` : null); setPin(point && pointKey(point)); }} onApply={copy.apply}
                 onTrace={(start) => follow({ start, through: [] })} onDelete={removeItems} onOpenLink={(id) => closeHarness(id)}
                 onDeleteHarness={() => { copy.apply([{ op: "remove-harness", id: harness.id }]); closeHarness(); }} />
+            ) : body ? (
+              <BodyPanel body={body} item={sceneItem} canEdit={canEdit} onApply={copy.apply} onDelete={() => remove(body.id)} />
             ) : (
               <SystemRail record={record} view={view} selected={selected} canEdit={canEdit} onSelect={select}
                 onTrace={(start) => follow({ start, through: [] })} onApply={copy.apply} onDelete={remove} onOpenHarness={openHarness} onNewHarness={newHarness} />
             )}
+            {!request && in3d ? (sitsAt ? (
+              <PlaceSection id={selected!} document={document} item={sceneItem} pose={sitsAt} live={scene.changes.moved.has(selected!)} canEdit={canEdit} onApply={copy.apply} />
+            ) : selected ? null : <BodyList document={document} onSelect={select} />) : null}
           </div>
         </ResizablePanel>
       </div>

@@ -71,6 +71,7 @@ from app.services.workspace_migrations import m148_perf_indexes
 from app.services.workspace_migrations import m149_project_search_trigram
 from app.services.workspace_migrations import m150_systems
 from app.services.workspace_migrations import m151_system_cad_links
+from app.services.workspace_migrations import m152_system_models
 
 
 Migration = Callable[[Any], None]
@@ -138,6 +139,7 @@ MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (149, "project_search_trigram", m149_project_search_trigram.migrate),
     (150, "systems", m150_systems.migrate),
     (151, "system_cad_links", m151_system_cad_links.migrate),
+    (152, "system_models", m152_system_models.migrate),
 )
 
 # Migrations that a long-lived branch database recorded under an earlier number.

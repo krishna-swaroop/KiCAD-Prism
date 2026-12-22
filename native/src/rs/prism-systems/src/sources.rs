@@ -10,7 +10,7 @@ use crate::connector::{Connector, Datum, Owner, Pad, Pin};
 use crate::derive::turned;
 use crate::document::{Document, Kind, Occurrence, Source};
 use crate::out::Bounds;
-use crate::pose::Pose;
+use crate::pose::{Pose, Vec3};
 use crate::text::py_str;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -113,11 +113,21 @@ pub struct Revision {
 
 /// Where one thing inside a revision sits, and its size when it is known.
 #[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RevisionPlace {
-    #[serde(flatten)]
-    pub pose: Pose,
+    pub translation_mm: Vec3,
+    pub rotation: [f64; 4],
     #[serde(default, rename = "boundsMm")]
     pub bounds: Option<Bounds>,
+}
+
+impl RevisionPlace {
+    fn pose(&self) -> Pose {
+        Pose {
+            translation_mm: self.translation_mm,
+            rotation: self.rotation,
+        }
+    }
 }
 
 impl Revision {
@@ -126,7 +136,7 @@ impl Revision {
         let boxes = self
             .places
             .iter()
-            .filter_map(|p| Some(turned(&p.bounds?, &p.pose)));
+            .filter_map(|p| Some(turned(&p.bounds?, &p.pose())));
         boxes.reduce(|a, b| a.with(&b))
     }
 }

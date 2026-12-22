@@ -48,8 +48,9 @@ def package(occ: str, system_id: str, number: int) -> dict:
             "source": {"systemId": system_id, "revision": number}}
 
 
-@requires_scratch_postgres("the system store tests")
-class SystemStoreTests(unittest.TestCase):
+class StoreCase(unittest.TestCase):
+    """A store with an open and a hidden project, and the stand-in engine."""
+
     def setUp(self) -> None:
         self.schema = scratch_schema(self, "systems", ledgers=(WORKSPACE_LEDGER,))
         tmp = tempfile.TemporaryDirectory()
@@ -98,6 +99,22 @@ class SystemStoreTests(unittest.TestCase):
         return self.store.export(role, system["id"], label=label, expected=expected, engine=self.engine,
                                  actor="a@example.com", actor_type="session", resolve_commit=lambda project, commit: commit)
 
+    def client(self, role: str) -> TestClient:
+        app = FastAPI()
+        errors.install_error_handlers(app)
+        app.include_router(systems_api.router)
+        user = AuthenticatedUser(email=f"{role}@example.com", name=role, role=role, session_id="s", user_id=role)
+        app.dependency_overrides[require_viewer] = lambda: user
+        app.dependency_overrides[require_designer] = lambda: user
+        for name, value in (("_store", self.store), ("_engine", self.engine)):
+            patcher = patch.object(systems_api, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return TestClient(app)
+
+
+@requires_scratch_postgres("the system store tests")
+class SystemStoreTests(StoreCase):
     def test_edits_never_make_a_revision(self) -> None:
         system = self.make(ops=[board("u1", "open")])
         after = self.apply(system, {"op": "rename-occurrence", "id": "u1", "name": "OBC"})
@@ -423,19 +440,6 @@ class SystemStoreTests(unittest.TestCase):
         self.assertEqual(self.store.list("admin"), [])
 
     # -- the routes
-
-    def client(self, role: str) -> TestClient:
-        app = FastAPI()
-        errors.install_error_handlers(app)
-        app.include_router(systems_api.router)
-        user = AuthenticatedUser(email=f"{role}@example.com", name=role, role=role, session_id="s", user_id=role)
-        app.dependency_overrides[require_viewer] = lambda: user
-        app.dependency_overrides[require_designer] = lambda: user
-        for name, value in (("_store", self.store), ("_engine", self.engine)):
-            patcher = patch.object(systems_api, name, value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        return TestClient(app)
 
     def test_the_routes_edit_export_and_read_back(self) -> None:
         client = self.client("designer")

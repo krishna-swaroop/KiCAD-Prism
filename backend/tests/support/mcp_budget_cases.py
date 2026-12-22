@@ -466,6 +466,10 @@ def _system_cases() -> list[Case]:
                                 "pins": [{"number": "7", "name": "CANH", "type": "bidirectional"}]}],
                      "series": [{"id": f"u{n}/R{r}", "ref": f"R{r}", "value": "0", "dnp": False, "net": f"/CAN{n}_P_R",
                                  "segment": None} for r in range(2)]} for n in range(boards)]
+        scene = {"systemId": system_id, "etag": etag, "status": "ready", "retryAfterSeconds": None, "assets": [], "items": [
+            {"path": f"u{n}", "parent": None, "name": f"BOARD{n}", "kind": "board", "source": "mate", "restricted": False, "asset": None,
+             "translationMm": [123.4567, -98.7654, 11.6], "rotation": [0.0, 0.707106781, 0.0, 0.707106781], "opened": False,
+             "boundsMm": {"minMm": [0, 0, -0.8], "maxMm": [160, 100, 0.8]}, "model": None} for n in range(boards)]}
         guarded = {"system_id": system_id, "etag": etag}
         part, component = {"component_id": COMPONENT}, "/api/v1/catalog/components/{component_id}"
         mates = [{"componentId": f"cmp-{n}", "name": "DF40C-40DS", "mpn": "DF40C-40DS-0.4V", "manufacturer": "Hirose",
@@ -483,6 +487,7 @@ def _system_cases() -> list[Case]:
              {"systemId": system_id, "status": "ready", "retryAfterSeconds": None, "nets": hits, "total": len(hits)}),
             ("trace_system_net", {"system_id": system_id, "at": "u0", "net": "/CAN1_P"}, ("GET", one + "/trace"),
              {"systemId": system_id, "status": "ready", "retryAfterSeconds": None, "names": ["CAN1_P"], "segments": segments}),
+            ("get_system_scene", {"system_id": system_id}, ("GET", one + "/scene"), scene),
             ("get_system_changes", {"system_id": system_id}, ("GET", one + "/changes"),
              {"systemId": system_id, "etag": etag, "changes": changes}),
             ("list_system_parts", {"system_id": system_id, "occurrence_id": "u0"},

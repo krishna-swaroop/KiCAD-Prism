@@ -3,7 +3,6 @@
 use prism_systems::document::Document;
 use prism_systems::ops;
 use prism_systems::out::{BodyPose, View};
-use prism_systems::pose::Pose;
 use prism_systems::sources::Sources;
 use serde_json::{Value, json};
 
@@ -114,6 +113,23 @@ fn a_mate_on_the_back_puts_the_partner_below() {
 }
 
 #[test]
+fn a_board_stacked_the_same_way_up_takes_the_free_side() {
+    let at = [10.0, 20.0];
+    let (doc, sources) = system(
+        &[
+            ("a", board(at, "bottom", false)),
+            ("b", board(at, "top", true)),
+            ("c", board(at, "top", false)),
+        ],
+        &[("a", "b"), ("a", "c")],
+    );
+    let view = prism_systems::view(&doc, &sources);
+    let z = |id: &str| place(&view, id).pose.translation_mm[2];
+    assert!((z("b") + 11.6).abs() < 1e-6, "{}", z("b"));
+    assert!((z("c") - 11.6).abs() < 1e-6, "{}", z("c"));
+}
+
+#[test]
 fn two_boards_on_one_backplane_are_not_drawn_through_each_other() {
     let far = |at| board(at, "top", true);
     let (doc, sources) = system(
@@ -130,38 +146,68 @@ fn two_boards_on_one_backplane_are_not_drawn_through_each_other() {
 }
 
 #[test]
-fn a_set_pose_wins_and_its_mate_follows() {
+fn a_moved_board_takes_only_what_hangs_from_it() {
     let (doc, sources) = system(
         &[
             ("a", board([10.0, 20.0], "top", false)),
             ("b", board([50.0, 30.0], "top", true)),
+            ("c", board([10.0, 20.0], "top", false)),
         ],
         &[("a", "b")],
     );
     let before = prism_systems::view(&doc, &sources);
-    let batch = json!([{ "op": "set-poses", "items": { "b": {
-        "translationMm": [0.0, 0.0, 500.0], "rotation": [0, 0, 0, 2],
-        "measured": { "tool": "SolidCraft", "design": "Stack" } } } }]);
-    let set = apply(&doc, &batch).expect("it applies");
-    let view = prism_systems::view(&set, &sources);
-    let (a, b) = (place(&view, "a"), place(&view, "b"));
-    assert_eq!((a.source, b.source), ("mate", "set"));
+    let moved = |id: &str| {
+        let batch = json!([{ "op": "set-poses", "items": { id: {
+            "translationMm": [900.0, 0.0, 500.0], "rotation": [0, 0, 0, 2],
+            "measured": { "tool": "SolidCraft", "design": "Stack" } } } }]);
+        let set = apply(&doc, &batch).expect("it applies");
+        let view = prism_systems::view(&set, &sources);
+        (set, view)
+    };
+    let (set, view) = moved("b");
+    let b = place(&view, "b");
+    assert_eq!(b.source, "set");
     assert_eq!(
         b.measured.as_ref().map(|m| m.design.as_str()),
         Some("Stack")
     );
-    let (a0, b0) = (place(&before, "a").pose, place(&before, "b").pose);
-    let near = |p: Pose, q: Pose| {
-        let (p, q) = (p.point([7.0, 8.0, 9.0]), q.point([7.0, 8.0, 9.0]));
-        (0..3).all(|i| (p[i] - q[i]).abs() < 1e-5)
+    for still in ["a", "c"] {
+        assert_eq!(place(&view, still), place(&before, still));
+    }
+    // The board the stack hangs from carries it.
+    let (_, view) = moved("a");
+    assert_eq!(place(&view, "b").source, "mate");
+    assert_eq!(place(&view, "c"), place(&before, "c"));
+    let apart = |v: &View| {
+        let step = place(v, "a").pose.inverse().then(&place(v, "b").pose);
+        step.point([7.0, 8.0, 9.0])
     };
-    let (now, then) = (b.pose.inverse().then(&a.pose), b0.inverse().then(&a0));
-    assert!(near(now, then), "the mate still holds them together");
+    let (now, then) = (apart(&view), apart(&before));
+    assert!((0..3).all(|i| (now[i] - then[i]).abs() < 1e-5));
     let cleared = apply(
         &set,
         &json!([{ "op": "set-poses", "items": { "b": null } }]),
     );
     assert_eq!(cleared.expect("it clears").poses.len(), 0);
+}
+
+#[test]
+fn separate_stacks_stand_beside_each_other() {
+    let pair = |x| {
+        (
+            board([10.0 + x, 20.0], "top", false),
+            board([50.0, 30.0], "top", true),
+        )
+    };
+    let ((a, b), (c, d)) = (pair(0.0), pair(0.0));
+    let (doc, sources) = system(
+        &[("a", a), ("b", b), ("c", c), ("d", d)],
+        &[("a", "b"), ("c", "d")],
+    );
+    let view = prism_systems::view(&doc, &sources);
+    assert!(view.places.iter().all(|p| p.source == "mate"));
+    let left = |id: &str| place(&view, id).pose.point([0.0; 3])[0];
+    assert!(left("c") > left("a") + 100.0);
 }
 
 #[test]
@@ -220,11 +266,23 @@ fn a_nested_system_is_as_big_as_what_it_holds() {
     };
     let doc = json!({ "occurrences": [package("p1"), package("p2")] });
     let sources = json!({ "revisions": { "sys@1": { "places": [inner, flat] } } });
-    let doc: Document = serde_json::from_value(doc).expect("a document");
-    let sources: Sources = serde_json::from_value(sources).expect("sources");
+    // As text, which is how both arrive.
+    let doc: Document = serde_json::from_str(&doc.to_string()).expect("a document");
+    let sources: Sources = serde_json::from_str(&sources.to_string()).expect("sources");
     let view = prism_systems::view(&doc, &sources);
     let (p1, p2) = (place(&view, "p1"), place(&view, "p2"));
     let size = p1.bounds_mm.expect("its size is known");
     assert!((size.max_mm[2] - 12.4).abs() < 1e-9 && size.max_mm[0] == 120.0);
     assert!((p2.pose.translation_mm[0] - p1.pose.translation_mm[0] - 140.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_saved_pose_reads_back_from_text() {
+    let doc = json!({ "poses": { "a": { "translationMm": [1.5, -2.25, 1e-3], "rotation": [0.0, 0.0, 0.6, 0.8],
+        "measured": { "tool": "solidcraft", "design": "Stack" } } } });
+    let read: Document = serde_json::from_str(&doc.to_string()).expect("a document");
+    let again: Document = serde_json::from_str(&serde_json::to_string(&read).unwrap()).unwrap();
+    assert_eq!(again, read);
+    assert_eq!(again.poses["a"].pose.translation_mm, [1.5, -2.25, 1e-3]);
+    assert!(again.poses["a"].measured.is_some());
 }

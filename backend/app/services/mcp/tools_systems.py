@@ -74,6 +74,10 @@ _read("trace_system_net", "Follow a net through a system",
        "net": {"type": "string"}, "conn": {"type": "string", "description": "With `pin`, instead of `net`."},
        "pin": {"type": "string"}, "through": {"type": "array", "items": {"type": "string"}, "maxItems": 100}},
       ("system_id", "at"))
+_read("get_system_scene", "Read where a system's boards sit",
+      "Each board's and part's place in 3D, contents of packages included: position in mm, rotation as a quaternion, its "
+      "own size, and whether a mate, a person or CAD put it there. Move one with a set-poses op.", _SYSTEM + "/scene",
+      {"system_id": _SYSTEM_ID}, ("system_id",))
 _read("get_system_changes", "Review a system's changes",
       "Occurrences with a newer source: what changes in their connectors, the connections it touches, and the `to` an "
       "accept-change op takes.", _SYSTEM + "/changes",
@@ -141,7 +145,7 @@ _write("apply_system_ops", "Edit a system",
        {"system_id": _SYSTEM_ID, "etag": _ETAG,
         "ops": {"type": "array", "minItems": 1, "maxItems": 500, "items": {"type": "object"},
                 "description": "Each `{op, …}`: add-occurrence, connect, set-mapping, export, accept-change, add-harness, "
-                               "add-harness-items, move-wires…"},
+                               "add-harness-items, set-poses…"},
         "dry_run": {"type": "boolean"}}, ("system_id", "etag", "ops"), _apply)
 _write("export_system", "Export a system",
        "Freeze a system's working copy as its next revision. Unchanged, it returns the latest one. Refused, with the "
@@ -385,9 +389,24 @@ def _created(arguments: dict[str, Any], system: dict[str, Any]) -> Output:
     return out
 
 
+def _numbers(values: Any) -> str | None:
+    return " ".join(f"{v:g}" for v in values) if values else None
+
+
+def _scene(arguments: dict[str, Any], scene: dict[str, Any]) -> Output:
+    def size(box: dict[str, Any] | None) -> str | None:
+        return _numbers([round(b - a, 2) for a, b in zip(box["minMm"], box["maxMm"], strict=True)]) if box else None
+
+    out = Output()
+    out.scalars({"etag": scene.get("etag"), "status": scene.get("status"), "retry_after_s": scene.get("retryAfterSeconds")})
+    return out.table("items", ["path", "name", "kind", "from", "position_mm", "rotation_xyzw", "size_mm", "model"], [
+        [i["path"], i["name"], i["kind"], i.get("source"), _numbers(i["translationMm"]), _numbers(i["rotation"]),
+         size(i.get("boundsMm")), (i.get("model") or {}).get("name")] for i in scene.get("items") or []])
+
+
 _REVISIONS = Spec(drop=frozenset({"systemId", "exportedBy"}), first=("number", "label"), rename={"exportedAt": "exported"})
 for _name, _render in (("list_systems", _list), ("get_system", _system), ("get_system_view", _view),
-                       ("search_system_nets", _nets), ("trace_system_net", _trace),
+                       ("search_system_nets", _nets), ("get_system_scene", _scene), ("trace_system_net", _trace),
                        ("get_system_changes", _changes), ("apply_system_ops", _applied), ("create_system", _created)):
     compact.renders(_name, _render)
 compact.present_auto("list_system_parts", Spec(drop=frozenset({"systemId", "libId"}), first=("reference", "value", "mpn")))

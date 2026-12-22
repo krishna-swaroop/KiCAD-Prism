@@ -732,6 +732,15 @@ class CadDesign(TypedDict, total=True):
     name: str
 
 
+class CadItem(TypedDict, total=False):
+    """Something in the design. One whose ``id`` the system does not have is a part to take in."""
+    id: str
+    model: str | None
+    name: str
+    rotation: list[Any]
+    translationMm: list[Any]
+
+
 class CadLink(TypedDict, total=True):
     design: CadDesign
     routes: list[CadRoute]
@@ -743,6 +752,21 @@ class CadLinkInfo(TypedDict, total=True):
     linkedBy: str
     live: bool
     seenAt: str
+    tool: str
+
+
+class CadPlace(TypedDict, total=False):
+    id: str
+    model: SystemModel | None
+    name: str
+    rotation: list[Any]
+    translationMm: list[Any]
+
+
+class CadPlaces(TypedDict, total=False):
+    caughtUp: str | None
+    design: CadDesign
+    items: list[CadItem]
     tool: str
 
 
@@ -6077,6 +6101,29 @@ class ScatterPoint(TypedDict, total=True):
     part_id: str
 
 
+class SceneAsset(TypedDict, total=False):
+    bundleUrl: str | None
+    detail: str | None
+    id: str
+    status: str
+
+
+class SceneItem(TypedDict, total=True):
+    asset: str | None
+    boundsMm: dict[str, list[float]] | None
+    kind: str
+    measured: dict[str, Any] | None
+    model: SystemModel | None
+    name: str
+    opened: bool
+    parent: str | None
+    path: str
+    restricted: bool
+    rotation: list[Any]
+    source: str
+    translationMm: list[Any]
+
+
 class ScheduleIn(TypedDict, total=True):
     spare: dict[str, bool]
 
@@ -7305,6 +7352,12 @@ class SystemAddablePage(TypedDict, total=True):
     items: list[SystemAddable]
 
 
+class SystemCad(TypedDict, total=True):
+    caughtUp: str | None
+    items: list[CadPlace]
+    link: CadLinkInfo | None
+
+
 class SystemChanges(TypedDict, total=True):
     """Each occurrence with a newer source: the interface diff, what it touches and the op that accepts it."""
     changes: list[dict[str, Any]]
@@ -7335,6 +7388,16 @@ class SystemLatestRevision(TypedDict, total=True):
     exportedAt: str
     label: str
     number: int
+
+
+class SystemModel(TypedDict, total=True):
+    """A 3D model someone brought in. ``add-body`` places it by its ``key``."""
+    boundsMm: dict[str, list[float]]
+    key: str
+    kind: str
+    name: str
+    up: str
+    url: str
 
 
 class SystemNets(TypedDict, total=False):
@@ -7441,6 +7504,15 @@ class SystemRevisionPage(TypedDict, total=True):
     items: list[SystemRevision]
 
 
+class SystemScene(TypedDict, total=False):
+    assets: list[SceneAsset]
+    etag: str
+    items: list[SceneItem]
+    retryAfterSeconds: int | None
+    status: str
+    systemId: str
+
+
 class SystemSummary(TypedDict, total=True):
     createdAt: str
     createdBy: str
@@ -7474,6 +7546,7 @@ class SystemView(TypedDict, total=False):
     harnesses: list[dict[str, Any]]
     nets: list[dict[str, Any]]
     occurrences: list[dict[str, Any]]
+    places: list[dict[str, Any]]
     retryAfterSeconds: int | None
     status: str
     subportSuggestions: list[dict[str, Any]]
@@ -7490,6 +7563,7 @@ class SystemViewBody(TypedDict, total=False):
     harnesses: list[dict[str, Any]]
     nets: list[dict[str, Any]]
     occurrences: list[dict[str, Any]]
+    places: list[dict[str, Any]]
     retryAfterSeconds: int | None
     status: str
     subportSuggestions: list[dict[str, Any]]
@@ -8388,6 +8462,16 @@ class GeneratedClient:
             body=body,
         )
 
+    def add_system_model(self, system_id: str, *, name: str, body: bytes | None = None) -> SystemModel:
+        """Bring in a STEP or GLB model"""
+        return self._request(
+            "POST",
+            "/api/v1/systems/{system_id}/models",
+            path_params={"system_id": system_id},
+            query={"name": name},
+            body=body,
+        )
+
     def admin_revoke_identity(self, connector_id: str, user_id: str) -> dict[str, Any]:
         """Admin Revoke Identity"""
         return self._request(
@@ -9203,6 +9287,14 @@ class GeneratedClient:
             "/api/v1/systems/{system_id}",
             path_params={"system_id": system_id},
             if_match=if_match,
+        )
+
+    def delete_system_cad(self, system_id: str) -> None:
+        """Unlink a system's CAD design"""
+        return self._request(
+            "DELETE",
+            "/api/v1/systems/{system_id}/cad",
+            path_params={"system_id": system_id},
         )
 
     def delete_user_password(self, email: str) -> UserPasswordDeletedResponse:
@@ -10451,6 +10543,23 @@ class GeneratedClient:
             path_params={"system_id": system_id},
         )
 
+    def get_system_board_file(self, system_id: str, *, at: str, file: str) -> Any:
+        """Download a placed board for a CAD tool"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/board-file",
+            path_params={"system_id": system_id},
+            query={"at": at, "file": file},
+        )
+
+    def get_system_cad(self, system_id: str) -> SystemCad:
+        """Read where a system's CAD design has things"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/cad",
+            path_params={"system_id": system_id},
+        )
+
     def get_system_changes(self, system_id: str, *, occurrence: str | None = None) -> SystemChanges:
         """Review a system's available changes"""
         return self._request(
@@ -10460,12 +10569,28 @@ class GeneratedClient:
             query={"occurrence": occurrence},
         )
 
+    def get_system_model(self, system_id: str, file: str) -> Any:
+        """Download a model"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/models/{file}",
+            path_params={"system_id": system_id, "file": file},
+        )
+
     def get_system_revision(self, system_id: str, number: int) -> SystemRevisionDetail:
         """Read a revision"""
         return self._request(
             "GET",
             "/api/v1/systems/{system_id}/revisions/{number}",
             path_params={"system_id": system_id, "number": number},
+        )
+
+    def get_system_scene(self, system_id: str) -> SystemScene:
+        """Read what a system's 3D view draws"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/scene",
+            path_params={"system_id": system_id},
         )
 
     def get_system_view(self, system_id: str, *, occurrence: str | None = None, connection: str | None = None, harness: str | None = None, net: str | None = None, severity: str | None = None) -> SystemView:
@@ -11670,6 +11795,15 @@ class GeneratedClient:
         return self._request(
             "PUT",
             "/api/v1/supply/schedule",
+            body=body,
+        )
+
+    def put_system_cad(self, system_id: str, *, body: dict[str, Any] | None = None) -> SystemCad:
+        """Send where a CAD design has things"""
+        return self._request(
+            "PUT",
+            "/api/v1/systems/{system_id}/cad",
+            path_params={"system_id": system_id},
             body=body,
         )
 

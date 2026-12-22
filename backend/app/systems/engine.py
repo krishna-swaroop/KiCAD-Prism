@@ -178,7 +178,7 @@ class _Gathering:
 
     def revision(self, system_id: str, number: int) -> dict[str, Any] | None:
         """An exported revision as the engine's ``SystemRevision``; its ports from boards the caller cannot
-        see keep their names and lose their pins."""
+        see keep their names and lose their pins, and the boards lose their size."""
         if not self.reader.system(system_id):
             return {"restricted": True, "exports": [], "contains": []}
         stored = self.stored(system_id, number)
@@ -190,7 +190,11 @@ class _Gathering:
             port["path"] = list(port["path"] or [])
             exports.append({**port, "pins": [], "connector": None}
                            if self._hidden(stored["view"], export.get("end") or {}) else port)
-        return {"exports": exports, "contains": sorted(set(stored["contains"]))}
+        shown = {o["id"] for o in stored["view"].get("occurrences") or [] if self.sees_all([o])}
+        shown |= {b["id"] for b in stored.get("bodies") or []}
+        places = [{**_present(place, ("translationMm", "rotation")), **(_present(place, ("boundsMm",)) if place["id"] in shown else {})}
+                  for place in stored["view"].get("places") or []]
+        return {"exports": exports, "contains": sorted(set(stored["contains"])), "places": places}
 
     def _hidden(self, view: Mapping[str, Any], end: Mapping[str, Any]) -> bool:
         occ = next((o for o in view.get("occurrences") or [] if o["id"] == end.get("occ")), None)
@@ -241,9 +245,10 @@ class Engine:
 
     def read_revision(self, system_id: str, number: int) -> dict[str, Any] | None:
         with self._connect() as conn:
-            row = conn.execute("SELECT view, contains FROM ws_system_revisions WHERE system_id = %s AND number = %s",
+            row = conn.execute("SELECT view, contains, document -> 'bodies' AS bodies FROM ws_system_revisions WHERE system_id = %s AND number = %s",
                                (system_id, number)).fetchone()
-        return None if row is None else {"view": dict(row["view"]), "contains": list(row["contains"])}
+        return None if row is None else {"view": dict(row["view"]), "contains": list(row["contains"]),
+                                          "bodies": list(row["bodies"] or [])}
 
     def _latest_revision(self, system_id: str) -> int | None:
         with self._connect() as conn:

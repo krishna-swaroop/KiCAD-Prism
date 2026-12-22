@@ -12,16 +12,21 @@ from __future__ import annotations
 import re
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Header, Query, Response
+from fastapi import APIRouter, Depends, Header, Path as PathParam, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core import errors, policy, preconditions
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
-from app.systems import addables as system_addables, cad_links, engine as system_engine, harness_outputs, store as system_store
+from app.api._blocking import run_large_read
+from app.systems import addables as system_addables, cad_links, engine as system_engine, harness_outputs, models as system_models
+from app.systems import scene as system_scene, store as system_store
 
 router = APIRouter(prefix="/api/systems", tags=["systems"])
 _store = system_store.SystemStore()
 _cad_links = cad_links.CadLinks()
+_models = system_models.SystemModels()
 _engine: system_engine.Engine | None = None
 
 
@@ -94,6 +99,8 @@ class SystemViewBody(BaseModel):
     exports: list[dict[str, Any]]
     #: Each with its ends, wires and lengths, what each cavity takes, the wires it could add (``proposed``) and its ``bom``.
     harnesses: list[dict[str, Any]] = []
+    #: Where each occurrence and body sits in 3D, and what decided it.
+    places: list[dict[str, Any]] = []
     #: Each with the ``accept-subport-suggestion`` op that stores it once the client adds an ``id``.
     subportSuggestions: list[dict[str, Any]] = []
     #: Mates, accepted with ``accept-suggestions``.
@@ -397,11 +404,123 @@ def get_system_revision(system_id: str, number: int, response: Response,
     return revision
 
 
+class SystemModel(BaseModel):
+    """A 3D model someone brought in. ``add-body`` places it by its ``key``."""
+
+    key: str
+    name: str
+    kind: Literal["step", "glb"]
+    #: Which way is up in the file ``url`` serves.
+    up: Literal["y", "z"]
+    #: Its box in the model's own frame, Z up.
+    boundsMm: dict[str, list[float]]
+    #: The model as a GLB.
+    url: str
+
+
+class SceneItem(BaseModel):
+    #: Its ids from the system down, joined by `/`.
+    path: str
+    parent: str | None
+    kind: Literal["board", "device", "package", "body"]
+    name: str
+    #: `set` by someone, lined up by a `mate`, or `unplaced` and set beside the rest.
+    source: Literal["set", "mate", "unplaced"]
+    #: Where it sits in its parent's frame. A board's zero is halfway through it, Z out of its top.
+    translationMm: tuple[float, float, float]
+    rotation: tuple[float, float, float, float]
+    #: Null when its size is not known.
+    boundsMm: dict[str, list[float]] | None
+    #: The CAD design its place was taken from.
+    measured: dict[str, Any] | None
+    restricted: bool
+    #: A board's entry in ``assets``.
+    asset: str | None
+    model: SystemModel | None
+    #: Whether a package's contents are listed too.
+    opened: bool
+
+
+class SceneAsset(BaseModel):
+    id: str
+    status: Literal["ready", "building", "failed"]
+    bundleUrl: str | None
+    detail: str | None = None
+
+
+class SystemScene(BaseModel):
+    systemId: str
+    etag: str
+    status: Literal["ready", "pending"]
+    retryAfterSeconds: int | None = None
+    items: list[SceneItem]
+    assets: list[SceneAsset]
+
+
+@router.get("/{system_id}/scene", response_model=SystemScene, summary="Read what a system's 3D view draws", responses=_PENDING)
+def get_system_scene(system_id: str, response: Response, user: AuthenticatedUser = Depends(require_viewer)):
+    """Everything in the system, packages opened down to their boards, and where each sits."""
+    system = _with_etag(_store.read(user.role, system_id), response)
+    found = system_scene.scene(system["document"], system_id, engine=_engine_service(), models=_models, role=user.role,
+                               read_bundle=lambda project, commit: system_scene.board_bundle(project, commit, requested_by=user.email))
+    _retry(response, found)
+    return {"systemId": system_id, "etag": system["etag"], **found}
+
+
+@router.get("/{system_id}/board-file", response_class=Response, summary="Download a placed board for a CAD tool",
+            responses={200: {"content": {"application/octet-stream": {}}, "description": "The file."},
+                       404: {"description": "No such board that you can see, or it has no such file."}})
+async def get_system_board_file(
+    system_id: str,
+    at: str = Query(min_length=1, max_length=1000, description="The board's occurrence ids from the system down, joined by `/`."),
+    file: Literal["board.kicad_pcb", "parts.glb"] = Query(description="Its KiCad file, or its parts as one mesh, Z up, in the board's frame."),
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    def read() -> bytes:
+        document = _store.read(user.role, system_id)["document"]
+        source = system_scene.find_board(document, at, engine=_engine_service(), role=user.role)
+        return system_scene.board_file(source["projectId"], source["commit"], file)
+
+    return Response(content=await run_large_read(read), media_type="application/octet-stream")
+
+
+@router.post("/{system_id}/models", response_model=SystemModel, status_code=201, summary="Bring in a STEP or GLB model",
+             openapi_extra={"requestBody": {"required": True, "content": {
+                 "application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}},
+             responses={413: {"description": "The file is too large."},
+                        422: {"description": "Not a STEP or GLB file, or one that cannot be read."}})
+async def add_system_model(system_id: str, request: Request,
+                           name: str = Query(min_length=1, max_length=200, description="The file's name, with its ending."),
+                           user: AuthenticatedUser = Depends(require_designer)):
+    """The body is the file. This only stores it: ``add-body`` puts it in the system."""
+    await run_in_threadpool(_store.read, user.role, system_id)
+    most = system_models.MAX_BYTES[system_models.kind_of(name)]
+    held = bytearray()
+    async for chunk in request.stream():
+        held += chunk
+        if len(held) > most:
+            raise errors.BadRequest(f"The file is over {most // 2**20} MiB", status_code=413)
+    return await run_large_read(lambda: _models.add(system_id, name, bytes(held), actor=user.email))
+
+
+@router.get("/{system_id}/models/{file}", response_class=FileResponse, summary="Download a model",
+            responses={200: {"content": {"model/gltf-binary": {}, "model/step": {}}, "description": "The file."},
+                       404: {"description": "No such model."}})
+def get_system_model(system_id: str, file: Annotated[str, PathParam(pattern=r"^[0-9a-f]{64}\.(glb|step)$")],
+                     user: AuthenticatedUser = Depends(require_viewer)):
+    """`<key>.glb`, or `<key>.step` for a model that came as one."""
+    _store.read(user.role, system_id)
+    key, kind = file.split(".")
+    return FileResponse(_models.file(system_id, key, kind), media_type="model/gltf-binary" if kind == "glb" else "model/step",
+                        headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
 def _file_name(*parts: str) -> str:
     return "-".join(filter(None, (re.sub(r"[^A-Za-z0-9]+", "-", part).strip("-") for part in parts)))
 
 
 Coordinate = Annotated[float, Field(ge=-1e6, le=1e6, allow_inf_nan=False)]
+Unit = Annotated[float, Field(ge=-1.001, le=1.001, allow_inf_nan=False)]
 Millimetres = Annotated[float, Field(gt=0, le=1e6, allow_inf_nan=False)]
 
 
@@ -451,6 +570,70 @@ class CadLinkInfo(BaseModel):
     live: bool
     seenAt: str
     linkedBy: str
+
+
+class CadItem(BaseModel):
+    """Something in the design. One whose ``id`` the system does not have is a part to take in."""
+
+    id: str = Field(min_length=1, max_length=200)
+    name: str = Field(default="", max_length=400)
+    translationMm: tuple[Coordinate, Coordinate, Coordinate]
+    #: A unit quaternion, x, y, z and w.
+    rotation: tuple[Unit, Unit, Unit, Unit]
+    #: The model that draws it, from `POST …/models`, when the design's own part.
+    model: str | None = Field(default=None, max_length=200)
+
+
+class CadPlaces(BaseModel):
+    tool: Literal["solidcraft"]
+    design: CadDesign
+    items: list[CadItem] = Field(max_length=2000)
+    #: The system's etag the design has caught up with: what Prism moved since is not in it yet.
+    caughtUp: str | None = Field(default=None, max_length=400)
+
+
+class CadPlace(CadItem):
+    model: SystemModel | None = None  # type: ignore[assignment]
+
+
+class SystemCad(BaseModel):
+    #: Null when no design is linked.
+    link: CadLinkInfo | None
+    caughtUp: str | None
+    #: Where the design has each thing now. None of it is in the system until ``set-poses`` takes it.
+    items: list[CadPlace]
+
+
+def _system_cad(system_id: str) -> dict[str, Any]:
+    found = _cad_links.read(system_id, cad_links.PLACEMENT)
+    if found is None:
+        return {"link": None, "caughtUp": None, "items": []}
+    link = found.pop("link")
+    known = _models.read(system_id, sorted({item["model"] for item in link["items"] if "model" in item}))
+    return {"link": {**found, "tool": link["tool"], "design": link["design"]["name"]}, "caughtUp": link.get("caughtUp"),
+            "items": [{**item, "model": known.get(item.get("model"))} for item in link["items"]]}
+
+
+@router.get("/{system_id}/cad", response_model=SystemCad, summary="Read where a system's CAD design has things")
+def get_system_cad(system_id: str, user: AuthenticatedUser = Depends(require_viewer)):
+    _store.read(user.role, system_id)
+    return _system_cad(system_id)
+
+
+@router.put("/{system_id}/cad", response_model=SystemCad, summary="Send where a CAD design has things",
+            responses={409: {"description": "Another design is live on this system (`cad_linked_elsewhere`)."}})
+def put_system_cad(system_id: str, body: CadPlaces, user: AuthenticatedUser = Depends(require_designer)):
+    """What `prism systems link` sends, on every change and every few seconds. The system itself does not change."""
+    _store.read(user.role, system_id)
+    _cad_links.write(system_id, cad_links.PLACEMENT, body.model_dump(mode="json", exclude_none=True), actor=user.email)
+    return _system_cad(system_id)
+
+
+@router.delete("/{system_id}/cad", status_code=204, summary="Unlink a system's CAD design")
+def delete_system_cad(system_id: str, user: AuthenticatedUser = Depends(require_designer)):
+    """Places already taken from it stay."""
+    _store.read(user.role, system_id)
+    _cad_links.remove(system_id, cad_links.PLACEMENT)
 
 
 class CadBundle(BaseModel):

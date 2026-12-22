@@ -206,6 +206,22 @@ def _export(client: Any, args: argparse.Namespace) -> int:
     return 0
 
 
+def _scene(client: Any, args: argparse.Namespace) -> int:
+    scene = client.get_system_scene(args.system)
+    if scene["status"] != "ready":
+        print("A board is still being prepared; this may be incomplete", file=sys.stderr)
+    return _show(args, scene, ["PATH", "NAME", "KIND", "FROM", "POSITION MM", "ROTATION XYZW"], [
+        [i["path"], i["name"], i["kind"], i.get("source"), " ".join(f"{v:g}" for v in i["translationMm"]),
+         " ".join(f"{v:g}" for v in i["rotation"])] for i in scene["items"]])
+
+
+def _add_model(client: Any, args: argparse.Namespace) -> int:
+    path = Path(args.file)
+    model = client.add_system_model(args.system, name=path.name, body=path.read_bytes())
+    return _show(args, model, ["MODEL", "NAME", "SIZE MM"], [
+        [model["key"], model["name"], " ".join(f"{b - a:.1f}" for a, b in zip(model["boundsMm"]["minMm"], model["boundsMm"]["maxMm"]))]])
+
+
 def _output(client: Any, args: argparse.Namespace) -> int:
     body = client.get_harness_output(args.system, args.harness, args.file, revision=args.revision)
     raw = body if isinstance(body, bytes) else str(body).encode("utf-8")
@@ -230,6 +246,8 @@ def _design(cad: Any, wanted: tuple[str, ...]) -> dict[str, Any]:
 
 def _link(client: Any, args: argparse.Namespace) -> int:
     """Keep a harness and a design in step until interrupted. A lost connection on either side is tried again."""
+    if args.harness is None:
+        return _link_places(client, args)
     from .cad_link import Drawing
     from .client import PrismError
     from .solidcraft import SolidCraft, SolidCraftError
@@ -310,6 +328,104 @@ def _link(client: Any, args: argparse.Namespace) -> int:
             cad.close()
 
 
+def _link_places(client: Any, args: argparse.Namespace) -> int:
+    """Keep where a system's boards and parts sit in step with a design, until interrupted."""
+    from .cad_place import Placement
+    from .client import PrismError
+    from .solidcraft import SolidCraft, SolidCraftError, find
+
+    if args.redraw:
+        raise SystemExit("--redraw is for a harness")
+    if args.unlink:
+        client.delete_system_cad(args.system)
+        return 0
+    cache = Path.home() / ".cache" / "prism" / "cad"
+    cache.mkdir(parents=True, exist_ok=True)
+
+    def download(kind: str, what: str, name: str) -> bytes | None:
+        try:
+            found = (client.get_system_board_file(args.system, at=what, file=name) if kind == "board"
+                     else client.get_system_model(what.split("/")[3], what.split("/")[-1].replace(".glb", f".{name}")))
+        except PrismError as failure:
+            if failure.status == 404:
+                return None
+            raise
+        return found if isinstance(found, bytes) else str(found).encode("utf-8")
+
+    def upload(name: str, data: bytes) -> str:
+        return client.add_system_model(args.system, name=name, body=data)["key"]
+
+    cad = design = None
+    wanted = (args.design,) if args.design else ()
+    said, revision, sent, caught_up, asked, items = "", None, 0.0, None, 0.0, []
+
+    def say(text: str) -> None:
+        nonlocal said
+        if text != said:
+            print(text, file=sys.stderr, flush=True)
+            said = text
+
+    try:
+        while True:
+            try:
+                if cad is None:
+                    cad = SolidCraft([find(), "mcp", "--allow-path", str(cache)])
+                    found = _design(cad, wanted)
+                    wanted = tuple(filter(None, (found.get("path"), found["document_id"])))
+                    design = Placement(cad, found, args.system, cache=cache, download=download, upload=upload,
+                                       read_only=args.read_only)
+                    revision, caught_up, asked = None, None, 0.0
+                name = design.design["name"]
+                etag = client.get_system(args.system)["etag"]
+                if etag != caught_up and not args.read_only and time.monotonic() >= asked:
+                    if design.busy():
+                        say(f"Waiting: finish the sketch or bring {name} to the front")
+                    else:
+                        scene = client.get_system_scene(args.system)
+                        if scene["status"] == "pending":
+                            asked = time.monotonic() + (scene.get("retryAfterSeconds") or 1)
+                        for line in design.apply(scene):
+                            say(f"{name}: {line}")
+                        caught_up = scene["etag"] if scene["status"] == "ready" else None
+                        sent = 0.0
+                now = cad.revision(design.document)
+                if now != revision:
+                    design.touched()
+                shapes = args.once or design.settled()
+                if now != revision or shapes:
+                    items = design.places(shapes=shapes)
+                    # Naming a new part in the design is itself a change.
+                    revision, sent = cad.revision(design.document), 0.0
+                if time.monotonic() - sent >= 3 or not sent:
+                    client.put_system_cad(args.system, body={
+                        "tool": "solidcraft", "design": {"id": design.design.get("path") or design.document, "name": name},
+                        "caughtUp": caught_up, "items": items})
+                    sent = time.monotonic()
+                    say(f"{name}: following {len(items)} {'part' if len(items) == 1 else 'parts'}")
+            except SolidCraftError as failure:
+                if args.once:
+                    raise SystemExit(str(failure)) from failure
+                say(str(failure))
+                if cad is not None:
+                    cad.close()
+                cad = None
+                time.sleep(3)
+            except PrismError as failure:
+                if args.once or failure.status in (401, 403, 404, 409, 422):
+                    raise
+                say(f"Prism: {failure}")
+                sent = 0.0
+                time.sleep(3)
+            if args.once and caught_up is not None or args.once and args.read_only:
+                return 0
+            time.sleep(0.3)
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        if cad is not None:
+            cad.close()
+
+
 def _delete(client: Any, args: argparse.Namespace) -> int:
     client.delete_system(args.system, if_match=_etag(client, args))
     print(f"deleted {args.system}")
@@ -376,6 +492,8 @@ def register(commands: Any) -> None:
     trace.add_argument("--conn", help="with --pin: a connector or part, instead of --net")
     trace.add_argument("--pin")
     trace.add_argument("--through", action="append", metavar="ID", help="go on through this series part; repeatable")
+    add("scene", "List where each board and part sits", _scene)
+    add("add-model", "Bring in a GLB or STEP file, for an add-body op to place", _add_model).add_argument("file")
     add("placements", "Find the systems a board is placed in", _placements, system=False).add_argument("project")
     add("changes", "Show occurrences with a newer source", _changes).add_argument("--occurrence")
     addables = add("addables", "Search what a system can place", _addables, system=False)
@@ -396,10 +514,10 @@ def register(commands: Any) -> None:
     output.add_argument("file", choices=("drawing.pdf", "wires.csv", "connectors.csv", "bom.csv"))
     output.add_argument("--revision", type=int, metavar="N", help="an exported revision; without it, the working copy as a draft")
     output.add_argument("-o", "--output", metavar="FILE", help="where to write it, or - for standard output")
-    link = add("link", "Keep a harness and its drawing in SolidCraft in step", _link)
-    link.add_argument("harness")
+    link = add("link", "Keep a system's boards, or one harness, in step with a design in SolidCraft", _link)
+    link.add_argument("harness", nargs="?", help="a harness to draw and measure; without it, where everything sits")
     link.add_argument("--design", metavar="NAME", help="an open design's name or path; without it, the active one")
-    link.add_argument("--read-only", action="store_true", help="only read lengths; draw nothing in SolidCraft")
+    link.add_argument("--read-only", action="store_true", help="only read the design; change nothing in SolidCraft")
     link.add_argument("--redraw", action="store_true", help="replace drawn bundles whose ends have changed in Prism")
     link.add_argument("--once", action="store_true", help="do it once and stop")
     link.add_argument("--unlink", action="store_true", help="forget the linked design")

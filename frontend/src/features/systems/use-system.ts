@@ -67,7 +67,7 @@ export function fitHarness(derived: ViewHarness | undefined, own: DocumentHarnes
 const POLL_MS = 10_000;
 
 /** Ask again while a board is still being read. */
-function useRetry(answer: { status: string; retryAfterSeconds: number | null } | undefined, refresh: () => Promise<void>) {
+export function useRetry(answer: { status: string; retryAfterSeconds: number | null } | undefined, refresh: () => Promise<void>) {
   const wait = answer?.status === "pending" ? answer.retryAfterSeconds ?? 5 : null;
   useEffect(() => {
     if (wait === null) return;

@@ -120,8 +120,8 @@ export interface PrismSemanticViewerCommon {
     resize(): void;
     /** Null until the viewer is ready. Changes arrive as `prism-semantic-viewer:viewstatechange`. */
     getViewState(): PrismSemanticViewState | null;
-    setLayerVisible(layerId: number, visible: boolean): void;
-    applyLayerPreset(preset: PrismSemanticLayerPreset): void;
+    setLayerVisible(layerId: number, visible: boolean, placement?: string | null): void;
+    applyLayerPreset(preset: PrismSemanticLayerPreset, placement?: string | null): void;
     setShowBoard(visible: boolean): void;
     setShowComponents(visible: boolean): void;
     setShowPlaceholders(visible: boolean): void;

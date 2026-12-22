@@ -66,6 +66,10 @@ class FakeWorker:
                 document["occurrences"].append({k: op[k] for k in ("id", "name", "kind", "source")})
             elif op["op"] == "rename-occurrence" and found is not None:
                 found["name"] = op["name"]
+            elif op["op"] == "add-body":
+                document.setdefault("bodies", []).append({k: op[k] for k in ("id", "name", "model")})
+            elif op["op"] == "set-poses":
+                document.setdefault("poses", {}).update(op["items"])
             elif op["op"] == "set-layout":
                 document["layout"].update(op["items"])
             elif op["op"] == "export":
@@ -100,7 +104,11 @@ class FakeWorker:
         exports = [{**e, "pins": pins.get((e["end"]["occ"], e["end"]["conn"]), []), "connector": None, "path": []}
                    for e in document["exports"]]
         nets = [{"id": f"net:{n}", "name": n} for n in sorted({p["net"] for group in pins.values() for p in group if p["net"]})]
-        return {"status": "pending" if "pending" in statuses else "ready", "occurrences": occurrences, "connections": [],
+        poses, still = document.get("poses") or {}, {"translationMm": [0, 0, 0], "rotation": [0, 0, 0, 1]}
+        places = [{"id": o["id"], **still, **poses.get(o["id"], {}), "source": "set" if o["id"] in poses else "unplaced",
+                   "boundsMm": {"minMm": [0, 0, 0], "maxMm": [50, 50, 1.6]}}
+                  for o in [*document["occurrences"], *(document.get("bodies") or [])]]
+        return {"status": "pending" if "pending" in statuses else "ready", "occurrences": occurrences, "connections": [], "places": places,
                 "nets": nets, "exports": exports, "subportSuggestions": [], "suggestions": [], "findings": findings,
                 "counts": {"error": len(findings), "warning": 0, "info": 0, "accepted": 0}}
 

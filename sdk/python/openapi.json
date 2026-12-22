@@ -4190,6 +4190,93 @@
         "title": "CadDesign",
         "type": "object"
       },
+      "CadItem": {
+        "description": "Something in the design. One whose ``id`` the system does not have is a part to take in.",
+        "properties": {
+          "id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "name": {
+            "default": "",
+            "maxLength": 400,
+            "title": "Name",
+            "type": "string"
+          },
+          "rotation": {
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "maximum": 1.001,
+                "minimum": -1.001,
+                "type": "number"
+              },
+              {
+                "maximum": 1.001,
+                "minimum": -1.001,
+                "type": "number"
+              },
+              {
+                "maximum": 1.001,
+                "minimum": -1.001,
+                "type": "number"
+              },
+              {
+                "maximum": 1.001,
+                "minimum": -1.001,
+                "type": "number"
+              }
+            ],
+            "title": "Rotation",
+            "type": "array"
+          },
+          "translationMm": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              }
+            ],
+            "title": "Translationmm",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "translationMm",
+          "rotation"
+        ],
+        "title": "CadItem",
+        "type": "object"
+      },
       "CadLink": {
         "properties": {
           "design": {
@@ -4248,6 +4335,129 @@
           "linkedBy"
         ],
         "title": "CadLinkInfo",
+        "type": "object"
+      },
+      "CadPlace": {
+        "properties": {
+          "id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SystemModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "default": "",
+            "maxLength": 400,
+            "title": "Name",
+            "type": "string"
+          },
+          "rotation": {
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "maximum": 1.001,
+                "minimum": -1.001,
+                "type": "number"
+              },
+              {
+                "maximum": 1.001,
+                "minimum": -1.001,
+                "type": "number"
+              },
+              {
+                "maximum": 1.001,
+                "minimum": -1.001,
+                "type": "number"
+              },
+              {
+                "maximum": 1.001,
+                "minimum": -1.001,
+                "type": "number"
+              }
+            ],
+            "title": "Rotation",
+            "type": "array"
+          },
+          "translationMm": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              }
+            ],
+            "title": "Translationmm",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "translationMm",
+          "rotation"
+        ],
+        "title": "CadPlace",
+        "type": "object"
+      },
+      "CadPlaces": {
+        "properties": {
+          "caughtUp": {
+            "anyOf": [
+              {
+                "maxLength": 400,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caughtup"
+          },
+          "design": {
+            "$ref": "#/components/schemas/CadDesign"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CadItem"
+            },
+            "maxItems": 2000,
+            "title": "Items",
+            "type": "array"
+          },
+          "tool": {
+            "const": "solidcraft",
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "design",
+          "items"
+        ],
+        "title": "CadPlaces",
         "type": "object"
       },
       "CadRoute": {
@@ -33288,6 +33498,206 @@
         "title": "ScatterPoint",
         "type": "object"
       },
+      "SceneAsset": {
+        "properties": {
+          "bundleUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bundleurl"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "building",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "bundleUrl"
+        ],
+        "title": "SceneAsset",
+        "type": "object"
+      },
+      "SceneItem": {
+        "properties": {
+          "asset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset"
+          },
+          "boundsMm": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boundsmm"
+          },
+          "kind": {
+            "enum": [
+              "board",
+              "device",
+              "package",
+              "body"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "measured": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measured"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SystemModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "opened": {
+            "title": "Opened",
+            "type": "boolean"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "restricted": {
+            "title": "Restricted",
+            "type": "boolean"
+          },
+          "rotation": {
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Rotation",
+            "type": "array"
+          },
+          "source": {
+            "enum": [
+              "set",
+              "mate",
+              "unplaced"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "translationMm": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Translationmm",
+            "type": "array"
+          }
+        },
+        "required": [
+          "path",
+          "parent",
+          "kind",
+          "name",
+          "source",
+          "translationMm",
+          "rotation",
+          "boundsMm",
+          "measured",
+          "restricted",
+          "asset",
+          "model",
+          "opened"
+        ],
+        "title": "SceneItem",
+        "type": "object"
+      },
       "ScheduleIn": {
         "additionalProperties": false,
         "properties": {
@@ -40652,6 +41062,45 @@
         "title": "SystemAddablePage",
         "type": "object"
       },
+      "SystemCad": {
+        "properties": {
+          "caughtUp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caughtup"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CadPlace"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadLinkInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "link",
+          "caughtUp",
+          "items"
+        ],
+        "title": "SystemCad",
+        "type": "object"
+      },
       "SystemChanges": {
         "description": "Each occurrence with a newer source: the interface diff, what it touches and the op that accepts it.",
         "properties": {
@@ -40786,6 +41235,59 @@
           "exportedAt"
         ],
         "title": "SystemLatestRevision",
+        "type": "object"
+      },
+      "SystemModel": {
+        "description": "A 3D model someone brought in. ``add-body`` places it by its ``key``.",
+        "properties": {
+          "boundsMm": {
+            "additionalProperties": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Boundsmm",
+            "type": "object"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "step",
+              "glb"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "up": {
+            "enum": [
+              "y",
+              "z"
+            ],
+            "title": "Up",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "kind",
+          "up",
+          "boundsMm",
+          "url"
+        ],
+        "title": "SystemModel",
         "type": "object"
       },
       "SystemNets": {
@@ -41309,6 +41811,60 @@
         "title": "SystemRevisionPage",
         "type": "object"
       },
+      "SystemScene": {
+        "properties": {
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/SceneAsset"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "etag": {
+            "title": "Etag",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SceneItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "retryAfterSeconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retryafterseconds"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "pending"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "systemId": {
+            "title": "Systemid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "systemId",
+          "etag",
+          "status",
+          "items",
+          "assets"
+        ],
+        "title": "SystemScene",
+        "type": "object"
+      },
       "SystemSummary": {
         "additionalProperties": true,
         "properties": {
@@ -41495,6 +42051,15 @@
             "title": "Occurrences",
             "type": "array"
           },
+          "places": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Places",
+            "type": "array"
+          },
           "retryAfterSeconds": {
             "anyOf": [
               {
@@ -41609,6 +42174,15 @@
               "type": "object"
             },
             "title": "Occurrences",
+            "type": "array"
+          },
+          "places": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Places",
             "type": "array"
           },
           "retryAfterSeconds": {
@@ -73053,6 +73627,205 @@
         ]
       }
     },
+    "/api/v1/systems/{system_id}/board-file": {
+      "get": {
+        "operationId": "get_system_board_file",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The board's occurrence ids from the system down, joined by `/`.",
+            "in": "query",
+            "name": "at",
+            "required": true,
+            "schema": {
+              "description": "The board's occurrence ids from the system down, joined by `/`.",
+              "maxLength": 1000,
+              "minLength": 1,
+              "title": "At",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its KiCad file, or its parts as one mesh, Z up, in the board's frame.",
+            "in": "query",
+            "name": "file",
+            "required": true,
+            "schema": {
+              "description": "Its KiCad file, or its parts as one mesh, Z up, in the board's frame.",
+              "enum": [
+                "board.kicad_pcb",
+                "parts.glb"
+              ],
+              "title": "File",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "The file."
+          },
+          "404": {
+            "description": "No such board that you can see, or it has no such file."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download a placed board for a CAD tool",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/cad": {
+      "delete": {
+        "description": "Places already taken from it stay.",
+        "operationId": "delete_system_cad",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unlink a system's CAD design",
+        "tags": [
+          "systems"
+        ]
+      },
+      "get": {
+        "operationId": "get_system_cad",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemCad"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read where a system's CAD design has things",
+        "tags": [
+          "systems"
+        ]
+      },
+      "put": {
+        "description": "What `prism systems link` sends, on every change and every few seconds. The system itself does not change.",
+        "operationId": "put_system_cad",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CadPlaces"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemCad"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "Another design is live on this system (`cad_linked_elsewhere`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send where a CAD design has things",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
     "/api/v1/systems/{system_id}/changes": {
       "get": {
         "operationId": "get_system_changes",
@@ -73355,6 +74128,122 @@
           }
         },
         "summary": "Download a harness output",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/models": {
+      "post": {
+        "description": "The body is the file. This only stores it: ``add-body`` puts it in the system.",
+        "operationId": "add_system_model",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The file's name, with its ending.",
+            "in": "query",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "The file's name, with its ending.",
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemModel"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "413": {
+            "description": "The file is too large."
+          },
+          "422": {
+            "description": "Not a STEP or GLB file, or one that cannot be read."
+          }
+        },
+        "summary": "Bring in a STEP or GLB model",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/models/{file}": {
+      "get": {
+        "description": "`<key>.glb`, or `<key>.step` for a model that came as one.",
+        "operationId": "get_system_model",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}\\.(glb|step)$",
+              "title": "File",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "model/gltf-binary": {},
+              "model/step": {}
+            },
+            "description": "The file."
+          },
+          "404": {
+            "description": "No such model."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download a model",
         "tags": [
           "systems"
         ]
@@ -73716,6 +74605,52 @@
           }
         },
         "summary": "Read a revision",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/scene": {
+      "get": {
+        "description": "Everything in the system, packages opened down to their boards, and where each sits.",
+        "operationId": "get_system_scene",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemScene"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "description": "A board is still being prepared; the answer is partial. Retry."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read what a system's 3D view draws",
         "tags": [
           "systems"
         ]

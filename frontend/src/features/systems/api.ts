@@ -120,6 +120,11 @@ export interface DocumentHarness {
 }
 
 /** Lists the server leaves out while empty. */
+/** Where something's frame sits in the one that holds it, mm. The rotation is a unit quaternion, x, y, z, w. */
+export interface Pose { translationMm: [number, number, number]; rotation: [number, number, number, number] }
+export interface Bounds { minMm: [number, number, number]; maxMm: [number, number, number] }
+export interface Body { id: string; name: string; model: string }
+
 export interface SystemDocument {
   occurrences?: DocumentOccurrence[];
   connections?: DocumentConnection[];
@@ -132,6 +137,10 @@ export interface SystemDocument {
   /** Harness → letters → the last number given out; numbers are never used again. */
   harnessNumbers?: Record<string, Record<string, number>>;
   layout?: Record<string, ItemLayout>;
+  /** Parts that are only a 3D model. */
+  bodies?: Body[];
+  /** Where someone, or CAD, put things in 3D. */
+  poses?: Record<string, Pose & { measured?: Measured }>;
   retiredIds?: string[];
 }
 
@@ -450,7 +459,7 @@ export function snap(value: number): number {
 /** Every id the system uses or has used. */
 export function usedIds(document: SystemDocument): Set<string> {
   return new Set([
-    ...[document.occurrences, document.connections, document.subports, document.exports, document.harnesses].flatMap((l) => (l ?? []).map((x) => x.id)),
+    ...[document.occurrences, document.connections, document.subports, document.exports, document.harnesses, document.bodies].flatMap((l) => (l ?? []).map((x) => x.id)),
     ...(document.retiredIds ?? []),
   ]);
 }
@@ -494,12 +503,43 @@ export interface CadBundle {
   reason: string | null;
 }
 
+export interface CadLinkInfo { tool: string; design: string; live: boolean; seenAt: string; linkedBy: string }
+
 /** A harness against the CAD design it is routed in. */
 export interface HarnessCad {
-  link: { tool: string; design: string; live: boolean; seenAt: string; linkedBy: string } | null;
+  link: CadLinkInfo | null;
   bundles: CadBundle[];
   unmatched: string[];
 }
 
 export const readHarnessCad = (systemId: string, harness: string, signal?: AbortSignal) =>
   fetchJson<HarnessCad>(`/api/systems/${encodeURIComponent(systemId)}/harnesses/${encodeURIComponent(harness)}/cad`, { signal });
+
+export interface SystemModel { key: string; name: string; kind: "step" | "glb"; up: "y" | "z"; boundsMm: Bounds; url: string }
+
+/** One thing the 3D view draws. `path` is its ids from the system down; a board's zero is halfway through it. */
+export interface SceneItem extends Pose {
+  path: string;
+  parent: string | null;
+  kind: OccurrenceKind | "body";
+  name: string;
+  source: "set" | "mate" | "unplaced";
+  boundsMm: Bounds | null;
+  measured: Measured | null;
+  restricted: boolean;
+  asset: string | null;
+  model: SystemModel | null;
+  /** A package whose contents are listed too. */
+  opened: boolean;
+}
+export interface SceneAsset { id: string; status: "ready" | "building" | "failed"; bundleUrl: string | null }
+export interface SystemScene extends Derived { etag: string; items: SceneItem[]; assets: SceneAsset[] }
+
+/** Something in the linked design; `id` is not in the system for a part of the design's own. */
+export interface CadPlace extends Pose { id: string; name: string; model: SystemModel | null }
+export interface SystemCad { link: CadLinkInfo | null; /** The edit the design has caught up with. */ caughtUp: string | null; items: CadPlace[] }
+
+export const readScene = (id: string, signal?: AbortSignal) => fetchJson<SystemScene>(at(id, "/scene"), { signal }, "Could not load the 3D view");
+export const readCad = (id: string, signal?: AbortSignal) => fetchJson<SystemCad>(at(id, "/cad"), { signal });
+export const addModel = (id: string, file: File) =>
+  fetchJson<SystemModel>(at(id, `/models?name=${encodeURIComponent(file.name)}`), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file }, "Could not read the model");

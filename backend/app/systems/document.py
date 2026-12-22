@@ -1,7 +1,7 @@
 """The ``prism.system.v5`` document: a system's authored decisions.
 
 It holds occurrences and their pinned sources, mates and links, sub-ports,
-exports, harnesses, dismissed suggestions, accepted findings and the sheet layout.
+exports, harnesses, where things sit in 3D, dismissed suggestions, accepted findings and the sheet layout.
 Everything else is derived on read. The ops that edit it are applied by the
 engine (``native/src/rs/prism-systems/src/ops.rs``), all or nothing.
 """
@@ -28,7 +28,7 @@ _PART_KEYS = ("part", "contact", "contacts", "seal", "seals", "plug")
 def empty() -> dict[str, Any]:
     return {
         "schema": SCHEMA, "version": VERSION, "occurrences": [], "connections": [], "subports": [],
-        "exports": [], "harnesses": [], "harnessNumbers": {}, "dismissedSubportSuggestions": [], "dismissedSuggestions": [], "acceptedFindings": [],
+        "exports": [], "bodies": [], "poses": {}, "harnesses": [], "harnessNumbers": {}, "dismissedSubportSuggestions": [], "dismissedSuggestions": [], "acceptedFindings": [],
         "layout": {}, "retiredIds": [],
     }
 

@@ -1,7 +1,7 @@
 //! The stored `prism.system.v5` document: authored decisions only.
 
 use crate::harness::{Harness, Measured};
-use crate::pose::Pose;
+use crate::pose::{Pose, Vec3};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -95,11 +95,35 @@ pub struct Body {
 
 /// A pose someone set, and the CAD design it was read from.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(from = "PlacedFields")]
 pub struct Placed {
     #[serde(flatten)]
     pub pose: Pose,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub measured: Option<Measured>,
+}
+
+/// [`Placed`] as it is read: a flattened field cannot read numbers from text with
+/// serde_json's `arbitrary_precision`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlacedFields {
+    translation_mm: Vec3,
+    rotation: [f64; 4],
+    #[serde(default)]
+    measured: Option<Measured>,
+}
+
+impl From<PlacedFields> for Placed {
+    fn from(read: PlacedFields) -> Self {
+        Self {
+            pose: Pose {
+                translation_mm: read.translation_mm,
+                rotation: read.rotation,
+            },
+            measured: read.measured,
+        }
+    }
 }
 
 /// What an occurrence places.

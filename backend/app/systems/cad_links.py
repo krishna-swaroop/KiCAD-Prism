@@ -1,4 +1,4 @@
-"""The CAD design each harness is routed in, as ``prism systems link`` last read it."""
+"""The CAD design each harness is routed in, and the one a system is placed in, as ``prism systems link`` last read it."""
 
 from __future__ import annotations
 
@@ -11,6 +11,9 @@ from app.services.workspace_connection import connect as workspace_connection
 
 #: A design not heard from for this long is no longer open, or its companion has stopped.
 LIVE_SECONDS = 10
+
+#: The harness id of the design the whole system is placed in.
+PLACEMENT = ""
 
 
 class LinkedElsewhere(errors.Conflict):
@@ -41,7 +44,7 @@ class CadLinks:
                 (system_id, harness_id, link["design"]["id"], Jsonb(dict(link)), actor, LIVE_SECONDS)).fetchone()
             conn.commit()
         if stored is None:
-            raise LinkedElsewhere("Another CAD design is linked to this harness")
+            raise LinkedElsewhere("Another CAD design is linked to this " + ("harness" if harness_id else "system"))
 
     def remove(self, system_id: str, harness_id: str) -> None:
         with self._connect() as conn:

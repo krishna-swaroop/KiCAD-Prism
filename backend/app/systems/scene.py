@@ -1,0 +1,137 @@
+"""What a system's 3D view draws: every board, part and package where the engine puts it.
+
+The engine says where each thing sits in the frame that holds it. This module walks the
+packages down to their boards, and names what draws each one: a board's 3D bundle, or a
+model someone brought in. A board the caller cannot see keeps its name and place and
+loses its size.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import Any, Callable, Iterable, Mapping
+
+from app.core import errors
+from app.core.roles import Role
+from app.services.design_bundle.errors import RETRY_AFTER_SECONDS
+from app.systems.engine import Engine, load_board_paths
+from app.systems.models import SystemModels
+
+#: A board's 3D bundle at a commit: ``{"status", "bundleUrl"}``, building it when it is not there.
+ReadBundle = Callable[[str, str], Mapping[str, Any]]
+
+
+@dataclass(frozen=True)
+class Placed:
+    """One system's contents: its own, or a package's as it was exported."""
+
+    system_id: str
+    occurrences: list[dict[str, Any]]
+    bodies: list[dict[str, Any]]
+    places: dict[str, dict[str, Any]]
+
+
+def board_bundle(project_id: str, commit: str, *, requested_by: str) -> dict[str, Any]:
+    from app.services import viewer_3d_bundle
+
+    try:
+        found = viewer_3d_bundle.status(project_id, commit, requested_by=requested_by)
+    except errors.DomainError as failure:
+        return {"status": "failed", "bundleUrl": None, "detail": str(failure)}
+    if found.get("available"):
+        return {"status": "ready", "bundleUrl": found.get("bundle_url")}
+    return {"status": "failed" if found["status"] == "failed" else "building", "bundleUrl": None}
+
+
+def scene(document: Mapping[str, Any], system_id: str, *, engine: Engine, models: SystemModels, role: Role,
+          read_bundle: ReadBundle) -> dict[str, Any]:
+    view = engine.view(document, role=role)
+    reader = engine.reader(role)
+    items: list[dict[str, Any]] = []
+    assets: dict[str, dict[str, Any]] = {}
+    waiting = [("", Placed(system_id, document.get("occurrences") or [], document.get("bodies") or [], _by_id(view)))]
+    while waiting:
+        parent, held = waiting.pop(0)
+        known = models.read(held.system_id, [b["model"] for b in held.bodies]) if held.bodies else {}
+        for thing in [*held.occurrences, *held.bodies]:
+            kind, place = thing.get("kind", "body"), held.places.get(thing["id"])
+            if place is None:
+                continue
+            path = f"{parent}/{thing['id']}" if parent else thing["id"]
+            item = {"path": path, "parent": parent or None, "kind": kind, "name": thing["name"], "source": place["source"],
+                    "translationMm": place["translationMm"], "rotation": place["rotation"], "boundsMm": place.get("boundsMm"),
+                    "measured": place.get("measured"), "restricted": False, "asset": None, "model": None, "opened": False}
+            items.append(item)
+            if kind == "body":
+                item["model"] = known.get(thing["model"])
+                item["boundsMm"] = (item["model"] or {}).get("boundsMm")
+                continue
+            source = thing["source"]
+            if kind == "board":
+                item["restricted"] = not reader.board(source["projectId"])
+                if not item["restricted"]:
+                    item["asset"] = f"{source['projectId']}@{source['commit']}"
+                    if item["asset"] not in assets:
+                        assets[item["asset"]] = {"id": item["asset"], **read_bundle(source["projectId"], source["commit"])}
+            elif kind == "package":
+                item["restricted"] = not reader.system(source["systemId"])
+                inner = None if item["restricted"] else engine.read_revision(source["systemId"], int(source["revision"]))
+                # A revision exported before there was a 3D view has no places, and stays a box.
+                if inner is not None and inner["view"].get("places"):
+                    item["opened"] = True
+                    waiting.append((path, Placed(source["systemId"], inner["view"].get("occurrences") or [], inner["bodies"],
+                                                 _by_id(inner["view"]))))
+                item["boundsMm"] = item["boundsMm"] if inner is not None else None
+            if item["restricted"]:
+                item["boundsMm"] = None
+    building = view["status"] == "pending" or any(a["status"] == "building" for a in assets.values())
+    return {"status": "pending" if building else "ready", "retryAfterSeconds": RETRY_AFTER_SECONDS if building else None,
+            "items": items, "assets": list(assets.values())}
+
+
+def _by_id(view: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    return {p["id"]: p for p in view.get("places") or []}
+
+
+def find_board(document: Mapping[str, Any], at: str, *, engine: Engine, role: Role) -> dict[str, Any]:
+    """The source of the board at ``at``, its occurrence ids from the system down joined by ``/``."""
+    reader = engine.reader(role)
+    occurrences: Iterable[Mapping[str, Any]] = document.get("occurrences") or []
+    *outer, last = at.split("/")
+    for name in outer:
+        occ = next((o for o in occurrences if o["id"] == name and o["kind"] == "package"), None)
+        inner = None
+        if occ is not None and reader.system(occ["source"]["systemId"]):
+            inner = engine.read_revision(occ["source"]["systemId"], int(occ["source"]["revision"]))
+        occurrences = (inner or {"view": {}})["view"].get("occurrences") or []
+    board = next((o for o in occurrences if o["id"] == last and o["kind"] == "board"), None)
+    if board is None or not reader.board(board["source"]["projectId"]):
+        raise errors.NotFound("This system has no such board that you can see", code="system_occurrence_not_found")
+    return board["source"]
+
+
+def board_file(project_id: str, commit: str, file: str) -> bytes:
+    """What a CAD tool builds the board from: its KiCad file, or its parts as one mesh in the board's own frame."""
+    from app.services.design_bundle import reader as bundles
+    from app.systems import glb
+
+    opened = bundles.open_revision(project_id, commit, queue=False)
+    names = [] if opened.archive is None else list(opened.archive.entries)
+    if file == "board.kicad_pcb":
+        name = next((n for n in names if n.startswith("sources/") and n.endswith(".kicad_pcb")), None)
+        if name is None:
+            raise errors.NotFound("This board has no KiCad board file yet", code="system_board_file_missing")
+        return opened.read(name)
+    if "viewer/models/components.glb" not in names:
+        raise errors.NotFound("This board has no 3D parts", code="system_board_file_missing")
+    # KiCad's parts have the board's underside at zero; everything here has zero halfway through it.
+    down = -thickness_mm(project_id, commit) / 2000
+    return glb.merged(opened.read("viewer/models/components.glb"), (*glb.Y_UP[:14], down, 1.0))
+
+
+def thickness_mm(project_id: str, commit: str) -> float:
+    return float(json.loads(load_board_paths(project_id, commit)[0].read_text(encoding="utf-8")).get("boardThicknessMm") or 0)
+
+
+__all__ = ["board_bundle", "board_file", "find_board", "scene", "thickness_mm"]

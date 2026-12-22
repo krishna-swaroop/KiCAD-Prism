@@ -1,0 +1,54 @@
+import { RotateCw } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+
+import type { Op, Pose, SceneItem, SystemDocument } from "../api";
+import { NumberField } from "../harness/fields";
+import { Fact, Head, Item, Row, Section, Title } from "../rail-parts";
+import { quarterTurn } from "./scene";
+
+const AXES = ["X", "Y", "Z"] as const;
+const LIMIT = 100_000;
+
+/** Where the selected thing sits. A place the linked design has is shown until it is taken. */
+export function PlaceSection({ id, document, item, pose, live, canEdit, onApply }: {
+  id: string; document: SystemDocument; item: SceneItem | undefined; pose: Pose; /** The linked design's, not in the system yet. */ live: boolean; canEdit: boolean; onApply: (ops: Op[]) => void;
+}) {
+  const own = document.poses?.[id];
+  const put = (next: Pose | null) => onApply([{ op: "set-poses", items: { [id]: next } }]);
+  const via = own?.measured?.design ?? (own ? "Set by hand" : item?.source === "mate" ? "Mate" : "Not placed");
+  return (
+    <Section title="Place" action={own && canEdit ? <Button size="xs" variant="ghost" onClick={() => put(null)}>Reset</Button> : null}>
+      <Fact label="From">{live ? "Not accepted" : via}</Fact>
+      {AXES.map((axis, i) => (
+        <NumberField key={axis} label={axis} unit="mm" min={-LIMIT} max={LIMIT} disabled={!canEdit} value={Math.round(pose.translationMm[i] * 1000) / 1000}
+          onSave={(value) => { if (value !== null) put({ ...pose, translationMm: pose.translationMm.map((v, k) => (k === i ? value : v)) as Pose["translationMm"] }); }} />
+      ))}
+      {canEdit ? (
+        <Row label="Turn 90°">
+          {AXES.map((axis, i) => <Button key={axis} size="xs" variant="outline" aria-label={`Turn 90° about ${axis}`} onClick={() => put(quarterTurn(pose, i as 0 | 1 | 2))}><RotateCw /> {axis}</Button>)}
+        </Row>
+      ) : null}
+    </Section>
+  );
+}
+
+/** A part that is only a model. */
+export function BodyPanel({ body, item, canEdit, onApply, onDelete }: { body: { id: string; name: string }; item: SceneItem | undefined; canEdit: boolean; onApply: (ops: Op[]) => void; onDelete: () => void }) {
+  const box = item?.boundsMm;
+  return (
+    <>
+      <Head kind="Model" name={<Title label="Name" name={body.name} canEdit={canEdit} onRename={(name) => onApply([{ op: "set-body", id: body.id, name }])} />} onDelete={canEdit ? onDelete : undefined} />
+      <Section>
+        {item?.model ? <Fact label="File">{item.model.name}</Fact> : null}
+        {box ? <Fact label="Size (mm)">{box.maxMm.map((v, i) => Number((v - box.minMm[i]).toFixed(1))).join(" × ")}</Fact> : null}
+      </Section>
+    </>
+  );
+}
+
+/** The parts that are only on the 3D tab, which the sheet does not list. */
+export function BodyList({ document, onSelect }: { document: SystemDocument; onSelect: (id: string) => void }) {
+  if (!document.bodies?.length) return null;
+  return <Section title="Models">{document.bodies.map((b) => <Item key={b.id} onClick={() => onSelect(b.id)}>{b.name}</Item>)}</Section>;
+}

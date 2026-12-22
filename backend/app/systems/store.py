@@ -106,8 +106,8 @@ def _revision(row: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _wired(view: Mapping[str, Any]) -> dict[str, Any]:
-    """What a view says is connected: the catalog can change this under an unchanged document."""
-    return {key: view.get(key) or [] for key in ("connections", "nets", "exports", "harnesses")}
+    """What a view says is connected and where it sits: the catalog can change this under an unchanged document."""
+    return {key: view.get(key) or [] for key in ("connections", "nets", "exports", "harnesses", "places")}
 
 
 def _nesting(conn: Any, system_id: str) -> dict[str, Any]:
@@ -115,6 +115,15 @@ def _nesting(conn: Any, system_id: str) -> dict[str, Any]:
     rows = conn.execute("SELECT system_id, number FROM ws_system_revisions WHERE contains @> ARRAY[%s]"
                         " ORDER BY system_id, number", (system_id,)).fetchall()
     return {"system": system_id, "containing": [f"{r['system_id']}@{int(r['number'])}" for r in rows]}
+
+
+def _check_models(conn: Any, system_id: str, ops: list[Any]) -> None:
+    """Refuse a body whose model was never brought into this system."""
+    wanted = {str(op["model"]) for op in ops if isinstance(op, dict) and op.get("op") in ("add-body", "set-body") and op.get("model")}
+    found = conn.execute("SELECT count(*) AS n FROM ws_system_models WHERE system_id = %s AND key = ANY(%s)",
+                         (system_id, sorted(wanted))).fetchone() if wanted else {"n": 0}
+    if found["n"] != len(wanted):
+        raise errors.NotFound("This system has no such model", code="system_model_not_found")
 
 
 def _check_sources(conn: Any, role: Role, document: Mapping[str, Any], ops: list[Any]) -> None:
@@ -235,6 +244,7 @@ class SystemStore:
             edit = self._current(row, expected)
             before = dict(row["document"])
             _check_sources(conn, role, before, ops)
+            _check_models(conn, system_id, ops)
             nesting = _nesting(conn, system_id)
         now = datetime.now(timezone.utc).isoformat()
         after = engine.apply(before, ops, actor=actor, now=now, role=role, nesting=nesting,

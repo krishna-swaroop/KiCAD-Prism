@@ -1,0 +1,146 @@
+"""The 3D view and the placement link: what is drawn, what a reader may not see, and that CAD never edits a system.
+
+Needs PostgreSQL."""
+
+from __future__ import annotations
+
+import json
+import struct
+import unittest
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from app.api import systems as systems_api
+from app.core import errors
+from app.systems import glb
+from app.systems import scene as system_scene
+from app.systems.cad_links import CadLinks
+from app.systems.models import SystemModels
+from support.postgres import requires_scratch_postgres
+from test_systems_store import COMMIT_A, StoreCase, board, package
+
+
+def make_glb(size: tuple[float, float, float], *, node: dict | None = None, copies: int = 1) -> bytes:
+    """One triangle spanning ``size`` metres, drawn by ``copies`` nodes."""
+    points = struct.pack("<9f", 0, 0, 0, size[0], size[1], 0, 0, 0, size[2])
+    tree = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": list(range(copies))}],
+            "nodes": [{"mesh": 0, **(node or {})}] * copies, "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": list(size)}],
+            "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": len(points)}], "buffers": [{"byteLength": len(points)}]}
+    text = json.dumps(tree).encode()
+    text += b" " * (-len(text) % 4)
+    body = struct.pack("<II", len(text), 0x4E4F534A) + text + struct.pack("<II", len(points), 0x004E4942) + points
+    return struct.pack("<III", 0x46546C67, 2, 12 + len(body)) + body
+
+
+@requires_scratch_postgres("the system scene tests")
+class SystemSceneTests(StoreCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.models = SystemModels(self.schema.connection, self.root / "models")
+        self.asked: list[tuple[str, str]] = []
+
+        def bundle(project: str, commit: str, *, requested_by: str) -> dict:
+            self.asked.append((project, commit))
+            return {"status": "ready", "bundleUrl": f"/bundle/{project}"}
+
+        for target, name, value in ((systems_api, "_models", self.models), (systems_api, "_cad_links", CadLinks(self.schema.connection)),
+                                    (system_scene, "board_bundle", bundle)):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def ops(self, client: TestClient, url: str, *ops: dict):
+        return client.post(f"{url}/ops", json={"ops": list(ops)}, headers={"If-Match": client.get(url).headers["ETag"]})
+
+    def test_a_model_is_brought_in_once_drawn_and_served(self) -> None:
+        client, system = self.client("designer"), self.make(ops=[board("u1", "open")])
+        url, data = f"/api/systems/{system['id']}", make_glb((0.02, 0.03, 0.04))
+        sent = client.post(f"{url}/models", params={"name": "Fan.glb"}, content=data)
+        self.assertEqual(sent.status_code, 201, sent.text)
+        model = sent.json()
+        # Up is Y in the file and Z in the system.
+        self.assertEqual([round(v, 3) for v in model["boundsMm"]["maxMm"]], [20, 0, 30])
+        self.assertEqual([round(v, 3) for v in model["boundsMm"]["minMm"]], [0, -40, 0])
+        self.assertEqual(client.post(f"{url}/models", params={"name": "Other.glb"}, content=data).json(), model)
+        self.assertEqual(client.get(model["url"]).content, data)
+        self.assertEqual(client.get(model["url"].replace(".glb", ".step")).status_code, 404)
+        self.assertEqual(self.ops(client, url, {"op": "add-body", "id": "fan", "name": "Fan", "model": "0" * 64}).status_code, 404)
+        self.assertEqual(self.ops(client, url, {"op": "add-body", "id": "fan", "name": "Fan", "model": model["key"]}).status_code, 200)
+        scene = client.get(f"{url}/scene").json()
+        fan = next(i for i in scene["items"] if i["path"] == "fan")
+        self.assertEqual((fan["kind"], fan["model"]["key"], fan["boundsMm"]), ("body", model["key"], model["boundsMm"]))
+        self.assertEqual(scene["etag"], client.get(url).headers["ETag"])
+        self.assertEqual(scene["assets"], [{"id": f"open@{COMMIT_A}", "status": "ready", "bundleUrl": "/bundle/open", "detail": None}])
+
+    def test_what_is_not_a_model_is_refused(self) -> None:
+        client, system = self.client("designer"), self.make()
+        url = f"/api/systems/{system['id']}/models"
+        for name, data in (("a.obj", b"v 0 0 0"), ("a.glb", b"not a model"), ("a.glb", make_glb((1, 1, 1))[:40])):
+            with self.subTest(name=name, data=data[:12]):
+                self.assertEqual(client.post(url, params={"name": name}, content=data).status_code, 422)
+
+    def test_a_board_a_reader_may_not_see_is_only_a_name_at_any_depth(self) -> None:
+        inner = self.make("Inner", ops=[board("s1", "secret"), board("o1", "open")])
+        self.export(inner)
+        outer = self.make("Outer", ops=[board("s2", "secret"), package("p1", inner["id"], 1)])
+        client = self.client("viewer")
+        found = client.get(f"/api/systems/{outer['id']}/scene")
+        items = {i["path"]: i for i in found.json()["items"]}
+        self.assertEqual(set(items), {"s2", "p1", "p1/s1", "p1/o1"})
+        for path in ("s2", "p1/s1"):
+            self.assertEqual((items[path]["restricted"], items[path]["asset"], items[path]["boundsMm"]), (True, None, None))
+        self.assertEqual({p for p, _ in self.asked}, {"open"})
+        self.assertNotIn("secret@", found.text)
+        for at in ("s2", "p1/s1", "p1/nothing", "nothing"):
+            refused = client.get(f"/api/systems/{outer['id']}/board-file", params={"at": at, "file": "board.kicad_pcb"})
+            self.assertEqual((refused.status_code, refused.json()["code"]), (404, "system_occurrence_not_found"))
+        with patch.object(system_scene, "board_file", lambda project, commit, file: f"{project} {file}".encode()):
+            given = client.get(f"/api/systems/{outer['id']}/board-file", params={"at": "p1/o1", "file": "parts.glb"})
+        self.assertEqual(given.content, b"open parts.glb")
+
+    def test_a_cad_design_reports_places_and_never_changes_the_system(self) -> None:
+        client, system = self.client("designer"), self.make(ops=[board("u1", "open")])
+        url = f"/api/systems/{system['id']}"
+        model = client.post(f"{url}/models", params={"name": "part.glb"}, content=make_glb((1, 1, 1))).json()
+        self.assertEqual(client.get(f"{url}/cad").json(), {"link": None, "caughtUp": None, "items": []})
+
+        def places(design: str, x: float) -> dict:
+            pose = {"translationMm": [x, 0, 0], "rotation": [0, 0, 0, 1]}
+            return {"tool": "solidcraft", "design": {"id": design, "name": "Stack"}, "caughtUp": system["etag"], "items": [
+                {"id": "u1", "name": "U1", **pose}, {"id": "p1", "name": "Fan", "model": model["key"], **pose}]}
+
+        sent = client.put(f"{url}/cad", json=places("/a", 12.5))
+        self.assertEqual(sent.status_code, 200, sent.text)
+        self.assertTrue(sent.json()["link"]["live"])
+        self.assertEqual(sent.json()["caughtUp"], system["etag"])
+        self.assertEqual([(i["id"], i["translationMm"][0], (i["model"] or {}).get("key")) for i in sent.json()["items"]],
+                         [("u1", 12.5, None), ("p1", 12.5, model["key"])])
+        self.assertEqual(client.get(f"{url}/cad").json()["items"], sent.json()["items"])
+        self.assertEqual(client.get(url).headers["ETag"], system["etag"])
+        self.assertEqual(client.put(f"{url}/cad", json=places("/b", 1)).json()["code"], "cad_linked_elsewhere")
+        self.assertEqual(client.put(f"{url}/cad", json=places("/a", 1e9)).status_code, 422)
+        self.assertEqual(client.delete(f"{url}/cad").status_code, 204)
+        self.assertIsNone(client.get(f"{url}/cad").json()["link"])
+
+    def test_a_hidden_system_has_no_scene(self) -> None:
+        hidden = self.make(folder="hidden")
+        client = self.client("viewer")
+        for path in ("scene", "cad", "board-file?at=a&file=parts.glb", f"models/{'0' * 64}.glb"):
+            self.assertEqual(client.get(f"/api/systems/{hidden['id']}/{path}").status_code, 404, path)
+
+
+class GlbTests(unittest.TestCase):
+    def test_merging_keeps_the_size_and_draws_once(self) -> None:
+        data = make_glb((0.01, 0.02, 0.03), node={"translation": [0.1, 0, 0]}, copies=2)
+        merged = glb.merged(data, glb.Y_UP)
+        self.assertEqual(glb.bounds_mm(merged, glb.IDENTITY), glb.bounds_mm(data, glb.Y_UP))
+        tree = json.loads(merged[20:20 + int.from_bytes(merged[12:16], "little")])
+        self.assertEqual((len(tree["nodes"]), len(tree["meshes"][0]["primitives"])), (1, 1))
+
+    def test_a_broken_file_is_refused(self) -> None:
+        for data in (b"", b"glTF", make_glb((1, 1, 1))[:-8]):
+            with self.assertRaises(errors.DomainError):
+                glb.bounds_mm(data, glb.IDENTITY)
+

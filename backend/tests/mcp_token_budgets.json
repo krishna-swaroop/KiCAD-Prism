@@ -44,7 +44,7 @@
       "bytes": 9600
     },
     "get_bom": {
-      "bytes": 8700
+      "bytes": 8800
     },
     "get_bundle_build_profile": {
       "bytes": 5700
@@ -62,13 +62,13 @@
       "bytes": 8400
     },
     "get_component": {
-      "bytes": 9100
+      "bytes": 9250
     },
     "get_component_supply": {
       "bytes": 6550
     },
     "get_components": {
-      "bytes": 8900
+      "bytes": 8800
     },
     "get_event_and_webhook_health": {
       "bytes": 4600
@@ -112,6 +112,9 @@
     "get_system_changes": {
       "bytes": 5100
     },
+    "get_system_scene": {
+      "bytes": 2800
+    },
     "get_system_view": {
       "bytes": 8950
     },
@@ -128,7 +131,7 @@
       "bytes": 400
     },
     "list_comments": {
-      "bytes": 8400
+      "bytes": 8700
     },
     "list_recent_requests": {
       "bytes": 8750
@@ -250,16 +253,16 @@
   },
   "tools_list": {
     "admin": {
-      "bytes": 49450
+      "bytes": 49950
     },
     "admin_ops": {
-      "bytes": 56950
+      "bytes": 57450
     },
     "oauth_viewer": {
-      "bytes": 23450
+      "bytes": 23900
     },
     "pat": {
-      "bytes": 20350
+      "bytes": 20850
     }
   }
 }

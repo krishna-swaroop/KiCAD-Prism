@@ -167,6 +167,9 @@ Tables are the default output. Add `--json` to print the API's response instead,
 | `prism systems apply <system> <plan> [--dry-run] [--etag E]` | applies a JSON file of edits (or `-` for stdin) to a system's working copy, all or nothing |
 | `prism systems export <system> [--label L]` | exports a system as its next revision; `prism systems revisions <system>` lists them |
 | `prism systems output <system> <harness> <file> [--revision N] [-o FILE]` | downloads a harness's `drawing.pdf`, `wires.csv`, `connectors.csv` or `bom.csv`; without `--revision`, the working copy marked as a draft |
+| `prism systems scene <system>` | lists where each board and part sits in 3D |
+| `prism systems add-model <system> <file>` | brings in a GLB or STEP file for viewing; an `add-body` edit places it |
+| `prism systems link <system> [--design NAME] [--read-only] [--once]` | keeps where everything sits in step with an open SolidCraft design. Prism's boards and parts go in as components; moving one in either program moves it in the other. A place set in SolidCraft, and any part you add there, shows in Prism's 3D tab for you to accept. In SolidCraft, turn on **Preferences > Assistant > Agents through MCP > Let AI agents connect** first |
 | `prism systems link <system> <harness> [--design NAME] [--read-only] [--redraw] [--once]` | keeps a harness and an open SolidCraft design in step. It draws the harness as one 3D sketch with a tube per bundle, resizes the tubes when wires change, and shows a bundle's length in Prism once you have moved it, for you to accept. A 3D sketch or cable route named after a bundle, such as `B4`, is read too. `--redraw` replaces bundles whose ends have changed. In SolidCraft, turn on **Preferences > Assistant > Agents through MCP > Let AI agents connect** first |
 | `prism events [--after N] [--follow]` | prints the event log; `--follow` keeps polling |
 | `prism job <id> [--wait]` | shows a job |

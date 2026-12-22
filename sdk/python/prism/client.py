@@ -163,8 +163,9 @@ class Client(GeneratedClient):
 
         payload: bytes | None = None
         if body is not None:
-            payload = json.dumps(body).encode("utf-8")
-            headers["Content-Type"] = "application/json"
+            raw = isinstance(body, bytes)
+            payload = body if raw else json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/octet-stream" if raw else "application/json"
 
         if method.upper() not in ("GET", "HEAD", "OPTIONS"):
             headers["Idempotency-Key"] = str(uuid.uuid4())

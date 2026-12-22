@@ -1,10 +1,12 @@
 //! Where every body sits in 3D (R-40).
 //!
-//! A pose someone set, by hand or from CAD, always wins. Otherwise a mate lines its two
+//! A pose someone set, by hand or from CAD, always wins, and moves only what hangs from it. Otherwise a mate lines its two
 //! boards up: the pads of its joined pins, fitted in the plane, give the offset, the turn
 //! and whether one board is turned over. Pads say nothing about height, so the boards are
-//! [`GAP_MM`] apart, and nothing about a card that stands on a backplane, so a board that
-//! would run into another is left beside the rest, as is one no mate reaches.
+//! [`GAP_MM`] apart. Two boards the same way up are joined through one of them, and pads do not
+//! say which is on top, so the free side is taken. Nor do they show a card that stands on a
+//! backplane: a board that would run into another is left beside the rest, as is one no mate
+//! reaches.
 
 use super::Context;
 use crate::connector::{Connector, Pad};
@@ -25,22 +27,22 @@ const UNKNOWN_MM: f64 = 50.0;
 /// Where two joined pins' pads are, each on its own board.
 type Pair = ([f64; 2], [f64; 2]);
 
+/// A mate that lines its boards up: its id, the two occurrences, and where the second may sit
+/// in the first's frame, likeliest first.
+type Step<'a> = (&'a str, &'a str, &'a str, Vec<Pose>);
+type Found<'a> = BTreeMap<&'a str, BodyPose>;
+
 /// Every occurrence's and body's pose, in document order.
+///
+/// Setting one never moves what does not hang from it: everything else stays where it would be
+/// with nothing set, and only what a mate hangs from a moved board goes with it.
 pub(crate) fn places(cx: &Context<'_>, connections: &[ConnectionOut]) -> Vec<BodyPose> {
     let doc = cx.document;
-    let ids = || {
-        let occurrences = doc.occurrences.iter().map(|o| o.id.as_str());
-        occurrences.chain(doc.bodies.iter().map(|b| b.id.as_str()))
-    };
-    let mut found: BTreeMap<&str, BodyPose> = BTreeMap::new();
-    for id in ids() {
-        if let Some(Placed { pose, measured }) = doc.poses.get(id) {
-            let mut set = body(id, "set", None, *pose);
-            set.measured.clone_from(measured);
-            found.insert(id, set);
-        }
-    }
-    let steps: Vec<(&str, &str, &str, Pose)> = connections
+    let occurrences = doc.occurrences.iter().map(|o| o.id.as_str());
+    let ids: Vec<&str> = occurrences
+        .chain(doc.bodies.iter().map(|b| b.id.as_str()))
+        .collect();
+    let steps: Vec<Step<'_>> = connections
         .iter()
         .filter(|c| c.kind == "mate" && c.a.occ != c.b.occ)
         .filter_map(|c| {
@@ -52,41 +54,98 @@ pub(crate) fn places(cx: &Context<'_>, connections: &[ConnectionOut]) -> Vec<Bod
             ))
         })
         .collect();
-    // With nothing set, the board most mates meet stays where it is and the rest follow it.
-    if found.is_empty() {
-        let mates = |id: &str| steps.iter().filter(|s| s.1 == id || s.2 == id).count();
-        let first = ids().rev().max_by_key(|id| mates(id));
-        if let Some(id) = first.filter(|id| mates(id) > 0) {
-            found.insert(id, body(id, "mate", None, Pose::IDENTITY));
+    let untouched = untouched(cx, &ids, &steps);
+    let mut found: Found<'_> = BTreeMap::new();
+    for id in &ids {
+        if let Some(Placed { pose, measured }) = doc.poses.get(*id) {
+            let mut set = body(id, "set", None, *pose);
+            set.measured.clone_from(measured);
+            found.insert(id, set);
         }
     }
-    let mut blocked: Vec<&str> = Vec::new();
-    loop {
-        let next = steps.iter().find_map(|(mate, a, b, step)| {
-            let (at, to, step) = match (found.get(a), found.get(b)) {
-                (Some(at), None) => (at, *b, *step),
-                (None, Some(at)) => (at, *a, step.inverse()),
-                _ => return None,
-            };
-            (!blocked.contains(mate)).then(|| (*mate, to, at.pose.then(&step)))
-        });
-        let Some((mate, to, pose)) = next else { break };
-        let here = turned(&bounds(cx, to), &pose);
-        if found
-            .iter()
-            .any(|(id, other)| overlap(&here, &turned(&bounds(cx, id), &other.pose)))
-        {
-            blocked.push(mate);
-        } else {
-            found.insert(to, body(to, "mate", Some(mate), pose));
+    for (id, at) in &untouched {
+        if at.source == "mate" && at.via.is_none() {
+            found.entry(id).or_insert_with(|| at.clone());
         }
     }
-    aside(cx, ids(), &mut found);
+    follow(cx, &steps, &mut found, |_| true);
+    for (id, at) in untouched {
+        found.entry(id).or_insert(at);
+    }
     let sized = |mut at: BodyPose| {
         at.bounds_mm = cx.interface(&at.id).and_then(|i| i.bounds);
         at
     };
-    ids().filter_map(|id| found.remove(id).map(sized)).collect()
+    ids.iter()
+        .filter_map(|id| found.remove(id).map(sized))
+        .collect()
+}
+
+/// Where everything sits while nobody has set anything. In each group that mates line up, the
+/// board most mates meet holds still and the rest follow it. The largest such board's group is
+/// at the origin; the other groups, and then what no mate places, stand in a row beside it.
+fn untouched<'a>(cx: &Context<'_>, ids: &[&'a str], steps: &[Step<'a>]) -> Found<'a> {
+    let mates = |id: &str| steps.iter().filter(|s| s.1 == id || s.2 == id).count();
+    let mut anchors: Vec<&str> = ids.iter().copied().filter(|id| mates(id) > 0).collect();
+    anchors.sort_by_key(|id| std::cmp::Reverse(mates(id)));
+    let mut found: Found<'a> = BTreeMap::new();
+    for anchor in anchors {
+        if found.contains_key(anchor) {
+            continue;
+        }
+        let mut group = BTreeMap::from([(anchor, body(anchor, "mate", None, Pose::IDENTITY))]);
+        follow(cx, steps, &mut group, |id| !found.contains_key(id));
+        if !found.is_empty() {
+            if group.len() == 1 {
+                continue;
+            }
+            let boxed = around(cx, &group);
+            let right = around(cx, &found).max_mm[0] + ASIDE_MM;
+            for at in group.values_mut() {
+                at.pose.translation_mm[0] += right - boxed.min_mm[0];
+                at.pose.translation_mm[1] -= boxed.min_mm[1];
+            }
+        }
+        found.append(&mut group);
+    }
+    aside(cx, ids, &mut found);
+    found
+}
+
+/// Carry poses along the mates, from what is already in `found` to whatever `may` be placed.
+fn follow<'a>(
+    cx: &Context<'_>,
+    steps: &[Step<'a>],
+    found: &mut Found<'a>,
+    may: impl Fn(&str) -> bool,
+) {
+    let mut blocked: Vec<&str> = Vec::new();
+    loop {
+        let next = steps.iter().find_map(|(mate, a, b, steps)| {
+            let (at, to, back) = match (found.get(a), found.get(b)) {
+                (Some(at), None) => (at, *b, false),
+                (None, Some(at)) => (at, *a, true),
+                _ => return None,
+            };
+            let pose = |step: &Pose| at.pose.then(&if back { step.inverse() } else { *step });
+            (!blocked.contains(mate) && may(to))
+                .then(|| (*mate, to, steps.iter().map(pose).collect::<Vec<_>>()))
+        });
+        let Some((mate, to, poses)) = next else { break };
+        let own = bounds(cx, to);
+        let free = poses.into_iter().find(|pose| {
+            let here = turned(&own, pose);
+            !found
+                .iter()
+                .any(|(id, other)| overlap(&here, &turned(&bounds(cx, id), &other.pose)))
+        });
+        match free {
+            Some(pose) => {
+                found.insert(to, body(to, "mate", Some(mate), pose));
+            }
+            None => blocked.push(mate),
+        }
+    }
 }
 
 fn body(id: &str, source: &'static str, via: Option<&str>, pose: Pose) -> BodyPose {
@@ -100,16 +159,19 @@ fn body(id: &str, source: &'static str, via: Option<&str>, pose: Pose) -> BodyPo
     }
 }
 
+/// The box round everything in `found`.
+fn around(cx: &Context<'_>, found: &Found<'_>) -> Bounds {
+    let boxes = found.iter().map(|(id, b)| turned(&bounds(cx, id), &b.pose));
+    boxes.fold(Bounds::EMPTY, |all, b| all.with(&b))
+}
+
 /// Lay what is left in a row, to the right of everything placed.
-fn aside<'a>(
-    cx: &Context<'_>,
-    ids: impl Iterator<Item = &'a str>,
-    found: &mut BTreeMap<&'a str, BodyPose>,
-) {
-    let mut right = found
-        .iter()
-        .map(|(id, b)| turned(&bounds(cx, id), &b.pose).max_mm[0] + ASIDE_MM)
-        .fold(0.0, f64::max);
+fn aside<'a>(cx: &Context<'_>, ids: &[&'a str], found: &mut Found<'a>) {
+    let mut right = if found.is_empty() {
+        0.0
+    } else {
+        around(cx, found).max_mm[0] + ASIDE_MM
+    };
     for id in ids {
         if found.contains_key(id) {
             continue;
@@ -124,8 +186,8 @@ fn aside<'a>(
     }
 }
 
-/// Where `b`'s board sits in `a`'s, from the pads of the pins the mate joins.
-fn step(cx: &Context<'_>, c: &ConnectionOut) -> Option<Pose> {
+/// Where `b`'s board may sit in `a`'s, from the pads of the pins the mate joins.
+fn step(cx: &Context<'_>, c: &ConnectionOut) -> Option<Vec<Pose>> {
     let conn_a = cx.connector(&c.a.occ, &c.a.conn)?;
     let conn_b = cx.connector(&c.b.occ, &c.b.conn)?;
     let pads: Vec<Pair> = c
@@ -142,7 +204,12 @@ fn step(cx: &Context<'_>, c: &ConnectionOut) -> Option<Pose> {
     } else {
         apart
     };
-    Some(Pose::planar([offset[0], offset[1], z], turn, flipped))
+    let at = |z: f64| Pose::planar([offset[0], offset[1], z], turn, flipped);
+    Some(if flipped {
+        vec![at(z)]
+    } else {
+        vec![at(z), at(-z)]
+    })
 }
 
 fn pad(connector: &Connector, pin: &str) -> Option<[f64; 2]> {
