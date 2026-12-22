@@ -31,7 +31,7 @@
  * @property {(bytes: number) => void} setGpuBudget A normalised budget (`gpuBudgetBytes`).
  * The remaining members are the view controls both modes share (see COMMON_MEMBERS):
  * resize, getViewState, setLayerVisible, applyLayerPreset, setShowBoard, setShowComponents,
- * setShowPlaceholders, setRealisticColors, setBoardLayerVisible, setSeparation, showNetLayers, setStatsOverlay,
+ * setShowPlaceholders, setShowVias, setRealisticColors, setBoardLayerVisible, setSeparation, showNetLayers, setStatsOverlay,
  * stats, setLodOverride, pickAt, projectComponent, projectPoint.
  *
  * @typedef {ScenePort & object} BoardScenePort One board (mountStandaloneViewer).
@@ -165,7 +165,7 @@ export function createSharedState() {
 /** The view members every mount has; the element sends them to its mounted controller. */
 export const COMMON_MEMBERS = Object.freeze([
   "setSelection", "resize", "getViewState", "setLayerVisible", "applyLayerPreset", "setShowBoard",
-  "setShowComponents", "setShowPlaceholders", "setRealisticColors", "setBoardLayerVisible", "setSeparation", "setNavigationSensitivity", "showNetLayers",
+  "setShowComponents", "setShowPlaceholders", "setShowVias", "setRealisticColors", "setBoardLayerVisible", "setSeparation", "setNavigationSensitivity", "showNetLayers",
   "setNetIsolation", "setStatsOverlay", "getStats", "setLodOverride", "setGpuBudget", "pickAt",
   "projectComponent", "projectPoint",
 ]);
@@ -254,6 +254,10 @@ class ModeController {
 
   setShowPlaceholders(visible) {
     this.port?.setShowPlaceholders(visible);
+  }
+
+  setShowVias(visible) {
+    this.port?.setShowVias(visible);
   }
 
   setRealisticColors(enabled) {
@@ -408,7 +412,10 @@ export class BoardModeController extends ModeController {
     const has = port.anyEmphasis();
     const change = emphasisChange(had, has);
     if (change === "enter") port.showNetProbe();
-    else if (change === "leave") port.restoreVisibility();
+    else if (change === "leave") {
+      if (port.isolating()) port.setNetIsolation(false);
+      port.restoreVisibility();
+    }
     if (port.isolating() && has) port.isolateLitNets();
   }
 

@@ -65,10 +65,12 @@ export interface PrismSemanticViewState {
     layers: PrismSemanticLayerState[];
     /** Each side's solder mask, silkscreen and paste the stackup lists. */
     boardLayers?: PrismSemanticBoardLayerState[];
+    /** Whether the board body draws: a partial view of the copper layers hides it. */
     showBoard: boolean;
     showComponents: boolean;
     /** Boxes standing in for footprints without a 3D model. */
     showPlaceholders: boolean;
+    showVias: boolean;
     realisticColors: boolean;
     /** 0..1 */
     separation: number;
@@ -125,6 +127,8 @@ export interface PrismSemanticViewerCommon {
     setShowBoard(visible: boolean): void;
     setShowComponents(visible: boolean): void;
     setShowPlaceholders(visible: boolean): void;
+    /** Show or hide the vias; a lit net keeps its own. */
+    setShowVias(visible: boolean): void;
     setRealisticColors(enabled: boolean): void;
     /** Show or hide one side's solder mask, silkscreen or paste. */
     setBoardLayerVisible(role: PrismSemanticBoardLayerRole, side: PrismSemanticBoardSide, visible: boolean): void;

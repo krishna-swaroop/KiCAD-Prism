@@ -10,6 +10,7 @@ import {
   EDGE_WORDS,
   GHOST_VERTICES,
   WALL_INSTANCE_BYTES,
+  BARREL_VIA,
   BATCH_WORDS,
   COVER_WORDS,
   OVERLAY_FIELD,
@@ -22,6 +23,7 @@ import {
 } from "./analytic-shaders.js";
 import { DEFAULT_ANALYTIC_STYLE, RAMP_SIZE, resolveStyle, sampleColormap } from "./analytic-colormaps.js";
 import { plainSlab, planOpenings, withPackedEdges } from "./analytic-prepare.js";
+import { netLayerIndex } from "./net-layers.js";
 import { frustumPlanes } from "./occurrences.js";
 
 const BLEND = {
@@ -51,6 +53,12 @@ const SCISSOR_MARGIN_PX = 2;
 // X-ray (a lit net): the copper around it, neutral grey, all its faces together this opaque.
 const XRAY_COPPER_RGB = [0.5, 0.55, 0.64];
 const XRAY_STACK_ALPHA = 0.5;
+
+/** A bit per conductor whose layer is in `visible` (every one without either). */
+export function conductorMask(layers, visible) {
+  if (!layers || !visible) return 0xffffffff;
+  return layers.reduce((mask, layerId, index) => (layerId !== null && visible.has(layerId) ? mask | (1 << index) : mask), 0) >>> 0;
+}
 
 /** How far (mm) a conformal mask's step stands off its copper, clearing the copper's wall. */
 export const STEP_CLEARANCE_MM = 0.0005;
@@ -1095,6 +1103,7 @@ export class AnalyticRenderer {
     }
     this.separated = separated;
     words[18] = this.separated ? 1 : 0;
+    words[19] = conductorMask(this.barrels?.layers, this._visibleLayers);
     // A plated edge (the stackup's edge_plating) is copper, as the barrels are.
     const edgeRgb = this.edgePlated ? barrelColor : laminate;
     floats[20] = edgeRgb[0];
@@ -1115,7 +1124,7 @@ export class AnalyticRenderer {
     this._lodRadiusPx = lodRadiusPx;
     floats[28] = halfH;
     floats[29] = lodRadiusPx;
-    floats[30] = 0;
+    floats[30] = this.viasHidden ? 1 : 0;
     floats[31] = 0;
     this.device.queue.writeBuffer(this.barrelView, 0, this.viewScratch);
   }
@@ -1124,7 +1133,7 @@ export class AnalyticRenderer {
    * Draw barrels from `{ data, count }` (see `planBarrels`): while set, they
    * replace the renderer's mesh barrels.
    */
-  setBarrels({ data, count, skipped = 0 }) {
+  setBarrels({ data, count, skipped = 0, layers = null }) {
     this.barrels?.buffer.destroy();
     if (!count) {
       this.barrels = null;
@@ -1134,12 +1143,31 @@ export class AnalyticRenderer {
     const bucketed = bucketBarrels(data, count);
     this.barrels = {
       buffer: this.buffer(new Uint8Array(bucketed.data), GPUBufferUsage.STORAGE, "analytic-barrels"),
+      data: bucketed.data,
       count,
       skipped,
+      layers,
       tiles: bucketed.tiles,
       bindGroup: null,
     };
     this.barrels.bindGroup = this.barrelBindGroup();
+    this.renderer.invalidate?.();
+  }
+
+  /** Flag the barrels of `operations` as vias, which `setViasHidden` hides. */
+  markVias(operations) {
+    if (!this.barrels) return;
+    const words = new Uint32Array(this.barrels.data);
+    for (let at = 8; at < words.length; at += BARREL_INSTANCE_BYTES / 4) {
+      if (operations.has(words[at])) words[at + 3] |= BARREL_VIA;
+    }
+    this.device.queue.writeBuffer(this.barrels.buffer, 0, words);
+    this.renderer.invalidate?.();
+  }
+
+  /** Hide the marked vias, all but the lit nets'. */
+  setViasHidden(hidden) {
+    this.viasHidden = Boolean(hidden);
     this.renderer.invalidate?.();
   }
 
@@ -1606,6 +1634,7 @@ export class AnalyticRenderer {
   setOperationNets(netIds) {
     this.operationNets = netIds;
     this.litIndex = null;
+    this.layerIndex = null;
     this.netsBuffer.destroy();
     this.netsBuffer = this.buffer(netIds.length ? netIds : new Uint32Array(1), GPUBufferUsage.STORAGE, "analytic-nets");
     this.rebind();
@@ -1803,6 +1832,7 @@ export class AnalyticRenderer {
 
   encodeInto(pass, layerOffsets, visibleLayers, pick = false, context = {}) {
     this.context = context;
+    this._visibleLayers = visibleLayers;
     // The renderer replaces its emphasis mask buffer when it grows.
     if (this.renderer.netMaskBuffer !== this.boundNetMask) this.rebind();
     const copper = this.copperLooks();
@@ -1918,7 +1948,9 @@ export class AnalyticRenderer {
       const twins = this.twins.get(mask);
       // During active camera motion, use the single-pass flat mask + silk path
       // instead of 5-pass conformal relief; conformal snaps back on the 24ms settle frame.
-      if (!twins?.foot || context.interactive) {
+      // With the copper it coats hidden there is no relief to draw.
+      const bare = twins?.foot && visibleLayers && !visibleLayers.has(twins.foot.layerId);
+      if (!twins?.foot || bare || context.interactive) {
         draw(mask, "mask");
         continue;
       }
@@ -1996,6 +2028,12 @@ export class AnalyticRenderer {
     }
     this.litIndex = { slices, extents };
     return this.litIndex;
+  }
+
+  /** The ids of the copper layers `net` uses (see `netLayerIndex`); empty when unknown. */
+  netLayers(net) {
+    this.layerIndex ||= netLayerIndex(this.slices, this.operationNets || [], this.holeCentres || new Set());
+    return this.layerIndex.get(Number(net)) || new Set();
   }
 
   /** The slices holding any of `nets`, one face per layer (the one toward the eye): what a highlight draws. */

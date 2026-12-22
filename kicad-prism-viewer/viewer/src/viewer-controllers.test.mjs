@@ -152,7 +152,7 @@ test("highlighting the first net probes like a net click; clearing the last rest
   assert.deepEqual(calls, [["setHighlightedNetIds", [1]], ["isolateLitNets"]]);
   calls.length = 0;
   board.setHighlightedNets(null);
-  assert.deepEqual(calls, [["setHighlightedNetIds", []], ["restoreVisibility"]]);
+  assert.deepEqual(calls, [["setHighlightedNetIds", []], ["setNetIsolation", false], ["restoreVisibility"]]);
 });
 
 test("emphasis changes are enter, leave or none", () => {

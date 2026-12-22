@@ -7,6 +7,11 @@ import {
   applyNetProbePrefs,
   applyRestorePrefs,
   applyShowBoard,
+  boardBodyShown,
+  forgetNetLayers,
+  rememberNetLayers,
+  settleBoardOverPartial,
+  takeNetLayers,
 } from "./visibility-prefs.js";
 
 function visibleState() {
@@ -17,6 +22,7 @@ function visibleState() {
     savedShowComponents: true,
     isolateNet: false,
     preIsolationShowBoard: null,
+    boardOverPartial: false,
   };
 }
 
@@ -89,5 +95,83 @@ describe("explicit show-board during isolation", () => {
     assert.equal(state.showBoard, true);
     assert.equal(state.isolateNet, false);
     assert.equal(state.preIsolationShowBoard, null);
+  });
+});
+
+describe("the board body in a partial view of the copper", () => {
+  it("steps aside while only some layers show, and comes back", () => {
+    const state = visibleState();
+    assert.equal(boardBodyShown(state, 6, 6), true);
+    assert.equal(boardBodyShown(state, 1, 6), false);
+    assert.equal(boardBodyShown(state, 6, 6), true);
+  });
+
+  it("stays as the user set it with no layer visible", () => {
+    const state = visibleState();
+    assert.equal(boardBodyShown(state, 0, 6), true);
+    showBoard(state, false);
+    assert.equal(boardBodyShown(state, 0, 6), false);
+    assert.equal(boardBodyShown(state, 6, 6), false);
+  });
+
+  it("stays on when the user turns it on, until every layer is back", () => {
+    const state = visibleState();
+    showBoard(state, true);
+    settleBoardOverPartial(state, false);
+    assert.equal(boardBodyShown(state, 2, 6), true);
+    assert.equal(boardBodyShown(state, 1, 6), true);
+    settleBoardOverPartial(state, true);
+    assert.equal(boardBodyShown(state, 6, 6), true);
+    assert.equal(boardBodyShown(state, 2, 6), false);
+  });
+
+  it("keeps the user's choice through an isolation that shows every layer", () => {
+    const state = visibleState();
+    showBoard(state, true);
+    isolate(state);
+    assert.equal(boardBodyShown(state, 6, 6), false);
+    settleBoardOverPartial(state, true);
+    exitIsolation(state);
+    assert.equal(boardBodyShown(state, 2, 6), true);
+  });
+});
+
+describe("the layers Net layers gives back", () => {
+  const all = [1, 2, 3, 4];
+
+  it("are those before the first net, unless the user changed them since", () => {
+    const board = {};
+    rememberNetLayers(board, "3d", false, all);
+    rememberNetLayers(board, "3d", false, [2]);
+    assert.deepEqual([...takeNetLayers(board, "3d", false)], all);
+    assert.equal(takeNetLayers(board, "3d", false), null);
+    rememberNetLayers(board, "3d", false, all);
+    forgetNetLayers(board, "3d", false);
+    assert.equal(takeNetLayers(board, "3d", false), null);
+  });
+
+  it("are kept per view mode", () => {
+    const board = {};
+    rememberNetLayers(board, "3d", false, all);
+    rememberNetLayers(board, "layer", false, [1, 4]);
+    forgetNetLayers(board, "layer", false);
+    assert.deepEqual([...takeNetLayers(board, "3d", false)], all);
+    assert.equal(takeNetLayers(board, "layer", false), null);
+  });
+
+  it("are never isolation's narrowed layers", () => {
+    const board = { preIsolation3dLayers: new Set(all) };
+    rememberNetLayers(board, "3d", true, [2]);
+    // A change while isolated ends with the isolation.
+    forgetNetLayers(board, "3d", true);
+    assert.deepEqual([...takeNetLayers(board, "3d", false)], all);
+  });
+
+  it("wait for an isolation that other nets hold", () => {
+    const board = {};
+    rememberNetLayers(board, "3d", false, all);
+    board.preIsolation3dLayers = new Set([2]);
+    assert.equal(takeNetLayers(board, "3d", true), null);
+    assert.deepEqual([...board.preIsolation3dLayers], all);
   });
 });

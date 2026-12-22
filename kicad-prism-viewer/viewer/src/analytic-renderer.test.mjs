@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { AnalyticRenderer, BARREL_LOD_INTERACTIVE_CSS_PX, BARREL_LOD_RADIUS_CSS_PX, FieldTextureCache, WALL_MIN_PIXELS, bucketBarrels, bucketEdgeRange, bucketFanBatch, bucketShapeRange, dilateClip, unionRect, viewEye, withStackupLooks } from "./analytic-renderer.js";
+import { AnalyticRenderer, BARREL_LOD_INTERACTIVE_CSS_PX, BARREL_LOD_RADIUS_CSS_PX, FieldTextureCache, WALL_MIN_PIXELS, bucketBarrels, bucketEdgeRange, bucketFanBatch, bucketShapeRange, conductorMask, dilateClip, unionRect, viewEye, withStackupLooks } from "./analytic-renderer.js";
 import { lookAt, mat4Multiply, orthographic, perspective } from "./math.js";
-import { ANALYTIC_SHADER, STENCIL_STEPS } from "./analytic-shaders.js";
+import { ANALYTIC_BARREL_SHADER, ANALYTIC_SHADER, BARREL_VIA, STENCIL_STEPS } from "./analytic-shaders.js";
 
 // WebGPU stencil semantics on one 8-bit value.
 function stencilTest(face, reference, stored, readMask) {
@@ -685,4 +685,49 @@ test("bucketShapeRange preserves all shape records, bijection map, and tight wor
       assert.ok(wx >= tile.x0 && wx <= tile.x1 && wy >= tile.y0 && wy <= tile.y1);
     }
   }
+});
+
+test("the visible copper layers reach the barrels as a bit per conductor", () => {
+  // Conductors in the stack's order, their layer ids in none; one is not drawn.
+  assert.equal(conductorMask([4, 6, null, 14], new Set([4, 14])), 0b1001);
+  assert.equal(conductorMask([4, 6, null, 14], new Set()), 0);
+  assert.equal(conductorMask([4, 6], null), 0xffffffff);
+  assert.equal(conductorMask(null, new Set([4])), 0xffffffff);
+  assert.equal(conductorMask(Array.from({ length: 32 }, (_, id) => id), new Set([31])), 0x80000000);
+});
+
+test("every barrel pass, ghosts included, asks whether the barrel is hidden", () => {
+  // Issue #1419: the ghosts of a separated stack ignored isolation.
+  const body = (name) => ANALYTIC_BARREL_SHADER.split(`fn ${name}(`)[1].split("\n}")[0];
+  for (const vertex of ["vs_barrel", "vs_barrel_lod", "vs_ghost"]) assert.match(body(vertex), /barrelHidden\(b\)/, vertex);
+  assert.match(body("barrelHidden"), /view\.isolate == 1u && unlit/);
+  assert.match(body("barrelHidden"), /crossesCopper\(b\)/);
+});
+
+test("hiding vias marks the vias' barrels alone and tells the shader", () => {
+  const writes = [];
+  const data = new ArrayBuffer(2 * 64);
+  new Uint32Array(data).set([7, 1, 2, 1], 8);
+  new Uint32Array(data).set([9, 1, 2, 1], 24);
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  Object.assign(renderer, { renderer: {}, barrels: { buffer: "barrels", data }, device: { queue: { writeBuffer: (buffer, _at, words) => writes.push([buffer, words[11], words[27]]) } } });
+  renderer.markVias(new Set([9]));
+  assert.deepEqual(writes, [["barrels", 1, 1 | BARREL_VIA]]);
+});
+
+test("a mask over hidden copper draws flat at rest, as it does in motion", () => {
+  // Issue #1420: the relief of hidden outer copper showed at rest only.
+  const mask = { role: "mask", faceDown: false };
+  const drawn = [];
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  Object.assign(renderer, {
+    stencil: true, slices: [mask], twins: new Map([[mask, { low: {}, foot: { layerId: 1 } }]]),
+    copperLooks: () => new Map(), boardLooks: () => ({}), boardShown: () => true, behindBoard: () => false, lookFor: () => ({}),
+    activeSet: () => ({ color: {} }), encodeSlice: () => drawn.push("flat"), encodeConformal: () => { drawn.push("relief"); return 1; },
+  });
+  const pass = { setStencilReference() {} };
+  renderer.encodeBlended(pass, null, new Set([1, 2]), {});
+  renderer.encodeBlended(pass, null, new Set([2]), {});
+  renderer.encodeBlended(pass, null, new Set([1, 2]), { interactive: true });
+  assert.deepEqual(drawn, ["relief", "flat", "flat"]);
 });

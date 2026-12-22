@@ -30,6 +30,11 @@ import {
   applyNetProbePrefs,
   applyRestorePrefs,
   applyShowBoard,
+  boardBodyShown,
+  forgetNetLayers,
+  rememberNetLayers,
+  settleBoardOverPartial,
+  takeNetLayers,
 } from "./visibility-prefs.js";
 import { escapeHtml } from "./escape-html.js";
 import { findNetByName } from "./net-emphasis.js";
@@ -60,7 +65,7 @@ import { BOARD_RECORD_KEY, isLoweringCached, readLowered } from "./analytic-lowe
 import { compiledWasm, hostedPack, LowerPool, MAX_LOWER_WORKERS, storedPack, workerCount } from "./analytic-lower-client.js";
 import { AnalyticRenderer } from "./analytic-renderer.js";
 import { analyticBoardLooks, analyticSceneManifest } from "./analytic-scene.js";
-import { analyticFeatureId, analyticOperationFeature, applyAnalyticOverlay, applyAnalyticStyle, applyAnalyticVectors, attachAnalyticPack, describeAnalyticHit, fieldAlongRay, netIdByName, operationSliceKey, reliefSlices } from "./analytic-board.js";
+import { analyticFeatureId, analyticOperationFeature, applyAnalyticOverlay, applyAnalyticStyle, applyAnalyticVectors, attachAnalyticPack, describeAnalyticHit, fieldAlongRay, netIdByName, operationSliceKey, reliefSlices, viaOperations } from "./analytic-board.js";
 import { FieldRelief } from "./field-relief.js";
 import { meshPortMembers } from "./mesh-view.js";
 import { barrelsAtCopperFaces } from "./barrel-records.js";
@@ -197,6 +202,7 @@ function initialState() {
     showBoard: true,
     showComponents: true,
     showPlaceholders: true,
+    showVias: true,
     realisticColors: true,
     // "role:side" keys of the solder mask, silkscreen and paste layers hidden.
     hiddenBoardLayers: [],
@@ -206,6 +212,8 @@ function initialState() {
     savedShowComponents: true,
     /** Snapshot of showBoard taken when entering Isolate (I); restored on exit. */
     preIsolationShowBoard: null,
+    /** The user turned the board on while only some copper layers were visible. */
+    boardOverPartial: false,
     separation: 0,
     navigationSensitivity: readStoredNavigationSensitivity(),
     dragging: false,
@@ -253,6 +261,9 @@ function createBoard(options = {}) {
     visible3dLayers: new Set(),
     preIsolation3dLayers: null,
     preIsolationCompareLayers: null,
+    /** The layers before Net layers, restored when the selection clears. */
+    preNet3dLayers: null,
+    preNetCompareLayers: null,
     /** Host-highlighted nets (Prism #305), emphasised alongside the active net. */
     highlightedNetIds: new Set(),
     hiddenComponents: new Set(),
@@ -605,6 +616,7 @@ export async function mountStandaloneViewer(options = {}) {
       board.renderer.setAnalytic(attached.analytic);
       attached.timings.attach = Math.round(performance.now() - attachStarted);
       board.analytic = attached;
+      applyVias(board);
       board.analytic.timings = { release: releaseMs, ...board.analytic.timings };
       return analyticStats();
     },
@@ -889,6 +901,9 @@ async function loadAnalyticBoard(token, b, performanceTimings) {
   }
   b.renderer.setAnalytic(full.analytic);
   b.analytic = full;
+  applyVias(b);
+  // Isolated before the copper arrived: only now are the net's layers known.
+  if (state.isolateNet) applyNetIsolationLayers();
   performanceTimings.analytic_board_ms = performance.now() - started;
   performanceTimings.analytic_board = full.timings;
   return runtimeBoundsFromGltf(b.scene.manifest.bbox);
@@ -1003,6 +1018,8 @@ export async function mountSystemViewer(options = {}) {
     placements: new Map(),
     // Placement path → copper layer ids that placement hides.
     hiddenLayers: new Map(),
+    // Placement path → the layers it hid before Net layers.
+    preNetHiddenLayers: new Map(),
     // Placement path → its stackup separation, 0…1 (SB2-31f).
     separation: new Map(),
     bounds: null,
@@ -1447,7 +1464,7 @@ function frameSystem(now, token) {
     const layerZOffsets = b.analytic ? analyticStackupOffsets(b, separation) : stackupSteps(b);
     if (b.scene.copperRealism !== copperRealism(b)) applyCopperColors(b);
     // As on the 3D tab (SB2-85): all inner copper once the board is exploded or hidden, else only lit nets'.
-    b.renderer.setInnerCopperMode(innerCopperMode(!state.showBoard || boardSeparated(b), litNetIds(b).size > 0));
+    b.renderer.setInnerCopperMode(innerCopperMode(!boardShown(b) || boardSeparated(b), litNetIds(b).size > 0));
     // Copper of boards with nothing lit dims too while any net is lit anywhere.
     b.renderer.dimCopper = emphasis;
     const selected = b === board;
@@ -1457,7 +1474,7 @@ function frameSystem(now, token) {
       time: now / 1000,
       layerOffsets: layerZOffsets,
       visibleLayers: b.visible3dLayers,
-      showBoard: state.showBoard,
+      showBoard: boardShown(b),
       showComponents: state.showComponents,
       // Paste, parts and mask opacity follow each placement's own separation
       // (explodeFor on a mesh board's occurrences; here for an analytic board).
@@ -1680,8 +1697,7 @@ function refreshBoardLayers(b) {
   if (state.isolateNet) {
     const lit = new Set();
     for (const netId of litNetIds(b)) for (const id of layersForNet(netId, b)) lit.add(id);
-    // A manifest without per-net layer bounds (an analytic board's) cannot
-    // narrow the stack: as on the 3D tab, isolation then leaves every layer.
+    // Unknown layers cannot narrow the stack: every layer then stays.
     b.visible3dLayers = lit.size ? new Set([...shown].filter((id) => lit.has(id))) : shown;
   } else {
     b.visible3dLayers = shown;
@@ -1712,10 +1728,23 @@ function showPlacementNetLayers() {
   if (key == null || !state.activeNetId) return;
   const used = layersForNet(state.activeNetId, board);
   if (!used.size) return;
+  if (!system.preNetHiddenLayers.has(key)) system.preNetHiddenLayers.set(key, new Set(system.hiddenLayers.get(key) || []));
   setPlacementLayers([key], (hidden) => {
     hidden.clear();
     for (const layer of board.scene.copperLayers) if (!used.has(Number(layer.id))) hidden.add(Number(layer.id));
   });
+}
+
+/** Net layers over: its placements hide what they hid before it. */
+function restorePlacementNetLayers() {
+  const before = new Map(system.preNetHiddenLayers);
+  system.preNetHiddenLayers.clear();
+  for (const [key, layers] of before) {
+    setPlacementLayers([key], (hidden) => {
+      hidden.clear();
+      for (const id of layers) hidden.add(id);
+    });
+  }
 }
 
 // ----- separation per placement (SB2-31f) ----------------------------------------
@@ -2661,6 +2690,7 @@ function systemFrameNeedsRender(now, inputs, emphasis) {
       renderer.dimCopper,
       renderer.standIn ? renderer.boxColor.join(",") : "",
       options ? [...options.visibleLayers].join(",") : "",
+      options?.showBoard,
       options?.layerOffsets ? Array.prototype.join.call(options.layerOffsets, ",") : "",
     );
   }
@@ -2728,6 +2758,7 @@ function sharedPortMembers(token) {
     setShowBoard,
     setShowComponents,
     setShowPlaceholders,
+    setShowVias,
     setRealisticColors,
     setBoardLayerVisible,
     setSeparation,
@@ -2768,9 +2799,10 @@ function pcbViewState() {
       visible: selected.has(Number(layer.id)),
     })),
     boardLayers: boardLayerViews(),
-    showBoard: state.showBoard,
+    showBoard: boardShown(),
     showComponents: state.showComponents,
     showPlaceholders: state.showPlaceholders,
+    showVias: state.showVias,
     realisticColors: state.realisticColors,
     separation: system ? system.separation.get(selectedBoardKey()) || 0 : state.separation,
     navigationSensitivity: state.navigationSensitivity,
@@ -2887,6 +2919,7 @@ function applyNetProbeVisibility() {
 
 function restoreViewVisibilityPrefs() {
   applyRestorePrefs(state);
+  restoreNetLayers();
   syncNetIsolationControls();
   if (typeof refreshControls === "function") refreshControls();
 }
@@ -3191,16 +3224,7 @@ function compareRenderLayers() {
 }
 
 function defaultPcbCompareLayers(b = board) {
-  const ids = b.scene.copperLayers.map((layer) => Number(layer.id)).filter(Number.isFinite);
-  if (!ids.length) return new Set();
-  if (ids.length === 1) return new Set([ids[0]]);
-  return new Set([ids[0], ids[ids.length - 1]]);
-}
-
-function ensurePcbCompareLayers() {
-  const current = board.desiredCompareLayers.size ? board.desiredCompareLayers : board.compareLayers;
-  if (current.size) return new Set([...current].map(Number));
-  return defaultPcbCompareLayers();
+  return new Set(b.scene.copperLayers.map((layer) => Number(layer.id)).filter(Number.isFinite));
 }
 
 function unionSets(...sets) {
@@ -3609,7 +3633,7 @@ const LAYER_COLOR_SEPARATION = 0.25;
  * 2D always uses them.
  */
 function copperRealism(b = board) {
-  if (!state.realisticColors || state.mode === "layer" || !state.showBoard) return 0;
+  if (!state.realisticColors || state.mode === "layer" || !boardShown(b)) return 0;
   // A system scene's board separates on its own: its colours follow its separation.
   const separation = system && system.boards.get(b.key) === b ? placementSeparation(b) : state.separation;
   return 1 - clamp(separation / LAYER_COLOR_SEPARATION, 0, 1);
@@ -3679,7 +3703,7 @@ function frame(now, token = activeViewerToken) {
   const pingAge = state.mode === "3d" ? highlightPingAge(now, litNets) : Infinity;
   applyXrayParts(xray ? litNets : null);
   // SB2-85: all inner copper once the board is exploded or hidden; on an opaque board only the lit nets'.
-  board.renderer.setInnerCopperMode(innerCopperMode(!state.showBoard || state.separation > 0.001 || xray, litNets.size > 0));
+  board.renderer.setInnerCopperMode(innerCopperMode(!boardShown() || state.separation > 0.001 || xray, litNets.size > 0));
   const visibleLayers = state.mode === "3d" ? board.visible3dLayers : compareRenderLayers();
   const inputs = {
     panels: [panel],
@@ -3688,7 +3712,7 @@ function frame(now, token = activeViewerToken) {
     time: now / 1000,
     layerOffsets: layerZOffsets,
     visibleLayers,
-    showBoard: state.showBoard && !xray,
+    showBoard: boardShown() && !xray,
     showComponents: state.showComponents,
     // Paste is a fabrication layer: shown on the assembled board only.
     showPaste: state.separation === 0,
@@ -4113,11 +4137,9 @@ function beginCompareLayerTransition(targetLayers) {
 
 function activatePcbLayerMode({ snap = true } = {}) {
   state.mode = "layer";
-  const target = ensurePcbCompareLayers();
-  board.desiredCompareLayers = new Set(target);
-  if (!board.compareLayers.size && target.size) {
-    board.compareLayers = new Set(target);
-  }
+  // Every layer from the first entry (indexBoardScene), then what the user chose, none included.
+  const target = new Set(board.desiredCompareLayers);
+  board.compareLayers = target;
   compareTransition.phase = "idle";
   compareTransition.previous.clear();
   compareTransition.target.clear();
@@ -4523,7 +4545,7 @@ function syncNetIsolationControls() {
   cardButton?.classList.toggle("active", isolate);
   cardButton?.setAttribute("aria-pressed", String(isolate));
   const boardToggle = viewControlsEl?.querySelector?.("#show-board");
-  if (boardToggle) boardToggle.checked = state.showBoard;
+  if (boardToggle) boardToggle.checked = boardShown();
   const componentsToggle = viewControlsEl?.querySelector?.("#show-components");
   if (componentsToggle) componentsToggle.checked = state.showComponents;
   notifyViewStateChange();
@@ -4537,7 +4559,11 @@ function layersForActiveNet() {
   return layers;
 }
 
+/** The copper layers a net uses; empty when unknown, which must never hide every layer. */
 function layersForNet(netId, b = board) {
+  // An analytic board's are read from its geometry: its manifest has none.
+  const drawn = b.analytic?.analytic.netLayers(netId);
+  if (drawn?.size) return new Set(drawn);
   const layers = new Set();
   // The manifest's net record is the source of truth. It is available before
   // tile residency begins, whereas deriving membership only from resident tile
@@ -4567,13 +4593,42 @@ function applyNetIsolationLayers() {
     return;
   }
   const layers = layersForActiveNet();
-  if (!layers.size) return;
-  board.visible3dLayers = new Set(layers);
-  if (state.mode === "layer") beginCompareLayerTransition(layers);
-  else {
-    board.compareLayers = new Set(layers);
-    board.desiredCompareLayers = new Set(layers);
+  // Unknown: the layers from before the isolation, not another net's.
+  showIsolationLayers(layers.size ? layers : board.preIsolation3dLayers, layers.size ? layers : board.preIsolationCompareLayers);
+  refreshControls();
+}
+
+function showIsolationLayers(layers3d, compareLayers) {
+  if (layers3d) board.visible3dLayers = new Set(layers3d);
+  if (compareLayers) showCompareLayers(compareLayers);
+}
+
+/** Show `layers` in 2D: revealed when it is on screen. */
+function showCompareLayers(layers) {
+  if (state.mode === "layer") {
+    beginCompareLayerTransition(layers);
+    return;
   }
+  board.compareLayers = new Set(layers);
+  board.desiredCompareLayers = new Set(layers);
+}
+
+/** Whether `b`'s body draws: as set, except in a partial view of its copper (visibility-prefs.js). */
+function boardShown(b = board) {
+  return boardBodyShown(state, b.visible3dLayers.size, b.scene.copperLayers.length);
+}
+
+/** The selection is gone: undo Net layers, unless the user changed the layers since. */
+function restoreNetLayers() {
+  if (system) {
+    restorePlacementNetLayers();
+    return;
+  }
+  const layers3d = takeNetLayers(board, "3d", state.isolateNet);
+  const compareLayers = takeNetLayers(board, "layer", state.isolateNet);
+  if (layers3d) board.visible3dLayers = layers3d;
+  if (compareLayers) showCompareLayers(compareLayers);
+  if (layers3d || compareLayers) board.renderer?.invalidate?.();
 }
 
 function setNetIsolation(enabled) {
@@ -4592,17 +4647,7 @@ function setNetIsolation(enabled) {
   } else if (state.isolateNet) {
     applyNetIsolationLayers();
   } else if (board.preIsolation3dLayers || board.preIsolationCompareLayers) {
-    if (board.preIsolation3dLayers) {
-      board.visible3dLayers = new Set(board.preIsolation3dLayers);
-    }
-    if (board.preIsolationCompareLayers) {
-      const restored = new Set(board.preIsolationCompareLayers);
-      if (state.mode === "layer") beginCompareLayerTransition(restored);
-      else {
-        board.compareLayers = restored;
-        board.desiredCompareLayers = new Set(restored);
-      }
-    }
+    showIsolationLayers(board.preIsolation3dLayers, board.preIsolationCompareLayers);
     board.preIsolation3dLayers = null;
     board.preIsolationCompareLayers = null;
   }
@@ -4616,12 +4661,13 @@ function setNetIsolation(enabled) {
 }
 
 function refreshControls() {
+  settleBoardOverPartial(state, (system ? systemBoards() : [board]).every((b) => b.visible3dLayers.size >= b.scene.copperLayers.length));
   (modeSwitchEl || layersEl).querySelectorAll("[data-mode]").forEach((button) => {
     const active = button.dataset.mode === state.mode;
     button.classList.toggle("active", active);
     button.setAttribute("aria-pressed", String(active));
   });
-  viewControlsEl.querySelector("#show-board").checked = state.showBoard;
+  viewControlsEl.querySelector("#show-board").checked = boardShown();
   viewControlsEl.querySelector("#show-components").checked = state.showComponents;
   viewControlsEl.querySelector("#separation").value = state.separation;
   const navSensInput = viewControlsEl.querySelector("#navigation-sensitivity");
@@ -4655,9 +4701,11 @@ function setViewMode(mode) {
 function setLayerVisible(layerId, visible, placementKey = null) {
   if (system) {
     const id = Number(layerId);
+    keepPlacementLayers(placementKey);
     setPlacementLayers(placementKey == null ? null : [placementKey], (hidden) => (visible ? hidden.delete(id) : hidden.add(id)));
     return;
   }
+  forgetNetLayers(board, state.mode, state.isolateNet);
   if (state.mode === "3d") {
     visible ? board.visible3dLayers.add(layerId) : board.visible3dLayers.delete(layerId);
     board.renderer?.invalidate?.();
@@ -4669,8 +4717,15 @@ function setLayerVisible(layerId, visible, placementKey = null) {
   refreshControls();
 }
 
+/** The user changed a placement's layers (every one's without a key): Net layers no longer restores them. */
+function keepPlacementLayers(placementKey) {
+  if (placementKey == null) system.preNetHiddenLayers.clear();
+  else system.preNetHiddenLayers.delete(String(placementKey));
+}
+
 function applyLayerPreset(preset, placementKey = null) {
   if (system) {
+    keepPlacementLayers(placementKey);
     setPlacementLayers(placementKey == null ? null : [placementKey], (hidden, b) => {
       const layers = b?.scene.copperLayers || [];
       hidden.clear();
@@ -4683,6 +4738,7 @@ function applyLayerPreset(preset, placementKey = null) {
     });
     return;
   }
+  forgetNetLayers(board, state.mode, state.isolateNet);
   const target = state.mode === "3d" ? board.visible3dLayers : new Set();
   target.clear();
   for (const [index, layer] of board.scene.copperLayers.entries()) {
@@ -4698,7 +4754,7 @@ function applyLayerPreset(preset, placementKey = null) {
 
 function setShowBoard(visible) {
   applyShowBoard(state, visible, () => setNetIsolation(false));
-  syncNetIsolationControls();
+  refreshControls();
 }
 
 function setShowComponents(visible) {
@@ -4711,6 +4767,25 @@ function setShowPlaceholders(visible) {
   state.showPlaceholders = Boolean(visible);
   for (const b of system ? systemBoards() : [board]) b.renderer?.setPlaceholdersVisible(state.showPlaceholders);
   notifyViewStateChange();
+}
+
+/** Show or hide the vias; a lit net keeps its own. */
+function setShowVias(visible) {
+  state.showVias = Boolean(visible);
+  for (const b of system ? systemBoards() : [board]) applyVias(b);
+  notifyViewStateChange();
+}
+
+/** Bring an analytic board's vias to the setting. Which holes are vias is read when they are first hidden. */
+function applyVias(b) {
+  const analytic = b.analytic;
+  if (!analytic) return;
+  analytic.analytic.setViasHidden(!state.showVias);
+  if (state.showVias || analytic.viasRead) return;
+  analytic.viasRead = true;
+  void viaOperations(analytic).then((operations) => {
+    if (b.analytic === analytic) analytic.analytic.markVias(operations);
+  });
 }
 
 /**
@@ -4830,16 +4905,13 @@ function showNetLayers() {
     showPlacementNetLayers();
     return;
   }
-  const net = board.scene.nets.find((item) => Number(item.id) === state.activeNetId);
-  if (!net) return;
-  const names = new Set(net.metrics?.layers || []);
-  const target = state.mode === "3d" ? board.visible3dLayers : new Set();
-  target.clear();
-  for (const layer of board.scene.copperLayers) {
-    if (names.has(layer.name)) target.add(Number(layer.id));
-  }
-  if (state.mode === "3d") board.renderer?.invalidate?.();
-  else beginCompareLayerTransition(target);
+  const target = state.activeNetId ? layersForNet(state.activeNetId) : layersForActiveNet();
+  if (!target.size) return;
+  rememberNetLayers(board, state.mode, state.isolateNet, state.mode === "3d" ? board.visible3dLayers : board.desiredCompareLayers);
+  if (state.mode === "3d") {
+    board.visible3dLayers = target;
+    board.renderer?.invalidate?.();
+  } else beginCompareLayerTransition(target);
   refreshControls();
 }
 
@@ -5068,7 +5140,11 @@ function clearSelection() {
     // snapshot, then apply the pre-probe preference.
     if (wasIsolating) setNetIsolation(false);
     restoreViewVisibilityPrefs();
-  } else if (wasIsolating) applyNetIsolationLayers();
+  } else {
+    restoreNetLayers();
+    if (wasIsolating) applyNetIsolationLayers();
+    else refreshControls();
+  }
   schematicScene.activeNetUid = "";
   if (schematicRenderer) schematicRenderer.activeNetUid = "";
   schematicDomRenderer?.setSelection(null);
@@ -5864,7 +5940,7 @@ function pickBoardHit(x, y) {
     selectedFeatureId: state.selectedFeatureId,
     layerOffsets: stackupOffsets(),
     visibleLayers: state.mode === "3d" ? board.visible3dLayers : board.compareLayers,
-    showBoard: state.showBoard,
+    showBoard: boardShown(),
     showComponents: state.showComponents,
     componentOpacity: clamp(1 - state.separation / 0.1, 0, 1),
     boardOpacity: 1 - state.separation * 0.72,

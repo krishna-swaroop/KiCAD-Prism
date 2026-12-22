@@ -269,8 +269,11 @@ the parts; a badge at the top shows the loading stage until everything is in.
 - **3D** and **2D** switch between the model and a flat layer view.
 - **Layers** has **Stackup separation**, to pull the layers apart, a **Layer
   preset**, and a visibility toggle per copper layer.
-- **Settings** turns **Board substrate**, **Components**, **Model
-  placeholders** and **Realistic colours** on or off.
+- **Settings** turns **Board substrate**, **Vias**, **Components**, **Model
+  placeholders** and **Realistic colours** on or off. With **Vias** off, a
+  highlighted net keeps its own.
+- While only some copper layers are visible, the board body steps aside. Turn
+  **Board substrate** on to keep it.
 - Right-click a part and choose **Hide** or **Show only**. **Show all** puts
   every part back.
 - **Show DNP** shows the parts marked do-not-populate, which the 3D view hides
@@ -286,7 +289,8 @@ Highlighted nets are emphasized in 3D as well, as an X-ray of the board:
 
 A selected part keeps its colours and gets an outline. With a net selected:
 
-- **Net layers** shows only the layers that net uses.
+- **Net layers** shows only the layers that net runs on. Clearing the
+  selection brings the others back, unless you changed the layers since.
 - **Isolate**, or `I`, hides everything except that net.
 
 ![ThunderScope in the 3D tab with /ADC/D4B_P lit in X-ray: the net in blue on Inner 3, the board's copper faint around it, and the ADC and FPGA it connects as see-through shells](../../../assets/screenshots/net-xray-3d.jpg)
