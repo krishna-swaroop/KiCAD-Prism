@@ -52,8 +52,9 @@ export interface DocumentSubport { id: string; occ: string; conn: string; name: 
 export interface DocumentExport { id: string; name: string; end: ConnectionEnd }
 export interface AcceptedFinding { key: string; note: string; by: string; at: string; fingerprint?: string }
 
-/** Where a block sits on the sheet, and its connectors drawn pin by pin. In a harness, `lx`, `ly` is the place in its layout. */
-export interface ItemLayout { x?: number; y?: number; unfolded?: string[]; lx?: number; ly?: number }
+/** Where a block sits on the sheet, and its connectors drawn pin by pin. In a harness, `lx`, `ly` is the place in its layout
+ *  and `turn` a bundle's angle on the formboard, in degrees. */
+export interface ItemLayout { x?: number; y?: number; unfolded?: string[]; lx?: number; ly?: number; turn?: number }
 
 export type HarnessList = "ends" | "nodes" | "bundles" | "wires" | "cables";
 export interface Fitting { kind: string; part?: string; lengthMm?: number }
@@ -480,11 +481,14 @@ export function connectionName(id: string): string {
   return id.toUpperCase();
 }
 
-export type HarnessOutput = "drawing.pdf" | "wires.csv" | "connectors.csv" | "bom.csv";
+/** Sheets to join, or one as large as the harness. */
+export type FormboardPaper = "a4" | "a3" | "single";
+export type HarnessOutput = "drawing.pdf" | "formboard.pdf" | "wires.csv" | "connectors.csv" | "bom.csv";
 
 /** Save a harness's file: from a revision, or from the working copy as a draft. */
-export async function downloadHarnessOutput(systemId: string, harness: string, output: HarnessOutput, revision: number | null): Promise<void> {
-  const response = await fetchChecked(`/api/systems/${encodeURIComponent(systemId)}/harnesses/${encodeURIComponent(harness)}/${output}${revision === null ? "" : `?revision=${revision}`}`);
+export async function downloadHarnessOutput(systemId: string, harness: string, output: HarnessOutput, revision: number | null, paper?: FormboardPaper): Promise<void> {
+  const query = new URLSearchParams({ ...(revision === null ? {} : { revision: String(revision) }), ...(paper ? { paper } : {}) });
+  const response = await fetchChecked(`/api/systems/${encodeURIComponent(systemId)}/harnesses/${encodeURIComponent(harness)}/${output}${query.size ? `?${query}` : ""}`);
   const href = URL.createObjectURL(await response.blob());
   const anchor = window.document.createElement("a");
   anchor.href = href;

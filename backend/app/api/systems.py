@@ -696,15 +696,17 @@ def delete_harness_cad(system_id: str, harness_id: str, user: AuthenticatedUser 
 @router.get("/{system_id}/harnesses/{harness_id}/{output}", response_class=Response, summary="Download a harness output",
             responses={200: {"content": {"application/pdf": {}, "text/csv": {}}, "description": "The file."},
                        404: {"description": "No such system, revision or harness."},
-                       409: {"description": "A board is still being prepared (`system_pending`). Retry."}})
+                       409: {"description": "A board is still being prepared (`system_pending`). Retry."},
+                       422: {"description": "The harness cannot be printed at 1:1, usually because a bundle has no length (`system_formboard_blocked`)."}})
 def get_harness_output(
     system_id: str,
     harness_id: str,
-    output: Literal["drawing.pdf", "wires.csv", "connectors.csv", "bom.csv"],
+    output: Literal["drawing.pdf", "formboard.pdf", "wires.csv", "connectors.csv", "bom.csv"],
     revision: int | None = Query(default=None, ge=1, description="An exported revision. Without it, the working copy, marked as a draft."),
+    paper: Literal["a4", "a3", "single"] = Query(default="a4", description="What `formboard.pdf` prints on: sheets to join, or a single one as large as the harness."),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    """The drawing holds the formboard and every table; the CSV files hold one table each. A board you cannot see
+    """The drawing holds the layout and every table, `formboard.pdf` the harness at 1:1, and the CSV files one table each. A board you cannot see
     keeps its pins and nets out, as in the view."""
     system = _store.read(user.role, system_id)
     if revision is None:
@@ -726,11 +728,13 @@ def get_harness_output(
         raise harness_outputs.HarnessNotFound(f"Revision {revision} does not have this harness") from None
     stem, kind = output.split(".")
     name = _file_name(system["name"], harness["name"], "draft" if revision is None else f"rev{revision}", stem) + f".{kind}"
-    if output == "drawing.pdf":
-        from app.systems import harness_drawing
+    body: str | bytes
+    if kind == "pdf":
+        from app.systems import harness_drawing, harness_formboard
 
-        body: str | bytes = harness_drawing.pdf(harness, document.get("layout") or {}, harness_drawing.Title(
-            system=system["name"], revision=revision, date=date[:10], file=name, label=label, partial=partial))
+        title = harness_drawing.Title(system=system["name"], revision=revision, date=date[:10], file=name, label=label, partial=partial)
+        layout = document.get("layout") or {}
+        body = harness_drawing.pdf(harness, layout, title) if output == "drawing.pdf" else harness_formboard.pdf(harness, layout, title, paper)
         media = "application/pdf"
     else:
         columns, rows = harness_outputs.TABLES[output]

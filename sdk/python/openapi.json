@@ -74046,7 +74046,7 @@
     },
     "/api/v1/systems/{system_id}/harnesses/{harness_id}/{output}": {
       "get": {
-        "description": "The drawing holds the formboard and every table; the CSV files hold one table each. A board you cannot see\nkeeps its pins and nets out, as in the view.",
+        "description": "The drawing holds the layout and every table, `formboard.pdf` the harness at 1:1, and the CSV files one table each. A board you cannot see\nkeeps its pins and nets out, as in the view.",
         "operationId": "get_harness_output",
         "parameters": [
           {
@@ -74074,6 +74074,7 @@
             "schema": {
               "enum": [
                 "drawing.pdf",
+                "formboard.pdf",
                 "wires.csv",
                 "connectors.csv",
                 "bom.csv"
@@ -74100,6 +74101,23 @@
               "description": "An exported revision. Without it, the working copy, marked as a draft.",
               "title": "Revision"
             }
+          },
+          {
+            "description": "What `formboard.pdf` prints on: sheets to join, or a single one as large as the harness.",
+            "in": "query",
+            "name": "paper",
+            "required": false,
+            "schema": {
+              "default": "a4",
+              "description": "What `formboard.pdf` prints on: sheets to join, or a single one as large as the harness.",
+              "enum": [
+                "a4",
+                "a3",
+                "single"
+              ],
+              "title": "Paper",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -74117,14 +74135,7 @@
             "description": "A board is still being prepared (`system_pending`). Retry."
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "description": "The harness cannot be printed at 1:1, usually because a bundle has no length (`system_formboard_blocked`)."
           }
         },
         "summary": "Download a harness output",

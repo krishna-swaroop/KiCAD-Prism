@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { fetchChecked } from "@/lib/api";
 
-import { OutputsMenu, type OutputSource } from "./outputs-menu";
+import { OutputsMenu, PrintMenu, type OutputSource } from "./outputs-menu";
 
 vi.mock("@/lib/api", async (original) => ({ ...(await original<object>()), fetchChecked: vi.fn() }));
 afterEach(cleanup);
@@ -33,4 +33,13 @@ it("saves the chosen file under the name the server gives it", async () => {
   fireEvent.click(within(screen.getByRole("group", { name: "Revision 3" })).getByRole("menuitem", { name: /Wire list/ }));
   await vi.waitFor(() => expect(names).toEqual(["Sat-Main-rev3-wires.csv"]));
   expect(vi.mocked(fetchChecked).mock.calls[0][0]).toBe("/api/systems/sys_1/harnesses/h1/wires.csv?revision=3");
+});
+
+it("prints a revision whatever the draft still lacks", async () => {
+  vi.mocked(fetchChecked).mockClear();
+  render(<PrintMenu harness="h1" blocked source={{ systemId: "sys_1", revision: 3, edited: true, unsaved: false }} />);
+  fireEvent.keyDown(screen.getByRole("button", { name: "Print 1:1" }), { key: "Enter" });
+  expect(within(screen.getByRole("group", { name: "Draft" })).getByRole("menuitem", { name: "A4 sheets" }).getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(within(screen.getByRole("group", { name: "Revision 3" })).getByRole("menuitem", { name: "A3 sheets" }));
+  await vi.waitFor(() => expect(vi.mocked(fetchChecked).mock.calls[0][0]).toBe("/api/systems/sys_1/harnesses/h1/formboard.pdf?revision=3&paper=a3"));
 });

@@ -13,6 +13,7 @@ import { useSvgViewport } from "../use-svg-viewport";
 import { preview } from "../working-copy";
 import { cadProblem } from "./cad";
 import type { Point } from "./geometry";
+import { barLength, board, hinge, swung, type Hinge, type Turns } from "./formboard";
 import { landing, planned, type Plan, type Spot } from "./layout-edit";
 import { facings, places, unrouted, type Place } from "./layout-model";
 import { Coverings, degrees, Fitted, LayoutDefs, Shape } from "./layout-symbols";
@@ -28,6 +29,8 @@ const TOOLS = [
 
 type Drag =
   | { kind: "pan"; x: number; y: number; cx: number; cy: number; moved: boolean }
+  /** On the formboard: `from` is the pointer's angle about the joint when it was taken. */
+  | { kind: "swing"; item: string; hinge: Hinge; start: Point; from: number; by: number; moved: boolean }
   | { kind: "item"; ids: string[]; start: Point; by: Point; at: Point; moved: boolean }
   /** `held` while the button that started it is down; let go without moving, it goes on by clicks. */
   | { kind: "run"; from: Spot; start: Point; via: Point[]; at: Point; held: boolean; moved: boolean; shift: boolean };
@@ -37,12 +40,15 @@ const HALO = { paintOrder: "stroke", strokeWidth: 5, strokeLinejoin: "round" } a
 /** Undyed wires differ a little, so that they read as wires. */
 const SHADE = [0.95, 0.7, 0.82, 0.62];
 
-/** The harness as laid out. Runs are drawn from anything to anything; what they would make shows while they are drawn. */
-export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, fitRequest, cancelled, tool, actions, onTool, onSelect, onMove, onPlan, onLength, onFit }: {
+const about = (p: Point, at: Point) => (Math.atan2(at.y - p.y, at.x - p.x) * 180) / Math.PI;
+
+/** The harness as laid out. Runs are drawn from anything to anything; what they would make shows while they are drawn.
+ *  With `onSwing` it is the formboard: true lengths, and what is dragged turns about its joint. */
+export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, fitRequest, cancelled, tool = "select", actions, onTool, onSelect, onMove, onPlan, onLength, onSwing, onFit }: {
   document: SystemDocument; harness: ViewHarness; cad: HarnessCad | null; selected: string[]; lit: ReadonlySet<string> | null; canEdit: boolean; fitRequest: number; cancelled: number;
-  tool: LayoutTool; /** Beside the tools: what can be done with the selection. */ actions: ReactNode;
-  onTool: (tool: LayoutTool) => void; onSelect: (ids: string[]) => void; onMove: (to: Record<string, Point>) => void;
-  onPlan: (plan: { ops: Op[]; id: string }) => void; onLength: (bundle: string, mm: number | null) => void; onFit: () => void;
+  tool?: LayoutTool; /** Beside the tools: what can be done with the selection. */ actions?: ReactNode;
+  onTool?: (tool: LayoutTool) => void; onSelect: (ids: string[]) => void; onMove?: (to: Record<string, Point>) => void;
+  onPlan?: (plan: { ops: Op[]; id: string }) => void; onSwing?: (turns: Turns) => void; onLength: (bundle: string, mm: number | null) => void; onFit: () => void;
 }) {
   const [drag, setDrag] = useState<{ value: Drag; epoch: number; tool: LayoutTool } | null>(null);
   // Escape or another tool drops what was under way.
@@ -50,12 +56,15 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
   const set = (value: Drag | null) => setDrag(value && { value, epoch: cancelled, tool });
   const [cursor, setCursor] = useState<Point | null>(null);
   const [typing, setTyping] = useState<string | null>(null);
-  const settled = places(document, harness);
+  const shapes = canEdit && !onSwing;
+  const swings = !!onSwing;
+  const flat = useMemo(() => (swings ? board(document, harness) : null), [swings, document, harness]);
+  const settled = flat?.places ?? places(document, harness);
   const [xs, ys] = [settled.map((p) => p.x), settled.map((p) => p.y)];
   const bounds = settled.length ? {
     x: Math.min(...xs) - 160, y: Math.min(...ys) - 110, w: Math.max(...xs) - Math.min(...xs) + 320, h: Math.max(...ys) - Math.min(...ys) + 200,
   } : null;
-  const { host, size, camera, setCamera, world, viewBox } = useSvgViewport(bounds, { fitRequest, minZoom: 0.1, maxZoom: 4, fitPadding: 0.92, maxFitZoom: 1.5 });
+  const { host, size, camera, setCamera, world, viewBox } = useSvgViewport(bounds, { fitRequest, minZoom: flat ? 0.02 : 0.1, maxZoom: 4, fitPadding: 0.92, maxFitZoom: 1.5 });
   const slack = 10 / (camera?.zoom ?? 1);
   const under = (at: Point) => landing(settled, harness, at, slack);
 
@@ -77,7 +86,14 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
     const next = preview(document, plan.ops);
     return { document: next, harness: fitHarness(harness, next.harnesses!.find((h) => h.id === harness.id)!) };
   }, [lands, plan, document, harness]);
-  const all = places(shown.document, shown.harness).map((p): Place => (
+  // The joint stays where it is while everything past it turns.
+  const turning = flat && live?.kind === "swing" && live.moved ? (() => {
+    const next = board(document, harness, swung(flat.turns, live.hinge, live.by));
+    const [was, now] = [flat.places, next.places].map((list) => list.find((p) => p.id === live.hinge.pivot)!);
+    const shift = { x: was.x - now.x, y: was.y - now.y };
+    return { shift, turns: next.turns, places: next.places.map((p) => ({ ...p, x: p.x + shift.x, y: p.y + shift.y })) };
+  })() : null;
+  const all = turning?.places ?? flat?.places ?? places(shown.document, shown.harness).map((p): Place => (
     live?.kind === "item" && live.moved && live.ids.includes(p.id) && !lands ? { ...p, x: p.x + live.by.x, y: p.y + live.by.y } : p));
   const at = new Map(all.map((p) => [p.id, p]));
   const facing = facings(all, shown.harness.bundles);
@@ -90,7 +106,7 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
   // Coverings clear when a wire under them is being looked at.
   const seeThrough = lit !== null || followed.size > 0;
   // Where a click would start a run or put a branch.
-  const hot: Spot | null = !live && cursor && canEdit ? under(cursor) : null;
+  const hot: Spot | null = !live && cursor && shapes ? under(cursor) : null;
   const spotAt = (spot: Spot): Point => ("place" in spot ? settled.find((p) => p.id === spot.place)! : "bundle" in spot ? spot.at : spot.board);
 
   const itemOf = (event: { clientX: number; clientY: number }) => window.document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-item]")?.getAttribute("data-item") ?? null;
@@ -98,7 +114,7 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
     if (live?.kind !== "run") return;
     const done = planned(document, harness, (d) => d.connect(live.from, under(to), live.via));
     set(null);
-    if ("error" in done) toast.warning(done.error); else onPlan(done);
+    if ("error" in done) toast.warning(done.error); else onPlan?.(done);
   };
   const down = (event: ReactPointerEvent) => {
     // A menu opened from the toolbar is drawn elsewhere, but its presses still arrive here.
@@ -108,6 +124,14 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
     host.current?.setPointerCapture(event.pointerId);
     setTyping(null);
     if (event.button === 1 || !canEdit) { set({ kind: "pan", x: event.clientX, y: event.clientY, cx: camera.cx, cy: camera.cy, moved: false }); return; }
+    if (flat) {
+      const item = itemOf(event);
+      const joint = item && hinge(harness.bundles, item);
+      const pivot = joint && settled.find((p) => p.id === joint.pivot)!;
+      if (joint && pivot) set({ kind: "swing", item, hinge: joint, start: point, from: about(pivot, point), by: 0, moved: false });
+      else set({ kind: "pan", x: event.clientX, y: event.clientY, cx: camera.cx, cy: camera.cy, moved: false });
+      return;
+    }
     if (live?.kind === "run") { set({ ...live, start: point, at: point, held: true, moved: live.moved || Math.hypot(point.x - live.start.x, point.y - live.start.y) * camera.zoom >= 4 }); return; }
     const dot = (event.target as Element).closest("[data-dot]")?.getAttribute("data-dot");
     const spot = under(point);
@@ -125,7 +149,7 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
   const move = (event: ReactPointerEvent) => {
     const point = world(event);
     if (!point || !camera) return;
-    if (!live) { if (canEdit) setCursor(point); return; }
+    if (!live) { if (shapes) setCursor(point); return; }
     if (live.kind === "pan") {
       const [dx, dy] = [event.clientX - live.x, event.clientY - live.y];
       if (!live.moved && Math.hypot(dx, dy) < 4) return;
@@ -137,7 +161,8 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
     if (!live.moved && Math.hypot(dx, dy) * camera.zoom < 4) return;
     // A view that still fits itself would jump when the part lands.
     if (!live.moved) setCamera(camera);
-    if (live.kind === "item") set({ ...live, moved: true, at: point, by: { x: Math.round(dx / 10) * 10, y: Math.round(dy / 10) * 10 } });
+    if (live.kind === "swing") set({ ...live, moved: true, by: about(settled.find((p) => p.id === live.hinge.pivot)!, point) - live.from });
+    else if (live.kind === "item") set({ ...live, moved: true, at: point, by: { x: Math.round(dx / 10) * 10, y: Math.round(dy / 10) * 10 } });
     else set({ ...live, moved: true, at: point });
   };
   const up = (event: ReactPointerEvent) => {
@@ -159,7 +184,7 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
           if (last && Math.hypot(last.x - point.x, last.y - point.y) * camera.zoom < 8) {
             const done = planned(document, harness, (d) => d.connect(live.from, { board: last }, live.via.slice(0, -1)));
             set(null);
-            if ("error" in done) toast.warning(done.error); else onPlan(done);
+            if ("error" in done) toast.warning(done.error); else onPlan?.(done);
           } else set({ ...live, via: [...live.via, point], at: point, held: false });
         } else finish(point);
         return;
@@ -170,27 +195,33 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
       return;
     }
     set(null);
+    if (turning) {
+      // The board starts at its own corner again, so the view goes with it.
+      setCamera({ ...camera, cx: camera.cx - turning.shift.x, cy: camera.cy - turning.shift.y });
+      onSwing?.(turning.turns);
+      return;
+    }
     if (live.kind === "item" && live.moved) {
-      if (lands && plan && !("error" in plan)) onPlan(plan);
-      else onMove(Object.fromEntries(live.ids.map((id) => { const p = settled.find((x) => x.id === id)!; return [id, { x: p.x + live.by.x, y: p.y + live.by.y }]; })));
+      if (lands && plan && !("error" in plan)) onPlan?.(plan);
+      else onMove?.(Object.fromEntries(live.ids.map((id) => { const p = settled.find((x) => x.id === id)!; return [id, { x: p.x + live.by.x, y: p.y + live.by.y }]; })));
       return;
     }
     if (live.kind === "pan" && live.moved) return;
     if (tool === "branch" && canEdit && event.button === 0) {
       const made = planned(document, harness, (d) => d.branch(under(point)));
-      if ("error" in made) toast.warning(made.error); else onPlan(made);
+      if ("error" in made) toast.warning(made.error); else onPlan?.(made);
       return;
     }
     pick(item, event.shiftKey);
   };
   const screen = (p: Point, off: number) => ({ left: (p.x - camera!.cx) * camera!.zoom + size.w / 2 + off, top: (p.y - camera!.cy) * camera!.zoom + size.h / 2 + off });
-  const zoomBy = (by: number) => { if (camera) setCamera({ ...camera, zoom: Math.min(4, Math.max(0.1, camera.zoom * by)) }); };
+  const zoomBy = (by: number) => { if (camera) setCamera({ ...camera, zoom: Math.min(4, Math.max(flat ? 0.02 : 0.1, camera.zoom * by)) }); };
   const ghost = live?.kind === "run" && live.moved && !lands ? [spotAt(live.from), ...live.via, live.at] : null;
   const typed = typing ? runs.find((r) => r.bundle.id === typing) : undefined;
   const nextUntyped = (from: string) => { const ids = harness.bundles.filter((b) => b.lengthMm === undefined && b.id !== from).map((b) => b.id); return ids[0] ?? null; };
 
   return (
-    <div ref={host} role="application" aria-label="Layout" className={cn("relative min-h-0 flex-1 touch-none overflow-hidden bg-background", live?.kind === "pan" && live.moved ? "cursor-grabbing" : tool !== "select" && "cursor-crosshair")}
+    <div ref={host} role="application" aria-label={flat ? "Formboard" : "Layout"} className={cn("relative min-h-0 flex-1 touch-none overflow-hidden bg-background", live?.kind === "pan" && live.moved ? "cursor-grabbing" : tool !== "select" && "cursor-crosshair")}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => set(null)} onPointerLeave={() => setCursor(null)}
       onDoubleClick={(event) => {
         const id = itemOf(event);
@@ -283,7 +314,7 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
                   <text key={i} x={text.x} y={text.y + i * 14} fontSize={i ? 11 : 13} textAnchor="middle" style={HALO}
                     className={cn("select-none stroke-background", i ? "fill-muted-foreground" : "fill-foreground font-semibold")}>{l}</text>
                 ))}
-                {canEdit && !live ? (
+                {shapes && !live ? (
                   <circle data-dot={p.id} cx={p.end ? p.x + way.x * 8 : p.x} cy={p.end ? p.y + way.y * 8 : p.y - (branch ? thick / 2 + 9 : 16)} r={target ? 8 : 6} strokeWidth={1.5}
                     className={cn("cursor-crosshair transition-opacity group-hover:opacity-100", target ? "fill-success stroke-background" : "fill-background stroke-primary", target || on ? "opacity-100" : "opacity-0")} />
                 ) : null}
@@ -324,17 +355,17 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
           ) : null}
         </svg>
       ) : null}
-      {canEdit ? (
+      {shapes ? (
         <div data-overlay role="toolbar" aria-label="Tools" className="absolute left-3 top-3 flex items-center gap-1 rounded-lg border bg-card p-1 shadow-sm">
           {TOOLS.map(({ tool: t, label, key, icon: Icon }) => (
-            <Button key={t} size="sm" variant={tool === t ? "default" : "ghost"} title={key} aria-pressed={tool === t} onClick={() => { set(null); onTool(t); }}><Icon /> {label}</Button>
+            <Button key={t} size="sm" variant={tool === t ? "default" : "ghost"} title={key} aria-pressed={tool === t} onClick={() => { set(null); onTool?.(t); }}><Icon /> {label}</Button>
           ))}
           <Separator orientation="vertical" className="mx-1 h-5!" />
           {actions}
         </div>
       ) : null}
       {error && live && camera && !(onto && "board" in onto) ? (
-        <div role="status" className="pointer-events-none absolute z-10 rounded-md bg-foreground px-2 py-1 text-xs text-background shadow-md" style={screen(live.kind === "pan" ? { x: 0, y: 0 } : live.at, 14)}>{error}</div>
+        <div role="status" className="pointer-events-none absolute z-10 rounded-md bg-foreground px-2 py-1 text-xs text-background shadow-md" style={screen(live.kind === "pan" || live.kind === "swing" ? { x: 0, y: 0 } : live.at, 14)}>{error}</div>
       ) : null}
       {typed && camera ? (
         <div data-overlay className="absolute z-10 w-28 -translate-x-1/2 -translate-y-1/2" style={screen({ x: (typed.from.x + typed.to.x) / 2, y: (typed.from.y + typed.to.y) / 2 }, 0)}>
@@ -342,11 +373,22 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
             onDone={(value, more) => { if (value !== undefined) onLength(typed.bundle.id, value); setTyping(more ? nextUntyped(typed.bundle.id) : null); }} />
         </div>
       ) : null}
+      {flat && camera ? <ScaleBar pixels={flat.scale * camera.zoom} /> : null}
       <div data-overlay className="absolute bottom-3 right-3 flex gap-0.5 rounded-lg border bg-card p-0.5 shadow-sm">
         <Button variant="ghost" size="icon-sm" title="Zoom in" aria-label="Zoom in" onClick={() => zoomBy(1.25)}><Plus /></Button>
         <Button variant="ghost" size="icon-sm" title="Zoom out" aria-label="Zoom out" onClick={() => zoomBy(0.8)}><Minus /></Button>
         <Button variant="ghost" size="icon-sm" title="Fit (F)" aria-label="Fit" onClick={onFit}><Maximize /></Button>
       </div>
+    </div>
+  );
+}
+
+function ScaleBar({ pixels }: { /** To a millimetre. */ pixels: number }) {
+  const length = barLength(160 / pixels);
+  return (
+    <div className="pointer-events-none absolute bottom-3 left-3 select-none rounded-md bg-background/80 px-2 py-1 text-xs tabular-nums text-muted-foreground">
+      {length >= 1000 ? `${mm(length / 1000)} m` : `${mm(length)} mm`}
+      <div className="mt-0.5 h-1.5 border-x border-b border-foreground/70" style={{ width: length * pixels }} />
     </div>
   );
 }

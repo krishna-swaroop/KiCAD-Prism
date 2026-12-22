@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from dataclasses import dataclass, replace
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from app.release_studio.documents.fonts import FontRole, unsupported_codepoints
 from app.release_studio.documents.layout import (
@@ -285,9 +285,10 @@ def _notes(h: Mapping[str, Any]) -> list[str]:
     return [_text(note, "sans") for note in out]
 
 
-def _sheathe(builder: SheetBuilder, at: Mapping[str, Point], key: str, bundles: Sequence[Mapping[str, Any]], kind: str, symbol: float) -> None:
+def _sheathe(builder: SheetBuilder, at: Mapping[str, Point], key: str, bundles: Sequence[Mapping[str, Any]], kind: str, symbol: float,
+             girth: Callable[[Mapping[str, Any]], float]) -> None:
     """A boot or covering on a branch: one piece with a leg along each bundle."""
-    legs = [(_unit(at[far][0] - at[key][0], at[far][1] - at[key][1]) or (1.0, 0.0), _girth(b) + 8)
+    legs = [(_unit(at[far][0] - at[key][0], at[far][1] - at[key][1]) or (1.0, 0.0), girth(b) + 8)
             for b in bundles for here, far in ((b["a"], b["b"]), (b["b"], b["a"])) if here == key]
     for grow, colour in ((0.6, INK), (0.0, _PAPER)):
         for way, wide in legs:
@@ -296,6 +297,74 @@ def _sheathe(builder: SheetBuilder, at: Mapping[str, Point], key: str, bundles: 
     for way, wide in legs if kind == "boot" else []:
         for x in (18, 24, 30):
             _Pen(builder, at[key], way, symbol).path((x, -wide / 2), (x, wide / 2), width=0.13)
+
+
+def draw_harness(builder: SheetBuilder, h: Mapping[str, Any], places: Mapping[str, _Place], at: Mapping[str, Point], symbol: float,
+                 girth: Callable[[Mapping[str, Any]], float] = _girth) -> None:
+    """Bundles, coverings, connectors and their names with each place ``at`` a point on the sheet, ``symbol`` millimetres
+    to a symbol's unit."""
+    girths: dict[str, float] = defaultdict(float)
+    for b in h["bundles"]:
+        for key in (b["a"], b["b"]):
+            girths[key] = max(girths[key], girth(b))
+
+    # Every outline goes down before any fill, so bundles run into each other at a branch.
+    for grow, colour in ((0.6, INK), (0.0, _TUBE)):
+        for b in h["bundles"]:
+            builder.line(*at[b["a"]], *at[b["b"]], width=girth(b) * symbol + grow, colour=colour)
+    for b in h["bundles"]:
+        a, z = at[b["a"]], at[b["b"]]
+        way = _unit(z[0] - a[0], z[1] - a[1]) or (1.0, 0.0)
+        full = math.dist(a, z) / symbol
+        clear = min(30.0, full * 0.2)
+        for i, c in enumerate(b.get("coverings") or []):
+            share = min(1.0, c["lengthMm"] / b["lengthMm"]) if c.get("lengthMm") is not None and b.get("lengthMm") else 1.0
+            length = max(8.0, (full - 2 * clear) * share - i * 16)
+            _cover(_Pen(builder, a, way, symbol), c["kind"], (full - length) / 2, length, girth(b) / 2 + 3 + i * 2)
+
+    loose: dict[tuple[str, str], int] = defaultdict(int)
+    for w in h["wires"]:
+        if not w["route"] and w["a"]["at"] != w["b"]["at"]:
+            loose[tuple(sorted((w["a"]["at"], w["b"]["at"])))] += 1  # type: ignore[index]
+    for (p, q), count in loose.items():
+        a, z = at[p], at[q]
+        dashes = max(1, int(math.dist(a, z) / 5))
+        for i in range(dashes):
+            t, u = i / dashes, (i + 0.6) / dashes
+            builder.line(a[0] + (z[0] - a[0]) * t, a[1] + (z[1] - a[1]) * t, a[0] + (z[0] - a[0]) * u, a[1] + (z[1] - a[1]) * u,
+                         width=0.35, colour=_WARN)
+        _along(builder, a, z, 0, ([f"{count} not routed"], [""]), 1e9, True)
+
+    for key, place in places.items():
+        if place.node and place.node.get("coverings"):
+            _sheathe(builder, at, key, h["bundles"], place.node["coverings"][0]["kind"], symbol, girth)
+        _shape(_Pen(builder, at[key], place.way, symbol), place, girths[key])
+
+    for b in h["bundles"]:
+        a, z = at[b["a"]], at[b["b"]]
+        grown = girth(b) / 2 + (3 + 2 * len(b["coverings"]) if b.get("coverings") else 0)
+        _along(builder, a, z, grown * symbol, _bundle_words(b), math.dist(a, z) - 56 * symbol, b.get("lengthMm") is None)
+    names = outputs.place_names(h)
+    for key, place in places.items():
+        item = place.end or place.node or {}
+        part, x, y = item.get("part") or "", *at[key]
+        if place.end:
+            # Clear of the harness: beside the housing's middle, on the side it does not leave from.
+            up = not (abs(place.way[1]) > abs(place.way[0]) and place.way[1] < 0)
+            tall = abs(place.way[1]) > 0.7
+            out = _half(place.end) * abs(place.way[0]) + (46 if tall else 24) * abs(place.way[1]) + (4 if tall else 3)
+            lines = [(item["designator"], 3.4, True, INK), (names[key], 2.6, False, INK), (part, 2.1, False, MUTED)]
+            spot = (x if tall else x - place.way[0] * 21 * symbol, y + (0 if tall else -place.way[1] * 21 * symbol) + (-out if up else out) * symbol)
+        else:
+            # Above, unless a bundle runs up from here and none runs down.
+            runs = [_unit(at[far][0] - x, at[far][1] - y) or (1.0, 0.0) for b in h["bundles"] if key in (b["a"], b["b"])
+                    for far in (b["b"] if b["a"] == key else b["a"],)]
+            up, out = not any(r[1] < -0.35 for r in runs) or any(r[1] > 0.35 for r in runs), girths[key] / 2 + 8
+            branch = item.get("kind") == "branch"
+            lines = [(item["designator"], 2.4, not branch, MUTED if branch else INK), (item.get("value") or "", 2.2, False, INK),
+                     (names[key], 2.2, False, INK), (part, 2.1, False, MUTED)]
+            spot = (x, y + (-out if up else out) * symbol)
+        _write(builder, spot, lines, up=up)
 
 
 def _formboard(h: Mapping[str, Any], layout: Mapping[str, Any]) -> SheetBuilder:
@@ -313,65 +382,7 @@ def _formboard(h: Mapping[str, Any], layout: Mapping[str, Any]) -> SheetBuilder:
     origin = (body.x + body.width / 2 - (min(xs) + max(xs)) / 2 * scale, body.y + body.height / 2 - (min(ys) + max(ys)) / 2 * scale)
     at = {k: (origin[0] + p.at[0] * scale, origin[1] + p.at[1] * scale) for k, p in places.items()}
 
-    girths: dict[str, float] = defaultdict(float)
-    for b in h["bundles"]:
-        for key in (b["a"], b["b"]):
-            girths[key] = max(girths[key], _girth(b))
-
-    # Every outline goes down before any fill, so bundles run into each other at a branch.
-    for grow, colour in ((0.6, INK), (0.0, _TUBE)):
-        for b in h["bundles"]:
-            builder.line(*at[b["a"]], *at[b["b"]], width=_girth(b) * symbol + grow, colour=colour)
-    for b in h["bundles"]:
-        a, z = at[b["a"]], at[b["b"]]
-        way = _unit(z[0] - a[0], z[1] - a[1]) or (1.0, 0.0)
-        full = math.dist(a, z) / symbol
-        clear = min(30.0, full * 0.2)
-        for i, c in enumerate(b.get("coverings") or []):
-            share = min(1.0, c["lengthMm"] / b["lengthMm"]) if c.get("lengthMm") is not None and b.get("lengthMm") else 1.0
-            length = max(8.0, (full - 2 * clear) * share - i * 16)
-            _cover(_Pen(builder, a, way, symbol), c["kind"], (full - length) / 2, length, _girth(b) / 2 + 3 + i * 2)
-
-    loose: dict[tuple[str, str], int] = defaultdict(int)
-    for w in h["wires"]:
-        if not w["route"] and w["a"]["at"] != w["b"]["at"]:
-            loose[tuple(sorted((w["a"]["at"], w["b"]["at"])))] += 1  # type: ignore[index]
-    for (p, q), count in loose.items():
-        a, z = at[p], at[q]
-        dashes = max(1, int(math.dist(a, z) / 5))
-        for i in range(dashes):
-            t, u = i / dashes, (i + 0.6) / dashes
-            builder.line(a[0] + (z[0] - a[0]) * t, a[1] + (z[1] - a[1]) * t, a[0] + (z[0] - a[0]) * u, a[1] + (z[1] - a[1]) * u,
-                         width=0.35, colour=_WARN)
-        _along(builder, a, z, 0, ([f"{count} not routed"], [""]), 1e9, True)
-
-    for key, place in places.items():
-        if place.node and place.node.get("coverings"):
-            _sheathe(builder, at, key, h["bundles"], place.node["coverings"][0]["kind"], symbol)
-        _shape(_Pen(builder, at[key], place.way, symbol), place, girths[key])
-
-    for b in h["bundles"]:
-        a, z = at[b["a"]], at[b["b"]]
-        grown = _girth(b) / 2 + (3 + 2 * len(b["coverings"]) if b.get("coverings") else 0)
-        _along(builder, a, z, grown * symbol, _bundle_words(b), math.dist(a, z) - 56 * symbol, b.get("lengthMm") is None)
-    names = outputs.place_names(h)
-    for key, place in places.items():
-        item = place.end or place.node or {}
-        part, x, y = item.get("part") or "", *at[key]
-        if place.end:
-            # Clear of the harness: beside the housing's middle, on the side it does not leave from.
-            up = not (abs(place.way[1]) > abs(place.way[0]) and place.way[1] < 0)
-            tall = abs(place.way[1]) > 0.7
-            out = 50.0 if tall else _half(place.end) * abs(place.way[0]) + 24 * abs(place.way[1]) + 3
-            lines = [(item["designator"], 3.4, True, INK), (names[key], 2.6, False, INK), (part, 2.1, False, MUTED)]
-            spot = (x if tall else x - place.way[0] * 21 * symbol, y + (0 if tall else -place.way[1] * 21 * symbol) + (-out if up else out) * symbol)
-        else:
-            up, out = True, girths[key] / 2 + 8
-            branch = item.get("kind") == "branch"
-            lines = [(item["designator"], 2.4, not branch, MUTED if branch else INK), (item.get("value") or "", 2.2, False, INK),
-                     (names[key], 2.2, False, INK), (part, 2.1, False, MUTED)]
-            spot = (x, y - out * symbol)
-        _write(builder, spot, lines, up=up)
+    draw_harness(builder, h, places, at, symbol)
     draw_notes(builder, notes, (body.x + 4, body.bottom + 4), width=body.width - 125)
     return builder
 
@@ -517,4 +528,4 @@ def pdf(h: Mapping[str, Any], layout: Mapping[str, Any], title: Title) -> bytes:
     return render_pdf_pages(sheets(h, layout, title))
 
 
-__all__ = ["Title", "pdf", "sheets"]
+__all__ = ["Title", "draw_harness", "pdf", "sheets"]

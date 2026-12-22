@@ -9999,13 +9999,13 @@ class GeneratedClient:
             path_params={"system_id": system_id, "harness_id": harness_id},
         )
 
-    def get_harness_output(self, system_id: str, harness_id: str, output: str, *, revision: int | None = None) -> Any:
+    def get_harness_output(self, system_id: str, harness_id: str, output: str, *, revision: int | None = None, paper: str = 'a4') -> Any:
         """Download a harness output"""
         return self._request(
             "GET",
             "/api/v1/systems/{system_id}/harnesses/{harness_id}/{output}",
             path_params={"system_id": system_id, "harness_id": harness_id, "output": output},
-            query={"revision": revision},
+            query={"revision": revision, "paper": paper},
         )
 
     def get_inline_component(self, component_id: str, *, representation: str = '', revision: str = '') -> InlineBundle:

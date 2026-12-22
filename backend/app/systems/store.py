@@ -67,8 +67,9 @@ def topic(system_id: str) -> str:
 #: ``document.design`` in SQL.
 _DESIGN = "((s.document - ARRAY[" + ", ".join(f"'{key}'" for key in system_document.PRESENTATION) + """]) || COALESCE((
         SELECT jsonb_build_object('formboard', jsonb_object_agg(
-                   l.key, jsonb_build_object('lx', l.value -> 'lx', 'ly', l.value -> 'ly')))
-        FROM jsonb_each(s.document -> 'layout') l WHERE l.value ? 'lx' HAVING count(*) > 0), '{}'::jsonb))"""
+                   l.key, CASE WHEN l.value ? 'lx' THEN jsonb_build_object('lx', l.value -> 'lx', 'ly', l.value -> 'ly')
+                               ELSE jsonb_build_object('turn', l.value -> 'turn') END))
+        FROM jsonb_each(s.document -> 'layout') l WHERE l.value ? 'lx' OR l.value ? 'turn' HAVING count(*) > 0), '{}'::jsonb))"""
 _FROM = """
     FROM ws_systems s LEFT JOIN ws_folders f ON f.id = s.folder_id
     LEFT JOIN LATERAL (

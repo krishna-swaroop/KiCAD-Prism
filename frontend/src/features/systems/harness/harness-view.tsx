@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Cable as CableIcon, ChevronDown, Layers, Merge, Plus, Spline, Split, Table2, Wand2, Waypoints } from "lucide-react";
+import { Cable as CableIcon, ChevronDown, Layers, Merge, Plus, Spline, Split, Table2, TriangleAlert, Wand2, Waypoints } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -16,15 +16,15 @@ import { LayoutCanvas, type LayoutTool } from "./layout-canvas";
 import { layoutDraft, planned } from "./layout-edit";
 import { places, startOps, unrouted } from "./layout-model";
 import { COVERINGS, NODE_NAMES, groupOps, insertOps, items, setItems } from "./model";
-import { OutputsMenu, type OutputSource } from "./outputs-menu";
+import { OutputsMenu, PrintMenu, type OutputSource } from "./outputs-menu";
 import { PartsTable } from "./parts-table";
 import { WireTable } from "./wire-table";
 import { WiringCanvas } from "./wiring-canvas";
 
-export type HarnessTab = "wiring" | "layout" | "parts";
-export const harnessTab = (value: string | null): HarnessTab => (value === "layout" || value === "parts" ? value : "wiring");
+export type HarnessTab = "wiring" | "layout" | "formboard" | "parts";
+export const harnessTab = (value: string | null): HarnessTab => (value === "layout" || value === "formboard" || value === "parts" ? value : "wiring");
 
-/** A harness: its wiring with the table under it, its layout, or its parts. */
+/** A harness: its wiring with the table under it, its layout, that layout at true lengths, or its parts. */
 export function HarnessView({ document, harness, harnesses, tab, onTab, selected, pin, lit, canEdit, source, cad, fitRequest, cancelled, onSelect, onPin, onApply, onFit, onOpen, onNew }: {
   document: SystemDocument;
   harness: ViewHarness;
@@ -85,6 +85,7 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
   const covered = [...harness.bundles.map((item) => ({ list: "bundles" as const, item })), ...harness.nodes.filter((n) => n.kind === "branch").map((item) => ({ list: "nodes" as const, item }))]
     .filter(({ item }) => selected.includes(item.id));
   const cover = (kind: string) => onApply(covered.map(({ list, item }) => setItems(harness, list, [item.id], { coverings: [...(item.coverings ?? []), { kind }] })));
+  const unknown = harness.bundles.filter((b) => b.lengthMm === undefined);
   const loose = unrouted(harness).reduce((n, r) => n + r.wires.length, 0);
   const routeWires = () => {
     if (!harness.bundles.length) { onApply(startOps(document, harness)); return; }
@@ -128,6 +129,7 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
           <StudioTabsList aria-label="Harness view">
             <StudioTabsTrigger value="wiring">Wiring</StudioTabsTrigger>
             <StudioTabsTrigger value="layout">Layout</StudioTabsTrigger>
+            <StudioTabsTrigger value="formboard">Formboard</StudioTabsTrigger>
             <StudioTabsTrigger value="parts">Parts</StudioTabsTrigger>
           </StudioTabsList>
         </Tabs>
@@ -157,6 +159,12 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
           {wiring ? <Button size="sm" variant={table ? "secondary" : "outline"} aria-pressed={table} title="Table (D)" onClick={() => setTable(!table)}><Table2 /> Table</Button> : null}
           {tab === "layout" && cad ? <CadStatus harness={harness} cad={cad} canEdit={canEdit} onApply={onApply} /> : null}
           {tab === "layout" && canEdit && loose ? <Button size="sm" onClick={routeWires}><Waypoints /> {`Route ${loose} ${loose === 1 ? "wire" : "wires"}`}</Button> : null}
+          {tab === "formboard" ? (
+            <>
+              {unknown.length ? <Button size="sm" variant="ghost" className="text-warning" onClick={() => onSelect(unknown.map((b) => b.id))}><TriangleAlert /> {`${unknown.length} without length`}</Button> : null}
+              <PrintMenu harness={harness.id} source={source} blocked={unknown.length > 0 || !harness.bundles.length} />
+            </>
+          ) : null}
           <OutputsMenu harness={harness.id} source={source} />
         </div>
       </div>
@@ -179,6 +187,10 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
               </DropdownMenu>
             </>
           )} />
+      ) : tab === "formboard" ? (
+        <LayoutCanvas key={`${harness.id} board`} cad={null} document={document} harness={harness} selected={selected} lit={lit} canEdit={canEdit} fitRequest={fitRequest} cancelled={cancelled}
+          onSelect={onSelect} onFit={onFit} onLength={(id, lengthMm) => onApply([setItems(harness, "bundles", [id], { lengthMm })])}
+          onSwing={(turns) => onApply([{ op: "set-layout", items: Object.fromEntries(Object.entries(turns).map(([id, turn]) => [`${harness.id}/${id}`, { ...document.layout?.[`${harness.id}/${id}`], turn }])) }])} />
       ) : <PartsTable harness={harness} onSelect={onSelect} />}
       {wiring && table ? (
         <section aria-label="Wire table" className="h-2/5 shrink-0 border-t bg-card">
