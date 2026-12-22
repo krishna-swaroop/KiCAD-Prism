@@ -286,6 +286,8 @@ fn pin(pin: &ComponentPin) -> Pin {
         pcb_nets: pin.pcb_nets.clone(),
         net_ambiguous,
         power_net: pin.power_net,
+        group: None,
+        net_in_package: None,
     }
 }
 

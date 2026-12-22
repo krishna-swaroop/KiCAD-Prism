@@ -14,6 +14,9 @@ pub struct PinOut {
     #[serde(rename = "type")]
     pub kind: Option<String>,
     pub net: Option<String>,
+    /// On an export: pins with the same group share a net in this system.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<u32>,
 }
 
 impl From<&Pin> for PinOut {
@@ -23,6 +26,7 @@ impl From<&Pin> for PinOut {
             name: pin.name.clone(),
             kind: pin.kind.clone(),
             net: pin.net.clone(),
+            group: None,
         }
     }
 }

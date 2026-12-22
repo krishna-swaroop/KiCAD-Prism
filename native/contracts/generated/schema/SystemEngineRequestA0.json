@@ -659,6 +659,12 @@
                         }
                     ],
                     "description": "The board net; null for a device pin or an unconnected one."
+                },
+                "group": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647,
+                    "description": "On an export: pins with the same group share a net in the exported system. Absent elsewhere."
                 }
             },
             "required": [

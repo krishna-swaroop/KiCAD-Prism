@@ -195,6 +195,10 @@ model SystemPin {
 
   /** The board net; null for a device pin or an unconnected one. */
   net: string | null;
+
+  /** On an export: pins with the same group share a net in the exported system. Absent elsewhere. */
+  @minValue(0)
+  group?: int32;
 }
 
 /** One end of a connection, sub-port or export. */

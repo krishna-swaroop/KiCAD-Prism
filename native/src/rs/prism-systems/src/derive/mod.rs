@@ -102,7 +102,9 @@ pub fn pin_key(occ: &str, conn: &str, pin: &str) -> String {
 /// A connected pin's local net (shared by every pin on it), else the pin itself.
 pub fn node(occ: &str, conn: &str, pin: &Pin) -> String {
     match pin.net.as_deref() {
-        Some(net) if connected(Some(net)) => format!("{occ}#{net}"),
+        Some(net) if connected(Some(net)) => {
+            format!("{occ}#{}", pin.net_in_package.as_deref().unwrap_or(net))
+        }
         _ => pin_key(occ, conn, &pin.number),
     }
 }
@@ -125,9 +127,10 @@ pub fn derive(
         .iter()
         .map(|occ| occurrence(&cx, occ, changes, &mut findings))
         .collect();
-    let (mut connections, union) = mates::connections(&cx, &mut findings);
+    let (mut connections, mut union) = mates::connections(&cx, &mut findings);
+    nets::join_packages(&cx, &mut union, false);
     let nets = nets::nets(&union, &mut connections);
-    let exports = exports::exports(&cx, &mut findings);
+    let exports = exports::exports(&cx, union, &mut findings);
     board_safety_findings(&cx, &mut findings);
     parts::unresolved(&cx, &mut findings);
     let subport_suggestions = subports::suggestions(&cx);

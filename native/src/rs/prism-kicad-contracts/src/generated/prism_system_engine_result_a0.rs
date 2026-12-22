@@ -2462,6 +2462,12 @@ pub struct SystemPartRef {
 ///    "type"
 ///  ],
 ///  "properties": {
+///    "group": {
+///      "description": "On an export: pins with the same group share a net in the exported system. Absent elsewhere.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": 0.0
+///    },
 ///    "name": {
 ///      "description": "The pin name; null when the source has none.",
 ///      "oneOf": [
@@ -2516,6 +2522,9 @@ pub struct SystemPin {
     pub type_: ::std::option::Option<::std::string::String>,
     ///The board net; null for a device pin or an unconnected one.
     pub net: ::std::option::Option<::std::string::String>,
+    ///On an export: pins with the same group share a net in the exported system. Absent elsewhere.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub group: ::std::option::Option<i64>,
 }
 ///A pin whose name or net changed.
 ///
@@ -3719,7 +3728,7 @@ pub struct SystemView {
 ///      }
 ///    },
 ///    "proposed": {
-///      "description": "Pairs a link's net and pin names suggest while it has no mapping. In natural order of A's pin. They join no nets until the author maps them; absent when none.",
+///      "description": "Free pins whose net or pin names agree, unless the catalog maps the connection. In natural order of A's pin. They join no nets until the author maps them; absent when none.",
 ///      "type": "array",
 ///      "items": {
 ///        "$ref": "#/$defs/SystemProposedPair"
@@ -3730,7 +3739,7 @@ pub struct SystemView {
 ///      "$ref": "#/$defs/SystemConnectionStatus"
 ///    },
 ///    "unpaired": {
-///      "description": "Pins without a partner when mapped or partial: A's, then B's, each in connector order.",
+///      "description": "Pins without a partner: A's, then B's, each in connector order.",
 ///      "type": "array",
 ///      "items": {
 ///        "$ref": "#/$defs/SystemUnpairedPin"
@@ -3762,9 +3771,9 @@ pub struct SystemViewConnection {
     pub pair: ::std::option::Option<SystemPairData>,
     ///The mapped pairs, in natural order of A's pin.
     pub pins: ::std::vec::Vec<SystemPinRow>,
-    ///Pins without a partner when mapped or partial: A's, then B's, each in connector order.
+    ///Pins without a partner: A's, then B's, each in connector order.
     pub unpaired: ::std::vec::Vec<SystemUnpairedPin>,
-    ///Pairs a link's net and pin names suggest while it has no mapping. In natural order of A's pin. They join no nets until the author maps them; absent when none.
+    ///Free pins whose net or pin names agree, unless the catalog maps the connection. In natural order of A's pin. They join no nets until the author maps them; absent when none.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub proposed: ::std::option::Option<::std::vec::Vec<SystemProposedPair>>,
 }

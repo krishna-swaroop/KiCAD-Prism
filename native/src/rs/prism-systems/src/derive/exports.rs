@@ -1,15 +1,25 @@
 //! Sub-ports and exports: the pins each exposes and their findings.
 
 use super::findings::Findings;
-use super::{Context, datum};
+use super::nets::{Union, join_packages};
+use super::{Context, datum, node};
 use crate::connector::Connector;
 use crate::out::{ExportOut, Exported, PinOut, Severity};
 use crate::sources::Part;
 use crate::text::{casefold, token};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-pub(crate) fn exports(cx: &Context<'_>, findings: &mut Findings<'_>) -> Vec<ExportOut> {
+pub(crate) fn exports(
+    cx: &Context<'_>,
+    mut union: Union,
+    findings: &mut Findings<'_>,
+) -> Vec<ExportOut> {
     subports(cx, findings);
+    join_packages(cx, &mut union, true);
+    let mut groups = Groups {
+        union,
+        numbers: HashMap::new(),
+    };
     let mut names: Vec<(String, Vec<&str>)> = Vec::new();
     let mut found = Vec::new();
     for export in &cx.document.exports {
@@ -18,7 +28,7 @@ pub(crate) fn exports(cx: &Context<'_>, findings: &mut Findings<'_>) -> Vec<Expo
             Some((_, ids)) => ids.push(&export.id),
             None => names.push((folded, vec![&export.id])),
         }
-        found.push(one(cx, export, findings));
+        found.push(one(cx, export, &mut groups, findings));
     }
     for (folded, ids) in names.into_iter().filter(|(_, ids)| ids.len() > 1) {
         let name = cx
@@ -63,9 +73,24 @@ fn subports(cx: &Context<'_>, findings: &mut Findings<'_>) {
     }
 }
 
+/// Numbers the nets the exported pins are on. A number says which pins share a net without
+/// naming a net of a board the reader may not see.
+struct Groups {
+    union: Union,
+    numbers: HashMap<String, u32>,
+}
+
+impl Groups {
+    fn of(&mut self, node: &str) -> Option<u32> {
+        let next = u32::try_from(self.numbers.len()).ok()?;
+        Some(*self.numbers.entry(self.union.find(node)).or_insert(next))
+    }
+}
+
 fn one(
     cx: &Context<'_>,
     export: &crate::document::Export,
+    groups: &mut Groups,
     findings: &mut Findings<'_>,
 ) -> ExportOut {
     let end = &export.end;
@@ -85,7 +110,7 @@ fn one(
             [export.id.as_str(), end.occ.as_str()],
         ),
         None => {}
-        Some(c) => pins = exposed(cx, c, end.subport.as_deref()),
+        Some(c) => pins = exposed(cx, &end.occ, c, end.subport.as_deref(), groups),
     }
     ExportOut {
         id: export.id.clone(),
@@ -100,7 +125,13 @@ fn one(
 }
 
 /// The sub-port's pins in its order, or every pin of the connector.
-fn exposed(cx: &Context<'_>, conn: &Connector, subport: Option<&str>) -> Vec<PinOut> {
+fn exposed(
+    cx: &Context<'_>,
+    occ: &str,
+    conn: &Connector,
+    subport: Option<&str>,
+    groups: &mut Groups,
+) -> Vec<PinOut> {
     let mut numbers: Vec<&str> = Vec::new();
     for pin in &conn.pins {
         if !numbers.contains(&pin.number.as_str()) {
@@ -116,7 +147,10 @@ fn exposed(cx: &Context<'_>, conn: &Connector, subport: Option<&str>) -> Vec<Pin
     wanted
         .into_iter()
         .filter_map(last)
-        .map(Into::into)
+        .map(|p| PinOut {
+            group: groups.of(&node(occ, &conn.name, p)),
+            ..p.into()
+        })
         .collect()
 }
 

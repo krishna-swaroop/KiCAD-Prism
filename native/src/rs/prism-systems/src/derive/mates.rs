@@ -678,6 +678,8 @@ mod tests {
             pcb_nets: None,
             net_ambiguous: false,
             power_net: false,
+            group: None,
+            net_in_package: None,
         }
     }
 

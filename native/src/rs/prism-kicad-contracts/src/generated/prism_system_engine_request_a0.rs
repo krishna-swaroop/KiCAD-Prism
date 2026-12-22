@@ -5157,6 +5157,12 @@ pub struct SystemPart {
 ///    "type"
 ///  ],
 ///  "properties": {
+///    "group": {
+///      "description": "On an export: pins with the same group share a net in the exported system. Absent elsewhere.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": 0.0
+///    },
 ///    "name": {
 ///      "description": "The pin name; null when the source has none.",
 ///      "oneOf": [
@@ -5211,6 +5217,9 @@ pub struct SystemPin {
     pub type_: ::std::option::Option<::std::string::String>,
     ///The board net; null for a device pin or an unconnected one.
     pub net: ::std::option::Option<::std::string::String>,
+    ///On an export: pins with the same group share a net in the exported system. Absent elsewhere.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub group: ::std::option::Option<i64>,
 }
 ///A system revision as a nesting system reads it.
 ///

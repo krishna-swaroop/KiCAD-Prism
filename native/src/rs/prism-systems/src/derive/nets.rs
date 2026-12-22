@@ -1,5 +1,6 @@
 //! System nets: each occurrence's local nets joined through mapped mate pins.
 
+use super::{Context, node};
 use crate::out::{ConnectionOut, LocalNet, Net};
 use crate::text::{casefold, short};
 use std::collections::{BTreeMap, HashMap};
@@ -28,11 +29,42 @@ impl Union {
         current
     }
 
+    fn contains(&self, item: &str) -> bool {
+        self.parent.contains_key(item)
+    }
+
     pub(crate) fn union(&mut self, a: &str, b: &str) {
         let (ra, rb) = (self.find(a), self.find(b));
         if ra != rb {
             let (low, high) = if ra < rb { (ra, rb) } else { (rb, ra) };
             self.parent.insert(high, low);
+        }
+    }
+}
+
+/// Join the port pins that share a net inside their package. Without `all`, only the
+/// nodes a connection already uses, so an unconnected port adds no system net.
+pub(crate) fn join_packages(cx: &Context<'_>, union: &mut Union, all: bool) {
+    for occ in &cx.document.occurrences {
+        let mut first: HashMap<u32, String> = HashMap::new();
+        for conn in cx
+            .interface(&occ.id)
+            .into_iter()
+            .flat_map(|i| &i.connectors)
+        {
+            for pin in &conn.pins {
+                let Some(group) = pin.group else { continue };
+                let node = node(&occ.id, &conn.name, pin);
+                if !all && !union.contains(&node) {
+                    continue;
+                }
+                match first.get(&group) {
+                    Some(seen) => union.union(seen, &node),
+                    None => {
+                        first.insert(group, node);
+                    }
+                }
+            }
         }
     }
 }

@@ -11,7 +11,7 @@ use crate::document::{Document, Kind, Occurrence, Source};
 use crate::text::py_str;
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 /// Every source the request's documents pin or are offered.
@@ -128,6 +128,9 @@ pub struct RevisionPin {
     pub kind: Option<String>,
     #[serde(default)]
     pub net: Option<String>,
+    /// Pins with the same group share a net inside the revision.
+    #[serde(default)]
+    pub group: Option<u32>,
 }
 
 /// What a revision freezes for a port: the connector's part, mount, datum and pads, and
@@ -488,6 +491,8 @@ fn device_connector(c: &DeviceConnector) -> Connector {
                 pcb_nets: None,
                 net_ambiguous: false,
                 power_net: false,
+                group: None,
+                net_in_package: None,
             })
             .collect(),
         pads: c
@@ -514,6 +519,25 @@ fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
     if revision.restricted {
         return Interface::restricted("access to this package revision is restricted");
     }
+    // A net name is only unique on its board: boards in a package reuse names.
+    let mut groups: HashMap<&str, BTreeSet<Option<u32>>> = HashMap::new();
+    for pin in revision.exports.iter().flat_map(|e| &e.pins) {
+        if let Some(net) = pin.net.as_deref() {
+            groups.entry(net).or_default().insert(pin.group);
+        }
+    }
+    let ambiguous = |p: &RevisionPin| {
+        let net = p.net.as_deref();
+        net.is_some_and(|n| groups.get(n).is_some_and(|g| g.len() > 1))
+    };
+    let within = |export: &RevisionExport, p: &RevisionPin| {
+        let net = p.net.as_deref()?;
+        Some(format!(
+            "{}/{}",
+            export.path.join("/"),
+            net.trim_start_matches('/')
+        ))
+    };
     let mut connectors = Vec::new();
     for export in &revision.exports {
         let frozen = export.connector.clone();
@@ -539,6 +563,8 @@ fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
                     pcb_nets: None,
                     net_ambiguous: false,
                     power_net: false,
+                    group: p.group,
+                    net_in_package: ambiguous(p).then(|| within(export, p)).flatten(),
                 })
                 .collect(),
             path: export.path.clone(),

@@ -133,3 +133,61 @@ fn the_request_carries_revisions_and_nesting() {
     assert_eq!(result["contains"], json!(["sys_deep", "sys_in"]));
     assert!(result["view"]["findings"].is_array());
 }
+
+/// A package whose two ports have these `(pin, net, group)` pins, linked pin 1 to pin 1
+/// of a second package with one port per link.
+fn linked(ports: [&[(&str, &str, Option<u32>)]; 2]) -> Value {
+    let port = |name: &str, board: &str, pins: &[(&str, &str, Option<u32>)]| {
+        let pins: Vec<Value> = pins
+            .iter()
+            .map(|(n, net, group)| match group {
+                Some(g) => json!({"number": n, "name": null, "type": null, "net": net, "group": g}),
+                None => json!({"number": n, "name": null, "type": null, "net": net}),
+            })
+            .collect();
+        json!({"id": name, "name": name, "end": {"occ": board, "conn": "J1"}, "pins": pins,
+               "connector": null, "path": [board]})
+    };
+    let occ = |id: &str| json!({"id": id, "kind": "package", "name": id, "source": {"systemId": format!("sys_{id}"), "revision": 1}});
+    let link = |id: &str, conn: &str| {
+        json!({"id": id, "kind": "link", "a": {"occ": "p", "conn": conn}, "b": {"occ": "q", "conn": conn},
+               "mapping": {"kind": "pin-map", "pinMap": {"1": "1"}}})
+    };
+    let (mut doc, _, _) = case("package");
+    doc["occurrences"] = json!([occ("p"), occ("q")]);
+    doc["connections"] = json!([link("l1", "X1"), link("l2", "X2")]);
+    doc["exports"] = json!([{"id": "e1", "name": "E1", "end": {"occ": "p", "conn": "X1"}},
+                            {"id": "e2", "name": "E2", "end": {"occ": "p", "conn": "X2"}}]);
+    doc["subports"] = json!([]);
+    doc["acceptedFindings"] = json!([]);
+    let answer = request::run(json!({"schema": request::REQUEST_SCHEMA, "operation": {
+        "kind": "view", "document": doc.to_string(), "sources": {"revisions": {
+            "sys_p@1": {"exports": [port("X1", "a", ports[0]), port("X2", "b", ports[1])]},
+            "sys_q@1": {"exports": [port("X1", "c", &[("1", "S1", Some(0))]),
+                                    port("X2", "d", &[("1", "S2", Some(1))])]}}}}}))
+    .unwrap();
+    answer["result"]["view"].clone()
+}
+
+fn row_nets(view: &Value) -> [&Value; 2] {
+    [0, 1].map(|i| &view["connections"][i]["pins"][0]["net"])
+}
+
+#[test]
+fn a_net_joined_inside_a_package_is_one_net_outside_it() {
+    let view = linked([&[("1", "GND", Some(0))], &[("1", "GND_3", Some(0))]]);
+    let [a, b] = row_nets(&view);
+    assert_eq!(a, b);
+    let groups = [0, 1].map(|i| &view["exports"][i]["pins"][0]["group"]);
+    assert_eq!(groups[0], groups[1]);
+}
+
+#[test]
+fn boards_in_a_package_that_reuse_a_net_name_stay_apart() {
+    let view = linked([&[("1", "/CLK", Some(0))], &[("1", "/CLK", Some(1))]]);
+    let [a, b] = row_nets(&view);
+    assert_ne!(a, b);
+    assert_eq!(view["connections"][0]["pins"][0]["a"]["net"], "/CLK");
+    let groups = [0, 1].map(|i| &view["exports"][i]["pins"][0]["group"]);
+    assert_ne!(groups[0], groups[1]);
+}

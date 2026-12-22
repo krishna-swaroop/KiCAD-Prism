@@ -32,6 +32,10 @@ pub struct Pin {
     pub net_ambiguous: bool,
     /// True when the board projection marked this pin's net as driven by a power symbol.
     pub power_net: bool,
+    /// A package port's pins that share a net inside the package have the same group.
+    pub group: Option<u32>,
+    /// The net's name in the package, when two of the package's nets are named `net`.
+    pub net_in_package: Option<String>,
 }
 
 /// A pad in the connector's footprint (library) frame, mm.
@@ -126,6 +130,8 @@ mod tests {
                     pcb_nets: None,
                     net_ambiguous: false,
                     power_net: false,
+                    group: None,
+                    net_in_package: None,
                 })
                 .collect(),
             pads: Vec::new(),
