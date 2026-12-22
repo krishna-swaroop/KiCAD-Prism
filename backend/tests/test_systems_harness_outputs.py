@@ -29,7 +29,7 @@ def _wire(item: str, a: dict, b: dict, **rest) -> dict:
 def harness(**changes) -> dict:
     """Two wires and a shield from C1: one to C2 past a branch, one to a splice. B2 has no length."""
     return {
-        "id": "h1", "name": "Main", "links": ["l1"], "defaults": {"endAllowanceMm": 10.0}, "assemblies": 1, "proposed": [],
+        "id": "h1", "name": "Main", "links": ["l1"], "defaults": {"endAllowanceMm": 10.0}, "assemblies": [{"number": 1, "name": "Piece 1", "ends": ["c1", "c2"], "bom": []}], "proposed": [],
         "ends": [
             _end("c1", "RADIO J4", [_pin("1", "+3V3", wires=["w1", "w2"], contact="PIN-22"), _pin("2", "~{RST}", reserved=True), _pin("3", plug="PLUG-1")],
                  part="HSG-3", accessories=[{"kind": k} for k in ("backshell", "boot", "strain relief", "label")]),
@@ -122,6 +122,43 @@ class HarnessOutputTests(unittest.TestCase):
         words = [v for s in sheets[1:] for v in s]
         for n in (1, 200, 400):
             self.assertEqual(words.count(f"W{n}"), 3)
+
+    def patched(self) -> dict:
+        """C1 to C2 past a patch pair, C4 and C5."""
+        pair = [_end("c4", None, [_pin("1", "+3V3", wires=["w1"])], kind="inline", mate="c5", part="PATCH-P", label="PNL-1"),  # type: ignore[arg-type]
+                _end("c5", None, [_pin("1", "+3V3", wires=["w4"])], kind="inline", mate="c4", part="PATCH-S", assembly=2)]  # type: ignore[arg-type]
+        first, second = harness()["ends"]
+        run = {"wires": ["w1"], "lengthMm": 80.0, "diameterMm": None, "minBendMm": None}
+        return harness(
+            ends=[{**first, "pins": [_pin("1", "+3V3", wires=["w1"])]}, {**second, "assembly": 2, "pins": [_pin("7", "+3V3", wires=["w4"])]}, *pair], nodes=[], cables=[],
+            bundles=[{"id": "b1", "designator": "B1", "a": "c1", "b": "c4", **run}, {"id": "b2", "designator": "B2", "a": "c5", "b": "c2", **run, "wires": ["w4"]}],
+            wires=[_wire("w1", {"at": "c1", "cavity": "1"}, {"at": "c4", "cavity": "1"}, route=["b1"]),
+                   _wire("w4", {"at": "c5", "cavity": "1"}, {"at": "c2", "cavity": "7"}, route=["b2"], assembly=2)],
+            assemblies=[{"number": 1, "name": "Radio side", "ends": ["c1", "c4"], "bom": harness()["bom"][:1]}, {"number": 2, "name": "OBC side", "ends": ["c2", "c5"], "bom": []}])
+
+    def test_a_piece_is_only_what_is_built_with_the_end_asked_for(self) -> None:
+        whole = self.patched()
+        part = outputs.piece(whole, "c2")
+        self.assertEqual((part["name"], [e["id"] for e in part["ends"]], part["bom"]), ("Main OBC side", ["c2", "c5"], []))
+        self.assertEqual([[i["id"] for i in part[k]] for k in ("wires", "bundles", "cables")], [["w4"], ["b2"], []])
+        self.assertEqual(len(outputs.piece(whole, "c4")["bom"]), 1)
+        with self.assertRaises(outputs.PieceNotFound):
+            outputs.piece(whole, "c9")
+        words = [v for s in printed(part) for v in s]
+        self.assertTrue(any(v.startswith("One of 2 pieces of Main") for v in words))
+        self.assertNotIn("W1", words)
+
+    def test_the_mating_list_has_each_board_connector_and_each_pair_once(self) -> None:
+        whole = self.patched()
+
+        def rows(h: dict) -> list[tuple]:
+            return [(r["connector"], r["piece"], r["mates"], r["mates_part"], r["mates_piece"]) for r in outputs.mating_rows(h)]
+
+        self.assertEqual(rows(whole), [("C1", "Radio side", "RADIO J4", None, None), ("C2", "OBC side", "OBC J1", None, None),
+                                       ("C4", "Radio side", "C5", "PATCH-S", "OBC side")])
+        self.assertEqual(rows(outputs.piece(whole, "c2")), [("C2", "OBC side", "OBC J1", None, None), ("C5", "OBC side", "C4", "PATCH-P", "Radio side")])
+        self.assertIn("MATING LIST", [v for s in printed(whole) for v in s])
+        self.assertNotIn("MATING LIST", [v for s in printed(harness()) for v in s])
 
 
 if __name__ == "__main__":

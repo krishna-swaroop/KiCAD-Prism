@@ -280,8 +280,11 @@ def _notes(h: Mapping[str, Any]) -> list[str]:
         out.append(f"Cut lengths taken from bundles include {number(given['endAllowanceMm'])} mm at each end.")
     if given.get("bendRatio"):
         out.append(f"Minimum bend radius is {number(given['bendRatio'])} times the bundle diameter.")
-    if h["assemblies"] > 1:
-        out.append(f"Inline connectors part this harness into {h['assemblies']} assemblies.")
+    pieces = h["assemblies"]
+    if "whole" in h:
+        out.append(f"One of {len(pieces)} pieces of {h['whole']['name']}, joined at patch connectors on assembly.")
+    elif len(pieces) > 1:
+        out.append(f"Built in {len(pieces)} pieces, joined at patch connectors: {', '.join(p['name'] for p in pieces)}.")
     return [_text(note, "sans") for note in out]
 
 
@@ -403,7 +406,7 @@ def _table(title: str, columns: Sequence[tuple[str, float]], rows: Sequence[Sequ
 
 
 def _connector_tables(h: Mapping[str, Any]) -> list[Table]:
-    out = []
+    out, names = [], outputs.place_names(h)
     for end in h["ends"]:
         rows = outputs.end_rows(h, end)
         # The cavities before and after a wire's own row say nothing new, so each is named once.
@@ -411,7 +414,7 @@ def _connector_tables(h: Mapping[str, Any]) -> list[Table]:
                     r.get("awg"), _color(r), f"{r['to']} {r['to_pin']}".strip() if r.get("to") else "",
                     r["contact"], r["seal"], r["plug"]) for p, r in zip([{}, *rows], rows)]
         fitted = [" ".join(filter(None, (_title_case(a["kind"]), a.get("part")))) for a in end.get("accessories") or []]
-        name = end.get("name") or end.get("label") or _title_case(end["kind"])
+        name = names[end["id"]] or _title_case(end["kind"])
         title = "  ".join(filter(None, (end["designator"], name, end.get("part") or "No housing chosen", *fitted)))
         out.append(_table(title, (("PIN", 13), ("SIGNAL", 36), ("WIRE", 15), ("AWG", 9), ("COLOR", 20), ("TO", 20), ("CONTACT", 26),
                                   ("SEAL", 22), ("PLUG", 22)), printed))
@@ -464,6 +467,14 @@ def _cable_table(h: Mapping[str, Any]) -> list[Table]:
     rows = [(c["designator"], _title_case(c["kind"]) + (", shielded" if c.get("shielded") else ""), c.get("label"), c.get("part"),
              " ".join(called[w] for w in c["wires"]), number(c.get("cutMm")) or "Unknown") for c in h["cables"]]
     return [_table("CABLES AND TWISTS", (("ITEM", 14), ("KIND", 28), ("NAME", 24), ("PART", 34), ("WIRES", 50), ("CUT MM", 18)), rows)] if rows else []
+
+
+def _mating_table(h: Mapping[str, Any]) -> list[Table]:
+    """What plugs into what, once a harness is built in pieces."""
+    if len(h["assemblies"]) < 2:
+        return []
+    rows = [(r["connector"], r["label"], r["part"], r["piece"], r["mates"], r["mates_part"], r["mates_piece"], r["pins"]) for r in outputs.mating_rows(h)]
+    return [_table("MATING LIST", (("PLUG", 14), ("NAME", 24), ("PART", 34), ("PIECE", 32), ("INTO", 32), ("PART", 34), ("PIECE", 32), ("PINS", 12)), rows)]
 
 
 def _bom_table(h: Mapping[str, Any]) -> list[Table]:
@@ -519,7 +530,7 @@ def _finish(builder: SheetBuilder, index: int, count: int, h: Mapping[str, Any],
 
 def sheets(h: Mapping[str, Any], layout: Mapping[str, Any], title: Title) -> list[Sheet]:
     h = {**h, "designator": h["id"].upper()}
-    tables = [*_connector_tables(h), *_inner_table(h), *([_wire_table(h)] if h["wires"] else []), *_cable_table(h), *_bundle_table(h), *_bom_table(h)]
+    tables = [*_connector_tables(h), *_inner_table(h), *([_wire_table(h)] if h["wires"] else []), *_cable_table(h), *_bundle_table(h), *_mating_table(h), *_bom_table(h)]
     drawn = [_formboard(h, layout), *_table_sheets(tables, h["name"])]
     return [_finish(builder, i, len(drawn), h, title) for i, builder in enumerate(drawn, 1)]
 

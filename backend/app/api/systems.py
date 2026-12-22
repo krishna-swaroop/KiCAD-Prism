@@ -695,18 +695,20 @@ def delete_harness_cad(system_id: str, harness_id: str, user: AuthenticatedUser 
 
 @router.get("/{system_id}/harnesses/{harness_id}/{output}", response_class=Response, summary="Download a harness output",
             responses={200: {"content": {"application/pdf": {}, "text/csv": {}}, "description": "The file."},
-                       404: {"description": "No such system, revision or harness."},
+                       404: {"description": "No such system, revision, harness or piece."},
                        409: {"description": "A board is still being prepared (`system_pending`). Retry."},
                        422: {"description": "The harness cannot be printed at 1:1, usually because a bundle has no length (`system_formboard_blocked`)."}})
 def get_harness_output(
     system_id: str,
     harness_id: str,
-    output: Literal["drawing.pdf", "formboard.pdf", "wires.csv", "connectors.csv", "bom.csv"],
+    output: Literal["drawing.pdf", "formboard.pdf", "wires.csv", "connectors.csv", "bom.csv", "matings.csv"],
     revision: int | None = Query(default=None, ge=1, description="An exported revision. Without it, the working copy, marked as a draft."),
+    piece: str | None = Query(default=None, max_length=40, description="An end's id: only the piece of the harness it is in, up to the patch connectors."),
     paper: Literal["a4", "a3", "single"] = Query(default="a4", description="What `formboard.pdf` prints on: sheets to join, or a single one as large as the harness."),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    """The drawing holds the layout and every table, `formboard.pdf` the harness at 1:1, and the CSV files one table each. A board you cannot see
+    """The drawing holds the layout and every table, `formboard.pdf` the harness at 1:1, and the CSV files one table each;
+    `matings.csv` says what plugs into what. A board you cannot see
     keeps its pins and nets out, as in the view."""
     system = _store.read(user.role, system_id)
     if revision is None:
@@ -726,6 +728,8 @@ def get_harness_output(
         if revision is None:
             raise
         raise harness_outputs.HarnessNotFound(f"Revision {revision} does not have this harness") from None
+    if piece is not None:
+        harness = harness_outputs.piece(harness, piece)
     stem, kind = output.split(".")
     name = _file_name(system["name"], harness["name"], "draft" if revision is None else f"rev{revision}", stem) + f".{kind}"
     body: str | bytes

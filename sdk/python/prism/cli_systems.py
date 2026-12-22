@@ -223,7 +223,7 @@ def _add_model(client: Any, args: argparse.Namespace) -> int:
 
 
 def _output(client: Any, args: argparse.Namespace) -> int:
-    body = client.get_harness_output(args.system, args.harness, args.file, revision=args.revision, paper=args.paper)
+    body = client.get_harness_output(args.system, args.harness, args.file, revision=args.revision, paper=args.paper, piece=args.piece)
     raw = body if isinstance(body, bytes) else str(body).encode("utf-8")
     if args.output == "-":
         sys.stdout.buffer.write(raw)
@@ -514,10 +514,11 @@ def register(commands: Any) -> None:
     revisions = add("revisions", "List a system's revisions, or read one", _revisions)
     revisions.add_argument("number", nargs="?", type=int)
     add("export", "Export a system as its next revision", _export, write=True).add_argument("--label", default="")
-    output = add("output", "Download a harness's drawing, 1:1 formboard, wire list, connector tables or BOM", _output)
+    output = add("output", "Download a harness's drawing, 1:1 formboard, wire list, connector tables, BOM or mating list", _output)
     output.add_argument("harness")
-    output.add_argument("file", choices=("drawing.pdf", "formboard.pdf", "wires.csv", "connectors.csv", "bom.csv"))
+    output.add_argument("file", choices=("drawing.pdf", "formboard.pdf", "wires.csv", "connectors.csv", "bom.csv", "matings.csv"))
     output.add_argument("--revision", type=int, metavar="N", help="an exported revision; without it, the working copy as a draft")
+    output.add_argument("--piece", metavar="END", help="only the piece this end is in (c4), up to its patch connectors")
     output.add_argument("--paper", choices=("a4", "a3", "single"), help="what formboard.pdf prints on: sheets to join (a4), or a single one")
     output.add_argument("-o", "--output", metavar="FILE", help="where to write it, or - for standard output")
     link = add("link", "Keep a system's boards, or one harness, in step with a design in SolidCraft", _link)

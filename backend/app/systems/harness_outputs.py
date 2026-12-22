@@ -22,6 +22,7 @@ CONNECTOR_COLUMNS = (
     "connector", "name", "part", "pin", "pin_name", "net", "status", "wire", "signal", "awg", "color", "stripe", "to", "to_pin",
     "contact", "seal", "plug",
 )
+MATING_COLUMNS = ("connector", "label", "part", "piece", "mates", "mates_label", "mates_part", "mates_piece", "pins")
 BOM_COLUMNS = ("kind", "mpn", "manufacturer", "description", "quantity", "length_mm", "unknown_lengths", "used_on")
 
 #: How a wire finishes when it takes no cavity.
@@ -38,6 +39,11 @@ class HarnessNotFound(errors.NotFound):
     default_detail = "This system has no such harness"
 
 
+class PieceNotFound(errors.NotFound):
+    code = "system_harness_piece_not_found"
+    default_detail = "This harness has no such piece"
+
+
 def harness(view: Mapping[str, Any], harness_id: str) -> Mapping[str, Any]:
     found = next((h for h in view.get("harnesses") or [] if h["id"] == harness_id), None)
     if found is None:
@@ -50,9 +56,25 @@ def number(value: float | None) -> str:
     return "" if value is None else f"{value:.1f}".removesuffix(".0")
 
 
+def piece(h: Mapping[str, Any], end_id: str) -> Mapping[str, Any]:
+    """The harness as only the piece ``end_id`` is in: what is built on its own, up to its patch connectors."""
+    found = next((p for p in h["assemblies"] if end_id in p["ends"]), None)
+    if found is None:
+        raise PieceNotFound()
+    inside = {item["id"] for item in [*h["ends"], *h["nodes"]] if item["assembly"] == found["number"]}
+    wires = [w for w in h["wires"] if w["a"]["at"] in inside]
+    grouped = {w.get(key) for w in wires for key in ("cable", "twist")}
+    return {**h, "name": f"{h['name']} {found['name']}", "whole": h, "bom": found["bom"],
+            "ends": [e for e in h["ends"] if e["id"] in inside], "nodes": [n for n in h["nodes"] if n["id"] in inside],
+            "bundles": [b for b in h["bundles"] if b["a"] in inside], "wires": wires,
+            "cables": [c for c in h["cables"] if c["id"] in grouped]}
+
+
 def place_names(h: Mapping[str, Any]) -> dict[str, str]:
-    """Each end's and inner part's name beside its designator: the connector it mates, or its label."""
-    return {p["id"]: p.get("name") or p.get("label") or "" for p in [*h["ends"], *h["nodes"]]}
+    """What each place is called next to its designator."""
+    called = designators(h.get("whole", h))
+    return {p["id"]: p.get("name") or p.get("label") or (f"Mates {called[p['mate']]}" if p.get("mate") else "")
+            for p in [*h["ends"], *h["nodes"]]}
 
 
 def designators(h: Mapping[str, Any]) -> dict[str, str]:
@@ -121,6 +143,23 @@ def connector_rows(h: Mapping[str, Any]) -> list[Row]:
     return [row for end in h["ends"] for row in end_rows(h, end)]
 
 
+def mating_rows(h: Mapping[str, Any]) -> list[Row]:
+    """What plugs into what on assembly: every connector into its board, and each patch pair once."""
+    whole = h.get("whole", h)
+    ends = {e["id"]: e for e in whole["ends"]}
+    pieces = {e: p["name"] for p in whole["assemblies"] for e in p["ends"]}
+    rows, seen = [], set()
+    for end in h["ends"]:
+        if end["kind"] not in ("connector", "inline") or end["id"] in seen:
+            continue
+        mate = ends.get(end.get("mate") or "", {})
+        seen.add(mate.get("id"))
+        rows.append({"connector": end["designator"], "label": end.get("label"), "part": end.get("part"), "piece": pieces.get(end["id"]),
+                     "mates": mate.get("designator") or end.get("name"), "mates_label": mate.get("label"), "mates_part": mate.get("part"),
+                     "mates_piece": pieces.get(mate.get("id", "")), "pins": len(end["pins"])})
+    return rows
+
+
 def bom_rows(h: Mapping[str, Any]) -> list[Row]:
     """The engine's count. ``length_mm`` is what is known; it is empty when no piece's length is."""
     return [{
@@ -150,7 +189,8 @@ TABLES = {
     "wires.csv": (WIRE_COLUMNS, wire_rows),
     "connectors.csv": (CONNECTOR_COLUMNS, connector_rows),
     "bom.csv": (BOM_COLUMNS, bom_rows),
+    "matings.csv": (MATING_COLUMNS, mating_rows),
 }
 
-__all__ = ["BOM_COLUMNS", "CONNECTOR_COLUMNS", "HarnessNotFound", "LANDS", "SOURCES", "TABLES", "WIRE_COLUMNS", "bom_rows",
-           "connector_rows", "csv_text", "designators", "end_rows", "harness", "number", "place_names", "wire_rows"]
+__all__ = ["BOM_COLUMNS", "CONNECTOR_COLUMNS", "HarnessNotFound", "LANDS", "MATING_COLUMNS", "PieceNotFound", "SOURCES", "TABLES", "WIRE_COLUMNS", "bom_rows",
+           "connector_rows", "csv_text", "designators", "end_rows", "harness", "mating_rows", "number", "piece", "place_names", "wire_rows"]

@@ -74046,7 +74046,7 @@
     },
     "/api/v1/systems/{system_id}/harnesses/{harness_id}/{output}": {
       "get": {
-        "description": "The drawing holds the layout and every table, `formboard.pdf` the harness at 1:1, and the CSV files one table each. A board you cannot see\nkeeps its pins and nets out, as in the view.",
+        "description": "The drawing holds the layout and every table, `formboard.pdf` the harness at 1:1, and the CSV files one table each;\n`matings.csv` says what plugs into what. A board you cannot see\nkeeps its pins and nets out, as in the view.",
         "operationId": "get_harness_output",
         "parameters": [
           {
@@ -74077,7 +74077,8 @@
                 "formboard.pdf",
                 "wires.csv",
                 "connectors.csv",
-                "bom.csv"
+                "bom.csv",
+                "matings.csv"
               ],
               "title": "Output",
               "type": "string"
@@ -74100,6 +74101,25 @@
               ],
               "description": "An exported revision. Without it, the working copy, marked as a draft.",
               "title": "Revision"
+            }
+          },
+          {
+            "description": "An end's id: only the piece of the harness it is in, up to the patch connectors.",
+            "in": "query",
+            "name": "piece",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "An end's id: only the piece of the harness it is in, up to the patch connectors.",
+              "title": "Piece"
             }
           },
           {
@@ -74129,7 +74149,7 @@
             "description": "The file."
           },
           "404": {
-            "description": "No such system, revision or harness."
+            "description": "No such system, revision, harness or piece."
           },
           "409": {
             "description": "A board is still being prepared (`system_pending`). Retry."
