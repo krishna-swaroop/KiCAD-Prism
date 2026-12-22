@@ -292,6 +292,15 @@ class StalePartsTests(_Workspace, unittest.TestCase):
         self.run_job(outcome["refreshed"][0]["job_id"])
         self.assertFalse(self.outdated())
 
+    def test_a_failed_look_does_not_end_the_watch(self) -> None:
+        self.build()
+        backfill.tick(self.state)
+        backfill.tick(self.state)
+        self.state.files["p1"] -= backfill.FILES_CHECK_SECONDS
+        with mock.patch.object(reader, "open_revision", side_effect=LookupError):
+            backfill.tick(self.state)
+        self.assertIn("p1", self.state.files)
+
     def test_a_board_that_uses_no_such_folder_is_opened_once(self) -> None:
         with mock.patch.object(stage_models, "_documents", return_value=(_placements("${KIPRJMOD}/a.step"), {})):
             self.build()

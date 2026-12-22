@@ -198,7 +198,7 @@ def _files_pass(projects: list[Mapping[str, Any]], heads: Mapping[str, str | Non
 def _check_models(project_id: str, head: str, run: _Tick) -> None:
     """Queue a models refresh when the stored parts are outdated, and note whether to look at the files again."""
 
-    run.state.files.pop(project_id, None)
+    was_watched = run.state.files.pop(project_id, None) is not None
     try:
         opened = reader.open_revision(project_id, head)
         watched = reader.watches_files(opened, run.libraries)
@@ -212,6 +212,8 @@ def _check_models(project_id: str, head: str, run: _Tick) -> None:
             opened, requested_by=jobs.BACKFILL_REQUESTED_BY, priority=jobs.BACKFILL_PRIORITY, head=True
         )
     except (LookupError, cli.CliUnavailable, cli.CliFailure):
+        if was_watched:  # a failed look is not the end of the watch: its turn comes again
+            run.state.files[project_id] = time.monotonic()
         return
     if job_id:
         run.outcome["refreshed"] = [*run.outcome.get("refreshed", []), {"project_id": project_id, "commit": head, "job_id": job_id}]
