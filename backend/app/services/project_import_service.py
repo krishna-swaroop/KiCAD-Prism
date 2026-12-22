@@ -26,7 +26,7 @@ from app.services.git_remote_url import (
     RemoteUrlPolicy,  # noqa: F401 — re-exported for tests/callers
     parse_remote_url,
 )
-from app.services.job_runtime import JobContext, JobResult, PermanentJobError, RetryableJobError
+from app.services.job_runtime import JobContext, JobResult, JobWaiting, PermanentJobError, RetryableJobError
 from app.services.job_kinds import JobKind, JobSubject, repository_lock, subject_lock
 from app.services.kicad_tools import kicad_cli, project_state_kept
 from app.services.project_import_followups import (
@@ -1177,7 +1177,7 @@ def run_project_metadata_job_v3(context: JobContext) -> JobResult:
             )
     except DesignDataPending as error:
         # The design bundle is building; it was queued by the read. Retry soon.
-        raise RetryableJobError(str(error), code="design-data-pending", retry_after_seconds=3) from error
+        raise JobWaiting(str(error), code="design-data-pending", retry_after_seconds=5) from error
     except DesignDataFailed as error:
         raise PermanentJobError(str(error), code="design-data-failed") from error
     pcb = computed.get("pcb") or {}

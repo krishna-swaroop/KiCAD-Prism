@@ -16,6 +16,7 @@ from app.services.job_runtime import (
     JobCancelled,
     JobContext,
     JobResult,
+    JobWaiting,
     LostJobLease,
     PermanentJobError,
     RetryableJobError,
@@ -23,6 +24,7 @@ from app.services.job_runtime import (
 from app.services.catalog.conflicts import CatalogConflict
 from app.services.catalog.project_import_sessions import IMPORT_JOB_KINDS, RUNNING_STATUSES, CatalogProjectImportSessions
 from app.services.catalog.step_quarantine import StepQuarantine
+from app.services.design_bundle.errors import DesignDataPending
 from app.services.project_component_import_service import run_project_import_session
 from app.services.library_folder_import_service import run_folder_import_session
 from app.services.local_artifact_store import artifact_store
@@ -473,6 +475,8 @@ def run_catalog_job_v3(context: JobContext) -> JobResult:
         result = handler(context)
     except (JobCancelled, LostJobLease, RetryableJobError, PermanentJobError):
         raise
+    except DesignDataPending as error:
+        raise JobWaiting(str(error), code="design-data-pending", retry_after_seconds=15) from error
     except CatalogConflict as error:
         raise PermanentJobError(str(error), code=error.code) from error
     except Exception as error:

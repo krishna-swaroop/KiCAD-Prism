@@ -5,6 +5,7 @@ import os
 import tempfile
 import uuid
 import unittest
+from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -530,6 +531,29 @@ class JobServicePostgresTests(unittest.TestCase):
             (job["status"], job["percent"], job["error_code"], job["error_message"]),
             ("completed", 100, "", ""),
         )
+
+    def _fail_next(self, job_id: str, **kwargs) -> str | None:
+        claim = self.service.claim("worker-a", worker_pool=self.pool)
+        self.assertEqual(str(claim["job_id"]), job_id)
+        return self.service.fail(
+            job_id, "worker-a", int(claim["fence"]), error_code="x", error_message="x",
+            transient=True, retry_after_seconds=0, **kwargs,
+        )
+
+    def test_waiting_for_another_job_uses_no_attempts(self) -> None:
+        job_id = self.enqueue("waiting", max_attempts=2)["job_id"]
+        for _ in range(4):
+            self.assertEqual(self._fail_next(job_id, waiting=True), "retry_wait")
+        self.assertEqual(self.service.get(job_id)["attempt"], 0)
+        # Real failures still get exactly the kind's attempts.
+        self.assertEqual(self._fail_next(job_id), "retry_wait")
+        self.assertEqual(self._fail_next(job_id), "failed")
+
+    def test_a_wait_past_the_limit_uses_attempts(self) -> None:
+        job_id = self.enqueue("waiting-too-long", max_attempts=2)["job_id"]
+        with mock.patch.object(job_service, "WAIT_LIMIT", timedelta(0)):
+            self.assertEqual(self._fail_next(job_id, waiting=True), "retry_wait")
+            self.assertEqual(self._fail_next(job_id, waiting=True), "failed")
 
     def _artifact(self, name: str, body: bytes, readiness: str = "partial") -> dict:
         path, digest, size = self.write_artifact_file(name, body)

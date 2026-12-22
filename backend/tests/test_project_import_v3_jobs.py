@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import tempfile
 import unittest
@@ -8,10 +9,12 @@ from types import SimpleNamespace
 from unittest import mock
 
 from app.services import job_service
-from app.services import project_import_service
+from app.services import catalog_worker_tasks, project_import_followups, project_import_service
+from app.services.design_bundle.errors import DesignDataPending
 from app.services.git_failures import GitAccessError, describe_git_failure
 from app.services.job_runtime import JobCancelled, PermanentJobError
 from app.services.git_remote_url import RemoteUrlError
+from in_memory_jobs import InMemoryJobService, run_attempt
 
 
 class ProjectImportV3JobTests(unittest.TestCase):
@@ -516,6 +519,70 @@ class EnqueueValidatesRemoteUrls(unittest.TestCase):
         self.assertEqual(
             enqueue.call_args.kwargs["requested_by"], "rhythm@pixxel.co.in"
         )
+
+
+class WaitForDesignDataTests(unittest.TestCase):
+    """A job that needs the design bundle outlasts a build longer than its attempts."""
+
+    def _attempts(self, kind: str, handler, worker_pool: str = "prism") -> InMemoryJobService:
+        service = InMemoryJobService()
+        job_id = service.enqueue(kind, {"project_id": "p1"}, worker_pool=worker_pool, max_attempts=2)["job_id"]
+        with tempfile.TemporaryDirectory() as root:
+            for _ in range(5):
+                self.assertIsNotNone(service.claim("w", worker_pool=worker_pool), service.rows[job_id])
+                run_attempt(service, job_id, "w", handler, state_root=Path(root))
+        self.assertEqual(service.rows[job_id]["status"], "retry_wait")
+        self.assertEqual(service.rows[job_id]["error_code"], "design-data-pending")
+        return service
+
+    def test_metadata_waits_for_the_import_s_design_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as project, mock.patch.object(
+            project_import_service.workspace,
+            "get_project_by_id",
+            return_value={"id": "p1", "path": project, "project_file_rel": "p.kicad_pro"},
+        ), mock.patch(
+            "app.services.project_metadata_service.refresh_project_metadata",
+            side_effect=DesignDataPending(["board"]),
+        ):
+            self._attempts("project_metadata", project_import_service.run_project_metadata_job_v3)
+
+    def test_a_catalog_scan_waits_for_the_design_bundle(self) -> None:
+        with mock.patch.dict(
+            catalog_worker_tasks.HANDLERS, {"scan": mock.Mock(side_effect=DesignDataPending(["board"]))}
+        ), mock.patch.object(catalog_worker_tasks, "catalog_service"), mock.patch.object(
+            catalog_worker_tasks, "artifact_store"
+        ), mock.patch.object(catalog_worker_tasks, "_adopt_queued_envelope"):
+            self._attempts("scan", catalog_worker_tasks.run_catalog_job_v3, worker_pool="catalog")
+
+
+class RetryImportFollowUpsTests(unittest.TestCase):
+    def _retry(self, *, project: object, bundle_job: str | None, other_job: str | None = "job"):
+        from app.api import project_import_followups as route
+
+        with (
+            mock.patch.object(project_import_followups.workspace, "get_project_by_id", return_value=project),
+            mock.patch("app.core.config.settings.PRISM_DESIGN_BUNDLE_AUTO_BUILD", True),
+            mock.patch("app.services.design_bundle.jobs.start_design_bundle_job", return_value=bundle_job) as start,
+            mock.patch.object(project_import_service, "start_project_metadata_job", return_value=other_job),
+            mock.patch.object(project_import_service, "start_thumbnail_job", return_value=other_job),
+            mock.patch.object(route, "get_project_for_role_or_404"),
+        ):
+            user = SimpleNamespace(role="designer", email="")
+            return asyncio.run(route.retry_project_import_follow_ups("p1", user)), start
+
+    def test_design_data_that_is_already_built_is_not_an_error(self) -> None:
+        answer, start = self._retry(project={"id": "p1"}, bundle_job=None)
+        self.assertEqual((answer["status"], answer["message"]), ("queued", "Import follow-ups queued"))
+        self.assertEqual(
+            answer["follow_ups"][0], {"project_id": "p1", "operation": "design_bundle", "status": "skipped"}
+        )
+        # Asking again is a deliberate retry of a build that failed.
+        self.assertTrue(start.call_args.kwargs["retry_failed"])
+
+    def test_a_missing_project_is_still_reported(self) -> None:
+        answer, _ = self._retry(project=None, bundle_job=None, other_job=None)
+        self.assertEqual(answer["status"], "failed")
+        self.assertEqual({item["error"] for item in answer["follow_ups"]}, {"Project not found"})
 
 
 if __name__ == "__main__":

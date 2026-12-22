@@ -275,12 +275,12 @@ def _preempt_backfill(interactive_job_id: str, *, requested_by: str, priority: i
             logger.info("Preempted backfill design bundle job %s for interactive job %s", backfill_job_id, interactive_job_id)
 
 
-def queue_for_head(project_id: str, *, requested_by: str = "") -> str | None:
+def queue_for_head(project_id: str, *, requested_by: str = "", retry_failed: bool = False) -> str | None:
     """After an import or a sync: the default revision bundle, when ``PRISM_DESIGN_BUNDLE_AUTO_BUILD`` is on."""
 
     if not settings.PRISM_DESIGN_BUNDLE_AUTO_BUILD:
         return None
-    return start_design_bundle_job(project_id, requested_by=requested_by, head=True)
+    return start_design_bundle_job(project_id, requested_by=requested_by, head=True, retry_failed=retry_failed)
 
 
 # ------------------------------------------------------------- sources

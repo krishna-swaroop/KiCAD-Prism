@@ -4,7 +4,7 @@ import logging
 import threading
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping, Sequence
 
 from app.core import request_context
@@ -36,6 +36,8 @@ logger = logging.getLogger(__name__)
 
 #: ``job.progress`` events are a heartbeat, not a log line: one per job per 2 s.
 _PROGRESS_EVENT_INTERVAL_SECONDS = 2.0
+#: How long a job may wait for another job before each wait uses up an attempt.
+WAIT_LIMIT = timedelta(hours=1)
 _progress_event_times: dict[str, float] = {}
 _progress_event_lock = threading.Lock()
 _monotonic = time.monotonic
@@ -1119,8 +1121,14 @@ class JobService:
         error_code: str,
         error_message: str,
         transient: bool = False,
+        waiting: bool = False,
         retry_after_seconds: int = 5,
     ) -> str | None:
+        """End an attempt: retry a ``transient`` failure while attempts remain, or fail the job.
+
+        ``waiting`` marks a transient end that only waited for another job. It
+        gives the attempt back until the job is older than ``WAIT_LIMIT``.
+        """
         with self._connect() as conn:
             conn.execute("SET search_path TO workspace, public")
             row = self._authoritative_claim(
@@ -1134,10 +1142,15 @@ class JobService:
                 conn.commit()
                 return None
             cancelling = str(row["status"]) == "cancel_requested"
+            uncounted = (
+                transient
+                and waiting
+                and datetime.now(timezone.utc) - row["created_at"] < WAIT_LIMIT
+            )
             retry = (
                 not cancelling
                 and transient
-                and int(row["attempt"]) < int(row["max_attempts"])
+                and (uncounted or int(row["attempt"]) < int(row["max_attempts"]))
             )
             status = "cancelled" if cancelling else "retry_wait" if retry else "failed"
             conn.execute(
@@ -1145,6 +1158,7 @@ class JobService:
                 UPDATE ws_jobs
                 SET status = %s, stage = %s, message = %s,
                     error_code = %s, error_message = %s,
+                    attempt = attempt - %s,
                     available_at = CASE
                         WHEN %s THEN NOW() + (%s * INTERVAL '1 second')
                         ELSE available_at
@@ -1160,6 +1174,7 @@ class JobService:
                     "Cancelled" if cancelling else "Retry scheduled" if retry else "Failed",
                     error_code,
                     error_message,
+                    int(retry and uncounted),
                     retry,
                     max(0, int(retry_after_seconds)),
                     retry,

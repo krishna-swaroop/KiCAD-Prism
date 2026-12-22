@@ -23,7 +23,8 @@ class ImportFollowUp(BaseModel):
     project_id: str
     operation: str
     status: str
-    # Present on a failure ("failed") and on a project the scheduler could not see.
+    # Present on a failure ("failed") and on a project the scheduler could not see;
+    # a step that is "skipped" without one had nothing to do.
     error: Optional[str] = None
     job_id: Optional[str] = None
 
@@ -66,10 +67,10 @@ async def retry_project_import_follow_ups(
         for outcome in outcomes
         if outcome.get("job_id")
     ]
-    has_queued = any(outcome.get("status") == "queued" for outcome in outcomes)
-    if has_queued and all(outcome.get("status") == "queued" for outcome in outcomes):
+    # A step with nothing left to do is skipped without an error.
+    if not any(outcome.get("error") or outcome.get("status") == "failed" for outcome in outcomes):
         status = "queued"
-    elif has_queued:
+    elif job_ids:
         status = "partial"
     else:
         status = "failed"
