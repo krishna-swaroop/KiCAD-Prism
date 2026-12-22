@@ -30,7 +30,7 @@ import { fetchApi, fetchDesignJson, fetchDesignText, DesignDataPendingError, rea
 import { throwIfJobFailed } from "@/lib/jobs";
 import { useJobWatcher } from "@/hooks/use-job-watcher";
 import { canCommentOnProjects, canWriteCatalog } from "@/lib/roles";
-import { crossProbeRequestForSelection, enrichPrismSelection, netStatisticsRefForSelection, normalizeEcadSelection } from "@/lib/prism-selection";
+import { crossProbeRequestForSelection, enrichPrismSelection, netStatisticsRefForSelection, normalizeEcadSelection, terminalAt } from "@/lib/prism-selection";
 import {
     adoptViewerNets,
     highlightRefs,
@@ -1048,14 +1048,8 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
         };
     }, [commit, pcb.element, projectId, registerClient, sch.element, semanticIndex, semanticKey, viewers]);
 
-    const handleDesignSearchPick = useCallback((hit: DesignSearchHit) => {
+    const probeEveryView = useCallback((selection: PrismSelection) => {
         const sourceContext = selectionContextForTab(activeTab);
-        const currentPage = activeSchematicPage?.filename
-            || activeSchematicPage?.page
-            || activeSchematicPage?.projectPath
-            || null;
-        const selection = selectionFromDesignSearchHit(hit, sourceContext, currentPage);
-        if (!selection) return;
         // Search is not a click inside a viewer, so the bus would skip the
         // source SCH/PCB client. Probe everyone, then apply to the source too.
         crossProbeGlobal(selection);
@@ -1063,7 +1057,17 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
         void viewers.get(sourceContext === "SCH" ? "sch" : "pcb").requestCrossProbe(
             crossProbeRequestForSelection(selection, sourceContext, semanticIndex),
         );
-    }, [activeSchematicPage, activeTab, crossProbeGlobal, semanticIndex, viewers]);
+    }, [activeTab, crossProbeGlobal, semanticIndex, viewers]);
+
+    const handleDesignSearchPick = useCallback((hit: DesignSearchHit) => {
+        const sourceContext = selectionContextForTab(activeTab);
+        const currentPage = activeSchematicPage?.filename
+            || activeSchematicPage?.page
+            || activeSchematicPage?.projectPath
+            || null;
+        const selection = selectionFromDesignSearchHit(hit, sourceContext, currentPage);
+        if (selection) probeEveryView(selection);
+    }, [activeSchematicPage, activeTab, probeEveryView]);
 
     // Apply the URL's view state once the active view has loaded its document
     // and the semantic index is in, and again whenever the URL changes. A
@@ -1107,10 +1111,17 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
             ...requestedViewState,
             // A sheet path belongs to the schematic; the board ignores it.
             page: view === "sch" ? requestedViewState.page : undefined,
-            sel: selected.filter((item) => !semanticIndex.components.some((entry) => entry.reference === item)),
+            sel: selected.filter((item) => !semanticIndex.components.some((entry) => entry.reference === item) && !terminalAt(semanticIndex, item)),
         };
+        const firstTerminal = selected.map((item) => terminalAt(semanticIndex, item)).find((terminal) => terminal !== undefined);
         void (async () => {
-            if (firstComponent) {
+            if (firstTerminal) {
+                probeEveryView({
+                    kind: "terminal", sourceContext: selectionContextForTab(activeTab), reference: firstTerminal.reference, pin: firstTerminal.pin,
+                    terminalUid: firstTerminal.terminalUid, componentUid: firstTerminal.componentUid,
+                    netUid: firstTerminal.netUid, netName: firstTerminal.netName,
+                });
+            } else if (firstComponent) {
                 handleDesignSearchPick({
                     kind: "component",
                     id: firstComponent.reference,
@@ -1125,7 +1136,7 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
         if (requestedViewState.nets?.length) {
             setHighlightedNets(requestedViewState.nets.map((netName) => ({ netName })));
         }
-    }, [activeTab, handleDesignSearchPick, pcb.readyRevision, pcbViewerKey, requestedViewState, sch.generation,
+    }, [activeTab, handleDesignSearchPick, probeEveryView, pcb.readyRevision, pcbViewerKey, requestedViewState, sch.generation,
         sch.loadedSourceCount, sch.pendingAppend, sch.readyRevision, schematicContent, schematicViewerKey,
         semanticIndex, setHighlightedNets, subsheets.length, subsheetsSettled, viewerActive,
         viewerSupportFiles?.length, viewers]);

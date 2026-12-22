@@ -51,7 +51,11 @@ function SegmentView({ segment, depth, request, onSelect, onTrace }: {
   const [own, ...inner] = segment.at.split("/");
   const { from } = segment;
   const outer = from?.connection?.path === "";
-  const [sch, pcb] = [boardUrl(segment, "sch", from?.b.conn), boardUrl(segment, "pcb", from?.b.conn)];
+  const landing = from ? `${from.b.conn}.${from.b.number}` : undefined;
+  const harness = from?.connection?.harness;
+  const crossed = harness ? [...harness.wires, ...harness.parts] : [];
+  const carried = harness ? `${harness.name} ${crossed.slice(0, SHOWN).join(", ")}${crossed.length > SHOWN ? ` +${crossed.length - SHOWN}` : ""}`.trim() : null;
+  const [sch, pcb] = [boardUrl(segment, "sch", landing), boardUrl(segment, "pcb", landing)];
   const differs = segment.pins.filter((p) => p.schematicNet);
   return (
     <li className="border-b py-2 pr-3 text-xs" style={{ paddingLeft: 12 + Math.min(depth, 6) * 12 }}>
@@ -62,6 +66,7 @@ function SegmentView({ segment, depth, request, onSelect, onTrace }: {
               {connectionName(from.connection.id)}
             </button>
           ) : <span className="font-medium">{from.part}</span>}
+          {carried ? <span className="text-foreground">{` · ${carried}`}</span> : null}
           <span className="font-mono">{` ${from.a.conn}.${from.a.number} → ${from.b.conn}.${from.b.number}`}</span>
           {from.pins > 1 ? ` · ${from.pins} pins` : null}
         </div>
@@ -98,7 +103,7 @@ function SegmentView({ segment, depth, request, onSelect, onTrace }: {
         <div className="mt-1 flex flex-wrap items-center gap-1">
           <Few items={segment.parts}>
             {({ ref, value, mpn, dnp, pins }) => {
-              const url = boardUrl(segment, "sch", ref);
+              const url = boardUrl(segment, "sch", pins.length === 1 ? `${ref}.${pins[0].number}` : ref);
               const text = [ref, pins.length === 1 ? pins[0].name : null, dnp ? "DNP" : null].filter(Boolean).join(" ");
               return (
                 <Badge key={ref} asChild={url !== null} variant="secondary" className="max-w-full truncate font-mono font-normal"
