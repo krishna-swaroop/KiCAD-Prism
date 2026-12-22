@@ -250,7 +250,9 @@ export function SystemSheet(props: SystemSheetProps) {
     if (!g.moved && Math.hypot(dx, dy) * camera.zoom < CLICK_SLOP) return;
     if (g.kind === "move") {
       g.moved = true;
-      setDragged({ id: g.id, at: { x: snap(g.origin.x + dx), y: snap(g.origin.y + dy) } });
+      const to = { x: snap(g.origin.x + dx), y: snap(g.origin.y + dy) };
+      // The sheet only changes when the block reaches the next grid point.
+      setDragged((was) => (was && was.at.x === to.x && was.at.y === to.y ? was : { id: g.id, at: to }));
     } else if (!g.moved) {
       g.moved = true;
       const why = refusal("link", g.source, null, rules);

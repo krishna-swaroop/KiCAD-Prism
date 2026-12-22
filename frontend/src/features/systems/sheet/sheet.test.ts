@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { SystemDocument, SystemView, ViewConnector, ViewOccurrence } from "../api";
 import { fitView } from "../use-system";
-import { sheetGeometry } from "./geometry";
+import { sheetGeometry, type Point, type Port } from "./geometry";
+import { routeAll, type Box } from "./router";
 import { clearSpot, connectorOf, refusal } from "./rules";
 
 const connector = (name: string, mount: string | null = null) =>
@@ -58,6 +59,56 @@ describe("sheetGeometry", () => {
     const added = { ...first.connectors[0], name: "BOOT1" };
     const after = sides([], [{ ...first, connectors: [added, ...first.connectors] }, ...rest]);
     expect(after).toEqual({ ...sides([]), BOOT1: "right" });
+  });
+});
+
+/** Pairs of wires that share a line, or where one turns on the other. */
+function meetings(wires: Point[][]): string[] {
+  const seen = new Map<string, { n: number; axes: number }[]>();
+  const found = new Set<string>();
+  wires.forEach((points, n) => {
+    const own = new Map<string, number>();
+    points.slice(1).forEach((q, i) => {
+      const p = points[i];
+      const [x0, x1, y0, y1] = [p.x, q.x, p.y, q.y].map((v) => Math.round(v / 1.27));
+      for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x += 1) {
+        for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y += 1) own.set(`${x},${y}`, (own.get(`${x},${y}`) ?? 0) | (p.y === q.y ? 1 : 2));
+      }
+    });
+    for (const [at, axes] of own) {
+      const here = seen.get(at) ?? [];
+      for (const other of here) if (other.axes & axes || other.axes === 3 || axes === 3) found.add(`${other.n}/${n}`);
+      seen.set(at, [...here, { n, axes }]);
+    }
+  });
+  return [...found];
+}
+
+describe("routing", () => {
+  const G = 1.27;
+  const port = (x: number, y: number, side: "left" | "right"): Port => ({ end: { x: x * G, y: y * G }, side });
+  const box = (x: number, y: number, w: number, h: number): Box => ({ x: x * G, y: y * G, w: w * G, h: h * G });
+
+  it.each<[string, [Port, Port][], Box[]]>([
+    ["crossed pairs in one gap", [[port(20, 4, "right"), port(60, 8, "left")], [port(20, 8, "right"), port(60, 4, "left")]],
+      [box(0, 0, 18, 12), box(62, 0, 18, 12)]],
+    ["many wires through one gap", Array.from({ length: 8 }, (_, i) => [port(20, 2 + 2 * i, "right"), port(60, 16 - 2 * i, "left")]),
+      [box(0, 0, 18, 20), box(62, 0, 18, 20)]],
+    ["pins facing each other", [[port(20, 4, "right"), port(60, 12, "left")], [port(20, 12, "right"), port(24, 4, "left")]],
+      [box(0, 0, 18, 16), box(26, 0, 10, 8), box(62, 0, 18, 16)]],
+    ["pins on the far sides", [[port(-2, 4, "left"), port(82, 4, "right")], [port(-2, 8, "left"), port(82, 8, "right")]],
+      [box(0, 0, 18, 12), box(62, 0, 18, 12)]],
+  ])("keeps wires apart: %s", (_, pairs, walls) => {
+    const routes = routeAll(pairs, walls);
+    expect(routes.map((r) => r?.blocked)).toEqual(pairs.map(() => undefined));
+    expect(meetings(routes.map((r) => r!.points))).toEqual([]);
+  });
+
+  it("draws a wire to a covered pin through the body, apart from the others", () => {
+    const routes = routeAll([[port(20, 4, "right"), port(60, 6, "left")], [port(20, 8, "right"), port(60, 2, "left")]],
+      [box(0, 0, 18, 12), box(62, 0, 18, 12), box(10, 6, 30, 20)]);
+    expect(routes.map((r) => r?.blocked)).toEqual([undefined, true]);
+    expect(meetings(routes.map((r) => r!.points))).toEqual([]);
   });
 });
 

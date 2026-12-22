@@ -178,9 +178,11 @@ export function SystemPage({ user }: { user: User | null }) {
           <ProblemsPanel findings={view.findings} canEdit={canEdit} onShow={show} onApply={copy.apply} />
         </div>
         <ResizablePanel side="right" storageKey="prism.system.rail" defaultWidth={340} minWidth={280} maxWidth={640} aria-label="Selection"
-          className="overflow-y-auto border-l bg-card">
-          <SystemRail record={record} view={view} selected={selected} canEdit={canEdit} onSelect={select}
-            onApply={copy.apply} onDelete={remove} />
+          className="bg-card">
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <SystemRail record={record} view={view} selected={selected} canEdit={canEdit} onSelect={select}
+              onApply={copy.apply} onDelete={remove} />
+          </div>
         </ResizablePanel>
       </div>
       <AddPalette open={adding} onOpenChange={setAdding} systemId={systemId} onPick={(item) => { setTool("select"); setPlacing(item); }} />

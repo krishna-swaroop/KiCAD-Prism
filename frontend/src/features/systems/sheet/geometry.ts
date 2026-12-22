@@ -8,10 +8,7 @@
  */
 import { connectorKey, snap, type ConnectionEnd, type ConnectionKind, type DocumentSubport, type SystemDocument, type SystemView, type ViewConnection, type ViewOccurrence } from "../api";
 import { busBox, connectorBus, rowsBelow, type SheetBus, type SheetEntry, type SheetGroup } from "./connectors";
-import { MARGIN, markUsed, routeAround, type Box, type Used } from "./router";
-
-/** Search windows round a wire's ends, tried in turn. */
-const WINDOWS = [MARGIN, 2 * MARGIN, 4 * MARGIN];
+import { routeAll, type Box } from "./router";
 
 export type { SheetBus, SheetEntry, SheetGroup };
 
@@ -66,7 +63,7 @@ export interface SheetWire {
   status: string;
   /** Joined pin count. */
   pinCount: number;
-  /** No path round the bodies: drawn on its lane, marked. */
+  /** No path round the bodies: drawn through one, dashed. */
   blocked?: boolean;
 }
 
@@ -194,10 +191,10 @@ function item(occurrence: ViewOccurrence, at: Point, given: Map<string, Side>, u
 }
 
 /** An orthogonal route out of each pin's side and across at the middle. */
-export function route(a: Port, b: Port, turnX?: number): Point[] {
+export function route(a: Port, b: Port): Point[] {
   const p1 = stubOf(a);
   const p2 = stubOf(b);
-  const mx = turnX ?? snap((p1.x + p2.x) / 2);
+  const mx = snap((p1.x + p2.x) / 2);
   const points = [a.end, p1, { x: mx, y: p1.y }, { x: mx, y: p2.y }, p2, b.end];
   return points.filter((p, i) => i === 0 || p.x !== points[i - 1].x || p.y !== points[i - 1].y);
 }
@@ -206,47 +203,42 @@ function stubOf(pin: Port): Point {
   return { x: pin.end.x + (pin.side === "right" ? PITCH : -PITCH), y: pin.end.y };
 }
 
-/** Lanes for pin pairs with no way round the bodies: two vertical runs never share a line. */
-export function laneRoutes(pairs: [Port, Port][]): Point[][] {
-  const taken: { x: number; lo: number; hi: number }[] = [];
-  return pairs.map(([a, b]) => {
-    const [p1, p2] = [stubOf(a), stubOf(b)];
-    const [lo, hi] = [Math.min(p1.y, p2.y), Math.max(p1.y, p2.y)];
-    const mid = snap((p1.x + p2.x) / 2);
-    const clashes = (x: number) => taken.some((t) => Math.abs(t.x - x) < GRID && t.lo <= hi + GRID && lo <= t.hi + GRID);
-    let x = mid;
-    for (let step = 1; lo !== hi && clashes(x); step += 1) x = snap(mid + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * PITCH);
-    if (lo !== hi) taken.push({ x, lo, hi });
-    return route(a, b, x);
-  });
-}
+const hits = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/** What a wire's mark and id cover, and with the warning beside it. */
+const MARK: Box = { x: -2, y: -2.3, w: 4, h: 3.2 };
+const MARK_WARNED: Box = { x: -2, y: -4.2, w: 8.8, h: 5.1 };
+const placedAt = (box: Box, at: Point): Box => ({ ...box, x: at.x + box.x, y: at.y + box.y });
 
 /**
- * Each wire takes the cheapest orthogonal path that keeps off bodies and other wires' lines, searching a
- * window round its ends that doubles twice when it finds none. One with no way round takes a lane, `blocked`.
+ * Each wire's mark and id sit on its longest horizontal run, at the middle or as near it as
+ * keeps clear of the other wires and of the marks before it.
  */
-function routeAll(pairs: [Port, Port][], walls: Box[]): { points: Point[]; blocked?: boolean }[] {
-  const lanes = laneRoutes(pairs);
-  const used: Used = new Map();
-  return pairs.map(([a, b], i) => {
-    for (const margin of WINDOWS) {
-      const points = routeAround(a, b, walls, used, margin);
-      if (points) return { points };
-    }
-    markUsed(lanes[i], used);
-    return { points: lanes[i], blocked: true };
+function marksOf(routes: Point[][]): Point[] {
+  const lines = routes.map((points) => points.slice(1).map((q, i): Box => {
+    const p = points[i];
+    return { x: Math.min(p.x, q.x) - 0.1, y: Math.min(p.y, q.y) - 0.1, w: Math.abs(q.x - p.x) + 0.2, h: Math.abs(q.y - p.y) + 0.2 };
+  }));
+  const taken: Box[] = [];
+  return routes.map((points, n) => {
+    const runs = points.slice(1).flatMap((q, i) => (q.y === points[i].y ? [{ from: Math.min(q.x, points[i].x), to: Math.max(q.x, points[i].x), y: q.y }] : []))
+      .sort((p, q) => (q.to - q.from) - (p.to - p.from));
+    if (!runs.length) return points[0];
+    const middle = { x: (runs[0].from + runs[0].to) / 2, y: runs[0].y };
+    const others = lines.filter((_, m) => m !== n).flat();
+    const free = (at: Point) => {
+      const [mark, warned] = [placedAt(MARK, at), placedAt(MARK_WARNED, at)];
+      return !taken.some((t) => hits(t, warned)) && !others.some((l) => hits(l, mark));
+    };
+    const spots = runs.flatMap(({ from, to, y }) => {
+      const x = (from + to) / 2;
+      const reach = Math.max(0, Math.floor(((to - from) / 2 - 2) / GRID));
+      return Array.from({ length: 2 * reach + 1 }, (_, i) => ({ x: x + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * GRID, y }));
+    });
+    const at = spots.find(free) ?? middle;
+    taken.push(placedAt(MARK_WARNED, at));
+    return at;
   });
-}
-
-/** The middle of the longest horizontal run: where the mate mark and the id go. */
-function markOf(points: Point[]): Point {
-  let best = { length: -1, at: points[0] };
-  for (let i = 1; i < points.length; i += 1) {
-    const [p, q] = [points[i - 1], points[i]];
-    const length = p.y === q.y ? Math.abs(q.x - p.x) : -1;
-    if (length > best.length) best = { length, at: { x: (p.x + q.x) / 2, y: p.y } };
-  }
-  return best.at;
 }
 
 /** Each export's hierarchical label: on its sub-port's tag tip when drawn, else on its connector's pin end. */
@@ -300,6 +292,12 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
   const hierLabels = labels(document, pins, branches);
   for (const l of hierLabels) walls.push({ x: l.side === "right" ? l.at.x : l.at.x - l.w, y: l.at.y - GRID, w: l.w, h: GRID });
 
+  // Wires keep off every pin, connected or not.
+  for (const pin of pins.values()) {
+    if (pin.side === "right") walls.push({ x: pin.end.x - PIN_LENGTH, y: pin.end.y, w: PIN_LENGTH, h: 0 });
+    else walls.push({ x: pin.end.x, y: pin.end.y, w: PIN_LENGTH, h: 0 });
+  }
+
   const portOf = (end: ConnectionEnd): Port | undefined => {
     const at = attachment(end, pins, branches, hierLabels);
     return at ?? undefined;
@@ -309,7 +307,9 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     ...connections.map((c) => ({ kind: "wire" as const, c, a: portOf(c.a), b: portOf(c.b) })),
     ...(view?.suggestions ?? []).map((c) => ({ kind: "ghost" as const, c, a: pins.get(connectorKey(c.a.occ, c.a.conn)), b: pins.get(connectorKey(c.b.occ, c.b.conn)) })),
   ].filter((p): p is typeof p & { a: Port; b: Port } => p.a != null && p.b != null);
-  const routes = routeAll(placed.map((p) => [p.a, p.b]), walls);
+  const routes = routeAll(placed.map((p) => [p.a, p.b]), walls)
+    .map((found, i) => found ?? { points: route(placed[i].a, placed[i].b), blocked: true });
+  const marks = marksOf(routes.map((r) => r.points));
 
   const wires: SheetWire[] = [];
   const ghosts: SheetGhost[] = [];
@@ -320,12 +320,12 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
         id: p.c.id,
         kind: p.c.kind,
         points,
-        mark: markOf(points),
+        mark: marks[i],
         status: p.c.status,
         pinCount: p.c.pins.length,
         blocked,
       });
-    } else ghosts.push({ key: p.c.key, points, mark: markOf(points), ambiguous: p.c.ambiguous });
+    } else ghosts.push({ key: p.c.key, points, mark: marks[i], ambiguous: p.c.ambiguous });
   });
 
   const worst = new Map<string, "error" | "warning">();

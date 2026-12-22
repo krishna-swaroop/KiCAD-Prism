@@ -15,7 +15,7 @@ function Cell({ pin, tone }: { pin: ViewPin; tone?: string }) {
   return (
     <span className="flex min-w-0 items-baseline gap-1.5">
       <span className="w-7 shrink-0 text-right font-mono text-muted-foreground">{pin.number}</span>
-      <span className={cn("truncate", unconnected(pin) && "text-muted-foreground", tone)} title={pin.net ?? undefined}>{label(pin) || "—"}</span>
+      <span className={cn("min-w-0 [overflow-wrap:anywhere]", unconnected(pin) && "text-muted-foreground", tone)} title={pin.net ?? undefined}>{label(pin) || "—"}</span>
     </span>
   );
 }

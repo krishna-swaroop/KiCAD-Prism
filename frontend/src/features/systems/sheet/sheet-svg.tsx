@@ -187,7 +187,7 @@ function Item({ item, selected, hotPin, selectedPin }: {
   );
 }
 
-/** A wire with no path round the bodies: drawn on its lane, dashed. */
+/** A wire with no path round the bodies: drawn through one, dashed. */
 const BLOCKED_DASH = "1.6 0.8";
 
 function Wire({ wire, selected }: { wire: SheetWire; selected: boolean }) {

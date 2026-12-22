@@ -45,11 +45,12 @@ export function AddPalette({ open, onOpenChange, systemId, onPick }: AddPaletteP
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="top-[12vh] translate-y-0 gap-0 p-0 sm:max-w-lg" aria-describedby={undefined}>
+      <DialogContent className="top-[12vh] translate-y-0 gap-0 p-0 sm:max-w-lg [&>button]:right-6 [&>button]:top-[22px]" aria-describedby={undefined}>
         <DialogTitle className="sr-only">Add</DialogTitle>
         <div className="border-b p-3">
           <Input
             autoFocus
+            className="pr-9"
             aria-label="Search"
             placeholder="Search boards, devices, packages…"
             value={query}
