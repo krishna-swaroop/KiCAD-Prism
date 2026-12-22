@@ -1,0 +1,36 @@
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+
+import { fetchChecked } from "@/lib/api";
+
+import { OutputsMenu, type OutputSource } from "./outputs-menu";
+
+vi.mock("@/lib/api", async (original) => ({ ...(await original<object>()), fetchChecked: vi.fn() }));
+afterEach(cleanup);
+
+const open = (source: Partial<OutputSource>) => {
+  render(<OutputsMenu harness="h1" source={{ systemId: "sys_1", revision: 3, edited: false, unsaved: false, ...source }} />);
+  fireEvent.keyDown(screen.getByRole("button", { name: "Download" }), { key: "Enter" });
+  return screen.getAllByRole("group").map((g) => g.getAttribute("aria-label"));
+};
+
+it("offers the draft only when it differs from the last revision", () => {
+  expect(open({})).toEqual(["Revision 3"]);
+  cleanup();
+  expect(open({ edited: true })).toEqual(["Revision 3", "Draft"]);
+  cleanup();
+  expect(open({ revision: null, edited: true, unsaved: true })).toEqual(["Draft"]);
+  expect(screen.getByRole("menuitem", { name: /Wire list/ }).getAttribute("aria-disabled")).toBe("true");
+});
+
+it("saves the chosen file under the name the server gives it", async () => {
+  vi.mocked(fetchChecked).mockResolvedValue(new Response("x", { headers: { "Content-Disposition": 'attachment; filename="Sat-Main-rev3-wires.csv"' } }));
+  URL.createObjectURL = vi.fn(() => "blob:x");
+  URL.revokeObjectURL = vi.fn();
+  const names: string[] = [];
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { names.push(this.download); });
+  open({ edited: true });
+  fireEvent.click(within(screen.getByRole("group", { name: "Revision 3" })).getByRole("menuitem", { name: /Wire list/ }));
+  await vi.waitFor(() => expect(names).toEqual(["Sat-Main-rev3-wires.csv"]));
+  expect(vi.mocked(fetchChecked).mock.calls[0][0]).toBe("/api/systems/sys_1/harnesses/h1/wires.csv?revision=3");
+});

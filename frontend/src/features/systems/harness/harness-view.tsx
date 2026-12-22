@@ -15,6 +15,7 @@ import { LayoutCanvas, type LayoutTool } from "./layout-canvas";
 import { layoutDraft, planned } from "./layout-edit";
 import { places, startOps, unrouted } from "./layout-model";
 import { COVERINGS, NODE_NAMES, groupOps, insertOps, items, setItems } from "./model";
+import { OutputsMenu, type OutputSource } from "./outputs-menu";
 import { PartsTable } from "./parts-table";
 import { WireTable } from "./wire-table";
 import { WiringCanvas } from "./wiring-canvas";
@@ -23,7 +24,7 @@ export type HarnessTab = "wiring" | "layout" | "parts";
 export const harnessTab = (value: string | null): HarnessTab => (value === "layout" || value === "parts" ? value : "wiring");
 
 /** A harness: its wiring with the table under it, its layout, or its parts. */
-export function HarnessView({ document, harness, harnesses, tab, onTab, selected, pin, lit, canEdit, fitRequest, cancelled, onSelect, onPin, onApply, onFit, onOpen, onNew }: {
+export function HarnessView({ document, harness, harnesses, tab, onTab, selected, pin, lit, canEdit, source, fitRequest, cancelled, onSelect, onPin, onApply, onFit, onOpen, onNew }: {
   document: SystemDocument;
   harness: ViewHarness;
   harnesses: ViewHarness[];
@@ -33,6 +34,7 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
   pin: string | null;
   lit: ReadonlySet<string> | null;
   canEdit: boolean;
+  source: OutputSource;
   fitRequest: number;
   cancelled: number;
   onSelect: (ids: string[]) => void;
@@ -151,6 +153,7 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
           ) : null}
           {wiring ? <Button size="sm" variant={table ? "secondary" : "outline"} aria-pressed={table} title="Table (D)" onClick={() => setTable(!table)}><Table2 /> Table</Button> : null}
           {tab === "layout" && canEdit && loose ? <Button size="sm" onClick={routeWires}><Waypoints /> {`Route ${loose} ${loose === 1 ? "wire" : "wires"}`}</Button> : null}
+          <OutputsMenu harness={harness.id} source={source} />
         </div>
       </div>
       {wiring ? canvas : tab === "layout" ? (

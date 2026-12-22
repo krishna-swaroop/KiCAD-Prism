@@ -227,6 +227,7 @@ export function SystemPage({ user }: { user: User | null }) {
           {harness ? (
             <HarnessView document={document} harness={harness} harnesses={view.harnesses} tab={harnessTab(params.get("hview"))}
               onTab={(tab: HarnessTab) => change({ hview: tab === "wiring" ? null : tab }, true)} selected={picked} pin={pin} lit={wiresLit} canEdit={canEdit}
+              source={{ systemId, revision: record.latestRevision?.number ?? null, edited: record.unexportedChanges, unsaved: saving || failure !== null }}
               fitRequest={fit} cancelled={cancelled} onSelect={pickItems} onPin={(point) => { select(point ? `${harness.id}/${point.at}` : null); setPin(point && pointKey(point)); }}
               onApply={copy.apply} onFit={() => setFit((n) => n + 1)} onOpen={openHarness} onNew={freeLinks(document).length ? () => setCreating(true) : undefined} />
           ) : (

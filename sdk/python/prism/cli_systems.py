@@ -205,6 +205,18 @@ def _export(client: Any, args: argparse.Namespace) -> int:
     return 0
 
 
+def _output(client: Any, args: argparse.Namespace) -> int:
+    body = client.get_harness_output(args.system, args.harness, args.file, revision=args.revision)
+    raw = body if isinstance(body, bytes) else str(body).encode("utf-8")
+    if args.output == "-":
+        sys.stdout.buffer.write(raw)
+        return 0
+    path = Path(args.output or f"{args.harness}-{args.file}")
+    path.write_bytes(raw)
+    print(path)
+    return 0
+
+
 def _delete(client: Any, args: argparse.Namespace) -> int:
     client.delete_system(args.system, if_match=_etag(client, args))
     print(f"deleted {args.system}")
@@ -250,7 +262,7 @@ def register(commands: Any) -> None:
             parser.add_argument("system", help="system id")
         if write:
             parser.add_argument("--etag", metavar="E", help="refuse if the system changed since this was read")
-        if name != "delete":
+        if name not in ("delete", "output"):
             parser.add_argument("--json", action="store_true", help="print the raw JSON")
         parser.set_defaults(handler=handler)
         return parser
@@ -286,6 +298,11 @@ def register(commands: Any) -> None:
     revisions = add("revisions", "List a system's revisions, or read one", _revisions)
     revisions.add_argument("number", nargs="?", type=int)
     add("export", "Export a system as its next revision", _export, write=True).add_argument("--label", default="")
+    output = add("output", "Download a harness's drawing, wire list, connector tables or BOM", _output)
+    output.add_argument("harness")
+    output.add_argument("file", choices=("drawing.pdf", "wires.csv", "connectors.csv", "bom.csv"))
+    output.add_argument("--revision", type=int, metavar="N", help="an exported revision; without it, the working copy as a draft")
+    output.add_argument("-o", "--output", metavar="FILE", help="where to write it, or - for standard output")
     add("delete", "Delete a system", _delete, write=True)
     add("mates", "List the parts a connector mates with", _mates, system=False).add_argument("component")
     pair = add("set-pair", "Set how two connectors mate", _set_pair, system=False)

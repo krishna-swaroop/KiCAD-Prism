@@ -9,6 +9,7 @@ a revision.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Response
@@ -16,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core import errors, policy, preconditions
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
-from app.systems import addables as system_addables, engine as system_engine, store as system_store
+from app.systems import addables as system_addables, engine as system_engine, harness_outputs, store as system_store
 
 router = APIRouter(prefix="/api/systems", tags=["systems"])
 _store = system_store.SystemStore()
@@ -393,3 +394,52 @@ def get_system_revision(system_id: str, number: int, response: Response,
     revision = _store.revision(user.role, system_id, number, engine=_engine_service())
     _retry(response, revision["view"])
     return revision
+
+
+def _file_name(*parts: str) -> str:
+    return "-".join(filter(None, (re.sub(r"[^A-Za-z0-9]+", "-", part).strip("-") for part in parts)))
+
+
+@router.get("/{system_id}/harnesses/{harness_id}/{output}", response_class=Response, summary="Download a harness output",
+            responses={200: {"content": {"application/pdf": {}, "text/csv": {}}, "description": "The file."},
+                       404: {"description": "No such system, revision or harness."},
+                       409: {"description": "A board is still being prepared (`system_pending`). Retry."}})
+def get_harness_output(
+    system_id: str,
+    harness_id: str,
+    output: Literal["drawing.pdf", "wires.csv", "connectors.csv", "bom.csv"],
+    revision: int | None = Query(default=None, ge=1, description="An exported revision. Without it, the working copy, marked as a draft."),
+    user: AuthenticatedUser = Depends(require_viewer),
+):
+    """The drawing holds the formboard and every table; the CSV files hold one table each. A board you cannot see
+    keeps its pins and nets out, as in the view."""
+    system = _store.read(user.role, system_id)
+    if revision is None:
+        document, label, date = system["document"], "", system["updatedAt"]
+        view = _engine_service().view(document, role=user.role)
+        partial = not _engine_service().sees_all(document.get("occurrences") or [], role=user.role)
+    else:
+        found = _store.revision(user.role, system_id, revision, engine=_engine_service())
+        document, view, partial, label, date = found["document"], found["view"], found["partial"], found["label"], found["exportedAt"]
+    # Half a wire list looks like a whole one, so nothing is printed from a partial view.
+    if view["status"] == "pending":
+        raise errors.Conflict("A board in this system is still being prepared. Try again shortly.", code="system_pending",
+                              headers={"Retry-After": str(view.get("retryAfterSeconds") or 5)})
+    try:
+        harness = harness_outputs.harness(view, harness_id)
+    except harness_outputs.HarnessNotFound:
+        if revision is None:
+            raise
+        raise harness_outputs.HarnessNotFound(f"Revision {revision} does not have this harness") from None
+    stem, kind = output.split(".")
+    name = _file_name(system["name"], harness["name"], "draft" if revision is None else f"rev{revision}", stem) + f".{kind}"
+    if output == "drawing.pdf":
+        from app.systems import harness_drawing
+
+        body: str | bytes = harness_drawing.pdf(harness, document.get("layout") or {}, harness_drawing.Title(
+            system=system["name"], revision=revision, date=date[:10], file=name, label=label, partial=partial))
+        media = "application/pdf"
+    else:
+        columns, rows = harness_outputs.TABLES[output]
+        body, media = harness_outputs.csv_text(columns, rows(harness)), "text/csv; charset=utf-8"
+    return Response(content=body, media_type=media, headers={"Content-Disposition": f'attachment; filename="{name}"'})

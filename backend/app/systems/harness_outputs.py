@@ -1,0 +1,155 @@
+"""What a harness hands to whoever builds it: its wire list, connector tables and BOM as rows and CSV.
+
+Everything is laid out from the view the engine derived, or the one a revision
+froze; nothing is worked out here. ``harness_drawing`` prints the same rows.
+A length nobody knows is said to be unknown, never written as 0.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+from typing import Any, Iterable, Mapping
+
+from app.core import errors
+
+WIRE_COLUMNS = (
+    "wire", "signal", "from", "from_connector", "from_pin", "from_pin_name", "to", "to_connector", "to_pin", "to_pin_name",
+    "awg", "color", "stripe", "part", "cable", "core", "twist", "label", "markers", "cut_length_mm", "length_source",
+    "bundles", "assembly", "note",
+)
+CONNECTOR_COLUMNS = (
+    "connector", "name", "part", "pin", "pin_name", "net", "status", "wire", "signal", "awg", "color", "stripe", "to", "to_pin",
+    "contact", "seal", "plug",
+)
+BOM_COLUMNS = ("kind", "mpn", "manufacturer", "description", "quantity", "length_mm", "unknown_lengths", "used_on")
+
+#: How a wire finishes when it takes no cavity.
+LANDS = {"backshell": "Backshell", "open": "Cut back"}
+#: ``lengthBasis`` as printed.
+SOURCES = {"typed": "Typed", "bundles": "Bundles", None: "Unknown"}
+
+Row = dict[str, Any]
+
+
+class HarnessNotFound(errors.NotFound):
+    code = "system_harness_not_found"
+    default_detail = "This system has no such harness"
+
+
+def harness(view: Mapping[str, Any], harness_id: str) -> Mapping[str, Any]:
+    found = next((h for h in view.get("harnesses") or [] if h["id"] == harness_id), None)
+    if found is None:
+        raise HarnessNotFound()
+    return found
+
+
+def number(value: float | None) -> str:
+    """A length or size to a tenth, without a trailing zero."""
+    return "" if value is None else f"{value:.1f}".removesuffix(".0")
+
+
+def place_names(h: Mapping[str, Any]) -> dict[str, str]:
+    """Each end's and inner part's name beside its designator: the connector it mates, or its label."""
+    return {p["id"]: p.get("name") or p.get("label") or "" for p in [*h["ends"], *h["nodes"]]}
+
+
+def designators(h: Mapping[str, Any]) -> dict[str, str]:
+    return {item["id"]: item["designator"] for key in ("ends", "nodes", "bundles", "wires", "cables") for item in h[key]}
+
+
+def _pin(end: Mapping[str, Any]) -> str:
+    return end.get("cavity") or LANDS.get(end.get("land") or "", "")
+
+
+def wire_rows(h: Mapping[str, Any]) -> list[Row]:
+    """One row per wire, in the harness's order."""
+    names, called = place_names(h), designators(h)
+    pins = {(e["id"], p["number"]): p for e in h["ends"] for p in e["pins"]}
+    rows = []
+    for w in h["wires"]:
+        row: Row = {"wire": w["designator"], "signal": w.get("signal")}
+        for side, end in (("from", w["a"]), ("to", w["b"])):
+            row |= {side: called[end["at"]], f"{side}_connector": names[end["at"]], f"{side}_pin": _pin(end),
+                    f"{side}_pin_name": (pins.get((end["at"], end.get("cavity"))) or {}).get("name")}
+        rows.append(row | {
+            "awg": w.get("gauge"), "color": w.get("color"), "stripe": w.get("stripe"), "part": w.get("cutFrom"),
+            "cable": called.get(w.get("cable") or ""), "core": w.get("core"), "twist": called.get(w.get("twist") or ""),
+            "label": w.get("label"), "markers": w.get("markers") or [], "cut_length_mm": w.get("cutMm"),
+            "length_source": SOURCES[w.get("lengthBasis")], "bundles": [called[b] for b in w["route"]],
+            "assembly": w["assembly"], "note": w.get("note"),
+        })
+    return rows
+
+
+def _status(pin: Mapping[str, Any], wired: bool) -> str:
+    if pin.get("reserved"):
+        return "Reserved"
+    return "Wired" if wired else "Plugged" if pin.get("plug") else "Empty"
+
+
+def end_rows(h: Mapping[str, Any], end: Mapping[str, Any]) -> list[Row]:
+    """Every cavity of an end in the connector's order, a row for each wire on it, then the wires that take none."""
+    called = designators(h)
+    wires = {w["id"]: w for w in h["wires"]}
+
+    def row(pin: Mapping[str, Any], wire: Mapping[str, Any] | None, land: str = "") -> Row:
+        out: Row = {"connector": end["designator"], "name": end.get("name") or end.get("label"), "part": end.get("part"),
+                    "pin": land or pin["number"], "pin_name": pin.get("name"), "net": pin.get("net"),
+                    "status": "Wired" if land else _status(pin, wire is not None),
+                    "contact": pin.get("contact"), "seal": pin.get("seal"), "plug": pin.get("plug")}
+        if wire is not None:
+            here = wire["a"]["at"] == end["id"] and (land or wire["a"].get("cavity") == pin["number"])
+            far = wire["b"] if here else wire["a"]
+            out |= {"wire": wire["designator"], "signal": wire.get("signal"), "awg": wire.get("gauge"),
+                    "color": wire.get("color"), "stripe": wire.get("stripe"), "to": called[far["at"]], "to_pin": _pin(far)}
+        return out
+
+    rows, seen = [], set()
+    for pin in end["pins"]:
+        seen.update(pin["wires"])
+        rows += [row(pin, wires[w]) for w in pin["wires"]] or [row(pin, None)]
+    for wire in h["wires"]:
+        for side in (wire["a"], wire["b"]):
+            if side["at"] == end["id"] and (side.get("land") or (wire["id"] not in seen and not side.get("cavity"))):
+                rows.append(row({"number": ""}, wire, LANDS.get(side.get("land") or "", "Joined")))
+    return rows
+
+
+def connector_rows(h: Mapping[str, Any]) -> list[Row]:
+    return [row for end in h["ends"] for row in end_rows(h, end)]
+
+
+def bom_rows(h: Mapping[str, Any]) -> list[Row]:
+    """The engine's count. ``length_mm`` is what is known; it is empty when no piece's length is."""
+    return [{
+        "kind": b["kind"], "mpn": b.get("mpn"), "manufacturer": b.get("manufacturer"), "description": b.get("description"),
+        "quantity": b["quantity"], "length_mm": b.get("lengthMm") if b["quantity"] > b["unknownLengths"] else None,
+        "unknown_lengths": b["unknownLengths"], "used_on": b["items"],
+    } for b in h["bom"]]
+
+
+def _cell(value: Any) -> str:
+    if isinstance(value, list):
+        return " ".join(str(v) for v in value)
+    return number(value) if isinstance(value, float) else "" if value is None else str(value)
+
+
+def csv_text(columns: Iterable[str], rows: Iterable[Row]) -> str:
+    columns = tuple(columns)
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(columns)
+    writer.writerows([_cell(row.get(column)) for column in columns] for row in rows)
+    return out.getvalue()
+
+
+#: File name → its columns and rows.
+TABLES = {
+    "wires.csv": (WIRE_COLUMNS, wire_rows),
+    "connectors.csv": (CONNECTOR_COLUMNS, connector_rows),
+    "bom.csv": (BOM_COLUMNS, bom_rows),
+}
+
+__all__ = ["BOM_COLUMNS", "CONNECTOR_COLUMNS", "HarnessNotFound", "LANDS", "SOURCES", "TABLES", "WIRE_COLUMNS", "bom_rows",
+           "connector_rows", "csv_text", "designators", "end_rows", "harness", "number", "place_names", "wire_rows"]

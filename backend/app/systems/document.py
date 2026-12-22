@@ -34,8 +34,10 @@ def empty() -> dict[str, Any]:
 
 
 def design(document: Mapping[str, Any]) -> dict[str, Any]:
-    """``document`` without its presentation."""
-    return {key: value for key, value in document.items() if key not in PRESENTATION}
+    """``document`` without its presentation. Where a harness is laid out stays, as ``formboard``: its drawing
+    prints that. Blocks on the sheet and pins in the wiring view are only presentation."""
+    laid = {key: {axis: at.get(axis) for axis in ("lx", "ly")} for key, at in (document.get("layout") or {}).items() if "lx" in at}
+    return {**{key: value for key, value in document.items() if key not in PRESENTATION}, **({"formboard": laid} if laid else {})}
 
 
 def harness_parts(document: Mapping[str, Any]) -> set[str] | None:

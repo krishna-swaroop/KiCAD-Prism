@@ -165,6 +165,58 @@ class SystemStoreTests(unittest.TestCase):
         again = self.apply(system, {"op": "add-harness-items", "harness": "h1", "list": "wires", "items": wires[1:]})
         self.assertEqual([w["id"] for w in again["document"]["harnesses"][0]["wires"]], ["w1", "w3"])
 
+    def test_moving_a_harness_on_its_layout_is_a_change_to_export(self) -> None:
+        system = self.make(ops=[board("u1", "open"), {"op": "add-harness", "id": "h1", "name": "Ground", "links": [],
+                                                       "content": {"ends": [{"id": "t1", "kind": "terminal"}]}}])
+        self.apply(system, {"op": "set-layout", "items": {"h1/t1": {"x": 1, "y": 1, "lx": 10, "ly": 20}}})
+        self.assertEqual(self.export(system)["number"], 1)
+        self.assertFalse(self.store.read("admin", system["id"])["unexportedChanges"])
+        wiring = self.apply(system, {"op": "set-layout", "items": {"h1/t1": {"x": 9, "y": 9, "lx": 10, "ly": 20}}})
+        self.assertFalse(wiring["unexportedChanges"])
+        self.assertEqual(self.export(system)["number"], 1)
+        laid = self.apply(system, {"op": "set-layout", "items": {"h1/t1": {"x": 9, "y": 9, "lx": 50, "ly": 20}}})
+        self.assertTrue(laid["unexportedChanges"])
+        self.assertEqual(self.export(system)["number"], 2)
+
+    @unittest.skipUnless(REAL, "needs the real engine")
+    def test_harness_outputs_come_from_a_revision_or_the_draft_and_hide_what_the_view_hides(self) -> None:
+        system = self.make("Sat / 1", ops=[
+            board("u1", "open"), board("u2", "secret"),
+            {"op": "connect", "id": "l1", "kind": "link", "a": {"occ": "u1", "conn": "J1"}, "b": {"occ": "u2", "conn": "J1"}},
+            {"op": "add-harness", "id": "h1", "name": "Umbilical", "links": ["l1"]},
+            {"op": "add-harness-items", "harness": "h1", "list": "wires",
+             "items": [{"a": {"at": "c1", "cavity": "1"}, "b": {"at": "c2", "cavity": "1"}}]}])
+        self.export(system, label="CDR")
+        self.apply(system, {"op": "add-harness-items", "harness": "h1", "list": "wires",
+                            "items": [{"a": {"at": "c1", "cavity": "2"}, "b": {"at": "c2", "cavity": "2"}}]})
+        app = FastAPI()
+        app.include_router(systems_api.router)
+        errors.install_error_handlers(app)
+        role = ["admin"]
+        app.dependency_overrides[require_viewer] = lambda: AuthenticatedUser(email="v@example.com", name="V", role=role[0])
+        base = f"/api/systems/{system['id']}/harnesses/h1"
+        with patch.object(systems_api, "_store", self.store), patch.object(systems_api, "_engine", self.engine):
+            client = TestClient(app)
+            draft, frozen = client.get(f"{base}/wires.csv"), client.get(f"{base}/wires.csv?revision=1")
+            self.assertEqual((len(draft.text.splitlines()), len(frozen.text.splitlines())), (3, 2))
+            self.assertIn('filename="Sat-1-Umbilical-draft-wires.csv"', draft.headers["content-disposition"])
+            self.assertIn('filename="Sat-1-Umbilical-rev1-wires.csv"', frozen.headers["content-disposition"])
+            self.assertIn(SECRET_NET, client.get(f"{base}/connectors.csv").text)
+            role[0] = "viewer"
+            for query in ("", "?revision=1"):
+                shown = client.get(f"{base}/connectors.csv{query}")
+                self.assertEqual(shown.status_code, 200)
+                self.assertNotIn(SECRET_NET, shown.text)
+            self.assertEqual(client.get(f"{base}/other.csv").status_code, 422)
+            self.assertEqual(client.get(f"{base}/bom.csv?revision=9").status_code, 404)
+            self.assertEqual(client.get(f"{base.removesuffix('h1')}h9/bom.csv").json()["code"], "system_harness_not_found")
+            role[0] = "admin"
+            self.pending.add("open")
+            waiting = client.get(f"{base}/bom.csv")
+            self.assertEqual((waiting.status_code, waiting.json()["code"]), (409, "system_pending"))
+            self.assertIn("retry-after", waiting.headers)
+            self.assertEqual(client.get(f"{base}/bom.csv?revision=1").status_code, 200)
+
     def test_a_revision_cannot_be_changed(self) -> None:
         system = self.make(ops=[board("u1", "open")])
         self.export(system)

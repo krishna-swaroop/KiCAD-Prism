@@ -468,3 +468,16 @@ export function freeName(name: string, taken: Iterable<string>): string {
 export function connectionName(id: string): string {
   return id.toUpperCase();
 }
+
+export type HarnessOutput = "drawing.pdf" | "wires.csv" | "connectors.csv" | "bom.csv";
+
+/** Save a harness's file: from a revision, or from the working copy as a draft. */
+export async function downloadHarnessOutput(systemId: string, harness: string, output: HarnessOutput, revision: number | null): Promise<void> {
+  const response = await fetchChecked(`/api/systems/${encodeURIComponent(systemId)}/harnesses/${encodeURIComponent(harness)}/${output}${revision === null ? "" : `?revision=${revision}`}`);
+  const href = URL.createObjectURL(await response.blob());
+  const anchor = window.document.createElement("a");
+  anchor.href = href;
+  anchor.download = /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") ?? "")?.[1] ?? output;
+  anchor.click();
+  URL.revokeObjectURL(href);
+}
