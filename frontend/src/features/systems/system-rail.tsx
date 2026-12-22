@@ -219,14 +219,13 @@ function ConnectionPanel({ record: { document }, view, id, canEdit, onSelect, on
           </Row>
         ) : null}
         <Fact label="Joined pins">{connection.status === "pending" ? "…" : connection.pins.length}</Fact>
-        {connection.basis ? (
-          <Fact label="Pins from">
-            {BASIS[connection.basis] ?? connection.basis}
-            {canEdit && authored && connection.kind === "mate" ? (
-              <Button size="xs" variant="ghost" className="ml-1" onClick={() => onApply([{ op: "set-mapping", id, mapping: null }])}>Reset</Button>
-            ) : null}
-          </Fact>
-        ) : null}
+        {/* Always there: appearing with the first join, it would move the pins. */}
+        <Fact label="Pins from">
+          {connection.basis ? BASIS[connection.basis] ?? connection.basis : "—"}
+          {canEdit && authored && connection.kind === "mate" ? (
+            <Button size="xs" variant="ghost" className="ml-1" onClick={() => onApply([{ op: "set-mapping", id, mapping: null }])}>Reset</Button>
+          ) : null}
+        </Fact>
       </Section>
       <Section>
         <PinMap connection={connection} names={names} canEdit={canEdit} onMap={(mapping) => onApply([{ op: "set-mapping", id, mapping }])}

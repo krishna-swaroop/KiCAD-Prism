@@ -83,7 +83,7 @@ it("leaves a pin joined by hand in its row, saying what it met", () => {
   fireEvent.click(screen.getByRole("button", { name: "7 UART_IN" }));
   rerender(panel({ ...base, proposed: [], unpaired: [base.unpaired[1], base.unpaired[3]], pins: [...base.pins, { a: pin("2", "/TX"), b: pin("7", "/UART_IN"), net: "n2" }] } as unknown as ViewConnection));
   expect(rows()).toEqual([["2TX→ 7", "3RX"], ["7UART_IN→ 2", "8TX"]]);
-  expect(screen.getByRole("button", { name: "Join by net name" }).hasAttribute("disabled")).toBe(true);
+  expect(screen.getByRole("button", { name: "Join 0 by net name" }).hasAttribute("disabled")).toBe(true);
 });
 
 it("extends a run from the pin clicked last", () => {
@@ -95,4 +95,13 @@ it("extends a run from the pin clicked last", () => {
   press("5 N5", { shiftKey: true });
   const picked = screen.getAllByRole("button", { pressed: true }).map((b) => b.textContent);
   expect(picked).toEqual(["1N1", "3N3", "4N4", "5N5"]);
+});
+
+it("keeps the offers that came with the pins in place once a pin is joined", () => {
+  const panel = (connection: ViewConnection) => <PinMap connection={connection} names={{ a: "A J1", b: "B J2" }} canEdit onMap={vi.fn()} />;
+  const { rerender } = render(panel({ ...base, pins: [], unpaired: [], proposed: [] } as unknown as ViewConnection));
+  rerender(panel({ ...base, pins: [], unpaired: [{ side: "a", pin: pin("1", "/A") }, { side: "a", pin: pin("2", "/C") }, { side: "b", pin: pin("1", "/B") }, { side: "b", pin: pin("2", "/D") }], proposed: [] } as unknown as ViewConnection));
+  expect(screen.getByRole("button", { name: "Join by pin number" }).hasAttribute("disabled")).toBe(false);
+  rerender(panel(base));
+  expect(screen.getByRole("button", { name: "Join by pin number" }).hasAttribute("disabled")).toBe(true);
 });

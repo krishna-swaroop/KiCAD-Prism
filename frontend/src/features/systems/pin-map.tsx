@@ -123,7 +123,9 @@ export function PinMap({ connection, names, canEdit, onMap, onTrace }: {
   const numbers = new Set(freeB.map((p) => p.number));
   const byNumber = connection.pins.length === 0 && freeA.some((p) => numbers.has(p.number));
   // Offers that were there stay, greyed: a row of buttons that shrinks would move the list too.
-  const [offered] = useState({ byNet: connection.proposed.length > 0, byNumber });
+  const [offered, setOffered] = useState({ byNet: false, byNumber: false });
+  const byNet = connection.proposed.length > 0;
+  if ((byNet && !offered.byNet) || (byNumber && !offered.byNumber)) setOffered({ byNet: offered.byNet || byNet, byNumber: offered.byNumber || byNumber });
   const rows = connection.pins.filter((p) => shows(p.a, p.b));
 
   return (
@@ -134,13 +136,13 @@ export function PinMap({ connection, names, canEdit, onMap, onTrace }: {
           <Button size="xs" className="min-w-24 tabular-nums" disabled={!ready} onClick={() => byHand(picked.a, picked.b)}>
             {picked.a.length + picked.b.length > 0 ? `Join ${picked.a.length} to ${picked.b.length}` : "Join"}
           </Button>
-          {offered.byNet || connection.proposed.length > 0 ? (
-            <Button size="xs" variant="outline" className="tabular-nums" disabled={connection.proposed.length === 0}
+          {offered.byNet ? (
+            <Button size="xs" variant="outline" className="tabular-nums" disabled={!byNet}
               onClick={() => join(connection.proposed.map((p) => p.a.number), connection.proposed.map((p) => p.b.number))}>
-              {connection.proposed.length ? `Join ${connection.proposed.length} by net name` : "Join by net name"}
+              {`Join ${connection.proposed.length} by net name`}
             </Button>
           ) : null}
-          {offered.byNumber || byNumber ? <Button size="xs" variant="outline" disabled={!byNumber} onClick={() => onMap({ kind: "by-number" })}>Join by pin number</Button> : null}
+          {offered.byNumber ? <Button size="xs" variant="outline" disabled={!byNumber} onClick={() => onMap({ kind: "by-number" })}>Join by pin number</Button> : null}
         </div>
       ) : null}
       {connection.pins.length + connection.unpaired.length > 20 ? (
