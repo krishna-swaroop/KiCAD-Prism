@@ -1,0 +1,225 @@
+/** Where the wiring of all harnesses draws each connector, patch connector and link. Pixels at zoom 1. */
+import type { DocumentConnection, Op, Stretch, SystemDocument } from "../api";
+import type { Point } from "./geometry";
+import { legsOf, strandsOf, type LinkPins, type Strand } from "./route";
+import { stretchKey } from "./stretches";
+
+export const WIDTH = { connector: 172, patch: 88, harness: 200 };
+export const HEADER = 30;
+export const PITCH = 6;
+const GAP = 9;
+const APART = 34;
+const COLUMN = 430;
+
+/** `c:occ/conn`, `p:pc1`, or `h:h1` for a harness with no links yet. */
+export type CardKey = string;
+export interface Run { key: string; link: string; index: number; stretch: Stretch; harness: string | null; a: CardKey; b: CardKey; strands: Strand[]; done: number; testOnly: boolean }
+export interface WiringModel { runs: Run[]; cards: CardKey[] }
+export interface SystemCard { key: CardKey; x: number; y: number; w: number; h: number; /** Link → the top of its place on the card. */ ports: Map<string, number> }
+/** A run as drawn: `d` is 1 when it goes right from `a`. Its wires lie side by side around `y1` and `y2`. */
+export interface RunLine { x1: number; y1: number; x2: number; y2: number; d: 1 | -1 }
+export interface SystemWiringGeometry { cards: Map<CardKey, SystemCard>; lines: Map<string, RunLine>; bounds: { x: number; y: number; w: number; h: number } }
+
+export const connectorCard = (occ: string, conn: string): CardKey => `c:${occ}/${conn}`;
+export const sizeOf = (count: number) => Math.max(16, count * PITCH);
+
+/** Every link of the Sheet as the stretches it goes in, whoever carries them. */
+export function wiringModel(document: SystemDocument, pins: LinkPins): WiringModel {
+  const links = (document.connections ?? []).filter((c): c is DocumentConnection => c.kind === "link");
+  const runs = links.flatMap((link) => {
+    const legs = legsOf(document, link);
+    return legs.map((leg, index): Run => {
+      const { stretch: s } = leg;
+      const strands = strandsOf(document, leg, pins.get(link.id) ?? []);
+      return {
+        key: stretchKey(s), link: link.id, index, stretch: s, harness: leg.harness, strands, done: strands.filter((x) => x.done).length, testOnly: !!link.testOnly,
+        a: s.from ? `p:${s.from}` : connectorCard(link.a.occ, link.a.conn), b: s.to ? `p:${s.to}` : connectorCard(link.b.occ, link.b.conn),
+      };
+    });
+  });
+  const carrying = new Set(runs.map((r) => r.harness));
+  return {
+    runs, cards: [...new Set([
+      ...runs.flatMap((r) => [r.a, r.b]), ...(document.patches ?? []).map((p) => `p:${p.id}`),
+      ...(document.harnesses ?? []).filter((h) => !carrying.has(h.id)).map((h) => `h:${h.id}`),
+    ])],
+  };
+}
+
+const widthOf = (key: CardKey) => (key.startsWith("c:") ? WIDTH.connector : key.startsWith("p:") ? WIDTH.patch : WIDTH.harness);
+
+/** The links on each card, with how many wires each has. */
+function loads(model: WiringModel) {
+  const out = new Map<CardKey, Map<string, number>>(model.cards.map((key) => [key, new Map()]));
+  for (const r of model.runs) for (const key of [r.a, r.b]) out.get(key)!.set(r.link, r.strands.length);
+  return out;
+}
+const heightOf = (links: Map<string, number>) => (links.size ? HEADER + [...links.values()].reduce((sum, n) => sum + sizeOf(n) + GAP, 0) : 56);
+
+/** Where someone put a card. */
+export function storedPlace(document: SystemDocument, key: CardKey): Point | null {
+  const id = key.slice(2);
+  const slash = id.indexOf("/");
+  const at = key.startsWith("c:") ? document.layout?.[id.slice(0, slash)]?.wiring?.[id.slice(slash + 1)] : document.layout?.[id];
+  return at?.x === undefined || at.y === undefined ? null : { x: at.x, y: at.y };
+}
+
+/** The op that puts cards there. */
+export function placeCards(document: SystemDocument, places: Iterable<[CardKey, Point]>): Op[] {
+  const layout: Record<string, NonNullable<SystemDocument["layout"]>[string]> = {};
+  for (const [key, { x, y }] of places) {
+    const id = key.slice(2);
+    if (!key.startsWith("c:")) { layout[id] = { ...document.layout?.[id], x, y }; continue; }
+    const [occ, conn] = [id.slice(0, id.indexOf("/")), id.slice(id.indexOf("/") + 1)];
+    const own = layout[occ] ?? document.layout?.[occ];
+    layout[occ] = { ...own, wiring: { ...own?.wiring, [conn]: { x, y } } };
+  }
+  return Object.keys(layout).length ? [{ op: "set-layout", items: layout }] : [];
+}
+
+/** Tidy places for everything: each group of links that touch in columns, `a` ends left. The groups fill a shape like the screen's, downwards and then across. */
+export function arranged(model: WiringModel): Map<CardKey, Point> {
+  const load = loads(model);
+  const up = new Map<string, string>();
+  const root = (x: string): string => { let at = x; for (let p = up.get(at); p !== undefined; p = up.get(at)) at = p; return at; };
+  const join = (a: string, b: string) => { const [p, q] = [root(a), root(b)]; if (p !== q) up.set(p, q); };
+  for (const r of model.runs) { join(r.a, r.b); if (r.harness) join(r.a, `of ${r.harness}`); }
+  const groups = new Map<string, CardKey[]>();
+  for (const key of model.cards) groups.set(root(key), [...(groups.get(root(key)) ?? []), key]);
+  const blocks: { places: [CardKey, Point][]; w: number; h: number }[] = [];
+  for (const keys of groups.values()) {
+    const mine = new Set(keys);
+    const runs = model.runs.filter((r) => mine.has(r.a));
+    const last = Math.max(1, ...runs.map((r) => r.index + 1));
+    const column = new Map<CardKey, number>();
+    for (const r of runs) {
+      if (!column.has(r.a)) column.set(r.a, r.a.startsWith("p:") ? r.index : 0);
+      if (!column.has(r.b)) column.set(r.b, r.b.startsWith("p:") ? r.index + 1 : last);
+    }
+    const columns = Array.from({ length: last + 1 }, (_, i) => keys.filter((key) => (column.get(key) ?? 0) === i));
+    // Next to what they join, so links cross as little as they can.
+    const rank = new Map(columns.flatMap((c) => c.map((key, i): [string, number] => [key, i])));
+    for (const order of [columns.slice(1), [...columns].reverse().slice(1)]) {
+      for (const c of order) {
+        const mean = new Map(c.map((key) => {
+          const far = runs.flatMap((r) => (r.a === key ? [r.b] : r.b === key ? [r.a] : [])).map((k) => rank.get(k)!);
+          return [key, far.length ? far.reduce((a, b) => a + b, 0) / far.length : rank.get(key)!];
+        }));
+        c.sort((p, q) => mean.get(p)! - mean.get(q)!);
+        c.forEach((key, i) => rank.set(key, i));
+      }
+    }
+    const tall = columns.map((c) => c.reduce((sum, key) => sum + heightOf(load.get(key)!) + APART, -APART));
+    const height = Math.max(...tall);
+    const places: [CardKey, Point][] = [];
+    columns.forEach((c, i) => {
+      let y = (height - tall[i]) / 2;
+      for (const key of c) {
+        places.push([key, { x: i * COLUMN + (WIDTH.connector - widthOf(key)) / 2, y: Math.round(y) }]);
+        y += heightOf(load.get(key)!) + APART;
+      }
+    });
+    blocks.push({ places, w: last * COLUMN + WIDTH.connector, h: height });
+  }
+  const flow = (limit: number) => {
+    const out = new Map<CardKey, Point>();
+    let [x, y, w, h] = [0, 0, 0, 0];
+    for (const b of blocks) {
+      if (y && y + b.h > limit) { x += w + 130; y = 0; w = 0; }
+      for (const [key, at] of b.places) out.set(key, { x: at.x + x, y: at.y + y });
+      w = Math.max(w, b.w);
+      h = Math.max(h, y + b.h);
+      y += b.h + 100;
+    }
+    return { out, size: Math.max((x + w) / 1.5, h) };
+  };
+  const all = blocks.reduce((sum, b) => sum + b.h + 100, 0);
+  return [1, 2, 3, 4, 5, 6, 8].map((n) => flow(Math.max(all / n, ...blocks.map((b) => b.h)))).reduce((best, x) => (x.size < best.size ? x : best)).out;
+}
+
+/** A place for every card: where it was put, else where `held` has it, else a tidy one clear of the rest. */
+export function placesOf(document: SystemDocument, model: WiringModel, held?: ReadonlyMap<CardKey, Point>): Map<CardKey, Point> {
+  const out = new Map<CardKey, Point>();
+  for (const key of model.cards) { const at = storedPlace(document, key) ?? held?.get(key); if (at) out.set(key, at); }
+  if (out.size === model.cards.length) return out;
+  if (!out.size) return arranged(model);
+  const load = loads(model);
+  const box = (key: CardKey, at: Point) => ({ ...at, w: widthOf(key), h: heightOf(load.get(key)!) });
+  const clear = (key: CardKey, at: Point) => {
+    const taken = [...out].map(([k, p]) => box(k, p));
+    const own = box(key, at);
+    for (let i = 0; i <= taken.length; i += 1) {
+      const hit = taken.find((b) => own.x < b.x + b.w + APART && own.x + own.w + APART > b.x && own.y < b.y + b.h + APART && own.y + own.h + APART > b.y);
+      if (!hit) break;
+      own.y = hit.y + hit.h + APART;
+    }
+    out.set(key, { x: own.x, y: own.y });
+  };
+  for (let before = -1; before !== out.size;) {
+    before = out.size;
+    for (const key of model.cards) {
+      if (out.has(key)) continue;
+      const next = model.runs.find((r) => (r.a === key && out.has(r.b)) || (r.b === key && out.has(r.a)));
+      if (!next) continue;
+      const near = out.get(next.a === key ? next.b : next.a)!;
+      clear(key, { x: near.x + (next.a === key ? -COLUMN : COLUMN), y: near.y });
+    }
+  }
+  const rest = model.cards.filter((key) => !out.has(key));
+  if (rest.length) {
+    const below = Math.max(...[...out].map(([key, at]) => at.y + heightOf(load.get(key)!))) + 100;
+    const tidy = arranged({ runs: model.runs.filter((r) => rest.includes(r.a)), cards: rest });
+    for (const [key, at] of tidy) out.set(key, { x: at.x, y: at.y + below });
+  }
+  return out;
+}
+
+/** Keeps every card where it is now with the edit that is being made, so nothing moves by itself after it. */
+export function holdPlaces(document: SystemDocument, model: WiringModel, after: SystemDocument, extra: [CardKey, Point][] = []): Op[] {
+  const loose = [...placesOf(document, model)].filter(([key]) => !storedPlace(document, key) && !extra.some(([k]) => k === key)
+    && (key.startsWith("c:") ? after.occurrences : key.startsWith("p:") ? after.patches : after.harnesses)?.some((x) => x.id === key.slice(2).split("/")[0]));
+  return placeCards(after, [...loose, ...extra]);
+}
+
+export function systemGeometry(model: WiringModel, places: ReadonlyMap<CardKey, Point>): SystemWiringGeometry {
+  const load = loads(model);
+  const cards = new Map(model.cards.map((key): [CardKey, SystemCard] => [key, { key, ...places.get(key)!, w: widthOf(key), h: heightOf(load.get(key)!), ports: new Map() }]));
+  const seat = (card: SystemCard, level: (far: SystemCard, link: string) => number) => {
+    const links = load.get(card.key)!;
+    const at = new Map<string, number[]>();
+    for (const r of model.runs) {
+      if (r.a === card.key) at.set(r.link, [...(at.get(r.link) ?? []), level(cards.get(r.b)!, r.link)]);
+      if (r.b === card.key) at.set(r.link, [...(at.get(r.link) ?? []), level(cards.get(r.a)!, r.link)]);
+    }
+    const mean = (link: string) => { const all = at.get(link)!; return all.reduce((a, b) => a + b, 0) / all.length; };
+    let y = card.y + HEADER;
+    card.ports = new Map([...links].map(([link, n]) => ({ link, n, at: mean(link) })).sort((p, q) => p.at - q.at).map(({ link, n }): [string, number] => { const own = y; y += sizeOf(n) + GAP; return [link, own]; }));
+  };
+  for (const card of cards.values()) seat(card, (far) => far.y + far.h / 2);
+  // Connectors again, now that the patch connectors have their order.
+  for (const card of cards.values()) if (card.key.startsWith("c:")) seat(card, (far, link) => far.ports.get(link)!);
+  const lines = new Map(model.runs.map((r): [string, RunLine] => {
+    const [a, b] = [cards.get(r.a)!, cards.get(r.b)!];
+    const d = a.x + a.w / 2 <= b.x + b.w / 2 ? 1 : -1;
+    const half = sizeOf(r.strands.length) / 2;
+    return [r.key, { d, x1: d > 0 ? a.x + a.w : a.x, x2: d > 0 ? b.x : b.x + b.w, y1: a.ports.get(r.link)! + half, y2: b.ports.get(r.link)! + half }];
+  }));
+  const all = [...cards.values()];
+  const [x, y] = [Math.min(...all.map((c) => c.x)) - 50, Math.min(...all.map((c) => c.y)) - 70];
+  const bounds = all.length ? { x, y, w: Math.max(...all.map((c) => c.x + c.w)) + 50 - x, h: Math.max(...all.map((c) => c.y + c.h)) + 60 - y } : { x: 0, y: 0, w: 800, h: 500 };
+  return { cards, lines, bounds };
+}
+
+/** The path of a run, or of one wire in it, `off` from its middle. */
+export function runPath({ x1, y1, x2, y2, d }: RunLine, off = 0): string {
+  const reach = Math.max(50, Math.abs(x2 - x1) / 2) * d;
+  return `M${x1} ${y1 + off}C${x1 + reach} ${y1 + off} ${x2 - reach} ${y2 + off} ${x2} ${y2 + off}`;
+}
+/** The area a run covers, `grow` past its wires. */
+export function runBand({ x1, y1, x2, y2, d }: RunLine, count: number, grow: number): string {
+  const reach = Math.max(50, Math.abs(x2 - x1) / 2) * d;
+  const half = sizeOf(count) / 2 + grow;
+  return `M${x1} ${y1 - half}C${x1 + reach} ${y1 - half} ${x2 - reach} ${y2 - half} ${x2} ${y2 - half}V${y2 + half}C${x2 - reach} ${y2 + half} ${x1 + reach} ${y1 + half} ${x1} ${y1 + half}Z`;
+}
+/** How far wire `i` of `n` is from the middle of its run. */
+export const offsetOf = (i: number, n: number) => (i + 0.5) * PITCH - (n * PITCH) / 2;

@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Cable as CableIcon, ChevronDown, Layers, Merge, Plus, Spline, Split, Table2, TriangleAlert, Wand2, Waypoints } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { StudioTabsList, StudioTabsTrigger } from "@/components/ui/studio-tabs";
 import { Tabs } from "@/components/ui/tabs";
 import { useHotkeys } from "@/hooks/use-hotkeys";
@@ -27,7 +27,7 @@ export type HarnessTab = "wiring" | "layout" | "formboard" | "parts";
 export const harnessTab = (value: string | null): HarnessTab => (value === "layout" || value === "formboard" || value === "parts" ? value : "wiring");
 
 /** A harness: its wiring with the table under it, its layout, that layout at true lengths, or its parts. */
-export function HarnessView({ document, harness, harnesses, tab, onTab, selected, pin, lit, canEdit, source, cad, fitRequest, cancelled, onSelect, onPin, onApply, onFit, onOpen, onNew, occurrences }: {
+export function HarnessView({ document, harness, harnesses, tab, onTab, selected, pin, lit, canEdit, source, cad, fitRequest, cancelled, onSelect, onPin, onApply, onFit, onOpen, onAll, onHold, onNew, occurrences }: {
   document: SystemDocument;
   harness: ViewHarness;
   harnesses: ViewHarness[];
@@ -47,6 +47,10 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
   onApply: (ops: Op[]) => void;
   onFit: () => void;
   onOpen: (id: string) => void;
+  /** Goes to the wiring of all harnesses. */
+  onAll: () => void;
+  /** Whether a tool is held, which Escape puts down first. */
+  onHold: (held: boolean) => void;
   onNew: () => void;
   occurrences: ViewOccurrence[];
 }) {
@@ -58,6 +62,8 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
   const [held, setHeld] = useState<{ tool: LayoutTool; epoch: number }>({ tool: "select", epoch: cancelled });
   const tool = held.epoch === cancelled ? held.tool : "select";
   const setTool = (next: LayoutTool) => setHeld({ tool: next, epoch: cancelled });
+  const holding = tool !== "select" && tab === "layout";
+  useEffect(() => { onHold(holding); return () => onHold(false); }, [onHold, holding]);
   const wiring = tab === "wiring";
   useHotkeys([{ combo: "d", handler: () => { if (wiring) setTable((on) => !on); } }]);
 
@@ -128,6 +134,8 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Button variant="ghost" size="sm" className="font-semibold"><span className="max-w-48 truncate">{harness.name}</span><ChevronDown /></Button></DropdownMenuTrigger>
           <DropdownMenuContent align="start">
+            <DropdownMenuItem onSelect={onAll}>All harnesses</DropdownMenuItem>
+            <DropdownMenuSeparator />
             {harnesses.map((h) => <DropdownMenuItem key={h.id} onSelect={() => onOpen(h.id)}>{h.name}</DropdownMenuItem>)}
           </DropdownMenuContent>
         </DropdownMenu>

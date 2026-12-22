@@ -79,7 +79,16 @@ export interface AcceptedFinding { key: string; note: string; by: string; at: st
 
 /** Where a block sits on the sheet, and its connectors drawn pin by pin. In a harness, `lx`, `ly` is the place in its layout
  *  and `turn` a bundle's angle on the formboard, in degrees. */
-export interface ItemLayout { x?: number; y?: number; unfolded?: string[]; lx?: number; ly?: number; turn?: number }
+export interface ItemLayout {
+  x?: number;
+  y?: number;
+  unfolded?: string[];
+  lx?: number;
+  ly?: number;
+  turn?: number;
+  /** Where a block's connectors are in the wiring of all harnesses. */
+  wiring?: Record<string, { x: number; y: number }>;
+}
 
 export type HarnessList = "ends" | "nodes" | "bundles" | "wires" | "cables";
 export interface Fitting { kind: string; part?: string; lengthMm?: number }

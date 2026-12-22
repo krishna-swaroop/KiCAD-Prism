@@ -15,6 +15,8 @@ export interface SvgViewportOptions {
   maxFitZoom?: number;
   /** Ignore wheel events inside elements matching this CSS selector. */
   ignoreWheelSelector?: string;
+  /** Scrolling moves the view, and pinching or Ctrl+scroll zooms it; otherwise scrolling zooms. */
+  scrollPans?: boolean;
 }
 
 const ZOOM_SPEED = 0.005;
@@ -25,7 +27,7 @@ const ZOOM_SPEED = 0.005;
  * wheel zoom listener (scaling Firefox line-mode deltas properly).
  */
 export function useSvgViewport(bounds: SvgBounds | null, options: SvgViewportOptions) {
-  const { fitRequest, minZoom, maxZoom, fitPadding, maxFitZoom, ignoreWheelSelector } = options;
+  const { fitRequest, minZoom, maxZoom, fitPadding, maxFitZoom, ignoreWheelSelector, scrollPans = false } = options;
   const host = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [moved, setMoved] = useState<{ camera: SvgCamera; fit: number } | null>(null);
@@ -69,7 +71,7 @@ export function useSvgViewport(bounds: SvgBounds | null, options: SvgViewportOpt
     };
   };
 
-  const fallback = useCommittedRef({ fitted, fitRequest, minZoom, maxZoom, ignoreWheelSelector });
+  const fallback = useCommittedRef({ fitted, fitRequest, minZoom, maxZoom, ignoreWheelSelector, scrollPans });
   useEffect(() => {
     const element = host.current;
     if (!element) return;
@@ -81,6 +83,11 @@ export function useSvgViewport(bounds: SvgBounds | null, options: SvgViewportOpt
       setMoved((prev) => {
         const cam = prev && prev.fit === cfg.fitRequest ? prev.camera : cfg.fitted;
         if (!cam) return prev;
+        const line = event.deltaMode === 1 ? 16 : 1;
+        if (cfg.scrollPans && !event.ctrlKey && !event.metaKey) {
+          const [px, py] = event.shiftKey && !event.deltaX ? [event.deltaY, 0] : [event.deltaX, event.deltaY];
+          return { camera: { ...cam, cx: cam.cx + (px * line) / cam.zoom, cy: cam.cy + (py * line) / cam.zoom }, fit: cfg.fitRequest };
+        }
         const dy = Math.sign(event.deltaY) * Math.min(24, Math.abs(event.deltaMode === 1 ? event.deltaY * 8 : event.deltaY));
         const zoom = Math.min(cfg.maxZoom, Math.max(cfg.minZoom, cam.zoom * Math.exp(-dy * ZOOM_SPEED)));
         const sx = event.clientX - box.left - box.width / 2;

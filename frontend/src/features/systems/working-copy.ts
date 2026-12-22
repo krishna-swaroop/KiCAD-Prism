@@ -159,7 +159,10 @@ export function undoOps(document: SystemDocument, changes: Change[]): Op[] | nul
   const patches = undoPatches(changes);
   ops.push(...patches.before, ...harness.after, ...patches.after);
   if (waits) ops.push(...removals);
-  for (const c of ordered(["patches"], (x) => x.before === undefined)) ops.push({ op: "remove-patch", id: c.id });
+  for (const c of ordered(["patches"], (x) => x.before === undefined)) {
+    gone.add(c.id);
+    ops.push({ op: "remove-patch", id: c.id });
+  }
   const savers = changes.filter((c) => c.list === "savers" && !(c.after !== undefined && gone.has(c.id.split("/")[0])));
   if (savers.length) ops.push({ op: "set-savers", items: Object.fromEntries(savers.map((c) => [c.id, c.before ?? null])) });
   for (const id of harness.gone) gone.add(id);

@@ -241,15 +241,11 @@ function MovePoint({ label, from, harness, wires, disabled, onMove }: {
 const PATCH_KINDS = { "plug-socket": "Plug and socket", "feed-through": "Feed-through" };
 const MOUNTINGS = { loose: "Loose", panel: "Panel" };
 
-/** The patch connector an end is half of: the same for every harness that plugs into it. */
-function PatchSection({ document, harness, patch, half, canEdit, onApply, onOpenHarness }: RailProps & { patch: DocumentPatch; half: Half }) {
+/** What a patch connector is, whichever half it is looked at from. */
+export function PatchFields({ document, patch, canEdit, onApply }: { document: SystemDocument; patch: DocumentPatch; canEdit: boolean; onApply: (ops: Op[]) => void }) {
   const set = (what: object) => onApply([{ op: "set-patch", id: patch.id, set: what }]);
-  const on = (side: Half) => (document.harnesses ?? []).filter((h) => h.id !== harness.id && h.ends?.some((e) => e.patch === patch.id && e.half === side));
-  const list = (label: string, found: ReturnType<typeof on>) => (found.length ? (
-    <Fact label={label}>{found.map((h) => <button key={h.id} type="button" className="mr-2 hover:underline" onClick={() => onOpenHarness(h.id)}>{h.name}</button>)}</Fact>
-  ) : null);
   return (
-    <Section title="Patch connector">
+    <>
       <TextField label="Name" value={patch.name} disabled={!canEdit} onSave={(name) => { if (name) set({ name }); }} />
       <ChoiceField label="Kind" value={patch.kind ?? "plug-socket"} choices={PATCH_KINDS} disabled={!canEdit} onSave={(kind) => set({ kind, ...(kind === "plug-socket" ? { part: null } : {}) })} />
       <ChoiceField label="Mounting" value={patch.mounting ?? "loose"} choices={MOUNTINGS} disabled={!canEdit} onSave={(mounting) => set({ mounting })} />
@@ -258,6 +254,18 @@ function PatchSection({ document, harness, patch, half, canEdit, onApply, onOpen
         if (made && "error" in made) toast.warning(made.error); else if (made) onApply(made.ops);
       }} />
       {patch.kind === "feed-through" ? <PartField label="Part" value={patch.part} disabled={!canEdit} onSave={(part) => set({ part })} /> : null}
+    </>
+  );
+}
+
+function PatchSection({ document, harness, patch, half, canEdit, onApply, onOpenHarness }: RailProps & { patch: DocumentPatch; half: Half }) {
+  const on = (side: Half) => (document.harnesses ?? []).filter((h) => h.id !== harness.id && h.ends?.some((e) => e.patch === patch.id && e.half === side));
+  const list = (label: string, found: ReturnType<typeof on>) => (found.length ? (
+    <Fact label={label}>{found.map((h) => <button key={h.id} type="button" className="mr-2 hover:underline" onClick={() => onOpenHarness(h.id)}>{h.name}</button>)}</Fact>
+  ) : null);
+  return (
+    <Section title="Patch connector">
+      <PatchFields document={document} patch={patch} canEdit={canEdit} onApply={onApply} />
       {list("Plugs into", on(otherHalf(half)))}
       {list("Shared with", on(half))}
     </Section>
@@ -265,7 +273,7 @@ function PatchSection({ document, harness, patch, half, canEdit, onApply, onOpen
 }
 
 /** A connector saver on a connector. */
-function SaverSection({ document, at, canEdit, onApply }: { document: SystemDocument; at: string; canEdit: boolean; onApply: (ops: Op[]) => void }) {
+export function SaverSection({ document, at, canEdit, onApply }: { document: SystemDocument; at: string; canEdit: boolean; onApply: (ops: Op[]) => void }) {
   const saver = document.savers?.[at];
   const set = (item: { part?: string } | null) => onApply([{ op: "set-savers", items: { [at]: item } }]);
   return (

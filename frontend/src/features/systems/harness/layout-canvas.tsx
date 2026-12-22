@@ -66,7 +66,7 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
   const bounds = settled.length ? {
     x: Math.min(...xs) - 160, y: Math.min(...ys) - 110, w: Math.max(...xs) - Math.min(...xs) + 320, h: Math.max(...ys) - Math.min(...ys) + 200,
   } : null;
-  const { host, size, camera, setCamera, world, viewBox } = useSvgViewport(bounds, { fitRequest, minZoom: flat ? 0.02 : 0.1, maxZoom: 4, fitPadding: 0.92, maxFitZoom: 1.5 });
+  const { host, size, camera, setCamera, world, viewBox } = useSvgViewport(bounds, { fitRequest, minZoom: flat ? 0.02 : 0.1, maxZoom: 4, fitPadding: 0.92, maxFitZoom: 1.5, scrollPans: true });
   const slack = 10 / (camera?.zoom ?? 1);
   const under = (at: Point) => landing(settled, harness, at, slack);
 

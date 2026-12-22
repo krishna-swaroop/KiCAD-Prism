@@ -1,6 +1,6 @@
 /** How harness edits show before they are stored, and the ops that take them back. The working copy calls these. */
 import type { DocumentHarness, DocumentPatch, HarnessEnd, HarnessList, Op, Stretch, SystemDocument, Wire, WireEnd } from "../api";
-import { asStretch, linkOf, stopKey, stopsOf } from "./stretches";
+import { asStretch, linkOf, stopKey, stopsOf, stretchKey } from "./stretches";
 
 type Item = { id: string } & Record<string, unknown>;
 type Fields = Record<string, unknown>;
@@ -43,11 +43,23 @@ function patch(from: Fields, to: Fields): Fields {
   return Object.fromEntries(keys.map((k) => [k, to[k] ?? null]));
 }
 
+/** Harnesses in the order they can go back: one that gives up a stretch comes ahead of the one it goes back to. */
+function lettingGoFirst(changes: HarnessChange[], ids: string[]): string[] {
+  const links = (id: string, side: "before" | "after") => ((changes.find((c) => c.list === "harnesses" && c.id === id)?.[side] as DocumentHarness | undefined)?.links ?? []).map(stretchKey);
+  const waiting = [...ids];
+  const out: string[] = [];
+  while (waiting.length) {
+    const held = (id: string) => { const back = links(id, "before"); return waiting.some((x) => x !== id && links(x, "after").some((s) => back.includes(s))); };
+    out.push(...waiting.splice(Math.max(0, waiting.findIndex((id) => !held(id))), 1));
+  }
+  return out;
+}
+
 /** `before` goes ahead of the system's own undo ops, `after` behind them; `gone` is what they take out. */
 export function undoHarnessOps(changes: HarnessChange[]): { before: Op[]; after: Op[]; gone: string[] } {
   const [before, after, last, gone]: [Op[], Op[], Op[], string[]] = [[], [], [], []];
   const at = (c: HarnessChange) => (c.list === "harnesses" ? c.id : c.list.slice("harness:".length).split("/")[0]);
-  for (const harness of new Set(changes.map(at))) {
+  for (const harness of lettingGoFirst(changes, [...new Set(changes.map(at))])) {
     const mine = changes.filter((c) => at(c) === harness);
     const meta = mine.find((c) => c.list === "harnesses");
     const of = (list: HarnessList) => mine.filter((c) => c.list === `harness:${harness}/${list}`);
@@ -218,6 +230,7 @@ export function applyPatchOp(document: SystemDocument, op: string, given: Fields
     case "remove-patch": return {
       ...document, patches: document.patches?.filter((p) => p.id !== args.id), retiredIds: [...(document.retiredIds ?? []), args.id!],
       savers: Object.fromEntries(Object.entries(document.savers ?? {}).filter(([key]) => key !== args.id)),
+      layout: Object.fromEntries(Object.entries(document.layout ?? {}).filter(([key]) => key !== args.id)),
     };
     case "set-patch-pins": return { ...document, patches: each(args.id, (p) => ({ ...p, pins: laidPins({ ...p.pins, ...args.pins }) })) };
     case "move-patch-pins": {
