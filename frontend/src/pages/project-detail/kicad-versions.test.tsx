@@ -25,11 +25,16 @@ describe("kicadVersionLabels", () => {
             .toEqual(["PCB: KiCad 10.0", "Schematic: KiCad 9.0, 10.0"]);
     });
 
-    it("names a file format as a format, even when both files share it", () => {
-        expect(kicadVersionLabels({ pcb: saved([], [20221018]), schematic: saved([], [20221018]) }))
-            .toEqual(["PCB: file format 20221018", "Schematic: file format 20221018"]);
-        expect(kicadVersionLabels({ pcb: saved(["9.0"]), schematic: saved(["9.0"], [20230121]) }))
-            .toEqual(["PCB: KiCad 9.0", "Schematic: KiCad 9.0 + file format 20230121"]);
+    it("names the KiCad release a file format belongs to, and still calls it a format", () => {
+        expect(kicadVersionLabels({ pcb: saved([], [20241229]), schematic: saved([], [20250114]) }))
+            .toEqual(["KiCad 9 file format"]);
+        expect(kicadVersionLabels({ pcb: saved([], [20240108]), schematic: saved(["10.0"], [20211123, 20230121]) }))
+            .toEqual(["PCB: KiCad 8 file format", "Schematic: KiCad 10.0 + KiCad 6 file format + KiCad 7 file format"]);
+    });
+
+    it("shows the number of a format no release writes", () => {
+        // A schematic's number says nothing about a board's.
+        expect(kicadVersionLabels({ pcb: saved([], [20250114]), schematic: null })).toEqual(["PCB: file format 20250114"]);
     });
 
     it("covers a missing document and a file without a header", () => {
