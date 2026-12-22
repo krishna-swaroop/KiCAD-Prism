@@ -1,0 +1,97 @@
+"""Reads a harness's cable routes from a running SolidCraft.
+
+SolidCraft's own command-line tool speaks MCP on stdio and connects to the open
+app once its user allows it (Preferences > Assistant > Agents through MCP). Only
+reads are sent; the design is never changed.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+_MAC = "/Applications/SolidCraft.app/Contents/MacOS/solidcraft-cli"
+CLOSED = ("SolidCraft is not connected. Open it and turn on Preferences > Assistant > Agents through MCP > "
+          "Let AI agents connect")
+
+
+class SolidCraftError(Exception):
+    """SolidCraft cannot be reached or refused a read."""
+
+
+def find() -> str:
+    """The command-line tool: ``SOLIDCRAFT_CLI``, the PATH, then the usual place."""
+    found = os.environ.get("SOLIDCRAFT_CLI") or shutil.which("solidcraft-cli") or (_MAC if Path(_MAC).exists() else None)
+    if not found:
+        raise SolidCraftError("solidcraft-cli was not found; set SOLIDCRAFT_CLI to its path")
+    return found
+
+
+class SolidCraft:
+    """One connection. ``headless`` accepts a session with no window, for tests."""
+
+    def __init__(self, command: list[str] | None = None, *, headless: bool = False) -> None:
+        self._headless = headless
+        self._count = 0
+        self._process = subprocess.Popen(command or [find(), "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
+        self._ask("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                 "clientInfo": {"name": "prism-link", "version": "1"}})
+        self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    def close(self) -> None:
+        self._process.terminate()
+        self._process.communicate()
+
+    def _send(self, message: dict[str, Any]) -> None:
+        assert self._process.stdin is not None
+        try:
+            self._process.stdin.write(json.dumps(message) + "\n")
+            self._process.stdin.flush()
+        except OSError as failure:
+            raise SolidCraftError("SolidCraft closed the connection") from failure
+
+    def _ask(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        self._count += 1
+        self._send({"jsonrpc": "2.0", "id": self._count, "method": method, "params": params})
+        assert self._process.stdout is not None
+        for line in self._process.stdout:
+            answer = json.loads(line)
+            if answer.get("id") == self._count and "method" not in answer:
+                if "error" in answer:
+                    raise SolidCraftError(str(answer["error"].get("message")))
+                return answer["result"]
+        raise SolidCraftError("SolidCraft closed the connection")
+
+    def _tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        result = self._ask("tools/call", {"name": name, "arguments": arguments})
+        texts = [part.get("text", "") for part in result.get("content") or []]
+        if result.get("isError"):
+            raise SolidCraftError(texts[0] if texts else f"{name} failed")
+        # Without the app it answers from an empty session of its own, and says so after the data.
+        if not self._headless and any("headless" in text for text in texts[1:]):
+            raise SolidCraftError(CLOSED)
+        return json.loads(texts[0])
+
+    def command(self, name: str, document: str | None = None, /, **params: Any) -> dict[str, Any]:
+        return self._tool("call_command", {"id": name, "params": params, **({"document": document} if document else {})})
+
+    def designs(self) -> list[dict[str, Any]]:
+        return self.command("document.list")["documents"]
+
+    def revision(self, document: str) -> int:
+        """A number that moves with every change. Costs about a millisecond."""
+        return int(self._tool("inspect_design", {"document": document, "measure": False, "sketches": False, "timeline": False,
+                                                 "bodies": False, "joints": False})["revision"])
+
+    def routes(self, document: str) -> list[dict[str, Any]]:
+        """Every cable route, as Prism's CAD link takes them."""
+        return [{
+            "name": route["name"], "odMm": route.get("od"), "lengthsMm": route.get("lengths"),
+            "anchors": [{"at": anchor.get("at"), "roundMm": anchor.get("radius") if anchor.get("round") else None}
+                        for anchor in route["anchors"]],
+        } for route in self.command("route.list", document)["routes"]]

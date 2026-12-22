@@ -9,6 +9,7 @@
 //! `prism-kicad system`; nothing here does I/O.
 
 pub mod board;
+pub mod cad;
 pub mod changes;
 pub mod connector;
 pub mod derive;

@@ -27,6 +27,7 @@ BOM_COLUMNS = ("kind", "mpn", "manufacturer", "description", "quantity", "length
 #: How a wire finishes when it takes no cavity.
 LANDS = {"backshell": "Backshell", "open": "Cut back"}
 #: ``lengthBasis`` as printed.
+TOOLS = {"solidcraft": "SolidCraft"}
 SOURCES = {"typed": "Typed", "bundles": "Bundles", None: "Unknown"}
 
 Row = dict[str, Any]

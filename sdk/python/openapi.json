@@ -3984,6 +3984,262 @@
         "title": "CacheStats",
         "type": "object"
       },
+      "CadAnchor": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "maxItems": 3,
+                "minItems": 3,
+                "prefixItems": [
+                  {
+                    "maximum": 1000000.0,
+                    "minimum": -1000000.0,
+                    "type": "number"
+                  },
+                  {
+                    "maximum": 1000000.0,
+                    "minimum": -1000000.0,
+                    "type": "number"
+                  },
+                  {
+                    "maximum": 1000000.0,
+                    "minimum": -1000000.0,
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "roundMm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1000000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Roundmm"
+          }
+        },
+        "title": "CadAnchor",
+        "type": "object"
+      },
+      "CadBundle": {
+        "properties": {
+          "bundle": {
+            "title": "Bundle",
+            "type": "string"
+          },
+          "lengthMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lengthmm"
+          },
+          "odMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Odmm"
+          },
+          "path": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Path",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "same",
+              "changed",
+              "broken",
+              "ambiguous",
+              "missing"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bundle",
+          "state",
+          "lengthMm",
+          "odMm",
+          "path",
+          "reason"
+        ],
+        "title": "CadBundle",
+        "type": "object"
+      },
+      "CadDesign": {
+        "properties": {
+          "id": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "CadDesign",
+        "type": "object"
+      },
+      "CadLink": {
+        "properties": {
+          "design": {
+            "$ref": "#/components/schemas/CadDesign"
+          },
+          "routes": {
+            "items": {
+              "$ref": "#/components/schemas/CadRoute"
+            },
+            "maxItems": 1000,
+            "title": "Routes",
+            "type": "array"
+          },
+          "tool": {
+            "const": "solidcraft",
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "design",
+          "routes"
+        ],
+        "title": "CadLink",
+        "type": "object"
+      },
+      "CadLinkInfo": {
+        "properties": {
+          "design": {
+            "title": "Design",
+            "type": "string"
+          },
+          "linkedBy": {
+            "title": "Linkedby",
+            "type": "string"
+          },
+          "live": {
+            "title": "Live",
+            "type": "boolean"
+          },
+          "seenAt": {
+            "title": "Seenat",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "design",
+          "live",
+          "seenAt",
+          "linkedBy"
+        ],
+        "title": "CadLinkInfo",
+        "type": "object"
+      },
+      "CadRoute": {
+        "properties": {
+          "anchors": {
+            "items": {
+              "$ref": "#/components/schemas/CadAnchor"
+            },
+            "maxItems": 64,
+            "title": "Anchors",
+            "type": "array"
+          },
+          "lengthsMm": {
+            "anyOf": [
+              {
+                "items": {
+                  "exclusiveMinimum": 0.0,
+                  "maximum": 1000000.0,
+                  "type": "number"
+                },
+                "maxItems": 64,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lengthsmm"
+          },
+          "name": {
+            "maxLength": 200,
+            "title": "Name",
+            "type": "string"
+          },
+          "odMm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1000000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Odmm"
+          }
+        },
+        "required": [
+          "name",
+          "anchors"
+        ],
+        "title": "CadRoute",
+        "type": "object"
+      },
       "CallsToday": {
         "additionalProperties": true,
         "properties": {
@@ -16337,6 +16593,41 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HarnessCad": {
+        "properties": {
+          "bundles": {
+            "items": {
+              "$ref": "#/components/schemas/CadBundle"
+            },
+            "title": "Bundles",
+            "type": "array"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadLinkInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unmatched": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unmatched",
+            "type": "array"
+          }
+        },
+        "required": [
+          "link",
+          "bundles",
+          "unmatched"
+        ],
+        "title": "HarnessCad",
         "type": "object"
       },
       "HistoryConnector": {
@@ -72745,6 +73036,164 @@
           }
         },
         "summary": "Review a system's available changes",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/harnesses/{harness_id}/cad": {
+      "delete": {
+        "description": "Lengths already taken from it stay.",
+        "operationId": "delete_harness_cad",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "harness_id",
+            "required": true,
+            "schema": {
+              "title": "Harness Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unlink a harness's CAD design",
+        "tags": [
+          "systems"
+        ]
+      },
+      "get": {
+        "description": "The linked design's cable routes against the harness's bundles. Nothing here is in the system until an edit\ntakes it.",
+        "operationId": "get_harness_cad",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "harness_id",
+            "required": true,
+            "schema": {
+              "title": "Harness Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessCad"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Compare a harness with its CAD design",
+        "tags": [
+          "systems"
+        ]
+      },
+      "put": {
+        "description": "What `prism systems link` sends, on every change and every few seconds. The system itself does not change.",
+        "operationId": "put_harness_cad",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "harness_id",
+            "required": true,
+            "schema": {
+              "title": "Harness Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CadLink"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessCad"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "Another design is live on this harness (`cad_linked_elsewhere`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send a CAD design's cable routes",
         "tags": [
           "systems"
         ]

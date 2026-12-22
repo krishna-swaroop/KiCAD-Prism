@@ -713,6 +713,46 @@ class CacheStats(TypedDict, total=True):
     window_minutes: int
 
 
+class CadAnchor(TypedDict, total=False):
+    at: list[Any] | None
+    roundMm: float | None
+
+
+class CadBundle(TypedDict, total=True):
+    bundle: str
+    lengthMm: float | None
+    odMm: float | None
+    path: list[list[float]]
+    reason: str | None
+    state: str
+
+
+class CadDesign(TypedDict, total=True):
+    id: str
+    name: str
+
+
+class CadLink(TypedDict, total=True):
+    design: CadDesign
+    routes: list[CadRoute]
+    tool: str
+
+
+class CadLinkInfo(TypedDict, total=True):
+    design: str
+    linkedBy: str
+    live: bool
+    seenAt: str
+    tool: str
+
+
+class CadRoute(TypedDict, total=False):
+    anchors: list[CadAnchor]
+    lengthsMm: list[float] | None
+    name: str
+    odMm: float | None
+
+
 class CallsToday(TypedDict, total=True):
     interactive_spent: int
     spent: int
@@ -2995,6 +3035,12 @@ class GroupWarning(TypedDict, total=True):
 
 class HTTPValidationError(TypedDict, total=False):
     detail: list[ValidationError]
+
+
+class HarnessCad(TypedDict, total=True):
+    bundles: list[CadBundle]
+    link: CadLinkInfo | None
+    unmatched: list[str]
 
 
 class HistoryConnector(TypedDict, total=True):
@@ -9069,6 +9115,14 @@ class GeneratedClient:
             query={"cascade": cascade},
         )
 
+    def delete_harness_cad(self, system_id: str, harness_id: str) -> None:
+        """Unlink a harness's CAD design"""
+        return self._request(
+            "DELETE",
+            "/api/v1/systems/{system_id}/harnesses/{harness_id}/cad",
+            path_params={"system_id": system_id, "harness_id": harness_id},
+        )
+
     def delete_inventory_source(self, source_id: str) -> None:
         """Delete Inventory Source"""
         return self._request(
@@ -9842,6 +9896,14 @@ class GeneratedClient:
         return self._request(
             "GET",
             "/api/v1/settings/git-access",
+        )
+
+    def get_harness_cad(self, system_id: str, harness_id: str) -> HarnessCad:
+        """Compare a harness with its CAD design"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/harnesses/{harness_id}/cad",
+            path_params={"system_id": system_id, "harness_id": harness_id},
         )
 
     def get_harness_output(self, system_id: str, harness_id: str, output: str, *, revision: int | None = None) -> Any:
@@ -11582,6 +11644,15 @@ class GeneratedClient:
         return self._request(
             "PUT",
             "/api/v1/supply/settings/assessment",
+            body=body,
+        )
+
+    def put_harness_cad(self, system_id: str, harness_id: str, *, body: dict[str, Any] | None = None) -> HarnessCad:
+        """Send a CAD design's cable routes"""
+        return self._request(
+            "PUT",
+            "/api/v1/systems/{system_id}/harnesses/{harness_id}/cad",
+            path_params={"system_id": system_id, "harness_id": harness_id},
             body=body,
         )
 

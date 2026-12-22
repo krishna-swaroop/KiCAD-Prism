@@ -8,8 +8,9 @@ import { StudioTabsList, StudioTabsTrigger } from "@/components/ui/studio-tabs";
 import { Tabs } from "@/components/ui/tabs";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 
-import type { Op, SystemDocument, ViewHarness, WireEnd } from "../api";
+import type { HarnessCad, Op, SystemDocument, ViewHarness, WireEnd } from "../api";
 import { AutowireDialog } from "./autowire-dialog";
+import { CadStatus } from "./cad";
 import { numberer } from "./edits";
 import { LayoutCanvas, type LayoutTool } from "./layout-canvas";
 import { layoutDraft, planned } from "./layout-edit";
@@ -24,7 +25,7 @@ export type HarnessTab = "wiring" | "layout" | "parts";
 export const harnessTab = (value: string | null): HarnessTab => (value === "layout" || value === "parts" ? value : "wiring");
 
 /** A harness: its wiring with the table under it, its layout, or its parts. */
-export function HarnessView({ document, harness, harnesses, tab, onTab, selected, pin, lit, canEdit, source, fitRequest, cancelled, onSelect, onPin, onApply, onFit, onOpen, onNew }: {
+export function HarnessView({ document, harness, harnesses, tab, onTab, selected, pin, lit, canEdit, source, cad, fitRequest, cancelled, onSelect, onPin, onApply, onFit, onOpen, onNew }: {
   document: SystemDocument;
   harness: ViewHarness;
   harnesses: ViewHarness[];
@@ -35,6 +36,8 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
   lit: ReadonlySet<string> | null;
   canEdit: boolean;
   source: OutputSource;
+  /** Null while no CAD design is linked. */
+  cad: HarnessCad | null;
   fitRequest: number;
   cancelled: number;
   onSelect: (ids: string[]) => void;
@@ -152,12 +155,13 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
             </>
           ) : null}
           {wiring ? <Button size="sm" variant={table ? "secondary" : "outline"} aria-pressed={table} title="Table (D)" onClick={() => setTable(!table)}><Table2 /> Table</Button> : null}
+          {tab === "layout" && cad ? <CadStatus harness={harness} cad={cad} canEdit={canEdit} onApply={onApply} /> : null}
           {tab === "layout" && canEdit && loose ? <Button size="sm" onClick={routeWires}><Waypoints /> {`Route ${loose} ${loose === 1 ? "wire" : "wires"}`}</Button> : null}
           <OutputsMenu harness={harness.id} source={source} />
         </div>
       </div>
       {wiring ? canvas : tab === "layout" ? (
-        <LayoutCanvas key={harness.id} document={document} harness={harness} selected={selected} lit={lit} canEdit={canEdit} fitRequest={fitRequest} cancelled={cancelled}
+        <LayoutCanvas cad={cad} key={harness.id} document={document} harness={harness} selected={selected} lit={lit} canEdit={canEdit} fitRequest={fitRequest} cancelled={cancelled}
           tool={tool} onTool={setTool} onSelect={onSelect} onPlan={run} onFit={onFit}
           onMove={(to) => onApply([{ op: "set-layout", items: Object.fromEntries(Object.entries(to).map(([id, at]) => [`${harness.id}/${id}`, { ...document.layout?.[`${harness.id}/${id}`], lx: at.x, ly: at.y }])) }])}
           onLength={(id, lengthMm) => onApply([setItems(harness, "bundles", [id], { lengthMm })])}

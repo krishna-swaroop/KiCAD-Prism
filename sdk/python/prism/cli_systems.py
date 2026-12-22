@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -217,6 +218,75 @@ def _output(client: Any, args: argparse.Namespace) -> int:
     return 0
 
 
+def _design(cad: Any, wanted: str | None) -> dict[str, Any]:
+    from .solidcraft import SolidCraftError
+
+    designs = cad.designs()
+    found = [d for d in designs if (wanted in (d["name"], d.get("path"), d["document_id"]) if wanted else d.get("active"))]
+    if not found:
+        raise SolidCraftError(f"no open design {wanted}" if wanted else "no design is open in SolidCraft")
+    return found[0]
+
+
+def _link(client: Any, args: argparse.Namespace) -> int:
+    """Follow a design until interrupted. A lost connection on either side is tried again."""
+    from .client import PrismError
+    from .solidcraft import SolidCraft, SolidCraftError
+
+    if args.unlink:
+        client.delete_harness_cad(args.system, args.harness)
+        return 0
+    cad = design = None
+    said, body, revision, sent = "", None, None, 0.0
+
+    def say(text: str) -> None:
+        nonlocal said
+        if text != said:
+            print(text, file=sys.stderr, flush=True)
+            said = text
+
+    try:
+        while True:
+            try:
+                if cad is None:
+                    cad = SolidCraft()
+                    design, revision = _design(cad, args.design), None
+                now = cad.revision(design["document_id"])
+                if now != revision:
+                    body = {"tool": "solidcraft", "design": {"id": design.get("path") or design["document_id"], "name": design["name"]},
+                            "routes": cad.routes(design["document_id"])}
+                    revision, sent = now, 0.0
+                # Said again every few seconds, so that Prism knows the design is still open.
+                if time.monotonic() - sent >= 3 or not sent:
+                    found = client.put_harness_cad(args.system, args.harness, body=body)
+                    sent = time.monotonic()
+                    count = {s: sum(b["state"] == s for b in found["bundles"]) for s in ("same", "changed", "missing")}
+                    say(f"{design['name']}: {count['same']} bundles agree, {count['changed']} differ, {count['missing']} have no route")
+            except SolidCraftError as failure:
+                if args.once:
+                    raise SystemExit(str(failure)) from failure
+                say(str(failure))
+                if cad is not None:
+                    cad.close()
+                cad = None
+                time.sleep(3)
+            except PrismError as failure:
+                # Refused for good, unlike a server that is away for a moment.
+                if args.once or failure.status in (401, 403, 404, 409, 422):
+                    raise
+                say(f"Prism: {failure}")
+                sent = 0.0
+                time.sleep(3)
+            if args.once:
+                return 0
+            time.sleep(0.3)
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        if cad is not None:
+            cad.close()
+
+
 def _delete(client: Any, args: argparse.Namespace) -> int:
     client.delete_system(args.system, if_match=_etag(client, args))
     print(f"deleted {args.system}")
@@ -262,7 +332,7 @@ def register(commands: Any) -> None:
             parser.add_argument("system", help="system id")
         if write:
             parser.add_argument("--etag", metavar="E", help="refuse if the system changed since this was read")
-        if name not in ("delete", "output"):
+        if name not in ("delete", "output", "link"):
             parser.add_argument("--json", action="store_true", help="print the raw JSON")
         parser.set_defaults(handler=handler)
         return parser
@@ -303,6 +373,11 @@ def register(commands: Any) -> None:
     output.add_argument("file", choices=("drawing.pdf", "wires.csv", "connectors.csv", "bom.csv"))
     output.add_argument("--revision", type=int, metavar="N", help="an exported revision; without it, the working copy as a draft")
     output.add_argument("-o", "--output", metavar="FILE", help="where to write it, or - for standard output")
+    link = add("link", "Follow the SolidCraft design a harness is routed in", _link)
+    link.add_argument("harness")
+    link.add_argument("--design", metavar="NAME", help="an open design's name or path; without it, the active one")
+    link.add_argument("--once", action="store_true", help="send the design once and stop")
+    link.add_argument("--unlink", action="store_true", help="forget the linked design")
     add("delete", "Delete a system", _delete, write=True)
     add("mates", "List the parts a connector mates with", _mates, system=False).add_argument("component")
     pair = add("set-pair", "Set how two connectors mate", _set_pair, system=False)

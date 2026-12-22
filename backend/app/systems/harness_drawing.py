@@ -431,9 +431,16 @@ def _wire_table(h: Mapping[str, Any]) -> Table:
         for r in outputs.wire_rows(h)])
 
 
+def _length_source(bundle: Mapping[str, Any]) -> str:
+    if bundle.get("lengthMm") is None:
+        return ""
+    measured = bundle.get("measured")
+    return outputs.TOOLS.get(measured["tool"], measured["tool"]) if measured else "Typed"
+
+
 def _bundle_table(h: Mapping[str, Any]) -> list[Table]:
     called = outputs.designators(h)
-    rows = [(b["designator"], b.get("label"), called[b["a"]], called[b["b"]], number(b.get("lengthMm")) or "Unknown", "Typed" if b.get("lengthMm") is not None else "",
+    rows = [(b["designator"], b.get("label"), called[b["a"]], called[b["b"]], number(b.get("lengthMm")) or "Unknown", _length_source(b),
              len(b["wires"]), number(b.get("diameterMm")), number(b.get("minBendMm")),
              ", ".join(" ".join(filter(None, (_title_case(c["kind"]), c.get("part"), f"{number(c['lengthMm'])} mm" if c.get("lengthMm") else "")))
                        for c in b.get("coverings") or [])) for b in h["bundles"]]

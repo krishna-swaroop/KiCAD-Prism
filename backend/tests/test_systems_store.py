@@ -20,6 +20,7 @@ from app.services import event_log
 from app.services.design_bundle.errors import DesignDataPending
 from app.services.workspace_schema_migrations import WORKSPACE_LEDGER
 from app.systems import addables
+from app.systems.cad_links import CadLinks
 from app.systems.engine import Engine, OpRefused
 from app.systems.store import (ExportBlocked, RevisionNotFound, StaleSystem, SystemInUse, SystemNotFound, SystemStore)
 from support.postgres import requires_scratch_postgres, scratch_schema
@@ -216,6 +217,45 @@ class SystemStoreTests(unittest.TestCase):
             self.assertEqual((waiting.status_code, waiting.json()["code"]), (409, "system_pending"))
             self.assertIn("retry-after", waiting.headers)
             self.assertEqual(client.get(f"{base}/bom.csv?revision=1").status_code, 200)
+
+    @unittest.skipUnless(REAL, "needs the real engine")
+    def test_a_cad_design_is_compared_and_never_changes_the_system(self) -> None:
+        system = self.make(ops=[
+            board("u1", "open"), board("u2", "open"),
+            {"op": "connect", "id": "l1", "kind": "link", "a": {"occ": "u1", "conn": "J1"}, "b": {"occ": "u2", "conn": "J1"}},
+            {"op": "add-harness", "id": "h1", "name": "Main", "links": ["l1"]},
+            {"op": "add-harness-items", "harness": "h1", "list": "bundles", "items": [{"a": "c1", "b": "c2"}]}])
+        app = FastAPI()
+        app.include_router(systems_api.router)
+        errors.install_error_handlers(app)
+        user = AuthenticatedUser(email="d@example.com", name="D", role="admin")
+        app.dependency_overrides[require_viewer] = app.dependency_overrides[require_designer] = lambda: user
+        url = f"/api/systems/{system['id']}/harnesses/h1/cad"
+
+        def link(design: str, x: float) -> dict:
+            return {"tool": "solidcraft", "design": {"id": design, "name": "Sat"},
+                    "routes": [{"name": "B1", "odMm": 6, "anchors": [{"at": [0, 0, 0]}, {"at": [x, 0, 0]}]}, {"name": "Hose", "anchors": []}]}
+
+        links = CadLinks(self.schema.connection)
+        with (patch.object(systems_api, "_store", self.store), patch.object(systems_api, "_engine", self.engine),
+              patch.object(systems_api, "_cad_links", links)):
+            client = TestClient(app)
+            self.assertIsNone(client.get(url).json()["link"])
+            sent = client.put(url, json=link("/a.sc", 223.1)).json()
+            self.assertEqual((sent["bundles"][0]["state"], sent["bundles"][0]["lengthMm"], sent["unmatched"]), ("changed", 223.1, ["Hose"]))
+            self.assertTrue(sent["link"]["live"])
+            self.assertEqual(client.put(url, json=link("/b.sc", 1)).json()["code"], "cad_linked_elsewhere")
+            self.assertEqual(client.get(url).json()["bundles"], sent["bundles"])
+            self.assertEqual(self.store.read("admin", system["id"])["etag"], system["etag"])
+            with self.schema.connection() as conn:
+                conn.execute("UPDATE ws_system_cad_links SET seen_at = now() - interval '1 minute'")
+                conn.commit()
+            self.assertFalse(client.get(url).json()["link"]["live"])
+            self.assertEqual(client.put(url, json=link("/b.sc", 50)).json()["bundles"][0]["lengthMm"], 50)
+            self.assertEqual(client.put(url, json=link("/b.sc", 1e9)).status_code, 422)
+            self.assertEqual(client.put(url.replace("h1", "h9"), json=link("/b.sc", 1)).status_code, 404)
+            self.assertEqual(client.delete(url).status_code, 204)
+            self.assertIsNone(client.get(url).json()["link"])
 
     def test_a_revision_cannot_be_changed(self) -> None:
         system = self.make(ops=[board("u1", "open")])

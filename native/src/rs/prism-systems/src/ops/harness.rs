@@ -349,7 +349,14 @@ pub(super) fn set_items(b: &mut Batch<'_>, op: &Op) -> Step {
         for id in &ids {
             let item = items.iter_mut().find(|i| i.id == *id)
                 .ok_or_else(|| reject("not-found", format!("no {id} in {list}")))?;
-            *item = patched(item, set, id)?;
+            let mut set = set.clone();
+            // Another length is no longer the one that was measured.
+            if list == "bundles" && set.get("lengthMm").is_some_and(|mm| {
+                mm.as_f64() != serde_json::to_value(&*item).ok().and_then(|i| i["lengthMm"].as_f64())
+            }) {
+                set.entry("measured").or_insert(Value::Null);
+            }
+            *item = patched(item, &set, id)?;
         }
         Ok(())
     })?;

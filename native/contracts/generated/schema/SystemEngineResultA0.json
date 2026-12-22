@@ -52,6 +52,10 @@
                 {
                     "$ref": "#/$defs/SystemNetsResult",
                     "description": "Nets found."
+                },
+                {
+                    "$ref": "#/$defs/SystemCadResult",
+                    "description": "Bundles against CAD."
                 }
             ],
             "description": "One engine answer."
@@ -254,6 +258,39 @@
                 "not": {}
             },
             "description": "The nets that match a search."
+        },
+        "SystemCadResult": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "const": "cad",
+                    "description": "The answer."
+                },
+                "bundles": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemCadBundle"
+                    },
+                    "description": "Order: the document's bundle order."
+                },
+                "unmatched": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Names of routes that belong to no bundle of this harness. Order: the design's."
+                }
+            },
+            "required": [
+                "kind",
+                "bundles",
+                "unmatched"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A harness against a CAD design."
         },
         "SystemRefusal": {
             "type": "object",
@@ -615,6 +652,74 @@
                 "not": {}
             },
             "description": "A net that matches a search."
+        },
+        "SystemCadBundle": {
+            "type": "object",
+            "properties": {
+                "bundle": {
+                    "type": "string",
+                    "description": "The bundle's id."
+                },
+                "state": {
+                    "$ref": "#/$defs/SystemCadState",
+                    "description": "How they compare."
+                },
+                "lengthMm": {
+                    "anyOf": [
+                        {
+                            "type": "number"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The route's length, mm; null unless measured."
+                },
+                "odMm": {
+                    "anyOf": [
+                        {
+                            "type": "number"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The diameter CAD draws, mm; null when it has none."
+                },
+                "path": {
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "number"
+                        }
+                    },
+                    "description": "Where the route runs, each point x, y, z in mm. Order: from the route's first anchor to its last."
+                },
+                "reason": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Why it cannot be measured: `lost-anchor`, `too-short`, `reversal` or `bend-does-not-fit`; null otherwise."
+                }
+            },
+            "required": [
+                "bundle",
+                "state",
+                "lengthMm",
+                "odMm",
+                "path",
+                "reason"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A bundle and the CAD route named after it."
         },
         "SystemViewOccurrence": {
             "type": "object",
@@ -1568,6 +1673,17 @@
             },
             "description": "Where a trace starts: a net, or a pin of a connector or part. With `conn` and `pin`, `net` is ignored."
         },
+        "SystemCadState": {
+            "type": "string",
+            "enum": [
+                "same",
+                "changed",
+                "broken",
+                "ambiguous",
+                "missing"
+            ],
+            "description": "How a bundle and its CAD route compare."
+        },
         "SystemConnector": {
             "type": "object",
             "properties": {
@@ -2188,6 +2304,10 @@
                 "lengthMm": {
                     "type": "number",
                     "description": "Its length, mm; absent when unknown."
+                },
+                "measured": {
+                    "$ref": "#/$defs/SystemMeasured",
+                    "description": "The CAD design the length came from; absent when typed."
                 },
                 "coverings": {
                     "type": "array",
@@ -3407,6 +3527,27 @@
                 "diode"
             ],
             "description": "What a node is."
+        },
+        "SystemMeasured": {
+            "type": "object",
+            "properties": {
+                "tool": {
+                    "type": "string",
+                    "description": "The CAD tool, such as `solidcraft`."
+                },
+                "design": {
+                    "type": "string",
+                    "description": "The design's name."
+                }
+            },
+            "required": [
+                "tool",
+                "design"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "The CAD design a length came from."
         },
         "SystemWireEnd": {
             "type": "object",

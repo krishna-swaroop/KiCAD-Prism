@@ -80,7 +80,9 @@ export interface HarnessEnd {
   cavities?: Record<string, { contact?: string; seal?: string }>;
 }
 export interface HarnessNode { id: string; kind: NodeKind; label?: string; part?: string; value?: string; coverings?: Fitting[] }
-export interface Bundle { id: string; a: string; b: string; label?: string; lengthMm?: number; coverings?: Fitting[] }
+/** The CAD design a length came from. */
+export interface Measured { tool: string; design: string }
+export interface Bundle { id: string; a: string; b: string; label?: string; lengthMm?: number; measured?: Measured; coverings?: Fitting[] }
 
 /** One end of a wire: a cavity, a side of a part, or for a shield the backshell. */
 export interface WireEnd { at: string; cavity?: string; land?: "backshell" | "open" }
@@ -481,3 +483,23 @@ export async function downloadHarnessOutput(systemId: string, harness: string, o
   anchor.click();
   URL.revokeObjectURL(href);
 }
+
+export interface CadBundle {
+  bundle: string;
+  /** `changed` also covers a bundle with no length yet; `missing` has no route named after it. */
+  state: "same" | "changed" | "broken" | "ambiguous" | "missing";
+  lengthMm: number | null;
+  odMm: number | null;
+  path: number[][];
+  reason: string | null;
+}
+
+/** A harness against the CAD design it is routed in. */
+export interface HarnessCad {
+  link: { tool: string; design: string; live: boolean; seenAt: string; linkedBy: string } | null;
+  bundles: CadBundle[];
+  unmatched: string[];
+}
+
+export const readHarnessCad = (systemId: string, harness: string, signal?: AbortSignal) =>
+  fetchJson<HarnessCad>(`/api/systems/${encodeURIComponent(systemId)}/harnesses/${encodeURIComponent(harness)}/cad`, { signal });

@@ -3,7 +3,7 @@
 use crate::document::Document;
 use crate::sources::{CachedBoard, Sources};
 use crate::view::{self, Filter};
-use crate::{changes, ops, revision, trace};
+use crate::{cad, changes, ops, revision, trace};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -116,7 +116,7 @@ fn hydrate_operation(operation: &mut Operation, cache: &mut BoardCache) -> Resul
         | Operation::Revision { sources, .. }
         | Operation::Trace { sources, .. }
         | Operation::Nets { sources, .. } => hydrate_sources(sources, cache),
-        Operation::Apply { sources: None, .. } => Ok(()),
+        Operation::Apply { sources: None, .. } | Operation::Cad { .. } => Ok(()),
     }
 }
 
@@ -170,6 +170,11 @@ enum Operation {
         query: String,
         limit: usize,
     },
+    Cad {
+        document: String,
+        harness: String,
+        link: String,
+    },
 }
 
 #[derive(Deserialize)]
@@ -218,6 +223,23 @@ pub fn run_with_cache(request: Value, cache: &mut BoardCache) -> Result<Value, R
     })?;
     hydrate_operation(&mut request.operation, cache).map_err(RunError::CacheMiss)?;
     Ok(execute(request.operation)?)
+}
+
+fn compared(doc: &Document, harness: &str, link: &str) -> Result<Value, InputError> {
+    let own = doc
+        .harnesses
+        .iter()
+        .find(|h| h.id == harness)
+        .ok_or_else(|| InputError {
+            field: "harness",
+            message: format!("no harness {harness}"),
+        })?;
+    let link: cad::Link = serde_json::from_str(link).map_err(|e| InputError {
+        field: "link",
+        message: format!("not a CAD link: {e}"),
+    })?;
+    let found = cad::compare(own, &link);
+    Ok(json!({ "kind": "cad", "bundles": found.bundles, "unmatched": found.unmatched }))
 }
 
 fn execute(operation: Operation) -> Result<Value, InputError> {
@@ -313,6 +335,11 @@ fn execute(operation: Operation) -> Result<Value, InputError> {
             let found = trace::search(&doc, &sources, &levels(&packages)?, &query, limit);
             json!({ "kind": "nets", "status": found.status, "nets": found.nets, "total": found.total })
         }
+        Operation::Cad {
+            document: doc,
+            harness,
+            link,
+        } => compared(&document(&doc, "document")?, &harness, &link)?,
     };
     Ok(json!({ "schema": RESULT_SCHEMA, "result": result }))
 }

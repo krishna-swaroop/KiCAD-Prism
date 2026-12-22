@@ -10,17 +10,18 @@ a revision.
 from __future__ import annotations
 
 import re
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core import errors, policy, preconditions
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
-from app.systems import addables as system_addables, engine as system_engine, harness_outputs, store as system_store
+from app.systems import addables as system_addables, cad_links, engine as system_engine, harness_outputs, store as system_store
 
 router = APIRouter(prefix="/api/systems", tags=["systems"])
 _store = system_store.SystemStore()
+_cad_links = cad_links.CadLinks()
 _engine: system_engine.Engine | None = None
 
 
@@ -398,6 +399,105 @@ def get_system_revision(system_id: str, number: int, response: Response,
 
 def _file_name(*parts: str) -> str:
     return "-".join(filter(None, (re.sub(r"[^A-Za-z0-9]+", "-", part).strip("-") for part in parts)))
+
+
+Coordinate = Annotated[float, Field(ge=-1e6, le=1e6, allow_inf_nan=False)]
+Millimetres = Annotated[float, Field(gt=0, le=1e6, allow_inf_nan=False)]
+
+
+class CadAnchor(BaseModel):
+    #: Where it is, x, y and z in mm; null when the tool lost the part it was on.
+    at: tuple[Coordinate, Coordinate, Coordinate] | None = None
+    #: The bend the cable rounds this corner with, instead of passing through it.
+    roundMm: Millimetres | None = None
+
+
+class CadRoute(BaseModel):
+    #: The bundle it routes: `B4`, or `h1/b4`.
+    name: str = Field(max_length=200)
+    odMm: Millimetres | None = None
+    #: Each span's length, when the tool cuts the cable to length.
+    lengthsMm: list[Millimetres] | None = Field(default=None, max_length=64)
+    anchors: list[CadAnchor] = Field(max_length=64)
+
+
+class CadDesign(BaseModel):
+    #: What tells this design from another: its path, or an id while it has never been saved.
+    id: str = Field(min_length=1, max_length=2000)
+    name: str = Field(min_length=1, max_length=400)
+
+
+class CadLink(BaseModel):
+    tool: Literal["solidcraft"]
+    design: CadDesign
+    routes: list[CadRoute] = Field(max_length=1000)
+
+
+class CadLinkInfo(BaseModel):
+    tool: str
+    #: The design's name.
+    design: str
+    #: The design is open and being followed now.
+    live: bool
+    seenAt: str
+    linkedBy: str
+
+
+class CadBundle(BaseModel):
+    bundle: str
+    #: `changed` also covers a bundle with no length yet; `missing` has no route named after it.
+    state: Literal["same", "changed", "broken", "ambiguous", "missing"]
+    lengthMm: float | None
+    odMm: float | None
+    path: list[list[float]]
+    reason: str | None
+
+
+class HarnessCad(BaseModel):
+    #: Null when no design is linked.
+    link: CadLinkInfo | None
+    bundles: list[CadBundle]
+    #: Routes named after no bundle of this harness.
+    unmatched: list[str]
+
+
+def _harness_cad(document: dict[str, Any], system_id: str, harness_id: str) -> dict[str, Any]:
+    found = _cad_links.read(system_id, harness_id)
+    if found is None:
+        return {"link": None, "bundles": [], "unmatched": []}
+    link = found.pop("link")
+    return {"link": {**found, "tool": link["tool"], "design": link["design"]["name"]},
+            **_engine_service().cad(document, harness_id, link)}
+
+
+def _harness_document(role: Any, system_id: str, harness_id: str) -> dict[str, Any]:
+    document = _store.read(role, system_id)["document"]
+    if not any(h["id"] == harness_id for h in document.get("harnesses") or []):
+        raise harness_outputs.HarnessNotFound("No such harness in this system")
+    return document
+
+
+@router.get("/{system_id}/harnesses/{harness_id}/cad", response_model=HarnessCad, summary="Compare a harness with its CAD design")
+def get_harness_cad(system_id: str, harness_id: str, user: AuthenticatedUser = Depends(require_viewer)):
+    """The linked design's cable routes against the harness's bundles. Nothing here is in the system until an edit
+    takes it."""
+    return _harness_cad(_harness_document(user.role, system_id, harness_id), system_id, harness_id)
+
+
+@router.put("/{system_id}/harnesses/{harness_id}/cad", response_model=HarnessCad, summary="Send a CAD design's cable routes",
+            responses={409: {"description": "Another design is live on this harness (`cad_linked_elsewhere`)."}})
+def put_harness_cad(system_id: str, harness_id: str, body: CadLink, user: AuthenticatedUser = Depends(require_designer)):
+    """What `prism systems link` sends, on every change and every few seconds. The system itself does not change."""
+    document = _harness_document(user.role, system_id, harness_id)
+    _cad_links.write(system_id, harness_id, body.model_dump(mode="json", exclude_none=True), actor=user.email)
+    return _harness_cad(document, system_id, harness_id)
+
+
+@router.delete("/{system_id}/harnesses/{harness_id}/cad", status_code=204, summary="Unlink a harness's CAD design")
+def delete_harness_cad(system_id: str, harness_id: str, user: AuthenticatedUser = Depends(require_designer)):
+    """Lengths already taken from it stay."""
+    _harness_document(user.role, system_id, harness_id)
+    _cad_links.remove(system_id, harness_id)
 
 
 @router.get("/{system_id}/harnesses/{harness_id}/{output}", response_class=Response, summary="Download a harness output",

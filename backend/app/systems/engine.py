@@ -402,6 +402,11 @@ class Engine:
         return {"status": found["status"], "retryAfterSeconds": _retry_after(found["status"]), "nets": found["nets"],
                 "total": found["total"]}
 
+    def cad(self, document: Mapping[str, Any], harness_id: str, link: Mapping[str, Any]) -> dict[str, Any]:
+        """Each bundle of the harness against the CAD route named after it."""
+        found = self._ask({"kind": "cad", "document": _text(document), "harness": harness_id, "link": _text(link)})
+        return {"bundles": found["bundles"], "unmatched": found["unmatched"]}
+
     def revision(self, document: Mapping[str, Any], system_id: str, *, role: Role) -> dict[str, Any]:
         """What exporting ``document`` would freeze: its whole ``view``, the systems it ``contains`` at any depth,
         and the ``blockers``. Someone who cannot see a board cannot export: the revision would lack it."""

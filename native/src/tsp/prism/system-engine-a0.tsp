@@ -652,6 +652,21 @@ model SystemNetsOperation {
   limit: int32;
 }
 
+/** Compare a harness's bundles with the cable routes of a CAD design. */
+model SystemCadOperation {
+  /** The operation. */
+  kind: "cad";
+
+  /** The `prism.system.v5` document as JSON text. */
+  document: string;
+
+  /** The harness's id. */
+  harness: string;
+
+  /** The design as `prism systems link` sent it, as JSON text. */
+  link: string;
+}
+
 /** One engine operation. */
 @oneOf
 union SystemOperation {
@@ -672,6 +687,9 @@ union SystemOperation {
 
   /** Find nets. */
   nets: SystemNetsOperation,
+
+  /** Compare with CAD. */
+  cad: SystemCadOperation,
 }
 
 /** The input of `prism-kicad system --request`. */
@@ -1179,6 +1197,15 @@ model SystemHarnessNode {
   assembly: int32;
 }
 
+/** The CAD design a length came from. */
+model SystemMeasured {
+  /** The CAD tool, such as `solidcraft`. */
+  tool: string;
+
+  /** The design's name. */
+  design: string;
+}
+
 /** A run between two ends or nodes. */
 model SystemHarnessBundle {
   /** Its id, unique in the harness. */
@@ -1198,6 +1225,9 @@ model SystemHarnessBundle {
 
   /** Its length, mm; absent when unknown. */
   lengthMm?: float64;
+
+  /** The CAD design the length came from; absent when typed. */
+  measured?: SystemMeasured;
 
   /** Sleeves, braids and tapes, in the author's order; absent when none. */
   coverings?: SystemHarnessFitting[];
@@ -2141,6 +2171,57 @@ model SystemNetsResult {
   total: int32;
 }
 
+/** How a bundle and its CAD route compare. */
+enum SystemCadState {
+  /** The lengths agree. */
+  same,
+
+  /** The route's length is not the bundle's, or the bundle has none. */
+  changed,
+
+  /** The route cannot be measured. */
+  broken,
+
+  /** Several routes have the bundle's name. */
+  ambiguous,
+
+  /** No route has the bundle's name. */
+  missing,
+}
+
+/** A bundle and the CAD route named after it. */
+model SystemCadBundle {
+  /** The bundle's id. */
+  bundle: string;
+
+  /** How they compare. */
+  state: SystemCadState;
+
+  /** The route's length, mm; null unless measured. */
+  lengthMm: float64 | null;
+
+  /** The diameter CAD draws, mm; null when it has none. */
+  odMm: float64 | null;
+
+  /** Where the route runs, each point x, y, z in mm. Order: from the route's first anchor to its last. */
+  path: float64[][];
+
+  /** Why it cannot be measured: `lost-anchor`, `too-short`, `reversal` or `bend-does-not-fit`; null otherwise. */
+  reason: string | null;
+}
+
+/** A harness against a CAD design. */
+model SystemCadResult {
+  /** The answer. */
+  kind: "cad";
+
+  /** Order: the document's bundle order. */
+  bundles: SystemCadBundle[];
+
+  /** Names of routes that belong to no bundle of this harness. Order: the design's. */
+  unmatched: string[];
+}
+
 /** One engine answer. */
 @oneOf
 union SystemResult {
@@ -2164,6 +2245,9 @@ union SystemResult {
 
   /** Nets found. */
   nets: SystemNetsResult,
+
+  /** Bundles against CAD. */
+  cad: SystemCadResult,
 }
 
 /** What `prism-kicad system` prints on stdout. */

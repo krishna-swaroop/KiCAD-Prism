@@ -167,6 +167,7 @@ Tables are the default output. Add `--json` to print the API's response instead,
 | `prism systems apply <system> <plan> [--dry-run] [--etag E]` | applies a JSON file of edits (or `-` for stdin) to a system's working copy, all or nothing |
 | `prism systems export <system> [--label L]` | exports a system as its next revision; `prism systems revisions <system>` lists them |
 | `prism systems output <system> <harness> <file> [--revision N] [-o FILE]` | downloads a harness's `drawing.pdf`, `wires.csv`, `connectors.csv` or `bom.csv`; without `--revision`, the working copy marked as a draft |
+| `prism systems link <system> <harness> [--design NAME] [--once]` | follows the SolidCraft design a harness is routed in and shows its cable lengths in Prism; a route belongs to the bundle it is named after, such as `B4`. In SolidCraft, turn on **Preferences > Assistant > Agents through MCP > Let AI agents connect** first |
 | `prism events [--after N] [--follow]` | prints the event log; `--follow` keeps polling |
 | `prism job <id> [--wait]` | shows a job |
 

@@ -611,3 +611,35 @@ fn an_end_comes_back_with_its_link_under_its_own_id() {
     );
     assert_eq!(back["harnesses"], both["harnesses"]);
 }
+
+#[test]
+fn a_measured_length_says_so_until_another_is_typed() {
+    let doc = done(
+        &wired(),
+        &json!([
+            add("bundles", &json!([{ "a": "c1", "b": "c2" }])),
+            set(
+                "bundles",
+                &json!(["b1"]),
+                &json!({ "lengthMm": 220.5, "measured": { "tool": "solidcraft", "design": "Sat" } })
+            )
+        ]),
+    );
+    let measured = |doc: &Value| doc["harnesses"][0]["bundles"][0]["measured"]["design"].clone();
+    assert_eq!(measured(&doc), "Sat");
+    assert_eq!(view(&doc).harnesses[0].wires[0].cut_mm, Some(220.5));
+    let same = done(
+        &doc,
+        &json!([set(
+            "bundles",
+            &json!(["b1"]),
+            &json!({ "lengthMm": 220.5, "label": "Trunk" })
+        )]),
+    );
+    assert_eq!(measured(&same), "Sat");
+    let typed = done(
+        &doc,
+        &json!([set("bundles", &json!(["b1"]), &json!({ "lengthMm": 200 }))]),
+    );
+    assert_eq!(measured(&typed), Value::Null);
+}

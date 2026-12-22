@@ -166,8 +166,19 @@ pub struct Bundle {
     pub label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub length_mm: Option<f64>,
+    /// Where `lengthMm` was measured; none when someone typed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured: Option<Measured>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub coverings: Vec<Fitting>,
+}
+
+/// The CAD design a length came from.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Measured {
+    pub tool: String,
+    pub design: String,
 }
 
 /// How a wire finishes at a connector without taking a cavity.

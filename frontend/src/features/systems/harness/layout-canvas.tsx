@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 
-import type { Op, SystemDocument, ViewHarness } from "../api";
+import type { HarnessCad, Op, SystemDocument, ViewHarness } from "../api";
 import { fitHarness } from "../use-system";
 import { useSvgViewport } from "../use-svg-viewport";
 import { preview } from "../working-copy";
@@ -37,8 +37,8 @@ const HALO = { paintOrder: "stroke", strokeWidth: 5, strokeLinejoin: "round" } a
 const SHADE = [0.95, 0.7, 0.82, 0.62];
 
 /** The harness as laid out. Runs are drawn from anything to anything; what they would make shows while they are drawn. */
-export function LayoutCanvas({ document, harness, selected, lit, canEdit, fitRequest, cancelled, tool, actions, onTool, onSelect, onMove, onPlan, onLength, onFit }: {
-  document: SystemDocument; harness: ViewHarness; selected: string[]; lit: ReadonlySet<string> | null; canEdit: boolean; fitRequest: number; cancelled: number;
+export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, fitRequest, cancelled, tool, actions, onTool, onSelect, onMove, onPlan, onLength, onFit }: {
+  document: SystemDocument; harness: ViewHarness; cad: HarnessCad | null; selected: string[]; lit: ReadonlySet<string> | null; canEdit: boolean; fitRequest: number; cancelled: number;
   tool: LayoutTool; /** Beside the tools: what can be done with the selection. */ actions: ReactNode;
   onTool: (tool: LayoutTool) => void; onSelect: (ids: string[]) => void; onMove: (to: Record<string, Point>) => void;
   onPlan: (plan: { ops: Op[]; id: string }) => void; onLength: (bundle: string, mm: number | null) => void; onFit: () => void;
@@ -294,13 +294,15 @@ export function LayoutCanvas({ document, harness, selected, lit, canEdit, fitReq
             const angle = degrees(way.x < 0 ? { x: -way.x, y: -way.y } : way);
             const clear = width / 2 + 9 + (b.coverings?.length ? 2 + b.coverings.length * 2 : 0);
             // A short run says less, so that its label keeps clear of what is at its ends.
-            const length = b.lengthMm === undefined ? "No length" : `${mm(b.lengthMm)} mm`;
+            const own = b.lengthMm === undefined ? "No length" : `${mm(b.lengthMm)} mm`;
+            const routed = cad?.bundles.find((c) => c.bundle === b.id && c.state === "changed")?.lengthMm ?? null;
+            const length = routed === null ? own : b.lengthMm === undefined ? `${mm(routed)} mm` : `${mm(b.lengthMm)} → ${mm(routed)} mm`;
             const room = Math.hypot(to.x - from.x, to.y - from.y) - 70;
             const rest = [`  ${b.designator} · ${b.wires.length} ${b.wires.length === 1 ? "wire" : "wires"}`, `  ${b.designator}`].find((t) => (length.length + t.length) * 6.2 <= room) ?? "";
             return (
               <text key={b.id} data-item={b.id} transform={`translate(${(from.x + to.x) / 2} ${(from.y + to.y) / 2}) rotate(${angle})`} y={-clear} fontSize={12} textAnchor="middle" style={HALO}
                 opacity={dimmed(b.wires)} className="cursor-pointer select-none stroke-background tabular-nums">
-                <tspan className={b.lengthMm === undefined ? "fill-warning font-medium" : "fill-foreground font-medium"}>{length}</tspan>
+                <tspan className={cn("font-medium", routed !== null ? "fill-primary" : b.lengthMm === undefined ? "fill-warning" : "fill-foreground")}>{length}</tspan>
                 <tspan className="fill-muted-foreground">{rest}</tspan>
               </text>
             );

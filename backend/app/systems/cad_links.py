@@ -1,0 +1,49 @@
+"""The CAD design each harness is routed in, as ``prism systems link`` last read it."""
+
+from __future__ import annotations
+
+from typing import Any, Callable, ContextManager, Mapping
+
+from psycopg.types.json import Jsonb
+
+from app.core import errors
+from app.services.workspace_connection import connect as workspace_connection
+
+#: A design not heard from for this long is no longer open, or its companion has stopped.
+LIVE_SECONDS = 10
+
+
+class LinkedElsewhere(errors.Conflict):
+    code = "cad_linked_elsewhere"
+
+
+class CadLinks:
+    def __init__(self, connect: Callable[[], ContextManager[Any]] = workspace_connection) -> None:
+        self._connect = connect
+
+    def read(self, system_id: str, harness_id: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT link, linked_by, seen_at, seen_at > now() - make_interval(secs => %s) AS live"
+                " FROM ws_system_cad_links WHERE system_id = %s AND harness_id = %s",
+                (LIVE_SECONDS, system_id, harness_id)).fetchone()
+        return None if row is None else {"link": dict(row["link"]), "live": bool(row["live"]), "linkedBy": row["linked_by"],
+                                         "seenAt": row["seen_at"].isoformat()}
+
+    def write(self, system_id: str, harness_id: str, link: Mapping[str, Any], *, actor: str) -> None:
+        """Keep ``link`` as the harness's design. Refused while another design is live on it."""
+        with self._connect() as conn:
+            stored = conn.execute(
+                "INSERT INTO ws_system_cad_links AS l (system_id, harness_id, design_id, link, linked_by)"
+                " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (system_id, harness_id) DO UPDATE"
+                " SET design_id = excluded.design_id, link = excluded.link, linked_by = excluded.linked_by, seen_at = now()"
+                " WHERE l.design_id = excluded.design_id OR l.seen_at <= now() - make_interval(secs => %s) RETURNING 1",
+                (system_id, harness_id, link["design"]["id"], Jsonb(dict(link)), actor, LIVE_SECONDS)).fetchone()
+            conn.commit()
+        if stored is None:
+            raise LinkedElsewhere("Another CAD design is linked to this harness")
+
+    def remove(self, system_id: str, harness_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM ws_system_cad_links WHERE system_id = %s AND harness_id = %s", (system_id, harness_id))
+            conn.commit()

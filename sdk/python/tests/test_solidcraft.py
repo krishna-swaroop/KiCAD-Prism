@@ -1,0 +1,88 @@
+"""Reading SolidCraft over its MCP server, against a stand-in that answers the same way."""
+
+from __future__ import annotations
+
+import io
+import json
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from prism import Client, cli, solidcraft  # noqa: E402
+
+STAND_IN = '''
+import json, sys
+DESIGNS = {"documents": [{"document_id": "d1", "name": "Bracket", "path": None, "active": False},
+                         {"document_id": "d2", "name": "Sat", "path": "/cad/sat.sc", "active": True}]}
+ROUTES = {"routes": [{"route": "r1", "name": "B1", "od": 6, "lengths": None, "anchors": [
+    {"at": [0, 0, 0], "round": False}, {"at": [50, 0, 0], "radius": 20, "round": True},
+    {"at": [50, 9, 0], "radius": 20, "round": False}, {"state": "broken"}]}]}
+for line in sys.stdin:
+    ask = json.loads(line)
+    if "id" not in ask:
+        continue
+    params = ask["params"]
+    if ask["method"] == "initialize":
+        result = {}
+    else:
+        name = params["arguments"].get("id")
+        data = {"revision": 7} if params["name"] == "inspect_design" else {"document.list": DESIGNS, "route.list": ROUTES}[name]
+        result = {"content": [{"type": "text", "text": json.dumps(data)}] + EXTRA}
+    print(json.dumps({"jsonrpc": "2.0", "method": "notifications/progress"}))
+    print(json.dumps({"jsonrpc": "2.0", "id": ask["id"], "result": result}), flush=True)
+'''
+
+
+class SolidCraftTests(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+
+    def command(self, extra: str = "[]") -> list[str]:
+        script = self.folder / "stand_in.py"
+        script.write_text(f"EXTRA = {extra}\n{STAND_IN}")
+        return [sys.executable, str(script)]
+
+    def test_a_route_is_read_as_its_corners(self) -> None:
+        cad = solidcraft.SolidCraft(self.command())
+        self.addCleanup(cad.close)
+        self.assertEqual(cad.revision("d2"), 7)
+        self.assertEqual(cad.routes("d2"), [{"name": "B1", "odMm": 6, "lengthsMm": None, "anchors": [
+            {"at": [0, 0, 0], "roundMm": None}, {"at": [50, 0, 0], "roundMm": 20},
+            {"at": [50, 9, 0], "roundMm": None}, {"at": None, "roundMm": None}]}])
+
+    def test_a_session_without_the_app_is_not_taken_for_an_empty_design(self) -> None:
+        cad = solidcraft.SolidCraft(self.command('[{"type": "text", "text": "running headless"}]'))
+        self.addCleanup(cad.close)
+        with self.assertRaisesRegex(solidcraft.SolidCraftError, "Let AI agents connect"):
+            cad.designs()
+
+    def test_link_once_sends_the_active_design(self) -> None:
+        calls = []
+
+        def transport(method, url, headers, body):
+            calls.append((method, url, json.loads(body)))
+            answer = {"link": {}, "bundles": [{"state": "changed"}, {"state": "missing"}], "unmatched": []}
+            return 200, {"content-type": "application/json"}, json.dumps(answer).encode()
+
+        opened = solidcraft.SolidCraft(self.command())
+        error = io.StringIO()
+        client = Client("https://prism.example", token="t", transport=transport)
+        with (patch.object(solidcraft, "SolidCraft", lambda: opened), patch.object(cli, "Client", lambda: client),
+              redirect_stderr(error), redirect_stdout(io.StringIO())):
+            code = cli.main(["systems", "link", "sys_1", "h1", "--once"])
+        self.assertEqual(code, 0)
+        (method, url, body), = calls
+        self.assertEqual((method, url.split("/systems/")[1]), ("PUT", "sys_1/harnesses/h1/cad"))
+        self.assertEqual((body["design"], len(body["routes"])), ({"id": "/cad/sat.sc", "name": "Sat"}, 1))
+        self.assertIn("Sat: 0 bundles agree, 1 differ, 1 have no route", error.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

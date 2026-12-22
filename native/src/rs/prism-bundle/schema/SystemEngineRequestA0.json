@@ -48,6 +48,10 @@
                 {
                     "$ref": "#/$defs/SystemNetsOperation",
                     "description": "Find nets."
+                },
+                {
+                    "$ref": "#/$defs/SystemCadOperation",
+                    "description": "Compare with CAD."
                 }
             ],
             "description": "One engine operation."
@@ -282,6 +286,38 @@
                 "not": {}
             },
             "description": "Find nets by any name they go by, or by a pin."
+        },
+        "SystemCadOperation": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "const": "cad",
+                    "description": "The operation."
+                },
+                "document": {
+                    "type": "string",
+                    "description": "The `prism.system.v5` document as JSON text."
+                },
+                "harness": {
+                    "type": "string",
+                    "description": "The harness's id."
+                },
+                "link": {
+                    "type": "string",
+                    "description": "The design as `prism systems link` sent it, as JSON text."
+                }
+            },
+            "required": [
+                "kind",
+                "document",
+                "harness",
+                "link"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Compare a harness's bundles with the cable routes of a CAD design."
         },
         "SystemNesting": {
             "type": "object",

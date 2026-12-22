@@ -7,9 +7,10 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 
-import { connectionName, type Op, type SystemDocument, type TraceStart, type ViewBundle, type ViewCable, type ViewEnd, type ViewHarness, type ViewNode, type ViewWire, type WireEnd } from "../api";
+import { connectionName, type HarnessCad, type Op, type SystemDocument, type TraceStart, type ViewBundle, type ViewCable, type ViewEnd, type ViewHarness, type ViewNode, type ViewWire, type WireEnd } from "../api";
 import { Fact, Head, Item, Row, Section, Title } from "../rail-parts";
 import { endName } from "../sheet/rules";
+import { cadProblem, toolName } from "./cad";
 import { ColourField, ChoiceField, Fittings, NumberField, PartField, PartList, TextField } from "./fields";
 import {
   COVERINGS, END_NAMES, NODE_NAMES, common, designator, endOf, endTitle, items, leaf, mm, nodeOf, parsePoint, pinOf, pointKey, pointName, refusal, setItems, unconnected, wiresAt,
@@ -19,6 +20,7 @@ import { WireSwatch } from "./wire-table";
 interface RailProps {
   document: SystemDocument;
   harness: ViewHarness;
+  cad: HarnessCad | null;
   selected: string[];
   pin: string | null;
   canEdit: boolean;
@@ -310,13 +312,16 @@ function NodePanel({ harness, node, canEdit, onSelect, onApply, onDelete }: Rail
   );
 }
 
-function BundlePanel({ harness, bundle, canEdit, onSelect, onApply, onDelete }: RailProps & { bundle: ViewBundle }) {
+function BundlePanel({ harness, bundle, cad, canEdit, onSelect, onApply, onDelete }: RailProps & { bundle: ViewBundle }) {
   const set = (patch: object) => onApply([setItems(harness, "bundles", [bundle.id], patch)]);
+  const routed = cad?.bundles.find((b) => b.bundle === bundle.id);
   return (
     <>
       <Head name={bundle.designator} kind={`Bundle, ${designator(bundle.a)} – ${designator(bundle.b)}`} onDelete={canEdit ? () => onDelete([bundle.id]) : undefined} />
       <Section>
         <NumberField label="Length" unit="mm" value={bundle.lengthMm} inherited="Unknown" disabled={!canEdit} onSave={(lengthMm) => set({ lengthMm })} />
+        {bundle.measured ? <Fact label="Source">{`${toolName(bundle.measured.tool)} · ${bundle.measured.design}`}</Fact> : null}
+        {routed && routed.state !== "same" ? <Fact label="In CAD">{routed.lengthMm === null ? cadProblem(routed) : length(routed.lengthMm)}</Fact> : null}
         <Fact label="Diameter">{length(bundle.diameterMm)}</Fact>
         <Fact label="Min. bend">{length(bundle.minBendMm)}</Fact>
         <TextField label="Label" value={bundle.label} disabled={!canEdit} onSave={(label) => set({ label })} />

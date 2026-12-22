@@ -16,6 +16,7 @@ import { AddPalette } from "./add-palette";
 import { freeName, nextId, usedIds, type Op, type SystemAddable, type SystemDocument } from "./api";
 import { ChangeReview } from "./change-review";
 import { ExportDialog } from "./export-dialog";
+import { useHarnessCad } from "./harness/cad";
 import { HarnessRail } from "./harness/harness-rail";
 import { harnessTab, HarnessView, type HarnessTab } from "./harness/harness-view";
 import { deleteOps as deleteItems, pointKey, selectedItems } from "./harness/model";
@@ -98,6 +99,7 @@ export function SystemPage({ user }: { user: User | null }) {
 
   const open = params.get("harness");
   const harness = view?.harnesses.find((h) => h.id === open) ?? null;
+  const cad = useHarnessCad(systemId, harness?.id ?? null, record?.etag ?? null);
   const picked = harness ? selectedItems(selected, harness.id) : [];
   const wiresLit = useMemo(() => (trace && harness ? harnessTrace(trace.segments, harness.id) ?? new Set<string>() : null), [trace, harness]);
 
@@ -227,7 +229,7 @@ export function SystemPage({ user }: { user: User | null }) {
           {harness ? (
             <HarnessView document={document} harness={harness} harnesses={view.harnesses} tab={harnessTab(params.get("hview"))}
               onTab={(tab: HarnessTab) => change({ hview: tab === "wiring" ? null : tab }, true)} selected={picked} pin={pin} lit={wiresLit} canEdit={canEdit}
-              source={{ systemId, revision: record.latestRevision?.number ?? null, edited: record.unexportedChanges, unsaved: saving || failure !== null }}
+              cad={cad} source={{ systemId, revision: record.latestRevision?.number ?? null, edited: record.unexportedChanges, unsaved: saving || failure !== null }}
               fitRequest={fit} cancelled={cancelled} onSelect={pickItems} onPin={(point) => { select(point ? `${harness.id}/${point.at}` : null); setPin(point && pointKey(point)); }}
               onApply={copy.apply} onFit={() => setFit((n) => n + 1)} onOpen={openHarness} onNew={freeLinks(document).length ? () => setCreating(true) : undefined} />
           ) : (
@@ -272,7 +274,7 @@ export function SystemPage({ user }: { user: User | null }) {
             {request ? (
               <TracePanel request={request} trace={trace} error={untraced} onSelect={show} onTrace={follow} onClose={() => follow(null)} />
             ) : harness ? (
-              <HarnessRail document={document} harness={harness} selected={picked} pin={pin} canEdit={canEdit} onSelect={pickItems}
+              <HarnessRail document={document} harness={harness} cad={cad} selected={picked} pin={pin} canEdit={canEdit} onSelect={pickItems}
                 onPin={(point) => { select(point ? `${harness.id}/${point.at}` : null); setPin(point && pointKey(point)); }} onApply={copy.apply}
                 onTrace={(start) => follow({ start, through: [] })} onDelete={removeItems} onOpenLink={(id) => closeHarness(id)}
                 onDeleteHarness={() => { copy.apply([{ op: "remove-harness", id: harness.id }]); closeHarness(); }} />
