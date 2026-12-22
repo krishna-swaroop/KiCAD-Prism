@@ -252,6 +252,9 @@ class SystemStoreTests(unittest.TestCase):
                 conn.commit()
             self.assertFalse(client.get(url).json()["link"]["live"])
             self.assertEqual(client.put(url, json=link("/b.sc", 50)).json()["bundles"][0]["lengthMm"], 50)
+            drawn = link("/b.sc", 1)
+            drawn["routes"] = [{"name": "b1", "curves": [{"from": [0, 0, 0], "to": [9, 0, 0], "lengthMm": 12.5}]}]
+            self.assertEqual(client.put(url, json=drawn).json()["bundles"][0]["lengthMm"], 12.5)
             self.assertEqual(client.put(url, json=link("/b.sc", 1e9)).status_code, 422)
             self.assertEqual(client.put(url.replace("h1", "h9"), json=link("/b.sc", 1)).status_code, 404)
             self.assertEqual(client.delete(url).status_code, 204)

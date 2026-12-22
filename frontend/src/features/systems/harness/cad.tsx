@@ -12,7 +12,7 @@ const TOOLS: Record<string, string> = { solidcraft: "SolidCraft" };
 export const toolName = (tool: string) => TOOLS[tool] ?? tool;
 
 /** Why a bundle has no length in CAD, in a few words. */
-export const cadProblem = (b: CadBundle) => ({ "lost-anchor": "Route lost its part", "too-short": "Route has one point", reversal: "Route doubles back", "bend-does-not-fit": "Bend does not fit" })[b.reason ?? ""]
+export const cadProblem = (b: CadBundle) => ({ "lost-anchor": "Route lost its part", "too-short": "Route has one point", reversal: "Route doubles back", "bend-does-not-fit": "Bend does not fit", "not-one-path": "Not one path" })[b.reason ?? ""]
   ?? (b.state === "ambiguous" ? "Two routes" : b.state === "missing" ? "No route" : "Cannot measure");
 
 /** The CAD design the harness is routed in, followed closely while it is open. */

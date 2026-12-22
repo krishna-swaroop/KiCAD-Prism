@@ -4105,6 +4105,69 @@
         "title": "CadBundle",
         "type": "object"
       },
+      "CadCurve": {
+        "properties": {
+          "from": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              }
+            ],
+            "title": "From",
+            "type": "array"
+          },
+          "lengthMm": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 1000000.0,
+            "title": "Lengthmm",
+            "type": "number"
+          },
+          "to": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              }
+            ],
+            "title": "To",
+            "type": "array"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "lengthMm"
+        ],
+        "title": "CadCurve",
+        "type": "object"
+      },
       "CadDesign": {
         "properties": {
           "id": {
@@ -4190,11 +4253,21 @@
       "CadRoute": {
         "properties": {
           "anchors": {
+            "default": [],
             "items": {
               "$ref": "#/components/schemas/CadAnchor"
             },
             "maxItems": 64,
             "title": "Anchors",
+            "type": "array"
+          },
+          "curves": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CadCurve"
+            },
+            "maxItems": 256,
+            "title": "Curves",
             "type": "array"
           },
           "lengthsMm": {
@@ -4234,8 +4307,7 @@
           }
         },
         "required": [
-          "name",
-          "anchors"
+          "name"
         ],
         "title": "CadRoute",
         "type": "object"

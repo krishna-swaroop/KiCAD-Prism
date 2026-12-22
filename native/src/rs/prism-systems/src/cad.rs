@@ -1,6 +1,6 @@
 //! What a CAD tool says of a harness's cables, against the bundles the harness has.
 //!
-//! The tool sends each cable route as its anchors. A route belongs to the bundle it is named
+//! The tool sends each cable route as its anchors, or a drawn path as its curves. A route belongs to the bundle it is named
 //! after (`B4` or `h1/b4`). Nothing here changes the document: taking a length is an edit.
 
 use crate::harness::{Bundle, Harness};
@@ -12,6 +12,8 @@ type Point = [f64; 3];
 const SAME_MM: f64 = 0.05;
 /// A turn closer to straight back than this has no arc, radians.
 const REVERSAL: f64 = 1e-3;
+/// Curves whose ends are closer than this meet, mm.
+const MEET_MM: f64 = 0.01;
 
 /// A CAD design as `prism systems link` sends it.
 #[derive(Debug, Deserialize)]
@@ -31,7 +33,19 @@ pub struct Route {
     /// The length of each span, when the tool cuts the cable to length.
     #[serde(default)]
     pub lengths_mm: Option<Vec<f64>>,
+    #[serde(default)]
     pub anchors: Vec<Anchor>,
+    /// A drawn path's curves, in any order and direction, instead of anchors.
+    #[serde(default)]
+    pub curves: Vec<Curve>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Curve {
+    pub from: Point,
+    pub to: Point,
+    pub length_mm: f64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -97,8 +111,44 @@ fn turn(a: Point, b: Point, c: Point) -> f64 {
     (dot / (u * v)).clamp(-1.0, 1.0).acos()
 }
 
+/// The curves end to end as one path, from the end that comes first in the list; none when
+/// they branch, close on themselves or leave a gap.
+fn joined(curves: &[Curve]) -> Option<Vec<Point>> {
+    let meet = |a: Point, b: Point| distance(a, b) <= MEET_MM;
+    let ends = |p: Point| {
+        let all = curves.iter().flat_map(|c| [c.from, c.to]);
+        all.filter(|q| meet(p, *q)).count()
+    };
+    let start = curves
+        .iter()
+        .flat_map(|c| [c.from, c.to])
+        .find(|p| ends(*p) == 1)?;
+    let mut path = vec![start];
+    let mut left: Vec<&Curve> = curves.iter().collect();
+    while !left.is_empty() {
+        let at = path[path.len() - 1];
+        if path.len() > 1 && ends(at) != 2 {
+            return None;
+        }
+        let next = left
+            .iter()
+            .position(|c| meet(at, c.from) || meet(at, c.to))?;
+        let curve = left.swap_remove(next);
+        path.push(if meet(at, curve.from) {
+            curve.to
+        } else {
+            curve.from
+        });
+    }
+    Some(path)
+}
+
 /// The route's length and corners, or why it has none.
 fn measure(route: &Route) -> Result<(f64, Vec<Point>), &'static str> {
+    if !route.curves.is_empty() {
+        let path = joined(&route.curves).ok_or("not-one-path")?;
+        return Ok((route.curves.iter().map(|c| c.length_mm).sum(), path));
+    }
     let path: Vec<Point> = route
         .anchors
         .iter()
@@ -263,6 +313,40 @@ mod tests {
             ),
             Some("bend-does-not-fit")
         );
+    }
+
+    #[test]
+    fn drawn_curves_make_one_path_in_any_order_and_direction() {
+        let curve = |from: [f64; 3], to: [f64; 3], mm: f64| json!({ "from": from, "to": to, "lengthMm": mm });
+        let (a, b, c, d) = (
+            [0.0; 3],
+            [80.0, 0.0, 0.0],
+            [100.0, 20.0, 0.0],
+            [100.0, 100.0, 0.0],
+        );
+        let drawn = |curves: serde_json::Value| {
+            of(json!([{ "name": "B2", "curves": curves }]))
+                .bundles
+                .remove(1)
+        };
+        let path = drawn(json!([
+            curve(a, b, 80.0),
+            curve(d, c, 80.0),
+            curve(b, c, 31.416)
+        ]));
+        assert_eq!((path.length_mm, path.path), (Some(191.4), vec![a, b, c, d]));
+        let none = |curves| assert_eq!(drawn(curves).reason, Some("not-one-path"));
+        none(json!([curve(a, b, 80.0), curve(c, d, 80.0)]));
+        none(json!([
+            curve(a, b, 80.0),
+            curve(b, c, 31.0),
+            curve(b, d, 90.0)
+        ]));
+        none(json!([
+            curve(a, b, 80.0),
+            curve(b, c, 31.0),
+            curve(c, a, 90.0)
+        ]));
     }
 
     #[test]

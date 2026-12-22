@@ -1,4 +1,4 @@
-"""Reads a harness's cable routes from a running SolidCraft.
+"""Reads a harness's cables from a running SolidCraft: its 3D sketches and cable routes.
 
 SolidCraft's own command-line tool speaks MCP on stdio and connects to the open
 app once its user allows it (Preferences > Assistant > Agents through MCP). Only
@@ -88,9 +88,21 @@ class SolidCraft:
         return int(self._tool("inspect_design", {"document": document, "measure": False, "sketches": False, "timeline": False,
                                                  "bodies": False, "joints": False})["revision"])
 
+    def _length(self, document: str, sketch: int, curve: str) -> float:
+        item = {"type": "sketch_curve", "sketch": sketch, "id": curve}
+        return float(self._tool("measure", {"document": document, "items": [item]})["items"][0]["length_mm"])
+
     def routes(self, document: str) -> list[dict[str, Any]]:
-        """Every cable route, as Prism's CAD link takes them."""
-        return [{
+        """Every 3D sketch and cable route, as Prism's CAD link takes them.
+
+        SolidCraft has no way to edit a cable route by hand, so a sketch is what a person draws.
+        """
+        design = self._tool("inspect_design", {"document": document, "measure": False, "sketches": True, "timeline": False,
+                                               "bodies": False, "joints": False})
+        drawn = [{"name": sketch["name"], "curves": [
+            {"from": wire["start"], "to": wire["end"], "lengthMm": self._length(document, sketch["id"], wire["id"])}
+            for wire in sketch["wires"]]} for sketch in design.get("sketches") or [] if sketch.get("wires")]
+        return drawn + [{
             "name": route["name"], "odMm": route.get("od"), "lengthsMm": route.get("lengths"),
             "anchors": [{"at": anchor.get("at"), "roundMm": anchor.get("radius") if anchor.get("round") else None}
                         for anchor in route["anchors"]],

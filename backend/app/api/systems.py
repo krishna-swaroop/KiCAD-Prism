@@ -412,13 +412,23 @@ class CadAnchor(BaseModel):
     roundMm: Millimetres | None = None
 
 
+class CadCurve(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    start: tuple[Coordinate, Coordinate, Coordinate] = Field(alias="from")
+    to: tuple[Coordinate, Coordinate, Coordinate]
+    lengthMm: Millimetres
+
+
 class CadRoute(BaseModel):
     #: The bundle it routes: `B4`, or `h1/b4`.
     name: str = Field(max_length=200)
     odMm: Millimetres | None = None
     #: Each span's length, when the tool cuts the cable to length.
     lengthsMm: list[Millimetres] | None = Field(default=None, max_length=64)
-    anchors: list[CadAnchor] = Field(max_length=64)
+    anchors: list[CadAnchor] = Field(default=[], max_length=64)
+    #: A drawn path's curves, in any order and direction, instead of anchors.
+    curves: list[CadCurve] = Field(default=[], max_length=256)
 
 
 class CadDesign(BaseModel):
@@ -489,7 +499,7 @@ def get_harness_cad(system_id: str, harness_id: str, user: AuthenticatedUser = D
 def put_harness_cad(system_id: str, harness_id: str, body: CadLink, user: AuthenticatedUser = Depends(require_designer)):
     """What `prism systems link` sends, on every change and every few seconds. The system itself does not change."""
     document = _harness_document(user.role, system_id, harness_id)
-    _cad_links.write(system_id, harness_id, body.model_dump(mode="json", exclude_none=True), actor=user.email)
+    _cad_links.write(system_id, harness_id, body.model_dump(mode="json", exclude_none=True, by_alias=True), actor=user.email)
     return _harness_cad(document, system_id, harness_id)
 
 

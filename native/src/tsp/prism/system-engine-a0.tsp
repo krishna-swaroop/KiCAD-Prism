@@ -2206,7 +2206,7 @@ model SystemCadBundle {
   /** Where the route runs, each point x, y, z in mm. Order: from the route's first anchor to its last. */
   path: float64[][];
 
-  /** Why it cannot be measured: `lost-anchor`, `too-short`, `reversal` or `bend-does-not-fit`; null otherwise. */
+  /** Why it cannot be measured: `lost-anchor`, `too-short`, `reversal`, `bend-does-not-fit` or `not-one-path`; null otherwise. */
   reason: string | null;
 }
 

@@ -748,6 +748,7 @@ class CadLinkInfo(TypedDict, total=True):
 
 class CadRoute(TypedDict, total=False):
     anchors: list[CadAnchor]
+    curves: list[dict[str, Any]]
     lengthsMm: list[float] | None
     name: str
     odMm: float | None

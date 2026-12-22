@@ -705,7 +705,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "Why it cannot be measured: `lost-anchor`, `too-short`, `reversal` or `bend-does-not-fit`; null otherwise."
+                    "description": "Why it cannot be measured: `lost-anchor`, `too-short`, `reversal`, `bend-does-not-fit` or `not-one-path`; null otherwise."
                 }
             },
             "required": [

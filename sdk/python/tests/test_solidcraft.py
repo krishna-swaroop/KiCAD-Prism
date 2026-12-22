@@ -31,7 +31,9 @@ for line in sys.stdin:
         result = {}
     else:
         name = params["arguments"].get("id")
-        data = {"revision": 7} if params["name"] == "inspect_design" else {"document.list": DESIGNS, "route.list": ROUTES}[name]
+        SKETCHES = [{"id": 3, "name": "B9", "wires": [{"id": "w1", "start": [0, 0, 0], "end": [9, 0, 0]}]}, {"id": 4, "name": "Outline", "wires": []}]
+        data = {"revision": 7, "sketches": SKETCHES} if params["name"] == "inspect_design" else {
+            "items": [{"length_mm": 12.5}]} if params["name"] == "measure" else {"document.list": DESIGNS, "route.list": ROUTES}[name]
         result = {"content": [{"type": "text", "text": json.dumps(data)}] + EXTRA}
     print(json.dumps({"jsonrpc": "2.0", "method": "notifications/progress"}))
     print(json.dumps({"jsonrpc": "2.0", "id": ask["id"], "result": result}), flush=True)
@@ -49,11 +51,16 @@ class SolidCraftTests(unittest.TestCase):
         script.write_text(f"EXTRA = {extra}\n{STAND_IN}")
         return [sys.executable, str(script)]
 
+    def test_a_3d_sketch_is_read_as_its_curves(self) -> None:
+        cad = solidcraft.SolidCraft(self.command())
+        self.addCleanup(cad.close)
+        self.assertEqual(cad.routes("d2")[:-1], [{"name": "B9", "curves": [{"from": [0, 0, 0], "to": [9, 0, 0], "lengthMm": 12.5}]}])
+
     def test_a_route_is_read_as_its_corners(self) -> None:
         cad = solidcraft.SolidCraft(self.command())
         self.addCleanup(cad.close)
         self.assertEqual(cad.revision("d2"), 7)
-        self.assertEqual(cad.routes("d2"), [{"name": "B1", "odMm": 6, "lengthsMm": None, "anchors": [
+        self.assertEqual(cad.routes("d2")[-1:], [{"name": "B1", "odMm": 6, "lengthsMm": None, "anchors": [
             {"at": [0, 0, 0], "roundMm": None}, {"at": [50, 0, 0], "roundMm": 20},
             {"at": [50, 9, 0], "roundMm": None}, {"at": None, "roundMm": None}]}])
 
@@ -80,7 +87,7 @@ class SolidCraftTests(unittest.TestCase):
         self.assertEqual(code, 0)
         (method, url, body), = calls
         self.assertEqual((method, url.split("/systems/")[1]), ("PUT", "sys_1/harnesses/h1/cad"))
-        self.assertEqual((body["design"], len(body["routes"])), ({"id": "/cad/sat.sc", "name": "Sat"}, 1))
+        self.assertEqual((body["design"], len(body["routes"])), ({"id": "/cad/sat.sc", "name": "Sat"}, 2))
         self.assertIn("Sat: 0 agree, 1 differ, 1 have no route; cannot be measured: B2", error.getvalue())
 
 
