@@ -479,6 +479,31 @@ class SupplyOptimizationUnitTests(unittest.TestCase):
         full_detail.assert_called_once()
         self.assertEqual(fallback["outlook"], "Ending")
 
+    def test_panel_source_rows_include_expected_incoming_stock(self) -> None:
+        now = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
+        rows = panel_payload._source_rows(
+            [
+                {
+                    "connector_name": "Mouser",
+                    "provider": "mouser",
+                    "sku": "595-LM358DR",
+                    "stock": 500,
+                    "incoming": [[5000, "2027-01-15"], [2000, None], [0, "2027-02-01"]],
+                    "marketplace": False,
+                    "price_breaks": [[1, "0.42"]],
+                    "currency": "USD",
+                    "moq": 1,
+                    "order_multiple": 1,
+                    "lead_time_days": None,
+                    "product_url": "https://www.mouser.com/ProductDetail/595-LM358DR",
+                    "fetched_at": now,
+                },
+            ],
+            wanted=1,
+        )
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["incoming"], [[5000, "2027-01-15"], [2000, None]])
+
     def test_bom_clusters_matches_connected_components(self) -> None:
         draws = {
             "a": {"a": Decimal(10), "shared1": Decimal(5)},
