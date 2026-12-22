@@ -93,3 +93,10 @@ it("gives every placed copy of a board its own asset, all of one bundle", () => 
   expect(assets.map((a) => [a.assetId, a.bundleUrl])).toEqual([["at:a", "/bundle"], ["at:b", "/bundle"]]);
   expect(occurrences.map((o) => o.assetId)).toEqual(["at:a", "at:b", null]);
 });
+
+it("draws a device or patch connector with a shape of its own as that shape, and a box otherwise", () => {
+  const things = scene(item("d", at(0), { kind: "device", asset: null, model: model("k") }), item("pc1", at(1), { kind: "patch", asset: null, model: model("k") }), item("e", at(2), { kind: "device", asset: null }));
+  const own = new Map(["d", "pc1", "e"].map((id) => [id, at(0)]));
+  const { occurrences } = sceneDescriptor(things, own, NO_CHANGES, new Map(), true);
+  expect(occurrences.map((o) => [o.kind, o.model?.glbKey])).toEqual([["body", "k"], ["body", "k"], ["entry", undefined]]);
+});

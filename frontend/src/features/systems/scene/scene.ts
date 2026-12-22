@@ -115,7 +115,8 @@ export function sceneDescriptor(scene: SystemScene, own: ReadonlyMap<string, Pos
     const label = names.get(item.path) ?? item.name;
     return {
       path: item.path, label, displayPath: label, worldMatrix: matrix, restricted: item.restricted, explode: null,
-      kind: item.kind === "body" ? "body" : item.kind === "board" ? "board" : "entry",
+      // The viewer draws the model of a body only.
+      kind: item.kind === "body" || item.model ? "body" : item.kind === "board" ? "board" : "entry",
       assetId: item.asset && `at:${item.path}`, boundsMm: item.boundsMm ?? (item.kind === "body" ? null : UNKNOWN),
       ...(group ? { group: true } : {}),
       ...(item.parent ? { parent: item.parent, localMatrix: matrix } : canMove ? { movable: true, pose: { ...pose, source: "manual" } } : {}),
