@@ -44,7 +44,7 @@ export function OutputsMenu({ harness, source }: { harness: string; source: Outp
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button size="sm" variant="outline" disabled={busy}>{busy ? <Loader2 className="animate-spin" /> : <Download />} Download <ChevronDown /></Button>
+        <Button size="sm" variant="outline" title="Download" disabled={busy}>{busy ? <Loader2 className="animate-spin" /> : <Download />} <span className="max-[1400px]:sr-only">Download</span> <ChevronDown /></Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         {revision !== null ? group(`Revision ${revision}`, revision) : null}
@@ -56,7 +56,7 @@ export function OutputsMenu({ harness, source }: { harness: string; source: Outp
 
 const PAPERS: { paper: FormboardPaper; name: string }[] = [{ paper: "a4", name: "A4 sheets" }, { paper: "a3", name: "A3 sheets" }, { paper: "single", name: "One sheet" }];
 
-/** The formboard at 1:1, on sheets to join or one as large as the harness. */
+/** The layout at 1:1, on sheets to join or one as large as the harness. */
 export function PrintMenu({ harness, source, blocked }: { harness: string; source: OutputSource; /** The working copy has a bundle of unknown length. */ blocked: boolean }) {
   const [busy, setBusy] = useState(false);
   const { systemId, revision, edited, unsaved } = source;

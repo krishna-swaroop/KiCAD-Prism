@@ -1,5 +1,5 @@
 /**
- * The harness laid flat at its true lengths. Every bundle is a straight run from the back of a housing to a branch
+ * The layout to scale: the harness laid flat at its true lengths. Every bundle is a straight run from the back of a housing to a branch
  * or another housing, turned to an angle someone set or else the way it runs in the layout. Bundles are a tree, so
  * angles and lengths say it all. `harness_formboard.py` prints the same; `formboard.json` keeps the two alike.
  */
@@ -12,7 +12,7 @@ const APART = 60;
 export type Turns = Record<string, number>;
 type Leg = Pick<ViewBundle, "id" | "a" | "b">;
 
-const degrees = (dx: number, dy: number) => (Math.atan2(dy, dx) * 180) / Math.PI;
+export const degrees = (dx: number, dy: number) => (Math.atan2(dy, dx) * 180) / Math.PI;
 export const tidy = (turn: number) => Math.round((((turn % 360) + 540) % 360 - 180) * 10) / 10;
 
 /** Each bundle's angle from its `a` to its `b`, clockwise from right. */
@@ -50,10 +50,14 @@ export function lay(ids: string[], bundles: Leg[], length: (id: string) => numbe
 
 export interface Board { places: Place[]; turns: Turns; /** Drawing units per millimetre. */ scale: number; /** Bundles drawn at a length nobody gave. */ unknown: ViewBundle[] }
 
-/** The board as drawn: a middling bundle takes the same room whatever the harness's size. */
-export function board(document: SystemDocument, h: ViewHarness, turns: Turns = turnsOf(document, h)): Board {
+/** A length in the middle of the harness's own. */
+export function middlingOf(h: ViewHarness): number {
   const known = h.bundles.flatMap((b) => b.lengthMm || []).sort((p, q) => p - q);
-  const middling = known[Math.floor(known.length / 2)] ?? 100;
+  return known[Math.floor(known.length / 2)] ?? 100;
+}
+
+/** The board as drawn: a `middling` bundle takes the same room whatever the harness's size. */
+export function board(document: SystemDocument, h: ViewHarness, turns: Turns = turnsOf(document, h), middling = middlingOf(h)): Board {
   const lengths = new Map(h.bundles.map((b) => [b.id, b.lengthMm ?? middling]));
   const all = places(document, h);
   const at = lay(all.map((p) => p.id), h.bundles, (id) => lengths.get(id)!, turns);
@@ -63,6 +67,19 @@ export function board(document: SystemDocument, h: ViewHarness, turns: Turns = t
     places: all.map((p) => ({ ...p, x: at.get(p.id)!.x * scale, y: at.get(p.id)!.y * scale })),
   };
 }
+
+/** How far `now` is to be moved so that what stood in `was` stays: `pivot`, or as many places as can. */
+export function steady(was: Place[], now: Place[], pivot?: string | null): Point {
+  const before = new Map(was.map((p) => [p.id, p]));
+  const moves = now.flatMap((p) => { const from = before.get(p.id); return from ? [{ id: p.id, x: from.x - p.x, y: from.y - p.y }] : []; });
+  const held = moves.find((m) => m.id === pivot);
+  if (held) return { x: held.x, y: held.y };
+  const alike = (m: Point) => moves.filter((o) => Math.hypot(o.x - m.x, o.y - m.y) < 1).length;
+  const best = moves.map((m) => ({ m, n: alike(m) })).sort((p, q) => q.n - p.n)[0]?.m;
+  return best ? { x: best.x, y: best.y } : { x: 0, y: 0 };
+}
+
+export const shifted = (all: Place[], by: Point): Place[] => all.map((p) => ({ ...p, x: p.x + by.x, y: p.y + by.y }));
 
 export interface Hinge { /** What stays put. */ pivot: string; /** The bundle that turns about it. */ bundle: string; /** It and every bundle beyond it. */ swings: string[] }
 

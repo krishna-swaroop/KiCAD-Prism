@@ -18,7 +18,7 @@ import { ChangeReview } from "./change-review";
 import { ExportDialog } from "./export-dialog";
 import { useHarnessCad } from "./harness/cad";
 import { HarnessRail } from "./harness/harness-rail";
-import { harnessTab, HarnessView, type HarnessTab } from "./harness/harness-view";
+import { atScale, harnessTab, HarnessView, type HarnessTab } from "./harness/harness-view";
 import { deleteOps as deleteItems, pointKey, selectedItems } from "./harness/model";
 import { NewHarnessDialog } from "./harness/new-harness-dialog";
 import { joinOps } from "./harness/patch";
@@ -289,7 +289,8 @@ export function SystemPage({ user }: { user: User | null }) {
         <div className="flex min-w-0 flex-1 flex-col">
           {harness ? (
             <HarnessView document={document} harness={harness} missing={missing} harnesses={view.harnesses} tab={harnessTab(params.get("hview"))}
-              onTab={(tab: HarnessTab) => change({ hview: tab === "wiring" ? null : tab }, true)} selected={picked} pin={pin} lit={wiresLit} canEdit={canEdit}
+              onTab={(tab: HarnessTab) => change({ hview: tab === "wiring" ? null : tab, scale: atScale(params) ? "1" : null }, true)}
+              toScale={atScale(params)} onToScale={(on) => change({ hview: "layout", scale: on ? "1" : null }, true)} selected={picked} pin={pin} lit={wiresLit} canEdit={canEdit}
               cad={cad} source={{ systemId, revision: record.latestRevision?.number ?? null, edited: record.unexportedChanges, unsaved: saving || failure !== null }}
               fitRequest={fit} cancelled={cancelled} onSelect={pickItems} onPin={(point) => { select(point ? `${harness.id}/${point.at}` : null); setPin(point && pointKey(point)); }}
               onApply={copy.apply} onFit={() => setFit((n) => n + 1)} onOpen={openHarness} onAll={() => openAll()} onHold={onHold} onNew={() => setCreating(true)} occurrences={view.occurrences} />
@@ -345,7 +346,7 @@ export function SystemPage({ user }: { user: User | null }) {
             {request ? (
               <TracePanel request={request} trace={trace} error={untraced} onSelect={show} onTrace={follow} onClose={() => follow(null)} />
             ) : harness ? (
-              <HarnessRail document={document} view={view} model={model!} pins={pins} harness={harness} missing={missing} cad={cad} layout={["layout", "formboard"].includes(harnessTab(params.get("hview")))} selected={picked} pin={pin} canEdit={canEdit} onSelect={pickItems}
+              <HarnessRail document={document} view={view} model={model!} pins={pins} harness={harness} missing={missing} cad={cad} layout={harnessTab(params.get("hview")) === "layout"} selected={picked} pin={pin} canEdit={canEdit} onSelect={pickItems}
                 onPin={(point) => { select(point ? `${harness.id}/${point.at}` : null); setPin(point && pointKey(point)); }} onApply={copy.apply}
                 onTrace={(start) => follow({ start, through: [] })} onDelete={removeItems} onOpenLink={(id) => openAll(id)} onOpenHarness={openHarness}
                 onDeleteHarness={() => { copy.apply([{ op: "remove-harness", id: harness.id }]); openAll(); }} />

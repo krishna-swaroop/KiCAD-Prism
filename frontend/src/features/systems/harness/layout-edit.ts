@@ -4,6 +4,7 @@
  */
 import type { Bundle, Op, SystemDocument, ViewHarness } from "../api";
 import { numberer } from "./edits";
+import { degrees, tidy, type Turns } from "./formboard";
 import type { Point } from "./geometry";
 import { joined, places, unrouted, type Place } from "./layout-model";
 import { girth } from "./loom";
@@ -38,20 +39,36 @@ export function landing(all: Place[], h: ViewHarness, at: Point, slack: number):
   return run ? { bundle: run.id, at: run.on } : { board: at };
 }
 
-export function layoutDraft(document: SystemDocument, h: ViewHarness) {
+/** The drawing an edit was made on, when that is not the layout itself but the layout to scale. */
+export interface Scaled { places: Place[]; turns: Turns }
+
+export function layoutDraft(document: SystemDocument, h: ViewHarness, scaled: Scaled | null = null) {
   const next = numberer(document, h.id);
   const own = document.harnesses?.find((x) => x.id === h.id);
   const before = own?.bundles ?? [];
-  const where = new Map<string, Point>(places(document, h).map((p) => [p.id, { x: p.x, y: p.y }]));
+  // Where things are in the layout, and where they are on the drawing at hand.
+  const plain = new Map<string, Point>(places(document, h).map((p) => [p.id, { x: p.x, y: p.y }]));
+  const where = scaled ? new Map<string, Point>(scaled.places.map((p) => [p.id, { x: p.x, y: p.y }])) : plain;
+  // The angle each run has to scale; one that goes elsewhere takes a new one.
+  const turns = new Map<string, number>(Object.entries(scaled?.turns ?? Object.fromEntries(before.flatMap((b) => {
+    const turn = document.layout?.[`${h.id}/${b.id}`]?.turn;
+    return turn === undefined ? [] : [[b.id, turn]];
+  }))));
   const [added, gone, moved] = [new Set<string>(), new Set<string>(), new Set<string>()];
   let legs: Bundle[] = before.map((b) => ({ ...b }));
 
   const isEnd = (id: string) => h.ends.some((e) => e.id === id);
   const at = (id: string) => legs.filter((b) => b.a === id || b.b === id);
   const change = (id: string, patch: Partial<Bundle>) => { legs = legs.map((b) => (b.id === id ? { ...b, ...patch } : b)); };
+  const turned = (id: string, patch: Partial<Bundle>) => { turns.delete(id); change(id, patch); };
   const branch = (p: Point) => {
     const id = next("nodes", "branch");
     added.add(id); moved.add(id);
+    if (scaled) {
+      const near = [...where].sort(([, a], [, b]) => distance(a, p) - distance(b, p))[0];
+      const [on, own] = near ? [near[1], plain.get(near[0])!] : [p, p];
+      plain.set(id, { x: Math.round(own.x + p.x - on.x), y: Math.round(own.y + p.y - on.y) });
+    }
     where.set(id, { x: Math.round(p.x), y: Math.round(p.y) });
     return id;
   };
@@ -63,9 +80,11 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness) {
     const [from, to] = [where.get(leg.a)!, where.get(leg.b)!];
     const t = Math.min(0.95, Math.max(0.05, along(from, to, p)));
     where.set(id, between(from, to, t));
+    if (scaled) plain.set(id, between(plain.get(leg.a)!, plain.get(leg.b)!, t));
     moved.add(id);
     const [first, second] = halves(leg, t);
-    add(id, leg.b, second);
+    const on = add(id, leg.b, second);
+    if (turns.has(leg.id)) turns.set(on, turns.get(leg.id)!);
     change(leg.id, { b: id, ...first });
     return id;
   };
@@ -121,7 +140,7 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness) {
     for (const { run, from, to } of ways) {
       const left = known ? run.lengthMm! - known : undefined;
       const half = left === undefined ? undefined : Math.round(left / 2);
-      change(run.id, { a: from, b: near, lengthMm: half });
+      turned(run.id, { a: from, b: near, lengthMm: half });
       add(away, to, { lengthMm: left === undefined ? undefined : left - half!, ...(run.coverings ? { coverings: run.coverings.map((f) => ({ ...f, lengthMm: undefined })) } : {}) });
     }
     return { id: trunk };
@@ -148,7 +167,7 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness) {
       const old = way && (mover === a ? way[0] : way[way.length - 1]);
       let id = "";
       stops.slice(1).forEach((stop, i) => {
-        if (old && i === 0) { change(old.id, { a: mover, b: stop, lengthMm: undefined }); id = old.id; }
+        if (old && i === 0) { turned(old.id, { a: mover, b: stop, lengthMm: undefined }); id = old.id; }
         else { const made = add(stops[i], stop); id ||= made; }
       });
       if (old && !stops.includes(far(old, mover))) heal(far(old, mover));
@@ -175,7 +194,7 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness) {
       const id = branch(between(start, middle, 0.45));
       const lengths = picked.map((b) => b.lengthMm);
       const known = lengths.every((mm) => mm !== undefined) ? Math.floor(Math.min(...(lengths as number[])) * 0.45) : 0;
-      for (const b of picked) change(b.id, { [b.a === shared ? "a" : "b"]: id, lengthMm: known ? b.lengthMm! - known : undefined });
+      for (const b of picked) turned(b.id, { [b.a === shared ? "a" : "b"]: id, lengthMm: known ? b.lengthMm! - known : undefined });
       add(shared, id, known ? { lengthMm: known } : {});
       // With every run gone from it, the old branch is only a join in the longer stretch.
       heal(shared);
@@ -188,7 +207,7 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness) {
       const node = open.sort((p, q) => at(p).length - at(q).length)[0];
       if (!leg || !node || at(node).length < 3) return { error: "Nothing branches off this bundle" };
       const keep = far(leg, node);
-      for (const b of at(node)) if (b.id !== leg.id) change(b.id, { [b.a === node ? "a" : "b"]: keep, lengthMm: sum(b.lengthMm, leg.lengthMm) });
+      for (const b of at(node)) if (b.id !== leg.id) turned(b.id, { [b.a === node ? "a" : "b"]: keep, lengthMm: sum(b.lengthMm, leg.lengthMm) });
       legs = legs.filter((b) => b.id !== leg.id);
       gone.add(node);
       return { id: keep };
@@ -226,9 +245,17 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness) {
       const fresh = [...now.values()].filter((b) => !was.has(b.id));
       const edited = before.filter((b) => !lifted.includes(b) && JSON.stringify(bare(b)) !== JSON.stringify(now.get(b.id)));
       const layout = Object.fromEntries([...moved].filter((id) => !gone.has(id)).map((id) => {
-        const p = where.get(id)!;
+        const p = plain.get(id)!;
         return [`${h.id}/${id}`, { ...document.layout?.[`${h.id}/${id}`], lx: p.x, ly: p.y }];
-      }));
+      })) as Record<string, object | null>;
+      for (const b of [...back, ...fresh]) {
+        const key = `${h.id}/${b.id}`;
+        const { turn: was, ...own } = document.layout?.[key] ?? {};
+        const [p, q] = [where.get(b.a)!, where.get(b.b)!];
+        const turn = turns.get(b.id) ?? (scaled ? degrees(q.x - p.x, q.y - p.y) : undefined);
+        if (turn !== undefined) layout[key] = { ...own, turn: tidy(turn) };
+        else if (was !== undefined) layout[key] = Object.keys(own).length ? own : null;
+      }
       return [
         ...(nodes.length ? [items(h, "nodes", nodes.map((id) => ({ id, kind: "branch" })))] : []),
         ...(lifted.length ? [{ op: "remove-harness-items", harness: h.id, list: "bundles", ids: lifted.map((b) => b.id) }] : []),
@@ -244,8 +271,8 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness) {
 }
 
 /** One edit of the layout, ready to preview or store. */
-export function planned(document: SystemDocument, h: ViewHarness, edit: (draft: ReturnType<typeof layoutDraft>) => { error: string } | { id: string }): Plan {
-  const draft = layoutDraft(document, h);
+export function planned(document: SystemDocument, h: ViewHarness, edit: (draft: ReturnType<typeof layoutDraft>) => { error: string } | { id: string }, scaled: Scaled | null = null): Plan {
+  const draft = layoutDraft(document, h, scaled);
   const result = edit(draft);
   return "error" in result ? result : { id: result.id, ops: draft.ops() };
 }

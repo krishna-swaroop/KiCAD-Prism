@@ -78,7 +78,7 @@ export interface DocumentExport { id: string; name: string; end: ConnectionEnd }
 export interface AcceptedFinding { key: string; note: string; by: string; at: string; fingerprint?: string }
 
 /** Where a block sits on the sheet, and its connectors drawn pin by pin. In a harness, `lx`, `ly` is the place in its layout
- *  and `turn` a bundle's angle on the formboard, in degrees. */
+ *  and `turn` a bundle's angle to scale, in degrees. */
 export interface ItemLayout {
   x?: number;
   y?: number;

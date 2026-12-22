@@ -47,7 +47,6 @@ export function SystemWiringView({ document, model, pins, harnesses, selected, l
           <StudioTabsList aria-label="Harness view">
             <StudioTabsTrigger value="wiring">Wiring</StudioTabsTrigger>
             <StudioTabsTrigger value="layout" disabled={!harnesses.length}>Layout</StudioTabsTrigger>
-            <StudioTabsTrigger value="formboard" disabled={!harnesses.length}>Formboard</StudioTabsTrigger>
             <StudioTabsTrigger value="parts" disabled={!harnesses.length}>Parts</StudioTabsTrigger>
           </StudioTabsList>
         </Tabs>

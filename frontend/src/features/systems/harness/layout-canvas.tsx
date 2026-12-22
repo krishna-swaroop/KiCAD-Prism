@@ -13,7 +13,7 @@ import { useSvgViewport } from "../use-svg-viewport";
 import { preview } from "../working-copy";
 import { cadProblem } from "./cad";
 import type { Point } from "./geometry";
-import { barLength, board, hinge, swung, type Hinge, type Turns } from "./formboard";
+import { barLength, board, hinge, middlingOf, shifted, steady, swung, type Board, type Hinge, type Turns } from "./formboard";
 import { along, landing, planned, type Plan, type Spot } from "./layout-edit";
 import { facings, places, unrouted, type Place } from "./layout-model";
 import { Coverings, degrees, Fitted, LayoutDefs, Shape } from "./layout-symbols";
@@ -31,7 +31,7 @@ const TOOLS = [
 
 type Drag =
   | { kind: "pan"; x: number; y: number; cx: number; cy: number; moved: boolean }
-  /** On the formboard: `from` is the pointer's angle about the joint when it was taken. */
+  /** To scale: `from` is the pointer's angle about the joint when it was taken. */
   | { kind: "swing"; item: string; hinge: Hinge; start: Point; from: number; by: number; moved: boolean }
   | { kind: "item"; ids: string[]; start: Point; by: Point; at: Point; moved: boolean }
   /** `held` while the button that started it is down; let go without moving, it goes on by clicks. */
@@ -45,12 +45,12 @@ const SHADE = [0.95, 0.7, 0.82, 0.62];
 const about = (p: Point, at: Point) => (Math.atan2(at.y - p.y, at.x - p.x) * 180) / Math.PI;
 
 /** The harness as laid out. Runs are drawn from anything to anything; what they would make shows while they are drawn.
- *  With `onSwing` it is the formboard: true lengths, and what is dragged turns about its joint. */
-export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, fitRequest, cancelled, tool = "select", actions, onTool, onSelect, onMove, onPlan, onLength, onSwing, onFit }: {
-  document: SystemDocument; harness: ViewHarness; cad: HarnessCad | null; selected: string[]; lit: ReadonlySet<string> | null; canEdit: boolean; fitRequest: number; cancelled: number;
-  tool?: LayoutTool; /** Beside the tools: what can be done with the selection. */ actions?: ReactNode;
-  onTool?: (tool: LayoutTool) => void; onSelect: (ids: string[]) => void; onMove?: (to: Record<string, Point>) => void;
-  onPlan?: (plan: { ops: Op[]; id: string }) => void; onSwing?: (turns: Turns) => void; onLength: (bundle: string, mm: number | null) => void; onFit: () => void;
+ *  To scale it has true lengths, and what is dragged turns about its joint. */
+export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, toScale, fitRequest, cancelled, tool, actions, onTool, onSelect, onMove, onPlan, onLength, onSwing, onFit }: {
+  document: SystemDocument; harness: ViewHarness; cad: HarnessCad | null; selected: string[]; lit: ReadonlySet<string> | null; canEdit: boolean; toScale: boolean; fitRequest: number; cancelled: number;
+  tool: LayoutTool; /** Beside the tools: what can be done with the selection. */ actions: ReactNode;
+  onTool: (tool: LayoutTool) => void; onSelect: (ids: string[]) => void; onMove: (to: Record<string, Point>) => void;
+  onPlan: (plan: { ops: Op[]; id: string }) => void; onSwing: (turns: Turns) => void; onLength: (bundle: string, mm: number | null) => void; onFit: () => void;
 }) {
   const [drag, setDrag] = useState<{ value: Drag; epoch: number; tool: LayoutTool } | null>(null);
   // Escape or another tool drops what was under way.
@@ -58,10 +58,20 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
   const set = (value: Drag | null) => setDrag(value && { value, epoch: cancelled, tool });
   const [cursor, setCursor] = useState<Point | null>(null);
   const [typing, setTyping] = useState<string | null>(null);
-  const shapes = canEdit && !onSwing;
-  const swings = !!onSwing;
-  const flat = useMemo(() => (swings ? board(document, harness) : null), [swings, document, harness]);
-  const settled = flat?.places ?? places(document, harness);
+  // The scale holds while the harness is worked on, and is chosen afresh when the view is fitted.
+  const [chosen, setChosen] = useState(() => ({ fit: fitRequest, middling: middlingOf(harness) }));
+  if (chosen.fit !== fitRequest) setChosen({ fit: fitRequest, middling: middlingOf(harness) });
+  const { middling } = chosen;
+  const laid = useMemo(() => (toScale ? board(document, harness, undefined, middling) : null), [toScale, document, harness, middling]);
+  // An edit lays the board anew; what it did not touch stays where it was on the screen.
+  const [stood, setStood] = useState<{ laid: Board | null; by: Point; pivot: string | null }>({ laid, by: { x: 0, y: 0 }, pivot: null });
+  let by = stood.by;
+  if (laid !== stood.laid) {
+    by = laid && stood.laid?.scale === laid.scale ? steady(shifted(stood.laid.places, stood.by), laid.places, stood.pivot) : { x: 0, y: 0 };
+    setStood({ laid, by, pivot: null });
+  }
+  const flat = useMemo(() => laid && { ...laid, places: shifted(laid.places, { x: by.x, y: by.y }) }, [laid, by.x, by.y]);
+  const settled = useMemo(() => flat?.places ?? places(document, harness), [flat, document, harness]);
   const [xs, ys] = [settled.map((p) => p.x), settled.map((p) => p.y)];
   const bounds = settled.length ? {
     x: Math.min(...xs) - 160, y: Math.min(...ys) - 110, w: Math.max(...xs) - Math.min(...xs) + 320, h: Math.max(...ys) - Math.min(...ys) + 200,
@@ -75,27 +85,28 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
     ? harness.nodes.find((n) => n.id === live.ids[0]) : undefined;
   const seatAt: Spot | null = lone && live?.kind === "item" ? landing(settled.filter((p) => p.id !== lone.id), harness, live.at, slack) : null;
   const plan: Plan | null = useMemo(() => {
-    if (seatAt && "bundle" in seatAt) return planned(document, harness, (d) => d.seat(lone!.id, seatAt.bundle, seatAt.at));
-    if (live?.kind === "run" && live.moved) return planned(document, harness, (d) => d.connect(live.from, landing(places(document, harness), harness, live.at, slack), live.via));
+    if (seatAt && "bundle" in seatAt) return planned(document, harness, (d) => d.seat(lone!.id, seatAt.bundle, seatAt.at), flat);
+    if (live?.kind === "run" && live.moved) return planned(document, harness, (d) => d.connect(live.from, landing(settled, harness, live.at, slack), live.via), flat);
     return null;
-  }, [document, harness, live, seatAt, lone, slack]);
+  }, [document, harness, flat, settled, live, seatAt, lone, slack]);
   const error = plan && "error" in plan ? plan.error : null;
   // On the empty board a run is still on its way: it shows as a line until it lands.
   const onto: Spot | null = live?.kind === "run" && live.moved ? under(live.at) : null;
   const lands = !!plan && !error && !(onto && "board" in onto);
   const shown = useMemo(() => {
-    if (!lands || !plan || "error" in plan) return { document, harness };
+    if (!lands || !plan || "error" in plan) return { harness, places: settled };
     const next = preview(document, plan.ops);
-    return { document: next, harness: fitHarness(harness, next.harnesses!.find((h) => h.id === harness.id)!) };
-  }, [lands, plan, document, harness]);
+    const after = fitHarness(harness, next.harnesses!.find((h) => h.id === harness.id)!);
+    if (!flat) return { harness: after, places: places(next, after) };
+    const then = board(next, after, undefined, middling).places;
+    return { harness: after, places: shifted(then, steady(settled, then)) };
+  }, [lands, plan, document, harness, flat, settled, middling]);
   // The joint stays where it is while everything past it turns.
   const turning = flat && live?.kind === "swing" && live.moved ? (() => {
-    const next = board(document, harness, swung(flat.turns, live.hinge, live.by));
-    const [was, now] = [flat.places, next.places].map((list) => list.find((p) => p.id === live.hinge.pivot)!);
-    const shift = { x: was.x - now.x, y: was.y - now.y };
-    return { shift, turns: next.turns, places: next.places.map((p) => ({ ...p, x: p.x + shift.x, y: p.y + shift.y })) };
+    const next = board(document, harness, swung(flat.turns, live.hinge, live.by), middling);
+    return { turns: next.turns, places: shifted(next.places, steady(flat.places, next.places, live.hinge.pivot)) };
   })() : null;
-  const all = turning?.places ?? flat?.places ?? places(shown.document, shown.harness).map((p): Place => (
+  const all = turning?.places ?? shown.places.map((p): Place => (
     live?.kind === "item" && live.moved && live.ids.includes(p.id) && !lands ? { ...p, x: p.x + live.by.x, y: p.y + live.by.y } : p));
   const at = new Map(all.map((p) => [p.id, p]));
   const facing = facings(all, shown.harness.bundles);
@@ -108,15 +119,15 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
   // Coverings clear when a wire under them is being looked at.
   const seeThrough = lit !== null || followed.size > 0;
   // Where a click would start a run or put a branch.
-  const hot: Spot | null = !live && cursor && shapes ? under(cursor) : null;
+  const hot: Spot | null = !live && cursor && canEdit && !(flat && tool === "select") ? under(cursor) : null;
   const spotAt = (spot: Spot): Point => ("place" in spot ? settled.find((p) => p.id === spot.place)! : "bundle" in spot ? spot.at : spot.board);
 
   const itemOf = (event: { clientX: number; clientY: number }) => window.document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-item]")?.getAttribute("data-item") ?? null;
   const finish = (to: Point) => {
     if (live?.kind !== "run") return;
-    const done = planned(document, harness, (d) => d.connect(live.from, under(to), live.via));
+    const done = planned(document, harness, (d) => d.connect(live.from, under(to), live.via), flat);
     set(null);
-    if ("error" in done) toast.warning(done.error); else onPlan?.(done);
+    if ("error" in done) toast.warning(done.error); else onPlan(done);
   };
   const down = (event: ReactPointerEvent) => {
     // A menu opened from the toolbar is drawn elsewhere, but its presses still arrive here.
@@ -126,14 +137,6 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
     host.current?.setPointerCapture(event.pointerId);
     setTyping(null);
     if (event.button === 1 || !canEdit) { set({ kind: "pan", x: event.clientX, y: event.clientY, cx: camera.cx, cy: camera.cy, moved: false }); return; }
-    if (flat) {
-      const item = itemOf(event);
-      const joint = item && hinge(harness.bundles, item);
-      const pivot = joint && settled.find((p) => p.id === joint.pivot)!;
-      if (joint && pivot) set({ kind: "swing", item, hinge: joint, start: point, from: about(pivot, point), by: 0, moved: false });
-      else set({ kind: "pan", x: event.clientX, y: event.clientY, cx: camera.cx, cy: camera.cy, moved: false });
-      return;
-    }
     if (live?.kind === "run") { set({ ...live, start: point, at: point, held: true, moved: live.moved || Math.hypot(point.x - live.start.x, point.y - live.start.y) * camera.zoom >= 4 }); return; }
     const dot = (event.target as Element).closest("[data-dot]")?.getAttribute("data-dot");
     const spot = under(point);
@@ -141,6 +144,11 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
     if (dot) return run({ place: dot });
     if (tool === "bundle") return run(spot);
     const item = itemOf(event);
+    const joint = flat && tool === "select" && item ? hinge(harness.bundles, item) : null;
+    if (joint && item) {
+      set({ kind: "swing", item, hinge: joint, start: point, from: about(settled.find((p) => p.id === joint.pivot)!, point), by: 0, moved: false });
+      return;
+    }
     const place = item && at.has(item) ? item : null;
     if (place && tool === "select") {
       const ids = selected.includes(place) && !event.shiftKey ? selected.filter((id) => at.has(id)) : [place];
@@ -151,7 +159,7 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
   const move = (event: ReactPointerEvent) => {
     const point = world(event);
     if (!point || !camera) return;
-    if (!live) { if (shapes) setCursor(point); return; }
+    if (!live) { if (canEdit) setCursor(point); return; }
     if (live.kind === "pan") {
       const [dx, dy] = [event.clientX - live.x, event.clientY - live.y];
       if (!live.moved && Math.hypot(dx, dy) < 4) return;
@@ -184,9 +192,9 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
         // Clicks on the board lead the run round; a second click in the same place ends it there.
         if (!dragged && empty) {
           if (last && Math.hypot(last.x - point.x, last.y - point.y) * camera.zoom < 8) {
-            const done = planned(document, harness, (d) => d.connect(live.from, { board: last }, live.via.slice(0, -1)));
+            const done = planned(document, harness, (d) => d.connect(live.from, { board: last }, live.via.slice(0, -1)), flat);
             set(null);
-            if ("error" in done) toast.warning(done.error); else onPlan?.(done);
+            if ("error" in done) toast.warning(done.error); else onPlan(done);
           } else set({ ...live, via: [...live.via, point], at: point, held: false });
         } else finish(point);
         return;
@@ -198,14 +206,13 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
     }
     set(null);
     if (turning) {
-      // The board starts at its own corner again, so the view goes with it.
-      setCamera({ ...camera, cx: camera.cx - turning.shift.x, cy: camera.cy - turning.shift.y });
-      onSwing?.(turning.turns);
+      if (live.kind === "swing") setStood({ ...stood, pivot: live.hinge.pivot });
+      onSwing(turning.turns);
       return;
     }
     if (live.kind === "item" && live.moved) {
-      if (lands && plan && !("error" in plan)) onPlan?.(plan);
-      else onMove?.(Object.fromEntries(live.ids.map((id) => { const p = settled.find((x) => x.id === id)!; return [id, { x: p.x + live.by.x, y: p.y + live.by.y }]; })));
+      if (lands && plan && !("error" in plan)) onPlan(plan);
+      else if (!flat) onMove(Object.fromEntries(live.ids.map((id) => { const p = settled.find((x) => x.id === id)!; return [id, { x: p.x + live.by.x, y: p.y + live.by.y }]; })));
       return;
     }
     if (live.kind === "pan" && live.moved) return;
@@ -214,12 +221,12 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
       const run = "bundle" in spot ? harness.bundles.find((b) => b.id === spot.bundle) : undefined;
       if (!run || !("at" in spot)) { toast.warning("Click a bundle"); return; }
       const made = patchOps(document, harness, run, Math.min(0.95, Math.max(0.05, along(spotAt({ place: run.a }), spotAt({ place: run.b }), spot.at))));
-      if ("error" in made) toast.warning(made.error); else onPlan?.(made);
+      if ("error" in made) toast.warning(made.error); else onPlan(made);
       return;
     }
     if (tool === "branch" && canEdit && event.button === 0) {
-      const made = planned(document, harness, (d) => d.branch(under(point)));
-      if ("error" in made) toast.warning(made.error); else onPlan?.(made);
+      const made = planned(document, harness, (d) => d.branch(under(point)), flat);
+      if ("error" in made) toast.warning(made.error); else onPlan(made);
       return;
     }
     pick(item, event.shiftKey);
@@ -231,7 +238,7 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
   const nextUntyped = (from: string) => { const ids = harness.bundles.filter((b) => b.lengthMm === undefined && b.id !== from).map((b) => b.id); return ids[0] ?? null; };
 
   return (
-    <div ref={host} role="application" aria-label={flat ? "Formboard" : "Layout"} className={cn("relative min-h-0 flex-1 touch-none overflow-hidden bg-background", live?.kind === "pan" && live.moved ? "cursor-grabbing" : tool !== "select" && "cursor-crosshair")}
+    <div ref={host} role="application" aria-label="Layout" className={cn("relative min-h-0 flex-1 touch-none overflow-hidden bg-background", live?.kind === "pan" && live.moved ? "cursor-grabbing" : tool !== "select" && "cursor-crosshair")}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => set(null)} onPointerLeave={() => setCursor(null)}
       onDoubleClick={(event) => {
         const id = itemOf(event);
@@ -324,7 +331,7 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
                   <text key={i} x={text.x} y={text.y + i * 14} fontSize={i ? 11 : 13} textAnchor="middle" style={HALO}
                     className={cn("select-none stroke-background", i ? "fill-muted-foreground" : "fill-foreground font-semibold")}>{l}</text>
                 ))}
-                {shapes && !live ? (
+                {canEdit && !live ? (
                   <circle data-dot={p.id} cx={p.end ? p.x + way.x * 8 : p.x} cy={p.end ? p.y + way.y * 8 : p.y - (branch ? thick / 2 + 9 : 16)} r={target ? 8 : 6} strokeWidth={1.5}
                     className={cn("cursor-crosshair transition-opacity group-hover:opacity-100", target ? "fill-success stroke-background" : "fill-background stroke-primary", target || on ? "opacity-100" : "opacity-0")} />
                 ) : null}
@@ -365,10 +372,10 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, f
           ) : null}
         </svg>
       ) : null}
-      {shapes ? (
+      {canEdit ? (
         <div data-overlay role="toolbar" aria-label="Tools" className="absolute left-3 top-3 flex items-center gap-1 rounded-lg border bg-card p-1 shadow-sm">
           {TOOLS.map(({ tool: t, label, key, icon: Icon }) => (
-            <Button key={t} size="sm" variant={tool === t ? "default" : "ghost"} title={key} aria-pressed={tool === t} onClick={() => { set(null); onTool?.(t); }}><Icon /> {label}</Button>
+            <Button key={t} size="sm" variant={tool === t ? "default" : "ghost"} title={key} aria-pressed={tool === t} onClick={() => { set(null); onTool(t); }}><Icon /> {label}</Button>
           ))}
           <Separator orientation="vertical" className="mx-1 h-5!" />
           {actions}

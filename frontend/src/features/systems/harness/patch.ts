@@ -6,6 +6,7 @@
 import { freeName, nextId, usedIds, type DocumentHarness, type DocumentPatch, type HarnessEnd, type HarnessList, type Op, type SystemDocument, type Through, type ViewBundle, type ViewHarness, type ViewWire, type Wire, type WireEnd } from "../api";
 import { preview } from "../working-copy";
 import { HARNESS_LISTS, numberer } from "./edits";
+import { tidy } from "./formboard";
 import type { Point } from "./geometry";
 import { places } from "./layout-model";
 import { designator, items, pointName, removeItems, setItems } from "./model";
@@ -158,6 +159,9 @@ export function patchOps(document: SystemDocument, h: ViewHarness, bundle: ViewB
     const [here, there] = [spot(p, q, size * t), spot(q, p, size * (1 - t))];
     layout[`${h.id}/${ends.near}`] = { lx: here.x, ly: here.y };
     layout[`${far}/${ends.far}`] = { lx: there.x, ly: there.y };
+    // To scale, both halves keep the angle the bundle was turned to.
+    const turn = document.layout?.[`${h.id}/${bundle.id}`]?.turn;
+    if (turn !== undefined) for (const id of [h.id, far]) layout[`${id}/${bundle.id}`] = { turn };
     // Things that were where they fell stay there: what is left would otherwise close up.
     for (const x of spots.values()) layout[`${isFar(x.id) ? far : h.id}/${x.id}`] ??= { ...document.layout?.[`${h.id}/${x.id}`], lx: x.x, ly: x.y };
   }
@@ -294,6 +298,8 @@ export function joinOps(document: SystemDocument, patch: string): { ops: Op[]; h
   const orphaned = (own.cables ?? []).filter((c) => mine.some((w) => w.cable === c.id || w.twist === c.id)
     && ![...(own.wires ?? []).filter((w) => !mine.includes(w)), ...back].some((w) => w.cable === c.id || w.twist === c.id));
   const layout = far ? layoutOf(document, far.h.id, own.id, [...names.keys()].filter((id) => !kept.has(names.get(id)!)), (id) => names.get(id)!) : {};
+  const turn = one ? document.layout?.[`${own.id}/${one.id}`]?.turn : undefined;
+  if (one && turn !== undefined) layout[`${own.id}/${one.id}`] = { turn: here[0].b === near.end.id ? turn : tidy(turn + 180) };
   ops.push(
     ...sets,
     ...(["ends", "nodes", "cables", "bundles"] as const).flatMap((list) => (add[list].length ? [items(ref, list, add[list])] : [])),

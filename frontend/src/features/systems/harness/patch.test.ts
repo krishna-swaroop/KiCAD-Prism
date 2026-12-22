@@ -60,6 +60,13 @@ it("makes one harness of the two again when the patch connector goes", () => {
   expect(h.cables.map((c) => [c.part, c.wires.length])).toEqual([["CBL", 3], [undefined, 2]]);
 });
 
+it("keeps the angle a bundle was turned to", () => {
+  const turned = preview(BASE, [{ op: "set-layout", items: { "h1/b1": { turn: 45 } } }]);
+  const cut = made(turned, patchOps(turned, shown(turned), shown(turned).bundles[0], 0.5));
+  expect(all(cut).map((h) => cut.layout![`${h.id}/b1`]?.turn)).toEqual([45, 45]);
+  expect(made(cut, joinOps(cut, "pc1")).layout!["h1/b1"].turn).toBe(45);
+});
+
 it("undoes a cut and a join", () => {
   const same = (p: SystemDocument, q: SystemDocument) => {
     const text = (d: SystemDocument) => all(d).map((h) => [h.id, h.links, h.ends.map((e) => e.id).sort(), at(h).sort(), h.bundles.map((b) => [b.id, b.a, b.b, b.lengthMm]).sort()]);
