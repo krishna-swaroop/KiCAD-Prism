@@ -83,12 +83,12 @@ class SolidCraftTests(unittest.TestCase):
         client = Client("https://prism.example", token="t", transport=transport)
         with (patch.object(solidcraft, "SolidCraft", lambda: opened), patch.object(cli, "Client", lambda: client),
               redirect_stderr(error), redirect_stdout(io.StringIO())):
-            code = cli.main(["systems", "link", "sys_1", "h1", "--once"])
+            code = cli.main(["systems", "link", "sys_1", "h1", "--once", "--read-only"])
         self.assertEqual(code, 0)
         (method, url, body), = calls
         self.assertEqual((method, url.split("/systems/")[1]), ("PUT", "sys_1/harnesses/h1/cad"))
         self.assertEqual((body["design"], len(body["routes"])), ({"id": "/cad/sat.sc", "name": "Sat"}, 2))
-        self.assertIn("Sat: 0 agree, 1 differ, 1 have no route; cannot be measured: B2", error.getvalue())
+        self.assertIn("Sat: 0 agree, 1 differ, 1 not routed; cannot be measured: B2", error.getvalue())
 
 
 if __name__ == "__main__":

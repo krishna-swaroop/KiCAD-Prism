@@ -218,26 +218,30 @@ def _output(client: Any, args: argparse.Namespace) -> int:
     return 0
 
 
-def _design(cad: Any, wanted: str | None) -> dict[str, Any]:
+def _design(cad: Any, wanted: tuple[str, ...]) -> dict[str, Any]:
     from .solidcraft import SolidCraftError
 
     designs = cad.designs()
-    found = [d for d in designs if (wanted in (d["name"], d.get("path"), d["document_id"]) if wanted else d.get("active"))]
+    found = [d for d in designs if ({d["name"], d.get("path"), d["document_id"]} & set(wanted) if wanted else d.get("active"))]
     if not found:
-        raise SolidCraftError(f"no open design {wanted}" if wanted else "no design is open in SolidCraft")
+        raise SolidCraftError(f"{wanted[0]} is not open in SolidCraft" if wanted else "No design is open in SolidCraft")
     return found[0]
 
 
 def _link(client: Any, args: argparse.Namespace) -> int:
-    """Follow a design until interrupted. A lost connection on either side is tried again."""
+    """Keep a harness and a design in step until interrupted. A lost connection on either side is tried again."""
+    from .cad_link import Drawing
     from .client import PrismError
     from .solidcraft import SolidCraft, SolidCraftError
 
     if args.unlink:
         client.delete_harness_cad(args.system, args.harness)
         return 0
-    cad = design = None
-    said, body, revision, sent = "", None, None, 0.0
+    cad = drawing = None
+    # After the first connection only the same design will do, whichever tab is in front.
+    wanted = (args.design,) if args.design else ()
+    said, body, revision, sent, etag = "", None, None, 0.0, None
+    redraw = args.redraw
 
     def say(text: str) -> None:
         nonlocal said
@@ -250,20 +254,37 @@ def _link(client: Any, args: argparse.Namespace) -> int:
             try:
                 if cad is None:
                     cad = SolidCraft()
-                    design, revision = _design(cad, args.design), None
-                now = cad.revision(design["document_id"])
-                if now != revision:
-                    body = {"tool": "solidcraft", "design": {"id": design.get("path") or design["document_id"], "name": design["name"]},
-                            "routes": cad.routes(design["document_id"])}
-                    revision, sent = now, 0.0
+                    design = _design(cad, wanted)
+                    wanted = tuple(filter(None, (design.get("path"), design["document_id"])))
+                    drawing, revision, etag = Drawing(cad, design, args.system, args.harness), None, None
                 # Said again every few seconds, so that Prism knows the design is still open.
-                if time.monotonic() - sent >= 3 or not sent:
+                due = time.monotonic() - sent >= 3 or not sent
+                if due and not args.read_only:
+                    system = client.get_system(args.system)
+                    if system["etag"] != etag:
+                        if drawing.busy():
+                            say(f"Waiting to draw: finish the sketch or bring {drawing.design['name']} to the front")
+                        else:
+                            etag = system["etag"]
+                            view = client.get_system_view(args.system, harness=args.harness)
+                            try:
+                                for line in drawing.draw(view, system["document"].get("layout") or {}, redraw=redraw):
+                                    say(f"{drawing.design['name']}: {line}")
+                            except SolidCraftError as failure:
+                                say(f"Not drawn: {failure}")
+                            redraw = False
+                now = cad.revision(drawing.document)
+                if now != revision:
+                    body = {"tool": "solidcraft", "design": {"id": drawing.design.get("path") or drawing.document, "name": drawing.design["name"]},
+                            "routes": drawing.routes()}
+                    revision, due = now, True
+                if due:
                     found = client.put_harness_cad(args.system, args.harness, body=body)
                     sent = time.monotonic()
                     named = {s: [b["bundle"].upper() for b in found["bundles"] if b["state"] == s]
                              for s in ("same", "changed", "missing", "broken", "ambiguous")}
-                    say(f"{design['name']}: {len(named['same'])} agree, {len(named['changed'])} differ, {len(named['missing'])} have no route"
-                        + "".join(f"; {what}: {', '.join(named[s])}" for s, what in (("broken", "cannot be measured"), ("ambiguous", "routed twice")) if named[s]))
+                    say(f"{drawing.design['name']}: {len(named['same'])} agree, {len(named['changed'])} differ, {len(named['missing'])} not routed"
+                        + "".join(f"; {what}: {', '.join(named[s])}" for s, what in (("broken", "cannot be measured"), ("ambiguous", "drawn twice")) if named[s]))
             except SolidCraftError as failure:
                 if args.once:
                     raise SystemExit(str(failure)) from failure
@@ -375,10 +396,12 @@ def register(commands: Any) -> None:
     output.add_argument("file", choices=("drawing.pdf", "wires.csv", "connectors.csv", "bom.csv"))
     output.add_argument("--revision", type=int, metavar="N", help="an exported revision; without it, the working copy as a draft")
     output.add_argument("-o", "--output", metavar="FILE", help="where to write it, or - for standard output")
-    link = add("link", "Follow the SolidCraft design a harness is routed in", _link)
+    link = add("link", "Keep a harness and its drawing in SolidCraft in step", _link)
     link.add_argument("harness")
     link.add_argument("--design", metavar="NAME", help="an open design's name or path; without it, the active one")
-    link.add_argument("--once", action="store_true", help="send the design once and stop")
+    link.add_argument("--read-only", action="store_true", help="only read lengths; draw nothing in SolidCraft")
+    link.add_argument("--redraw", action="store_true", help="replace drawn bundles whose ends have changed in Prism")
+    link.add_argument("--once", action="store_true", help="do it once and stop")
     link.add_argument("--unlink", action="store_true", help="forget the linked design")
     add("delete", "Delete a system", _delete, write=True)
     add("mates", "List the parts a connector mates with", _mates, system=False).add_argument("component")

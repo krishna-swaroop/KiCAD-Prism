@@ -1,8 +1,8 @@
 """Reads a harness's cables from a running SolidCraft: its 3D sketches and cable routes.
 
 SolidCraft's own command-line tool speaks MCP on stdio and connects to the open
-app once its user allows it (Preferences > Assistant > Agents through MCP). Only
-reads are sent; the design is never changed.
+app once its user allows it (Preferences > Assistant > Agents through MCP). What is
+written to a design is in :mod:`prism.cad_link`.
 """
 
 from __future__ import annotations
@@ -85,23 +85,25 @@ class SolidCraft:
 
     def revision(self, document: str) -> int:
         """A number that moves with every change. Costs about a millisecond."""
-        return int(self._tool("inspect_design", {"document": document, "measure": False, "sketches": False, "timeline": False,
-                                                 "bodies": False, "joints": False})["revision"])
+        return int(self.inspect(document, sketches=False)["revision"])
 
-    def _length(self, document: str, sketch: int, curve: str) -> float:
-        item = {"type": "sketch_curve", "sketch": sketch, "id": curve}
-        return float(self._tool("measure", {"document": document, "items": [item]})["items"][0]["length_mm"])
+    def inspect(self, document: str, *, sketches: bool) -> dict[str, Any]:
+        return self._tool("inspect_design", {"document": document, "measure": False, "sketches": sketches, "timeline": False,
+                                             "bodies": False, "joints": False})
 
-    def routes(self, document: str) -> list[dict[str, Any]]:
+    def curve(self, document: str, sketch: int, wire: dict[str, Any]) -> dict[str, Any]:
+        """A sketch's 3D curve as Prism takes it. SolidCraft measures it, so a spline's length is exact."""
+        item = {"type": "sketch_curve", "sketch": sketch, "id": wire["id"]}
+        measured = self._tool("measure", {"document": document, "items": [item]})["items"][0]
+        return {"from": wire["start"], "to": wire["end"], "lengthMm": float(measured["length_mm"])}
+
+    def routes(self, document: str, *, skip: int | None = None) -> list[dict[str, Any]]:
         """Every 3D sketch and cable route, as Prism's CAD link takes them.
 
         SolidCraft has no way to edit a cable route by hand, so a sketch is what a person draws.
         """
-        design = self._tool("inspect_design", {"document": document, "measure": False, "sketches": True, "timeline": False,
-                                               "bodies": False, "joints": False})
-        drawn = [{"name": sketch["name"], "curves": [
-            {"from": wire["start"], "to": wire["end"], "lengthMm": self._length(document, sketch["id"], wire["id"])}
-            for wire in sketch["wires"]]} for sketch in design.get("sketches") or [] if sketch.get("wires")]
+        drawn = [{"name": sketch["name"], "curves": [self.curve(document, sketch["id"], wire) for wire in sketch["wires"]]}
+                 for sketch in self.inspect(document, sketches=True).get("sketches") or [] if sketch.get("wires") and sketch["id"] != skip]
         return drawn + [{
             "name": route["name"], "odMm": route.get("od"), "lengthsMm": route.get("lengths"),
             "anchors": [{"at": anchor.get("at"), "roundMm": anchor.get("radius") if anchor.get("round") else None}
