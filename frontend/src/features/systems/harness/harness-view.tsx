@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Cable as CableIcon, ChevronDown, Layers, Merge, Plug, Plus, Spline, Split, Table2, TriangleAlert, Wand2, Waypoints } from "lucide-react";
 import { toast } from "sonner";
 
@@ -11,7 +11,7 @@ import { useHotkeys } from "@/hooks/use-hotkeys";
 
 import type { HarnessCad, Op, SystemDocument, ViewHarness, ViewOccurrence, WireEnd } from "../api";
 import { AutowireDialog } from "./autowire-dialog";
-import { CadStatus } from "./cad";
+import { CadStatus, takeShape } from "./cad";
 import { AddConnectorDialog } from "./connector-pick";
 import { numberer } from "./edits";
 import { board } from "./formboard";
@@ -103,6 +103,9 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
     const plan = planned(document, harness, edit, toScale ? board(document, harness) : null);
     if ("error" in plan) toast.warning(plan.error); else run(plan);
   };
+  // What the design says of the branches, followed as it changes.
+  const shaped = useMemo(() => takeShape(document, harness, cad, toScale ? board(document, harness) : null), [document, harness, cad, toScale]);
+  const [reviewing, setReviewing] = useState(false);
   const merge = () => shape((draft) => draft.merge(selected));
   const split = () => shape((draft) => draft.split(selected[0]));
   const covered = [...harness.bundles.map((item) => ({ list: "bundles" as const, item })), ...harness.nodes.filter((n) => n.kind === "branch").map((item) => ({ list: "nodes" as const, item }))]
@@ -185,7 +188,7 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
             </>
           ) : null}
           {wiring ? <Button size="sm" variant={table ? "secondary" : "outline"} aria-pressed={table} title="Table (D)" onClick={() => setTable(!table)}><Table2 /> <span className={WIDE}>Table</span></Button> : null}
-          {tab === "layout" && cad ? <CadStatus harness={harness} cad={cad} canEdit={canEdit} onApply={onApply} /> : null}
+          {tab === "layout" && cad ? <CadStatus harness={harness} cad={cad} canEdit={canEdit} shape={shaped} onReview={setReviewing} onShape={() => { if (shaped && "ops" in shaped) run(shaped); }} onApply={onApply} /> : null}
           {tab === "layout" && canEdit && loose ? <Button size="sm" onClick={routeWires}><Waypoints /> {`Route ${loose} ${loose === 1 ? "wire" : "wires"}`}</Button> : null}
           {tab === "layout" ? (
             <label className="mx-1 flex shrink-0 cursor-pointer items-center gap-1.5 text-xs font-medium"><Switch checked={toScale} onCheckedChange={onToScale} /> To scale</label>
@@ -200,7 +203,7 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
         </div>
       </div>
       {wiring ? canvas : tab === "layout" ? (
-        <LayoutCanvas cad={cad} key={`${harness.id} ${toScale}`} toScale={toScale} document={document} harness={harness} selected={selected} lit={lit} canEdit={canEdit} fitRequest={fitRequest} cancelled={cancelled}
+        <LayoutCanvas cad={cad} proposal={shaped} reviewing={reviewing} key={`${harness.id} ${toScale}`} toScale={toScale} document={document} harness={harness} selected={selected} lit={lit} canEdit={canEdit} fitRequest={fitRequest} cancelled={cancelled}
           tool={tool} onTool={setTool} onSelect={onSelect} onPlan={run} onFit={onFit}
           onMove={(to) => onApply([{ op: "set-layout", items: Object.fromEntries(Object.entries(to).map(([id, at]) => [`${harness.id}/${id}`, { ...document.layout?.[`${harness.id}/${id}`], lx: at.x, ly: at.y }])) }])}
           onSwing={(turns) => onApply([{ op: "set-layout", items: Object.fromEntries(Object.entries(turns).map(([id, turn]) => [`${harness.id}/${id}`, { ...document.layout?.[`${harness.id}/${id}`], turn }])) }])}

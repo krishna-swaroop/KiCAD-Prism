@@ -78,6 +78,49 @@ impl ::std::fmt::Display for Count {
         self.0.fmt(f)
     }
 }
+///`RecordArrayFloat64`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "object",
+///  "additionalProperties": {
+///    "type": "array",
+///    "items": {
+///      "type": "number"
+///    }
+///  }
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct RecordArrayFloat64(
+    pub ::std::collections::BTreeMap<::std::string::String, ::std::vec::Vec<f64>>,
+);
+impl ::std::ops::Deref for RecordArrayFloat64 {
+    type Target = ::std::collections::BTreeMap<::std::string::String, ::std::vec::Vec<f64>>;
+    fn deref(&self) -> &::std::collections::BTreeMap<::std::string::String, ::std::vec::Vec<f64>> {
+        &self.0
+    }
+}
+impl ::std::convert::From<RecordArrayFloat64>
+    for ::std::collections::BTreeMap<::std::string::String, ::std::vec::Vec<f64>>
+{
+    fn from(value: RecordArrayFloat64) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<::std::collections::BTreeMap<::std::string::String, ::std::vec::Vec<f64>>>
+    for RecordArrayFloat64
+{
+    fn from(
+        value: ::std::collections::BTreeMap<::std::string::String, ::std::vec::Vec<f64>>,
+    ) -> Self {
+        Self(value)
+    }
+}
 ///`RecordString`
 ///
 /// <details><summary>JSON schema</summary>
@@ -1261,7 +1304,7 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemCableKind {
 ///      }
 ///    },
 ///    "reason": {
-///      "description": "Why it cannot be measured: `lost-anchor`, `too-short`, `reversal`, `bend-does-not-fit` or `not-one-path`; null otherwise.",
+///      "description": "Why it cannot be measured: `lost-anchor`, `too-short`, `reversal`, `bend-does-not-fit`, `not-one-path` or `reshaped`; null otherwise.",
 ///      "oneOf": [
 ///        {
 ///          "type": "string"
@@ -1295,8 +1338,42 @@ pub struct SystemCadBundle {
     pub od_mm: ::std::option::Option<f64>,
     ///Where the route runs, each point x, y, z in mm. Order: from the route's first anchor to its last.
     pub path: ::std::vec::Vec<::std::vec::Vec<f64>>,
-    ///Why it cannot be measured: `lost-anchor`, `too-short`, `reversal`, `bend-does-not-fit` or `not-one-path`; null otherwise.
+    ///Why it cannot be measured: `lost-anchor`, `too-short`, `reversal`, `bend-does-not-fit`, `not-one-path` or `reshaped`; null otherwise.
     pub reason: ::std::option::Option<::std::string::String>,
+}
+///Part of a bundle.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Part of a bundle.",
+///  "type": "object",
+///  "required": [
+///    "bundle",
+///    "share"
+///  ],
+///  "properties": {
+///    "bundle": {
+///      "description": "The bundle's id.",
+///      "type": "string"
+///    },
+///    "share": {
+///      "description": "How much of it, 0 to 1.",
+///      "type": "number"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemCadPortion {
+    ///The bundle's id.
+    pub bundle: ::std::string::String,
+    ///How much of it, 0 to 1.
+    pub share: f64,
 }
 ///A harness against a CAD design.
 ///
@@ -1309,6 +1386,7 @@ pub struct SystemCadBundle {
 ///  "required": [
 ///    "bundles",
 ///    "kind",
+///    "shape",
 ///    "unmatched"
 ///  ],
 ///  "properties": {
@@ -1323,6 +1401,17 @@ pub struct SystemCadBundle {
 ///      "description": "The answer.",
 ///      "type": "string",
 ///      "const": "cad"
+///    },
+///    "shape": {
+///      "description": "How the harness's own sketch branches; null when it has none.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemCadShape"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
 ///    },
 ///    "unmatched": {
 ///      "description": "Names of routes that belong to no bundle of this harness. Order: the design's.",
@@ -1345,6 +1434,253 @@ pub struct SystemCadResult {
     pub bundles: ::std::vec::Vec<SystemCadBundle>,
     ///Names of routes that belong to no bundle of this harness. Order: the design's.
     pub unmatched: ::std::vec::Vec<::std::string::String>,
+    ///How the harness's own sketch branches; null when it has none.
+    pub shape: ::std::option::Option<SystemCadShape>,
+}
+///How a harness's own sketch branches.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "How a harness's own sketch branches.",
+///  "type": "object",
+///  "required": [
+///    "bundles",
+///    "point",
+///    "points",
+///    "reason",
+///    "state"
+///  ],
+///  "properties": {
+///    "bundles": {
+///      "description": "Every bundle as drawn; empty while held or behind. Order: the design's.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemCadShaped"
+///      }
+///    },
+///    "point": {
+///      "description": "The connector or branch the reason is about; null when it is about none.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "points": {
+///      "description": "Where its connectors and branches are, in mm. Keys: a connector's or branch's id, or `new1`, `new2` and so on for a new branch. Order: x, y, z.",
+///      "$ref": "#/$defs/RecordArrayFloat64"
+///    },
+///    "reason": {
+///      "description": "Why it is held: `not-joined`, `loose-end`, `loop`, `same-point` or `changed-in-both`; null otherwise.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "state": {
+///      "description": "How it compares with the harness.",
+///      "$ref": "#/$defs/SystemCadStanding"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemCadShape {
+    ///How it compares with the harness.
+    pub state: SystemCadStanding,
+    ///Why it is held: `not-joined`, `loose-end`, `loop`, `same-point` or `changed-in-both`; null otherwise.
+    pub reason: ::std::option::Option<::std::string::String>,
+    ///The connector or branch the reason is about; null when it is about none.
+    pub point: ::std::option::Option<::std::string::String>,
+    ///Every bundle as drawn; empty while held or behind. Order: the design's.
+    pub bundles: ::std::vec::Vec<SystemCadShaped>,
+    ///Where its connectors and branches are, in mm. Keys: a connector's or branch's id, or `new1`, `new2` and so on for a new branch. Order: x, y, z.
+    pub points: RecordArrayFloat64,
+}
+///A bundle as it is drawn.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A bundle as it is drawn.",
+///  "type": "object",
+///  "required": [
+///    "a",
+///    "b",
+///    "curves",
+///    "from",
+///    "id",
+///    "kept",
+///    "lengthMm"
+///  ],
+///  "properties": {
+///    "a": {
+///      "description": "One end: a connector, a branch or a new branch.",
+///      "type": "string"
+///    },
+///    "b": {
+///      "description": "The other end.",
+///      "type": "string"
+///    },
+///    "curves": {
+///      "description": "The curves it runs along. Order: along the bundle's parts.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "from": {
+///      "description": "What it is made of. Order: the document's bundle order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemCadPortion"
+///      }
+///    },
+///    "id": {
+///      "description": "The bundle it is, or is most of; null for a new one.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "kept": {
+///      "description": "Whether it joins the same connectors as the bundle in Prism.",
+///      "type": "boolean"
+///    },
+///    "lengthMm": {
+///      "description": "Its length, mm; null while part of it is as Prism drew it.",
+///      "oneOf": [
+///        {
+///          "type": "number"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemCadShaped {
+    ///The bundle it is, or is most of; null for a new one.
+    pub id: ::std::option::Option<::std::string::String>,
+    ///One end: a connector, a branch or a new branch.
+    pub a: ::std::string::String,
+    ///The other end.
+    pub b: ::std::string::String,
+    ///Its length, mm; null while part of it is as Prism drew it.
+    #[serde(rename = "lengthMm")]
+    pub length_mm: ::std::option::Option<f64>,
+    ///What it is made of. Order: the document's bundle order.
+    pub from: ::std::vec::Vec<SystemCadPortion>,
+    ///The curves it runs along. Order: along the bundle's parts.
+    pub curves: ::std::vec::Vec<::std::string::String>,
+    ///Whether it joins the same connectors as the bundle in Prism.
+    pub kept: bool,
+}
+///Whether a harness's own sketch branches as the harness does.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Whether a harness's own sketch branches as the harness does.",
+///  "type": "string",
+///  "enum": [
+///    "same",
+///    "proposed",
+///    "behind",
+///    "held"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemCadStanding {
+    #[serde(rename = "same")]
+    Same,
+    #[serde(rename = "proposed")]
+    Proposed,
+    #[serde(rename = "behind")]
+    Behind,
+    #[serde(rename = "held")]
+    Held,
+}
+impl ::std::fmt::Display for SystemCadStanding {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Same => f.write_str("same"),
+            Self::Proposed => f.write_str("proposed"),
+            Self::Behind => f.write_str("behind"),
+            Self::Held => f.write_str("held"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemCadStanding {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "same" => Ok(Self::Same),
+            "proposed" => Ok(Self::Proposed),
+            "behind" => Ok(Self::Behind),
+            "held" => Ok(Self::Held),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemCadStanding {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemCadStanding {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemCadStanding {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 ///How a bundle and its CAD route compare.
 ///

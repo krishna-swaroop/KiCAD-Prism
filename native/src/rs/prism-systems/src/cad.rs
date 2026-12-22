@@ -3,10 +3,11 @@
 //! The tool sends each cable route as its anchors, or a drawn path as its curves. A route belongs to the bundle it is named
 //! after (`B4` or `h1/b4`). Nothing here changes the document: taking a length is an edit.
 
+use crate::cad_shape::{Shape, Sketch, Standing, shape};
 use crate::harness::{Bundle, Harness};
 use serde::{Deserialize, Serialize};
 
-type Point = [f64; 3];
+pub(crate) type Point = [f64; 3];
 
 /// Lengths closer than this are the same, mm.
 const SAME_MM: f64 = 0.05;
@@ -21,6 +22,9 @@ const MEET_MM: f64 = 0.01;
 pub struct Link {
     #[serde(default)]
     pub routes: Vec<Route>,
+    /// The harness as Prism drew it there and someone has shaped it since.
+    #[serde(default)]
+    pub sketch: Option<Sketch>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -74,7 +78,7 @@ pub enum State {
     Missing,
 }
 
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Routed {
     pub bundle: String,
@@ -95,9 +99,11 @@ pub struct Compared {
     pub bundles: Vec<Routed>,
     /// Routes named after no bundle of this harness.
     pub unmatched: Vec<String>,
+    /// How the harness's own sketch branches; none when it has no sketch.
+    pub shape: Option<Shape>,
 }
 
-fn distance(a: Point, b: Point) -> f64 {
+pub(crate) fn distance(a: Point, b: Point) -> f64 {
     (0..3).map(|i| (b[i] - a[i]).powi(2)).sum::<f64>().sqrt()
 }
 
@@ -194,7 +200,16 @@ fn names(route: &Route, harness: &Harness, bundle: &Bundle) -> bool {
 
 /// Compare every bundle of `harness` with the route named after it.
 pub fn compare(harness: &Harness, link: &Link) -> Compared {
-    let bundles = harness
+    let shape = link.sketch.as_ref().map(|s| shape(harness, s));
+    let agree = |bundle: &Bundle, length: f64| {
+        let own = bundle.length_mm;
+        if own.is_some_and(|mm| (mm - length).abs() <= SAME_MM) {
+            State::Same
+        } else {
+            State::Changed
+        }
+    };
+    let mut bundles: Vec<Routed> = harness
         .bundles
         .iter()
         .map(|bundle| {
@@ -217,26 +232,79 @@ pub fn compare(harness: &Harness, link: &Link) -> Compared {
                 Err(reason) => blank(State::Broken, Some(reason)),
                 Ok((length, path)) => {
                     let length = (length * 10.0).round() / 10.0;
-                    let same = bundle
-                        .length_mm
-                        .is_some_and(|mm| (mm - length).abs() <= SAME_MM);
                     Routed {
                         length_mm: Some(length),
                         od_mm: route.od_mm,
                         path,
-                        ..blank(if same { State::Same } else { State::Changed }, None)
+                        ..blank(agree(bundle, length), None)
                     }
                 }
             }
         })
         .collect();
+    // A curve that runs elsewhere now, or may, does not measure the bundle it was drawn for.
+    if let (Some(sketch), Some(shape)) = (&link.sketch, &shape) {
+        for (routed, bundle) in bundles.iter_mut().zip(&harness.bundles) {
+            let drawn = sketch.drawn.iter().find(|d| d.bundle == bundle.id);
+            let elsewhere = drawn.is_some_and(|d| {
+                shape.state == Standing::Held
+                    || (shape.state == Standing::Behind && (&d.a, &d.b) != (&bundle.a, &bundle.b))
+            });
+            if elsewhere && routed.state != State::Ambiguous {
+                *routed = Routed {
+                    state: State::Missing,
+                    length_mm: None,
+                    path: Vec::new(),
+                    reason: None,
+                    ..routed.clone()
+                };
+            }
+        }
+    }
+    // A sketch that reads as a harness says more than the names of its curves do.
+    if let Some(shape) = shape.as_ref().filter(|s| !s.bundles.is_empty()) {
+        for (routed, bundle) in bundles.iter_mut().zip(&harness.bundles) {
+            let own = shape
+                .bundles
+                .iter()
+                .find(|b| b.kept && b.id.as_ref() == Some(&bundle.id));
+            match own {
+                _ if routed.state == State::Ambiguous => {}
+                None if shape.state == Standing::Proposed => {
+                    *routed = Routed {
+                        state: State::Broken,
+                        length_mm: None,
+                        path: Vec::new(),
+                        reason: Some("reshaped"),
+                        ..routed.clone()
+                    }
+                }
+                Some(b) => {
+                    if let Some(length) = b.length_mm {
+                        *routed = Routed {
+                            state: agree(bundle, length),
+                            length_mm: Some(length),
+                            path: vec![shape.points[&b.a], shape.points[&b.b]],
+                            reason: None,
+                            ..routed.clone()
+                        }
+                    }
+                }
+                None => {}
+            }
+        }
+    }
     let unmatched = link
         .routes
         .iter()
         .filter(|r| !harness.bundles.iter().any(|b| names(r, harness, b)))
         .map(|r| r.name.clone())
         .collect();
-    Compared { bundles, unmatched }
+    Compared {
+        bundles,
+        unmatched,
+        shape,
+    }
 }
 
 #[cfg(test)]
@@ -279,6 +347,39 @@ mod tests {
         let twice = of(json!([line("b1", 1.0), line("h1/b1", 2.0)]));
         assert_eq!(twice.bundles[0].state, State::Ambiguous);
         assert_eq!(twice.bundles[1].state, State::Missing);
+    }
+
+    #[test]
+    fn a_drawing_the_harness_has_moved_on_from_measures_only_what_is_as_it_was() {
+        let drawn = |second: &str, extra: serde_json::Value| {
+            let line = |c: &str, from: [f64; 3], to: [f64; 3]| json!({ "curve": c, "from": from, "to": to, "lengthMm": 50.0 });
+            let mut pieces = vec![
+                line("w1", [0.0; 3], [50.0, 0.0, 0.0]),
+                line("w2", [50.0, 0.0, 0.0], [100.0, 0.0, 0.0]),
+            ];
+            pieces.extend(extra.as_array().unwrap().clone());
+            let link = json!({
+                "routes": [
+                    { "name": "h1/b1", "curves": [{ "from": [0, 0, 0], "to": [50, 0, 0], "lengthMm": 50.0 }] },
+                    { "name": "h1/b2", "curves": [{ "from": [50, 0, 0], "to": [100, 0, 0], "lengthMm": 50.0 }] }],
+                "sketch": { "pieces": pieces, "places": { "c1": [0, 0, 0], "bp1": [50, 0, 0], second: [100, 0, 0] },
+                    "drawn": [{ "bundle": "b1", "a": "c1", "b": "bp1", "curves": ["w1"] }, { "bundle": "b2", "a": "bp1", "b": second, "curves": ["w2"] }] }
+            });
+            let found = compare(&harness(), &serde_json::from_value(link).unwrap());
+            let lengths: Vec<_> = found.bundles.iter().map(|b| b.length_mm).collect();
+            (found.shape.unwrap().state, lengths)
+        };
+        assert_eq!(
+            drawn("c2", json!([])),
+            (Standing::Same, vec![Some(50.0), Some(50.0)])
+        );
+        assert_eq!(
+            drawn("c9", json!([])),
+            (Standing::Behind, vec![Some(50.0), None])
+        );
+        let loose =
+            json!([{ "curve": "w3", "from": [50, 0, 0], "to": [50, 9, 0], "lengthMm": 9.0 }]);
+        assert_eq!(drawn("c2", loose), (Standing::Held, vec![None, None]));
     }
 
     #[test]

@@ -281,6 +281,12 @@ class SystemStoreTests(StoreCase):
             drawn = link("/b.sc", 1)
             drawn["routes"] = [{"name": "b1", "curves": [{"from": [0, 0, 0], "to": [9, 0, 0], "lengthMm": 12.5}]}]
             self.assertEqual(client.put(url, json=drawn).json()["bundles"][0]["lengthMm"], 12.5)
+            self.assertIsNone(client.get(url).json()["shape"])
+            ends = [{"curve": "w1", "from": [0, 0, 0], "to": [9, 0, 0], "lengthMm": 9.5}, {"curve": "w2", "from": [9, 0, 0], "to": [9, 5, 0], "lengthMm": 5}]
+            drawn["sketch"] = {"pieces": ends, "places": {"c1": [0, 0, 0], "c2": [9, 5, 0]}, "drawn": [{"bundle": "b1", "a": "c1", "b": "c2", "curves": ["w1"]}]}
+            shape = client.put(url, json=drawn).json()["shape"]
+            self.assertEqual((shape["state"], shape["bundles"][0]["lengthMm"], shape["bundles"][0]["from"]), ("same", 14.5, [{"bundle": "b1", "share": 1}]))
+            self.assertEqual(client.put(url, json={**drawn, "sketch": {**drawn["sketch"], "pieces": ends[:1]}}).json()["shape"]["reason"], "not-joined")
             self.assertEqual(client.put(url, json=link("/b.sc", 1e9)).status_code, 422)
             self.assertEqual(client.put(url.replace("h1", "h9"), json=link("/b.sc", 1)).status_code, 404)
             self.assertEqual(client.delete(url).status_code, 204)

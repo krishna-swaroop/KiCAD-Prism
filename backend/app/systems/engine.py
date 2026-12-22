@@ -411,7 +411,7 @@ class Engine:
     def cad(self, document: Mapping[str, Any], harness_id: str, link: Mapping[str, Any]) -> dict[str, Any]:
         """Each bundle of the harness against the CAD route named after it."""
         found = self._ask({"kind": "cad", "document": _text(document), "harness": harness_id, "link": _text(link)})
-        return {"bundles": found["bundles"], "unmatched": found["unmatched"]}
+        return {"bundles": found["bundles"], "unmatched": found["unmatched"], "shape": found["shape"]}
 
     def assembly(self, document: Mapping[str, Any], placements: list[Any]) -> dict[str, Any]:
         """What the parts of a CAD assembly's file do to the things taken from an earlier one."""

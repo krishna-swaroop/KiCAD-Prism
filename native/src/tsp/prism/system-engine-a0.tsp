@@ -2484,8 +2484,74 @@ model SystemCadBundle {
   /** Where the route runs, each point x, y, z in mm. Order: from the route's first anchor to its last. */
   path: float64[][];
 
-  /** Why it cannot be measured: `lost-anchor`, `too-short`, `reversal`, `bend-does-not-fit` or `not-one-path`; null otherwise. */
+  /** Why it cannot be measured: `lost-anchor`, `too-short`, `reversal`, `bend-does-not-fit`, `not-one-path` or `reshaped`; null otherwise. */
   reason: string | null;
+}
+
+/** Whether a harness's own sketch branches as the harness does. */
+enum SystemCadStanding {
+  /** It does. */
+  same,
+
+  /** It branches another way, which an edit can take. */
+  proposed,
+
+  /** The harness has changed since it was drawn, and the drawing has not. */
+  behind,
+
+  /** It cannot be taken as it is. */
+  held,
+}
+
+/** Part of a bundle. */
+model SystemCadPortion {
+  /** The bundle's id. */
+  bundle: string;
+
+  /** How much of it, 0 to 1. */
+  share: float64;
+}
+
+/** A bundle as it is drawn. */
+model SystemCadShaped {
+  /** The bundle it is, or is most of; null for a new one. */
+  id: string | null;
+
+  /** One end: a connector, a branch or a new branch. */
+  a: string;
+
+  /** The other end. */
+  b: string;
+
+  /** Its length, mm; null while part of it is as Prism drew it. */
+  lengthMm: float64 | null;
+
+  /** What it is made of. Order: the document's bundle order. */
+  from: SystemCadPortion[];
+
+  /** The curves it runs along. Order: along the bundle's parts. */
+  curves: string[];
+
+  /** Whether it joins the same connectors as the bundle in Prism. */
+  kept: boolean;
+}
+
+/** How a harness's own sketch branches. */
+model SystemCadShape {
+  /** How it compares with the harness. */
+  state: SystemCadStanding;
+
+  /** Why it is held: `not-joined`, `loose-end`, `loop`, `same-point` or `changed-in-both`; null otherwise. */
+  reason: string | null;
+
+  /** The connector or branch the reason is about; null when it is about none. */
+  point: string | null;
+
+  /** Every bundle as drawn; empty while held or behind. Order: the design's. */
+  bundles: SystemCadShaped[];
+
+  /** Where its connectors and branches are, in mm. Keys: a connector's or branch's id, or `new1`, `new2` and so on for a new branch. Order: x, y, z. */
+  points: Record<float64[]>;
 }
 
 /** A harness against a CAD design. */
@@ -2498,6 +2564,9 @@ model SystemCadResult {
 
   /** Names of routes that belong to no bundle of this harness. Order: the design's. */
   unmatched: string[];
+
+  /** How the harness's own sketch branches; null when it has none. */
+  shape: SystemCadShape | null;
 }
 
 /** What became of a part something was taken from. */

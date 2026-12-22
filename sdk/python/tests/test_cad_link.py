@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import math
 import sys
 import unittest
 from pathlib import Path
@@ -21,6 +22,7 @@ class Design:
         self.wires: dict = {}
         self.parameters: dict = {}
         self.tubes: dict = {}
+        self.bent: dict = {}
         self.sketch = self.editing = None
         self.active, self.refuse, self.count, self.calls = True, None, 0, []
 
@@ -35,7 +37,10 @@ class Design:
         return [] if skip else [{"name": "Main"}]
 
     def curve(self, document, sketch, wire):
-        return {"from": wire["start"], "to": wire["end"], "lengthMm": 1.0}
+        return {"from": wire["start"], "to": wire["end"], "lengthMm": math.dist(wire["start"], wire["end"])}
+
+    def paths(self, document, sketch, folder):
+        return self.bent
 
     def command(self, name, document, /, **p):
         self.calls.append(name)
@@ -78,7 +83,7 @@ def view(*bundles, name="Main"):
 class DrawingTests(unittest.TestCase):
     def setUp(self) -> None:
         self.cad = Design()
-        self.drawing = Drawing(self.cad, {"document_id": "d1", "name": "Sat"}, "sys_1", "h1")
+        self.drawing = Drawing(self.cad, {"document_id": "d1", "name": "Sat"}, "sys_1", "h1", cache=Path("."))
 
     def test_bundles_meet_at_one_point_and_are_drawn_once(self) -> None:
         layout = {"h1/c1": {"lx": 0, "ly": 0}, "h1/n1": {"lx": 80, "ly": 20}}
@@ -141,6 +146,41 @@ class DrawingTests(unittest.TestCase):
         self.cad.notes[KEY] = {"sys_1/h2": {"sketch": 99, "name": "Other", "bundles": {}}}
         self.drawing.draw(view(("b1", "c1", "c2")), {})
         self.assertEqual(sorted(self.cad.notes[KEY]), ["sys_1/h1", "sys_1/h2"])
+
+    def test_a_leg_that_ends_partway_along_a_bundle_cuts_it(self) -> None:
+        layout = {"h1/c1": {"lx": 0, "ly": 0}, "h1/c2": {"lx": 200, "ly": 0}, "h1/c3": {"lx": 100, "ly": -80}, "h1/n1": {"lx": 100, "ly": 0}}
+        self.drawing.draw(view(("b1", "c1", "n1"), ("b2", "n1", "c2"), ("b3", "n1", "c3", 5.0)), layout)
+        trunk, _, leg = self.cad.wires.values()
+        self.assertEqual({p["asDrawn"] for p in self.drawing.sketch()["pieces"]}, {True})
+        leg["start"], trunk["end"] = [40, 0, 0], [100, 0, 0]
+        self.cad.bent = {trunk["id"]: [[0, 0, 0], [50, 0, 0], [100, 0, 0]]}
+        drawn = self.drawing.sketch()
+        self.assertEqual([(p["curve"], p["from"], p["to"], p["lengthMm"]) for p in drawn["pieces"][:2]],
+                         [(trunk["id"], [0, 0, 0], [40, 0, 0], 40), (trunk["id"], [40, 0, 0], [100, 0, 0], 60)])
+        self.assertEqual((drawn["places"]["n1"], drawn["places"]["c3"]), ([100, 0, 0], [100, 80, 0]))
+
+    def test_taking_the_shape_keeps_the_curves_that_are_there(self) -> None:
+        layout = {"h1/c1": {"lx": 0, "ly": 0}, "h1/c2": {"lx": 200, "ly": 0}, "h1/c3": {"lx": 100, "ly": -80}, "h1/n1": {"lx": 100, "ly": 0}}
+        self.drawing.draw(view(("b1", "c1", "n1", 6.0), ("b2", "n1", "c2"), ("b3", "n1", "c3", 5.0)), layout)
+        w1, w2, w3 = self.cad.wires
+        self.cad.wires[w3]["start"] = [40, 0, 0]
+        before = copy.deepcopy(self.cad.wires)
+        self.assertIn("drawn another way", self.drawing.draw(view(("b1", "c1", "n1")), layout, reshaped=True)[0])
+        shape = {"state": "same", "points": {"c1": [0, 0, 0], "n2": [40, 0, 0], "c3": [100, 80, 0], "n1": [100, 0, 0], "c2": [200, 0, 0]}, "bundles": [
+            {"id": "b1", "a": "c1", "b": "n2", "curves": [w1]}, {"id": "b4", "a": "n2", "b": "n1", "curves": [w1]},
+            {"id": "b2", "a": "n1", "b": "c2", "curves": [w2]}, {"id": "b3", "a": "n2", "b": "c3", "curves": [w3]}]}
+        self.assertTrue(self.drawing.adopt(shape))
+        self.assertFalse(self.drawing.adopt(shape))
+        now = view(("b1", "c1", "n2", 6.0), ("b4", "n2", "n1", 8.0), ("b2", "n1", "c2"), ("b3", "n2", "c3", 5.0))
+        self.assertEqual(self.drawing.draw(now, layout), ["sized B1"])
+        self.assertEqual((self.cad.wires, self.cad.parameters["h1_b1_od"], sorted(self.cad.tubes.values())), (before, "8.0 mm", ["B1", "B3"]))
+
+    def test_a_design_noted_by_an_older_link_is_still_known(self) -> None:
+        self.drawing.draw(view(("b1", "c1", "c2")), {})
+        curve = next(iter(self.cad.wires))
+        self.cad.notes[KEY]["sys_1/h1"] = {"sketch": self.cad.sketch, "name": "Main", "bundles": {"b1": {"curve": curve, "a": "c1", "b": "c2", "mm": 6.0}}}
+        self.assertEqual(self.drawing.draw(view(("b1", "c1", "c2", 6.0)), {}), [])
+        self.assertEqual(self.drawing.sketch()["drawn"], [{"bundle": "b1", "a": "c1", "b": "c2", "curves": [curve]}])
 
 
 if __name__ == "__main__":

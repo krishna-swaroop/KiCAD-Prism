@@ -784,6 +784,13 @@ class CadDesign(TypedDict, total=True):
     name: str
 
 
+class CadDrawn(TypedDict, total=False):
+    a: str
+    b: str
+    bundle: str
+    curves: list[str]
+
+
 class CadItem(TypedDict, total=False):
     """Something in the design. One whose ``id`` the system does not have is a part to take in."""
     id: str
@@ -793,9 +800,10 @@ class CadItem(TypedDict, total=False):
     translationMm: list[Any]
 
 
-class CadLink(TypedDict, total=True):
+class CadLink(TypedDict, total=False):
     design: CadDesign
     routes: list[CadRoute]
+    sketch: CadSketch | None
     tool: str
 
 
@@ -822,12 +830,33 @@ class CadPlaces(TypedDict, total=False):
     tool: str
 
 
+class CadPortion(TypedDict, total=True):
+    bundle: str
+    share: float
+
+
 class CadRoute(TypedDict, total=False):
     anchors: list[CadAnchor]
     curves: list[dict[str, Any]]
     lengthsMm: list[float] | None
     name: str
     odMm: float | None
+
+
+class CadShape(TypedDict, total=True):
+    """How the harness's own sketch branches. A new branch is ``new1``, ``new2`` and so on."""
+    bundles: list[dict[str, Any]]
+    point: str | None
+    points: dict[str, list[float]]
+    reason: str | None
+    state: str
+
+
+class CadSketch(TypedDict, total=True):
+    """The harness as Prism drew it in the design, and as someone has shaped it since."""
+    drawn: list[CadDrawn]
+    pieces: list[dict[str, Any]]
+    places: dict[str, list[Any]]
 
 
 class CallsToday(TypedDict, total=True):
@@ -3114,9 +3143,10 @@ class HTTPValidationError(TypedDict, total=False):
     detail: list[ValidationError]
 
 
-class HarnessCad(TypedDict, total=True):
+class HarnessCad(TypedDict, total=False):
     bundles: list[CadBundle]
     link: CadLinkInfo | None
+    shape: CadShape | None
     unmatched: list[str]
 
 

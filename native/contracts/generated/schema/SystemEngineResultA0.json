@@ -284,12 +284,24 @@
                         "type": "string"
                     },
                     "description": "Names of routes that belong to no bundle of this harness. Order: the design's."
+                },
+                "shape": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemCadShape"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "How the harness's own sketch branches; null when it has none."
                 }
             },
             "required": [
                 "kind",
                 "bundles",
-                "unmatched"
+                "unmatched",
+                "shape"
             ],
             "unevaluatedProperties": {
                 "not": {}
@@ -766,7 +778,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "Why it cannot be measured: `lost-anchor`, `too-short`, `reversal`, `bend-does-not-fit` or `not-one-path`; null otherwise."
+                    "description": "Why it cannot be measured: `lost-anchor`, `too-short`, `reversal`, `bend-does-not-fit`, `not-one-path` or `reshaped`; null otherwise."
                 }
             },
             "required": [
@@ -781,6 +793,59 @@
                 "not": {}
             },
             "description": "A bundle and the CAD route named after it."
+        },
+        "SystemCadShape": {
+            "type": "object",
+            "properties": {
+                "state": {
+                    "$ref": "#/$defs/SystemCadStanding",
+                    "description": "How it compares with the harness."
+                },
+                "reason": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Why it is held: `not-joined`, `loose-end`, `loop`, `same-point` or `changed-in-both`; null otherwise."
+                },
+                "point": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The connector or branch the reason is about; null when it is about none."
+                },
+                "bundles": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemCadShaped"
+                    },
+                    "description": "Every bundle as drawn; empty while held or behind. Order: the design's."
+                },
+                "points": {
+                    "$ref": "#/$defs/RecordArrayFloat64",
+                    "description": "Where its connectors and branches are, in mm. Keys: a connector's or branch's id, or `new1`, `new2` and so on for a new branch. Order: x, y, z."
+                }
+            },
+            "required": [
+                "state",
+                "reason",
+                "point",
+                "bundles",
+                "points"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "How a harness's own sketch branches."
         },
         "SystemAssemblyPart": {
             "type": "object",
@@ -2056,6 +2121,92 @@
                 "missing"
             ],
             "description": "How a bundle and its CAD route compare."
+        },
+        "SystemCadStanding": {
+            "type": "string",
+            "enum": [
+                "same",
+                "proposed",
+                "behind",
+                "held"
+            ],
+            "description": "Whether a harness's own sketch branches as the harness does."
+        },
+        "SystemCadShaped": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The bundle it is, or is most of; null for a new one."
+                },
+                "a": {
+                    "type": "string",
+                    "description": "One end: a connector, a branch or a new branch."
+                },
+                "b": {
+                    "type": "string",
+                    "description": "The other end."
+                },
+                "lengthMm": {
+                    "anyOf": [
+                        {
+                            "type": "number"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Its length, mm; null while part of it is as Prism drew it."
+                },
+                "from": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemCadPortion"
+                    },
+                    "description": "What it is made of. Order: the document's bundle order."
+                },
+                "curves": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The curves it runs along. Order: along the bundle's parts."
+                },
+                "kept": {
+                    "type": "boolean",
+                    "description": "Whether it joins the same connectors as the bundle in Prism."
+                }
+            },
+            "required": [
+                "id",
+                "a",
+                "b",
+                "lengthMm",
+                "from",
+                "curves",
+                "kept"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A bundle as it is drawn."
+        },
+        "RecordArrayFloat64": {
+            "type": "object",
+            "properties": {},
+            "unevaluatedProperties": {
+                "type": "array",
+                "items": {
+                    "type": "number"
+                }
+            }
         },
         "SystemAssemblyState": {
             "type": "string",
@@ -3956,6 +4107,27 @@
                 "not": {}
             },
             "description": "A two-pin part between a segment's net and another, on the board or in a harness."
+        },
+        "SystemCadPortion": {
+            "type": "object",
+            "properties": {
+                "bundle": {
+                    "type": "string",
+                    "description": "The bundle's id."
+                },
+                "share": {
+                    "type": "number",
+                    "description": "How much of it, 0 to 1."
+                }
+            },
+            "required": [
+                "bundle",
+                "share"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Part of a bundle."
         },
         "SystemPartRef": {
             "type": "object",

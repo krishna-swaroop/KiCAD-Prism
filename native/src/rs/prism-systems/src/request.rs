@@ -245,7 +245,9 @@ fn compared(doc: &Document, harness: &str, link: &str) -> Result<Value, InputErr
         message: format!("not a CAD link: {e}"),
     })?;
     let found = cad::compare(own, &link);
-    Ok(json!({ "kind": "cad", "bundles": found.bundles, "unmatched": found.unmatched }))
+    Ok(
+        json!({ "kind": "cad", "bundles": found.bundles, "unmatched": found.unmatched, "shape": found.shape }),
+    )
 }
 
 fn viewed(

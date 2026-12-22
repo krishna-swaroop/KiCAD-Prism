@@ -5,7 +5,7 @@ import { cadProblem, takeLengths } from "./cad";
 
 const routed = (bundle: string, state: CadBundle["state"], lengthMm: number | null = null, reason: string | null = null): CadBundle =>
   ({ bundle, state, lengthMm, odMm: null, path: [], reason });
-const cad = (bundles: CadBundle[]): HarnessCad => ({ link: { tool: "solidcraft", design: "Sat", live: true, seenAt: "", linkedBy: "" }, bundles, unmatched: [] });
+const cad = (bundles: CadBundle[]): HarnessCad => ({ link: { tool: "solidcraft", design: "Sat", live: true, seenAt: "", linkedBy: "" }, bundles, unmatched: [], shape: null });
 
 it("takes only the lengths that differ, and keeps where they came from", () => {
   const harness = { id: "h1", bundles: [{ id: "b1" }, { id: "b2" }, { id: "b3" }] } as unknown as ViewHarness;

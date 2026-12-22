@@ -11,6 +11,7 @@
 pub mod assembly;
 pub mod board;
 pub mod cad;
+mod cad_shape;
 pub mod changes;
 pub mod connector;
 pub mod derive;

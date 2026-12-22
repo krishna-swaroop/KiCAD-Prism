@@ -600,11 +600,31 @@ export interface CadBundle {
 
 export interface CadLinkInfo { tool: string; design: string; live: boolean; seenAt: string; linkedBy: string }
 
+/** A bundle as it is drawn in CAD; `from` says how much of which bundles it is made of. */
+export interface CadShaped {
+  /** The bundle it is, or is most of; null for a new one. */
+  id: string | null;
+  a: string;
+  b: string;
+  lengthMm: number | null;
+  from: { bundle: string; share: number }[];
+  kept: boolean;
+}
+
+/** How the harness branches in CAD. New branches are `new1`, `new2`, … */
+export interface CadShape {
+  state: "same" | "proposed" | "behind" | "held";
+  reason: string | null;
+  point: string | null;
+  bundles: CadShaped[];
+}
+
 /** A harness against the CAD design it is routed in. */
 export interface HarnessCad {
   link: CadLinkInfo | null;
   bundles: CadBundle[];
   unmatched: string[];
+  shape: CadShape | null;
 }
 
 export const readHarnessCad = (systemId: string, harness: string, signal?: AbortSignal) =>

@@ -2,14 +2,14 @@
  * Shaping the harness: runs drawn, moved, merged and split. A draft holds the bundles as they will be, and gives
  * the ops that make them so. The bundles stay a tree, so a run drawn to somewhere already joined moves there.
  */
-import type { Bundle, Op, SystemDocument, ViewHarness } from "../api";
+import type { Bundle, CadShaped, Measured, Op, SystemDocument, ViewHarness } from "../api";
 import { numberer } from "./edits";
 import { degrees, tidy, type Turns } from "./formboard";
 import type { Point } from "./geometry";
 import { joined, places, unrouted, type Place } from "./layout-model";
 import { girth } from "./loom";
 import { designator, items, setItems } from "./model";
-import { halves, sum, together } from "./runs";
+import { halves, part, sum, together } from "./runs";
 
 /** Where a run starts or ends: a place, a point along a bundle, or the empty board. */
 export type Spot = { place: string } | { bundle: string; at: Point } | { board: Point };
@@ -212,6 +212,46 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness, scaled: Sc
       gone.add(node);
       return { id: keep };
     },
+    /** Takes the bundles as they are drawn in CAD. */
+    adopt(shaped: CadShaped[], measured: Measured): { error: string } | { id: string } {
+      const old = new Map(legs.map((b) => [b.id, b]));
+      const fresh = [...new Set(shaped.flatMap((s) => [s.a, s.b]))].filter((id) => !where.has(id));
+      // A new branch lies where it cuts a bundle, else among what it joins.
+      const next = new Map<string, Point>();
+      const cutting = new Set<string>();
+      for (const s of shaped) for (const [id, end] of [[s.a, s.b], [s.b, s.a]]) for (const { bundle, share } of s.from) {
+        const b = old.get(bundle);
+        if (!b || cutting.has(id) || !fresh.includes(id) || share > 0.999 || (b.a !== end && b.b !== end)) continue;
+        next.set(id, between(where.get(end)!, where.get(far(b, end))!, Math.min(0.8, Math.max(0.2, share))));
+        cutting.add(id);
+      }
+      const spot = (id: string) => where.get(id) ?? next.get(id);
+      for (let pass = 0; pass < 12; pass++) {
+        for (const id of fresh.filter((f) => !cutting.has(f))) {
+          const around = shaped.flatMap((s) => (s.a === id ? spot(s.b) ?? [] : s.b === id ? spot(s.a) ?? [] : []));
+          if (around.length) next.set(id, { x: around.reduce((n, p) => n + p.x, 0) / around.length, y: around.reduce((n, p) => n + p.y, 0) / around.length });
+        }
+      }
+      const named = new Map(fresh.map((id) => [id, branch(next.get(id) ?? { x: 0, y: 0 })]));
+      const name = (id: string) => named.get(id) ?? id;
+      const used = new Set(shaped.flatMap((s) => [s.a, s.b]));
+      for (const b of legs) for (const id of [b.a, b.b]) if (!used.has(id) && !isEnd(id)) gone.add(id);
+      legs = [];
+      for (const s of shaped) {
+        const was = s.id === null ? undefined : old.get(s.id);
+        const parts = s.from.flatMap(({ bundle, share }) => { const b = old.get(bundle); return b ? [part(b, share)] : []; });
+        // One drawn whole keeps what it had. So does one drawn anew, which still joins the same connectors.
+        const whole = s.kept && was && (!parts.length || (s.from.length === 1 && s.from[0].bundle === was.id && s.from[0].share > 0.999));
+        const made: Partial<Bundle> = whole ? was : parts.length ? parts.slice(1).reduce((p, q) => ({ lengthMm: sum(p.lengthMm, q.lengthMm), coverings: together(p, q) }), parts[0]) : {};
+        const carried = { lengthMm: made.lengthMm, coverings: made.coverings, measured: whole ? was.measured : undefined };
+        const bundle = { a: name(s.a), b: name(s.b), ...carried, ...(s.lengthMm === null ? {} : { lengthMm: s.lengthMm, measured }) };
+        if (was) {
+          if (was.a !== bundle.a || was.b !== bundle.b) turns.delete(was.id);
+          legs.push({ ...was, ...bundle });
+        } else add(bundle.a, bundle.b, { lengthMm: bundle.lengthMm, coverings: bundle.coverings, measured: bundle.measured });
+      }
+      return { id: [...named.values()][0] ?? shaped.find((s) => !s.kept)?.id ?? "" };
+    },
     /** Joins up whatever wires still run between places no bundle links. */
     route() {
       for (const { a, b } of unrouted(h).sort((p, q) => q.wires.length - p.wires.length)) {
@@ -259,7 +299,7 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness, scaled: Sc
       return [
         ...(nodes.length ? [items(h, "nodes", nodes.map((id) => ({ id, kind: "branch" })))] : []),
         ...(lifted.length ? [{ op: "remove-harness-items", harness: h.id, list: "bundles", ids: lifted.map((b) => b.id) }] : []),
-        ...edited.map((b) => { const { lengthMm = null, coverings = null } = now.get(b.id)!; return setItems(h, "bundles", [b.id], { lengthMm, coverings }); }),
+        ...edited.map((b) => { const { lengthMm = null, coverings = null, measured } = now.get(b.id)!; return setItems(h, "bundles", [b.id], { lengthMm, coverings, ...(measured ? { measured } : {}) }); }),
         ...(back.length ? [{ ...items(h, "bundles", back), restore: true }] : []),
         ...(fresh.length ? [items(h, "bundles", fresh)] : []),
         ...(dropped.length ? [{ op: "remove-harness-items", harness: h.id, list: "nodes", ids: dropped }] : []),

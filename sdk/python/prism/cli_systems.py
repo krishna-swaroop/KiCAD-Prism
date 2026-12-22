@@ -343,17 +343,23 @@ def _design(cad: Any, wanted: tuple[str, ...]) -> dict[str, Any]:
     return found[0]
 
 
+_HELD = {"not-joined": "a connector is not joined", "loose-end": "a curve ends on nothing", "loop": "two ways round between connectors",
+         "same-point": "two connectors at one point", "changed-in-both": "it has changed here and in Prism"}
+
+
 def _link(client: Any, args: argparse.Namespace) -> int:
     """Keep a harness and a design in step until interrupted. A lost connection on either side is tried again."""
     if args.harness is None:
         return _link_places(client, args)
     from .cad_link import Drawing
     from .client import PrismError
-    from .solidcraft import SolidCraft, SolidCraftError
+    from .solidcraft import SolidCraft, SolidCraftError, find
 
     if args.unlink:
         client.delete_harness_cad(args.system, args.harness)
         return 0
+    cache = Path.home() / ".cache" / "prism" / "cad"
+    cache.mkdir(parents=True, exist_ok=True)
     cad = drawing = None
     # After the first connection only the same design will do, whichever tab is in front.
     wanted = (args.design,) if args.design else ()
@@ -366,14 +372,18 @@ def _link(client: Any, args: argparse.Namespace) -> int:
             print(text, file=sys.stderr, flush=True)
             said = text
 
+    def read() -> dict[str, Any]:
+        return {"tool": "solidcraft", "design": {"id": drawing.design.get("path") or drawing.document, "name": drawing.design["name"]},
+                "routes": drawing.routes(), "sketch": drawing.sketch()}
+
     try:
         while True:
             try:
                 if cad is None:
-                    cad = SolidCraft()
+                    cad = SolidCraft([find(), "mcp", "--allow-path", str(cache)])
                     design = _design(cad, wanted)
                     wanted = tuple(filter(None, (design.get("path"), design["document_id"])))
-                    drawing, revision, etag = Drawing(cad, design, args.system, args.harness), None, None
+                    drawing, revision, etag = Drawing(cad, design, args.system, args.harness, cache=cache), None, None
                 # Said again every few seconds, so that Prism knows the design is still open.
                 due = time.monotonic() - sent >= 3 or not sent
                 if due and not args.read_only:
@@ -383,17 +393,19 @@ def _link(client: Any, args: argparse.Namespace) -> int:
                             say(f"Waiting to draw: finish the sketch or bring {drawing.design['name']} to the front")
                         else:
                             etag = system["etag"]
+                            body, revision = read(), None
+                            shape = client.put_harness_cad(args.system, args.harness, body=body).get("shape") or {}
+                            drawing.adopt(shape)
                             view = client.get_system_view(args.system, harness=args.harness)
                             try:
-                                for line in drawing.draw(view, system["document"].get("layout") or {}, redraw=redraw):
+                                for line in drawing.draw(view, system["document"].get("layout") or {}, redraw=redraw, reshaped=shape.get("state") in ("proposed", "held")):
                                     say(f"{drawing.design['name']}: {line}")
                             except SolidCraftError as failure:
                                 say(f"Not drawn: {failure}")
                             redraw = False
                 now = cad.revision(drawing.document)
                 if now != revision:
-                    body = {"tool": "solidcraft", "design": {"id": drawing.design.get("path") or drawing.document, "name": drawing.design["name"]},
-                            "routes": drawing.routes()}
+                    body = read()
                     revision, due = now, True
                 if due:
                     found = client.put_harness_cad(args.system, args.harness, body=body)
@@ -401,7 +413,9 @@ def _link(client: Any, args: argparse.Namespace) -> int:
                     named = {s: [b["bundle"].upper() for b in found["bundles"] if b["state"] == s]
                              for s in ("same", "changed", "missing", "broken", "ambiguous")}
                     say(f"{drawing.design['name']}: {len(named['same'])} agree, {len(named['changed'])} differ, {len(named['missing'])} not routed"
-                        + "".join(f"; {what}: {', '.join(named[s])}" for s, what in (("broken", "cannot be measured"), ("ambiguous", "drawn twice")) if named[s]))
+                        + "".join(f"; {what}: {', '.join(named[s])}" for s, what in (("broken", "cannot be measured"), ("ambiguous", "drawn twice")) if named[s])
+                        + {"proposed": "; branches another way, to accept in Prism", "held": f"; cannot be taken: {_HELD.get((found.get('shape') or {}).get('reason'), 'unclear')}"}.get(
+                            (found.get("shape") or {}).get("state"), ""))
             except SolidCraftError as failure:
                 if args.once:
                     raise SystemExit(str(failure)) from failure

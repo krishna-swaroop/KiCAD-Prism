@@ -8,12 +8,13 @@ written to a design is in :mod:`prism.cad_link`.
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import subprocess
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 _MAC = "/Applications/SolidCraft.app/Contents/MacOS/solidcraft-cli"
 CLOSED = ("SolidCraft is not connected. Open it and turn on Preferences > Assistant > Agents through MCP > "
@@ -30,6 +31,18 @@ def find() -> str:
     if not found:
         raise SolidCraftError("solidcraft-cli was not found; set SOLIDCRAFT_CLI to its path")
     return found
+
+
+def _wires(node: Any) -> Iterator[list[dict[str, Any]]]:
+    """Every list of 3D curves in a design's file."""
+    if isinstance(node, dict):
+        if isinstance(node.get("wires"), list):
+            yield node["wires"]
+        for value in node.values():
+            yield from _wires(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _wires(value)
 
 
 class SolidCraft:
@@ -110,6 +123,25 @@ class SolidCraft:
         item = {"type": "sketch_curve", "sketch": sketch, "id": wire["id"]}
         measured = self._tool("measure", {"document": document, "items": [item]})["items"][0]
         return {"from": wire["start"], "to": wire["end"], "lengthMm": float(measured["length_mm"])}
+
+    def paths(self, document: str, sketch: int, folder: Path) -> dict[str, list[list[float]]]:
+        """The points along each 3D curve of a sketch, close together.
+
+        SolidCraft only tells the ends of a curve, so they are read from a copy of the design.
+        """
+        path = folder / f"design-{uuid.uuid4().hex}.json"
+        try:
+            self.command("file.export", document, path=str(path), format="json")
+            design = json.loads(path.read_text(encoding="utf-8"))
+        finally:
+            path.unlink(missing_ok=True)
+        ends = {w["id"]: [w["start"], w["end"]] for s in self.inspect(document, sketches=True)["sketches"] if s["id"] == sketch for w in s["wires"]}
+        # The copy does not number its sketches, so the one with these very curves is taken.
+        for wires in _wires(design):
+            found = {w["id"]: w["pts"] for w in wires if w.get("pts")}
+            if ends.keys() <= found.keys() and all(math.dist(p, q) < 0.01 for c, pair in ends.items() for p, q in zip(pair, (found[c][0], found[c][-1]))):
+                return found
+        return {}
 
     def routes(self, document: str, *, skip: int | None = None) -> list[dict[str, Any]]:
         """Every 3D sketch and cable route, as Prism's CAD link takes them.

@@ -83,7 +83,8 @@ class SolidCraftTests(unittest.TestCase):
         opened = solidcraft.SolidCraft(self.command())
         error = io.StringIO()
         client = Client("https://prism.example", token="t", transport=transport)
-        with (patch.object(solidcraft, "SolidCraft", lambda: opened), patch.object(cli, "Client", lambda: client),
+        with (patch.object(solidcraft, "SolidCraft", lambda command: opened), patch.object(solidcraft, "find", lambda: "x"),
+              patch.object(Path, "home", lambda: self.folder), patch.object(cli, "Client", lambda: client),
               redirect_stderr(error), redirect_stdout(io.StringIO())):
             code = cli.main(["systems", "link", "sys_1", "h1", "--once", "--read-only"])
         self.assertEqual(code, 0)

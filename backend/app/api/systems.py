@@ -550,6 +550,34 @@ class CadRoute(BaseModel):
     curves: list[CadCurve] = Field(default=[], max_length=256)
 
 
+class CadPiece(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    curve: str = Field(max_length=100)
+    start: tuple[Coordinate, Coordinate, Coordinate] = Field(alias="from")
+    to: tuple[Coordinate, Coordinate, Coordinate]
+    lengthMm: Millimetres
+    #: Nobody has moved the curve since Prism drew it.
+    asDrawn: bool = False
+
+
+class CadDrawn(BaseModel):
+    bundle: str = Field(max_length=100)
+    a: str = Field(max_length=100)
+    b: str = Field(max_length=100)
+    curves: list[str] = Field(default=[], max_length=256)
+
+
+class CadSketch(BaseModel):
+    """The harness as Prism drew it in the design, and as someone has shaped it since."""
+
+    #: Its curves, cut wherever another one ends on them.
+    pieces: list[CadPiece] = Field(max_length=2000)
+    #: Where each connector and branch was last seen.
+    places: dict[str, tuple[Coordinate, Coordinate, Coordinate]] = Field(max_length=2000)
+    drawn: list[CadDrawn] = Field(max_length=1000)
+
+
 class CadDesign(BaseModel):
     #: What tells this design from another: its path, or an id while it has never been saved.
     id: str = Field(min_length=1, max_length=2000)
@@ -560,6 +588,7 @@ class CadLink(BaseModel):
     tool: Literal["solidcraft"]
     design: CadDesign
     routes: list[CadRoute] = Field(max_length=1000)
+    sketch: CadSketch | None = None
 
 
 class CadLinkInfo(BaseModel):
@@ -646,18 +675,47 @@ class CadBundle(BaseModel):
     reason: str | None
 
 
+class CadPortion(BaseModel):
+    bundle: str
+    share: float
+
+
+class CadShaped(BaseModel):
+    #: The bundle it is, or is most of; null for a new one.
+    id: str | None
+    a: str
+    b: str
+    lengthMm: float | None
+    source: list[CadPortion] = Field(alias="from")
+    curves: list[str]
+    #: It joins the same connectors as the bundle in Prism does.
+    kept: bool
+
+
+class CadShape(BaseModel):
+    """How the harness's own sketch branches. A new branch is ``new1``, ``new2`` and so on."""
+
+    state: Literal["same", "proposed", "behind", "held"]
+    reason: str | None
+    point: str | None
+    bundles: list[CadShaped]
+    points: dict[str, list[float]]
+
+
 class HarnessCad(BaseModel):
     #: Null when no design is linked.
     link: CadLinkInfo | None
     bundles: list[CadBundle]
     #: Routes named after no bundle of this harness.
     unmatched: list[str]
+    #: Null when the design has no drawing of this harness.
+    shape: CadShape | None = None
 
 
 def _harness_cad(document: dict[str, Any], system_id: str, harness_id: str) -> dict[str, Any]:
     found = _cad_links.read(system_id, harness_id)
     if found is None:
-        return {"link": None, "bundles": [], "unmatched": []}
+        return {"link": None, "bundles": [], "unmatched": [], "shape": None}
     link = found.pop("link")
     return {"link": {**found, "tool": link["tool"], "design": link["design"]["name"]},
             **_engine_service().cad(document, harness_id, link)}

@@ -1,4 +1,4 @@
-import { useMemo, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { GitFork, Unplug, Maximize, Minus, MousePointer2, Plus, Spline } from "lucide-react";
 import { toast } from "sonner";
 
@@ -46,8 +46,8 @@ const about = (p: Point, at: Point) => (Math.atan2(at.y - p.y, at.x - p.x) * 180
 
 /** The harness as laid out. Runs are drawn from anything to anything; what they would make shows while they are drawn.
  *  To scale it has true lengths, and what is dragged turns about its joint. */
-export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, toScale, fitRequest, cancelled, tool, actions, onTool, onSelect, onMove, onPlan, onLength, onSwing, onFit }: {
-  document: SystemDocument; harness: ViewHarness; cad: HarnessCad | null; selected: string[]; lit: ReadonlySet<string> | null; canEdit: boolean; toScale: boolean; fitRequest: number; cancelled: number;
+export function LayoutCanvas({ document, harness, cad, proposal, reviewing, selected, lit, canEdit, toScale, fitRequest, cancelled, tool, actions, onTool, onSelect, onMove, onPlan, onLength, onSwing, onFit }: {
+  document: SystemDocument; harness: ViewHarness; cad: HarnessCad | null; /** The shape drawn in CAD, and whether to show the harness as if it were taken. */ proposal: Plan | null; reviewing: boolean; selected: string[]; lit: ReadonlySet<string> | null; canEdit: boolean; toScale: boolean; fitRequest: number; cancelled: number;
   tool: LayoutTool; /** Beside the tools: what can be done with the selection. */ actions: ReactNode;
   onTool: (tool: LayoutTool) => void; onSelect: (ids: string[]) => void; onMove: (to: Record<string, Point>) => void;
   onPlan: (plan: { ops: Op[]; id: string }) => void; onSwing: (turns: Turns) => void; onLength: (bundle: string, mm: number | null) => void; onFit: () => void;
@@ -93,14 +93,25 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, t
   // On the empty board a run is still on its way: it shows as a line until it lands.
   const onto: Spot | null = live?.kind === "run" && live.moved ? under(live.at) : null;
   const lands = !!plan && !error && !(onto && "board" in onto);
-  const shown = useMemo(() => {
-    if (!lands || !plan || "error" in plan) return { harness, places: settled };
-    const next = preview(document, plan.ops);
+  const seen = useCallback((ops: Op[]) => {
+    const next = preview(document, ops);
     const after = fitHarness(harness, next.harnesses!.find((h) => h.id === harness.id)!);
     if (!flat) return { harness: after, places: places(next, after) };
     const then = board(next, after, undefined, middling).places;
     return { harness: after, places: shifted(then, steady(settled, then)) };
-  }, [lands, plan, document, harness, flat, settled, middling]);
+  }, [document, harness, flat, settled, middling]);
+  const offered = useMemo(() => (proposal && "ops" in proposal ? seen(proposal.ops) : null), [proposal, seen]);
+  const landed = useMemo(() => (lands && plan && !("error" in plan) ? seen(plan.ops) : null), [lands, plan, seen]);
+  const shown = landed ?? (reviewing && !live ? offered : null) ?? { harness, places: settled };
+  // What the design does otherwise, drawn over the harness as it is.
+  const other = offered && shown.harness === harness ? (() => {
+    const spots = new Map(offered.places.map((p) => [p.id, p]));
+    const now = new Set(harness.bundles.map((b) => [b.a, b.b].sort().join(" ")));
+    return {
+      runs: offered.harness.bundles.filter((b) => !now.has([b.a, b.b].sort().join(" "))).flatMap((b) => { const [p, q] = [spots.get(b.a), spots.get(b.b)]; return p && q ? [{ id: b.id, d: line(p, q) }] : []; }),
+      branches: offered.places.filter((p) => !settled.some((s) => s.id === p.id)),
+    };
+  })() : null;
   // The joint stays where it is while everything past it turns.
   const turning = flat && live?.kind === "swing" && live.moved ? (() => {
     const next = board(document, harness, swung(flat.turns, live.hinge, live.by), middling);
@@ -358,6 +369,12 @@ export function LayoutCanvas({ document, harness, cad, selected, lit, canEdit, t
               </text>
             );
           })}
+          {other ? (
+            <g pointerEvents="none" data-proposal>
+              {other.runs.map((r) => <path key={r.id} d={r.d} strokeWidth={4} strokeDasharray="10 7" strokeLinecap="round" className="stroke-primary" />)}
+              {other.branches.map((p) => <circle key={p.id} cx={p.x} cy={p.y} r={8} strokeWidth={2.5} className="fill-background stroke-primary" />)}
+            </g>
+          ) : null}
           {hot && "bundle" in hot ? (
             <g pointerEvents="none">
               <circle cx={hot.at.x} cy={hot.at.y} r={7} strokeWidth={1.5} className="fill-background stroke-primary" />

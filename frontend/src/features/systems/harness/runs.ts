@@ -18,6 +18,9 @@ export function halves(run: Run, t: number): [Run, Run] {
   return [half(0), half(1)];
 }
 
+/** The first `t` of a run. */
+export const part = (run: Run, t: number): Run => (t > 0.999 ? run : halves(run, t)[0]);
+
 /** The coverings of two runs made one: each covers what it covered before. */
 export function together(p: Run, q: Run): Fitting[] | undefined {
   const cut = (b: Run, f: Fitting) => f.lengthMm ?? b.lengthMm;

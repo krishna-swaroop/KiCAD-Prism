@@ -4519,6 +4519,41 @@
         "title": "CadDesign",
         "type": "object"
       },
+      "CadDrawn": {
+        "properties": {
+          "a": {
+            "maxLength": 100,
+            "title": "A",
+            "type": "string"
+          },
+          "b": {
+            "maxLength": 100,
+            "title": "B",
+            "type": "string"
+          },
+          "bundle": {
+            "maxLength": 100,
+            "title": "Bundle",
+            "type": "string"
+          },
+          "curves": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 256,
+            "title": "Curves",
+            "type": "array"
+          }
+        },
+        "required": [
+          "bundle",
+          "a",
+          "b"
+        ],
+        "title": "CadDrawn",
+        "type": "object"
+      },
       "CadItem": {
         "description": "Something in the design. One whose ``id`` the system does not have is a part to take in.",
         "properties": {
@@ -4619,6 +4654,16 @@
             "title": "Routes",
             "type": "array"
           },
+          "sketch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadSketch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "tool": {
             "const": "solidcraft",
             "title": "Tool",
@@ -4664,6 +4709,80 @@
           "linkedBy"
         ],
         "title": "CadLinkInfo",
+        "type": "object"
+      },
+      "CadPiece": {
+        "properties": {
+          "asDrawn": {
+            "default": false,
+            "title": "Asdrawn",
+            "type": "boolean"
+          },
+          "curve": {
+            "maxLength": 100,
+            "title": "Curve",
+            "type": "string"
+          },
+          "from": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              }
+            ],
+            "title": "From",
+            "type": "array"
+          },
+          "lengthMm": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 1000000.0,
+            "title": "Lengthmm",
+            "type": "number"
+          },
+          "to": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              }
+            ],
+            "title": "To",
+            "type": "array"
+          }
+        },
+        "required": [
+          "curve",
+          "from",
+          "to",
+          "lengthMm"
+        ],
+        "title": "CadPiece",
         "type": "object"
       },
       "CadPlace": {
@@ -4789,6 +4908,24 @@
         "title": "CadPlaces",
         "type": "object"
       },
+      "CadPortion": {
+        "properties": {
+          "bundle": {
+            "title": "Bundle",
+            "type": "string"
+          },
+          "share": {
+            "title": "Share",
+            "type": "number"
+          }
+        },
+        "required": [
+          "bundle",
+          "share"
+        ],
+        "title": "CadPortion",
+        "type": "object"
+      },
       "CadRoute": {
         "properties": {
           "anchors": {
@@ -4849,6 +4986,187 @@
           "name"
         ],
         "title": "CadRoute",
+        "type": "object"
+      },
+      "CadShape": {
+        "description": "How the harness's own sketch branches. A new branch is ``new1``, ``new2`` and so on.",
+        "properties": {
+          "bundles": {
+            "items": {
+              "$ref": "#/components/schemas/CadShaped"
+            },
+            "title": "Bundles",
+            "type": "array"
+          },
+          "point": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Point"
+          },
+          "points": {
+            "additionalProperties": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Points",
+            "type": "object"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "same",
+              "proposed",
+              "behind",
+              "held"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "reason",
+          "point",
+          "bundles",
+          "points"
+        ],
+        "title": "CadShape",
+        "type": "object"
+      },
+      "CadShaped": {
+        "properties": {
+          "a": {
+            "title": "A",
+            "type": "string"
+          },
+          "b": {
+            "title": "B",
+            "type": "string"
+          },
+          "curves": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Curves",
+            "type": "array"
+          },
+          "from": {
+            "items": {
+              "$ref": "#/components/schemas/CadPortion"
+            },
+            "title": "From",
+            "type": "array"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "kept": {
+            "title": "Kept",
+            "type": "boolean"
+          },
+          "lengthMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lengthmm"
+          }
+        },
+        "required": [
+          "id",
+          "a",
+          "b",
+          "lengthMm",
+          "from",
+          "curves",
+          "kept"
+        ],
+        "title": "CadShaped",
+        "type": "object"
+      },
+      "CadSketch": {
+        "description": "The harness as Prism drew it in the design, and as someone has shaped it since.",
+        "properties": {
+          "drawn": {
+            "items": {
+              "$ref": "#/components/schemas/CadDrawn"
+            },
+            "maxItems": 1000,
+            "title": "Drawn",
+            "type": "array"
+          },
+          "pieces": {
+            "items": {
+              "$ref": "#/components/schemas/CadPiece"
+            },
+            "maxItems": 2000,
+            "title": "Pieces",
+            "type": "array"
+          },
+          "places": {
+            "additionalProperties": {
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                },
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                },
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "maxProperties": 2000,
+            "title": "Places",
+            "type": "object"
+          }
+        },
+        "required": [
+          "pieces",
+          "places",
+          "drawn"
+        ],
+        "title": "CadSketch",
         "type": "object"
       },
       "CallsToday": {
@@ -17219,6 +17537,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/CadLinkInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "shape": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadShape"
               },
               {
                 "type": "null"

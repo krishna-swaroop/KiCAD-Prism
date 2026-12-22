@@ -1,18 +1,19 @@
 import { useState } from "react";
-import { Ruler } from "lucide-react";
+import { GitBranch, Ruler } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { useServerState } from "@/lib/server-state";
 import { cn } from "@/lib/utils";
 
-import { readHarnessCad, type CadBundle, type HarnessCad, type Op, type ViewHarness } from "../api";
-import { setItems } from "./model";
+import { readHarnessCad, type CadBundle, type HarnessCad, type Op, type SystemDocument, type ViewHarness } from "../api";
+import { planned, type Plan, type Scaled } from "./layout-edit";
+import { designator, setItems } from "./model";
 
 const TOOLS: Record<string, string> = { solidcraft: "SolidCraft" };
 export const toolName = (tool: string) => TOOLS[tool] ?? tool;
 
 /** Why a bundle has no length in CAD, in a few words. */
-export const cadProblem = (b: CadBundle) => ({ "lost-anchor": "Route lost its part", "too-short": "Route has one point", reversal: "Route doubles back", "bend-does-not-fit": "Bend does not fit", "not-one-path": "Not one path" })[b.reason ?? ""]
+export const cadProblem = (b: CadBundle) => ({ "lost-anchor": "Route lost its part", "too-short": "Route has one point", reversal: "Route doubles back", "bend-does-not-fit": "Bend does not fit", "not-one-path": "Not one path", reshaped: "Joins differently" })[b.reason ?? ""]
   ?? (b.state === "ambiguous" ? "Two routes" : b.state === "missing" ? "No route" : "Cannot measure");
 
 /** The CAD design the harness is routed in, followed closely while it is open. */
@@ -34,10 +35,25 @@ export function takeLengths(harness: ViewHarness, cad: HarnessCad): Op[] {
     setItems(harness, "bundles", [b.bundle], { lengthMm: b.lengthMm, measured: { tool: cad.link!.tool, design: cad.link!.design } }));
 }
 
+/** The harness as someone has shaped it in the design, when it branches another way there. */
+export function takeShape(document: SystemDocument, harness: ViewHarness, cad: HarnessCad | null, scaled: Scaled | null = null): Plan | null {
+  if (cad?.shape?.state !== "proposed") return null;
+  return planned(document, harness, (draft) => draft.adopt(cad.shape!.bundles, { tool: cad.link!.tool, design: cad.link!.design }), scaled);
+}
+
+/** Why the drawing there cannot be taken. */
+export const shapeProblem = ({ shape }: HarnessCad) => (shape?.state !== "held" ? null : {
+  "not-joined": shape.point ? `${designator(shape.point)} is not joined` : "Not all joined", "loose-end": "Loose end", loop: "Two ways round",
+  "same-point": "Two connectors at one point", "changed-in-both": "Changed here and there",
+}[shape.reason ?? ""] ?? "Cannot be read");
+
 /** Which design is linked, whether it is open, and its lengths to take. */
-export function CadStatus({ harness, cad, canEdit, onApply }: { harness: ViewHarness; cad: HarnessCad; canEdit: boolean; onApply: (ops: Op[]) => void }) {
+export function CadStatus({ harness, cad, canEdit, shape, onReview, onShape, onApply }: {
+  harness: ViewHarness; cad: HarnessCad; canEdit: boolean; /** What taking the new shape would do. */ shape: Plan | null; onReview: (on: boolean) => void; onShape: () => void; onApply: (ops: Op[]) => void;
+}) {
   const link = cad.link!;
-  const ops = takeLengths(harness, cad);
+  const ops = shape ? [] : takeLengths(harness, cad);
+  const problem = shapeProblem(cad);
   return (
     <>
       <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground" title={link.live ? undefined : `Last seen ${new Date(link.seenAt).toLocaleString()}`}>
@@ -45,6 +61,11 @@ export function CadStatus({ harness, cad, canEdit, onApply }: { harness: ViewHar
         <span className="max-w-48 truncate">{`${toolName(link.tool)} · ${link.design}`}</span>
         {link.live ? null : <span className="shrink-0">Offline</span>}
       </span>
+      {problem ? <span className="shrink-0 text-xs font-medium text-warning-text">{problem}</span> : null}
+      {canEdit && shape && "ops" in shape ? (
+        <Button size="sm" onPointerEnter={() => onReview(true)} onPointerLeave={() => onReview(false)} onFocus={() => onReview(true)} onBlur={() => onReview(false)}
+          onClick={() => { onReview(false); onShape(); }}><GitBranch /> Accept new branches</Button>
+      ) : null}
       {canEdit && ops.length ? <Button size="sm" onClick={() => onApply(ops)}><Ruler /> {`Accept ${ops.length} ${ops.length === 1 ? "length" : "lengths"}`}</Button> : null}
     </>
   );
