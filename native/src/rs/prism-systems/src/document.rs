@@ -1,5 +1,6 @@
 //! The stored `prism.system.v5` document: authored decisions only.
 
+use crate::assembly::{Assembly, Part};
 use crate::harness::{Harness, Measured};
 use crate::patch::{Patch, Saver, Stretch, Through};
 use crate::pose::{Pose, Vec3};
@@ -49,9 +50,21 @@ pub struct Document {
     /// Parts that are only a 3D model: a frame, a fan, an enclosure.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bodies: Vec<Body>,
-    /// Where occurrences and bodies sit in 3D, in the system's frame, by id.
+    /// Where occurrences, bodies and patch connectors sit in 3D, in the system's frame, by id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub poses: BTreeMap<String, Placed>,
+    /// Decks and other parts of the whole that things are in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<Section>,
+    /// Occurrence, body or patch connector → the section it is in.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub in_section: BTreeMap<String, String>,
+    /// The mechanical team's CAD assembly, once one is brought in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assembly: Option<Assembly>,
+    /// Occurrence, body, patch connector or section → the part of the assembly it is.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub assembly_parts: BTreeMap<String, Part>,
     /// Sheet layout: item id → layout object. The engine never reads it.
     #[serde(default)]
     pub layout: Map<String, Value>,
@@ -108,6 +121,25 @@ pub struct Body {
     pub name: String,
     /// The stored model's key.
     pub model: String,
+}
+
+/// A deck or other part of the whole.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Section {
+    pub id: String,
+    pub name: String,
+}
+
+/// A connector of a device that has no catalog part: its pins are numbered from 1.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TypedConnector {
+    pub name: String,
+    pub pin_count: u32,
+    /// Its MPN.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
 }
 
 /// A pose someone set, and the CAD design it was read from.
@@ -169,7 +201,11 @@ pub struct Occurrence {
     pub id: String,
     pub name: String,
     pub kind: Kind,
+    #[serde(default)]
     pub source: Source,
+    /// A device's own connectors, when it has no catalog part. Its source is then empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connectors: Option<Vec<TypedConnector>>,
 }
 
 /// A pinned source. A board names `projectId`, `commit` and `follow`; a device

@@ -1,0 +1,120 @@
+"""The mechanical team's CAD assembly: what is kept of a file, what is cut from it, and who may.
+
+Needs PostgreSQL."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from unittest.mock import patch
+
+from app.api import systems as systems_api, systems_assembly
+from app.core import errors
+from app.core.security import require_designer, require_viewer
+from app.systems import models as system_models
+from app.systems.assembly import SystemAssemblies
+from app.systems.models import SystemModels
+from support.postgres import requires_scratch_postgres
+from support.system_engine import REAL
+from test_systems_scene import make_glb
+from test_systems_store import StoreCase
+
+HERE = {"translationMm": [1.0, 2.0, 3.0], "rotation": [0.0, 0.0, 0.0, 1.0]}
+PARTS = ("DECK", "DECK/BOX", "DECK/BOX[2]", "DECK/FRAME", "DECK/BAD")
+
+
+def fake_step(*args: str) -> dict:
+    """As ``prism-kicad system --step``: two boxes alike, a frame with no shape, and one part nothing can draw."""
+    if Path(args[0]).read_bytes() == b"not a step file":
+        raise errors.Invalid("unreadable", code="assembly_unreadable")
+    if len(args) == 1:
+        return {"name": "SAT", "placements": [
+            {"path": p, "name": p.rsplit("/", 1)[-1].split("[")[0], "parent": 0 if "/" in p else None, **HERE, "anchor": HERE,
+             "children": 0 if "/" in p else 4, "shape": "/" in p} for p in PARTS]}
+    paths, output = json.loads(Path(args[2]).read_text()), Path(args[4])
+    for index, path in enumerate(paths):
+        if "FRAME" not in path:
+            (output / f"{index}.step").write_bytes(b"bad" if "BAD" in path else b"a box")
+    return {"written": ["FRAME" not in p for p in paths]}
+
+
+def convert(data: bytes) -> bytes:
+    if data == b"bad":
+        raise errors.BadRequest("This STEP file could not be converted for preview", status_code=422)
+    return make_glb((0.01, 0.02, 0.03))
+
+
+@requires_scratch_postgres("the system assembly tests")
+class SystemAssemblyTests(StoreCase):
+    def setUp(self) -> None:
+        super().setUp()
+        models = SystemModels(self.schema.connection, self.root / "models")
+        for target, name, value in ((systems_api, "_models", models), (system_models, "convert_step", convert),
+                                    (systems_assembly, "_assemblies", lambda: SystemAssemblies(models, fake_step))):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def ops(self, client, url: str, *ops: dict):
+        return client.post(f"{url}/ops", json={"ops": list(ops)}, headers={"If-Match": client.get(url).headers["ETag"]})
+
+    def test_a_file_is_kept_once_and_its_parts_are_cut_on_demand(self) -> None:
+        client, url = self.client("designer"), f"/api/systems/{self.make()['id']}"
+        sent = client.post(f"{url}/assemblies", params={"name": "sat.stp"}, content=b"ISO-10303-21;")
+        self.assertEqual(sent.status_code, 201, sent.text)
+        file = sent.json()
+        self.assertEqual(client.post(f"{url}/assemblies", params={"name": "again.stp"}, content=b"ISO-10303-21;").json(), file)
+        cut = client.post(f"{url}/assemblies/{file['key']}/models", json={"paths": list(PARTS[1:])})
+        self.assertEqual(cut.status_code, 200, cut.text)
+        box, second, frame, bad = cut.json()["items"]
+        self.assertEqual(box["model"]["name"], "BOX.step")
+        self.assertEqual(second["model"], box["model"])
+        self.assertEqual((frame["model"], frame["reason"]), (None, "It has no shape"))
+        self.assertIsNone(bad["model"])
+        self.assertIn("could not be converted", bad["reason"])
+        self.assertEqual(list((self.root / "models" / "staging").iterdir()), [])
+
+    def test_what_is_not_an_assembly_is_refused_and_not_kept(self) -> None:
+        client, url = self.client("designer"), f"/api/systems/{self.make()['id']}"
+        for name, data in (("a.glb", b"glTF"), ("a.step", b"not a step file")):
+            self.assertEqual(client.post(f"{url}/assemblies", params={"name": name}, content=data).status_code, 422)
+        self.assertEqual([p for p in (self.root / "models").rglob("*") if p.is_file()], [])
+
+    def test_only_what_was_brought_into_this_system_can_be_named(self) -> None:
+        client, url = self.client("designer"), f"/api/systems/{self.make()['id']}"
+        refused = self.ops(client, url, {"op": "set-assembly", "assembly": {"file": "0" * 64, "name": "x"}})
+        self.assertEqual((refused.status_code, refused.json()["code"]), (404, "system_assembly_not_found"))
+        refused = self.ops(client, url, {"op": "set-assembly-parts", "items": {"a": {"path": "p", "at": HERE, "model": "0" * 64}}})
+        self.assertEqual((refused.status_code, refused.json()["code"]), (404, "system_model_not_found"))
+        self.assertEqual(client.get(f"{url}/assemblies/{'0' * 64}").status_code, 404)
+
+    def test_a_reader_may_look_but_not_bring_in(self) -> None:
+        needs = {route.name: {d.call for d in route.dependant.dependencies} for route in systems_assembly.router.routes}
+        self.assertIn(require_designer, needs["add_system_assembly"])
+        self.assertIn(require_designer, needs["add_system_assembly_models"])
+        self.assertIn(require_viewer, needs["get_system_assembly"])
+        viewer = self.client("viewer")
+        hidden = f"/api/systems/{self.make(folder='hidden')['id']}"
+        self.assertEqual(viewer.get(f"{hidden}/assemblies/{'0' * 64}").json()["code"], "system_not_found")
+
+    def test_taken_parts_are_drawn_and_reviewed(self) -> None:
+        if not REAL:
+            self.skipTest("the engine reviews")
+        client, url = self.client("designer"), f"/api/systems/{self.make()['id']}"
+        file = client.post(f"{url}/assemblies", params={"name": "sat.stp"}, content=b"ISO-10303-21;").json()
+        model = client.post(f"{url}/assemblies/{file['key']}/models", json={"paths": ["DECK/BOX"]}).json()["items"][0]["model"]
+        part = {"path": "DECK/BOX", "at": HERE, "model": model["key"]}
+        done = self.ops(client, url, {"op": "set-assembly", "assembly": {"file": file["key"], "name": file["name"], "marks": {"BOX": "device"}}},
+                        {"op": "add-occurrence", "id": "d1", "name": "Wheel", "kind": "device", "connectors": [{"name": "J1", "pinCount": 4}]},
+                        {"op": "add-patch", "id": "pc1", "name": "PC1", "pinCount": 9},
+                        {"op": "set-poses", "items": {"d1": HERE, "pc1": HERE}},
+                        {"op": "set-assembly-parts", "items": {"d1": part, "pc1": part}})
+        self.assertEqual(done.status_code, 200, done.text)
+        items = {i["path"]: i for i in client.get(f"{url}/scene").json()["items"]}
+        self.assertEqual({k: (v["kind"], v["model"]["key"]) for k, v in items.items()},
+                         {"d1": ("device", model["key"]), "pc1": ("patch", model["key"])})
+        found = client.get(f"{url}/assemblies/{file['key']}").json()
+        self.assertEqual({p["id"]: p["state"] for p in found["parts"]}["d1"], "same")
+        self.assertEqual([p["parent"] for p in found["placements"]], [None, 0, 0, 0, 0])
+        view = client.get(f"{url}/view").json()
+        self.assertEqual(len(view["occurrences"][0]["connectors"][0]["pins"]), 4)

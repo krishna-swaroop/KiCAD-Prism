@@ -1,0 +1,88 @@
+/** Sections, and the connectors of devices without a catalog part, in the side panel. */
+import { useState } from "react";
+import { Plus } from "lucide-react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+
+import { freeName, nextId, usedIds, type Op, type SystemDocument, type TypedConnector } from "./api";
+import { ChoiceField, NumberField, PartField, Removable, TextField } from "./harness/fields";
+import { Fact, Head, Item, Section, Title } from "./rail-parts";
+import { thingNames } from "./scene/assembly";
+
+type Edit = { document: SystemDocument; canEdit: boolean; onApply: (ops: Op[]) => void };
+
+/** Which section something is in. Absent while there are none. */
+export function SectionField({ id, document, canEdit, onApply }: Edit & { id: string }) {
+  if (!document.sections?.length) return null;
+  const choices = Object.fromEntries([["none", "None"], ...document.sections.map((s) => [s.id, s.name])]) as Record<string, string>;
+  return <ChoiceField label="Section" value={document.inSection?.[id] ?? "none"} choices={choices} disabled={!canEdit} onSave={(to) => onApply([{ op: "put-in-section", items: { [id]: to === "none" ? null : to } }])} />;
+}
+
+/** The part of the CAD assembly it is. */
+export function AssemblyFact({ id, document }: { id: string; document: SystemDocument }) {
+  const part = document.assemblyParts?.[id];
+  return part ? <Fact label="CAD part"><span title={part.path}>{part.path.split("/").pop()}</span></Fact> : null;
+}
+
+export function SectionList({ document, canEdit, onApply, onSelect }: Edit & { onSelect: (id: string) => void }) {
+  if (!document.sections?.length && !canEdit) return null;
+  const count = (id: string) => Object.values(document.inSection ?? {}).filter((s) => s === id).length;
+  const add = () => {
+    const id = nextId("s", usedIds(document));
+    onApply([{ op: "add-section", id, name: freeName("Section", (document.sections ?? []).map((s) => s.name)) }]);
+    onSelect(id);
+  };
+  return (
+    <Section title="Sections" action={canEdit ? <Button size="icon-xs" variant="ghost" title="New section" aria-label="New section" onClick={add}><Plus /></Button> : null}>
+      {document.sections?.map((s) => <Item key={s.id} onClick={() => onSelect(s.id)} detail={count(s.id)}>{s.name}</Item>)}
+    </Section>
+  );
+}
+
+export function SectionPanel({ id, document, canEdit, onApply, onSelect }: Edit & { id: string; onSelect: (id: string | null) => void }) {
+  const section = document.sections!.find((s) => s.id === id)!;
+  const names = thingNames(document);
+  const inside = Object.entries(document.inSection ?? {}).filter(([, s]) => s === id).map(([thing]) => thing);
+  return (
+    <>
+      <Head kind="Section" name={<Title label="Name" name={section.name} canEdit={canEdit} onRename={(name) => onApply([{ op: "rename-section", id, name }])} />}
+        onDelete={canEdit ? () => { onApply([{ op: "remove-section", id }]); onSelect(null); } : undefined} />
+      {document.assemblyParts?.[id] ? <Section><AssemblyFact id={id} document={document} /></Section> : null}
+      {inside.length ? <Section title="In it">{inside.map((thing) => <Item key={thing} onClick={() => onSelect(thing)}>{names.get(thing)}</Item>)}</Section> : null}
+    </>
+  );
+}
+
+/** The connectors of a device that has no catalog part, as someone types them. */
+export function TypedConnectors({ id, connectors, canEdit, onApply }: { id: string; connectors: TypedConnector[]; canEdit: boolean; onApply: (ops: Op[]) => void }) {
+  const [added, setAdded] = useState(0);
+  const save = (next: TypedConnector[]) => onApply([{ op: "set-connectors", id, connectors: next }]);
+  const put = (i: number, patch: Partial<TypedConnector>) => save(connectors.map((c, j) => (j === i ? JSON.parse(JSON.stringify({ ...c, ...patch })) as TypedConnector : c)));
+  const add = () => {
+    const names = new Set(connectors.map((c) => c.name));
+    let n = 1;
+    while (names.has(`J${n}`)) n += 1;
+    setAdded(added + 1);
+    save([...connectors, { name: `J${n}`, pinCount: 1 }]);
+  };
+  const rename = (i: number, name: string | null) => {
+    if (!name) return;
+    if (name.includes("/") || connectors.some((c, j) => j !== i && c.name === name)) { toast.warning(name.includes("/") ? "A connector's name has no /" : `${name} is taken`); return; }
+    put(i, { name });
+  };
+  return (
+    <Section title="Connectors" action={canEdit ? <Button size="icon-xs" variant="ghost" title="Add connector" aria-label="Add connector" onClick={add}><Plus /></Button> : null}>
+      <div data-fields className="space-y-2">
+        {connectors.map((c, i) => (
+          <Removable key={`${i}/${c.name}`} what={c.name} disabled={!canEdit} onRemove={() => save(connectors.filter((_, j) => j !== i))}>
+            <TextField label={`Name of ${c.name}`} name="Name" mono value={c.name} disabled={!canEdit} onSave={(name) => rename(i, name)} />
+            <NumberField label={`Pins of ${c.name}`} name="Pins" whole min={1} max={2000} value={c.pinCount} disabled={!canEdit} onSave={(n) => { if (n) put(i, { pinCount: n }); }} />
+            <PartField label={`Part of ${c.name}`} name="Part" missing="No part" value={c.part || undefined} disabled={!canEdit} onSave={(part) => put(i, { part: part ?? undefined })} />
+          </Removable>
+        ))}
+      </div>
+    </Section>
+  );
+}
+

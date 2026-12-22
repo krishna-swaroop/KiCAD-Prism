@@ -655,6 +655,18 @@ model SystemNetsOperation {
   limit: int32;
 }
 
+/** Review what a file of the mechanical team's CAD assembly does to the things taken from an earlier one. */
+model SystemAssemblyOperation {
+  /** The operation. */
+  kind: "assembly";
+
+  /** The `prism.system.v5` document as JSON text. */
+  document: string;
+
+  /** The file's placements as `prism-kicad system --step` listed them, as a JSON array. */
+  placements: string;
+}
+
 /** Compare a harness's bundles with the cable routes of a CAD design. */
 model SystemCadOperation {
   /** The operation. */
@@ -693,6 +705,9 @@ union SystemOperation {
 
   /** Compare with CAD. */
   cad: SystemCadOperation,
+
+  /** Review a CAD assembly. */
+  assembly: SystemAssemblyOperation,
 }
 
 /** The input of `prism-kicad system --request`. */
@@ -1133,7 +1148,7 @@ model SystemBounds {
 
 /** Where an occurrence or body sits in the system's frame: right-handed, Z out of a board's top, a board's zero halfway through it. */
 model SystemPlace {
-  /** The occurrence or body. */
+  /** The occurrence, body or patch connector. */
   id: string;
 
   /** What decided it. */
@@ -2485,6 +2500,70 @@ model SystemCadResult {
   unmatched: string[];
 }
 
+/** What became of a part something was taken from. */
+enum SystemAssemblyState {
+  /** Where it was. */
+  same: "same",
+
+  /** In another place. */
+  moved: "moved",
+
+  /** Under another name or in another assembly, where it was. */
+  renamed: "renamed",
+
+  /** One of several alike that have moved; someone says which. */
+  unclear: "unclear",
+
+  /** Not in the file. */
+  gone: "gone",
+}
+
+/** A place in the assembly. */
+model SystemAssemblyPlace {
+  /** Its origin, mm. Order: x, y, z. */
+  @minItems(3)
+  @maxItems(3)
+  translationMm: float64[];
+
+  /** Its unit quaternion. Order: x, y, z, w. */
+  @minItems(4)
+  @maxItems(4)
+  rotation: float64[];
+}
+
+/** Something taken from the assembly, against the file. */
+model SystemAssemblyPart {
+  /** The occurrence, body, patch connector or section. */
+  id: string;
+
+  /** What became of its part. */
+  state: SystemAssemblyState;
+
+  /** The part's path in the file; null when it is unclear or gone. */
+  path: string | null;
+
+  /** Where the part is now; null when it is unclear or gone. */
+  at: SystemAssemblyPlace | null;
+
+  /** Where that puts the thing; null when it has no place of its own. */
+  pose: SystemAssemblyPlace | null;
+
+  /** The paths it may be, when unclear. Order: the file's. */
+  candidates: string[];
+}
+
+/** A file of the mechanical team's CAD assembly against the document. */
+model SystemAssemblyResult {
+  /** The answer. */
+  kind: "assembly";
+
+  /** Everything taken from the assembly. Order: id. */
+  parts: SystemAssemblyPart[];
+
+  /** Paths of the parts whose name has a use and that nothing is taken from. Order: the file's. */
+  added: string[];
+}
+
 /** One engine answer. */
 @oneOf
 union SystemResult {
@@ -2511,6 +2590,9 @@ union SystemResult {
 
   /** Bundles against CAD. */
   cad: SystemCadResult,
+
+  /** The assembly's review. */
+  assembly: SystemAssemblyResult,
 }
 
 /** What `prism-kicad system` prints on stdout. */

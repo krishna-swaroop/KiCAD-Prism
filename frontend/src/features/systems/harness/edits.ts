@@ -1,4 +1,5 @@
 /** How harness edits show before they are stored, and the ops that take them back. The working copy calls these. */
+import { unplaced } from "../placing";
 import type { DocumentHarness, DocumentPatch, HarnessEnd, HarnessList, Op, Stretch, SystemDocument, Wire, WireEnd } from "../api";
 import { asStretch, linkOf, stopKey, stopsOf, stretchKey } from "./stretches";
 
@@ -228,7 +229,7 @@ export function applyPatchOp(document: SystemDocument, op: string, given: Fields
     case "add-patch": { const { restore: _, ...item } = given; return { ...document, patches: [...(document.patches ?? []), item as unknown as DocumentPatch] }; }
     case "set-patch": return { ...document, patches: each(args.id, (p) => laid(p as unknown as Fields, args.set ?? {}) as unknown as DocumentPatch) };
     case "remove-patch": return {
-      ...document, patches: document.patches?.filter((p) => p.id !== args.id), retiredIds: [...(document.retiredIds ?? []), args.id!],
+      ...unplaced(document, args.id!), patches: document.patches?.filter((p) => p.id !== args.id), retiredIds: [...(document.retiredIds ?? []), args.id!],
       savers: Object.fromEntries(Object.entries(document.savers ?? {}).filter(([key]) => key !== args.id)),
       layout: Object.fromEntries(Object.entries(document.layout ?? {}).filter(([key]) => key !== args.id)),
     };

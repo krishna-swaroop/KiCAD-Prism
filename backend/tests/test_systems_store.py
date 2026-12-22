@@ -13,7 +13,7 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.api import systems as systems_api
+from app.api import systems as systems_api, systems_assembly
 from app.core import errors
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
 from app.services import event_log
@@ -103,6 +103,7 @@ class StoreCase(unittest.TestCase):
         app = FastAPI()
         errors.install_error_handlers(app)
         app.include_router(systems_api.router)
+        app.include_router(systems_assembly.router)
         user = AuthenticatedUser(email=f"{role}@example.com", name=role, role=role, session_id="s", user_id=role)
         app.dependency_overrides[require_viewer] = lambda: user
         app.dependency_overrides[require_designer] = lambda: user
@@ -209,6 +210,7 @@ class SystemStoreTests(StoreCase):
                             "items": [{"a": {"at": "c1", "cavity": "2"}, "b": {"at": "c2", "cavity": "2"}}]})
         app = FastAPI()
         app.include_router(systems_api.router)
+        app.include_router(systems_assembly.router)
         errors.install_error_handlers(app)
         role = ["admin"]
         app.dependency_overrides[require_viewer] = lambda: AuthenticatedUser(email="v@example.com", name="V", role=role[0])
@@ -250,6 +252,7 @@ class SystemStoreTests(StoreCase):
             {"op": "add-harness-items", "harness": "h1", "list": "bundles", "items": [{"a": "c1", "b": "c2"}]}])
         app = FastAPI()
         app.include_router(systems_api.router)
+        app.include_router(systems_assembly.router)
         errors.install_error_handlers(app)
         user = AuthenticatedUser(email="d@example.com", name="D", role="admin")
         app.dependency_overrides[require_viewer] = app.dependency_overrides[require_designer] = lambda: user

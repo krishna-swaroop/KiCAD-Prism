@@ -422,7 +422,7 @@ class SceneItem(BaseModel):
     #: Its ids from the system down, joined by `/`.
     path: str
     parent: str | None
-    kind: Literal["board", "device", "package", "body"]
+    kind: Literal["board", "device", "package", "body", "patch"]
     name: str
     #: `set` by someone, lined up by a `mate`, or `unplaced` and set beside the rest.
     source: Literal["set", "mate", "unplaced"]

@@ -361,6 +361,273 @@ pub struct SystemAppliedResult {
     ///The new document as JSON text.
     pub document: ::std::string::String,
 }
+///Something taken from the assembly, against the file.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Something taken from the assembly, against the file.",
+///  "type": "object",
+///  "required": [
+///    "at",
+///    "candidates",
+///    "id",
+///    "path",
+///    "pose",
+///    "state"
+///  ],
+///  "properties": {
+///    "at": {
+///      "description": "Where the part is now; null when it is unclear or gone.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemAssemblyPlace"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "candidates": {
+///      "description": "The paths it may be, when unclear. Order: the file's.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "id": {
+///      "description": "The occurrence, body, patch connector or section.",
+///      "type": "string"
+///    },
+///    "path": {
+///      "description": "The part's path in the file; null when it is unclear or gone.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "pose": {
+///      "description": "Where that puts the thing; null when it has no place of its own.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemAssemblyPlace"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "state": {
+///      "description": "What became of its part.",
+///      "$ref": "#/$defs/SystemAssemblyState"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemAssemblyPart {
+    ///The occurrence, body, patch connector or section.
+    pub id: ::std::string::String,
+    ///What became of its part.
+    pub state: SystemAssemblyState,
+    ///The part's path in the file; null when it is unclear or gone.
+    pub path: ::std::option::Option<::std::string::String>,
+    ///Where the part is now; null when it is unclear or gone.
+    pub at: ::std::option::Option<SystemAssemblyPlace>,
+    ///Where that puts the thing; null when it has no place of its own.
+    pub pose: ::std::option::Option<SystemAssemblyPlace>,
+    ///The paths it may be, when unclear. Order: the file's.
+    pub candidates: ::std::vec::Vec<::std::string::String>,
+}
+///A place in the assembly.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A place in the assembly.",
+///  "type": "object",
+///  "required": [
+///    "rotation",
+///    "translationMm"
+///  ],
+///  "properties": {
+///    "rotation": {
+///      "description": "Its unit quaternion. Order: x, y, z, w.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      },
+///      "maxItems": 4,
+///      "minItems": 4
+///    },
+///    "translationMm": {
+///      "description": "Its origin, mm. Order: x, y, z.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      },
+///      "maxItems": 3,
+///      "minItems": 3
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemAssemblyPlace {
+    ///Its origin, mm. Order: x, y, z.
+    #[serde(rename = "translationMm")]
+    pub translation_mm: [f64; 3usize],
+    ///Its unit quaternion. Order: x, y, z, w.
+    pub rotation: [f64; 4usize],
+}
+///A file of the mechanical team's CAD assembly against the document.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A file of the mechanical team's CAD assembly against the document.",
+///  "type": "object",
+///  "required": [
+///    "added",
+///    "kind",
+///    "parts"
+///  ],
+///  "properties": {
+///    "added": {
+///      "description": "Paths of the parts whose name has a use and that nothing is taken from. Order: the file's.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "kind": {
+///      "description": "The answer.",
+///      "type": "string",
+///      "const": "assembly"
+///    },
+///    "parts": {
+///      "description": "Everything taken from the assembly. Order: id.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemAssemblyPart"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemAssemblyResult {
+    ///The answer.
+    pub kind: ::std::string::String,
+    ///Everything taken from the assembly. Order: id.
+    pub parts: ::std::vec::Vec<SystemAssemblyPart>,
+    ///Paths of the parts whose name has a use and that nothing is taken from. Order: the file's.
+    pub added: ::std::vec::Vec<::std::string::String>,
+}
+///What became of a part something was taken from.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "What became of a part something was taken from.",
+///  "type": "string",
+///  "enum": [
+///    "same",
+///    "moved",
+///    "renamed",
+///    "unclear",
+///    "gone"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemAssemblyState {
+    #[serde(rename = "same")]
+    Same,
+    #[serde(rename = "moved")]
+    Moved,
+    #[serde(rename = "renamed")]
+    Renamed,
+    #[serde(rename = "unclear")]
+    Unclear,
+    #[serde(rename = "gone")]
+    Gone,
+}
+impl ::std::fmt::Display for SystemAssemblyState {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Same => f.write_str("same"),
+            Self::Moved => f.write_str("moved"),
+            Self::Renamed => f.write_str("renamed"),
+            Self::Unclear => f.write_str("unclear"),
+            Self::Gone => f.write_str("gone"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemAssemblyState {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "same" => Ok(Self::Same),
+            "moved" => Ok(Self::Moved),
+            "renamed" => Ok(Self::Renamed),
+            "unclear" => Ok(Self::Unclear),
+            "gone" => Ok(Self::Gone),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemAssemblyState {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemAssemblyState {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemAssemblyState {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 ///A pin mapping the system's author decided for a mate.
 ///
 /// <details><summary>JSON schema</summary>
@@ -5296,7 +5563,7 @@ pub struct SystemPinRow {
 ///      ]
 ///    },
 ///    "id": {
-///      "description": "The occurrence or body.",
+///      "description": "The occurrence, body or patch connector.",
 ///      "type": "string"
 ///    },
 ///    "measured": {
@@ -5351,7 +5618,7 @@ pub struct SystemPinRow {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct SystemPlace {
-    ///The occurrence or body.
+    ///The occurrence, body or patch connector.
     pub id: ::std::string::String,
     ///What decided it.
     pub source: SystemPlaceSource,
@@ -5666,6 +5933,10 @@ pub struct SystemRefusedResult {
 ///    {
 ///      "description": "Bundles against CAD.",
 ///      "$ref": "#/$defs/SystemCadResult"
+///    },
+///    {
+///      "description": "The assembly's review.",
+///      "$ref": "#/$defs/SystemAssemblyResult"
 ///    }
 ///  ]
 ///}
@@ -5682,6 +5953,7 @@ pub enum SystemResult {
     TraceResult(SystemTraceResult),
     NetsResult(SystemNetsResult),
     CadResult(SystemCadResult),
+    AssemblyResult(SystemAssemblyResult),
 }
 impl ::std::convert::From<SystemAppliedResult> for SystemResult {
     fn from(value: SystemAppliedResult) -> Self {
@@ -5721,6 +5993,11 @@ impl ::std::convert::From<SystemNetsResult> for SystemResult {
 impl ::std::convert::From<SystemCadResult> for SystemResult {
     fn from(value: SystemCadResult) -> Self {
         Self::CadResult(value)
+    }
+}
+impl ::std::convert::From<SystemAssemblyResult> for SystemResult {
+    fn from(value: SystemAssemblyResult) -> Self {
+        Self::AssemblyResult(value)
     }
 }
 ///Why a revision cannot be made.
@@ -8762,6 +9039,11 @@ impl<'de> ::serde::Deserialize<'de> for SystemResult {
         if value.get("kind").and_then(::serde_json::Value::as_str) == Some("cad") {
             return ::serde_json::from_value::<SystemCadResult>(value)
                 .map(Self::CadResult)
+                .map_err(<D::Error as ::serde::de::Error>::custom);
+        }
+        if value.get("kind").and_then(::serde_json::Value::as_str) == Some("assembly") {
+            return ::serde_json::from_value::<SystemAssemblyResult>(value)
+                .map(Self::AssemblyResult)
                 .map_err(<D::Error as ::serde::de::Error>::custom);
         }
         Err(<D::Error as ::serde::de::Error>::custom(

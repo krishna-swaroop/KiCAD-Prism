@@ -32,7 +32,7 @@ type Pair = ([f64; 2], [f64; 2]);
 type Step<'a> = (&'a str, &'a str, &'a str, Vec<Pose>);
 type Found<'a> = BTreeMap<&'a str, BodyPose>;
 
-/// Every occurrence's and body's pose, in document order.
+/// Every occurrence's and body's pose in document order, then the placed patch connectors'.
 ///
 /// Setting one never moves what does not hang from it: everything else stays where it would be
 /// with nothing set, and only what a mate hangs from a moved board goes with it.
@@ -41,6 +41,13 @@ pub(crate) fn places(cx: &Context<'_>, connections: &[ConnectionOut]) -> Vec<Bod
     let occurrences = doc.occurrences.iter().map(|o| o.id.as_str());
     let ids: Vec<&str> = occurrences
         .chain(doc.bodies.iter().map(|b| b.id.as_str()))
+        .collect();
+    // A patch connector is only in 3D once someone puts it there.
+    let patches: Vec<&str> = doc
+        .patches
+        .iter()
+        .map(|p| p.id.as_str())
+        .filter(|id| doc.poses.contains_key(*id))
         .collect();
     let steps: Vec<Step<'_>> = connections
         .iter()
@@ -56,7 +63,7 @@ pub(crate) fn places(cx: &Context<'_>, connections: &[ConnectionOut]) -> Vec<Bod
         .collect();
     let untouched = untouched(cx, &ids, &steps);
     let mut found: Found<'_> = BTreeMap::new();
-    for id in &ids {
+    for id in ids.iter().chain(&patches) {
         if let Some(Placed { pose, measured }) = doc.poses.get(*id) {
             let mut set = body(id, "set", None, *pose);
             set.measured.clone_from(measured);
@@ -77,6 +84,7 @@ pub(crate) fn places(cx: &Context<'_>, connections: &[ConnectionOut]) -> Vec<Bod
         at
     };
     ids.iter()
+        .chain(&patches)
         .filter_map(|id| found.remove(id).map(sized))
         .collect()
 }

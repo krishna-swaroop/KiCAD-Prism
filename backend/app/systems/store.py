@@ -119,8 +119,17 @@ def _nesting(conn: Any, system_id: str) -> dict[str, Any]:
 
 
 def _check_models(conn: Any, system_id: str, ops: list[Any]) -> None:
-    """Refuse a body whose model was never brought into this system."""
-    wanted = {str(op["model"]) for op in ops if isinstance(op, dict) and op.get("op") in ("add-body", "set-body") and op.get("model")}
+    """Refuse a model, or a CAD assembly, that was never brought into this system."""
+    given = [op for op in ops if isinstance(op, dict)]
+    wanted = {str(op["model"]) for op in given if op.get("op") in ("add-body", "set-body") and op.get("model")}
+    wanted |= {str(part["model"]) for op in given if op.get("op") == "set-assembly-parts" and isinstance(op.get("items"), dict)
+               for part in op["items"].values() if isinstance(part, dict) and part.get("model")}
+    files = {str(op["assembly"].get("file")) for op in given if op.get("op") == "set-assembly" and isinstance(op.get("assembly"), dict)}
+    if files:
+        known = conn.execute("SELECT count(*) AS n FROM ws_system_assemblies WHERE system_id = %s AND key = ANY(%s)",
+                             (system_id, sorted(files))).fetchone()
+        if known["n"] != len(files):
+            raise errors.NotFound("This system has no such CAD assembly", code="system_assembly_not_found")
     found = conn.execute("SELECT count(*) AS n FROM ws_system_models WHERE system_id = %s AND key = ANY(%s)",
                          (system_id, sorted(wanted))).fetchone() if wanted else {"n": 0}
     if found["n"] != len(wanted):

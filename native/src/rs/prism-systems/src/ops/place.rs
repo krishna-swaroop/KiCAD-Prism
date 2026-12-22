@@ -9,7 +9,7 @@ const MAX_OFFSET_MM: f64 = 100_000.0;
 /// The longest model key, in characters.
 const MAX_MODEL: usize = 200;
 
-/// `items`: occurrence or body id → `{translationMm, rotation, measured?}`, or null to let the mates place it.
+/// `items`: occurrence, body or patch connector id → `{translationMm, rotation, measured?}`, or null to let the mates place it.
 pub(super) fn set_poses(b: &mut Batch<'_>, op: &Op) -> Step {
     let items = op
         .get("items")
@@ -17,9 +17,11 @@ pub(super) fn set_poses(b: &mut Batch<'_>, op: &Op) -> Step {
         .filter(|i| !i.is_empty())
         .ok_or_else(|| reject("invalid", "items must map ids to poses or null"))?;
     for (id, value) in items {
-        let known = b.doc.occurrence(id).is_some() || b.doc.bodies.iter().any(|x| x.id == *id);
-        if !known {
-            return Err(reject("not-found", format!("no occurrence or body {id}")));
+        if !super::assembly::placeable(b, id) {
+            return Err(reject(
+                "not-found",
+                format!("no occurrence, body or patch connector {id}"),
+            ));
         }
         if value.is_null() {
             b.doc.poses.remove(id);

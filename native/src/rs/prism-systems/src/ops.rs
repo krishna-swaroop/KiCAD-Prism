@@ -9,7 +9,8 @@
 //! takes it.
 
 use crate::document::{
-    AcceptedFinding, Body, Connection, Document, End, Export, Kind, Occurrence, Source, Subport,
+    AcceptedFinding, Body, Connection, Document, End, Export, Kind, Occurrence, Section, Source,
+    Subport,
 };
 use crate::harness::Harness;
 use crate::patch::Patch;
@@ -141,7 +142,7 @@ pub fn apply_checked(
 type Handler = fn(&mut Batch<'_>, &Op) -> Step;
 
 /// Every op this engine applies, by name.
-const HANDLERS: [(&str, Handler); 42] = [
+const HANDLERS: [(&str, Handler); 49] = [
     ("add-occurrence", add_occurrence),
     ("remove-occurrence", remove_occurrence),
     ("rename-occurrence", rename_occurrence),
@@ -166,6 +167,13 @@ const HANDLERS: [(&str, Handler); 42] = [
     ("unaccept-finding", unaccept_finding),
     ("set-layout", set_layout),
     ("set-poses", place::set_poses),
+    ("add-section", assembly::add_section),
+    ("rename-section", assembly::rename_section),
+    ("remove-section", assembly::remove_section),
+    ("put-in-section", assembly::put_in_section),
+    ("set-assembly", assembly::set_assembly),
+    ("set-assembly-parts", assembly::set_assembly_parts),
+    ("set-connectors", assembly::set_connectors),
     ("add-body", place::add_body),
     ("set-body", place::set_body),
     ("remove-body", place::remove_body),
@@ -186,6 +194,7 @@ const HANDLERS: [(&str, Handler); 42] = [
     ("move-wires", harness::move_wires),
 ];
 
+mod assembly;
 mod harness;
 mod mapping;
 mod patch;
@@ -379,7 +388,7 @@ macro_rules! item {
     ($($t:ty),*) => { $(impl Item for $t { fn id(&self) -> &str { &self.id } })* };
 }
 item!(
-    Occurrence, Connection, Subport, Export, Harness, Body, Patch
+    Occurrence, Connection, Subport, Export, Harness, Body, Patch, Section
 );
 
 fn position<T: Item>(items: &[T], id: Option<&Value>, label: &str) -> Step<usize> {
@@ -462,6 +471,7 @@ impl Batch<'_> {
             .chain(d.harnesses.iter().map(Item::id))
             .chain(d.bodies.iter().map(Item::id))
             .chain(d.patches.iter().map(Item::id))
+            .chain(d.sections.iter().map(Item::id))
             .collect()
     }
 
@@ -518,6 +528,8 @@ impl Batch<'_> {
     fn retire(&mut self, id: String) {
         self.doc.layout.shift_remove(&id);
         self.doc.poses.remove(&id);
+        self.doc.in_section.remove(&id);
+        self.doc.assembly_parts.remove(&id);
         self.doc.retired_ids.push(id);
     }
 
@@ -606,7 +618,21 @@ fn add_occurrence(b: &mut Batch<'_>, op: &Op) -> Step {
     };
     let id = b.new_id(op)?;
     let name = name(op, "name")?;
-    let source = source(kind, op.get("source"))?;
+    let typed = kind == Kind::Device
+        && op
+            .get("source")
+            .is_none_or(|s| s.as_object().is_some_and(Map::is_empty));
+    let connectors = typed
+        .then(|| assembly::connectors(op.get("connectors")))
+        .transpose()?;
+    if !typed && op.contains_key("connectors") {
+        return Err(reject("not-typed", "its connectors come from its source"));
+    }
+    let source = if typed {
+        Source::default()
+    } else {
+        source(kind, op.get("source"))?
+    };
     if let (Some(system), Some(revision)) = (&source.system_id, source.revision) {
         b.nest(system, revision)?;
     }
@@ -615,6 +641,7 @@ fn add_occurrence(b: &mut Batch<'_>, op: &Op) -> Step {
         name,
         kind,
         source,
+        connectors,
     });
     Ok(())
 }
@@ -673,6 +700,9 @@ fn accept_change(b: &mut Batch<'_>, op: &Op) -> Step {
                 )
             })?;
             source.commit = Some(commit.to_owned());
+        }
+        Kind::Device if source.component_id.is_none() => {
+            return Err(reject("not-in-catalog", "the device has no catalog part"));
         }
         Kind::Device => source.revision_id = Some(text(to, "to", MAX_NAME)?),
         Kind::Package => {

@@ -144,8 +144,8 @@ _write("apply_system_ops", "Edit a system",
        "and clears and saves nothing. Never makes a revision.", ("post", _SYSTEM + "/ops"),
        {"system_id": _SYSTEM_ID, "etag": _ETAG,
         "ops": {"type": "array", "minItems": 1, "maxItems": 500, "items": {"type": "object"},
-                "description": "Each `{op, …}`: add-occurrence, connect, set-mapping, export, accept-change, add-harness, "
-                               "add-harness-items, set-poses…"},
+                "description": "Each `{op, …}`: add-occurrence, connect, set-mapping, accept-change, add-harness, "
+                               "add-harness-items, set-poses, set-assembly…"},
         "dry_run": {"type": "boolean"}}, ("system_id", "etag", "ops"), _apply)
 _write("export_system", "Export a system",
        "Freeze a system's working copy as its next revision. Unchanged, it returns the latest one. Refused, with the "

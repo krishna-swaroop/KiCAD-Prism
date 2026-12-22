@@ -8,6 +8,7 @@
 //! backend reads boards, the catalog and revisions and calls this engine through
 //! `prism-kicad system`; nothing here does I/O.
 
+pub mod assembly;
 pub mod board;
 pub mod cad;
 pub mod changes;
@@ -22,6 +23,7 @@ pub mod pose;
 pub mod request;
 pub mod revision;
 pub mod sources;
+pub mod step;
 pub mod text;
 pub mod trace;
 pub mod view;

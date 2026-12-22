@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 
 import { connectionName, type DocumentPatch, type Half } from "../api";
+import { AssemblyFact, SectionField } from "../section-rail";
 import { AddMenu, Between, Fact, Head, Item, Section, Title } from "../rail-parts";
 import { EndParts, SaverRow, fitSaver } from "./end-parts";
 import { ChoiceField, NumberField, PartField } from "./fields";
@@ -79,6 +80,8 @@ export function PatchPanel(props: Wired & { patch: DocumentPatch; onDelete: () =
         }} />
         {patch.kind === "feed-through" ? <PartField label="Part" missing="No part" value={patch.part} disabled={!canEdit} onSave={(part) => set({ part })} /> : null}
         {spare.length ? <Fact label="Spare"><span className="font-mono">{netBlocks(spare)[0].runs.map((x) => x.stops[0].text).join(", ")}</span></Fact> : null}
+        <SectionField id={patch.id} document={document} canEdit={canEdit} onApply={onApply} />
+        <AssemblyFact id={patch.id} document={document} />
         <SaverRow document={document} at={patch.id} canEdit={canEdit} onApply={onApply} />
         {near.length + far.length ? <Fact label="Harnesses">{near.length ? names(near) : "—"} – {far.length ? names(far) : "—"}</Fact> : null}
       </Section>

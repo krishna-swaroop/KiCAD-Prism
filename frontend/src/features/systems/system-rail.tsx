@@ -14,6 +14,7 @@ import {
 import { ConnectorPins, PinMap } from "./pin-map";
 import { Fact, Head, Item, Row, Section, Title } from "./rail-parts";
 import { freeStretches } from "./harness/stretches";
+import { AssemblyFact, SectionField, SectionList, SectionPanel, TypedConnectors } from "./section-rail";
 import { connectorOf, endName } from "./sheet/rules";
 
 interface RailProps {
@@ -48,6 +49,7 @@ export function SystemRail(props: RailProps) {
   if (document.subports?.some((s) => s.id === selected) || document.exports?.some((x) => x.id === selected)) {
     return <NamedPanel key={selected} {...props} id={selected!} />;
   }
+  if (document.sections?.some((s) => s.id === selected)) return <SectionPanel key={selected} {...props} document={document} id={selected!} />;
   if (view.suggestions.some((s) => s.key === selected)) return <SuggestionPanel {...props} suggestion={selected!} />;
   return <SystemPanel {...props} />;
 }
@@ -80,6 +82,7 @@ function SystemPanel({ record, view, canEdit, onSelect, onApply, onOpenHarness, 
           ) : null}
         </Section>
       ) : null}
+      <SectionList document={record.document} canEdit={canEdit} onApply={onApply} onSelect={onSelect} />
       {view.suggestions.length > 0 ? (
         <Section title="Suggested mates">
           {view.suggestions.map((s) => (
@@ -109,6 +112,7 @@ export function sourceUrl({ source }: Pick<ViewOccurrence, "source">): string | 
 function BlockPanel({ record: { document }, board, canEdit, onSelect, onApply, onDelete }: RailProps & { board: ViewOccurrence }) {
   const url = sourceUrl(board);
   const { commit, revision, follow } = board.source;
+  const typed = document.occurrences?.find((o) => o.id === board.id)?.connectors;
   return (
     <>
       <Head name={<Title label="Name" name={board.name} canEdit={canEdit} onRename={(name) => onApply([{ op: "rename-occurrence", id: board.id, name }])} />}
@@ -123,9 +127,12 @@ function BlockPanel({ record: { document }, board, canEdit, onSelect, onApply, o
               onCheckedChange={(on) => onApply([{ op: "set-follow", id: board.id, follow: on }])} />
           </Row>
         ) : null}
+        <SectionField id={board.id} document={document} canEdit={canEdit} onApply={onApply} />
+        <AssemblyFact id={board.id} document={document} />
       </Section>
+      {typed ? <TypedConnectors id={board.id} connectors={typed} canEdit={canEdit} onApply={onApply} /> : null}
       {board.connectors.length > 0 ? (
-        <Section title={board.kind === "package" ? "Ports" : "Connectors"}>
+        <Section title={typed ? "Used by" : board.kind === "package" ? "Ports" : "Connectors"}>
           {board.connectors.map((c) => (
             <Item key={c.name} code={c.name} onClick={() => onSelect(connectorKey(board.id, c.name))} detail={usage(document, board.id, c.name) || "—"}>{c.mpn}</Item>
           ))}

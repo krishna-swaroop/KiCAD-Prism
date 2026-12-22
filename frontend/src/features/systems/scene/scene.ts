@@ -26,6 +26,24 @@ export function samePose(a: Pose, b: Pose): boolean {
   return a.translationMm.every((v, i) => Math.abs(v - b.translationMm[i]) <= NEAR_MM) && 1 - turn <= NEAR_TURN;
 }
 
+const times = ([ax, ay, az, aw]: Pose["rotation"], [bx, by, bz, bw]: Pose["rotation"]): Pose["rotation"] => [
+  aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz,
+];
+
+/** Where `pose` has a point of its own frame. */
+export function pointAt({ translationMm: t, rotation: q }: Pose, [x, y, z]: Pose["translationMm"]): Pose["translationMm"] {
+  const [px, py, pz] = times(times(q, [x, y, z, 0]), [-q[0], -q[1], -q[2], q[3]]);
+  return [px + t[0], py + t[1], pz + t[2]];
+}
+
+/** Where something at `pose` goes when the part it goes with moves from `was` to `now`. */
+export function carried(pose: Pose, was: Pose, now: Pose): Pose {
+  const [x, y, z, w] = was.rotation;
+  const back: Pose["rotation"] = [-x, -y, -z, w];
+  const local = pointAt({ translationMm: [0, 0, 0], rotation: back }, pose.translationMm.map((v, i) => v - was.translationMm[i]) as Pose["translationMm"]);
+  return { translationMm: pointAt(now, local), rotation: times(now.rotation, times(back, pose.rotation)) };
+}
+
 /** `pose` turned a quarter about one of the system's axes, where it stands. */
 export function quarterTurn(pose: Pose, axis: 0 | 1 | 2): Pose {
   const [ax, ay, az, aw] = [0, 1, 2].map((i) => (i === axis ? Math.SQRT1_2 : 0)).concat(Math.SQRT1_2);
@@ -39,7 +57,7 @@ const poseOf = ({ translationMm, rotation }: Pose): Pose => ({ translationMm, ro
 
 /** Where Prism has each of the system's own things: a pose just set stands in for the scene until it is read again. */
 export function ownPoses(scene: SystemScene, document: SystemDocument): Map<string, Pose> {
-  const present = new Set([...(document.occurrences ?? []), ...(document.bodies ?? [])].map((o) => o.id));
+  const present = new Set([...(document.occurrences ?? []), ...(document.bodies ?? []), ...(document.patches ?? [])].map((o) => o.id));
   return new Map(scene.items.filter((i) => !i.parent && present.has(i.path)).map((i) => [i.path, poseOf(document.poses?.[i.path] ?? i)]));
 }
 

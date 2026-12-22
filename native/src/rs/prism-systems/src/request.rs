@@ -3,7 +3,7 @@
 use crate::document::Document;
 use crate::sources::{CachedBoard, Sources};
 use crate::view::{self, Filter};
-use crate::{cad, changes, ops, revision, trace};
+use crate::{assembly, cad, changes, ops, revision, trace};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -116,7 +116,9 @@ fn hydrate_operation(operation: &mut Operation, cache: &mut BoardCache) -> Resul
         | Operation::Revision { sources, .. }
         | Operation::Trace { sources, .. }
         | Operation::Nets { sources, .. } => hydrate_sources(sources, cache),
-        Operation::Apply { sources: None, .. } | Operation::Cad { .. } => Ok(()),
+        Operation::Apply { sources: None, .. }
+        | Operation::Cad { .. }
+        | Operation::Assembly { .. } => Ok(()),
     }
 }
 
@@ -169,6 +171,10 @@ enum Operation {
         packages: BTreeMap<String, String>,
         query: String,
         limit: usize,
+    },
+    Assembly {
+        document: String,
+        placements: String,
     },
     Cad {
         document: String,
@@ -242,6 +248,39 @@ fn compared(doc: &Document, harness: &str, link: &str) -> Result<Value, InputErr
     Ok(json!({ "kind": "cad", "bundles": found.bundles, "unmatched": found.unmatched }))
 }
 
+fn viewed(
+    doc: &str,
+    baseline: Option<&str>,
+    sources: &Sources,
+    filter: Option<Filter>,
+) -> Result<Value, InputError> {
+    let after = crate::view(&document(doc, "document")?, sources);
+    let delta = match baseline {
+        Some(text) => Some(view::delta(
+            &crate::view(&document(text, "baseline")?, sources),
+            &after,
+            after.status,
+        )),
+        None => None,
+    };
+    let view = view::filtered(after, &filter.unwrap_or_default());
+    let mut result = json!({ "kind": "view", "view": view });
+    if let Some(delta) = delta {
+        result["delta"] = json!(delta);
+    }
+    Ok(result)
+}
+
+fn reviewed(doc: &Document, placements: &str) -> Result<Value, InputError> {
+    let listed: Vec<assembly::Listed> =
+        serde_json::from_str(placements).map_err(|e| InputError {
+            field: "placements",
+            message: format!("not an assembly's placements: {e}"),
+        })?;
+    let found = assembly::review(doc, &listed);
+    Ok(json!({ "kind": "assembly", "parts": found.parts, "added": found.added }))
+}
+
 fn execute(operation: Operation) -> Result<Value, InputError> {
     let result = match operation {
         Operation::Apply {
@@ -276,22 +315,7 @@ fn execute(operation: Operation) -> Result<Value, InputError> {
             baseline,
             sources,
             filter,
-        } => {
-            let after = crate::view(&document(&doc, "document")?, &sources);
-            let delta = match baseline {
-                Some(text) => Some(view::delta(
-                    &crate::view(&document(&text, "baseline")?, &sources),
-                    &after,
-                    after.status,
-                )),
-                None => None,
-            };
-            let mut result = json!({ "kind": "view", "view": view::filtered(after, &filter.unwrap_or_default()) });
-            if let Some(delta) = delta {
-                result["delta"] = json!(delta);
-            }
-            result
-        }
+        } => viewed(&doc, baseline.as_deref(), &sources, filter)?,
         Operation::Changes {
             document: doc,
             sources,
@@ -335,6 +359,10 @@ fn execute(operation: Operation) -> Result<Value, InputError> {
             let found = trace::search(&doc, &sources, &levels(&packages)?, &query, limit);
             json!({ "kind": "nets", "status": found.status, "nets": found.nets, "total": found.total })
         }
+        Operation::Assembly {
+            document: doc,
+            placements,
+        } => reviewed(&document(&doc, "document")?, &placements)?,
         Operation::Cad {
             document: doc,
             harness,

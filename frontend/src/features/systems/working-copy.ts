@@ -10,6 +10,7 @@
 import { ApiHttpError } from "@/lib/api";
 
 import { addedHarness, applyHarnessOp, applyPatchOp, harnessParts, renumbered, undoHarnessOps, type HarnessChange } from "./harness/edits";
+import { applyPlacingOp, placingParts, undoPlacingOps, unplaced, type PlacingList } from "./placing";
 import { applyOps, nextId, readSystem, usedIds, type DocumentPatch, type Op, type Through, type SystemDocument, type SystemRecord } from "./api";
 
 type ListName = "occurrences" | "connections" | "subports" | "exports" | "patches";
@@ -17,7 +18,7 @@ type Item = { id: string } & Record<string, unknown>;
 
 /** One thing an edit changed: an item, its layout, or a remembered key. */
 interface Change {
-  list: ListName | HarnessChange["list"] | "layout" | "savers" | "acceptedFindings" | "dismissedSuggestions" | "dismissedSubportSuggestions";
+  list: ListName | HarnessChange["list"] | PlacingList | "layout" | "savers" | "acceptedFindings" | "dismissedSuggestions" | "dismissedSubportSuggestions";
   id: string;
   before: unknown;
   after: unknown;
@@ -37,6 +38,7 @@ function parts(document: SystemDocument): Map<string, { list: Change["list"]; id
   const add = (list: Change["list"], id: string, value: unknown) => out.set(`${list}\u0000${id}`, { list, id, value });
   for (const list of LISTS) for (const item of document[list] ?? []) add(list, item.id, item);
   for (const part of harnessParts(document)) add(part.list, part.id, part.value);
+  for (const part of placingParts(document)) add(part.list, part.id, part.value);
   for (const [id, value] of Object.entries(document.layout ?? {})) add("layout", id, value);
   for (const [key, saver] of Object.entries(document.savers ?? {})) add("savers", key, saver);
   for (const f of document.acceptedFindings ?? []) add("acceptedFindings", f.key, { note: f.note, fingerprint: f.fingerprint });
@@ -73,6 +75,7 @@ function editOps(list: ListName, id: string, from: Item, to: Item): Op[] | null 
   };
   if (list === "occurrences") {
     take("name", { op: "rename-occurrence", id, name: to.name });
+    take("connectors", { op: "set-connectors", id, connectors: to.connectors });
     const [was, now] = [from.source, to.source] as Record<string, unknown>[];
     if (left.includes("source") && same({ ...was, follow: null }, { ...now, follow: null })) {
       take("source", { op: "set-follow", id, follow: now.follow === true });
@@ -165,6 +168,8 @@ export function undoOps(document: SystemDocument, changes: Change[]): Op[] | nul
   }
   const savers = changes.filter((c) => c.list === "savers" && !(c.after !== undefined && gone.has(c.id.split("/")[0])));
   if (savers.length) ops.push({ op: "set-savers", items: Object.fromEntries(savers.map((c) => [c.id, c.before ?? null])) });
+  ops.push(...undoPlacingOps(changes, gone));
+  for (const c of changes) if ((c.list === "sections" || c.list === "bodies") && c.before === undefined) gone.add(c.id);
   for (const id of harness.gone) gone.add(id);
   for (const c of changes) {
     if (c.list === "layout" && !gone.has(c.id) && !gone.has(c.id.split("/")[0])) layout[c.id] = c.before ?? null;
@@ -194,6 +199,7 @@ export function preview(document: SystemDocument, ops: Op[]): SystemDocument {
   const drop = (id: unknown) => {
     doc.layout = Object.fromEntries(Object.entries(doc.layout ?? {}).filter(([key]) => key !== id));
     doc.retiredIds = [...(doc.retiredIds ?? []), String(id)];
+    Object.assign(doc, unplaced(doc, String(id)));
   };
   for (const { op, ...given } of ops) {
     const args = without(given as Item, "restore", "key");
@@ -227,13 +233,15 @@ export function preview(document: SystemDocument, ops: Op[]): SystemDocument {
       }
       case "dismiss-suggestion": doc.dismissedSuggestions = [...(doc.dismissedSuggestions ?? []), String(given.key)]; break;
       case "add-harness": Object.assign(doc, addedHarness(doc, given)); break;
-      default: Object.assign(doc, applyPatchOp(applyHarnessOp(doc, op, given), op, given)); break;
+      default: Object.assign(doc, applyPlacingOp(doc, op, given) ?? applyPatchOp(applyHarnessOp(doc, op, given), op, given)); break;
     }
   }
   return doc;
 }
 
-const LIST_OF = new Map<string, ListName | "harnesses">([...LISTS.map((list) => [ADD[list], list] as const), ["add-harness", "harnesses"]]);
+const LIST_OF = new Map<string, ListName | "harnesses" | "sections" | "bodies">([
+  ...LISTS.map((list) => [ADD[list], list] as const), ["add-harness", "harnesses"], ["add-section", "sections"], ["add-body", "bodies"],
+]);
 
 /** `op` with the ids in `names` replaced, wherever an op holds an id. */
 function renamed(op: Op, names: ReadonlyMap<string, string>): Op {
@@ -245,7 +253,9 @@ function renamed(op: Op, names: ReadonlyMap<string, string>): Op {
   };
   // The ids inside a harness are its own; only the harness itself can have been renamed.
   if (op.harness) return { ...op, harness: names.get(String(op.harness)) ?? op.harness };
-  return walk(op, "") as Op;
+  const next = walk(op, "") as Op;
+  if (op.op !== "put-in-section") return next;
+  return { ...next, items: Object.fromEntries(Object.entries(next.items as Record<string, string | null>).map(([id, section]) => [id, section && (names.get(section) ?? section)])) };
 }
 
 /**

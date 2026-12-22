@@ -1930,6 +1930,48 @@ pub struct SystemApplyOperation {
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub sources: ::std::option::Option<SystemSources>,
 }
+///Review what a file of the mechanical team's CAD assembly does to the things taken from an earlier one.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Review what a file of the mechanical team's CAD assembly does to the things taken from an earlier one.",
+///  "type": "object",
+///  "required": [
+///    "document",
+///    "kind",
+///    "placements"
+///  ],
+///  "properties": {
+///    "document": {
+///      "description": "The `prism.system.v5` document as JSON text.",
+///      "type": "string"
+///    },
+///    "kind": {
+///      "description": "The operation.",
+///      "type": "string",
+///      "const": "assembly"
+///    },
+///    "placements": {
+///      "description": "The file's placements as `prism-kicad system --step` listed them, as a JSON array.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemAssemblyOperation {
+    ///The operation.
+    pub kind: ::std::string::String,
+    ///The `prism.system.v5` document as JSON text.
+    pub document: ::std::string::String,
+    ///The file's placements as `prism-kicad system --step` listed them, as a JSON array.
+    pub placements: ::std::string::String,
+}
 ///A board at one commit.
 ///
 /// <details><summary>JSON schema</summary>
@@ -5201,6 +5243,10 @@ pub struct SystemNetsOperation {
 ///    {
 ///      "description": "Compare with CAD.",
 ///      "$ref": "#/$defs/SystemCadOperation"
+///    },
+///    {
+///      "description": "Review a CAD assembly.",
+///      "$ref": "#/$defs/SystemAssemblyOperation"
 ///    }
 ///  ]
 ///}
@@ -5216,6 +5262,7 @@ pub enum SystemOperation {
     TraceOperation(SystemTraceOperation),
     NetsOperation(SystemNetsOperation),
     CadOperation(SystemCadOperation),
+    AssemblyOperation(SystemAssemblyOperation),
 }
 impl ::std::convert::From<SystemApplyOperation> for SystemOperation {
     fn from(value: SystemApplyOperation) -> Self {
@@ -5250,6 +5297,11 @@ impl ::std::convert::From<SystemNetsOperation> for SystemOperation {
 impl ::std::convert::From<SystemCadOperation> for SystemOperation {
     fn from(value: SystemCadOperation) -> Self {
         Self::CadOperation(value)
+    }
+}
+impl ::std::convert::From<SystemAssemblyOperation> for SystemOperation {
+    fn from(value: SystemAssemblyOperation) -> Self {
+        Self::AssemblyOperation(value)
     }
 }
 ///A pad in its connector's frame, mm.
@@ -5575,7 +5627,7 @@ pub struct SystemPin {
 ///      ]
 ///    },
 ///    "id": {
-///      "description": "The occurrence or body.",
+///      "description": "The occurrence, body or patch connector.",
 ///      "type": "string"
 ///    },
 ///    "measured": {
@@ -5630,7 +5682,7 @@ pub struct SystemPin {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct SystemPlace {
-    ///The occurrence or body.
+    ///The occurrence, body or patch connector.
     pub id: ::std::string::String,
     ///What decided it.
     pub source: SystemPlaceSource,
@@ -6358,6 +6410,11 @@ impl<'de> ::serde::Deserialize<'de> for SystemOperation {
         if value.get("kind").and_then(::serde_json::Value::as_str) == Some("cad") {
             return ::serde_json::from_value::<SystemCadOperation>(value)
                 .map(Self::CadOperation)
+                .map_err(<D::Error as ::serde::de::Error>::custom);
+        }
+        if value.get("kind").and_then(::serde_json::Value::as_str) == Some("assembly") {
+            return ::serde_json::from_value::<SystemAssemblyOperation>(value)
+                .map(Self::AssemblyOperation)
                 .map_err(<D::Error as ::serde::de::Error>::custom);
         }
         Err(<D::Error as ::serde::de::Error>::custom(

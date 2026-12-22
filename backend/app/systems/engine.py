@@ -245,10 +245,11 @@ class Engine:
 
     def read_revision(self, system_id: str, number: int) -> dict[str, Any] | None:
         with self._connect() as conn:
-            row = conn.execute("SELECT view, contains, document -> 'bodies' AS bodies FROM ws_system_revisions WHERE system_id = %s AND number = %s",
+            row = conn.execute("SELECT view, contains, document -> 'bodies' AS bodies,"
+                               " document -> 'assemblyParts' AS parts FROM ws_system_revisions WHERE system_id = %s AND number = %s",
                                (system_id, number)).fetchone()
         return None if row is None else {"view": dict(row["view"]), "contains": list(row["contains"]),
-                                          "bodies": list(row["bodies"] or [])}
+                                          "bodies": list(row["bodies"] or []), "parts": dict(row["parts"] or {})}
 
     def _latest_revision(self, system_id: str) -> int | None:
         with self._connect() as conn:
@@ -295,7 +296,7 @@ class Engine:
     def _catalog(self, occurrences: Iterable[Mapping[str, Any]], mpns: list[str], harness: set[str] | None,
                  candidates: bool) -> dict[str, Any]:
         devices = sorted({(o["source"]["componentId"], o["source"]["revisionId"])
-                          for o in occurrences if o["kind"] == "device"})
+                          for o in occurrences if o["kind"] == "device" and o["source"]})
         wanted = None if harness is None else sorted(harness)
         facts = self._read_catalog(mpns, devices, wanted)
         if not candidates:
@@ -411,6 +412,11 @@ class Engine:
         """Each bundle of the harness against the CAD route named after it."""
         found = self._ask({"kind": "cad", "document": _text(document), "harness": harness_id, "link": _text(link)})
         return {"bundles": found["bundles"], "unmatched": found["unmatched"]}
+
+    def assembly(self, document: Mapping[str, Any], placements: list[Any]) -> dict[str, Any]:
+        """What the parts of a CAD assembly's file do to the things taken from an earlier one."""
+        found = self._ask({"kind": "assembly", "document": _text(document), "placements": _text(placements)})
+        return {"parts": found["parts"], "added": found["added"]}
 
     def revision(self, document: Mapping[str, Any], system_id: str, *, role: Role) -> dict[str, Any]:
         """What exporting ``document`` would freeze: its whole ``view``, the systems it ``contains`` at any depth,

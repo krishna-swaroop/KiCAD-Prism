@@ -41,7 +41,7 @@ export function fitView(view: SystemView | undefined, document: SystemDocument):
   const free = (e: { occ: string; conn: string }) => placed.has(e.occ) && !busy.has(`${e.occ}/${e.conn}`);
   return {
     etag: "", status: "pending", retryAfterSeconds: null, exports: [], findings: [], counts: {}, ...view,
-    occurrences: (document.occurrences ?? []).map((o) => ({ connectors: [], status: "pending", ...occurrences.get(o.id), ...o })),
+    occurrences: (document.occurrences ?? []).map((o) => ({ connectors: [], status: "pending", ...occurrences.get(o.id), id: o.id, name: o.name, kind: o.kind, source: o.source })),
     connections: (document.connections ?? []).map((c) => {
       const derived = connections.get(c.id);
       return { status: "pending", basis: null, pair: null, pins: [], unpaired: [], proposed: [], stretches: [], wired: 0, ...derived, ...(derived ? joinedAs(derived, c) : {}), id: c.id, kind: c.kind, a: c.a, b: c.b,

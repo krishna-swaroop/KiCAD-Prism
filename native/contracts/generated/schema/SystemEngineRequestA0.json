@@ -52,6 +52,10 @@
                 {
                     "$ref": "#/$defs/SystemCadOperation",
                     "description": "Compare with CAD."
+                },
+                {
+                    "$ref": "#/$defs/SystemAssemblyOperation",
+                    "description": "Review a CAD assembly."
                 }
             ],
             "description": "One engine operation."
@@ -318,6 +322,33 @@
                 "not": {}
             },
             "description": "Compare a harness's bundles with the cable routes of a CAD design."
+        },
+        "SystemAssemblyOperation": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "const": "assembly",
+                    "description": "The operation."
+                },
+                "document": {
+                    "type": "string",
+                    "description": "The `prism.system.v5` document as JSON text."
+                },
+                "placements": {
+                    "type": "string",
+                    "description": "The file's placements as `prism-kicad system --step` listed them, as a JSON array."
+                }
+            },
+            "required": [
+                "kind",
+                "document",
+                "placements"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Review what a file of the mechanical team's CAD assembly does to the things taken from an earlier one."
         },
         "SystemNesting": {
             "type": "object",
@@ -676,7 +707,7 @@
             "properties": {
                 "id": {
                     "type": "string",
-                    "description": "The occurrence or body."
+                    "description": "The occurrence, body or patch connector."
                 },
                 "source": {
                     "$ref": "#/$defs/SystemPlaceSource",

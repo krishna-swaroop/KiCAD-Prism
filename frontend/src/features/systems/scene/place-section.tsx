@@ -2,9 +2,10 @@ import { RotateCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
-import type { Op, Pose, SceneItem, SystemDocument } from "../api";
+import type { DocumentPatch, Op, Pose, SceneItem, SystemDocument } from "../api";
 import { NumberField } from "../harness/fields";
 import { Fact, Head, Item, Row, Section, Title } from "../rail-parts";
+import { AssemblyFact, SectionField } from "../section-rail";
 import { quarterTurn } from "./scene";
 
 const AXES = ["X", "Y", "Z"] as const;
@@ -34,7 +35,7 @@ export function PlaceSection({ id, document, item, pose, live, canEdit, onApply 
 }
 
 /** A part that is only a model. */
-export function BodyPanel({ body, item, canEdit, onApply, onDelete }: { body: { id: string; name: string }; item: SceneItem | undefined; canEdit: boolean; onApply: (ops: Op[]) => void; onDelete: () => void }) {
+export function BodyPanel({ body, document, item, canEdit, onApply, onDelete }: { body: { id: string; name: string }; document: SystemDocument; item: SceneItem | undefined; canEdit: boolean; onApply: (ops: Op[]) => void; onDelete: () => void }) {
   const box = item?.boundsMm;
   return (
     <>
@@ -42,6 +43,23 @@ export function BodyPanel({ body, item, canEdit, onApply, onDelete }: { body: { 
       <Section>
         {item?.model ? <Fact label="File">{item.model.name}</Fact> : null}
         {box ? <Fact label="Size (mm)">{box.maxMm.map((v, i) => Number((v - box.minMm[i]).toFixed(1))).join(" × ")}</Fact> : null}
+        <SectionField id={body.id} document={document} canEdit={canEdit} onApply={onApply} />
+        <AssemblyFact id={body.id} document={document} />
+      </Section>
+    </>
+  );
+}
+
+/** A patch connector as the 3D tab has it: its pins and parts are set in Wiring. */
+export function PlacedPatch({ patch, document, canEdit, onApply, onOpen }: { patch: DocumentPatch; document: SystemDocument; canEdit: boolean; onApply: (ops: Op[]) => void; onOpen: () => void }) {
+  return (
+    <>
+      <Head kind="Patch connector" name={<Title label="Name" name={patch.name} canEdit={canEdit} onRename={(name) => onApply([{ op: "set-patch", id: patch.id, set: { name } }])} />}
+        action={<Button size="sm" variant="ghost" onClick={onOpen}>Wiring</Button>} />
+      <Section>
+        <Fact label="Pins">{patch.pinCount}</Fact>
+        <SectionField id={patch.id} document={document} canEdit={canEdit} onApply={onApply} />
+        <AssemblyFact id={patch.id} document={document} />
       </Section>
     </>
   );

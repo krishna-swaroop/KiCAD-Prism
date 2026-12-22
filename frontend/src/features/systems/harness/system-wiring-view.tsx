@@ -61,7 +61,7 @@ export function SystemWiringView({ tab, bom, reading, source, document, model, p
           {tab === "wiring" && canEdit ? (
             <>
               <Button size="sm" variant={patching ? "secondary" : "outline"} aria-pressed={patching} title="Patch connector (P)" onClick={() => setHeld(patching ? null : cancelled)}><Plug /> <span className={WIDE}>Patch connector</span></Button>
-              <Button size="sm" variant="outline" title="Arrange" disabled={!model.cards.length} onClick={() => { onApply(placeCards(document, arranged(model))); onFit(); }}><LayoutGrid /> <span className={WIDE}>Arrange</span></Button>
+              <Button size="sm" variant="outline" title="Arrange" disabled={!model.cards.length} onClick={() => { onApply(placeCards(document, arranged(model, document))); onFit(); }}><LayoutGrid /> <span className={WIDE}>Arrange</span></Button>
             </>
           ) : null}
         </div>

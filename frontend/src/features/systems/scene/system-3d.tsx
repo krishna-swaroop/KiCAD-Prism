@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { FileBox, Loader2, Maximize, Move3d, MousePointer2, Tag } from "lucide-react";
+import { Boxes, FileBox, Loader2, Maximize, Move3d, MousePointer2, Tag } from "lucide-react";
 import { toast } from "sonner";
 
 import { Semantic3dControls, prismViewerThemeStyle } from "@/components/semantic-3d-controls";
@@ -11,6 +11,7 @@ import type { PrismSemanticViewerElement, PrismSystemSceneMoveState, PrismSystem
 
 import { addModel, freeName, nextId, usedIds, type Op, type Pose, type SystemDocument, type SystemTrace, type TraceStart } from "../api";
 import { toolName } from "../harness/cad";
+import { AssemblyDialog } from "./assembly-dialog";
 import { changeCount, sceneDescriptor, takeChanges } from "./scene";
 import type { SceneState } from "./use-scene";
 
@@ -22,10 +23,12 @@ function whenReady(element: PrismSemanticViewerElement | null, command: (element
 }
 
 /** The whole system in 3D, on the viewer the board's own 3D tab uses. */
-export function System3d({ systemId, document, state, selected, trace, canEdit, fitRequest, onSelect, onTrace, onApply }: {
+export function System3d({ systemId, document, state, below, selected, trace, canEdit, fitRequest, onSelect, onTrace, onApply }: {
   systemId: string;
   document: SystemDocument;
   state: SceneState;
+  /** Where the sheet ends. */
+  below: () => number;
   selected: string | null;
   trace: SystemTrace | undefined;
   canEdit: boolean;
@@ -42,8 +45,9 @@ export function System3d({ systemId, document, state, selected, trace, canEdit, 
   const [dragging, setDragging] = useState(false);
   const [labels, setLabels] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [importing, setImporting] = useState(false);
   const file = useRef<HTMLInputElement>(null);
-  const names = useMemo(() => new Map([...(document.occurrences ?? []), ...(document.bodies ?? [])].map((o) => [o.id, o.name])), [document]);
+  const names = useMemo(() => new Map([...(document.occurrences ?? []), ...(document.bodies ?? []), ...(document.patches ?? [])].map((o) => [o.id, o.name])), [document]);
   const made = useMemo(() => (scene ? sceneDescriptor(scene, own, changes, names, canEdit) : null), [scene, own, changes, names, canEdit]);
   // Polls of an unchanged design must not rebuild the scene.
   const text = useMemo(() => JSON.stringify(made), [made]);
@@ -142,6 +146,7 @@ export function System3d({ systemId, document, state, selected, trace, canEdit, 
           <>
             <span className="mx-1 h-5 w-px bg-border" />
             <Button size="sm" variant="ghost" disabled={adding} onClick={() => file.current?.click()}>{adding ? <Loader2 className="animate-spin" /> : <FileBox />} Add model</Button>
+            <Button size="sm" variant="ghost" onClick={() => setImporting(true)}><Boxes /> CAD assembly</Button>
             <input ref={file} type="file" accept={MODELS} multiple hidden aria-label="Model files" onChange={(event) => void bringIn(event.target.files)} />
           </>
         ) : null}
@@ -166,6 +171,7 @@ export function System3d({ systemId, document, state, selected, trace, canEdit, 
           </div>
         ) : null}
       </div>
+      {importing ? <AssemblyDialog systemId={systemId} document={document} below={below()} sizes={new Map(scene?.items.map((i) => [i.path, i.boundsMm]))} onOpenChange={setImporting} onApply={onApply} /> : null}
     </div>
   );
 }

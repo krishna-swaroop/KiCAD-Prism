@@ -41,6 +41,7 @@ usage:
   prism-kicad placement embed-model --request <req.json> [-o <form.txt>] [COMMON]
   prism-kicad placement materialize-batch --request <manifest.json> [COMMON]
   prism-kicad system (--request <engine.json> | --serve) [COMMON]
+  prism-kicad system --step <assembly.step> [--request <paths.json> --output <dir>] [COMMON]
 
 COMMON: [--limit <name>=<value>]... [--threads <n>] [--quiet]
 

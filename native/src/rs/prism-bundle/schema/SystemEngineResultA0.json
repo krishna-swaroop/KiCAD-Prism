@@ -56,6 +56,10 @@
                 {
                     "$ref": "#/$defs/SystemCadResult",
                     "description": "Bundles against CAD."
+                },
+                {
+                    "$ref": "#/$defs/SystemAssemblyResult",
+                    "description": "The assembly's review."
                 }
             ],
             "description": "One engine answer."
@@ -291,6 +295,39 @@
                 "not": {}
             },
             "description": "A harness against a CAD design."
+        },
+        "SystemAssemblyResult": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "const": "assembly",
+                    "description": "The answer."
+                },
+                "parts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemAssemblyPart"
+                    },
+                    "description": "Everything taken from the assembly. Order: id."
+                },
+                "added": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Paths of the parts whose name has a use and that nothing is taken from. Order: the file's."
+                }
+            },
+            "required": [
+                "kind",
+                "parts",
+                "added"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A file of the mechanical team's CAD assembly against the document."
         },
         "SystemRefusal": {
             "type": "object",
@@ -744,6 +781,71 @@
                 "not": {}
             },
             "description": "A bundle and the CAD route named after it."
+        },
+        "SystemAssemblyPart": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "The occurrence, body, patch connector or section."
+                },
+                "state": {
+                    "$ref": "#/$defs/SystemAssemblyState",
+                    "description": "What became of its part."
+                },
+                "path": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The part's path in the file; null when it is unclear or gone."
+                },
+                "at": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemAssemblyPlace"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Where the part is now; null when it is unclear or gone."
+                },
+                "pose": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemAssemblyPlace"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Where that puts the thing; null when it has no place of its own."
+                },
+                "candidates": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The paths it may be, when unclear. Order: the file's."
+                }
+            },
+            "required": [
+                "id",
+                "state",
+                "path",
+                "at",
+                "pose",
+                "candidates"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Something taken from the assembly, against the file."
         },
         "SystemViewOccurrence": {
             "type": "object",
@@ -1281,7 +1383,7 @@
             "properties": {
                 "id": {
                     "type": "string",
-                    "description": "The occurrence or body."
+                    "description": "The occurrence, body or patch connector."
                 },
                 "source": {
                     "$ref": "#/$defs/SystemPlaceSource",
@@ -1954,6 +2056,48 @@
                 "missing"
             ],
             "description": "How a bundle and its CAD route compare."
+        },
+        "SystemAssemblyState": {
+            "type": "string",
+            "enum": [
+                "same",
+                "moved",
+                "renamed",
+                "unclear",
+                "gone"
+            ],
+            "description": "What became of a part something was taken from."
+        },
+        "SystemAssemblyPlace": {
+            "type": "object",
+            "properties": {
+                "translationMm": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "description": "Its origin, mm. Order: x, y, z."
+                },
+                "rotation": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "minItems": 4,
+                    "maxItems": 4,
+                    "description": "Its unit quaternion. Order: x, y, z, w."
+                }
+            },
+            "required": [
+                "translationMm",
+                "rotation"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A place in the assembly."
         },
         "SystemConnector": {
             "type": "object",

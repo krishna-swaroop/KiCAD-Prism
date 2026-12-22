@@ -13,7 +13,7 @@ import { shortcutKeys } from "@/lib/shortcuts";
 import type { User } from "@/types/auth";
 
 import { AddPalette } from "./add-palette";
-import { freeName, nextId, usedIds, type Op, type Stretch, type SystemAddable, type SystemDocument } from "./api";
+import { blockId, freeName, nextId, usedIds, type Op, type Stretch, type SystemAddable, type SystemDocument } from "./api";
 import { ChangeReview } from "./change-review";
 import { ExportDialog } from "./export-dialog";
 import { useHarnessCad } from "./harness/cad";
@@ -29,7 +29,7 @@ import { SystemWiringRail, takeOutAll } from "./harness/system-wiring-rail";
 import { SystemWiringView } from "./harness/system-wiring-view";
 import { NetPalette } from "./net-palette";
 import { ProblemsPanel } from "./problems-panel";
-import { BodyList, BodyPanel, PlaceSection } from "./scene/place-section";
+import { BodyList, BodyPanel, PlacedPatch, PlaceSection } from "./scene/place-section";
 import { System3d } from "./scene/system-3d";
 import { useScene } from "./scene/use-scene";
 import { clearSpot } from "./sheet/rules";
@@ -67,9 +67,7 @@ export function deleteOps(document: SystemDocument, id: string): Op[] {
 }
 
 function placeOp(document: SystemDocument, item: SystemAddable): { id: string; op: Op } {
-  const base = item.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+|-+$/g, "").slice(0, 40) || item.kind;
-  const used = usedIds(document);
-  const id = used.has(base) ? nextId(`${base}-`, used) : base;
+  const id = blockId(item.name, item.kind, usedIds(document));
   const name = freeName(item.name, (document.occurrences ?? []).map((o) => o.name));
   return { id, op: { op: "add-occurrence", id, kind: item.kind, name, source: item.source } };
 }
@@ -247,6 +245,7 @@ export function SystemPage({ user }: { user: User | null }) {
   const harnessName = (n: number) => freeName(`Harness ${n}`, (document.harnesses ?? []).map((h) => h.name));
   const newHarness = (links: Stretch[] | null) => { if (links) createHarness(harnessName((document.harnesses?.length ?? 0) + 1), links); else setCreating(true); };
   const body = document.bodies?.find((b) => b.id === selected);
+  const placedPatch = in3d ? document.patches?.find((p) => p.id === selected) : undefined;
   const sceneItem = scene.scene?.items.find((i) => i.path === selected);
   const sitsAt = selected ? scene.changes.moved.get(selected) ?? scene.own.get(selected) : undefined;
   const revision = record.latestRevision ? `Revision ${record.latestRevision.number}${record.unexportedChanges ? " · edited" : ""}` : "Not exported";
@@ -305,7 +304,7 @@ export function SystemPage({ user }: { user: User | null }) {
                 if (to) { setLast(to.id); setPin(null); change({ harness: to.id, view: null, select: null, hview: tab }); }
               }} />
           ) : in3d ? (
-            <System3d key={systemId} systemId={systemId} document={document} state={scene} selected={selected} trace={request ? trace : undefined} canEdit={canEdit}
+            <System3d key={systemId} systemId={systemId} document={document} state={scene} below={() => Math.max(0, ...sheetGeometry(document, view).items.map((i) => i.y + i.h)) + 20.32} selected={selected} trace={request ? trace : undefined} canEdit={canEdit}
               fitRequest={fit} onSelect={select} onTrace={(start) => follow(start ? { start, through: [] } : null)} onApply={copy.apply} />
           ) : (
           <SystemSheet key={systemId} systemId={systemId} name={record.name} revision={revision} document={document} view={view}
@@ -357,7 +356,9 @@ export function SystemPage({ user }: { user: User | null }) {
               <SystemWiringRail document={document} view={view} model={model} pins={pins} selected={pickedAll} canEdit={canEdit} onSelect={(ids) => select(ids.join(",") || null)} onApply={applyInAll}
                 onDelete={removeInAll} onTrace={(start) => follow({ start, through: [] })} onOpen={openHarness} onSheet={(id) => closeHarness(id)} />
             ) : body ? (
-              <BodyPanel body={body} item={sceneItem} canEdit={canEdit} onApply={copy.apply} onDelete={() => remove(body.id)} />
+              <BodyPanel body={body} document={document} item={sceneItem} canEdit={canEdit} onApply={copy.apply} onDelete={() => remove(body.id)} />
+            ) : placedPatch ? (
+              <PlacedPatch patch={placedPatch} document={document} canEdit={canEdit} onApply={copy.apply} onOpen={() => openAll(placedPatch.id)} />
             ) : (
               <SystemRail record={record} view={view} selected={selected} canEdit={canEdit} onSelect={select}
                 onTrace={(start) => follow({ start, through: [] })} onApply={copy.apply} onDelete={remove} onOpenHarness={(id) => openHarness(id)} onNewHarness={newHarness} />

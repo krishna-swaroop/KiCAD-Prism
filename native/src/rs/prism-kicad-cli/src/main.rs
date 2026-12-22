@@ -215,6 +215,19 @@ fn version_command(stderr: &Stderr) -> u8 {
     }
 }
 
+fn print_line(reply: &Value, stderr: &Stderr) -> u8 {
+    use std::io::Write;
+    if !process::take_stdout() {
+        return 0;
+    }
+    let mut out = std::io::stdout().lock();
+    if writeln!(out, "{reply}").and_then(|()| out.flush()).is_ok() {
+        0
+    } else {
+        stdout_failed(stderr)
+    }
+}
+
 fn run(argv: &[String], started: Instant) -> u8 {
     let args = match args::parse(argv) {
         Ok(args) => args,
@@ -233,6 +246,12 @@ fn run(argv: &[String], started: Instant) -> u8 {
             0
         }
         Command::Version => version_command(&stderr),
+        Command::System if args.option("step").is_some() => {
+            match cmd_system::step(&args, args.option("step").unwrap_or_default()) {
+                Ok(reply) => print_line(&reply, &stderr),
+                Err(failure) => fail(&failure, &stderr, stage),
+            }
+        }
         Command::Compare => match cmd_compare::run(&args, &stderr) {
             Ok(exit) => exit,
             Err(failure) => fail(&failure, &stderr, stage),

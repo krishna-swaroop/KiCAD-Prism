@@ -78,7 +78,10 @@ export function placeCards(document: SystemDocument, places: Iterable<[CardKey, 
 }
 
 /** Tidy places for everything: each group of links that touch in columns, `a` ends left. The groups fill a shape like the screen's, downwards and then across. */
-export function arranged(model: WiringModel): Map<CardKey, Point> {
+export function arranged(model: WiringModel, document?: SystemDocument): Map<CardKey, Point> {
+  // Those of one section stay together.
+  const order = new Map(document?.sections?.map((s, i) => [s.id, i]));
+  const section = (key: CardKey) => { const id = key.slice(2); return order.get(document?.inSection?.[key.startsWith("c:") ? id.slice(0, id.indexOf("/")) : id] ?? "") ?? order.size; };
   const load = loads(model);
   const up = new Map<string, string>();
   const root = (x: string): string => { let at = x; for (let p = up.get(at); p !== undefined; p = up.get(at)) at = p; return at; };
@@ -105,7 +108,7 @@ export function arranged(model: WiringModel): Map<CardKey, Point> {
           const far = runs.flatMap((r) => (r.a === key ? [r.b] : r.b === key ? [r.a] : [])).map((k) => rank.get(k)!);
           return [key, far.length ? far.reduce((a, b) => a + b, 0) / far.length : rank.get(key)!];
         }));
-        c.sort((p, q) => mean.get(p)! - mean.get(q)!);
+        c.sort((p, q) => section(p) - section(q) || mean.get(p)! - mean.get(q)!);
         c.forEach((key, i) => rank.set(key, i));
       }
     }
@@ -142,7 +145,7 @@ export function placesOf(document: SystemDocument, model: WiringModel, held?: Re
   const out = new Map<CardKey, Point>();
   for (const key of model.cards) { const at = storedPlace(document, key) ?? held?.get(key); if (at) out.set(key, at); }
   if (out.size === model.cards.length) return out;
-  if (!out.size) return arranged(model);
+  if (!out.size) return arranged(model, document);
   const load = loads(model);
   const box = (key: CardKey, at: Point) => ({ ...at, w: widthOf(key), h: heightOf(load.get(key)!) });
   const clear = (key: CardKey, at: Point) => {

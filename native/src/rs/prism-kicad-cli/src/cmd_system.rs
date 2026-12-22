@@ -3,6 +3,8 @@
 //! - `--request <file>`: one call; validates against `prism.system_engine.request.a0`
 //!   before any work (exit 3, `input-invalid`) and prints one
 //!   `prism.system_engine.result.a0` document.
+//! - `--step <file>`: the parts of a STEP assembly; with `--request <paths.json>` and
+//!   `--output <dir>`, those parts as `0.step`, `1.step`… in the list's order.
 //! - `--serve`: persistent JSON-lines worker over stdin/stdout with an in-memory
 //!   LRU board cache so callers never re-serialize multi-megabyte board JSON per call.
 
@@ -12,12 +14,62 @@ use prism_bundle::{Failure, LimitName, Outcome, schema};
 use prism_systems::board::{Occurrences, SystemInterface};
 use prism_systems::request::{BoardCache, REQUEST_SCHEMA, RunError, run as engine, run_with_cache};
 use prism_systems::sources::CachedBoard;
+use prism_systems::step::Step;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Write};
 use std::path::Path;
 
 const BOARD_CACHE_CAPACITY: usize = 64;
+
+/// `system --step`: the parts of a STEP assembly, or the listed ones as a file each. One line of
+/// JSON, like a `--serve` reply.
+pub fn step(args: &Args, file: &str) -> Outcome<Value> {
+    let bytes = inputs::read(
+        Path::new(file),
+        "step",
+        LimitName::MaxMemoryBytes,
+        &args.limits,
+    )?;
+    let read = Step::read(&bytes).map_err(|why| {
+        Failure::input("input-invalid", format!("--step cannot be read: {}", why.0))
+            .argument("step")
+    })?;
+    let (Some(request), Some(output)) = (args.option("request"), args.option("output")) else {
+        let tree = serde_json::to_value(read.tree());
+        return tree.map_err(|e| Failure::internal(e.to_string()));
+    };
+    let listed = inputs::read(
+        Path::new(request),
+        "request",
+        LimitName::MaxMemberBytes,
+        &args.limits,
+    )?;
+    let paths: Vec<String> = serde_json::from_slice(&listed).map_err(|error| {
+        Failure::input(
+            "input-invalid",
+            format!("--request is not a list of paths: {error}"),
+        )
+        .argument("request")
+    })?;
+    let failed = |error: io::Error| {
+        Failure::input(
+            "output-failed",
+            format!("--output cannot be written: {error}"),
+        )
+        .argument("output")
+    };
+    let mut written = Vec::new();
+    for (i, path) in paths.iter().enumerate() {
+        let name = Path::new(output).join(format!("{i}.step"));
+        let mut out = io::BufWriter::new(std::fs::File::create_new(&name).map_err(failed)?);
+        let found = read
+            .extract(path, &mut out)
+            .and_then(|f| out.flush().map(|()| f));
+        written.push(found.map_err(failed)?);
+    }
+    Ok(json!({ "written": written }))
+}
 
 /// `system --request`.
 pub fn run(args: &Args) -> Outcome<(Value, u8)> {

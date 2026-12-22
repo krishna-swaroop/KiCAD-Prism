@@ -33,7 +33,9 @@ export interface Source {
   revision?: number;
 }
 
-export interface DocumentOccurrence { id: string; name: string; kind: OccurrenceKind; source: Source }
+/** A connector of a device with no catalog part; its pins are numbered from 1. */
+export interface TypedConnector { name: string; pinCount: number; part?: string }
+export interface DocumentOccurrence { id: string; name: string; kind: OccurrenceKind; source: Source; /** A device's own, when it has no catalog part. */ connectors?: TypedConnector[] }
 
 /** One end of a connection: a connector, or a named group of its pins. */
 export interface ConnectionEnd { occ: string; conn: string; subport?: string | null }
@@ -161,6 +163,14 @@ export interface Pose { translationMm: [number, number, number]; rotation: [numb
 export interface Bounds { minMm: [number, number, number]; maxMm: [number, number, number] }
 export interface Body { id: string; name: string; model: string }
 
+/** A deck, or another part of the whole that things are in. */
+export interface DocumentSection { id: string; name: string }
+export type AssemblyUse = "section" | "board" | "device" | "patch" | "model";
+/** The mechanical team's CAD file, and what each part name in it is used as. */
+export interface SystemAssembly { file: string; name: string; marks?: Record<string, AssemblyUse> }
+/** The part of the assembly something is, and where that was when it was last taken. */
+export interface AssemblyPart { path: string; at: Pose; model?: string }
+
 export interface SystemDocument {
   occurrences?: DocumentOccurrence[];
   connections?: DocumentConnection[];
@@ -178,6 +188,11 @@ export interface SystemDocument {
   layout?: Record<string, ItemLayout>;
   /** Parts that are only a 3D model. */
   bodies?: Body[];
+  sections?: DocumentSection[];
+  /** Occurrence, body or patch connector → its section. */
+  inSection?: Record<string, string>;
+  assembly?: SystemAssembly;
+  assemblyParts?: Record<string, AssemblyPart>;
   /** Where someone, or CAD, put things in 3D. */
   poses?: Record<string, Pose & { measured?: Measured }>;
   retiredIds?: string[];
@@ -198,7 +213,7 @@ export interface ViewConnector {
   pins: ViewPin[];
 }
 
-export interface ViewOccurrence extends DocumentOccurrence { status: string; connectors: ViewConnector[] }
+export interface ViewOccurrence extends Omit<DocumentOccurrence, "connectors"> { status: string; connectors: ViewConnector[] }
 
 export interface PairData {
   matedGapMm: number | null;
@@ -528,7 +543,7 @@ export function snap(value: number): number {
 /** Every id the system uses or has used. */
 export function usedIds(document: SystemDocument): Set<string> {
   return new Set([
-    ...[document.occurrences, document.connections, document.subports, document.exports, document.harnesses, document.patches, document.bodies].flatMap((l) => (l ?? []).map((x) => x.id)),
+    ...[document.occurrences, document.connections, document.subports, document.exports, document.harnesses, document.patches, document.bodies, document.sections].flatMap((l) => (l ?? []).map((x) => x.id)),
     ...(document.retiredIds ?? []),
   ]);
 }
@@ -542,6 +557,12 @@ export function freeName(name: string, taken: Iterable<string>): string {
   const used = new Set(taken);
   if (!used.has(name)) return name;
   for (let n = 2; ; n += 1) if (!used.has(`${name} ${n}`)) return `${name} ${n}`;
+}
+
+/** The id of a new block: its name, simply written. */
+export function blockId(name: string, fallback: string, used: ReadonlySet<string>): string {
+  const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+|-+$/g, "").slice(0, 40) || fallback;
+  return used.has(base) ? nextId(`${base}-`, used) : base;
 }
 
 /** A mate or link as people see it: M3, L12. */
@@ -589,11 +610,23 @@ export const readHarnessCad = (systemId: string, harness: string, signal?: Abort
 
 export interface SystemModel { key: string; name: string; kind: "step" | "glb"; up: "y" | "z"; boundsMm: Bounds; url: string }
 
+/** A part in a CAD assembly's file. `anchor` is where its first part with a shape is. */
+export interface AssemblyPlacement extends Pose { path: string; name: string; /** What holds it, by its place in the list. */ parent: number | null; anchor: Pose; children: number; shape: boolean }
+export interface AssemblyReview { id: string; state: "same" | "moved" | "renamed" | "unclear" | "gone"; path: string | null; at: Pose | null; pose: Pose | null; candidates: string[] }
+/** A CAD assembly's file against the system. `added` are parts whose name has a use, that nothing is taken from. */
+export interface AssemblyFile { key: string; name: string; placements: AssemblyPlacement[]; parts: AssemblyReview[]; added: string[] }
+
+export const addAssembly = (id: string, file: File) =>
+  fetchJson<{ key: string; name: string }>(at(id, `/assemblies?name=${encodeURIComponent(file.name)}`), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file }, "Could not read the file");
+export const readAssembly = (id: string, key: string, signal?: AbortSignal) => fetchJson<AssemblyFile>(at(id, `/assemblies/${key}`), { signal }, "Could not load the assembly");
+export const cutModels = (id: string, key: string, paths: string[]) =>
+  fetchJson<{ items: { path: string; model: SystemModel | null; reason: string | null }[] }>(at(id, `/assemblies/${key}/models`), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ paths }) }, "Could not read the shapes");
+
 /** One thing the 3D view draws. `path` is its ids from the system down; a board's zero is halfway through it. */
 export interface SceneItem extends Pose {
   path: string;
   parent: string | null;
-  kind: OccurrenceKind | "body";
+  kind: OccurrenceKind | "body" | "patch";
   name: string;
   source: "set" | "mate" | "unplaced";
   boundsMm: Bounds | null;

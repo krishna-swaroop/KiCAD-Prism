@@ -130,7 +130,7 @@ fn work_of(command: Command, stage: Option<StageArg>) -> Work {
     }
 }
 
-const VALUE_OPTIONS: [&str; 39] = [
+const VALUE_OPTIONS: [&str; 40] = [
     "output",
     "review-out",
     "in",
@@ -170,6 +170,7 @@ const VALUE_OPTIONS: [&str; 39] = [
     "paper-scale",
     "render-dir",
     "layer",
+    "step",
 ];
 
 fn allowed(command: Command, option: &str) -> bool {
@@ -233,7 +234,7 @@ fn sheet_options(command: Command) -> &'static [&'static str] {
         Command::PlacementHashMmh3 => &["in"],
         Command::PlacementEmbedModel => &["request", "output"],
         Command::PlacementMaterializeBatch => &["request"],
-        Command::System => &["request", "serve"],
+        Command::System => &["request", "serve", "step", "output"],
         _ => &[],
     }
 }
@@ -881,18 +882,34 @@ fn check_stroke_text(raw: &Raw) -> Outcome<()> {
     }
 }
 
-/// `system` takes exactly one of `--request` and `--serve` and no positional argument.
+/// `system` takes exactly one of `--request`, `--serve` and `--step`, and no positional argument.
+/// With `--step`, `--request` and `--output` go together: the parts to write, and where.
 fn check_system(raw: &Raw) -> Outcome<()> {
     if !raw.positional.is_empty() {
         return Err(usage("system takes no positional argument").argument("command"));
     }
-    match (raw.options.contains_key("request"), raw.serve) {
+    let given = |name: &str| raw.options.contains_key(name);
+    if given("step") {
+        return match (raw.serve, given("request") == given("output")) {
+            (false, true) => Ok(()),
+            (true, _) => Err(conflict("system --step does not take --serve", "step")),
+            (_, false) => {
+                Err(usage("system --step takes --request and --output together").argument("output"))
+            }
+        };
+    }
+    if given("output") {
+        return Err(usage("system takes --output only with --step").argument("output"));
+    }
+    match (given("request"), raw.serve) {
         (true, false) | (false, true) => Ok(()),
         (true, true) => Err(conflict(
             "system takes exactly one of --request and --serve",
             "request",
         )),
-        (false, false) => Err(usage("system takes --request or --serve").argument("request")),
+        (false, false) => {
+            Err(usage("system takes --request, --serve or --step").argument("request"))
+        }
     }
 }
 

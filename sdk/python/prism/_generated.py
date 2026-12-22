@@ -185,6 +185,58 @@ class Arrivals(TypedDict, total=True):
     slipped: int
 
 
+class Assembly(TypedDict, total=True):
+    added: list[str]
+    key: str
+    name: str
+    parts: list[AssemblyPart]
+    placements: list[AssemblyPlacement]
+
+
+class AssemblyFile(TypedDict, total=True):
+    key: str
+    name: str
+
+
+class AssemblyModel(TypedDict, total=True):
+    model: SystemModel | None
+    path: str
+    reason: str | None
+
+
+class AssemblyModels(TypedDict, total=True):
+    items: list[AssemblyModel]
+
+
+class AssemblyPart(TypedDict, total=True):
+    at: AssemblyPlace | None
+    candidates: list[str]
+    id: str
+    path: str | None
+    pose: AssemblyPlace | None
+    state: str
+
+
+class AssemblyPaths(TypedDict, total=True):
+    paths: list[str]
+
+
+class AssemblyPlace(TypedDict, total=True):
+    rotation: list[Any]
+    translationMm: list[Any]
+
+
+class AssemblyPlacement(TypedDict, total=True):
+    anchor: AssemblyPlace
+    children: int
+    name: str
+    parent: int | None
+    path: str
+    rotation: list[Any]
+    shape: bool
+    translationMm: list[Any]
+
+
 class AssessmentCheck(TypedDict, total=True):
     area: str
     id: str
@@ -8462,6 +8514,25 @@ class GeneratedClient:
             body=body,
         )
 
+    def add_system_assembly(self, system_id: str, *, name: str, body: bytes | None = None) -> AssemblyFile:
+        """Bring in a CAD assembly"""
+        return self._request(
+            "POST",
+            "/api/v1/systems/{system_id}/assemblies",
+            path_params={"system_id": system_id},
+            query={"name": name},
+            body=body,
+        )
+
+    def add_system_assembly_models(self, system_id: str, key: str, *, body: dict[str, Any] | None = None) -> AssemblyModels:
+        """Make models of an assembly's parts"""
+        return self._request(
+            "POST",
+            "/api/v1/systems/{system_id}/assemblies/{key}/models",
+            path_params={"system_id": system_id, "key": key},
+            body=body,
+        )
+
     def add_system_model(self, system_id: str, *, name: str, body: bytes | None = None) -> SystemModel:
         """Bring in a STEP or GLB model"""
         return self._request(
@@ -10541,6 +10612,14 @@ class GeneratedClient:
             "GET",
             "/api/v1/systems/{system_id}",
             path_params={"system_id": system_id},
+        )
+
+    def get_system_assembly(self, system_id: str, key: str) -> Assembly:
+        """Read a CAD assembly against the system"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/assemblies/{key}",
+            path_params={"system_id": system_id, "key": key},
         )
 
     def get_system_board_file(self, system_id: str, *, at: str, file: str) -> Any:

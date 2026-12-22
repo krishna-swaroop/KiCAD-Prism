@@ -8,7 +8,7 @@
 use crate::board::{self, Occurrences, SystemInterface};
 use crate::connector::{Connector, Datum, Owner, Pad, Pin};
 use crate::derive::turned;
-use crate::document::{Document, Kind, Occurrence, Source};
+use crate::document::{Document, Kind, Occurrence, Source, TypedConnector};
 use crate::out::Bounds;
 use crate::pose::{Pose, Vec3};
 use crate::text::py_str;
@@ -320,7 +320,7 @@ pub struct Device {
 }
 
 /// One device connector.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct DeviceConnector {
     pub name: String,
     #[serde(default)]
@@ -337,7 +337,7 @@ pub struct DeviceConnector {
 }
 
 /// One device connector pin.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct DevicePin {
     pub pin: Value,
     #[serde(default)]
@@ -521,7 +521,35 @@ fn board_bounds(si: &board::SystemInterface) -> Option<Bounds> {
     })
 }
 
+/// A device with no catalog part: the connectors someone typed.
+fn typed_interface(connectors: &[TypedConnector]) -> Interface {
+    let connector = |c: &TypedConnector| {
+        device_connector(&DeviceConnector {
+            name: c.name.clone(),
+            part: c.part.clone(),
+            pins: (1..=c.pin_count)
+                .map(|n| DevicePin {
+                    pin: Value::from(n.to_string()),
+                    ..DevicePin::default()
+                })
+                .collect(),
+            ..DeviceConnector::default()
+        })
+    };
+    Interface {
+        status: Status::Ready,
+        detail: None,
+        connectors: connectors.iter().map(connector).collect(),
+        device_errors: Vec::new(),
+        board_diagnostics: Vec::new(),
+        bounds: None,
+    }
+}
+
 fn device_interface(occ: &Occurrence, sources: &Sources) -> Interface {
+    if let Some(connectors) = &occ.connectors {
+        return typed_interface(connectors);
+    }
     let device = sources
         .catalog
         .devices
@@ -670,6 +698,7 @@ pub fn candidates(document: &Document, sources: &Sources) -> BTreeMap<String, So
         let source = &occ.source;
         let candidate = match occ.kind {
             Kind::Board if source.follow == Some(true) => board_candidate(source, sources),
+            Kind::Device if occ.connectors.is_some() => None,
             Kind::Device => {
                 let device = sources.catalog.devices.get(&device_key(source));
                 let latest = device

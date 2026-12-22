@@ -29,6 +29,9 @@ class Placed:
     system_id: str
     occurrences: list[dict[str, Any]]
     bodies: list[dict[str, Any]]
+    patches: list[dict[str, Any]]
+    #: What each thing is in the mechanical team's assembly; a device or patch connector is drawn by its model.
+    parts: Mapping[str, Mapping[str, Any]]
     places: dict[str, dict[str, Any]]
 
 
@@ -50,12 +53,15 @@ def scene(document: Mapping[str, Any], system_id: str, *, engine: Engine, models
     reader = engine.reader(role)
     items: list[dict[str, Any]] = []
     assets: dict[str, dict[str, Any]] = {}
-    waiting = [("", Placed(system_id, document.get("occurrences") or [], document.get("bodies") or [], _by_id(view)))]
+    waiting = [("", Placed(system_id, document.get("occurrences") or [], document.get("bodies") or [], document.get("patches") or [],
+                           document.get("assemblyParts") or {}, _by_id(view)))]
     while waiting:
         parent, held = waiting.pop(0)
-        known = models.read(held.system_id, [b["model"] for b in held.bodies]) if held.bodies else {}
-        for thing in [*held.occurrences, *held.bodies]:
-            kind, place = thing.get("kind", "body"), held.places.get(thing["id"])
+        keys = {b["model"] for b in held.bodies} | {p["model"] for p in held.parts.values() if p.get("model")}
+        known = models.read(held.system_id, sorted(keys)) if keys else {}
+        for kind, thing in [*((o["kind"], o) for o in held.occurrences), *(("body", b) for b in held.bodies),
+                            *(("patch", p) for p in held.patches)]:
+            place = held.places.get(thing["id"])
             if place is None:
                 continue
             path = f"{parent}/{thing['id']}" if parent else thing["id"]
@@ -66,6 +72,10 @@ def scene(document: Mapping[str, Any], system_id: str, *, engine: Engine, models
             if kind == "body":
                 item["model"] = known.get(thing["model"])
                 item["boundsMm"] = (item["model"] or {}).get("boundsMm")
+                continue
+            if kind in ("device", "patch"):
+                item["model"] = known.get((held.parts.get(thing["id"]) or {}).get("model"))
+                item["boundsMm"] = (item["model"] or item).get("boundsMm")
                 continue
             source = thing["source"]
             if kind == "board":
@@ -81,7 +91,7 @@ def scene(document: Mapping[str, Any], system_id: str, *, engine: Engine, models
                 if inner is not None and inner["view"].get("places"):
                     item["opened"] = True
                     waiting.append((path, Placed(source["systemId"], inner["view"].get("occurrences") or [], inner["bodies"],
-                                                 _by_id(inner["view"]))))
+                                                 inner["view"].get("patches") or [], inner["parts"], _by_id(inner["view"]))))
                 item["boundsMm"] = item["boundsMm"] if inner is not None else None
             if item["restricted"]:
                 item["boundsMm"] = None
