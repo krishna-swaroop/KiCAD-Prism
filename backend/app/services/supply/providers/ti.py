@@ -1,27 +1,31 @@
 """Texas Instruments Store: Inventory and Pricing API, version 2.
 
-Written against TI's published TI Store API suite documentation (api-portal.ti.com, Inventory and Pricing v2):
-host ``transact.ti.com``, product endpoints under ``/v2/store/products``, OAuth 2.0 token URL
-``https://transact.ti.com/v1/oauth/accesstoken``. It has not been run against the live service yet; the unit tests
-replay answers shaped like the documented v2 payloads.
+Written against TI's OpenAPI 3.0.3 specification ``TI store inventory and pricing API`` v2.0.0
+(``inventory-pricing-api.yaml``) and ``order-api-authentication``: host ``transact.ti.com``, product endpoints under
+``/v2/store/products``, OAuth 2.0 client-credentials token URL ``https://transact.ti.com/v1/oauth/accesstoken``.
+It has not been run against the live service yet; the unit tests replay answers shaped like the v2.0.0 OpenAPI schema.
 
 * Authentication: OAuth 2.0 client credentials. ``POST /v1/oauth/accesstoken`` with ``client_id``,
   ``client_secret`` and ``grant_type=client_credentials``; the answer is a bearer token (typically 3600 s).
-* Lookup: ``GET /v2/store/products/{tiPartNumber}`` with optional ``currency`` query parameter returns one orderable
-  part number (OPN) with live stock (``quantity``), tiered ``pricing`` (``priceBreaks`` with ``priceBreakQuantity``
-  and ``price``), order terms (``minimumOrderQuantity``, ``standardPackQuantity``), packaging (``packageCarrier``),
-  ``lifeCycle``, ``buyNowUrl``, compliance fields, and ``futureInventory`` forecasts. Because the lookup already
-  carries stock and pricing, ``search_reads_offers`` is True so discovery needs no second call.
-* Family search: ``GET /v2/store/products?gpn={mpn}&exclude-evms=true&page={n}&size={k}`` searches by Generic Part
-  Number (GPN) when an exact OPN lookup found nothing, paging up to ``MAX_PAGES``.
+* Lookup: ``GET /v2/store/products/{tiPartNumber}`` with optional ``currency`` query parameter returns one ``Product``
+  (Orderable Part Number, URL-encoded so suffixes such as ``/NOPB`` become ``%2FNOPB``) with live stock
+  (``quantity``), tiered ``pricing`` (``priceBreaks`` with ``priceBreakQuantity`` and ``price``), order terms
+  (``minimumOrderQuantity``, ``standardPackQuantity``, ``limit``), packaging (``packageType``, ``packageCarrier``,
+  ``customReel``), ``lifeCycle``, ``buyNowUrl``, trade compliance (``exportControlClassificationNumber``, ``htsCode``),
+  and ``futureInventory`` forecasts. Because the lookup already carries stock and pricing, ``search_reads_offers`` is
+  True so discovery needs no second call.
+* Family search: ``GET /v2/store/products?gpn={mpn}&exclude-evms=true&page={n}&size={k}`` returns a ``ProductPage``
+  (``content``, ``last``, ``totalPages``) for Generic Part Numbers (GPNs) when an exact OPN lookup found nothing,
+  paging up to ``MAX_PAGES``.
 * Offers: ``GET /v2/store/products/{sku}`` one OPN per call; HTTP 404 is left out, as the contract requires.
-* Packaging: ``packageCarrier`` names TI's standard carrier (such as ``LARGE T&R`` or ``REEL`` with
-  ``standardPackQuantity``), while TI Store sells from ``minimumOrderQuantity`` (often 1 piece). Setting
-  ``standard_packaging`` lets Prism read cut-tape vs full-reel from the price breaks (``packaging_hints.sold_as``).
+* Packaging: ``packageCarrier`` names TI's standard carrier (such as ``Large T&R`` with ``standardPackQuantity``),
+  while TI Store sells from ``minimumOrderQuantity`` (often 1 piece). Setting ``standard_packaging`` lets Prism read
+  cut-tape vs full-reel from the price breaks (``packaging_hints.sold_as``).
 """
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from typing import Any, Mapping, Sequence
 from urllib.parse import quote
@@ -53,6 +57,7 @@ ALLOWED_HOSTS = ("transact.ti.com",)
 TOKEN_MARGIN_SECONDS = 60
 # Conservative pacing below TI's spike arrest; each gap is jittered around this (see pacing.py).
 PACE_SECONDS = 0.5
+# OpenAPI sizeParameter accepts 1..100 (default 20).
 MAX_MATCHES = 20
 MAX_PAGES = 5
 
@@ -66,6 +71,13 @@ _LIFECYCLE = {
     "obsolete": Lifecycle.OBSOLETE,
 }
 _HARMLESS_LIFECYCLE = frozenset({"preview", "new", "pre-production"})
+_LINEBREAKS = re.compile(r"[\r\n]+")
+
+
+def _clean_opn(number: str) -> str:
+    """Strip line breaks before URL-encoding; TI's v2 spec notes that %0A in a path causes a 404."""
+
+    return _LINEBREAKS.sub("", number).strip()
 
 
 class TiProvider(HttpProvider):
@@ -100,8 +112,11 @@ class TiProvider(HttpProvider):
         return self.authorised(self._token, "GET", f"{API_URL}{path}", self._headers, params=params)
 
     def _product(self, opn: str) -> dict[str, Any] | None:
+        clean = _clean_opn(opn)
+        if not clean:
+            return None
         try:
-            answer = self._call(f"/{quote(opn, safe='')}", params=self._params())
+            answer = self._call(f"/{quote(clean, safe='')}", params=self._params())
         except NotFound:
             return None
         if not isinstance(answer, dict):
@@ -112,7 +127,7 @@ class TiProvider(HttpProvider):
 
     def lookup_mpn(self, mpn: str, manufacturer: str | None = None) -> list[PartMatch]:
         # ``manufacturer`` is only a hint; TI Store only lists Texas Instruments orderable part numbers.
-        number = mpn.strip()
+        number = _clean_opn(mpn)
         if not match_key(number):
             return []
         product = self._product(number)
@@ -124,7 +139,7 @@ class TiProvider(HttpProvider):
     def lookup_family(self, mpn: str) -> list[PartMatch]:
         """Search by Generic Part Number (GPN) when an exact OPN lookup found nothing."""
 
-        number = mpn.strip()
+        number = _clean_opn(mpn)
         if not match_key(number):
             return []
         now = self._clock()
@@ -133,17 +148,19 @@ class TiProvider(HttpProvider):
         for page in range(MAX_PAGES):
             try:
                 answer = self._call(
-                    params=self._params({"gpn": number, "exclude-evms": "true", "page": str(page), "size": str(MAX_MATCHES)})
+                    params=self._params(
+                        {"gpn": number, "exclude-evms": "true", "page": str(page), "size": str(MAX_MATCHES)}
+                    )
                 )
             except NotFound:
                 break
-            items, total_pages = _page_items(answer)
+            items, is_last, total_pages = _page_items(answer)
             for item in items:
                 match = _match(item, self._currency, now)
                 if match is not None and match.sku not in seen:
                     seen.add(match.sku)
                     matches.append(match)
-            if not items:
+            if not items or is_last:
                 break
             if total_pages is not None:
                 if page + 1 >= total_pages:
@@ -155,7 +172,7 @@ class TiProvider(HttpProvider):
     def get_offers(self, skus: Sequence[str]) -> list[Offer]:
         offers: list[Offer] = []
         now = self._clock()
-        for sku in dict.fromkeys(s.strip() for s in skus if s and s.strip()):
+        for sku in dict.fromkeys(_clean_opn(s) for s in skus if s and _clean_opn(s)):
             product = self._product(sku)
             if product is None:
                 continue
@@ -171,9 +188,7 @@ class TiProvider(HttpProvider):
         return PartData(
             match=match,
             description=str(product.get("description") or match.description).strip(),
-            datasheet_url=https_link(normalise.link(product.get("datasheetUrl"))),
             package_name=str(product.get("packageType") or "").strip(),
-            category=str(product.get("category") or "").strip(),
             parameters=_parameters(product),
         )
 
@@ -181,17 +196,16 @@ class TiProvider(HttpProvider):
 # --- reading an answer -------------------------------------------------------
 
 
-def _page_items(answer: Any) -> tuple[list[dict[str, Any]], int | None]:
-    if isinstance(answer, list):
-        return [item for item in answer if isinstance(item, dict)], 1
-    if isinstance(answer, dict):
-        raw = answer.get("content")
-        if raw is None and answer.get("tiPartNumber"):
-            return [answer], 1
-        items = [item for item in (raw or []) if isinstance(item, dict)] if isinstance(raw, list) else []
-        total = parse_count(answer.get("totalPages"))
-        return items, total
-    raise ProviderError("TI Store answered with something other than an object or list")
+def _page_items(answer: Any) -> tuple[list[dict[str, Any]], bool, int | None]:
+    if not isinstance(answer, dict):
+        raise ProviderError("TI Store answered with something other than a page object")
+    raw = answer.get("content")
+    if raw is None and answer.get("tiPartNumber"):
+        return [answer], True, 1
+    items = [item for item in (raw or []) if isinstance(item, dict)] if isinstance(raw, list) else []
+    is_last = answer.get("last") is True
+    total = parse_count(answer.get("totalPages"))
+    return items, is_last, total
 
 
 def _day(text: object) -> date | None:
@@ -202,8 +216,7 @@ def _day(text: object) -> date | None:
 
 
 def _lifecycle(product: Mapping[str, Any]) -> Lifecycle:
-    raw = product.get("lifeCycle") if product.get("lifeCycle") is not None else product.get("lifecycle")
-    status = str(raw or "").strip().lower()
+    status = str(product.get("lifeCycle") or "").strip().lower()
     if not status:
         return Lifecycle.UNKNOWN
     if status in _LIFECYCLE:
@@ -230,7 +243,7 @@ def _packaging(product: Mapping[str, Any]) -> Packaging:
 
 def _pricing(product: Mapping[str, Any], preferred_currency: str) -> tuple[str, tuple[PriceBreak, ...]]:
     raw = product.get("pricing")
-    entries = [raw] if isinstance(raw, dict) else [item for item in (raw or []) if isinstance(item, dict)]
+    entries = [item for item in (raw or []) if isinstance(item, dict)] if isinstance(raw, list) else []
     parsed: list[tuple[str, tuple[PriceBreak, ...]]] = []
     for entry in entries:
         currency = str(entry.get("currency") or "").strip().upper()
@@ -239,10 +252,7 @@ def _pricing(product: Mapping[str, Any], preferred_currency: str) -> tuple[str, 
         tiers = entry.get("priceBreaks") or []
         breaks = normalise.price_breaks(
             (
-                (
-                    tier.get("priceBreakQuantity") if tier.get("priceBreakQuantity") is not None else tier.get("quantity"),
-                    tier.get("price"),
-                )
+                (tier.get("priceBreakQuantity"), tier.get("price"))
                 for tier in tiers
                 if isinstance(tier, dict)
             ),
@@ -261,46 +271,35 @@ def _pricing(product: Mapping[str, Any], preferred_currency: str) -> tuple[str, 
 
 def _incoming(product: Mapping[str, Any]) -> tuple[Incoming, ...]:
     raw = product.get("futureInventory")
-    entries = [raw] if isinstance(raw, dict) else [item for item in (raw or []) if isinstance(item, dict)]
+    entries = [item for item in (raw or []) if isinstance(item, dict)] if isinstance(raw, list) else []
     found: list[Incoming] = []
     for item in entries:
-        qty = parse_count(item.get("forecastQuantity") if item.get("forecastQuantity") is not None else item.get("quantity"))
+        # TI's schema documents that forecastQuantity may be null when the estimated quantity is unknown.
+        qty = parse_count(item.get("forecastQuantity"))
         if qty is None or qty < 1:
             continue
-        expected = _day(item.get("forecastDate") if item.get("forecastDate") is not None else item.get("date"))
-        found.append(Incoming(qty, expected))
+        found.append(Incoming(qty, _day(item.get("forecastDate"))))
     return tuple(found)
 
 
-def _rohs(product: Mapping[str, Any]) -> bool | None:
-    raw = product.get("rohs")
-    if isinstance(raw, bool):
-        return raw
-    found = normalise.rohs_word(raw)
-    if found is None and str(raw or "").strip():
-        note(KEY, "RoHS wording", " ".join(str(raw).lower().split()))
-    return found
-
-
 def _facts(product: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
-    rohs = product.get("rohs")
-    rohs_text = "RoHS Compliant" if rohs is True else "Non-Compliant" if rohs is False else str(rohs or "").strip()
     pairs = [
-        ("rohs_status", rohs_text),
-        ("eccn", product.get("exportControlClassificationNumber") or product.get("eccn")),
+        ("eccn", product.get("exportControlClassificationNumber")),
         ("hts_us", product.get("htsCode")),
-        ("origin_country", product.get("countryOfOrigin")),
     ]
     return tuple((name, str(value).strip()) for name, value in pairs if value is not None and str(value).strip())
 
 
 def _parameters(product: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
+    custom_reel = product.get("customReel")
     pairs = [
         ("Generic part number", product.get("genericPartNumber")),
+        ("Package type", product.get("packageType")),
         ("Package carrier", product.get("packageCarrier")),
         ("Pin count", product.get("pinCount")),
         ("Standard pack quantity", product.get("standardPackQuantity")),
         ("Order limit", product.get("limit")),
+        ("Custom reel available", "Yes" if custom_reel is True else "No" if custom_reel is False else None),
     ]
     return tuple((name, str(value).strip()) for name, value in pairs if value is not None and str(value).strip())
 
@@ -315,7 +314,6 @@ def _offer(product: Mapping[str, Any], preferred_currency: str, now: datetime, *
     pack_qty = parse_count(product.get("standardPackQuantity"))
     currency, breaks = _pricing(product, preferred_currency)
     url = https_link(normalise.link(product.get("buyNowUrl")))
-    datasheet = https_link(normalise.link(product.get("datasheetUrl")))
     return Offer(
         provider=KEY,
         sku=sku,
@@ -330,10 +328,7 @@ def _offer(product: Mapping[str, Any], preferred_currency: str, now: datetime, *
         price_breaks=breaks,
         currency=currency,
         lifecycle=_lifecycle(product),
-        discontinued=bool(product.get("stopShip")),
-        rohs=_rohs(product),
         product_url=url,
-        datasheet_url=datasheet,
         facts=_facts(product),
     )
 
@@ -350,7 +345,6 @@ def _match(product: Mapping[str, Any], preferred_currency: str, now: datetime) -
         manufacturer=MANUFACTURER,
         description=str(product.get("description") or "").strip(),
         product_url=https_link(normalise.link(product.get("buyNowUrl"))),
-        datasheet_url=https_link(normalise.link(product.get("datasheetUrl"))),
         parameters=_parameters(product),
         offer=offer,
     )

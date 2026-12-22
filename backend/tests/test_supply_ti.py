@@ -1,7 +1,8 @@
-"""Texas Instruments Store provider (Inventory and Pricing API v2).
+"""Texas Instruments Store provider (Inventory and Pricing API v2.0.0).
 
 No network. A scripted transport stands in for ``transact.ti.com`` under the real
-``SafeHttpClient`` and ``HttpProvider`` stack.
+``SafeHttpClient`` and ``HttpProvider`` stack, using payloads matching TI's
+OpenAPI 3.0.3 ``inventory-pricing-api.yaml`` schema.
 """
 
 from __future__ import annotations
@@ -65,14 +66,13 @@ def _product_payload(**overrides: object) -> dict[str, object]:
         "limit": 10000,
         "minimumOrderQuantity": 1,
         "standardPackQuantity": 2500,
-        "packageType": "SOIC (D) | 8",
-        "packageCarrier": "LARGE T&R",
+        "exportControlClassificationNumber": "EAR99",
+        "htsCode": "8542330001",
+        "pinCount": 8,
+        "packageType": "SOIC (D)",
+        "packageCarrier": "Large T&R",
         "customReel": True,
         "lifeCycle": "ACTIVE",
-        "rohs": "RoHS Compliant",
-        "exportControlClassificationNumber": "EAR99",
-        "htsCode": "8542.33.0001",
-        "countryOfOrigin": "MY",
         "pricing": [
             {
                 "currency": "USD",
@@ -92,6 +92,7 @@ def _product_payload(**overrides: object) -> dict[str, object]:
         ],
         "futureInventory": [
             {"forecastQuantity": 5000, "forecastDate": "2027-01-15"},
+            {"forecastQuantity": None, "forecastDate": "2027-01-22"},
         ],
     }
     base.update(overrides)
@@ -153,7 +154,7 @@ class TiProviderTests(unittest.TestCase):
         provider, transport = _provider(
             _token_ok("tok-abc"),
             _response(200, _product_payload()),
-            _response(200, _product_payload(tiPartNumber="TPS22996HQDYCRQ1", quantity=320)),
+            _response(200, _product_payload(tiPartNumber="LP2982AIM5-3.3/NOPB", quantity=320)),
         )
         matches = provider.lookup_mpn("LM358DR", manufacturer="TI")
         self.assertEqual(len(matches), 1)
@@ -177,31 +178,23 @@ class TiProviderTests(unittest.TestCase):
             (PriceBreak(1, Decimal("35.5")), PriceBreak(100, Decimal("23.75"))),
         )
         self.assertEqual(offer.lifecycle, Lifecycle.ACTIVE)
-        self.assertEqual(offer.rohs, True)
+        # Null forecastQuantity entries are skipped per TI's OpenAPI spec.
         self.assertEqual(offer.incoming, (Incoming(5000, date(2027, 1, 15)),))
-        self.assertEqual(
-            dict(offer.facts),
-            {
-                "rohs_status": "RoHS Compliant",
-                "eccn": "EAR99",
-                "hts_us": "8542.33.0001",
-                "origin_country": "MY",
-            },
-        )
+        self.assertEqual(dict(offer.facts), {"eccn": "EAR99", "hts_us": "8542330001"})
         # Standard packaging + 1-piece first break => Prism reads cut tape for partial reel sales.
         self.assertEqual(
             packaging_hints.sold_as(offer.packaging, offer.reel_size, offer.price_breaks[0].quantity),
             (Packaging.CUT_TAPE, None, True),
         )
 
-        # Second call reuses the cached token (only 3 HTTP calls total: 1 token + 2 product calls).
-        second = provider.lookup_mpn("TPS22996HQDYCRQ1")
+        # Second call reuses the cached token and encodes /NOPB without embedded newlines.
+        second = provider.lookup_mpn("LP2982AIM5-3.3/NOPB\n")
         self.assertEqual(len(second), 1)
-        self.assertEqual(second[0].sku, "TPS22996HQDYCRQ1")
+        self.assertEqual(second[0].sku, "LP2982AIM5-3.3/NOPB")
         self.assertEqual(provider.calls, 3)
         self.assertEqual(len(transport.calls), 3)
 
-        token_call, first_call, _ = transport.calls
+        token_call, first_call, second_call = transport.calls
         self.assertEqual(token_call["method"], "POST")
         self.assertEqual(token_call["url"], ti.TOKEN_URL)
         form = parse_qs(bytes(token_call["body"]).decode("utf-8"))
@@ -213,11 +206,12 @@ class TiProviderTests(unittest.TestCase):
         self.assertEqual(parsed.path, "/v2/store/products/LM358DR")
         self.assertEqual(parse_qs(parsed.query), {"currency": ["INR"]})
         self.assertEqual(first_call["headers"]["Authorization"], "Bearer tok-abc")
+        self.assertEqual(urlsplit(str(second_call["url"])).path, "/v2/store/products/LP2982AIM5-3.3%2FNOPB")
 
     def test_lookup_mpn_returns_empty_on_404_and_drops_non_https_links(self) -> None:
         provider, _ = _provider(
             _token_ok(),
-            _response(404, {"errors": [{"message": "not found"}]}),
+            _response(404, {"errors": [{"errorCode": "ERR-TICOM-INV-API-1002"}]}),
             _response(200, _product_payload(buyNowUrl="http://insecure.example.com/p")),
         )
         self.assertEqual(provider.lookup_mpn("RC0402FR-0710KL"), [])
@@ -230,13 +224,23 @@ class TiProviderTests(unittest.TestCase):
     def test_lookup_family_pages_across_gpn_results(self) -> None:
         page0 = {
             "content": [_product_payload(tiPartNumber="LM358DR"), _product_payload(tiPartNumber="LM358PWR")],
-            "totalPages": 2,
+            "first": True,
+            "last": False,
             "number": 0,
+            "size": 20,
+            "numberOfElements": 2,
+            "totalElements": 3,
+            "totalPages": 2,
         }
         page1 = {
             "content": [_product_payload(tiPartNumber="LM358DGKR"), _product_payload(tiPartNumber="LM358DR")],
-            "totalPages": 2,
+            "first": False,
+            "last": True,
             "number": 1,
+            "size": 20,
+            "numberOfElements": 2,
+            "totalElements": 3,
+            "totalPages": 2,
         }
         provider, transport = _provider(_token_ok(), _response(200, page0), _response(200, page1), currency="USD")
         matches = provider.lookup_family("LM358")
@@ -257,8 +261,7 @@ class TiProviderTests(unittest.TestCase):
                     tiPartNumber="OPA211AIDR",
                     lifeCycle="NRND",
                     packageCarrier="TRAY",
-                    stopShip=True,
-                    pricing=[{"currency": "USD", "priceBreaks": [{"quantity": 1, "price": 4.5}]}],
+                    pricing=[{"currency": "USD", "priceBreaks": [{"priceBreakQuantity": 1, "price": 4.5}]}],
                 ),
             ),
             _response(
@@ -277,7 +280,6 @@ class TiProviderTests(unittest.TestCase):
 
         nrnd, preview = offers
         self.assertEqual(nrnd.lifecycle, Lifecycle.NRND)
-        self.assertTrue(nrnd.discontinued)
         self.assertEqual(nrnd.packaging, Packaging.TRAY)
         self.assertIsNone(nrnd.reel_size)
         # EUR wasn't returned, so it falls back to the first valid currency returned (USD).
@@ -292,8 +294,9 @@ class TiProviderTests(unittest.TestCase):
         match = PartMatch(provider="ti", sku="LM358DR", mpn="LM358DR", manufacturer="Texas Instruments", description="Old")
         data = provider.get_part_data(match)
         self.assertEqual(data.description, "Dual Operational Amplifier")
-        self.assertEqual(data.package_name, "SOIC (D) | 8")
+        self.assertEqual(data.package_name, "SOIC (D)")
         self.assertIn(("Generic part number", "LM358"), data.parameters)
+        self.assertIn(("Custom reel available", "Yes"), data.parameters)
 
         missing = provider.get_part_data(PartMatch(provider="ti", sku="GONE", mpn="GONE", manufacturer="Texas Instruments"))
         self.assertEqual(missing.package_name, "")
@@ -306,7 +309,7 @@ class TiProviderTests(unittest.TestCase):
 
         provider, transport = _provider(
             _token_ok("stale"),
-            _response(401, {"error": "expired"}),
+            _response(401, {"errors": [{"errorCode": "ERR-TICOM-INV-API-1004"}]}),
             _token_ok("fresh"),
             _response(200, _product_payload()),
         )
@@ -317,8 +320,8 @@ class TiProviderTests(unittest.TestCase):
 
     def test_error_responses_map_to_contract_errors(self) -> None:
         for step, expected in (
-            (_response(429, {}, Retry_After="30"), RateLimited),
-            (_response(503, {}), Unavailable),
+            (_response(429, {"errors": [{"errorCode": "TI-API-00235"}]}, Retry_After="30"), RateLimited),
+            (_response(500, {"errors": [{"errorCode": "TI-API-00556"}]}), Unavailable),
             (_response(200, "<html>Access Denied</html>", Content_Type="text/html"), Blocked),
             (_response(200, "not-json", Content_Type="application/json"), ProviderError),
         ):
