@@ -228,6 +228,84 @@ def _add_model(client: Any, args: argparse.Namespace) -> int:
         [model["key"], model["name"], " ".join(f"{b - a:.1f}" for a, b in zip(model["boundsMm"]["minMm"], model["boundsMm"]["maxMm"]))]])
 
 
+def _assembly(client: Any, args: argparse.Namespace) -> int:
+    """Bring in a CAD assembly: a STEP file, or the design open in SolidCraft."""
+    if args.file:
+        if args.follow or args.design:
+            raise SystemExit("--design and --follow are for a design in SolidCraft, without a file")
+        path = Path(args.file)
+        return _show_assembly(args, _send_assembly(client, args.system, path.name, path.read_bytes()))
+    from .client import PrismError
+    from .solidcraft import SolidCraft, SolidCraftError, find
+
+    cache = Path.home() / ".cache" / "prism" / "cad"
+    cache.mkdir(parents=True, exist_ok=True)
+    cad = found = None
+    wanted = (args.design,) if args.design else ()
+    sent = seen = key = None
+    changed, said = 0.0, ""
+
+    def say(text: str) -> None:
+        nonlocal said
+        if text != said:
+            print(text, file=sys.stderr, flush=True)
+            said = text
+
+    try:
+        while True:
+            try:
+                if cad is None:
+                    cad = SolidCraft([find(), "mcp", "--allow-path", str(cache)])
+                    found = _design(cad, wanted)
+                    wanted = tuple(filter(None, (found.get("path"), found["document_id"])))
+                    sent = seen = None
+                now = cad.revision(found["document_id"])
+                if now != seen:
+                    seen, changed = now, time.monotonic()
+                # Half a move is not worth sending.
+                if sent is None or (now != sent and time.monotonic() - changed >= 2):
+                    data = cad.assembly(found["document_id"], cache)
+                    made = _send_assembly(client, args.system, f"{found['name']}.step", data)
+                    sent = now
+                    if not args.follow:
+                        return _show_assembly(args, made)
+                    if made["key"] != key:
+                        print(f"{found['name']}: sent", file=sys.stderr, flush=True)
+                    key, said = made["key"], ""
+            except SolidCraftError as failure:
+                if not args.follow:
+                    raise SystemExit(str(failure)) from failure
+                say(str(failure))
+                if cad is not None:
+                    cad.close()
+                cad = None
+                time.sleep(3)
+            except PrismError as failure:
+                if not args.follow or failure.status in (401, 403, 404, 413, 422):
+                    raise
+                say(f"Prism: {failure}")
+                time.sleep(3)
+            time.sleep(0.3)
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        if cad is not None:
+            cad.close()
+
+
+def _send_assembly(client: Any, system: str, name: str, data: bytes) -> dict[str, Any]:
+    # A satellite's file is hundreds of megabytes.
+    before, client.timeout = client.timeout, max(client.timeout, 600)
+    try:
+        return client.add_system_assembly(system, name=name, body=data)
+    finally:
+        client.timeout = before
+
+
+def _show_assembly(args: argparse.Namespace, made: dict[str, Any]) -> int:
+    return _show(args, made, ["ASSEMBLY", "NAME"], [[made["key"], made["name"]]])
+
+
 def _carried(link: dict[str, Any]) -> str:
     """`l1`, or `l1 (pc1 to end)` for a link the harness carries only part of the way."""
     if not link.get("from") and not link.get("to"):
@@ -520,6 +598,10 @@ def register(commands: Any) -> None:
     trace.add_argument("--through", action="append", metavar="ID", help="go on through this series part; repeatable")
     add("scene", "List where each board and part sits", _scene)
     add("add-model", "Bring in a GLB or STEP file, for an add-body op to place", _add_model).add_argument("file")
+    assembly = add("assembly", "Bring in a CAD assembly to take parts from: a STEP file, or the design open in SolidCraft", _assembly)
+    assembly.add_argument("file", nargs="?", help="a STEP file; without it, the open design")
+    assembly.add_argument("--design", metavar="NAME", help="an open design's name or path; without it, the active one")
+    assembly.add_argument("--follow", action="store_true", help="send it again whenever it changes, until interrupted")
     add("placements", "Find the systems a board is placed in", _placements, system=False).add_argument("project")
     add("changes", "Show occurrences with a newer source", _changes).add_argument("--occurrence")
     addables = add("addables", "Search what a system can place", _addables, system=False)

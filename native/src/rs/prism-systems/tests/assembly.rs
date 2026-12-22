@@ -186,6 +186,16 @@ fn a_device_without_a_catalog_part_has_the_connectors_someone_typed() {
         .map(|p| p.number.as_str())
         .collect();
     assert_eq!(pins, ["1", "2", "3"]);
+    let placed = |normal: Value| {
+        json!({ "op": "set-connectors", "id": "d1", "connectors": [{ "name": "J1", "pinCount": 3,
+        "at": { "pointMm": [1.5, 0.0, 2.0], "normal": normal } }] })
+    };
+    let there = with(&doc, json!([placed(json!([0.0, 0.0, 1.0]))]));
+    let spot = there.occurrences[0].connectors.as_ref().unwrap()[0]
+        .at
+        .as_ref();
+    assert_eq!(spot.unwrap().point_mm, [1.5, 0.0, 2.0]);
+    assert_eq!(reason(&doc, placed(json!([0.0, 0.0, 0.0]))), "invalid");
     let doc = with(
         &doc,
         json!([{ "op": "add-subport", "id": "p1", "occ": "d1", "conn": "J1", "name": "Power", "pins": ["1"] }]),

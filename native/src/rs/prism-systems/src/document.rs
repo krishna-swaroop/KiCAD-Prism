@@ -140,6 +140,18 @@ pub struct TypedConnector {
     /// Its MPN.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
+    /// Where it is on the device's shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Spot>,
+}
+
+/// A point on a shape and the way it faces, in the thing's own frame.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Spot {
+    pub point_mm: [f64; 3],
+    /// Unit length.
+    pub normal: [f64; 3],
 }
 
 /// A pose someone set, and the CAD design it was read from.

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { Pose, SceneItem, SystemCad, SystemDocument, SystemModel, SystemScene } from "../api";
-import { cadChanges, changeCount, matrixOf, NO_CHANGES, ownPoses, quarterTurn, samePose, sceneDescriptor, takeChanges } from "./scene";
+import { placeConnector } from "./connector-marks";
+import { cadChanges, changeCount, matrixOf, NO_CHANGES, ownPoses, quarterTurn, samePose, sceneDescriptor, spotIn, takeChanges, viewerPoint } from "./scene";
 
 const at = (x: number, y = 0, z = 0): Pose => ({ translationMm: [x, y, z], rotation: [0, 0, 0, 1] });
 const model = (key: string): SystemModel => ({ key, name: "fan.glb", kind: "glb", up: "y", boundsMm: { minMm: [0, 0, 0], maxMm: [1, 1, 1] }, url: `/m/${key}.glb` });
@@ -99,4 +100,20 @@ it("draws a device or patch connector with a shape of its own as that shape, and
   const own = new Map(["d", "pc1", "e"].map((id) => [id, at(0)]));
   const { occurrences } = sceneDescriptor(things, own, NO_CHANGES, new Map(), true);
   expect(occurrences.map((o) => [o.kind, o.model?.glbKey])).toEqual([["body", "k"], ["body", "k"], ["entry", undefined]]);
+});
+
+it("keeps a point of a shape in the shape's own frame", () => {
+  const turned: Pose = { translationMm: [100, 0, 0], rotation: [0, 0, Math.SQRT1_2, Math.SQRT1_2] };
+  expect(spotIn(turned, [100, 5, 2], [0, 1, 0])).toEqual({ pointMm: [5, 0, 2], normal: [1, 0, 0] });
+  expect(viewerPoint([1000, 2000, 3000], "z")).toEqual([1, -3, 2]);
+});
+
+it("puts a connector only on a device whose connectors are typed", () => {
+  const spot = { pointMm: [1, 2, 3], normal: [0, 0, 1] } as const satisfies { pointMm: unknown; normal: unknown };
+  const at = { pointMm: [...spot.pointMm] as [number, number, number], normal: [...spot.normal] as [number, number, number] };
+  const system = { occurrences: [{ id: "w", name: "Wheel", kind: "device", source: {}, connectors: [{ name: "J1", pinCount: 4 }] }, { id: "b", name: "Main", kind: "board", source: {} }] } as SystemDocument;
+  expect(placeConnector(system, { device: null, name: null }, "w", at)).toMatchObject({ name: "J2", op: { connectors: [{ name: "J1", pinCount: 4 }, { name: "J2", pinCount: 1, at }] } });
+  expect(placeConnector(system, { device: "w", name: "J1" }, "w", at)).toMatchObject({ op: { connectors: [{ name: "J1", pinCount: 4, at }] } });
+  expect(placeConnector(system, { device: "w", name: "J1" }, "b", at)).toEqual({ error: "Click Wheel" });
+  expect(placeConnector(system, { device: null, name: null }, "b", at)).toEqual({ error: "Main has the connectors of its part" });
 });

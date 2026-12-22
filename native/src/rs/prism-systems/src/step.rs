@@ -686,12 +686,27 @@ impl<'a> Step<'a> {
         }
     }
 
-    /// Write one placement as a file of its own, in its own frame. Equal parts give equal files,
-    /// whatever their numbers in this one. False when there is no such path.
+    /// The placement a file is cut from: past every level that only wraps one part.
+    fn core(&self, mut at: usize) -> usize {
+        while !self.drawn.contains(&self.tree[at].product) {
+            let mut inside = (at + 1..self.tree.len())
+                .filter(|i| self.tree[*i].parent == Some(at) && self.tree[*i].shape);
+            let (Some(only), None) = (inside.next(), inside.next()) else {
+                break;
+            };
+            at = only;
+        }
+        at
+    }
+
+    /// Write one placement as a file of its own, in the frame of its `anchor`: a part that only
+    /// moved gives the same shape. Equal parts give equal files, whatever their numbers in this
+    /// one. False when there is no such path.
     pub fn extract(&self, path: &str, out: &mut impl Write) -> io::Result<bool> {
-        let Some(placement) = self.tree.iter().find(|p| p.path == path) else {
+        let Some(at) = self.tree.iter().position(|p| p.path == path) else {
             return Ok(false);
         };
+        let placement = &self.tree[self.core(at)];
         let mut kept = Kept::default();
         self.keep(placement.product, &mut kept);
         self.close(&mut kept);
@@ -707,6 +722,17 @@ impl<'a> Step<'a> {
             kept.add(*s);
         }
         self.close(&mut kept);
+        let shift = placement.anchor.inverse().then(&placement.pose);
+        let around = if shift.canonical(f64::MAX) == Some(Pose::IDENTITY) {
+            String::new()
+        } else {
+            // In the wrong frame it would be drawn in the wrong place.
+            let Some(around) = self.around(placement.product, &shift, &kept, kept.order.len() + 2)
+            else {
+                return Ok(false);
+            };
+            around
+        };
         out.write_all(
             b"ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n",
         )?;
@@ -744,8 +770,64 @@ impl<'a> Step<'a> {
                 list.join(",")
             )?;
         }
+        out.write_all(around.as_bytes())?;
         out.write_all(b"ENDSEC;\nEND-ISO-10303-21;\n")?;
         Ok(true)
+    }
+
+    /// The records, from number `n`, of an assembly that holds only `product`, at `shift`.
+    fn around(&self, product: u32, shift: &Pose, kept: &Kept, n: usize) -> Option<String> {
+        let number = |id: u32| kept.number.get(&id);
+        let shape = id(self.arguments(*self.shapes.get(&product)?.first()?).get(1))?;
+        let context = number(id(self.arguments(shape).get(2))?)?;
+        let definition = self.arguments(product);
+        // A file may leave these out; one that has them needs them here too.
+        let named = |at: Option<u32>| {
+            at.and_then(|i| number(i).copied())
+                .map_or("$".to_owned(), |i| format!("#{i}"))
+        };
+        let use_context = named(id(definition.get(3)));
+        let part_context = id(definition.get(2))
+            .and_then(|f| id(self.arguments(f).get(2)))
+            .and_then(|p| Some(references(self.arguments(p).get(3)?).first()?.0));
+        let part_context = part_context.map_or(String::new(), |c| named(Some(c)));
+        let (inner, shape_number, scale) = (number(product)?, number(shape)?, self.scale(shape));
+        let real = |v: f64| format!("{:.9}", if v.abs() < 5e-10 { 0.0 } else { v });
+        let triple = |v: [f64; 3]| format!("({})", v.map(real).join(","));
+        let axes = |first: usize, pose: &Pose| {
+            format!(
+                "#{first}=CARTESIAN_POINT('',{});\n#{}=DIRECTION('',{});\n#{}=DIRECTION('',{});\n#{}=AXIS2_PLACEMENT_3D('',#{first},#{},#{});\n",
+                triple(pose.translation_mm.map(|v| v / scale)),
+                first + 1,
+                triple(pose.vector([0.0, 0.0, 1.0])),
+                first + 2,
+                triple(pose.vector([1.0, 0.0, 0.0])),
+                first + 3,
+                first + 1,
+                first + 2,
+            )
+        };
+        let (own, there, p) = (n + 3, n + 7, n + 8);
+        let mut text = axes(n, &Pose::IDENTITY) + &axes(n + 4, shift);
+        for (i, record) in [
+            format!("PRODUCT('PART','PART','',({part_context}))"),
+            format!("PRODUCT_DEFINITION_FORMATION('','',#{p})"),
+            format!("PRODUCT_DEFINITION('design','',#{},{use_context})", p + 1),
+            format!("PRODUCT_DEFINITION_SHAPE('','',#{})", p + 2),
+            format!("SHAPE_REPRESENTATION('',(#{own},#{there}),#{context})"),
+            format!("SHAPE_DEFINITION_REPRESENTATION(#{},#{})", p + 3, p + 4),
+            format!("NEXT_ASSEMBLY_USAGE_OCCURRENCE('1','','',#{},#{inner},$)", p + 2),
+            format!("PRODUCT_DEFINITION_SHAPE('','',#{})", p + 6),
+            format!("ITEM_DEFINED_TRANSFORMATION('','',#{own},#{there})"),
+            format!("(REPRESENTATION_RELATIONSHIP('','',#{shape_number},#{})REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{})SHAPE_REPRESENTATION_RELATIONSHIP())", p + 4, p + 8),
+            format!("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#{},#{})", p + 9, p + 7),
+        ]
+        .iter()
+        .enumerate()
+        {
+            text += &format!("#{}={record};\n", p + i);
+        }
+        Some(text)
     }
 
     /// The records that make a product and everything in it.
@@ -916,11 +998,32 @@ mod tests {
         );
         assert!(one.contains("MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION"));
         assert!(!one.contains(&u32::MAX.to_string()));
-        // An assembly keeps where its parts are in it.
-        let radio = cut(&text, "TOP DECK/RADIO_A");
-        let tree = Step::read(radio.as_bytes()).unwrap().tree();
-        assert_eq!((tree.name.as_str(), tree.placements.len()), ("RADIO_A", 1));
-        assert_eq!(tree.placements[0].pose.translation_mm, [5.0, 0.0, 2.0]);
+        // What only wraps a part is that part, and an assembly is where its first part is.
+        assert_eq!(
+            cut(&text, "TOP DECK/RADIO_A"),
+            cut(&text, "TOP DECK/RADIO_A/RADIO µ it's")
+        );
+        let deck = cut(&text, "TOP DECK");
+        let tree = Step::read(deck.as_bytes()).unwrap().tree();
+        assert_eq!(tree.name, "PART");
+        let whole = Step::read(text.as_bytes()).unwrap().tree().placements;
+        let first = whole
+            .iter()
+            .find(|p| p.path == "TOP DECK")
+            .unwrap()
+            .anchor
+            .inverse();
+        for part in whole.iter().filter(|p| p.path.starts_with("TOP DECK/")) {
+            let there = tree
+                .placements
+                .iter()
+                .find(|p| p.path == part.path)
+                .unwrap();
+            let want = first.then(&part.pose);
+            for (a, b) in there.pose.translation_mm.iter().zip(want.translation_mm) {
+                assert!((a - b).abs() < 1e-6, "{} is at {:?}", part.path, there.pose);
+            }
+        }
         assert!(
             !Step::read(text.as_bytes())
                 .unwrap()

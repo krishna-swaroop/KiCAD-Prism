@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import subprocess
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -86,6 +87,19 @@ class SolidCraft:
     def revision(self, document: str) -> int:
         """A number that moves with every change. Costs about a millisecond."""
         return int(self.inspect(document, sketches=False)["revision"])
+
+    def assembly(self, document: str, folder: Path) -> bytes:
+        """The whole design as a STEP assembly. The same design gives the same bytes."""
+        path = folder / f"assembly-{uuid.uuid4().hex}.step"
+        try:
+            self.command("file.export_step", document, path=str(path), instance_suffix=False)
+            data = path.read_bytes()
+        finally:
+            path.unlink(missing_ok=True)
+        # The header says when it was written, and to which file.
+        start = data.find(b"FILE_NAME(")
+        end = data.find(b";", start)
+        return data if start < 0 or end < 0 else data[:start] + b"FILE_NAME('','',(''),(''),'','','')" + data[end:]
 
     def inspect(self, document: str, *, sketches: bool) -> dict[str, Any]:
         return self._tool("inspect_design", {"document": document, "measure": False, "sketches": sketches, "timeline": False,

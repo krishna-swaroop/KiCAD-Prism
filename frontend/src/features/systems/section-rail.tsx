@@ -1,13 +1,14 @@
 /** Sections, and the connectors of devices without a catalog part, in the side panel. */
-import { useState } from "react";
-import { Plus } from "lucide-react";
+import { Crosshair, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 
+import { cn } from "@/lib/utils";
+
 import { freeName, nextId, usedIds, type Op, type SystemDocument, type TypedConnector } from "./api";
 import { ChoiceField, NumberField, PartField, Removable, TextField } from "./harness/fields";
-import { Fact, Head, Item, Section, Title } from "./rail-parts";
+import { Fact, Head, Item, Row, Section, Title } from "./rail-parts";
 import { thingNames } from "./scene/assembly";
 
 type Edit = { document: SystemDocument; canEdit: boolean; onApply: (ops: Op[]) => void };
@@ -54,17 +55,26 @@ export function SectionPanel({ id, document, canEdit, onApply, onSelect }: Edit 
   );
 }
 
+/** The next free J1, J2… */
+export function newConnector(names: ReadonlySet<string>): string {
+  let n = 1;
+  while (names.has(`J${n}`)) n += 1;
+  return `J${n}`;
+}
+
 /** The connectors of a device that has no catalog part, as someone types them. */
-export function TypedConnectors({ id, connectors, canEdit, onApply }: { id: string; connectors: TypedConnector[]; canEdit: boolean; onApply: (ops: Op[]) => void }) {
-  const [added, setAdded] = useState(0);
+export function TypedConnectors({ id, connectors, canEdit, pointing, onPoint, onApply }: {
+  id: string; connectors: TypedConnector[]; canEdit: boolean; onApply: (ops: Op[]) => void;
+  /** The connector the next click in 3D places. */
+  pointing?: string | null;
+  /** Absent where there is no shape to point at. */
+  onPoint?: (name: string | null) => void;
+}) {
   const save = (next: TypedConnector[]) => onApply([{ op: "set-connectors", id, connectors: next }]);
   const put = (i: number, patch: Partial<TypedConnector>) => save(connectors.map((c, j) => (j === i ? JSON.parse(JSON.stringify({ ...c, ...patch })) as TypedConnector : c)));
   const add = () => {
     const names = new Set(connectors.map((c) => c.name));
-    let n = 1;
-    while (names.has(`J${n}`)) n += 1;
-    setAdded(added + 1);
-    save([...connectors, { name: `J${n}`, pinCount: 1 }]);
+    save([...connectors, { name: newConnector(names), pinCount: 1 }]);
   };
   const rename = (i: number, name: string | null) => {
     if (!name) return;
@@ -79,6 +89,13 @@ export function TypedConnectors({ id, connectors, canEdit, onApply }: { id: stri
             <TextField label={`Name of ${c.name}`} name="Name" mono value={c.name} disabled={!canEdit} onSave={(name) => rename(i, name)} />
             <NumberField label={`Pins of ${c.name}`} name="Pins" whole min={1} max={2000} value={c.pinCount} disabled={!canEdit} onSave={(n) => { if (n) put(i, { pinCount: n }); }} />
             <PartField label={`Part of ${c.name}`} name="Part" missing="No part" value={c.part || undefined} disabled={!canEdit} onSave={(part) => put(i, { part: part ?? undefined })} />
+            {onPoint && canEdit ? (
+              <Row label="Place">
+                <Button size="xs" variant={pointing === c.name ? "secondary" : "outline"} aria-pressed={pointing === c.name} className={cn("h-7 font-normal", !c.at && "text-warning-text")} onClick={() => onPoint(pointing === c.name ? null : c.name)}>
+                  <Crosshair /> {pointing === c.name ? "Placing" : c.at ? "Placed" : "Not placed"}
+                </Button>
+              </Row>
+            ) : null}
           </Removable>
         ))}
       </div>

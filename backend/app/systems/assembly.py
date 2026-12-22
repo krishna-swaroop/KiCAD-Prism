@@ -57,8 +57,10 @@ class SystemAssemblies:
         with file.open("rb") as handle:
             key = hashlib.file_digest(handle, "sha256").hexdigest()
         with self._models.connect() as conn:
-            known = conn.execute("SELECT key, name FROM ws_system_assemblies WHERE system_id = %s AND key = %s",
-                                 (system_id, key)).fetchone()
+            # Brought in again, it is the newest once more.
+            known = conn.execute("UPDATE ws_system_assemblies SET created_at = now() WHERE system_id = %s AND key = %s"
+                                 " RETURNING key, name", (system_id, key)).fetchone()
+            conn.commit()
         if known is not None:
             return dict(known)
         tree = self._read_step(str(file))
@@ -71,6 +73,12 @@ class SystemAssemblies:
                 (system_id, key, Path(filename).name[:200], Jsonb(tree["placements"]), actor)).fetchone()
             conn.commit()
         return dict(row)
+
+    def newest(self, system_id: str) -> dict[str, Any] | None:
+        with self._models.connect() as conn:
+            row = conn.execute("SELECT key, name FROM ws_system_assemblies WHERE system_id = %s ORDER BY created_at DESC LIMIT 1",
+                               (system_id,)).fetchone()
+        return dict(row) if row else None
 
     def read(self, system_id: str, key: str) -> dict[str, Any]:
         with self._models.connect() as conn:

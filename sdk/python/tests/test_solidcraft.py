@@ -31,9 +31,11 @@ for line in sys.stdin:
         result = {}
     else:
         name = params["arguments"].get("id")
+        if name == "file.export_step":
+            open(params["arguments"]["params"]["path"], "w").write(f"HEADER;FILE_NAME('{params['arguments']['params']['path']}','now');ENDSEC;")
         SKETCHES = [{"id": 3, "name": "B9", "wires": [{"id": "w1", "start": [0, 0, 0], "end": [9, 0, 0]}]}, {"id": 4, "name": "Outline", "wires": []}]
         data = {"revision": 7, "sketches": SKETCHES} if params["name"] == "inspect_design" else {
-            "items": [{"length_mm": 12.5}]} if params["name"] == "measure" else {"document.list": DESIGNS, "route.list": ROUTES}[name]
+            "items": [{"length_mm": 12.5}]} if params["name"] == "measure" else {"document.list": DESIGNS, "route.list": ROUTES, "file.export_step": {}}[name]
         result = {"content": [{"type": "text", "text": json.dumps(data)}] + EXTRA}
     print(json.dumps({"jsonrpc": "2.0", "method": "notifications/progress"}))
     print(json.dumps({"jsonrpc": "2.0", "id": ask["id"], "result": result}), flush=True)
@@ -89,6 +91,21 @@ class SolidCraftTests(unittest.TestCase):
         self.assertEqual((method, url.split("/systems/")[1]), ("PUT", "sys_1/harnesses/h1/cad"))
         self.assertEqual((body["design"], len(body["routes"])), ({"id": "/cad/sat.sc", "name": "Sat"}, 2))
         self.assertIn("Sat: 0 agree, 1 differ, 1 not routed; cannot be measured: B2", error.getvalue())
+
+    def test_the_open_design_is_sent_as_an_assembly_without_what_differs_each_time(self) -> None:
+        sent = []
+
+        def transport(method, url, headers, body):
+            sent.append((method, url.split("/systems/")[1], body))
+            return 201, {"content-type": "application/json"}, b'{"key": "k", "name": "Sat.step"}'
+
+        opened = solidcraft.SolidCraft(self.command())
+        client = Client("https://prism.example", token="t", transport=transport)
+        with (patch.object(solidcraft, "SolidCraft", lambda command: opened), patch.object(solidcraft, "find", lambda: "x"),
+              patch.object(Path, "home", lambda: self.folder), patch.object(cli, "Client", lambda: client), redirect_stdout(io.StringIO())):
+            self.assertEqual(cli.main(["systems", "assembly", "sys_1"]), 0)
+        self.assertEqual(sent, [("POST", "sys_1/assemblies?name=Sat.step", b"HEADER;FILE_NAME('','',(''),(''),'','','');ENDSEC;")])
+        self.assertEqual(list((self.folder / ".cache" / "prism" / "cad").iterdir()), [])
 
 
 if __name__ == "__main__":

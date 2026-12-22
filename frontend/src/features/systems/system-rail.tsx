@@ -29,6 +29,10 @@ interface RailProps {
   onOpenHarness: (id: string) => void;
   /** Make a harness of these links, or ask which. */
   onNewHarness: (links: Stretch[] | null) => void;
+  /** The connector the next click in 3D places. */
+  pointing?: string | null;
+  /** Absent where the selected device has no shape to point at. */
+  onPoint?: (name: string | null) => void;
 }
 
 /** How a connector is used: the mate that takes it, else its links. */
@@ -109,7 +113,8 @@ export function sourceUrl({ source }: Pick<ViewOccurrence, "source">): string | 
   return null;
 }
 
-function BlockPanel({ record: { document }, board, canEdit, onSelect, onApply, onDelete }: RailProps & { board: ViewOccurrence }) {
+function BlockPanel({ board, ...props }: RailProps & { board: ViewOccurrence }) {
+  const { record: { document }, canEdit, onSelect, onApply, onDelete } = props;
   const url = sourceUrl(board);
   const { commit, revision, follow } = board.source;
   const typed = document.occurrences?.find((o) => o.id === board.id)?.connectors;
@@ -130,7 +135,7 @@ function BlockPanel({ record: { document }, board, canEdit, onSelect, onApply, o
         <SectionField id={board.id} document={document} canEdit={canEdit} onApply={onApply} />
         <AssemblyFact id={board.id} document={document} />
       </Section>
-      {typed ? <TypedConnectors id={board.id} connectors={typed} canEdit={canEdit} onApply={onApply} /> : null}
+      {typed ? <TypedConnectors id={board.id} connectors={typed} canEdit={canEdit} pointing={props.pointing} onPoint={props.onPoint} onApply={onApply} /> : null}
       {board.connectors.length > 0 ? (
         <Section title={typed ? "Used by" : board.kind === "package" ? "Ports" : "Connectors"}>
           {board.connectors.map((c) => (

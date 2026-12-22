@@ -1,5 +1,5 @@
 /** What the 3D view draws: the system's scene, with what the page and the linked CAD design have moved since. */
-import type { Bounds, CadPlace, Op, Pose, SceneItem, SystemCad, SystemDocument, SystemModel, SystemScene } from "../api";
+import type { Bounds, CadPlace, Op, Pose, SceneItem, Spot, SystemCad, SystemDocument, SystemModel, SystemScene } from "../api";
 
 type Matrix = number[];
 
@@ -42,6 +42,18 @@ export function carried(pose: Pose, was: Pose, now: Pose): Pose {
   const back: Pose["rotation"] = [-x, -y, -z, w];
   const local = pointAt({ translationMm: [0, 0, 0], rotation: back }, pose.translationMm.map((v, i) => v - was.translationMm[i]) as Pose["translationMm"]);
   return { translationMm: pointAt(now, local), rotation: times(now.rotation, times(back, pose.rotation)) };
+}
+
+/** A world point and direction, as the thing at `pose` has them. */
+export function spotIn({ translationMm: t, rotation: [x, y, z, w] }: Pose, pointMm: Spot["pointMm"], normal: Spot["normal"]): Spot {
+  const back: Pose = { translationMm: [0, 0, 0], rotation: [-x, -y, -z, w] };
+  const tidy = (v: Spot["pointMm"], to: number) => v.map((n) => Math.round(n * to) / to + 0) as Spot["pointMm"];
+  return { pointMm: tidy(pointAt(back, pointMm.map((v, i) => v - t[i]) as Spot["pointMm"]), 1e3), normal: tidy(pointAt(back, normal), 1e6) };
+}
+
+/** A point of a thing's own frame, as the viewer names the points of its model: metres, with Y up. */
+export function viewerPoint([x, y, z]: Spot["pointMm"], up: SystemModel["up"]): [number, number, number] {
+  return up === "y" ? [x / 1000, y / 1000, z / 1000] : [x / 1000, -z / 1000, y / 1000];
 }
 
 /** `pose` turned a quarter about one of the system's axes, where it stands. */
@@ -114,6 +126,7 @@ export function sceneDescriptor(scene: SystemScene, own: ReadonlyMap<string, Pos
     const group = item.kind === "package" && item.opened;
     const label = names.get(item.path) ?? item.name;
     return {
+      pickSurface: Boolean(item.model),
       path: item.path, label, displayPath: label, worldMatrix: matrix, restricted: item.restricted, explode: null,
       // The viewer draws the model of a body only.
       kind: item.kind === "body" || item.model ? "body" : item.kind === "board" ? "board" : "entry",

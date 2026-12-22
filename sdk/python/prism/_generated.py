@@ -4349,6 +4349,10 @@ class NewWorkItem(TypedDict, total=False):
     title: str
 
 
+class NewestAssembly(TypedDict, total=True):
+    newest: AssemblyFile | None
+
+
 class NextBreak(TypedDict, total=True):
     extra: str
     quantity: int
@@ -10191,6 +10195,14 @@ class GeneratedClient:
             "/api/v1/projects/monorepos/{repo_name}/structure",
             path_params={"repo_name": repo_name},
             query={"subpath": subpath},
+        )
+
+    def get_newest_system_assembly(self, system_id: str) -> NewestAssembly:
+        """Read which CAD assembly came in last"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/assemblies",
+            path_params={"system_id": system_id},
         )
 
     def get_number_endings(self) -> Items_SupplyNumberEnding_:

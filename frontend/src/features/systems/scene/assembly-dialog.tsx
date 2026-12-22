@@ -23,14 +23,14 @@ const GRID = "grid grid-cols-[1.5rem_minmax(0,1fr)_minmax(0,14rem)_3rem_10rem_11
 const FIELD = "h-7 w-full text-xs data-[size=sm]:h-7";
 
 interface Props {
-  systemId: string; document: SystemDocument; /** The boxes of what is in the system. */ sizes: ReadonlyMap<string, Bounds | null>; /** Where the sheet ends. */ below: number;
+  systemId: string; /** A file that came in since the one the system uses. */ newest: string | null; document: SystemDocument; /** The boxes of what is in the system. */ sizes: ReadonlyMap<string, Bounds | null>; /** Where the sheet ends. */ below: number;
   onOpenChange: (open: boolean) => void; onApply: (ops: Op[]) => void;
 }
 
 /** The mechanical team's CAD assembly: which of its parts are things of this system, and what a newer file moves. */
 export function AssemblyDialog(props: Props) {
   const { systemId, document, onOpenChange } = props;
-  const [file, setFile] = useState(document.assembly?.file ?? null);
+  const [file, setFile] = useState(props.newest ?? document.assembly?.file ?? null);
   const [reading, setReading] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);

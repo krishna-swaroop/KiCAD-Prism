@@ -129,6 +129,15 @@ pub(super) fn connectors(value: Option<&Value>) -> Step<Vec<TypedConnector>> {
                 format!("{} needs 1 to {MAX_PINS} pins", c.name),
             ));
         }
+        if let Some(at) = &c.at {
+            let long = at.normal.iter().map(|v| v * v).sum::<f64>().sqrt();
+            if (long - 1.0).abs() > 1e-3 || at.point_mm.iter().any(|v| v.abs() > 1e6) {
+                return Err(reject(
+                    "invalid",
+                    format!("{} is at no point of a shape", c.name),
+                ));
+            }
+        }
         if c.name.contains('/') || c.name.trim() != c.name || !names.insert(&c.name) {
             return Err(reject(
                 "invalid",

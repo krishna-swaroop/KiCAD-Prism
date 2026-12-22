@@ -75,6 +75,12 @@ describe("taking parts", () => {
   });
 });
 
+it("stands an imported thing where its shape is, not where what wraps it is", () => {
+  const wrapped = { ...part("BOX"), anchor: at(70, 5) };
+  const { ops } = takeOps({ document: {}, file: { key: "k", name: "s" }, tree: readTree([wrapped]), marks: { BOX: "device" }, picks: [{ part: wrapped, use: "device", target: null }], pins: {}, shapes, below: 0, sizes: new Map() });
+  expect(preview({}, ops).poses?.box.translationMm).toEqual([70, 5, 0]);
+});
+
 describe("a newer file", () => {
   const document = preview(BOARD, taken().ops);
   const file = (parts: AssemblyFile["parts"], placements: AssemblyPlacement[]): AssemblyFile => ({ key: "k2", name: "sat2.step", placements, parts, added: [] });

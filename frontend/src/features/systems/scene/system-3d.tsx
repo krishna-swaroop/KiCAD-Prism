@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Boxes, FileBox, Loader2, Maximize, Move3d, MousePointer2, Tag } from "lucide-react";
+import { Boxes, FileBox, Loader2, Plug, Maximize, Move3d, MousePointer2, Tag } from "lucide-react";
 import { toast } from "sonner";
 
 import { Semantic3dControls, prismViewerThemeStyle } from "@/components/semantic-3d-controls";
@@ -9,9 +9,12 @@ import { ensureSemanticViewerLoaded } from "@/lib/viewer-scripts";
 import { cn } from "@/lib/utils";
 import type { PrismSemanticViewerElement, PrismSystemSceneMoveState, PrismSystemViewerSelection } from "@/types/prism-semantic-viewer";
 
-import { addModel, freeName, nextId, usedIds, type Op, type Pose, type SystemDocument, type SystemTrace, type TraceStart } from "../api";
+import { addModel, readNewestAssembly, freeName, nextId, usedIds, type Op, type Pose, type SystemDocument, type SystemTrace, type TraceStart } from "../api";
 import { toolName } from "../harness/cad";
+import { useServerState } from "@/lib/server-state";
+
 import { AssemblyDialog } from "./assembly-dialog";
+import { ConnectorMarks, type Pointing } from "./connector-marks";
 import { changeCount, sceneDescriptor, takeChanges } from "./scene";
 import type { SceneState } from "./use-scene";
 
@@ -23,7 +26,7 @@ function whenReady(element: PrismSemanticViewerElement | null, command: (element
 }
 
 /** The whole system in 3D, on the viewer the board's own 3D tab uses. */
-export function System3d({ systemId, document, state, below, selected, trace, canEdit, fitRequest, onSelect, onTrace, onApply }: {
+export function System3d({ systemId, document, state, below, selected, trace, canEdit, pointing, onPointing, fitRequest, onSelect, onTrace, onApply }: {
   systemId: string;
   document: SystemDocument;
   state: SceneState;
@@ -32,6 +35,9 @@ export function System3d({ systemId, document, state, below, selected, trace, ca
   selected: string | null;
   trace: SystemTrace | undefined;
   canEdit: boolean;
+  /** What the next click on a shape places. */
+  pointing: Pointing | null;
+  onPointing: (pointing: Pointing | null) => void;
   /** Bumped to show everything. */
   fitRequest: number;
   onSelect: (id: string | null) => void;
@@ -47,8 +53,13 @@ export function System3d({ systemId, document, state, below, selected, trace, ca
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
   const file = useRef<HTMLInputElement>(null);
+  const area = useRef<HTMLDivElement>(null);
+  const { data: files } = useServerState(["systems", "assemblies", systemId], (signal) => readNewestAssembly(systemId, signal), { keepPrevious: true, pollMs: 4000, whileVisible: true });
+  const waiting = files?.newest && files.newest.key !== document.assembly?.file ? files.newest : null;
   const names = useMemo(() => new Map([...(document.occurrences ?? []), ...(document.bodies ?? []), ...(document.patches ?? [])].map((o) => [o.id, o.name])), [document]);
   const made = useMemo(() => (scene ? sceneDescriptor(scene, own, changes, names, canEdit) : null), [scene, own, changes, names, canEdit]);
+  const models = useMemo(() => new Map((scene?.items ?? []).flatMap((i) => { const model = changes.reshaped.get(i.path) ?? i.model; return model ? [[i.path, model] as const] : []; })), [scene, changes]);
+  const drawn = useMemo(() => new Map([...own].map(([id, pose]) => [id, changes.moved.get(id) ?? pose])), [own, changes]);
   // Polls of an unchanged design must not rebuild the scene.
   const text = useMemo(() => JSON.stringify(made), [made]);
   const latest = useCommittedRef({ onSelect, onTrace, onApply });
@@ -137,8 +148,9 @@ export function System3d({ systemId, document, state, below, selected, trace, ca
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" style={prismViewerThemeStyle(inset)}>
       <div className="flex h-10 shrink-0 items-center gap-1 border-b px-2">
-        {tool("Select", "", !moving, <MousePointer2 />, () => setMoving(false))}
-        {canEdit ? tool("Move", "M", moving, <Move3d />, () => setMoving(true)) : null}
+        {tool("Select", "", !moving && !pointing, <MousePointer2 />, () => { setMoving(false); onPointing(null); })}
+        {canEdit ? tool("Move", "M", moving, <Move3d />, () => { setMoving(true); onPointing(null); }) : null}
+        {canEdit ? tool("Connector", "", pointing !== null, <Plug />, () => { setMoving(false); onPointing(pointing ? null : { device: null, name: null }); }) : null}
         <span className="mx-1 h-5 w-px bg-border" />
         {tool("Fit", "F", false, <Maximize />, () => element?.frameAll())}
         {tool("Labels", "", labels, <Tag />, () => setLabels((on) => !on))}
@@ -146,7 +158,7 @@ export function System3d({ systemId, document, state, below, selected, trace, ca
           <>
             <span className="mx-1 h-5 w-px bg-border" />
             <Button size="sm" variant="ghost" disabled={adding} onClick={() => file.current?.click()}>{adding ? <Loader2 className="animate-spin" /> : <FileBox />} Add model</Button>
-            <Button size="sm" variant="ghost" onClick={() => setImporting(true)}><Boxes /> CAD assembly</Button>
+            <Button size="sm" variant="ghost" onClick={() => setImporting(true)} title={waiting?.name}><Boxes /> CAD assembly{waiting ? <span className="size-2 rounded-full bg-primary" role="img" aria-label="New version" /> : null}</Button>
             <input ref={file} type="file" accept={MODELS} multiple hidden aria-label="Model files" onChange={(event) => void bringIn(event.target.files)} />
           </>
         ) : null}
@@ -162,16 +174,18 @@ export function System3d({ systemId, document, state, below, selected, trace, ca
           {canEdit && cad && count ? <Button size="sm" onClick={() => onApply(takeChanges(changes, cad))}>{`Accept ${count} ${count === 1 ? "change" : "changes"}`}</Button> : null}
         </span>
       </div>
-      <div className="relative min-h-0 flex-1 overflow-hidden">
+      <div ref={area} className={cn("relative min-h-0 flex-1 overflow-hidden", pointing && "[&_prism-semantic-viewer]:cursor-crosshair")}>
         <prism-semantic-viewer ref={setElement} mode="system" hide-panel="true" active="true" move-allowed={canEdit ? "true" : "false"} className="block h-full min-h-0 w-full" />
         <Semantic3dControls viewer={element} mode="system" defaultOpen={false} onVisibleWidthChange={setInset} />
+        <ConnectorMarks viewer={element} host={area} document={document} poses={drawn} models={models} selected={top} pointing={canEdit ? pointing : null}
+          onPlaced={(op, device) => { onApply([op]); onSelect(device); onPointing(null); }} onStop={() => onPointing(null)} onSelect={onSelect} />
         {!scene ? (
           <div className="absolute inset-0 flex items-center justify-center text-sm text-muted-foreground">
             {state.error ? <span className="text-destructive">{state.error}</span> : <Loader2 className="size-5 animate-spin" aria-label="Loading" />}
           </div>
         ) : null}
       </div>
-      {importing ? <AssemblyDialog systemId={systemId} document={document} below={below()} sizes={new Map(scene?.items.map((i) => [i.path, i.boundsMm]))} onOpenChange={setImporting} onApply={onApply} /> : null}
+      {importing ? <AssemblyDialog systemId={systemId} newest={waiting?.key ?? null} document={document} below={below()} sizes={new Map(scene?.items.map((i) => [i.path, i.boundsMm]))} onOpenChange={setImporting} onApply={onApply} /> : null}
     </div>
   );
 }

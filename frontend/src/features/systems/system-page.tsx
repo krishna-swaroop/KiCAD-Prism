@@ -29,6 +29,7 @@ import { SystemWiringRail, takeOutAll } from "./harness/system-wiring-rail";
 import { SystemWiringView } from "./harness/system-wiring-view";
 import { NetPalette } from "./net-palette";
 import { ProblemsPanel } from "./problems-panel";
+import type { Pointing } from "./scene/connector-marks";
 import { BodyList, BodyPanel, PlacedPatch, PlaceSection } from "./scene/place-section";
 import { System3d } from "./scene/system-3d";
 import { useScene } from "./scene/use-scene";
@@ -102,6 +103,7 @@ export function SystemPage({ user }: { user: User | null }) {
   // The last harness looked at, for going back to the tab.
   const [last, setLast] = useState<string | null>(null);
   const [pin, setPin] = useState<string | null>(null);
+  const [pointing, setPointing] = useState<Pointing | null>(null);
   const canEdit = canManageProjects(user?.role);
   const document = record?.document;
   const lit = useMemo(() => (trace && document ? sheetTrace(trace.segments, document) : null), [trace, document]);
@@ -305,7 +307,7 @@ export function SystemPage({ user }: { user: User | null }) {
               }} />
           ) : in3d ? (
             <System3d key={systemId} systemId={systemId} document={document} state={scene} below={() => Math.max(0, ...sheetGeometry(document, view).items.map((i) => i.y + i.h)) + 20.32} selected={selected} trace={request ? trace : undefined} canEdit={canEdit}
-              fitRequest={fit} onSelect={select} onTrace={(start) => follow(start ? { start, through: [] } : null)} onApply={copy.apply} />
+              pointing={pointing} onPointing={setPointing} fitRequest={fit} onSelect={select} onTrace={(start) => follow(start ? { start, through: [] } : null)} onApply={copy.apply} />
           ) : (
           <SystemSheet key={systemId} systemId={systemId} name={record.name} revision={revision} document={document} view={view}
             selected={selected} trace={lit} onSelect={select} tool={tool} onTool={setTool} canEdit={canEdit} cancelled={cancelled}
@@ -361,7 +363,8 @@ export function SystemPage({ user }: { user: User | null }) {
               <PlacedPatch patch={placedPatch} document={document} canEdit={canEdit} onApply={copy.apply} onOpen={() => openAll(placedPatch.id)} />
             ) : (
               <SystemRail record={record} view={view} selected={selected} canEdit={canEdit} onSelect={select}
-                onTrace={(start) => follow({ start, through: [] })} onApply={copy.apply} onDelete={remove} onOpenHarness={(id) => openHarness(id)} onNewHarness={newHarness} />
+                onTrace={(start) => follow({ start, through: [] })} onApply={copy.apply} onDelete={remove} onOpenHarness={(id) => openHarness(id)} onNewHarness={newHarness}
+                pointing={pointing && pointing.device === selected ? pointing.name : null} onPoint={in3d && sceneItem?.model ? (name) => setPointing(name === null ? null : { device: selected, name }) : undefined} />
             )}
             {!request && in3d ? (sitsAt ? (
               <PlaceSection id={selected!} document={document} item={sceneItem} pose={sitsAt} live={scene.changes.moved.has(selected!)} canEdit={canEdit} onApply={copy.apply} />

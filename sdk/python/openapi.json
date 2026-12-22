@@ -23834,6 +23834,25 @@
         "title": "NewWorkItem",
         "type": "object"
       },
+      "NewestAssembly": {
+        "properties": {
+          "newest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssemblyFile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "newest"
+        ],
+        "title": "NewestAssembly",
+        "type": "object"
+      },
       "NextBreak": {
         "additionalProperties": true,
         "properties": {
@@ -73958,6 +73977,46 @@
       }
     },
     "/api/v1/systems/{system_id}/assemblies": {
+      "get": {
+        "operationId": "get_newest_system_assembly",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewestAssembly"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read which CAD assembly came in last",
+        "tags": [
+          "systems"
+        ]
+      },
       "post": {
         "description": "The body is the STEP file. This only stores it.",
         "operationId": "add_system_assembly",
@@ -74074,7 +74133,7 @@
     },
     "/api/v1/systems/{system_id}/assemblies/{key}/models": {
       "post": {
-        "description": "Each part as a model of its own, in its own frame. A part that cannot be made says why.",
+        "description": "Each part as a model of its own, in the frame of its ``anchor``. A part that cannot be made says why.",
         "operationId": "add_system_assembly_models",
         "parameters": [
           {

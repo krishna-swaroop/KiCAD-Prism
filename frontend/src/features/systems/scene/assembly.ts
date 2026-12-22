@@ -128,9 +128,9 @@ export function takeOps({ document, file, tree, marks, picks, pins, shapes, belo
     if (use === "board") {
       if (!id) continue;
       // Its own project says nothing of how the mechanical team drew it, so the middles go together.
-      const middle = shape?.model ? pointAt(part, centre(shape.model.boundsMm)) : at.translationMm;
-      const own = pointAt({ translationMm: [0, 0, 0], rotation: part.rotation }, centre(sizes.get(id)));
-      poses[id] = { translationMm: middle.map((v, i) => v - own[i]), rotation: part.rotation, measured };
+      const middle = shape?.model ? pointAt(part.anchor, centre(shape.model.boundsMm)) : at.translationMm;
+      const own = pointAt({ translationMm: [0, 0, 0], rotation: part.anchor.rotation }, centre(sizes.get(id)));
+      poses[id] = { translationMm: middle.map((v, i) => v - own[i]), rotation: part.anchor.rotation, measured };
       parts[id] = { path: part.path, at };
       if (!shape?.model) failed.push({ name: part.name, reason: shape?.reason ?? "No shape" });
     } else {
@@ -145,7 +145,8 @@ export function takeOps({ document, file, tree, marks, picks, pins, shapes, belo
         id ??= claim(nextId("part-", used));
         made.push(target ? { op: "set-body", id, model: shape!.model!.key } : { op: "add-body", id, name: name(names.body, part.name), model: shape!.model!.key });
       }
-      poses[id] = { ...bare(part), measured };
+      // Its shape is cut in the same frame.
+      poses[id] = { ...at, measured };
       parts[id] = { path: part.path, at, ...(use !== "model" && shape?.model ? { model: shape.model.key } : {}) };
       if (!shape?.model) failed.push({ name: part.name, reason: shape?.reason ?? "No shape" });
     }

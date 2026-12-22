@@ -111,6 +111,17 @@ async def add_system_assembly(system_id: str, request: Request,
         return await run_large_read(lambda: kept.add(system_id, name, Path(held.name), actor=user.email))
 
 
+class NewestAssembly(BaseModel):
+    #: Null when none was brought in. The system uses it once ``set-assembly`` names it.
+    newest: AssemblyFile | None
+
+
+@router.get("/{system_id}/assemblies", response_model=NewestAssembly, summary="Read which CAD assembly came in last")
+def get_newest_system_assembly(system_id: str, user: AuthenticatedUser = Depends(require_viewer)) -> dict[str, Any]:
+    systems._store.read(user.role, system_id)
+    return {"newest": _assemblies().newest(system_id)}
+
+
 @router.get("/{system_id}/assemblies/{key}", response_model=Assembly, summary="Read a CAD assembly against the system")
 def get_system_assembly(system_id: str, key: Key, user: AuthenticatedUser = Depends(require_viewer)) -> dict[str, Any]:
     system = systems._store.read(user.role, system_id)
@@ -121,6 +132,6 @@ def get_system_assembly(system_id: str, key: Key, user: AuthenticatedUser = Depe
 @router.post("/{system_id}/assemblies/{key}/models", response_model=AssemblyModels, summary="Make models of an assembly's parts")
 def add_system_assembly_models(system_id: str, key: Key, body: AssemblyPaths,
                                user: AuthenticatedUser = Depends(require_designer)) -> dict[str, Any]:
-    """Each part as a model of its own, in its own frame. A part that cannot be made says why."""
+    """Each part as a model of its own, in the frame of its ``anchor``. A part that cannot be made says why."""
     systems._store.read(user.role, system_id)
     return {"items": _assemblies().cut(system_id, key, body.paths, actor=user.email)}

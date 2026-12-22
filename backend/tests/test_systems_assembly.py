@@ -74,6 +74,14 @@ class SystemAssemblyTests(StoreCase):
         self.assertIn("could not be converted", bad["reason"])
         self.assertEqual(list((self.root / "models" / "staging").iterdir()), [])
 
+    def test_the_newest_file_is_the_one_brought_in_last(self) -> None:
+        client, url = self.client("designer"), f"/api/systems/{self.make()['id']}"
+        self.assertEqual(client.get(f"{url}/assemblies").json(), {"newest": None})
+        one, two = (client.post(f"{url}/assemblies", params={"name": f"{n}.stp"}, content=b"ISO-10303-21;" + n.encode()).json() for n in "ab")
+        self.assertEqual(client.get(f"{url}/assemblies").json(), {"newest": two})
+        client.post(f"{url}/assemblies", params={"name": "a.stp"}, content=b"ISO-10303-21;a")
+        self.assertEqual(client.get(f"{url}/assemblies").json(), {"newest": one})
+
     def test_what_is_not_an_assembly_is_refused_and_not_kept(self) -> None:
         client, url = self.client("designer"), f"/api/systems/{self.make()['id']}"
         for name, data in (("a.glb", b"glTF"), ("a.step", b"not a step file")):
@@ -93,9 +101,11 @@ class SystemAssemblyTests(StoreCase):
         self.assertIn(require_designer, needs["add_system_assembly"])
         self.assertIn(require_designer, needs["add_system_assembly_models"])
         self.assertIn(require_viewer, needs["get_system_assembly"])
+        self.assertIn(require_viewer, needs["get_newest_system_assembly"])
         viewer = self.client("viewer")
         hidden = f"/api/systems/{self.make(folder='hidden')['id']}"
         self.assertEqual(viewer.get(f"{hidden}/assemblies/{'0' * 64}").json()["code"], "system_not_found")
+        self.assertEqual(viewer.get(f"{hidden}/assemblies").json()["code"], "system_not_found")
 
     def test_taken_parts_are_drawn_and_reviewed(self) -> None:
         if not REAL:

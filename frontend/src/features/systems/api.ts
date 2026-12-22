@@ -34,7 +34,9 @@ export interface Source {
 }
 
 /** A connector of a device with no catalog part; its pins are numbered from 1. */
-export interface TypedConnector { name: string; pinCount: number; part?: string }
+export interface TypedConnector { name: string; pinCount: number; part?: string; /** Where it is on the device's shape. */ at?: Spot }
+/** A point on a shape and the way it faces, in the thing's own frame. */
+export interface Spot { pointMm: [number, number, number]; normal: [number, number, number] }
 export interface DocumentOccurrence { id: string; name: string; kind: OccurrenceKind; source: Source; /** A device's own, when it has no catalog part. */ connectors?: TypedConnector[] }
 
 /** One end of a connection: a connector, or a named group of its pins. */
@@ -618,6 +620,7 @@ export interface AssemblyFile { key: string; name: string; placements: AssemblyP
 
 export const addAssembly = (id: string, file: File) =>
   fetchJson<{ key: string; name: string }>(at(id, `/assemblies?name=${encodeURIComponent(file.name)}`), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file }, "Could not read the file");
+export const readNewestAssembly = (id: string, signal?: AbortSignal) => fetchJson<{ newest: { key: string; name: string } | null }>(at(id, "/assemblies"), { signal }, "Could not load the assembly");
 export const readAssembly = (id: string, key: string, signal?: AbortSignal) => fetchJson<AssemblyFile>(at(id, `/assemblies/${key}`), { signal }, "Could not load the assembly");
 export const cutModels = (id: string, key: string, paths: string[]) =>
   fetchJson<{ items: { path: string; model: SystemModel | null; reason: string | null }[] }>(at(id, `/assemblies/${key}/models`), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ paths }) }, "Could not read the shapes");
