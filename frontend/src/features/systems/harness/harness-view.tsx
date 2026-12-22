@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Cable as CableIcon, ChevronDown, GitFork, Plus, Spline, Table2, Wand2 } from "lucide-react";
+import { Cable as CableIcon, ChevronDown, Layers, Merge, Plus, Spline, Split, Table2, Wand2, Waypoints } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -11,9 +11,10 @@ import { useHotkeys } from "@/hooks/use-hotkeys";
 import type { Op, SystemDocument, ViewHarness, WireEnd } from "../api";
 import { AutowireDialog } from "./autowire-dialog";
 import { numberer } from "./edits";
-import { LayoutCanvas } from "./layout-canvas";
-import { branchOps, places, startOps } from "./layout-model";
-import { groupOps, insertOps, items, setItems } from "./model";
+import { LayoutCanvas, type LayoutTool } from "./layout-canvas";
+import { layoutDraft, planned } from "./layout-edit";
+import { places, startOps, unrouted } from "./layout-model";
+import { COVERINGS, NODE_NAMES, groupOps, insertOps, items, setItems } from "./model";
 import { PartsTable } from "./parts-table";
 import { WireTable } from "./wire-table";
 import { WiringCanvas } from "./wiring-canvas";
@@ -45,26 +46,54 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
   const [table, setTable] = useState(false);
   const [proposing, setProposing] = useState(false);
   const wires = harness.wires.filter((w) => selected.includes(w.id));
-  const bundle = harness.bundles.find((b) => b.id === selected[0]) ?? null;
+  // Escape goes back to Select.
+  const [held, setHeld] = useState<{ tool: LayoutTool; epoch: number }>({ tool: "select", epoch: cancelled });
+  const tool = held.epoch === cancelled ? held.tool : "select";
+  const setTool = (next: LayoutTool) => setHeld({ tool: next, epoch: cancelled });
   const wiring = tab === "wiring";
   useHotkeys([{ combo: "d", handler: () => { if (wiring) setTable((on) => !on); } }]);
 
   const place = (id: string, patch: object) => onApply([{ op: "set-layout", items: { [`${harness.id}/${id}`]: { ...document.layout?.[`${harness.id}/${id}`], ...patch } } }]);
   const run = ({ ops, id }: { ops: Op[]; id: string }) => { onApply(ops); onSelect([id]); };
   const insert = (what: "splice" | "resistor" | "diode" | "inline") => {
-    if (wires.length > 1 && what !== "inline") toast.warning("Select one wire"); else run(insertOps(document, harness, what, wires));
+    if (wires.length > 1 && what !== "inline") toast.warning("Select one wire");
+    else {
+      const made = insertOps(document, harness, what, wires);
+      // On a routed wire it takes its place in the longest run.
+      const longest = what === "inline" ? undefined : harness.bundles.filter((b) => wires[0]?.route.includes(b.id)).sort((p, q) => (q.lengthMm ?? 0) - (p.lengthMm ?? 0))[0];
+      const at = new Map(places(document, harness).map((p) => [p.id, p]));
+      const [a, b] = longest ? [at.get(longest.a)!, at.get(longest.b)!] : [];
+      const seat = longest && a && b ? planned(document, harness, (d) => d.seat(made.id, longest.id, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })) : null;
+      run(seat && "ops" in seat ? { ...made, ops: [...made.ops, ...seat.ops] } : made);
+    }
   };
   const addEnd = (kind: "terminal" | "lead") => {
     const id = numberer(document, harness.id)("ends", kind);
     run({ id, ops: [items(harness, "ends", [{ id, kind }])] });
   };
-  const branch = () => {
-    const at = new Map(places(document, harness).map((p) => [p.id, p]));
-    const [a, b] = bundle ? [at.get(bundle.a)!, at.get(bundle.b)!] : [];
-    const all = [...at.values()];
-    const mean = (k: "x" | "y") => all.reduce((sum, p) => sum + p[k], 0) / Math.max(1, all.length);
-    run(branchOps(document, harness, bundle, a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : { x: mean("x"), y: mean("y") }));
+  const shape = (edit: Parameters<typeof planned>[2]) => {
+    const plan = planned(document, harness, edit);
+    if ("error" in plan) toast.warning(plan.error); else run(plan);
   };
+  const merge = () => shape((draft) => draft.merge(selected));
+  const split = () => shape((draft) => draft.split(selected[0]));
+  const covered = [...harness.bundles.map((item) => ({ list: "bundles" as const, item })), ...harness.nodes.filter((n) => n.kind === "branch").map((item) => ({ list: "nodes" as const, item }))]
+    .filter(({ item }) => selected.includes(item.id));
+  const cover = (kind: string) => onApply(covered.map(({ list, item }) => setItems(harness, list, [item.id], { coverings: [...(item.coverings ?? []), { kind }] })));
+  const loose = unrouted(harness).reduce((n, r) => n + r.wires.length, 0);
+  const routeWires = () => {
+    if (!harness.bundles.length) { onApply(startOps(document, harness)); return; }
+    const draft = layoutDraft(document, harness);
+    draft.route();
+    onApply(draft.ops());
+  };
+  const layoutKey = (what: () => void) => () => { if (tab === "layout" && canEdit) what(); };
+  useHotkeys([
+    { combo: "v", handler: () => setTool("select") },
+    { combo: "b", handler: layoutKey(() => setTool("bundle")) },
+    { combo: "j", handler: layoutKey(() => setTool("branch")) },
+    { combo: "m", handler: layoutKey(merge) },
+  ]);
   const addWire = (a: WireEnd, b: WireEnd, extra?: object) => {
     const id = numberer(document, harness.id)("wires");
     onApply([items(harness, "wires", [{ id, a, b, ...extra }])]);
@@ -121,18 +150,28 @@ export function HarnessView({ document, harness, harnesses, tab, onTab, selected
             </>
           ) : null}
           {wiring ? <Button size="sm" variant={table ? "secondary" : "outline"} aria-pressed={table} title="Table (D)" onClick={() => setTable(!table)}><Table2 /> Table</Button> : null}
-          {tab === "layout" && canEdit ? (
-            <>
-              {harness.bundles.length === 0 && harness.ends.length > 1 ? <Button size="sm" onClick={() => onApply(startOps(document, harness))}>Add bundles</Button> : null}
-              <Button size="sm" variant="outline" onClick={branch}><GitFork /> Branch</Button>
-            </>
-          ) : null}
+          {tab === "layout" && canEdit && loose ? <Button size="sm" onClick={routeWires}><Waypoints /> {`Route ${loose} ${loose === 1 ? "wire" : "wires"}`}</Button> : null}
         </div>
       </div>
       {wiring ? canvas : tab === "layout" ? (
         <LayoutCanvas key={harness.id} document={document} harness={harness} selected={selected} lit={lit} canEdit={canEdit} fitRequest={fitRequest} cancelled={cancelled}
-          onSelect={onSelect} onPlace={(id, at) => place(id, { lx: at.x, ly: at.y })} onFit={onFit}
-          onBundle={(a, b) => { const id = numberer(document, harness.id)("bundles"); run({ id, ops: [items(harness, "bundles", [{ id, a, b }])] }); }} />
+          tool={tool} onTool={setTool} onSelect={onSelect} onPlan={run} onFit={onFit}
+          onMove={(to) => onApply([{ op: "set-layout", items: Object.fromEntries(Object.entries(to).map(([id, at]) => [`${harness.id}/${id}`, { ...document.layout?.[`${harness.id}/${id}`], lx: at.x, ly: at.y }])) }])}
+          onLength={(id, lengthMm) => onApply([setItems(harness, "bundles", [id], { lengthMm })])}
+          actions={(
+            <>
+              <Button size="sm" variant="ghost" title="M" disabled={selected.length < 2 || wires.length > 0} onClick={merge}><Merge /> Merge</Button>
+              <Button size="sm" variant="ghost" disabled={selected.length !== 1 || !harness.bundles.some((b) => b.id === selected[0])} onClick={split}><Split /> Split</Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild><Button size="sm" variant="ghost" disabled={!covered.length}><Layers /> Cover <ChevronDown /></Button></DropdownMenuTrigger>
+                <DropdownMenuContent align="start">{COVERINGS.map((kind) => <DropdownMenuItem key={kind} onSelect={() => cover(kind)}>{kind[0].toUpperCase() + kind.slice(1)}</DropdownMenuItem>)}</DropdownMenuContent>
+              </DropdownMenu>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild><Button size="sm" variant="ghost" disabled={wires.length !== 1}><Plus /> Insert <ChevronDown /></Button></DropdownMenuTrigger>
+                <DropdownMenuContent align="start">{(["splice", "resistor", "diode"] as const).map((what) => <DropdownMenuItem key={what} onSelect={() => insert(what)}>{NODE_NAMES[what]}</DropdownMenuItem>)}</DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          )} />
       ) : <PartsTable harness={harness} onSelect={onSelect} />}
       {wiring && table ? (
         <section aria-label="Wire table" className="h-2/5 shrink-0 border-t bg-card">

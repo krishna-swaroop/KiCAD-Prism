@@ -6,6 +6,7 @@ import {
   readChanges, readSystem, readTrace, readView, type Bundle, type Cable, type DocumentHarness, type HarnessEnd, type HarnessNode, type SystemDocument,
   type SystemView, type ViewBundle, type ViewCable, type ViewEnd, type ViewHarness, type ViewNode, type ViewWire, type Wire,
 } from "./api";
+import { routes } from "./harness/layout-model";
 import { withTrace, type TraceRequest } from "./trace";
 import { hasUnsaved, workingCopy } from "./working-copy";
 
@@ -31,7 +32,8 @@ export function fitView(view: SystemView | undefined, document: SystemDocument):
   };
 }
 
-function fitHarness(derived: ViewHarness | undefined, own: DocumentHarness): ViewHarness {
+/** `own` as the page shows it, with what the engine last said of its items. */
+export function fitHarness(derived: ViewHarness | undefined, own: DocumentHarness): ViewHarness {
   const fit = <T extends { id: string }, V extends T>(items: T[] | undefined, known: V[] | undefined, blank: Omit<V, keyof T>): V[] => {
     const byId = new Map(known?.map((k) => [k.id, k]));
     // A stored field the author cleared is gone from the document but still in the older view.
@@ -42,7 +44,9 @@ function fitHarness(derived: ViewHarness | undefined, own: DocumentHarness): Vie
     designator: "", signal: null, net: null, gauge: null, cutFrom: null, diameterMm: null, cutMm: null, lengthBasis: null, route: [], assembly: 0,
   });
   const on = new Map<string, string[]>();
+  const route = routes(own.bundles ?? []);
   for (const w of wires) {
+    w.route = route(w.a.at, w.b.at);
     for (const e of [w.a, w.b]) if (e.cavity) on.set(`${e.at}/${e.cavity}`, [...(on.get(`${e.at}/${e.cavity}`) ?? []), w.id]);
   }
   const ends = fit<HarnessEnd, ViewEnd>(own.ends, derived?.ends, { designator: "", name: null, assembly: 0, pins: [], proposedParts: [] });
@@ -51,7 +55,8 @@ function fitHarness(derived: ViewHarness | undefined, own: DocumentHarness): Vie
     proposed: [], bom: [], assemblies: 0, ...derived, id: own.id, name: own.name, links: own.links, defaults: own.defaults ?? {},
     ends: ends.map((e) => ({ ...e, pins: e.pins.map((p) => ({ ...p, wires: on.get(`${e.id}/${p.number}`) ?? [] })) })),
     nodes: fit<HarnessNode, ViewNode>(own.nodes, derived?.nodes, { designator: "", assembly: 0 }),
-    bundles: fit<Bundle, ViewBundle>(own.bundles, derived?.bundles, { designator: "", wires: [], diameterMm: null, minBendMm: null }),
+    bundles: fit<Bundle, ViewBundle>(own.bundles, derived?.bundles, { designator: "", wires: [], diameterMm: null, minBendMm: null })
+      .map((b) => ({ ...b, wires: wires.filter((w) => w.route.includes(b.id)).map((w) => w.id) })),
     wires,
     cables: fit<Cable, ViewCable>(own.cables, derived?.cables, { designator: "", wires: [], cutMm: null })
       .map((c) => ({ ...c, wires: wires.filter((w) => w.cable === c.id || w.twist === c.id).map((w) => w.id) })),

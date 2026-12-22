@@ -1,104 +1,200 @@
-import { useState, type PointerEvent as ReactPointerEvent } from "react";
-import { Maximize2 } from "lucide-react";
+import { useMemo, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { GitFork, Maximize, Minus, MousePointer2, Plus, Spline } from "lucide-react";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 
-import type { SystemDocument, ViewHarness } from "../api";
+import type { Op, SystemDocument, ViewHarness } from "../api";
+import { fitHarness } from "../use-system";
 import { useSvgViewport } from "../use-svg-viewport";
+import { preview } from "../working-copy";
 import type { Point } from "./geometry";
-import { facings, joined, places, unrouted, type Place } from "./layout-model";
+import { landing, planned, type Plan, type Spot } from "./layout-edit";
+import { facings, places, unrouted, type Place } from "./layout-model";
 import { Coverings, degrees, Fitted, LayoutDefs, Shape } from "./layout-symbols";
 import { girth, loom, STRAND } from "./loom";
 import { designator, endTitle, mm, WIRE_COLOURS } from "./model";
 
+export type LayoutTool = "select" | "bundle" | "branch";
+const TOOLS = [
+  { tool: "select", label: "Select", key: "V", icon: MousePointer2 },
+  { tool: "bundle", label: "Bundle", key: "B", icon: Spline },
+  { tool: "branch", label: "Branch", key: "J", icon: GitFork },
+] as const;
+
 type Drag =
   | { kind: "pan"; x: number; y: number; cx: number; cy: number; moved: boolean }
-  | { kind: "item"; id: string; from: Point; start: Point; at: Point; moved: boolean }
-  | { kind: "bundle"; from: string; at: Point; over: string | null };
+  | { kind: "item"; ids: string[]; start: Point; by: Point; at: Point; moved: boolean }
+  /** `held` while the button that started it is down; let go without moving, it goes on by clicks. */
+  | { kind: "run"; from: Spot; start: Point; via: Point[]; at: Point; held: boolean; moved: boolean; shift: boolean };
 
 const line = (p: Point, q: Point) => `M${p.x} ${p.y}L${q.x} ${q.y}`;
 const HALO = { paintOrder: "stroke", strokeWidth: 5, strokeLinejoin: "round" } as const;
 /** Undyed wires differ a little, so that they read as wires. */
 const SHADE = [0.95, 0.7, 0.82, 0.62];
 
-/** The harness as laid out: ends, branches and bundles. Drag from a place's dot to run a bundle. */
-export function LayoutCanvas({ document, harness, selected, lit, canEdit, fitRequest, cancelled, onSelect, onPlace, onBundle, onFit }: {
+/** The harness as laid out. Runs are drawn from anything to anything; what they would make shows while they are drawn. */
+export function LayoutCanvas({ document, harness, selected, lit, canEdit, fitRequest, cancelled, tool, actions, onTool, onSelect, onMove, onPlan, onLength, onFit }: {
   document: SystemDocument; harness: ViewHarness; selected: string[]; lit: ReadonlySet<string> | null; canEdit: boolean; fitRequest: number; cancelled: number;
-  onSelect: (ids: string[]) => void; onPlace: (id: string, at: Point) => void; onBundle: (a: string, b: string) => void; onFit: () => void;
+  tool: LayoutTool; /** Beside the tools: what can be done with the selection. */ actions: ReactNode;
+  onTool: (tool: LayoutTool) => void; onSelect: (ids: string[]) => void; onMove: (to: Record<string, Point>) => void;
+  onPlan: (plan: { ops: Op[]; id: string }) => void; onLength: (bundle: string, mm: number | null) => void; onFit: () => void;
 }) {
-  const [drag, setDrag] = useState<{ value: Drag; epoch: number } | null>(null);
-  const live = drag?.epoch === cancelled ? drag.value : null;
-  const set = (value: Drag | null) => setDrag(value && { value, epoch: cancelled });
+  const [drag, setDrag] = useState<{ value: Drag; epoch: number; tool: LayoutTool } | null>(null);
+  // Escape or another tool drops what was under way.
+  const live = drag?.epoch === cancelled && drag.tool === tool ? drag.value : null;
+  const set = (value: Drag | null) => setDrag(value && { value, epoch: cancelled, tool });
+  const [cursor, setCursor] = useState<Point | null>(null);
+  const [typing, setTyping] = useState<string | null>(null);
   const settled = places(document, harness);
-  const all = settled.map((p): Place => (live?.kind === "item" && live.id === p.id ? { ...p, ...live.at } : p));
-  const at = new Map(all.map((p) => [p.id, p]));
-  const facing = facings(all, harness.bundles);
-  const girths = new Map(all.map((p) => [p.id, Math.max(10, ...harness.bundles.filter((b) => b.a === p.id || b.b === p.id).map(girth))]));
-  const { runs, joins, strands } = loom(all, harness);
-  const loose = unrouted(harness);
   const [xs, ys] = [settled.map((p) => p.x), settled.map((p) => p.y)];
   const bounds = settled.length ? {
-    x: Math.min(...xs) - 160, y: Math.min(...ys) - 90, w: Math.max(...xs) - Math.min(...xs) + 320, h: Math.max(...ys) - Math.min(...ys) + 180,
+    x: Math.min(...xs) - 160, y: Math.min(...ys) - 110, w: Math.max(...xs) - Math.min(...xs) + 320, h: Math.max(...ys) - Math.min(...ys) + 200,
   } : null;
-  const { host, camera, setCamera, world, viewBox } = useSvgViewport(bounds, { fitRequest, minZoom: 0.1, maxZoom: 4, fitPadding: 0.92, maxFitZoom: 1.5 });
+  const { host, size, camera, setCamera, world, viewBox } = useSvgViewport(bounds, { fitRequest, minZoom: 0.1, maxZoom: 4, fitPadding: 0.92, maxFitZoom: 1.5 });
+  const slack = 10 / (camera?.zoom ?? 1);
+  const under = (at: Point) => landing(settled, harness, at, slack);
+
+  // A part on no bundle goes into the one it is dropped on.
+  const lone = live?.kind === "item" && live.moved && live.ids.length === 1 && !harness.bundles.some((b) => b.a === live.ids[0] || b.b === live.ids[0])
+    ? harness.nodes.find((n) => n.id === live.ids[0]) : undefined;
+  const seatAt: Spot | null = lone && live?.kind === "item" ? landing(settled.filter((p) => p.id !== lone.id), harness, live.at, slack) : null;
+  const plan: Plan | null = useMemo(() => {
+    if (seatAt && "bundle" in seatAt) return planned(document, harness, (d) => d.seat(lone!.id, seatAt.bundle, seatAt.at));
+    if (live?.kind === "run" && live.moved) return planned(document, harness, (d) => d.connect(live.from, landing(places(document, harness), harness, live.at, slack), live.via));
+    return null;
+  }, [document, harness, live, seatAt, lone, slack]);
+  const error = plan && "error" in plan ? plan.error : null;
+  // On the empty board a run is still on its way: it shows as a line until it lands.
+  const onto: Spot | null = live?.kind === "run" && live.moved ? under(live.at) : null;
+  const lands = !!plan && !error && !(onto && "board" in onto);
+  const shown = useMemo(() => {
+    if (!lands || !plan || "error" in plan) return { document, harness };
+    const next = preview(document, plan.ops);
+    return { document: next, harness: fitHarness(harness, next.harnesses!.find((h) => h.id === harness.id)!) };
+  }, [lands, plan, document, harness]);
+  const all = places(shown.document, shown.harness).map((p): Place => (
+    live?.kind === "item" && live.moved && live.ids.includes(p.id) && !lands ? { ...p, x: p.x + live.by.x, y: p.y + live.by.y } : p));
+  const at = new Map(all.map((p) => [p.id, p]));
+  const facing = facings(all, shown.harness.bundles);
+  const girths = new Map(all.map((p) => [p.id, Math.max(10, ...shown.harness.bundles.filter((b) => b.a === p.id || b.b === p.id).map(girth))]));
+  const { runs, joins, strands } = loom(all, shown.harness);
+  const loose = unrouted(shown.harness);
   const wires = harness.wires.filter((w) => selected.includes(w.id));
   const followed = new Set(wires.map((w) => w.id));
   const dimmed = (carried: string[]) => (lit && !carried.some((x) => lit.has(x)) ? 0.2 : 1);
   // Coverings clear when a wire under them is being looked at.
   const seeThrough = lit !== null || followed.size > 0;
-  const why = (a: string, b: string) => (a === b ? "Same place" : joined(harness.bundles, a, b) ? "Already joined" : null);
+  // Where a click would start a run or put a branch.
+  const hot: Spot | null = !live && cursor && canEdit ? under(cursor) : null;
+  const spotAt = (spot: Spot): Point => ("place" in spot ? settled.find((p) => p.id === spot.place)! : "bundle" in spot ? spot.at : spot.board);
 
-  const hitOf = (event: ReactPointerEvent) => {
-    const hit = window.document.elementFromPoint(event.clientX, event.clientY);
-    return { item: hit?.closest("[data-item]")?.getAttribute("data-item") ?? null, dot: hit?.closest("[data-dot]")?.getAttribute("data-dot") ?? null };
+  const itemOf = (event: { clientX: number; clientY: number }) => window.document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-item]")?.getAttribute("data-item") ?? null;
+  const finish = (to: Point) => {
+    if (live?.kind !== "run") return;
+    const done = planned(document, harness, (d) => d.connect(live.from, under(to), live.via));
+    set(null);
+    if ("error" in done) toast.warning(done.error); else onPlan(done);
   };
   const down = (event: ReactPointerEvent) => {
-    if ((event.button !== 0 && event.button !== 1) || (event.target as Element).closest("[data-overlay]")) return;
+    // A menu opened from the toolbar is drawn elsewhere, but its presses still arrive here.
+    if ((event.button !== 0 && event.button !== 1) || !event.currentTarget.contains(event.target as Node) || (event.target as Element).closest("[data-overlay]")) return;
     const point = world(event);
     if (!point || !camera) return;
     host.current?.setPointerCapture(event.pointerId);
-    const { item, dot } = hitOf(event);
-    const place = item ? at.get(item) : undefined;
-    if (event.button === 0 && dot && canEdit) set({ kind: "bundle", from: dot, at: point, over: null });
-    else if (event.button === 0 && place && canEdit) set({ kind: "item", id: place.id, from: place, start: point, at: { x: place.x, y: place.y }, moved: false });
+    setTyping(null);
+    if (event.button === 1 || !canEdit) { set({ kind: "pan", x: event.clientX, y: event.clientY, cx: camera.cx, cy: camera.cy, moved: false }); return; }
+    if (live?.kind === "run") { set({ ...live, start: point, at: point, held: true, moved: live.moved || Math.hypot(point.x - live.start.x, point.y - live.start.y) * camera.zoom >= 4 }); return; }
+    const dot = (event.target as Element).closest("[data-dot]")?.getAttribute("data-dot");
+    const spot = under(point);
+    const run = (from: Spot) => set({ kind: "run", from, start: point, via: [], at: point, held: true, moved: false, shift: event.shiftKey });
+    if (dot) return run({ place: dot });
+    if (tool === "bundle") return run(spot);
+    const item = itemOf(event);
+    const place = item && at.has(item) ? item : null;
+    if (place && tool === "select") {
+      const ids = selected.includes(place) && !event.shiftKey ? selected.filter((id) => at.has(id)) : [place];
+      set({ kind: "item", ids, start: point, by: { x: 0, y: 0 }, at: point, moved: false });
+    } else if (tool === "select" && "bundle" in spot) run(spot);
     else set({ kind: "pan", x: event.clientX, y: event.clientY, cx: camera.cx, cy: camera.cy, moved: false });
   };
   const move = (event: ReactPointerEvent) => {
     const point = world(event);
-    if (!live || !point || !camera) return;
+    if (!point || !camera) return;
+    if (!live) { if (canEdit) setCursor(point); return; }
     if (live.kind === "pan") {
       const [dx, dy] = [event.clientX - live.x, event.clientY - live.y];
       if (!live.moved && Math.hypot(dx, dy) < 4) return;
       setCamera({ ...camera, cx: live.cx - dx / camera.zoom, cy: live.cy - dy / camera.zoom });
       if (!live.moved) set({ ...live, moved: true });
-    } else if (live.kind === "item") {
-      const [dx, dy] = [point.x - live.start.x, point.y - live.start.y];
-      if (!live.moved && Math.hypot(dx, dy) * camera.zoom < 4) return;
-      // A view that still fits itself would jump when the part lands.
-      if (!live.moved) setCamera(camera);
-      set({ ...live, moved: true, at: { x: Math.round((live.from.x + dx) / 10) * 10, y: Math.round((live.from.y + dy) / 10) * 10 } });
-    } else {
-      const { item, dot } = hitOf(event);
-      const over = dot ?? item;
-      set({ ...live, at: point, over: over && over !== live.from && at.has(over) ? over : null });
+      return;
     }
+    const [dx, dy] = [point.x - live.start.x, point.y - live.start.y];
+    if (!live.moved && Math.hypot(dx, dy) * camera.zoom < 4) return;
+    // A view that still fits itself would jump when the part lands.
+    if (!live.moved) setCamera(camera);
+    if (live.kind === "item") set({ ...live, moved: true, at: point, by: { x: Math.round(dx / 10) * 10, y: Math.round(dy / 10) * 10 } });
+    else set({ ...live, moved: true, at: point });
   };
   const up = (event: ReactPointerEvent) => {
-    if (!live) return;
-    const { item, dot } = hitOf(event);
+    const point = world(event);
+    if (!live || !point || !camera) return;
+    const item = itemOf(event);
+    const pick = (id: string | null, more: boolean) => {
+      if (!more) onSelect(id ? [id] : []);
+      else if (id) onSelect(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected.filter((x) => at.has(x) || harness.bundles.some((b) => b.id === x)), id]);
+    };
+    if (live.kind === "run") {
+      const dragged = Math.hypot(point.x - live.start.x, point.y - live.start.y) * camera.zoom >= 4;
+      const spot = under(point);
+      const empty = "board" in spot;
+      if (live.moved && live.held) {
+        const last = live.via.at(-1);
+        // Clicks on the board lead the run round; a second click in the same place ends it there.
+        if (!dragged && empty) {
+          if (last && Math.hypot(last.x - point.x, last.y - point.y) * camera.zoom < 8) {
+            const done = planned(document, harness, (d) => d.connect(live.from, { board: last }, live.via.slice(0, -1)));
+            set(null);
+            if ("error" in done) toast.warning(done.error); else onPlan(done);
+          } else set({ ...live, via: [...live.via, point], at: point, held: false });
+        } else finish(point);
+        return;
+      }
+      if (tool === "bundle") { set({ ...live, held: false }); return; }
+      set(null);
+      pick("place" in live.from ? live.from.place : "bundle" in live.from ? live.from.bundle : null, live.shift);
+      return;
+    }
     set(null);
-    if (live.kind === "bundle" && live.over) { if (!why(live.from, live.over)) onBundle(live.from, live.over); return; }
-    if (live.kind === "item" && live.moved) return onPlace(live.id, live.at);
+    if (live.kind === "item" && live.moved) {
+      if (lands && plan && !("error" in plan)) onPlan(plan);
+      else onMove(Object.fromEntries(live.ids.map((id) => { const p = settled.find((x) => x.id === id)!; return [id, { x: p.x + live.by.x, y: p.y + live.by.y }]; })));
+      return;
+    }
     if (live.kind === "pan" && live.moved) return;
-    onSelect(item ?? dot ? [(item ?? dot)!] : []);
+    if (tool === "branch" && canEdit && event.button === 0) {
+      const made = planned(document, harness, (d) => d.branch(under(point)));
+      if ("error" in made) toast.warning(made.error); else onPlan(made);
+      return;
+    }
+    pick(item, event.shiftKey);
   };
-  const ghost = live?.kind === "bundle" ? live : null;
-  const problem = ghost?.over ? why(ghost.from, ghost.over) : null;
+  const screen = (p: Point, off: number) => ({ left: (p.x - camera!.cx) * camera!.zoom + size.w / 2 + off, top: (p.y - camera!.cy) * camera!.zoom + size.h / 2 + off });
+  const zoomBy = (by: number) => { if (camera) setCamera({ ...camera, zoom: Math.min(4, Math.max(0.1, camera.zoom * by)) }); };
+  const ghost = live?.kind === "run" && live.moved && !lands ? [spotAt(live.from), ...live.via, live.at] : null;
+  const typed = typing ? runs.find((r) => r.bundle.id === typing) : undefined;
+  const nextUntyped = (from: string) => { const ids = harness.bundles.filter((b) => b.lengthMm === undefined && b.id !== from).map((b) => b.id); return ids[0] ?? null; };
 
   return (
-    <div ref={host} role="application" aria-label="Layout" className={cn("relative min-h-0 flex-1 touch-none overflow-hidden bg-background", live?.kind === "pan" && live.moved && "cursor-grabbing")}
-      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => set(null)}>
+    <div ref={host} role="application" aria-label="Layout" className={cn("relative min-h-0 flex-1 touch-none overflow-hidden bg-background", live?.kind === "pan" && live.moved ? "cursor-grabbing" : tool !== "select" && "cursor-crosshair")}
+      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => set(null)} onPointerLeave={() => setCursor(null)}
+      onDoubleClick={(event) => {
+        const id = itemOf(event);
+        if (canEdit && tool === "select" && harness.bundles.some((b) => b.id === id)) setTyping(id);
+      }}>
       {viewBox ? (
         <svg className="absolute inset-0 size-full" viewBox={viewBox}>
           <LayoutDefs />
@@ -128,7 +224,7 @@ export function LayoutCanvas({ document, harness, selected, lit, canEdit, fitReq
             </g>
           ))}
           <g pointerEvents="none" fill="none" strokeLinecap="round">
-            {harness.wires.map((w, i) => {
+            {shown.harness.wires.map((w, i) => {
               const d = strands.get(w.id);
               if (!d) return null;
               const colour = w.color ? WIRE_COLOURS[w.color] ?? w.color : null;
@@ -141,7 +237,7 @@ export function LayoutCanvas({ document, harness, selected, lit, canEdit, fitReq
                 </g>
               );
             })}
-            {harness.wires.map((w) => (followed.has(w.id) && strands.has(w.id) ? (
+            {shown.harness.wires.map((w) => (followed.has(w.id) && strands.has(w.id) ? (
               <g key={w.id}>
                 <path d={strands.get(w.id)} strokeWidth={8} className="stroke-background" />
                 <path d={strands.get(w.id)} strokeWidth={5.5} className="stroke-primary" />
@@ -163,7 +259,7 @@ export function LayoutCanvas({ document, harness, selected, lit, canEdit, fitReq
           </g>
           {all.map((p) => {
             const on = selected.includes(p.id);
-            const target = ghost !== null && !why(ghost.from, p.id);
+            const target = !!onto && "place" in onto && onto.place === p.id && !error;
             const way = facing.get(p.id)!;
             const thick = girths.get(p.id)!;
             const branch = p.node?.kind === "branch";
@@ -173,7 +269,7 @@ export function LayoutCanvas({ document, harness, selected, lit, canEdit, fitReq
             const text = p.end ? { x: p.x - way.x * reach, y: p.y - way.y * reach - lines.length * 7 + 11 } : { x: p.x, y: p.y + (branch ? thick / 2 : Math.max(12, thick / 2)) + 20 };
             const tone = target ? "stroke-success" : on ? "stroke-primary" : "stroke-foreground/70";
             return (
-              <g key={p.id} data-item={p.id} className={cn("group", canEdit ? "cursor-grab" : "cursor-pointer")}>
+              <g key={p.id} data-item={p.id} className={cn("group", tool !== "select" ? "cursor-crosshair" : canEdit ? "cursor-grab" : "cursor-pointer")}>
                 {branch ? (
                   <circle cx={p.x} cy={p.y} r={thick / 2 + 9} strokeWidth={2} strokeDasharray="4 4"
                     className={cn("fill-transparent transition-opacity group-hover:opacity-100", target ? "stroke-success" : "stroke-primary", on || target ? "opacity-100" : "opacity-0")} />
@@ -186,9 +282,9 @@ export function LayoutCanvas({ document, harness, selected, lit, canEdit, fitReq
                   <text key={i} x={text.x} y={text.y + i * 14} fontSize={i ? 11 : 13} textAnchor="middle" style={HALO}
                     className={cn("select-none stroke-background", i ? "fill-muted-foreground" : "fill-foreground font-semibold")}>{l}</text>
                 ))}
-                {canEdit ? (
+                {canEdit && !live ? (
                   <circle data-dot={p.id} cx={p.end ? p.x + way.x * 8 : p.x} cy={p.end ? p.y + way.y * 8 : p.y - (branch ? thick / 2 + 9 : 16)} r={target ? 8 : 6} strokeWidth={1.5}
-                    className={cn("cursor-crosshair transition-opacity group-hover:opacity-100", target ? "fill-success stroke-background" : "fill-background stroke-primary", target || on || ghost?.from === p.id ? "opacity-100" : "opacity-0")} />
+                    className={cn("cursor-crosshair transition-opacity group-hover:opacity-100", target ? "fill-success stroke-background" : "fill-background stroke-primary", target || on ? "opacity-100" : "opacity-0")} />
                 ) : null}
               </g>
             );
@@ -197,25 +293,78 @@ export function LayoutCanvas({ document, harness, selected, lit, canEdit, fitReq
             // Along the run, and never upside down.
             const angle = degrees(way.x < 0 ? { x: -way.x, y: -way.y } : way);
             const clear = width / 2 + 9 + (b.coverings?.length ? 2 + b.coverings.length * 2 : 0);
+            // A short run says less, so that its label keeps clear of what is at its ends.
+            const length = b.lengthMm === undefined ? "No length" : `${mm(b.lengthMm)} mm`;
+            const room = Math.hypot(to.x - from.x, to.y - from.y) - 70;
+            const rest = [`  ${b.designator} · ${b.wires.length} ${b.wires.length === 1 ? "wire" : "wires"}`, `  ${b.designator}`].find((t) => (length.length + t.length) * 6.2 <= room) ?? "";
             return (
               <text key={b.id} data-item={b.id} transform={`translate(${(from.x + to.x) / 2} ${(from.y + to.y) / 2}) rotate(${angle})`} y={-clear} fontSize={12} textAnchor="middle" style={HALO}
                 opacity={dimmed(b.wires)} className="cursor-pointer select-none stroke-background tabular-nums">
-                <tspan className={b.lengthMm === undefined ? "fill-warning font-medium" : "fill-foreground font-medium"}>{b.lengthMm === undefined ? "No length" : `${mm(b.lengthMm)} mm`}</tspan>
-                <tspan className="fill-muted-foreground">{`  ${b.designator} · ${b.wires.length} ${b.wires.length === 1 ? "wire" : "wires"}`}</tspan>
+                <tspan className={b.lengthMm === undefined ? "fill-warning font-medium" : "fill-foreground font-medium"}>{length}</tspan>
+                <tspan className="fill-muted-foreground">{rest}</tspan>
               </text>
             );
           })}
-          {ghost ? (
+          {hot && "bundle" in hot ? (
             <g pointerEvents="none">
-              <path d={`M${at.get(ghost.from)!.x} ${at.get(ghost.from)!.y}L${ghost.at.x} ${ghost.at.y}`} strokeWidth={5} strokeDasharray="10 7" className={problem ? "stroke-destructive" : "stroke-primary"} />
-              {problem ? <text x={ghost.at.x + 14} y={ghost.at.y - 12} fontSize={12} className="fill-destructive font-medium">{problem}</text> : null}
+              <circle cx={hot.at.x} cy={hot.at.y} r={7} strokeWidth={1.5} className="fill-background stroke-primary" />
+              <path d={`M${hot.at.x - 3} ${hot.at.y}h6M${hot.at.x} ${hot.at.y - 3}v6`} strokeWidth={1.5} className="stroke-primary" />
+            </g>
+          ) : null}
+          {ghost ? (
+            <g pointerEvents="none" fill="none">
+              <path d={`M${ghost.map((p) => `${p.x} ${p.y}`).join("L")}`} strokeWidth={5} strokeDasharray="10 7" strokeLinejoin="round" className={error && onto && !("board" in onto) ? "stroke-destructive" : "stroke-primary"} />
+              {ghost.slice(1, -1).map((p, i) => <circle key={i} cx={p.x} cy={p.y} r={5} className="fill-primary" />)}
             </g>
           ) : null}
         </svg>
       ) : null}
-      <div data-overlay className="absolute bottom-2 left-2 rounded-md border bg-card p-0.5">
-        <Button size="icon-xs" variant="ghost" title="Fit (F)" aria-label="Fit" onClick={onFit}><Maximize2 /></Button>
+      {canEdit ? (
+        <div data-overlay role="toolbar" aria-label="Tools" className="absolute left-3 top-3 flex items-center gap-1 rounded-lg border bg-card p-1 shadow-sm">
+          {TOOLS.map(({ tool: t, label, key, icon: Icon }) => (
+            <Button key={t} size="sm" variant={tool === t ? "default" : "ghost"} title={key} aria-pressed={tool === t} onClick={() => { set(null); onTool(t); }}><Icon /> {label}</Button>
+          ))}
+          <Separator orientation="vertical" className="mx-1 h-5!" />
+          {actions}
+        </div>
+      ) : null}
+      {error && live && camera && !(onto && "board" in onto) ? (
+        <div role="status" className="pointer-events-none absolute z-10 rounded-md bg-foreground px-2 py-1 text-xs text-background shadow-md" style={screen(live.kind === "pan" ? { x: 0, y: 0 } : live.at, 14)}>{error}</div>
+      ) : null}
+      {typed && camera ? (
+        <div data-overlay className="absolute z-10 w-28 -translate-x-1/2 -translate-y-1/2" style={screen({ x: (typed.from.x + typed.to.x) / 2, y: (typed.from.y + typed.to.y) / 2 }, 0)}>
+          <LengthInput key={typed.bundle.id} value={typed.bundle.lengthMm} label={`Length of ${typed.bundle.designator}`}
+            onDone={(value, more) => { if (value !== undefined) onLength(typed.bundle.id, value); setTyping(more ? nextUntyped(typed.bundle.id) : null); }} />
+        </div>
+      ) : null}
+      <div data-overlay className="absolute bottom-3 right-3 flex gap-0.5 rounded-lg border bg-card p-0.5 shadow-sm">
+        <Button variant="ghost" size="icon-sm" title="Zoom in" aria-label="Zoom in" onClick={() => zoomBy(1.25)}><Plus /></Button>
+        <Button variant="ghost" size="icon-sm" title="Zoom out" aria-label="Zoom out" onClick={() => zoomBy(0.8)}><Minus /></Button>
+        <Button variant="ghost" size="icon-sm" title="Fit (F)" aria-label="Fit" onClick={onFit}><Maximize /></Button>
       </div>
+    </div>
+  );
+}
+
+/** A length typed on the drawing. `more` goes on to the next bundle without one; undefined leaves it as it was. */
+function LengthInput({ value, label, onDone }: { value: number | undefined; label: string; onDone: (value: number | null | undefined, more: boolean) => void }) {
+  const [text, setText] = useState(value === undefined ? "" : mm(value));
+  const number = Number(text);
+  const wrong = text.trim() !== "" && !(Number.isFinite(number) && number >= 0 && number <= 1_000_000);
+  const done = (more: boolean) => {
+    if (wrong) return;
+    const next = text.trim() ? number : null;
+    onDone(text === (value === undefined ? "" : mm(value)) ? undefined : next, more);
+  };
+  return (
+    <div className="relative">
+      <Input autoFocus aria-label={label} aria-invalid={wrong || undefined} value={text} className="h-8 bg-card pr-9 text-sm tabular-nums shadow-md dark:bg-card" onFocus={(event) => event.target.select()}
+        onChange={(event) => setText(event.target.value)} onBlur={() => { if (wrong) onDone(undefined, false); else done(false); }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === "Tab") { event.preventDefault(); done(event.key === "Tab"); }
+          if (event.key === "Escape") { event.stopPropagation(); onDone(undefined, false); }
+        }} />
+      <span className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-xs text-muted-foreground">mm</span>
     </div>
   );
 }

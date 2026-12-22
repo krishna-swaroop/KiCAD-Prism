@@ -12,7 +12,7 @@ import { Fact, Head, Item, Row, Section, Title } from "../rail-parts";
 import { endName } from "../sheet/rules";
 import { ColourField, ChoiceField, Fittings, NumberField, PartField, PartList, TextField } from "./fields";
 import {
-  END_NAMES, NODE_NAMES, common, designator, endOf, endTitle, items, leaf, mm, nodeOf, parsePoint, pinOf, pointKey, pointName, refusal, setItems, unconnected, wiresAt,
+  COVERINGS, END_NAMES, NODE_NAMES, common, designator, endOf, endTitle, items, leaf, mm, nodeOf, parsePoint, pinOf, pointKey, pointName, refusal, setItems, unconnected, wiresAt,
 } from "./model";
 import { WireSwatch } from "./wire-table";
 
@@ -57,6 +57,7 @@ export function HarnessRail(props: RailProps) {
   const wires = harness.wires.filter((w) => selected.includes(w.id));
   const key = selected.join();
   if (wires.length) return <WiresPanel key={key} {...props} wires={wires} />;
+  if (selected.length > 1) return <ManyPanel {...props} />;
   const [id] = selected;
   const [end, node, bundle, cable] = [endOf(harness, id), nodeOf(harness, id), harness.bundles.find((b) => b.id === id), harness.cables.find((c) => c.id === id)];
   if (end) return <EndPanel key={key} {...props} end={end} />;
@@ -64,6 +65,20 @@ export function HarnessRail(props: RailProps) {
   if (bundle) return <BundlePanel key={key} {...props} bundle={bundle} />;
   if (cable) return <CablePanel key={key} {...props} cable={cable} />;
   return <HarnessPanel key={harness.id} {...props} />;
+}
+
+function ManyPanel({ harness, selected, canEdit, onSelect, onDelete }: RailProps) {
+  return (
+    <>
+      <Head name={`${selected.length} selected`} onDelete={canEdit ? () => onDelete(selected) : undefined} />
+      <Section>
+        {selected.map((id) => {
+          const [end, node, bundle] = [endOf(harness, id), nodeOf(harness, id), harness.bundles.find((b) => b.id === id)];
+          return <Item key={id} code={designator(id)} onClick={() => onSelect([id])} detail={bundle ? length(bundle.lengthMm ?? null) : null}>{end ? endTitle(end) : node ? NODE_NAMES[node.kind] : bundle ? `${designator(bundle.a)} – ${designator(bundle.b)}` : "Cable"}</Item>;
+        })}
+      </Section>
+    </>
+  );
 }
 
 function HarnessPanel({ document, harness, canEdit, onSelect, onApply, onOpenLink, onDeleteHarness }: RailProps) {
@@ -277,8 +292,6 @@ function EndPanel(props: RailProps & { end: ViewEnd }) {
     </>
   );
 }
-
-const COVERINGS = ["braid", "heat-shrink", "sleeve", "tape", "boot"];
 
 function NodePanel({ harness, node, canEdit, onSelect, onApply, onDelete }: RailProps & { node: ViewNode }) {
   const set = (patch: object) => onApply([setItems(harness, "nodes", [node.id], patch)]);

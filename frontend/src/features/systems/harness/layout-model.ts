@@ -1,7 +1,7 @@
 /** The harness as it is laid out: its ends, branches and inner parts as places, and the bundles between them. */
 import type { Op, SystemDocument, ViewBundle, ViewEnd, ViewHarness, ViewNode } from "../api";
 import { numberer } from "./edits";
-import { items, setItems } from "./model";
+import { items } from "./model";
 import type { Point } from "./geometry";
 
 export interface Place extends Point { id: string; end?: ViewEnd; node?: ViewNode; assembly: number }
@@ -49,6 +49,32 @@ export function unrouted(h: ViewHarness): { a: string; b: string; wires: string[
   return [...runs.values()];
 }
 
+/** The bundles from one place to another, in order. They are a tree, so there is one way at most. */
+export function routes(bundles: Pick<ViewBundle, "id" | "a" | "b">[]): (a: string, b: string) => string[] {
+  const from = new Map<string, { to: string; id: string }[]>();
+  for (const { id, a, b } of bundles) {
+    from.set(a, [...(from.get(a) ?? []), { to: b, id }]);
+    from.set(b, [...(from.get(b) ?? []), { to: a, id }]);
+  }
+  const trees = new Map<string, Map<string, { back: string; id: string }>>();
+  return (a, b) => {
+    let tree = trees.get(a);
+    if (!tree) {
+      tree = new Map([[a, { back: a, id: "" }]]);
+      for (const [here] of tree) for (const { to, id } of from.get(here) ?? []) if (!tree.has(to)) tree.set(to, { back: here, id });
+      trees.set(a, tree);
+    }
+    const out: string[] = [];
+    for (let at = b; at !== a;) {
+      const step = tree.get(at);
+      if (!step) return [];
+      out.unshift(step.id);
+      at = step.back;
+    }
+    return out;
+  };
+}
+
 /** Whether bundles already lead from `a` to `b`. */
 export function joined(bundles: Pick<ViewBundle, "a" | "b">[], a: string, b: string): boolean {
   const seen = new Set([a]);
@@ -92,20 +118,4 @@ export function startOps(document: SystemDocument, h: ViewHarness): Op[] {
     ...(branches.length ? [items(h, "nodes", branches)] : []), ...(bundles.length ? [items(h, "bundles", bundles)] : []),
     ...(Object.keys(layout).length ? [{ op: "set-layout", items: layout }] : []),
   ];
-}
-
-/** A branch, put into `bundle` when one is given. Its two parts then have no length: nobody has said where it sits. */
-export function branchOps(document: SystemDocument, h: ViewHarness, bundle: ViewBundle | null, at: Point): { ops: Op[]; id: string } {
-  const id = numberer(document, h.id)("nodes", "branch");
-  return {
-    id,
-    ops: [
-      items(h, "nodes", [{ id, kind: "branch" }]),
-      ...(bundle ? [
-        setItems(h, "bundles", [bundle.id], { b: id, lengthMm: null }),
-        items(h, "bundles", [{ a: id, b: bundle.b, ...(bundle.coverings ? { coverings: bundle.coverings } : {}) }]),
-      ] : []),
-      { op: "set-layout", items: { [`${h.id}/${id}`]: { lx: Math.round(at.x), ly: Math.round(at.y) } } },
-    ],
-  };
 }

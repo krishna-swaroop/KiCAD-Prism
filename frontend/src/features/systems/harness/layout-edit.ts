@@ -1,0 +1,271 @@
+/**
+ * Shaping the harness: runs drawn, moved, merged and split. A draft holds the bundles as they will be, and gives
+ * the ops that make them so. The bundles stay a tree, so a run drawn to somewhere already joined moves there.
+ */
+import type { Bundle, Fitting, Op, SystemDocument, ViewHarness } from "../api";
+import { numberer } from "./edits";
+import type { Point } from "./geometry";
+import { joined, places, unrouted, type Place } from "./layout-model";
+import { girth } from "./loom";
+import { designator, items, setItems } from "./model";
+
+/** Where a run starts or ends: a place, a point along a bundle, or the empty board. */
+export type Spot = { place: string } | { bundle: string; at: Point } | { board: Point };
+export type Plan = { ops: Op[]; id: string } | { error: string };
+
+const far = (b: Pick<Bundle, "a" | "b">, id: string) => (b.a === id ? b.b : b.a);
+const between = (p: Point, q: Point, t: number): Point => ({ x: Math.round(p.x + (q.x - p.x) * t), y: Math.round(p.y + (q.y - p.y) * t) });
+const distance = (p: Point, q: Point) => Math.hypot(p.x - q.x, p.y - q.y);
+
+/** How far along `p`–`q` the point nearest to `at` lies, 0 to 1. */
+function along(p: Point, q: Point, at: Point): number {
+  const size = (q.x - p.x) ** 2 + (q.y - p.y) ** 2;
+  return size ? Math.min(1, Math.max(0, ((at.x - p.x) * (q.x - p.x) + (at.y - p.y) * (q.y - p.y)) / size)) : 0;
+}
+
+/** What lies under `at`, within `slack` of it. */
+export function landing(all: Place[], h: ViewHarness, at: Point, slack: number): Spot {
+  const place = all.map((p) => ({ id: p.id, d: distance(p, at) - (p.end ? 34 : 14) })).filter((p) => p.d <= slack).sort((p, q) => p.d - q.d)[0];
+  if (place) return { place: place.id };
+  const where = new Map(all.map((p) => [p.id, p]));
+  const run = h.bundles.flatMap((b) => {
+    const [p, q] = [where.get(b.a), where.get(b.b)];
+    if (!p || !q) return [];
+    const on = between(p, q, along(p, q, at));
+    return [{ id: b.id, on, d: distance(on, at) - girth(b) / 2 }];
+  }).filter((r) => r.d <= slack).sort((p, q) => p.d - q.d)[0];
+  return run ? { bundle: run.id, at: run.on } : { board: at };
+}
+
+/** The coverings of two runs made one: each covers what it covered before. */
+function together(p: Bundle, q: Bundle): Fitting[] | undefined {
+  const cut = (b: Bundle, f: Fitting) => f.lengthMm ?? b.lengthMm;
+  const rest = [...(q.coverings ?? [])];
+  const out = (p.coverings ?? []).map((f) => {
+    const i = rest.findIndex((x) => x.kind === f.kind && x.part === f.part);
+    const [twin] = i < 0 ? [] : rest.splice(i, 1);
+    if (twin && f.lengthMm === undefined && twin.lengthMm === undefined) return f;
+    const [x, y] = [cut(p, f), twin ? cut(q, twin) : 0];
+    return { ...f, lengthMm: x === undefined || y === undefined ? undefined : x + y };
+  });
+  const all = [...out, ...rest.map((f) => ({ ...f, lengthMm: cut(q, f) }))];
+  return all.length ? all : undefined;
+}
+const sum = (p?: number, q?: number) => (p === undefined || q === undefined ? undefined : p + q);
+
+export function layoutDraft(document: SystemDocument, h: ViewHarness) {
+  const next = numberer(document, h.id);
+  const own = document.harnesses?.find((x) => x.id === h.id);
+  const before = own?.bundles ?? [];
+  const where = new Map<string, Point>(places(document, h).map((p) => [p.id, { x: p.x, y: p.y }]));
+  const [added, gone, moved] = [new Set<string>(), new Set<string>(), new Set<string>()];
+  let legs: Bundle[] = before.map((b) => ({ ...b }));
+
+  const isEnd = (id: string) => h.ends.some((e) => e.id === id);
+  const at = (id: string) => legs.filter((b) => b.a === id || b.b === id);
+  const change = (id: string, patch: Partial<Bundle>) => { legs = legs.map((b) => (b.id === id ? { ...b, ...patch } : b)); };
+  const branch = (p: Point) => {
+    const id = next("nodes", "branch");
+    added.add(id); moved.add(id);
+    where.set(id, { x: Math.round(p.x), y: Math.round(p.y) });
+    return id;
+  };
+  const add = (a: string, b: string, extra: Partial<Bundle> = {}) => { const id = next("bundles"); legs.push({ id, a, b, ...extra }); return id; };
+
+  /** Cuts a run in two at `p`. A typed length is shared out by where the cut is, so the whole stays as it was. */
+  const cut = (bundle: string, p: Point, id = branch(p)) => {
+    const leg = legs.find((b) => b.id === bundle)!;
+    const [from, to] = [where.get(leg.a)!, where.get(leg.b)!];
+    const t = Math.min(0.95, Math.max(0.05, along(from, to, p)));
+    where.set(id, between(from, to, t));
+    moved.add(id);
+    const share = (mm: number | undefined): [number | undefined, number | undefined] => {
+      if (mm === undefined) return [undefined, undefined];
+      const first = mm < 2 ? mm / 2 : Math.min(mm - 1, Math.max(1, Math.round(mm * t)));
+      return [first, mm - first];
+    };
+    const parts = (side: 0 | 1) => leg.coverings?.map((f) => ({ ...f, lengthMm: share(f.lengthMm)[side] }));
+    add(id, leg.b, { lengthMm: share(leg.lengthMm)[1], coverings: parts(1) });
+    change(leg.id, { b: id, lengthMm: share(leg.lengthMm)[0], coverings: parts(0) });
+    return id;
+  };
+  const resolve = (spot: Spot) => ("place" in spot ? spot.place : "bundle" in spot ? cut(legs.find((b) => b.id === spot.bundle)!.id, spot.at) : branch(spot.board));
+
+  const path = (a: string, b: string): Bundle[] | null => {
+    const from = new Map<string, Bundle | null>([[a, null]]);
+    const queue = [a];
+    while (queue.length) {
+      const here = queue.shift()!;
+      if (here === b) {
+        const out: Bundle[] = [];
+        for (let id = b, leg = from.get(id); leg; id = far(leg, id), leg = from.get(id)) out.unshift(leg);
+        return out;
+      }
+      for (const leg of at(here)) if (!from.has(far(leg, here))) { from.set(far(leg, here), leg); queue.push(far(leg, here)); }
+    }
+    return null;
+  };
+
+  /** Takes out a bare branch that no longer branches. */
+  const heal = (id: string) => {
+    const node = h.nodes.find((n) => n.id === id);
+    if (isEnd(id) || (node ? node.kind !== "branch" || node.coverings?.length || node.label : !added.has(id))) return;
+    const on = at(id);
+    if (on.length > 2) return;
+    gone.add(id);
+    if (on.length === 2) {
+      const [p, q] = on;
+      legs = legs.filter((b) => b !== q);
+      change(p.id, { [p.a === id ? "a" : "b"]: far(q, id), lengthMm: sum(p.lengthMm, q.lengthMm), coverings: together(p, q) });
+    } else if (on.length === 1) {
+      legs = legs.filter((b) => b !== on[0]);
+      heal(far(on[0], id));
+    }
+  };
+
+  /** Runs that do not meet are gathered into one trunk, each parting from it at both ends. */
+  const gather = (runs: Bundle[], middle?: Point): { id: string } => {
+    const [first, ...rest] = runs;
+    // Every run is read the way round that lies along the first.
+    const ways = [{ run: first, from: first.a, to: first.b }, ...rest.map((run) => {
+      const [p, q, a, b] = [first.a, first.b, run.a, run.b].map((id) => where.get(id)!);
+      return distance(p, a) + distance(q, b) <= distance(p, b) + distance(q, a) ? { run, from: run.a, to: run.b } : { run, from: run.b, to: run.a };
+    })];
+    const mean = (ids: string[]) => ({ x: ids.reduce((n, id) => n + where.get(id)!.x, 0) / ids.length, y: ids.reduce((n, id) => n + where.get(id)!.y, 0) / ids.length });
+    const [start, end] = [mean(ways.map((w) => w.from)), mean(ways.map((w) => w.to))];
+    const shift = middle ? { x: middle.x - (start.x + end.x) / 2, y: middle.y - (start.y + end.y) / 2 } : { x: 0, y: 0 };
+    const spot = (t: number) => { const p = between(start, end, t); return { x: p.x + shift.x, y: p.y + shift.y }; };
+    const [near, away] = [branch(spot(0.3)), branch(spot(0.7))];
+    const known = runs.every((b) => b.lengthMm !== undefined) ? Math.floor(Math.min(...runs.map((b) => b.lengthMm!)) * 0.4) : 0;
+    const trunk = add(near, away, known ? { lengthMm: known } : {});
+    for (const { run, from, to } of ways) {
+      const left = known ? run.lengthMm! - known : undefined;
+      const half = left === undefined ? undefined : Math.round(left / 2);
+      change(run.id, { a: from, b: near, lengthMm: half });
+      add(away, to, { lengthMm: left === undefined ? undefined : left - half!, ...(run.coverings ? { coverings: run.coverings.map((f) => ({ ...f, lengthMm: undefined })) } : {}) });
+    }
+    return { id: trunk };
+  };
+  const apart = (runs: Bundle[]) => runs.every((b, i) => runs.slice(0, i).every((o) => !path(o.a, b.a)));
+
+  const draft = {
+    /** Draws a run. An end that is joined already leaves where it was; its wires follow. */
+    connect(from: Spot, to: Spot, via: Point[] = []): { error: string } | { id: string } {
+      if ("place" in from && "board" in to && isEnd(from.place) && at(from.place).length) return { error: "Drop on a bundle or a connector" };
+      if ("bundle" in from && "bundle" in to && !via.length) {
+        const runs = [to, from].map((s) => legs.find((b) => b.id === s.bundle)!);
+        if (runs[0] !== runs[1] && apart(runs)) return gather(runs, to.at);
+      }
+      const a = resolve(from);
+      const b = resolve(to);
+      if (a === b) return { error: "Same place" };
+      const way = path(a, b);
+      if (way && way.length === 1 && !via.length) return { error: "Already joined" };
+      if (way && isEnd(a) && isEnd(b)) return { error: `${designator(a)} already runs to ${designator(b)}` };
+      const mover = way && !isEnd(a) && isEnd(b) ? b : a;
+      const stops = [a, ...via.map(branch), b];
+      if (mover === b) stops.reverse();
+      const old = way && (mover === a ? way[0] : way[way.length - 1]);
+      let id = "";
+      stops.slice(1).forEach((stop, i) => {
+        if (old && i === 0) { change(old.id, { a: mover, b: stop, lengthMm: undefined }); id = old.id; }
+        else { const made = add(stops[i], stop); id ||= made; }
+      });
+      if (old && !stops.includes(far(old, mover))) heal(far(old, mover));
+      return { id };
+    },
+    /** A branch in a run, or on the empty board. */
+    branch(spot: Spot): { error: string } | { id: string } {
+      return "place" in spot ? { error: `${designator(spot.place)} is here` } : { id: resolve(spot) };
+    },
+    /** Puts an inner part that is on no bundle into one. */
+    seat: (id: string, bundle: string, p: Point) => ({ id: cut(bundle, p, id) }),
+    /** Runs that leave the same place share its first stretch. */
+    merge(ids: string[]): { error: string } | { id: string } {
+      const picked = [...new Set(ids.flatMap((id) => { const on = at(id); return isEnd(id) && on.length === 1 ? [on[0].id] : [id]; }))]
+        .flatMap((id) => legs.filter((b) => b.id === id));
+      if (picked.length < 2) return { error: "Select two bundles or connectors" };
+      if (apart(picked)) return gather(picked);
+      const shared = [picked[0].a, picked[0].b].find((p) => picked.every((b) => b.a === p || b.b === p));
+      if (!shared) return { error: "These bundles do not meet" };
+      if (at(shared).length === picked.length && !isEnd(shared)) return { error: "Nothing else leaves here" };
+      const start = where.get(shared)!;
+      const others = picked.map((b) => where.get(far(b, shared))!);
+      const middle = { x: others.reduce((n, p) => n + p.x, 0) / others.length, y: others.reduce((n, p) => n + p.y, 0) / others.length };
+      const id = branch(between(start, middle, 0.45));
+      const lengths = picked.map((b) => b.lengthMm);
+      const known = lengths.every((mm) => mm !== undefined) ? Math.floor(Math.min(...(lengths as number[])) * 0.45) : 0;
+      for (const b of picked) change(b.id, { [b.a === shared ? "a" : "b"]: id, lengthMm: known ? b.lengthMm! - known : undefined });
+      add(shared, id, known ? { lengthMm: known } : {});
+      // With every run gone from it, the old branch is only a join in the longer stretch.
+      heal(shared);
+      return { id: at(id).find((b) => !picked.some((p) => p.id === b.id))!.id };
+    },
+    /** The runs that share a stretch each go their own way from its start. */
+    split(bundle: string): { error: string } | { id: string } {
+      const leg = legs.find((b) => b.id === bundle);
+      const open = leg ? [leg.b, leg.a].filter((id) => (h.nodes.find((n) => n.id === id)?.kind ?? "") === "branch") : [];
+      const node = open.sort((p, q) => at(p).length - at(q).length)[0];
+      if (!leg || !node || at(node).length < 3) return { error: "Nothing branches off this bundle" };
+      const keep = far(leg, node);
+      for (const b of at(node)) if (b.id !== leg.id) change(b.id, { [b.a === node ? "a" : "b"]: keep, lengthMm: sum(b.lengthMm, leg.lengthMm) });
+      legs = legs.filter((b) => b.id !== leg.id);
+      gone.add(node);
+      return { id: keep };
+    },
+    /** Joins up whatever wires still run between places no bundle links. */
+    route() {
+      for (const { a, b } of unrouted(h).sort((p, q) => q.wires.length - p.wires.length)) {
+        if (joined(legs, a, b)) continue;
+        const [loose, to] = at(a).length ? [b, a] : [a, b];
+        const tree = new Set([to]);
+        for (const id of tree) for (const leg of at(id)) tree.add(far(leg, id));
+        const p = where.get(loose)!;
+        const spots = legs.filter((leg) => tree.has(leg.a)).map((leg) => {
+          const [from, end] = [where.get(leg.a)!, where.get(leg.b)!];
+          const on = between(from, end, Math.min(0.75, Math.max(0.25, along(from, end, p))));
+          return { leg, on, d: distance(on, p) };
+        });
+        const branches = [...tree].filter((id) => added.has(id) || h.nodes.some((n) => n.id === id && n.kind === "branch"));
+        const near = branches.map((id) => ({ id, d: distance(where.get(id)!, p) })).sort((x, y) => x.d - y.d)[0];
+        const run = spots.sort((x, y) => x.d - y.d)[0];
+        if (near && (!run || near.d < run.d * 1.6)) add(loose, near.id);
+        else if (run) add(loose, cut(run.leg.id, run.on));
+        else add(loose, to);
+      }
+    },
+    /** The changes, in an order the engine takes one at a time: a run that moves is lifted before it is put back. */
+    ops(): Op[] {
+      const bare = (b: Bundle) => JSON.parse(JSON.stringify(b)) as Bundle;
+      const now = new Map(legs.map((b) => [b.id, bare(b)]));
+      const was = new Map(before.map((b) => [b.id, b]));
+      const lifted = before.filter((b) => { const to = now.get(b.id); return !to || to.a !== b.a || to.b !== b.b; });
+      const nodes = [...added].filter((id) => !gone.has(id));
+      const dropped = [...gone].filter((id) => !added.has(id));
+      const back = lifted.flatMap((b) => now.get(b.id) ?? []);
+      const fresh = [...now.values()].filter((b) => !was.has(b.id));
+      const edited = before.filter((b) => !lifted.includes(b) && JSON.stringify(bare(b)) !== JSON.stringify(now.get(b.id)));
+      const layout = Object.fromEntries([...moved].filter((id) => !gone.has(id)).map((id) => {
+        const p = where.get(id)!;
+        return [`${h.id}/${id}`, { ...document.layout?.[`${h.id}/${id}`], lx: p.x, ly: p.y }];
+      }));
+      return [
+        ...(nodes.length ? [items(h, "nodes", nodes.map((id) => ({ id, kind: "branch" })))] : []),
+        ...(lifted.length ? [{ op: "remove-harness-items", harness: h.id, list: "bundles", ids: lifted.map((b) => b.id) }] : []),
+        ...edited.map((b) => { const { lengthMm = null, coverings = null } = now.get(b.id)!; return setItems(h, "bundles", [b.id], { lengthMm, coverings }); }),
+        ...(back.length ? [{ ...items(h, "bundles", back), restore: true }] : []),
+        ...(fresh.length ? [items(h, "bundles", fresh)] : []),
+        ...(dropped.length ? [{ op: "remove-harness-items", harness: h.id, list: "nodes", ids: dropped }] : []),
+        ...(Object.keys(layout).length ? [{ op: "set-layout", items: layout }] : []),
+      ];
+    },
+  };
+  return draft;
+}
+
+/** One edit of the layout, ready to preview or store. */
+export function planned(document: SystemDocument, h: ViewHarness, edit: (draft: ReturnType<typeof layoutDraft>) => { error: string } | { id: string }): Plan {
+  const draft = layoutDraft(document, h);
+  const result = edit(draft);
+  return "error" in result ? result : { id: result.id, ops: draft.ops() };
+}

@@ -129,13 +129,16 @@ export function SystemPage({ user }: { user: User | null }) {
     openHarness(id);
   };
   const pickTool = (next: SheetTool) => { setPlacing(null); setTool(next); };
-  const edits = (run: () => void) => () => { if (canEdit && !harness) run(); };
+  const edits = (run: () => void) => () => { if (canEdit) run(); };
   useHotkeys([
-    { combo: "v", handler: () => pickTool("select") },
-    { combo: "w", handler: edits(() => pickTool("link")) },
-    { combo: "b", handler: edits(() => pickTool("mate")) },
-    { combo: "e", handler: edits(() => pickTool("export")) },
-    { combo: "a", handler: edits(() => setAdding(true)) },
+    // The harness has tools of its own, on some of the same keys.
+    ...(harness ? [] : [
+      { combo: "v", handler: () => pickTool("select") },
+      { combo: "w", handler: edits(() => pickTool("link")) },
+      { combo: "b", handler: edits(() => pickTool("mate")) },
+      { combo: "e", handler: edits(() => pickTool("export")) },
+      { combo: "a", handler: edits(() => setAdding(true)) },
+    ]),
     { combo: "mod+f", handler: () => setFinding(true) },
     { combo: "f", handler: () => setFit((n) => n + 1) },
     { combo: "shift+f", handler: () => setZoom((n) => n + 1) },

@@ -63,8 +63,10 @@ export function undoHarnessOps(changes: HarnessChange[]): { before: Op[]; after:
     }
     // Connector ends come and go with the links.
     const linked = (c: HarnessChange) => ((c.before ?? c.after) as HarnessEnd).kind === "connector";
-    const back = (list: HarnessList) => of(list).filter((c) => c.after === undefined && !(list === "ends" && linked(c)));
-    const out = (list: HarnessList) => of(list).filter((c) => c.before === undefined && !(list === "ends" && linked(c)));
+    // A run that moved is lifted and put back, since on the way it could close a loop.
+    const ran = (c: HarnessChange) => { const [p, q] = [c.before, c.after] as (Fields | undefined)[]; return c.list.endsWith("/bundles") && !!p && !!q && (p.a !== q.a || p.b !== q.b); };
+    const back = (list: HarnessList) => of(list).filter((c) => (c.after === undefined || ran(c)) && !(list === "ends" && linked(c)));
+    const out = (list: HarnessList) => of(list).filter((c) => (c.before === undefined || ran(c)) && !(list === "ends" && linked(c)));
     const add = (list: HarnessList) => {
       const items = back(list).map((c) => c.before);
       if (items.length) after.push({ op: "add-harness-items", harness, list, items, restore: true });
@@ -72,7 +74,7 @@ export function undoHarnessOps(changes: HarnessChange[]): { before: Op[]; after:
     const remove = (list: HarnessList) => {
       const ids = out(list).map((c) => c.id);
       if (ids.length) after.push({ op: "remove-harness-items", harness, list, ids });
-      gone.push(...ids.map((id) => `${harness}/${id}`));
+      gone.push(...out(list).filter((c) => !ran(c)).map((c) => `${harness}/${c.id}`));
     };
     remove("wires"); remove("bundles");
     if (meta) {
@@ -88,7 +90,7 @@ export function undoHarnessOps(changes: HarnessChange[]): { before: Op[]; after:
     for (const list of HARNESS_LISTS) {
       const groups = new Map<string, { set: Fields; ids: string[] }>();
       for (const c of of(list)) {
-        if (c.before === undefined || c.after === undefined) continue;
+        if (c.before === undefined || c.after === undefined || ran(c)) continue;
         const set = patch(c.after as Fields, c.before as Fields);
         const group = groups.get(text(set)) ?? { set, ids: [] };
         group.ids.push(c.id);

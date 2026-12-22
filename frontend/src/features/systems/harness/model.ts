@@ -10,6 +10,7 @@ export const WIRE_COLOURS: Record<string, string> = {
   violet: "#8a3fc4", grey: "#8c9196", white: "#fafafa", pink: "#f08cb4", tan: "#cfae82",
 };
 
+export const COVERINGS = ["braid", "heat-shrink", "sleeve", "tape", "boot"];
 export const NODE_NAMES: Record<NodeKind, string> = { branch: "Branch", splice: "Splice", resistor: "Resistor", diode: "Diode" };
 export const END_NAMES: Record<EndKind, string> = { connector: "Connector", inline: "Inline connector", terminal: "Terminal", lead: "Flying lead" };
 /** The sides a wire can take on a two-ended part. */
@@ -169,6 +170,14 @@ export function deleteOps(h: ViewHarness, ids: string[]): { ops: Op[] } | { erro
   for (const id of holders) {
     const here = bundles.filter((b) => b.a === id || b.b === id);
     if (here.length === 0) continue;
+    const fold = here.map((b) => ({ b, to: b.a === id ? b.b : b.a })).find(({ to }) => nodeOf(h, to)?.kind === "branch" && !picked.has(to));
+    if (here.length > 2 && fold && nodeOf(h, id)?.kind === "branch") {
+      bundles = bundles.filter((b) => b !== fold.b).map((b) => (here.includes(b) ? {
+        ...b, [b.a === id ? "a" : "b"]: fold.to, lengthMm: b.lengthMm !== undefined && fold.b.lengthMm !== undefined ? b.lengthMm + fold.b.lengthMm : undefined,
+      } : b));
+      dropped.add(fold.b.id);
+      continue;
+    }
     if (here.length > 2) return { error: `${designator(id)} has ${here.map((b) => designator(b.id)).join(", ")}` };
     const [keep, drop] = here;
     if (drop) {

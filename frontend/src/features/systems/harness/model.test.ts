@@ -5,6 +5,7 @@ import { fitView } from "../use-system";
 import { preview } from "../working-copy";
 import { curve, groupMarks, wiringGeometry } from "./geometry";
 import { loom, stack } from "./loom";
+import { landing, layoutDraft, planned } from "./layout-edit";
 import { facings, joined, places, startOps, unrouted } from "./layout-model";
 import { deleteOps, groupOps, insertOps, netsDiffer, parsePoint, refusal } from "./model";
 import { pasteRows } from "./table-edits";
@@ -137,4 +138,91 @@ it("stacks what is fitted to a connector behind its housing", () => {
   const [c1, c2] = places(BASE, h);
   expect(stack(c1)).toEqual([{ kind: "backshell", from: 0, to: 22 }, { kind: "boot", from: 22, to: 48 }]);
   expect(stack(c2)).toEqual([]);
+});
+
+/** Four ends: c1 and c3 share a trunk that parts to c2 and c4. */
+const FOUR = preview(BASE, [
+  link("l2", "a", "c"), link("l3", "b", "d"), { op: "set-harness", id: "h1", links: ["l1", "l2", "l3"] },
+  add("nodes", [{ id: "bp1", kind: "branch" }, { id: "bp2", kind: "branch" }]),
+  add("bundles", [
+    { id: "b1", a: "c1", b: "bp1", lengthMm: 100 }, { id: "b2", a: "c3", b: "bp1", lengthMm: 80 }, { id: "b3", a: "bp1", b: "bp2", lengthMm: 200, coverings: [{ kind: "braid", lengthMm: 100 }] },
+    { id: "b4", a: "bp2", b: "c2", lengthMm: 60 }, { id: "b5", a: "bp2", b: "c4", lengthMm: 50 },
+  ]),
+  { op: "set-layout", items: Object.fromEntries(([["c1", 0, 0], ["c3", 0, 200], ["bp1", 100, 100], ["bp2", 300, 100], ["c2", 400, 0], ["c4", 400, 200]] as const).map(([id, lx, ly]) => [`h1/${id}`, { lx, ly }])) },
+]);
+type Edit = Parameters<typeof planned>[2];
+const tree = (doc: SystemDocument) => shown(doc).bundles.map((b) => `${[b.a, b.b].sort().join("-")} ${b.lengthMm ?? "?"}`).sort();
+/** Applies the edit one op at a time, as the engine does, and fails where the bundles would close a loop. */
+function shaped(edit: Edit, from = FOUR): SystemDocument {
+  const plan = planned(from, shown(from), edit);
+  if ("error" in plan) throw new Error(plan.error);
+  return plan.ops.reduce((doc, op) => {
+    const next = preview(doc, [op]);
+    const { bundles = [], ends = [], nodes = [] } = next.harnesses![0];
+    bundles.forEach((b, i) => expect(joined(bundles.slice(0, i), b.a, b.b)).toBe(false));
+    const known = new Set([...ends, ...nodes].map((x) => x.id));
+    for (const b of bundles) expect([known.has(b.a), known.has(b.b)]).toEqual([true, true]);
+    return next;
+  }, from);
+}
+
+it("moves a connector to another bundle, keeping the lengths it does not touch", () => {
+  const moved = shaped((d) => d.connect({ place: "c4" }, { bundle: "b1", at: { x: 25, y: 25 } }));
+  // The branch it left no longer branches, so its two runs are one again.
+  expect(tree(moved)).toEqual(["bp1-bp3 75", "bp1-c2 260", "bp1-c3 80", "bp3-c1 25", "bp3-c4 ?"].sort());
+});
+
+it("cuts a bundle without losing length or covering, and deleting the branch puts it back", () => {
+  const cut = shaped((d) => d.branch({ bundle: "b3", at: { x: 150, y: 100 } }));
+  expect(tree(cut)).toEqual(["bp1-bp3 50", "bp2-bp3 150", "bp1-c1 100", "bp1-c3 80", "bp2-c2 60", "bp2-c4 50"].sort());
+  expect(shown(cut).bundles.flatMap((b) => b.coverings ?? []).reduce((n, c) => n + c.lengthMm!, 0)).toBe(100);
+  const back = deleteOps(shown(cut), ["bp3"]);
+  expect(tree(after2(back, cut))).toEqual(tree(FOUR));
+});
+const after2 = (result: ReturnType<typeof deleteOps>, from: SystemDocument) => preview(from, "ops" in result ? result.ops : []);
+
+it("merges runs into one stretch and splits them again, end to end the same length", () => {
+  const one = shaped((d) => d.split("b3"));
+  expect(tree(one)).toEqual(["bp1-c1 100", "bp1-c2 260", "bp1-c3 80", "bp1-c4 250"].sort());
+  const merged = shaped((d) => d.merge(["c2", "c4"]), one);
+  expect(tree(merged)).toEqual(["bp1-bp3 112", "bp3-c2 148", "bp3-c4 138", "bp1-c1 100", "bp1-c3 80"].sort());
+  expect(tree(after2(deleteOps(shown(FOUR), ["bp2"]), FOUR))).toEqual(tree(one));
+  // Merging everything that leaves a branch moves the split along, with no idle branch left behind.
+  expect(tree(shaped((d) => d.merge(["b4", "b5"])))).toEqual(["bp1-bp3 222", "bp3-c2 38", "bp3-c4 28", "bp1-c1 100", "bp1-c3 80"].sort());
+});
+
+it("gathers runs that do not meet into one trunk, by Merge or by dropping one on the other", () => {
+  const two = preview(BASE, [
+    link("l2", "a", "c"), link("l3", "d", "e"), { op: "set-harness", id: "h1", links: ["l1", "l3"] },
+    add("bundles", [{ id: "b1", a: "c1", b: "c2", lengthMm: 200 }, { id: "b2", a: "c4", b: "c3", lengthMm: 300 }]),
+    { op: "set-layout", items: { "h1/c1": { lx: 0, ly: 0 }, "h1/c2": { lx: 400, ly: 0 }, "h1/c3": { lx: 0, ly: 200 }, "h1/c4": { lx: 400, ly: 200 } } },
+  ]);
+  const trunk = ["bp1-bp2 80", "bp1-c1 60", "bp1-c3 110", "bp2-c2 60", "bp2-c4 110"].sort();
+  expect(tree(shaped((d) => d.merge(["b1", "b2"]), two))).toEqual(trunk);
+  expect(tree(shaped((d) => d.connect({ bundle: "b2", at: { x: 200, y: 200 } }, { bundle: "b1", at: { x: 200, y: 0 } }), two))).toEqual(trunk);
+});
+
+it.each<[string, Edit]>([
+  ["Already joined", (d) => d.connect({ place: "c4" }, { place: "bp2" })],
+  ["C1 already runs to C2", (d) => d.connect({ place: "c1" }, { place: "c2" })],
+  ["Drop on a bundle or a connector", (d) => d.connect({ place: "c1" }, { board: { x: 0, y: 500 } })],
+  ["These bundles do not meet", (d) => d.merge(["b1", "b4"])],
+  ["Nothing else leaves here", (d) => d.merge(["b3", "b4", "b5"])],
+])("refuses: %s", (message, edit) => {
+  expect(planned(FOUR, shown(FOUR), edit)).toEqual({ error: message });
+});
+
+it("routes the wires no bundle carries, and carries on from what is there", () => {
+  const bare = preview(FOUR, [add("wires", [{ a: cav("c3", "4"), b: cav("c4", "4") }]), { op: "remove-harness-items", harness: "h1", list: "bundles", ids: ["b5"] }]);
+  expect(unrouted(shown(bare))).toHaveLength(1);
+  const draft = layoutDraft(bare, shown(bare));
+  draft.route();
+  expect(unrouted(shown(preview(bare, draft.ops())))).toEqual([]);
+});
+
+it("finds what is under the cursor", () => {
+  const h = shown(FOUR);
+  expect(landing(places(FOUR, h), h, { x: 200, y: 105 }, 10)).toEqual({ bundle: "b3", at: { x: 200, y: 100 } });
+  expect(landing(places(FOUR, h), h, { x: 395, y: 195 }, 10)).toEqual({ place: "c4" });
+  expect(landing(places(FOUR, h), h, { x: 200, y: 300 }, 10)).toEqual({ board: { x: 200, y: 300 } });
 });
