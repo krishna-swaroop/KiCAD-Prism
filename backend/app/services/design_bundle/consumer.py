@@ -85,6 +85,16 @@ class BundleRead:
             raise KeyError(path)
         return str(member["sha256"])
 
+    def upgraded_from(self, repo_path: str) -> int | None:
+        """The committed file's ``(version N)`` when Prism upgraded it before the parse (bundle-format.md §2.2).
+
+        The members then describe the upgraded file, so its header fields are
+        the worker KiCad's. ``None`` when the file was read as committed.
+        """
+
+        member = self.opened.archive.member(f"sources/{repo_path}") if self.opened.archive is not None else None
+        return ((member or {}).get("source") or {}).get("upgraded_from_version")
+
     def extract(self, paths: Iterable[str]) -> Path:
         """Ready members as files in the verified version directory (§8)."""
 

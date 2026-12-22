@@ -221,6 +221,18 @@ def card_from_bundle(project_id: str, *, requested_by: str = "") -> tuple[dict[s
     return card, headers
 
 
+def kicad_versions_from_bundle(
+    project_id: str, commit: Optional[str], *, requested_by: str = ""
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """The KiCad versions that saved a revision's board and schematic, and the read's response headers."""
+    from app.services.design_bundle import consumer
+
+    read = consumer.bundle_read(
+        "PROJECT_METADATA", project_id, commit, ["projections/project.json"], requested_by=requested_by
+    )
+    member = read.json("projections/project.json") if read.ready("projections/project.json") else {}
+    return project_properties_service.saved_with_from_project_member(member, read.upgraded_from), read.response_headers()
+
 
 def refresh_project_metadata(
     project_id: str,

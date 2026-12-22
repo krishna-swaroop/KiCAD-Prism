@@ -32381,6 +32381,32 @@
         "title": "ProjectIn",
         "type": "object"
       },
+      "ProjectKicadVersions": {
+        "properties": {
+          "pcb": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectSavedWith"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "schematic": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectSavedWith"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "ProjectKicadVersions",
+        "type": "object"
+      },
       "ProjectMoney": {
         "additionalProperties": true,
         "description": "The lines that cost the most for the build, with their share, and what all the others cost.",
@@ -33458,6 +33484,30 @@
           "offset"
         ],
         "title": "ProjectReleases",
+        "type": "object"
+      },
+      "ProjectSavedWith": {
+        "properties": {
+          "formats": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Formats",
+            "type": "array"
+          },
+          "versions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "versions",
+          "formats"
+        ],
+        "title": "ProjectSavedWith",
         "type": "object"
       },
       "ProjectSearchHit": {
@@ -63237,6 +63287,64 @@
           }
         },
         "summary": "Retry the metadata and thumbnail jobs an import could not queue",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/kicad-versions": {
+      "get": {
+        "operationId": "get_project_kicad_versions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "commit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Commit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectKicadVersions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "KiCad versions that saved a revision's PCB and schematic",
         "tags": [
           "projects"
         ]

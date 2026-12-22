@@ -30,6 +30,7 @@ import { HelpMenu } from "@/features/bug-report/help-menu";
 import { LibraryUsageButton } from "@/features/library-usage/library-usage-button";
 import { canOpenSupply } from "@/lib/roles";
 import { BranchSelect, type ProjectBranch } from "./project-detail/branch-select";
+import { KicadVersions } from "./project-detail/kicad-versions";
 import { ProjectActionsMenu } from "./project-detail/project-actions-menu";
 import { ProjectMobileNav, ProjectSidebar, projectNavItems } from "./project-detail/project-nav";
 import { RevisionBanner } from "./project-detail/revision-banner";
@@ -531,8 +532,9 @@ export function ProjectDetailPage({ user }: { user: User | null }) {
                         >
                             <ErrorBoundary label="the project overview" resetKeys={[projectId, activeCommit, refreshKey]}>
                                 <div className="space-y-6">
-                                    <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
                                         <span>Last updated: {projectLastUpdated(project)}</span>
+                                        {projectId && <KicadVersions projectId={projectId} commit={activeCommit} />}
                                     </div>
                                     {readme ? (
                                         <Suspense fallback={<div className="text-sm text-muted-foreground">Loading README...</div>}>
