@@ -1,6 +1,6 @@
 ---
 title: Check power integrity (experimental)
-description: Set up a board's power tree in Simulation Studio, run its checks, and read the voltage drop, impedance, decoupling, droop and temperature of each load and part against its limits.
+description: Set up a board's power tree in Simulation Studio, run its checks, and read the voltage drop, impedance, decoupling, droop and temperature of each load and part against its limits, and the hot loop of each switching converter.
 sidebar:
   order: 11
 ---
@@ -16,6 +16,8 @@ rails and loads) and answers these questions from it:
 - **Decoupling**: which capacitors matter, and which set would do?
 - **Droop**: how far does the voltage dip when a load's current steps?
 - **Thermal**: how hot do the parts and the board get?
+- **Converter layout**: how tight is each switching converter's hot loop, and
+  which capacitor carries its current?
 
 Each tab shows the verdicts and the findings, with the curves and the board
 behind them. A finding can hold fixes with their predicted effect. They are
@@ -83,8 +85,8 @@ The **Overview** tab shows the power tree as a canvas.
 - **Sign-off** shows whether the board passes; see
   [Sign off the board](#sign-off-the-board).
 - **Missing** lists each question (DC drop, impedance, decoupling, droop,
-  thermal and sign-off), whether the tree can answer it, and the facts it still
-  needs. Select a question to see only its facts, and a fact to open its field.
+  thermal, converter layout and sign-off), whether the tree can answer it, and
+  the facts it still needs. Select a question to see only its facts, and a fact to open its field.
   **Accept** takes a value the netlist proposes. A number on an element of the
   canvas counts the facts it lacks.
 - **Board** holds the limits of the whole board, the capacitors a decoupling
@@ -122,9 +124,9 @@ message asking you to run again when it is ready.
 
 **Overview** also shows where the board stands. Each rail and part carries a
 mark for every question that applies to it: **DC** (DC drop), **Z**
-(impedance), **Caps** (decoupling), **Droop** and **Heat** (thermal). Hover a
-mark for its worst margin and the reason. Select it to open that question's tab
-at the rail.
+(impedance), **Caps** (decoupling), **Droop**, **Heat** (thermal) and **Loop**
+(converter layout). Hover a mark for its worst margin and the reason. Select it
+to open that question's tab at the rail.
 
 | State | Meaning |
 |---|---|
@@ -143,7 +145,8 @@ rail, leaves it standing. A change to the copper puts every result out of date.
 The **Sign-off** panel holds the rest:
 
 - The overall state and the number of checks in each state. The board passes
-  only when every check does.
+  only when every check does. A converter's solved loop does not count here: its
+  inductance has no limit to pass.
 - **Findings** from all the runs, the worst first. Select one to open it.
   Findings of a run that is out of date say so.
 - **Assumed values**: every value the results use whose source is
@@ -320,6 +323,29 @@ The **Thermal** tab shows how hot each part and the board get.
 It needs the board's surroundings, entered under **Board** on the **Overview**
 tab.
 
+## Check the converter layout
+
+The **Converter layout** tab shows the hot loop of each switching converter: the
+path the current jumps between when the switches change over. A smaller loop
+rings less and radiates less.
+
+- The list on the left gives each converter's loop inductance, the largest
+  first. There is no limit to compare it with, so it stays **Not judged**.
+- **Findings** names a change that makes the loop at least 5 % smaller, with the
+  predicted inductance: a capacitor on a free footprint, two capacitors
+  exchanged, more vias at the return pads, or a return plane on the next layer.
+- The table shows, for each capacitor, its share of the current, the loop
+  through it alone, the loop without it, and its distance from the switches. The
+  chart shows how the shares move with frequency.
+- The board shows the loop's path and the current density for 1 A in the loop,
+  per net and layer.
+- **Details** shows the inductance and resistance over frequency, and the
+  capacitors that sit on the same nets but not in this loop.
+
+It needs each converter's return pins and switching frequency. Without models of
+the capacitors, the shares follow from the copper alone and exchanging
+capacitors is not tried.
+
 ## Script the studio from the browser
 
 While Simulation Studio is open, the browser console has a
@@ -358,7 +384,8 @@ names in a setup.
 ## Limits
 
 - The impedance sweep starts at 30 kHz.
-- Decoupling, Droop and Thermal need a simulation engine that has them. With an
-  older engine their runs fail.
+- Decoupling, Droop, Thermal and Converter layout need a simulation engine that
+  has them. With an older engine their runs fail.
+- Converter layout looks at buck and boost converters.
 - Prism keeps a limited number of runs per setup and deletes older ones
   automatically. Ask your administrator if you need runs kept longer.
