@@ -32,7 +32,7 @@ from app.services.catalog.kicad_embedded_files import (
     embedded_model_name,
     original_model_name,
 )
-from app.services import kicad_footprint_normalizer
+from app.services import catalog_worker_tasks, kicad_footprint_normalizer
 from app.services.design_bundle import reader
 from app.services.design_bundle.archive import open_archive
 from app.services.design_bundle.consumer import BundleRead
@@ -40,6 +40,7 @@ from app.services.design_bundle.errors import DesignDataFailed, DesignDataPendin
 from app.services.design_bundle.generator import bundle_key
 from app.services.design_bundle.manifest import Readiness
 from app.services.design_bundle.reader import OpenedRevision
+from app.services.job_runtime import JobCancelled
 from app.services.kicad_library_reader import form_end
 from app.services.project_component_asset_extractor import (
     ContentAddressedAssetStager,
@@ -54,6 +55,7 @@ from app.services.project_component_bundle_assets import (
     flatten_symbol_definition,
 )
 from app.services.project_component_import_service import (
+    ScanProgress,
     _merge_proposal,
     _proposal,
     run_project_import_session,
@@ -753,6 +755,73 @@ class ConsumerTests(BundleFixture):
             if call.kwargs.get("status") == "failed"
         ]
         self.assertEqual(len(failed), 1)
+
+    def test_a_scan_normalizes_a_projects_footprints_together(self) -> None:
+        self.sources["demo.kicad_pcb"] = board_text().replace("\t\t(at 10 20)\n", "\t\t(at 10 20 90)\n")
+        self.placements = placements_doc(board_span(self.sources["demo.kicad_pcb"]))
+        opened = self.read().opened
+        batches: list[int] = []
+
+        def normalize(footprints: list) -> list[kicad_footprint_normalizer.NormalizedFootprint]:
+            batches.append(len(footprints))
+            return [
+                kicad_footprint_normalizer.NormalizedFootprint(payload=payload, changed=True, rotated=True)
+                for payload, _ in footprints
+            ]
+
+        with self._session(resolved_commit=COMMIT) as env:
+            with (
+                mock.patch.object(reader, "open_revision", return_value=opened),
+                mock.patch.object(kicad_footprint_normalizer, "normalize_footprints", side_effect=normalize),
+            ):
+                run_project_import_session("session-1")
+        # One call for the project; extraction uses its results.
+        self.assertEqual(batches, [1])
+        proposal = env["catalog"].stage_project_import_proposals.call_args.args[1][0]
+        self.assertIn("footprint_rotation_normalized", {finding["code"] for finding in proposal["findings"]})
+
+    def test_progress_is_reported_before_each_project(self) -> None:
+        opened = self.read().opened
+        seen: list[tuple[int, int, int, str]] = []
+        with self._session(resolved_commit=COMMIT) as env:
+            env["session"]["project_ids"] = ["project-1", "project-2"]
+            with mock.patch.object(reader, "open_revision", return_value=opened):
+                run_project_import_session(
+                    "session-1",
+                    progress_callback=lambda p: seen.append(
+                        (p.projects_scanned, p.projects_total, p.proposals_so_far, p.project_name)
+                    ),
+                )
+        self.assertEqual(seen, [(0, 2, 0, "project-1"), (1, 2, 1, "project-2")])
+
+    def test_a_cancel_between_projects_stops_the_scan_and_is_not_a_failure(self) -> None:
+        def cancel(_progress: object) -> None:
+            raise JobCancelled("Cancellation requested")
+
+        with self._session(resolved_commit=COMMIT) as env, self.assertRaises(JobCancelled):
+            run_project_import_session("session-1", progress_callback=cancel)
+        statuses = [call.kwargs.get("status") for call in env["catalog"].update_project_import_session.call_args_list]
+        self.assertEqual(statuses, ["scanning"])
+        env["catalog"].stage_project_import_proposals.assert_not_called()
+
+    def test_the_job_shows_which_project_is_scanned(self) -> None:
+        context = mock.Mock(payload={"session_id": "session-1"})
+
+        def scan(_session_id: str, *, progress_callback) -> None:
+            progress_callback(ScanProgress(11, 34, 250, "OBC"))
+
+        with (
+            mock.patch.object(catalog_worker_tasks, "run_project_import_session", side_effect=scan),
+            mock.patch.object(catalog_worker_tasks, "catalog_service") as catalog,
+        ):
+            catalog.get_project_import_session.return_value = {"status": "ready", "proposal_count": 250}
+            catalog_worker_tasks.run_project_import(context)
+        step = context.save_checkpoint.call_args_list[1].kwargs
+        self.assertEqual(step["message"], "Scanning project 12/34 (OBC)")
+        self.assertAlmostEqual(step["percent"], 34.1, places=1)
+        self.assertEqual(
+            step["result_patch"], {"projects_scanned": 11, "projects_total": 34, "proposals_so_far": 250}
+        )
 
     def test_no_commit_reads_head(self) -> None:
         opened = self.read().opened

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterable
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
@@ -162,7 +163,9 @@ class ProjectBundleAssetIndex:
         self.stager = stager
         self._archive = read.opened.archive
         self._source_cache: dict[str, bytes | None] = {}
+        self._board_text_cache: dict[str, str] = {}
         self._board_embedded_cache: dict[str, dict[str, dict[str, Any]]] = {}
+        self._normalized: dict[tuple[str, str], kicad_footprint_normalizer.NormalizedFootprint] = {}
 
         occurrences = read.json(OCCURRENCES_PATH)
         placements = read.json(PLACEMENTS_PATH)
@@ -264,7 +267,10 @@ class ProjectBundleAssetIndex:
         board_bytes = self._source_bytes(document_path)
         if board_bytes is None:
             return None, None
-        text = board_bytes.decode("utf-8", errors="ignore")
+        # Once per board: a board is tens of megabytes and has hundreds of parts.
+        text = self._board_text_cache.get(document_path)
+        if text is None:
+            text = self._board_text_cache[document_path] = board_bytes.decode("utf-8", errors="ignore")
         block: str | None = None
         span = (placement or {}).get("sourceSpan") or {}
         offset, length = span.get("offsetBytes"), span.get("lengthBytes")
@@ -388,6 +394,41 @@ class ProjectBundleAssetIndex:
             source_path=document_path,
         )
 
+    @staticmethod
+    def _occurrence_key(occurrence: dict[str, Any]) -> tuple[str, str]:
+        return str(occurrence.get("documentPath") or ""), str(occurrence.get("uuid") or "")
+
+    def _footprint_lib_id(self, component: dict[str, Any], occurrence: dict[str, Any]) -> str:
+        placement = self._placements_by_uuid.get(str(occurrence.get("uuid") or ""))
+        return str((placement or {}).get("libId") or component.get("footprint") or "")
+
+    @staticmethod
+    def _sanitized_board_copy(board_block: str, board_text: str | None, lib_id: str) -> bytes:
+        version = library_header(board_text)[0] if board_text else "20240108"
+        return sanitize_board_footprint(board_block, lib_id, version=version)[1]
+
+    def normalize_footprints(self, components: Iterable[dict[str, Any]]) -> None:
+        """Normalise the board copies of ``components`` together, before they are extracted.
+
+        Optional: ``extract_component_assets`` normalises a copy that is not
+        here, but in a KiCad process of its own.
+        """
+
+        copies: dict[tuple[str, str], tuple[bytes, str]] = {}
+        for component in components:
+            occurrence = self._footprint_occurrence(component, str(component.get("reference") or ""))
+            if occurrence is None or not occurrence.get("uuid"):
+                continue
+            lib_id = self._footprint_lib_id(component, occurrence)
+            document_path, footprint_uuid = key = self._occurrence_key(occurrence)
+            block, text = self._board_footprint(
+                document_path, footprint_uuid, self._placements_by_uuid.get(footprint_uuid)
+            )
+            if lib_id and block is not None:
+                copies[key] = (self._sanitized_board_copy(block, text, lib_id), lib_id.partition(":")[2])
+        results = kicad_footprint_normalizer.normalize_footprints(list(copies.values()))
+        self._normalized.update(zip(copies, results))
+
     def _footprint_and_models(
         self,
         component: dict[str, Any],
@@ -400,7 +441,7 @@ class ProjectBundleAssetIndex:
         footprint_uuid = str(occurrence.get("uuid") or "")
         document_path = str(occurrence.get("documentPath") or "")
         placement = self._placements_by_uuid.get(footprint_uuid)
-        lib_id = str((placement or {}).get("libId") or component.get("footprint") or "")
+        lib_id = self._footprint_lib_id(component, occurrence)
         if not lib_id:
             findings.append(
                 {
@@ -415,11 +456,12 @@ class ProjectBundleAssetIndex:
         board_block, board_text = self._board_footprint(document_path, footprint_uuid, placement)
         board_payload: bytes | None = None
         if board_block is not None:
-            board_version = library_header(board_text)[0] if board_text else "20240108"
-            _, board_payload, _model_paths = sanitize_board_footprint(board_block, lib_id, version=board_version)
-            normalized = kicad_footprint_normalizer.normalize_footprint(board_payload, footprint_name)
-            if normalized.changed:
-                board_payload = normalized.payload
+            normalized = self._normalized.get(self._occurrence_key(occurrence))
+            if normalized is None:
+                normalized = kicad_footprint_normalizer.normalize_footprint(
+                    self._sanitized_board_copy(board_block, board_text, lib_id), footprint_name
+                )
+            board_payload = normalized.payload
             findings.extend(footprint_normalization_findings(reference, normalized))
 
         library = self._footprint_libraries.get(nickname)

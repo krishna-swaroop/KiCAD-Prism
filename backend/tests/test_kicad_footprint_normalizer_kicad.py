@@ -23,6 +23,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -120,6 +121,85 @@ class KicadNormalisationTests(unittest.TestCase):
         second = self._normalize("back_rotated").payload
         self.assertEqual(first, second)
         self.assertNotIn(b"(uuid", first)
+
+
+    def test_a_batch_gives_the_bytes_of_single_runs_in_one_process(self) -> None:
+        names = list(self.copies)
+        single = [self._normalize(name) for name in names]
+        with patch.object(kicad_footprint_normalizer.subprocess, "run", side_effect=subprocess.run) as run:
+            batch = kicad_footprint_normalizer.normalize_footprints([(self.copies[name], "Part") for name in names])
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(batch, single)
+
+    def test_an_unreadable_footprint_does_not_stop_the_batch(self) -> None:
+        broken = b'(footprint "Part"\n\t(at 0 0 90)\n\t(nonsense'
+        good = self.copies["back"]
+        first, bad, last = kicad_footprint_normalizer.normalize_footprints(
+            [(good, "Part"), (broken, "Part"), (good, "Part")]
+        )
+        self.assertTrue(first.changed and last.changed)
+        self.assertFalse(bad.changed)
+        self.assertEqual(bad.payload, broken)
+        self.assertTrue(bad.error)
+
+
+#: Stands in for pcbnew: a footprint named Crash ends the process, like a segfault.
+_FAKE_PCBNEW = """
+import os, pathlib, types
+class Footprint:
+    def __init__(self, text): self.text = text
+    IsFlipped = lambda self: False
+    SetOrientationDegrees = lambda self, _: None
+    SetFPID = lambda self, _: None
+CreateEmptyBoard = lambda: types.SimpleNamespace(Add=lambda _: None)
+LIB_ID = lambda _, name: name
+def FootprintLoad(directory, stem):
+    text = (pathlib.Path(directory) / f"{stem}.kicad_mod").read_text()
+    if "Crash" in text: os._exit(139)
+    return Footprint(text)
+class Plugin:
+    def FootprintSave(self, directory, footprint):
+        (pathlib.Path(directory) / "out.kicad_mod").write_text(footprint.text.replace("(at 0 0 90)", ""))
+PCB_IO_MGR = types.SimpleNamespace(KICAD_SEXP=0, FindPlugin=lambda _: Plugin())
+"""
+
+
+class BatchIsolationTests(unittest.TestCase):
+    """What a crash costs, with a stand-in for pcbnew that crashes on request."""
+
+    def _normalize(self, names: list[str], module: str) -> tuple[list, int]:
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "pcbnew.py").write_text(module, encoding="utf-8")
+            wrapper = Path(tmp) / "python"
+            # -I hides PYTHONPATH, so the stand-in is put on the path here.
+            wrapper.write_text(
+                f"#!/bin/sh\nshift\nexec '{sys.executable}' -c "
+                f"'import runpy, sys; sys.path.insert(0, \"{tmp}\"); sys.argv = sys.argv[1:]; "
+                "runpy.run_path(sys.argv[0], run_name=\"__main__\")' \"$@\"\n",
+                encoding="utf-8",
+            )
+            wrapper.chmod(0o755)
+            with (
+                patch.object(kicad_tools, "locate_kicad_python", return_value=str(wrapper)),
+                patch.object(kicad_footprint_normalizer.subprocess, "run", side_effect=subprocess.run) as run,
+            ):
+                results = kicad_footprint_normalizer.normalize_footprints(
+                    [(f'(footprint "{name}"\n\t(at 0 0 90)\n)'.encode(), name) for name in names]
+                )
+            return results, run.call_count
+
+    def test_a_crash_costs_only_the_footprint_that_caused_it(self) -> None:
+        results, runs = self._normalize(["A", "Crash", "B", "C"], _FAKE_PCBNEW)
+        self.assertEqual([result.changed for result in results], [True, False, True, True])
+        self.assertIn("139", results[1].error)
+        self.assertIn(b'"C"', results[3].payload)
+        # The batch, the crasher alone, and the rest.
+        self.assertEqual(runs, 3)
+
+    def test_a_pcbnew_that_does_not_load_is_not_tried_for_each_footprint(self) -> None:
+        results, runs = self._normalize(["A", "B", "C"], 'raise ImportError("no pcbnew here")')
+        self.assertEqual(runs, 1)
+        self.assertTrue(all("no pcbnew here" in result.error for result in results))
 
 
 class InterpreterTests(unittest.TestCase):
