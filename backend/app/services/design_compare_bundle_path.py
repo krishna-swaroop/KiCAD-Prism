@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from app.services import project_revision
-from app.services.design_bundle import cli, consumer, jobs as bundle_jobs, kicad_steps
+from app.services.design_bundle import board_project, cli, consumer, jobs as bundle_jobs, kicad_steps
 from app.services.design_compare_artifacts import _diff_fabrication, _manifest_entry
 from app.services.design_compare_benchmark import DesignCompareBenchmark
 from app.services.design_query.review_groups import REVIEW_GROUPS_VERSION
@@ -67,7 +67,8 @@ _DOMAINS = ("schematic", "bom", "pcb", "stackup")
 
 #: The revision cache's directory of per-bundle-key Gerber packages. The cache's
 #: size cap (``PRISM_DESIGN_COMPARE_CACHE_MAX_BYTES``) counts and evicts them like commits.
-FABRICATION_NAMESPACE = "fabrication-by-bundle-key"
+#: ``-2``: a project named differently from its board is read, so its text variables resolve.
+FABRICATION_NAMESPACE = "fabrication-by-bundle-key-2"
 
 
 def fabrication_root() -> Path:
@@ -122,22 +123,24 @@ class Side:
             args += [f"--{self.name}-upgraded", f"{item['path']}={int(item['upgraded_from_version'])}"]
         return args
 
-    def board_dir(self, work: Path) -> Optional[Path]:
-        """A directory holding the committed board with its project and rules files, or ``None`` without a board."""
+    def board_path(self, root: Path) -> Optional[Path]:
+        """The committed board staged under ``root`` with its project and rules, or ``None`` without a board."""
 
-        board = self.config.get("board")
+        board = str(self.config.get("board") or "")
         if not board:
             return None
-        if self.prepared is not None:
-            return self.prepared.src
-        assert self.read is not None
         project = str(self.config["project_file"])
-        wanted = [f"sources/{board}", f"sources/{project}"]
-        rules = f"sources/{project[: -len('.kicad_pro')]}.kicad_dru"
-        archive = self.read.opened.archive
-        if archive is not None and archive.member(rules):
-            wanted.append(rules)
-        return self.read.extract(wanted) / "sources"
+        if self.prepared is not None:
+            sources = self.prepared.src
+        else:
+            assert self.read is not None
+            archive = self.read.opened.archive
+            stems = {Path(name).with_suffix("").as_posix() for name in (board, project)}
+            optional = [f"sources/{stem}{suffix}" for stem in sorted(stems) for suffix in (".kicad_pro", ".kicad_dru")]
+            wanted = [f"sources/{board}", *(name for name in optional if archive is not None and archive.member(name))]
+            sources = self.read.extract(wanted) / "sources"
+        staged = board_project.stage_saved_board(sources, board, project, root)
+        return staged if staged.is_file() else None
 
 
 @dataclass(frozen=True)
@@ -203,11 +206,8 @@ class BundlePathStages:
     def fabrication(self, side: Side, work: Path, logs: List[str]) -> Dict[str, Any]:
         from app.services.design_compare_service import _plot_fabrication, _touch_cache_entry
 
-        board_dir = side.board_dir(work)
-        if board_dir is None:
-            return {"present": False, "reason": "no board file in this revision"}
-        board = board_dir / str(side.config["board"])
-        if not board.is_file():
+        board = side.board_path(work / f"{side.name}-board")
+        if board is None:
             return {"present": False, "reason": "no board file in this revision"}
         root = fabrication_root() / side.bundle_key
         root.mkdir(parents=True, exist_ok=True)

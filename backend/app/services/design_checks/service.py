@@ -22,8 +22,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import os
-import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,7 +31,7 @@ from app.core.errors import Invalid, NotFound
 from app.release_studio import steps
 from app.release_studio.canonical import canonicalize_drc_erc_json
 from app.services import derived_assets, kicad_tools
-from app.services.design_bundle import consumer
+from app.services.design_bundle import board_project, consumer
 from app.services.design_bundle.errors import DesignDataFailed, DesignDataPending
 from app.services.design_checks import evidence, report
 from app.services.design_query import revision as design_revision
@@ -353,20 +351,6 @@ def read_checks(project: Any, revision: str | None, *, requested_by: str = "") -
 # --------------------------------------------------------------------- job
 
 
-def _link_or_copy(source: str, destination: str) -> None:
-    try:
-        os.link(source, destination)
-    except OSError:
-        shutil.copy2(source, destination)
-
-
-def _board_member(manifest: Mapping[str, Any], board: str) -> str:
-    """The board the checks read: the refilled copy, or the saved board when the bundle kept its fills."""
-
-    provenance = str(((manifest.get("stages") or {}).get("board") or {}).get("fill_provenance") or "")
-    return f"sources/{board}" if provenance == "saved" else f"refilled/{Path(board).name}"
-
-
 def _run_kind(
     tool: kicad_tools.KicadTool, kind: str, project_dir: Path, sources: Sources, out: Path
 ) -> dict[str, Any]:
@@ -397,22 +381,6 @@ def _run_kind(
         raise PermanentJobError(f"kicad-cli {kind} wrote a report that is not JSON: {error}", code=f"{kind}-failed") from error
 
 
-def _materialize(context: JobContext, read: consumer.BundleRead, sources: Sources, board_member: str | None) -> Path:
-    """The bundle's ``sources/`` with the refilled board in place, hard-linked where the file system lets it."""
-
-    staging = context.staging_dir / "design-checks"
-    project_dir = staging / "project"
-    shutil.rmtree(staging, ignore_errors=True)
-    shutil.copytree(read.extract(["sources/"]) / "sources", project_dir, copy_function=_link_or_copy)
-    if sources.board and board_member:
-        target = project_dir / sources.board
-        # A hard link shares the extraction's bytes: unlink before writing.
-        target.unlink(missing_ok=True)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(read.extract([board_member]) / board_member, target)
-    return project_dir
-
-
 def _run(context: JobContext, payload: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     project_id = str(payload["project_id"])
     commit = str(payload["commit"])
@@ -424,7 +392,7 @@ def _run(context: JobContext, payload: Mapping[str, Any]) -> dict[str, dict[str,
         opened = consumer.bundle_read("DESIGN_CHECKS", project_id, commit, [PROJECT_MEMBER], requested_by=requested_by)
         manifest = opened.opened.archive.manifest
         sources = _sources(manifest)
-        board_member = _board_member(manifest, sources.board) if sources.board else None
+        board_member = board_project.board_member(manifest, sources.board) if sources.board else None
         needed = [board_member] if board_member and "drc" in kinds else []
         read = consumer.bundle_read("DESIGN_CHECKS", project_id, commit, [PROJECT_MEMBER, *needed], requested_by=requested_by)
     except DesignDataPending as error:
@@ -439,7 +407,8 @@ def _run(context: JobContext, payload: Mapping[str, Any]) -> dict[str, dict[str,
         raise PermanentJobError("kicad-cli is not available", code="kicad-cli-unavailable")
 
     context.progress(stage="checks-materialize", message="Extracting the revision's sources", percent=20, force=True)
-    project_dir = _materialize(context, read, sources, board_member)
+    project_dir = context.staging_dir / "design-checks" / "project"
+    board_project.stage(read.extract, manifest, sources.board, project_dir)
     reports: dict[str, dict[str, Any]] = {}
     # DRC first, as a release does: a board that will not open fails before the schematic is read.
     for position, kind in enumerate(sorted(kinds, key=lambda value: value != "drc")):

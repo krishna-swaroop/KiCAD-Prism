@@ -243,8 +243,8 @@ def _gather_document_inputs(
     project_relpath = str(candidate.get("project_relpath") or "")
     design = bundle_design.for_candidate(candidate)
     # The document engine's own plots and renders read the same board the
-    # catalogue steps do (refilled/, or the saved board).
-    board = design.board_path(board_rel, project_relpath) if board_rel else None
+    # catalogue steps do, inside its project so its text variables resolve.
+    board = design.stage_board(board_rel, project_relpath, staging / "documents-project") if board_rel else None
 
     def _project(label: str, fn, default):
         """Run one projection; a failure costs that table, not the sheet set."""

@@ -145,6 +145,17 @@ class BoundaryRules(unittest.TestCase):
         found = {_rel(p) for p in _py(APP) if pattern.search(p.read_text(encoding="utf-8"))}
         self.assertLessEqual(found, allowed)
 
+    def test_a_bundle_board_is_opened_only_inside_its_project(self) -> None:
+        # KiCad prints ${VARIABLES} as written when a board has no project
+        # beside it (#1452): stage it with design_bundle.board_project.
+        allowed = {
+            "backend/app/services/design_bundle/board_project.py",
+            "backend/app/services/design_bundle/manifest.py",
+        }
+        pattern = re.compile(r"['\"]refilled/")
+        found = {_rel(p) for p in _py(APP) if pattern.search(p.read_text(encoding="utf-8"))}
+        self.assertEqual(found, allowed)
+
     def test_only_known_modules_write_the_process_environment(self) -> None:
         allowed = {"backend/app/release_studio/documents/artwork.py"}
         # Tokens come back space-separated, so `os . environ [ k ] = v`.

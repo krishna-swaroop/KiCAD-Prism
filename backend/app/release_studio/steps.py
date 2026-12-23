@@ -426,7 +426,7 @@ def run_step_catalogue(
     can, and DRC with schematic parity whenever a schematic is configured.
 
     ``board_path``/``schematic_path`` name the files the tool opens when they
-    are not inside the materialized closure (the bundle's ``refilled/`` board
+    are not inside the materialized closure (the staged board
     and ``sources/`` tree, C3c).  ``board_label``/``schematic_label`` are the
     stable closure-independent names recorded in the argv; they default to the
     configured repository paths.
