@@ -27,7 +27,7 @@ class Design:
         self.refused = 0
         self.points: dict = {}
         self.parts: dict = {}
-        self.active, self.refuse, self.count, self.calls = True, None, 0, []
+        self.active, self.refuse, self.count, self.calls, self.inside = True, None, 0, [], 0
 
     def designs(self):
         return [{"document_id": "d1", "name": "Sat", "active": self.active}]
@@ -75,7 +75,7 @@ class Design:
                 if curve in self.wires:
                     self._ends(curve)
         if name == "component.list":
-            return {"components": [{"id": 0, "name": "Sat", "bodies": [], "occurrences": []}, *(
+            return {"active": self.inside, "components": [{"id": 0, "name": "Sat", "bodies": [], "occurrences": []}, *(
                 {"id": n, "name": item, "bodies": [], "occurrences": [{"id": n, "parent": 0, "name": item, "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [*at, 1]]}]}
                 for n, (item, at) in enumerate(self.parts.items(), 1))]}
         if name == "component.metadata":
@@ -167,6 +167,8 @@ class DrawingTests(unittest.TestCase):
         self.cad.editing = 4
         self.assertTrue(self.drawing.busy())
         self.cad.editing, self.cad.active = None, False
+        self.assertTrue(self.drawing.busy())
+        self.cad.active, self.cad.editing, self.cad.inside = True, None, 7
         self.assertTrue(self.drawing.busy())
 
     def test_two_harnesses_share_a_design(self) -> None:

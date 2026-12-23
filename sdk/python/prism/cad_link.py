@@ -156,9 +156,11 @@ class Drawing:
             self.cad.command("parameters.change", self.document, delete=self._parameter(bundle))
 
     def busy(self) -> bool:
-        """Whether someone is in a sketch or another design, where drawing would get in their way."""
+        """Whether someone is in a sketch, a component or another design, where drawing would get in their way or land.
+        The link that brings the parts in works inside one component after another."""
         active = any(d["document_id"] == self.document and d.get("active") for d in self.cad.designs())
-        return not active or self._state(sketches=False).get("active_sketch") is not None
+        return (not active or self._state(sketches=False).get("active_sketch") is not None
+                or bool(self.cad.command("component.list", self.document).get("active")))
 
     def follow(self, view: Mapping[str, Any], layout: Mapping[str, Any]) -> list[str]:
         """Take the ends to where their connectors now are in the design."""

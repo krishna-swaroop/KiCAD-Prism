@@ -285,6 +285,11 @@ def _assembly(client: Any, args: argparse.Namespace) -> int:
                     raise
                 say(f"Prism: {failure}")
                 time.sleep(3)
+            except OSError as failure:
+                if not args.follow:
+                    raise
+                say(f"Prism: {failure}")
+                time.sleep(3)
             time.sleep(0.3)
     except KeyboardInterrupt:
         return 0
@@ -392,7 +397,7 @@ def _link(client: Any, args: argparse.Namespace) -> int:
                     system = client.get_system(args.system)
                     if system["etag"] != etag:
                         if drawing.busy():
-                            say(f"Waiting to draw: finish the sketch or bring {drawing.design['name']} to the front")
+                            say(f"Waiting to draw: finish the sketch or component, or bring {drawing.design['name']} to the front")
                         else:
                             etag = system["etag"]
                             body, revision = read(), None
@@ -436,6 +441,13 @@ def _link(client: Any, args: argparse.Namespace) -> int:
             except PrismError as failure:
                 # Refused for good, unlike a server that is away for a moment.
                 if args.once or failure.status in (401, 403, 404, 409, 422):
+                    raise
+                say(f"Prism: {failure}")
+                sent = 0.0
+                time.sleep(3)
+            except OSError as failure:
+                # No answer, or a slow one: Prism may be restarting, or the machine busy.
+                if args.once:
                     raise
                 say(f"Prism: {failure}")
                 sent = 0.0
@@ -546,6 +558,13 @@ def _link_places(client: Any, args: argparse.Namespace) -> int:
                 time.sleep(3)
             except PrismError as failure:
                 if args.once or failure.status in (401, 403, 404, 409, 422):
+                    raise
+                say(f"Prism: {failure}")
+                sent = 0.0
+                time.sleep(3)
+            except OSError as failure:
+                # No answer, or a slow one: Prism may be restarting, or the machine busy.
+                if args.once:
                     raise
                 say(f"Prism: {failure}")
                 sent = 0.0
