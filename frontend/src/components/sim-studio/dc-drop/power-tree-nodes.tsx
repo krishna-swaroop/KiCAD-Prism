@@ -111,7 +111,7 @@ function Block({ data: { element, gaps, checks, onCheck }, selected, icon, title
                 </div>
             )}
             {checks.length > 0 && (
-                <div className="absolute -bottom-3.5 left-1.5 flex gap-0.5" role="group" aria-label="Checks">
+                <div className="absolute -bottom-4 left-1.5 flex gap-0.5" role="group" aria-label="Checks">
                     {checks.map((check) => <CheckChip key={check.question} check={check} onOpen={() => onCheck(check, element)} />)}
                 </div>
             )}

@@ -47,7 +47,9 @@ describe("sign-off model", () => {
             .toEqual(["Impedance: fail", "Worst margin −15.8 dB (U1)", "Over the target at 80 MHz"]);
         expect(marginText({ value: 0.048, unit: "V" })).toMatch(/^\+48/);
         expect(marginText({ value: 12, unit: "K" })).toBe("+12 °C");
-        expect(valueText({ amplitude_a: 2, rise_time_s: 1e-8 })).toBe("amplitude a 2, rise time s 1e-8");
+        expect(valueText({ amplitude_a: 2, rise_time_s: 1e-8 }, "loads/u1/step")).toBe("amplitude 2 A, rise time 10 ns");
+        expect(valueText(5, "rails/3v3/tolerance_pct")).toBe("5 %");
+        expect(valueText({ kind: "vacuum", ambient_c: 40 }, "thermal_environment")).toBe("kind vacuum, ambient 40.0 °C");
     });
 
     it("sums up a Run all", () => {

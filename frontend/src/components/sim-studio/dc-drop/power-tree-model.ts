@@ -754,7 +754,7 @@ function takeFacts(setup: SimSetup, tree: InferredTree, idOf: (collection: strin
 
 export const NODE_WIDTH = 220;
 const COLUMN = 290;
-const ROW = 92;
+const ROW = 124;
 
 /**
  * Left to right by depth in the tree: sources, their rails, what each rail

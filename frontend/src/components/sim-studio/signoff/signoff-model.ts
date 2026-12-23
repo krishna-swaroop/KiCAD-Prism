@@ -1,5 +1,5 @@
 import type { QuestionId, SimSetup } from "../types";
-import { formatUnit } from "../suite/quantities";
+import { formatFarad, formatHenry, formatUnit } from "../suite/quantities";
 
 /** The sign-off report as `GET .../signoff` sends it, and what the page reads from it. */
 
@@ -202,11 +202,25 @@ export function elementOfPart(setup: SimSetup, ref: string): string | null {
     return load ? `load:${load.id}` : null;
 }
 
-/** An assumed value on one line. */
-export function valueText(value: unknown): string {
+const UNITS: Record<string, string> = { a: "A", c: "°C", f: "F", h: "H", hz: "Hz", ohm: "Ω", pct: "%", s: "s", v: "V", w: "W" };
+
+/** An assumed value on one line; field names end in their unit (`rise_time_s`). */
+export function valueText(value: unknown, key: string): string {
     if (value === null || value === undefined) return "";
-    if (typeof value !== "object") return String(value);
-    return Object.entries(value).map(([key, item]) => `${key.replace(/_/g, " ")} ${typeof item === "object" ? "…" : String(item)}`).join(", ");
+    if (Array.isArray(value)) return value.map((item) => valueText(item, "")).join(", ");
+    const words = key.slice(key.lastIndexOf("/") + 1).split("_");
+    if (typeof value === "number") {
+        const unit = words.length > 1 ? UNITS[words[words.length - 1]] : undefined;
+        if (unit === "F") return formatFarad(value);
+        if (unit === "H") return formatHenry(value);
+        return unit === "%" ? `${value} %` : unit ? formatUnit(value, unit) : String(value);
+    }
+    if (typeof value !== "object") return String(value).replace(/_/g, " ");
+    return Object.entries(value).filter(([, item]) => item !== null).map(([name, item]) => {
+        const parts = name.split("_");
+        const title = parts.length > 1 && typeof item === "number" && UNITS[parts[parts.length - 1]] ? parts.slice(0, -1) : parts;
+        return `${title.join(" ")} ${valueText(item, name)}`;
+    }).join(", ");
 }
 
 /** What Run all did, in one sentence for the toast. */

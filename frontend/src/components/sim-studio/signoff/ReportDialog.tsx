@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Printer } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -17,9 +18,10 @@ const cell = "border-b border-border/50 px-2 py-1 align-top";
 
 /** The sign-off report as a document: on screen, and on paper or as a PDF through the browser's print (`print.css`). */
 export function ReportDialog({ report, onClose }: { report: SignoffReport; onClose: () => void }) {
+    useEffect(printLight, []);
     return (
         <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-            <DialogContent data-print-sheet className="theme-light flex max-h-[90vh] flex-col text-foreground sm:max-w-5xl">
+            <DialogContent data-print-sheet className="flex max-h-[90vh] flex-col sm:max-w-5xl">
                 <DialogHeader className="flex-row items-center gap-3 pr-8">
                     <DialogTitle>Power integrity sign-off</DialogTitle>
                     <DialogDescription className="sr-only">{report.name}</DialogDescription>
@@ -56,7 +58,7 @@ export function ReportDialog({ report, onClose }: { report: SignoffReport; onClo
                                 <tbody>
                                     {report.assumptions.map((item) => (
                                         <tr key={item.key}>
-                                            <td className={cell}>{item.label}</td><td className={`${cell} tabular-nums`}>{valueText(item.value)}</td>
+                                            <td className={cell}>{item.label}</td><td className={`${cell} tabular-nums`}>{valueText(item.value, item.key)}</td>
                                             <td className={cell}>{item.questions.map((id) => QUESTIONS[id].title).join(", ")}</td><td className={cell}>{item.note}</td>
                                         </tr>
                                     ))}
@@ -73,6 +75,17 @@ export function ReportDialog({ report, onClose }: { report: SignoffReport; onClo
             </DialogContent>
         </Dialog>
     );
+}
+
+/** Paper is white: a dark page prints with the light colours. Returns the clean-up. */
+function printLight(): () => void {
+    const root = document.documentElement;
+    let dark = false;
+    const before = () => { dark = root.classList.contains("dark"); root.classList.remove("dark"); };
+    const after = () => { if (dark) root.classList.add("dark"); dark = false; };
+    window.addEventListener("beforeprint", before);
+    window.addEventListener("afterprint", after);
+    return () => { after(); window.removeEventListener("beforeprint", before); window.removeEventListener("afterprint", after); };
 }
 
 function Block({ title, children }: { title: string; children: React.ReactNode }) {

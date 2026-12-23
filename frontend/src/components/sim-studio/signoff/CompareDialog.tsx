@@ -56,8 +56,10 @@ export function CompareDialog({ projectId, report, onClose }: { projectId: strin
     );
 }
 
-export function Comparison({ data }: { data: SignoffComparison }) {
-    const rows = data.rows.filter((row) => row.base?.state !== "off" || row.head?.state !== "off");
+const isPart = (row: SignoffComparison["rows"][number]) => row.kind === "load" || row.kind === "converter";
+
+function Comparison({ data }: { data: SignoffComparison }) {
+    const rows = data.rows.filter((row) => [row.base, row.head].some((check) => check && check.state !== "off"));
     return (
         <div className="themed-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto text-xs">
             <div className="flex flex-wrap items-center gap-2">
@@ -72,9 +74,13 @@ export function Comparison({ data }: { data: SignoffComparison }) {
                     </tr>
                 </thead>
                 <tbody>
-                    {rows.map((row) => (
+                    {rows.map((row, k) => (
                         <tr key={`${row.match}:${row.question}`} className="border-b border-border/50">
-                            <td className={cn("px-2 py-1", row.kind === "rail" ? "font-medium" : "pl-5")}>{row.label}</td>
+                            <td className={cn("px-2 py-1", isPart(row) ? "pl-5" : "font-medium")}>
+                                {rows[k - 1]?.match === row.match ? <span className="sr-only">{row.label}</span> : (
+                                    <>{row.label}{isPart(row) && <span className="font-normal text-muted-foreground"> on {row.match.slice(row.match.lastIndexOf("@") + 1).replace(/^[^:]*:/, "")}</span>}</>
+                                )}
+                            </td>
                             <td className="px-2 py-1">{QUESTIONS[row.question].title}</td>
                             <td className="px-2 py-1"><Cell check={row.base} /></td>
                             <td className="px-2 py-1"><Cell check={row.head} /></td>

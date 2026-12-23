@@ -8,12 +8,12 @@ import { marginText, QUESTIONS, type CheckState, type SignoffCheck } from "./sig
 
 export const STATE: Record<CheckState, { label: string; icon: LucideIcon; tone: string; badge: "success" | "destructive" | "warning" | "info" | "outline" }> = {
     pass: { label: "Pass", icon: CheckCircle2, tone: "text-success", badge: "success" },
-    fail: { label: "Fail", icon: XCircle, tone: "text-destructive", badge: "destructive" },
+    fail: { label: "Fail", icon: XCircle, tone: "fill-destructive text-destructive-foreground", badge: "destructive" },
     not_judged: { label: "Not judged", icon: CircleHelp, tone: "text-muted-foreground", badge: "outline" },
     not_run: { label: "Not run", icon: Circle, tone: "text-muted-foreground", badge: "outline" },
     stale: { label: "Out of date", icon: History, tone: "text-warning", badge: "warning" },
     running: { label: "Running", icon: Loader2, tone: "text-primary", badge: "info" },
-    failed: { label: "Run failed", icon: TriangleAlert, tone: "text-destructive", badge: "destructive" },
+    failed: { label: "Run failed", icon: TriangleAlert, tone: "fill-destructive text-destructive-foreground", badge: "destructive" },
     off: { label: "Does not apply", icon: CircleSlash, tone: "text-muted-foreground", badge: "outline" },
 };
 
@@ -42,7 +42,7 @@ export function CheckChip({ check, onOpen }: { check: SignoffCheck; onOpen: () =
         <Tooltip>
             <TooltipTrigger asChild>
                 <button type="button" aria-label={lines.join(". ")} onClick={(event) => { event.stopPropagation(); onOpen(); }}
-                    className="nodrag nopan inline-flex h-5 items-center gap-0.5 rounded border bg-background px-1 text-[10px] font-medium leading-none hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    className="nodrag nopan inline-flex h-5 items-center gap-0.5 rounded border bg-background px-[3px] text-[10px] font-medium leading-none hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                     <StateIcon state={check.state} className="size-3" />
                     {QUESTIONS[check.question].short}
                 </button>

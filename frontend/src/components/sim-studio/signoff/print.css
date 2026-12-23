@@ -3,7 +3,7 @@
     @page { size: A4; margin: 14mm; }
 
     body:has([data-print-sheet]) > *:not([data-print-sheet], :has([data-print-sheet])),
-    [data-slot="dialog-overlay"], [data-slot="dialog-close"], [data-print-sheet] [data-print-hide] { display: none !important; }
+    [data-slot="dialog-overlay"], [data-print-sheet] > button, [data-print-sheet] [data-print-hide] { display: none !important; }
 
     html:has([data-print-sheet]), body:has([data-print-sheet]) { height: auto !important; overflow: visible !important; }
 
@@ -21,6 +21,7 @@
     }
 
     [data-print-sheet] [data-print-body] { overflow: visible !important; }
+    [data-print-sheet] > * + * { margin-top: 5mm; }
     [data-print-sheet] tr, [data-print-sheet] li { break-inside: avoid; }
     [data-print-sheet] h3 { break-after: avoid; }
 }

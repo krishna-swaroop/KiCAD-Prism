@@ -48,7 +48,7 @@ export function SignoffPanel(props: SignoffPanelProps) {
         return <div className="flex flex-1 items-center justify-center"><Loader2 className="size-5 animate-spin text-muted-foreground" aria-label="Loading" /></div>;
     }
     const findings = report.findings.filter((item) => !question || item.question === question);
-    const board = report.rows.find((row) => row.kind === "board");
+    const board = report.rows.find((row) => row.kind === "board")?.checks.filter((check) => check.state !== "off") ?? [];
     return (
         <div className="flex min-h-0 flex-1 flex-col">
             <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b px-3 py-2">
@@ -64,10 +64,10 @@ export function SignoffPanel(props: SignoffPanelProps) {
             </div>
             <div className="themed-scrollbar min-h-0 flex-1 overflow-y-auto">
                 <Counts counts={report.counts} />
-                {board && board.checks.some((check) => check.state !== "off") && (
+                {board.length > 0 && (
                     <Section title="Board">
                         <ul>
-                            {board.checks.filter((check) => check.state !== "off").map((check) => (
+                            {board.map((check) => (
                                 <li key={check.question}>
                                     <button type="button" onClick={() => onCheck(check)} className="flex w-full items-start gap-2 px-3 py-1.5 text-left text-xs hover:bg-muted/50">
                                         <StateIcon state={check.state} className="mt-0.5" />
@@ -120,10 +120,8 @@ export function SignoffPanel(props: SignoffPanelProps) {
                                 <li key={item.key}>
                                     <button type="button" onClick={() => onAssumption(item)} title={item.note ?? undefined}
                                         className="flex w-full flex-col gap-0.5 px-3 py-1.5 text-left text-xs hover:bg-muted/50">
-                                        <span className="flex w-full items-baseline gap-2">
-                                            <span className="min-w-0 flex-1 font-medium">{item.label}</span>
-                                            <span className="max-w-[45%] truncate tabular-nums">{valueText(item.value)}</span>
-                                        </span>
+                                        <span className="font-medium">{item.label}</span>
+                                        <span className="break-words tabular-nums">{valueText(item.value, item.key)}</span>
                                         <span className="text-muted-foreground">{item.questions.map((id) => QUESTIONS[id].title).join(", ")}</span>
                                     </button>
                                 </li>
