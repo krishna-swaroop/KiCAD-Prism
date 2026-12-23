@@ -22,6 +22,7 @@ class Design:
         self.wires: dict = {}
         self.parameters: dict = {}
         self.tubes: dict = {}
+        self.pipes: dict = {}
         self.bent: dict = {}
         self.sketch = self.editing = None
         self.refused = 0
@@ -95,7 +96,12 @@ class Design:
                 self.parameters[p["name"]] = p["expression"]
         if name == "solid.pipe":
             self.tubes[self.count] = p["name"]
+            self.pipes[self.count] = {"diameter": p["diameter"], "path": list(p["path"])}
             return {"feature": self.count}
+        if name == "document.inspect":
+            return {"params": [{"name": n} for n in self.parameters], "timeline": [{"id": n, "type": "PipeFeature"} for n in self.tubes]}
+        if name == "timeline.inspect":
+            return {"definition": self.pipes[p["feature"]]}
         if name == "timeline.delete":
             del self.tubes[p["feature"]]
         return {}
@@ -139,6 +145,20 @@ class DrawingTests(unittest.TestCase):
         self.assertEqual(self.drawing.draw(view(("b1", "c1", "c2", 6.0)), {}), ["drew B1", "sized B1"])
         self.drawing.draw(view(("b1", "c1", "c2", 7.5)), {})
         self.assertEqual((self.cad.parameters, list(self.cad.tubes.values())), ({"h1_b1_od": "7.5 mm"}, ["B1"]))
+
+    def test_a_tube_whose_note_was_undone_is_taken_up_again(self) -> None:
+        drawn = view(("b1", "c1", "c2", 6.0))
+        self.drawing.draw(drawn, {})
+        note = next(iter(self.cad.notes["io.prism.link"].values()))["bundles"]["b1"]
+        tube = note.pop("tube")
+        del note["mm"]
+        self.assertEqual((self.drawing.draw(drawn, {}), list(self.cad.tubes)), (["sized B1"], [tube]))
+        # One made along other curves, or a size without its tube, is made anew.
+        for spoil in (lambda: self.cad.pipes[tube].update(path=["old"]), self.cad.tubes.clear):
+            note = next(iter(self.cad.notes["io.prism.link"].values()))["bundles"]["b1"]
+            del note["tube"], note["mm"]
+            spoil()
+            self.assertEqual((self.drawing.draw(drawn, {}), list(self.cad.tubes.values()), self.cad.parameters), (["sized B1"], ["B1"], {"h1_b1_od": "6.0 mm"}))
 
     def test_a_tube_that_does_not_fit_leaves_nothing_behind_and_is_tried_again(self) -> None:
         self.cad.refuse = "solid.pipe"

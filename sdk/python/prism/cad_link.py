@@ -357,6 +357,21 @@ class Drawing:
     def _parameter(self, bundle: str) -> str:
         return f"{self._harness}_{bundle}_od"
 
+    def _left(self, parameter: str, curves: list[str]) -> int | None:
+        """The tube an undo in SolidCraft left behind when it took the note of it back. A parameter without its tube goes."""
+        state = self.cad.command("document.inspect", self.document, timeline="summary")
+        if all(p["name"] != parameter for p in state.get("params", ())):
+            return None
+        for feature in state["timeline"]:
+            if feature["type"] == "PipeFeature":
+                made = self.cad.command("timeline.inspect", self.document, feature=feature["id"])["definition"]
+                if made.get("diameter") == parameter:
+                    if made["path"] == list(curves):
+                        return feature["id"]
+                    self.cad.command("timeline.delete", self.document, feature=feature["id"])
+        self.cad.command("parameters.change", self.document, delete=parameter)
+        return None
+
     def _tubes(self, own: dict[str, Any], bundles: Mapping[str, Mapping[str, Any]], notes: dict[str, Any]) -> list[str]:
         """Give each bundle of known diameter a tube, and keep the ones there are to size."""
         said, sized, made, taken = [], [], False, set()
@@ -373,6 +388,9 @@ class Drawing:
             try:
                 if "mm" in note:
                     self.cad.command("parameters.change", self.document, name=parameter, expression=f"{diameter} mm")
+                elif (left := self._left(parameter, note["curves"])) is not None:
+                    self.cad.command("parameters.change", self.document, name=parameter, expression=f"{diameter} mm")
+                    note["tube"] = left
                 else:
                     self.cad.command("parameters.add", self.document, name=parameter, expression=f"{diameter} mm")
                     try:
