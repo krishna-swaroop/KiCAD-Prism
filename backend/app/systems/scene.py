@@ -22,6 +22,8 @@ from app.systems.models import SystemModels
 ReadBundle = Callable[[str, str], Mapping[str, Any]]
 #: A catalog device's 3D model at a revision: ``{"status", "model"}``, converting it when it is not there.
 ReadDevice = Callable[[str, str], Mapping[str, Any]]
+#: The model of a part that mates a connector, by its number: ``{"status", "model", "matrixMm"}``.
+ReadMate = Callable[[str], Mapping[str, Any]]
 
 
 @dataclass(frozen=True)
@@ -72,12 +74,34 @@ def device_model(component_id: str, revision_id: str, *, requested_by: str) -> d
     # A STEP file without a shape has no size.
     if any(low > high or abs(low) > NO_SIZE_MM for low, high in zip(drawn["bounds"]["minMm"], drawn["bounds"]["maxMm"])):
         return {"status": "ready", "model": None}
-    return {"status": "ready", "model": {"key": drawn["key"], "name": found["name"], "kind": "step", "up": "z",
-                                         "boundsMm": drawn["bounds"], "url": f"/api/catalog/models/{drawn['key']}.glb"}}
+    return {"status": "ready", "model": _catalog_model(found)}
+
+
+def mating_model(mpn: str, *, requested_by: str) -> dict[str, Any]:
+    """What draws a harness's connector: its catalog part's STEP file, and the matrix that takes that to the part's
+    mating frame (:mod:`app.services.catalog.models`)."""
+    from app.services.catalog import models as catalog_models
+    from app.services.catalog_job_service import catalog_jobs
+    from app.services.component_catalog_service import catalog_service
+
+    found = catalog_service.part_relations.mating_model(mpn)
+    if found is None:
+        return {"status": "ready", "model": None, "matrixMm": None}
+    if found["glb"] is None:
+        job = catalog_jobs.enqueue("catalog_model_glb", {"componentId": found["componentId"]}, created_by=requested_by,
+                                   idempotency_key=catalog_models.conversion_job_key(found["componentId"]))
+        return {"status": "failed" if job.get("status") in ("failed", "cancelled") else "building", "model": None, "matrixMm": None}
+    return {"status": "ready", "matrixMm": catalog_models.alignment_matrix(found["alignment"]), "model": _catalog_model(found)}
+
+
+def _catalog_model(found: Mapping[str, Any]) -> dict[str, Any]:
+    drawn = found["glb"]
+    return {"key": drawn["key"], "name": found["name"], "kind": "step", "up": "z", "boundsMm": drawn["bounds"],
+            "url": f"/api/catalog/models/{drawn['key']}.glb"}
 
 
 def scene(document: Mapping[str, Any], system_id: str, *, engine: Engine, models: SystemModels, role: Role,
-          read_bundle: ReadBundle, read_device: ReadDevice) -> dict[str, Any]:
+          read_bundle: ReadBundle, read_device: ReadDevice, read_mate: ReadMate) -> dict[str, Any]:
     view = engine.view(document, role=role)
     reader = engine.reader(role)
     items: list[dict[str, Any]] = []
@@ -133,14 +157,20 @@ def scene(document: Mapping[str, Any], system_id: str, *, engine: Engine, models
                 item["boundsMm"] = item["boundsMm"] if inner is not None else None
             if item["restricted"]:
                 item["boundsMm"] = None
-    building = view["status"] == "pending" or any(a["status"] == "building" for a in (*assets.values(), *devices.values()))
     hidden = {i["path"] for i in items if i["restricted"]}
+    # The connectors of every harness here whose part has a shape of its own.
+    ends = [(f"{at}/{h['id']}" if at else h["id"], end) for at, h in [*(("", h) for h in view.get("harnesses") or []), *harnesses]
+            for end in h["ends"] if end.get("part") and (f"{at}/{end.get('occ')}" if at else end.get("occ")) not in hidden]
+    mates = {mpn: read_mate(mpn) for mpn in sorted({end["part"] for _harness, end in ends})}
+    building = view["status"] == "pending" or any(a["status"] == "building" for a in (*assets.values(), *devices.values(), *mates.values()))
     return {"status": "pending" if building else "ready", "retryAfterSeconds": RETRY_AFTER_SECONDS if building else None,
-            "items": items, "assets": list(assets.values()), "harnesses": [{"at": at, **_drawn(h, at, hidden)} for at, h in harnesses]}
+            "items": items, "assets": list(assets.values()), "harnesses": [{"at": at, **_drawn(h, at, hidden)} for at, h in harnesses],
+            "mates": [{"harness": harness, "end": end["id"], "model": mates[end["part"]]["model"], "matrixMm": mates[end["part"]]["matrixMm"]}
+                      for harness, end in ends if mates[end["part"]]["model"]]}
 
 
 def _drawn(harness: Mapping[str, Any], at: str, hidden: set[str]) -> dict[str, Any]:
-    """What draws the harness of the package ``at``: no pin or net by name, and no contact of a ``hidden`` board."""
+    """What draws the harness of the package ``at``: no pin or net by name, and nothing of a ``hidden`` board's connectors."""
     def some(thing: Mapping[str, Any], *names: str) -> dict[str, Any]:
         return {name: thing.get(name) for name in names}
 
@@ -149,7 +179,8 @@ def _drawn(harness: Mapping[str, Any], at: str, hidden: set[str]) -> dict[str, A
             if f"{at}/{end.get('occ')}" not in hidden}
     return {
         "id": harness["id"], "name": harness["name"],
-        "ends": [some(end, "id", "occ") for end in harness["ends"]],
+        "ends": [{**some(end, "id", "occ"), "at": None if f"{at}/{end.get('occ')}" in hidden or not end.get("at")
+                  else some(end["at"], "pointMm", "normal", "housing")} for end in harness["ends"]],
         "bundles": [some(b, "id", "a", "b", "lengthMm", "coverings", "run") for b in harness["bundles"]],
         "nodes": [some(n, "id", "kind", "coverings") for n in harness["nodes"]],
         "cables": [some(c, "id", "kind", "shielded") for c in harness["cables"]],
@@ -206,4 +237,4 @@ def thickness_mm(project_id: str, commit: str) -> float:
     return float(json.loads(load_board_paths(project_id, commit)[0].read_text(encoding="utf-8")).get("boardThicknessMm") or 0)
 
 
-__all__ = ["board_bundle", "board_file", "device_model", "find_board", "scene", "thickness_mm"]
+__all__ = ["board_bundle", "board_file", "device_model", "find_board", "mating_model", "scene", "thickness_mm"]

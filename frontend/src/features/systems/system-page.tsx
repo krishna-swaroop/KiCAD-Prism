@@ -141,6 +141,8 @@ export function SystemPage({ user }: { user: User | null }) {
   const scene = useScene(systemId, record, in3d);
   // In 3D a wire or bundle is selected without leaving the view.
   const railed = harness ?? (in3d ? view?.harnesses.find((h) => h.id === selected?.split("/")[0]) ?? null : null);
+  const mates = scene.scene?.mates;
+  const shapes = useMemo(() => (in3d && railed ? new Map((mates ?? []).flatMap((m) => (m.harness === railed.id ? [[m.end, m.model.name] as const] : []))) : undefined), [in3d, railed, mates]);
   const cad = useHarnessCad(systemId, railed?.id ?? null, record?.etag ?? null);
   const missing = useMemo(() => (document && railed && model ? missingIn(document, railed, model.runs, pins) : []), [document, railed, model, pins]);
   const picked = railed ? selectedItems(selected, railed.id) : [];
@@ -355,7 +357,9 @@ export function SystemPage({ user }: { user: User | null }) {
           ) : in3d ? (
             <System3d key={systemId} systemId={systemId} document={document} view={view} wires={request ? allLit : null}
               onItem={(id, wire) => setParams((now) => { const next = withTrace(now, wire ? { start: { at: "", item: id }, through: [] } : null); next.set("select", id); return next; })} state={scene} below={() => Math.max(0, ...sheetGeometry(document, view).items.map((i) => i.y + i.h)) + 20.32} selected={selected} trace={request ? trace : undefined} canEdit={canEdit}
-              pointing={pointing} onPointing={setPointing} fitRequest={fit} onSelect={select} onTrace={(start) => follow(start ? { start, through: [] } : null)} onApply={copy.apply} />
+              pointing={pointing} onPointing={setPointing} fitRequest={fit} onSelect={select}
+              // Both at once: two changes of the address in one tick do not add up.
+              onPick={(id, start) => setParams((now) => { const next = start === undefined ? new URLSearchParams(now) : withTrace(now, start && { start, through: [] }); if (id) next.set("select", id); else next.delete("select"); return next; })} onApply={copy.apply} />
           ) : (
           <SystemSheet key={systemId} systemId={systemId} name={record.name} revision={revision} document={document} view={view}
             selected={single} several={several} onSelectSeveral={(ids) => select(ids.join(",") || null)} trace={lit} onSelect={select} tool={tool} onTool={setTool} canEdit={canEdit} cancelled={cancelled}
@@ -399,7 +403,7 @@ export function SystemPage({ user }: { user: User | null }) {
             {request ? (
               <TracePanel request={request} patches={document.patches} trace={trace} error={untraced} onSelect={show} onTrace={follow} onClose={() => follow(null)} />
             ) : railed ? (
-              <HarnessRail document={document} view={view} model={model!} pins={pins} harness={railed} missing={missing} cad={cad} layout={harnessTab(params.get("hview")) === "layout"} selected={picked} pin={pin} canEdit={canEdit} onSelect={pickItems}
+              <HarnessRail document={document} view={view} model={model!} pins={pins} harness={railed} missing={missing} cad={cad} shapes={shapes} layout={harnessTab(params.get("hview")) === "layout"} selected={picked} pin={pin} canEdit={canEdit} onSelect={pickItems}
                 onPin={pickPin} onApply={copy.apply}
                 onTrace={(start) => follow({ start, through: [] })} onDelete={removeItems} onOpenLink={(id) => openAll(id)} onOpenHarness={openHarness}
                 onDeleteHarness={() => { copy.apply([{ op: "remove-harness", id: railed.id }]); openAll(); }} />

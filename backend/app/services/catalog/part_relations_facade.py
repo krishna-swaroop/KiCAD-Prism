@@ -194,6 +194,17 @@ class CatalogPartRelationsFacade:
             return None
         return next(iter(self.list_models(component_id, revision_id)), None)
 
+    def mating_model(self, mpn: str) -> dict[str, Any] | None:
+        """The 3D model of the one part with this number, as ``list_models`` gives it, once someone has aligned it:
+        until then nothing says which way it mates."""
+        self._initialize()
+        with self._connect() as conn:
+            part = catalog_mates.parts_by_mpn(conn, [mpn]).get(mpn.strip().lower())
+        if part is None:
+            return None
+        aligned = [m for m in self.list_models(part["componentId"]) if m["alignment"]["updatedAt"]]
+        return {**aligned[0], "componentId": part["componentId"]} if aligned else None
+
     def convert_models(self, component_id: str, revision_id: str | None = None) -> list[dict[str, Any]]:
         """Convert every STEP model of the part at ``revision_id`` (default: the current revision) that has
         no GLB for the current converter yet."""

@@ -1,5 +1,5 @@
 /** Harnesses in 3D: each bundle as its wires, twists and cables, in its cross section, and what covers them. */
-import type { Cable, Fitting, HarnessCad, NodeKind, Point3, Pose, SceneHarness, SceneItem, SystemScene, ViewBundle, ViewHarness } from "../api";
+import type { Cable, Fitting, HarnessCad, Housing, NodeKind, Point3, Pose, SceneHarness, SceneItem, SystemScene, ViewBundle, ViewHarness } from "../api";
 import { WIRE_COLOURS } from "../harness/model";
 import { pointAt } from "./scene";
 
@@ -11,7 +11,7 @@ export interface Drawn {
   key: string;
   bundles: (Pick<ViewBundle, "id" | "a" | "b"> & { lengthMm?: number | null; coverings?: Fitting[] | null; run: ViewBundle["run"] })[];
   cables: { id: string; kind: Cable["kind"]; shielded?: boolean | null }[];
-  wires: { id: string; color?: string | null; cable?: string | null; core?: string | null; twist?: string | null }[];
+  wires: { id: string; color?: string | null; cable?: string | null; core?: string | null; twist?: string | null; /** The ends it joins. */ at?: string[] }[];
   /** Coverings and the kind of what is not a connector. */
   nodes: { id: string; kind: NodeKind; coverings?: Fitting[] | null }[];
   /** What each connector is on, by its id: it takes its bundles along. */
@@ -20,6 +20,8 @@ export interface Drawn {
   inside: string | null;
   /** Where a wire's contact is, by `end wire`. */
   contacts: ReadonlyMap<string, Point3>;
+  /** The connectors, by end, and which way each is out of what it mates. */
+  housings: ReadonlyMap<string, Housing & { normal: Point3 }>;
 }
 
 export interface Strand {
@@ -50,27 +52,16 @@ const SHIELD_OUT_MM = 5;
 const COLLAR_MM = 14;
 /** A covering's own thickness. */
 const THICK_MM = 0.35;
-/** Points along each stretch of an estimate, between the few it is given by. */
-const SMOOTH_STEPS = 8;
+/** How far a connector's body goes into what it mates, at most. */
+const INSERT_MM = 4;
+/** The room a drawn path has to turn into once it is out of a connector, mm. */
+const TURN_MM = 15;
+const HOUSING: Rgba = [0.24, 0.26, 0.29, 1];
 
 function rgba(color: string | null | undefined): Rgba {
   const hex = color ? WIRE_COLOURS[color] ?? color : null;
   const found = hex && /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
   return found ? [...found.slice(1).map((v) => parseInt(v, 16) / 255), 1] as Rgba : UNSET;
-}
-
-/** A curve through every point (centripetal Catmull-Rom would loop less, but these are far apart). */
-export function smooth(points: Point3[]): Point3[] {
-  if (points.length < 3) return points;
-  const out: Point3[] = [points[0]];
-  for (let i = 0; i + 1 < points.length; i++) {
-    const [a, b, c, d] = [points[i - 1] ?? points[i], points[i], points[i + 1], points[i + 2] ?? points[i + 1]];
-    for (let step = 1; step <= SMOOTH_STEPS; step++) {
-      const t = step / SMOOTH_STEPS;
-      out.push(b.map((v, k) => 0.5 * (2 * v + (c[k] - a[k]) * t + (2 * a[k] - 5 * v + 4 * c[k] - d[k]) * t * t + (3 * v - a[k] - 3 * c[k] + d[k]) * t ** 3)) as Point3);
-    }
-  }
-  return out;
 }
 
 const length = (points: Point3[]) => points.slice(1).reduce((sum, p, i) => sum + Math.hypot(...p.map((v, k) => v - points[i][k])), 0);
@@ -82,16 +73,70 @@ function turning(ids: string[], d: number): { ringMm: number; radiusMm: number; 
   return { radiusMm, ringMm: ids.length > 1 ? d / 2 - radiusMm : 0, phase: (i) => (2 * Math.PI * i) / ids.length };
 }
 
+const along = (p: Point3, way: Point3, by: number) => p.map((v, k) => v + way[k] * by) as Point3;
+
+const cross = ([a, b, c]: Point3, [x, y, z]: Point3): Point3 => [b * z - c * y, c * x - a * z, a * y - b * x];
+const gap = (p: Point3, q: Point3) => Math.hypot(...p.map((v, k) => v - q[k]));
+
+/** `points` from a connector at their start: straight out of its back until its wires are together, then round to where they
+ *  were drawn, unless they leave that way already. */
+function outOf(points: Point3[], body: (Housing & { normal: Point3 }) | undefined): Point3[] {
+  if (!body) return points;
+  const [from, ...rest] = points;
+  const ahead = rest[0].reduce((sum, v, k) => sum + (v - from[k]) * body.normal[k], 0);
+  if (ahead > 0.97 * gap(rest[0], from)) return points;
+  const out = Math.min(body.sizeMm[2] + TURN_MM, length(points) / 3);
+  const beyond = rest.findIndex((p) => gap(p, from) > out + TURN_MM);
+  const left = rest.slice(beyond < 0 ? -1 : beyond);
+  const start = along(from, body.normal, out);
+  const corner = along(from, body.normal, out + TURN_MM / 2);
+  const bend = [1, 2, 3, 4, 5].map((i) => start.map((v, k) => {
+    const s = i / 6;
+    return (1 - s) ** 2 * v + 2 * s * (1 - s) * corner[k] + s ** 2 * left[0][k];
+  }) as Point3);
+  return [from, start, ...bend, ...left];
+}
+
+/** Where wires go into a connector nobody has said the contacts of: two rows across it. */
+function rowsIn({ atMm, key, sizeMm: [w, tall], normal }: Housing & { normal: Point3 }, wires: string[]): Map<string, Point3> {
+  const rows = wires.length > 4 ? 2 : 1;
+  const columns = Math.ceil(wires.length / rows);
+  const step = (w - 2) / columns;
+  const across = cross(normal, key);
+  return new Map(wires.map((id, i) => {
+    const column = Math.floor(i / rows);
+    return [id, along(along(atMm, key, ((columns - 1) / 2 - column) * step), across, rows === 2 ? (i % 2 ? -tall : tall) / 5 : 0)];
+  }));
+}
+
+/** The connectors of a harness as boxes, but for the `modelled` ones. */
+export function harnessBodies(h: Drawn, modelled: ReadonlySet<string> = new Set()) {
+  return [...h.housings].flatMap(([id, { atMm, key, sizeMm: [w, tall, out], normal }]) => {
+    if (modelled.has(id)) return [];
+    const front = along(atMm, normal, -Math.min(INSERT_MM, out * 0.4));
+    const on = h.inside ?? h.holders.get(id) ?? null;
+    return [{
+      id, samplesMm: [...front, ...along(atMm, normal, out)], radiusMm: w / 2, box: { halfMm: tall / 2, acrossMm: along(front, key, 1) }, color: HOUSING,
+      nodes: [], ends: [on, on], wires: h.wires.filter((x) => x.at?.includes(id)).map((x) => x.id), strands: [],
+    }];
+  });
+}
+
 export function harnessSegments(h: Drawn) {
   const wires = new Map(h.wires.map((w) => [w.id, w]));
   const cables = new Map(h.cables.map((c) => [c.id, c]));
   const nodes = new Map(h.nodes.map((n) => [n.id, n]));
+  const rows = new Map([...h.housings].map(([id, body]) => {
+    const wired = h.wires.filter((w) => w.at?.includes(id) && w.core !== SHIELD).map((w) => w.id);
+    return [id, wired.some((w) => h.contacts.has(`${id} ${w}`)) ? new Map<string, Point3>() : rowsIn(body, wired)];
+  }));
   return h.bundles.flatMap((bundle) => {
     const { run } = bundle;
     if (!run || run.points.length < 2) return [];
-    const points = run.source === "estimated" ? smooth(run.points) : run.points;
-    const long = length(points);
     const ends = [bundle.a, bundle.b];
+    const [a, b] = ends.map((id) => h.housings.get(id));
+    const points = outOf([...outOf(run.points, a)].reverse(), b).reverse();
+    const long = length(points);
     const inset = (connector: number, branch: number) => ends.map((id) => (nodes.has(id) ? branch : connector)) as [number, number];
     const strands: Strand[] = [];
     const cover = (kind: string, at: { x: number; y: number }, radiusMm: number, trimMm: [number, number], more: Partial<Strand> = {}) => {
@@ -99,7 +144,7 @@ export function harnessSegments(h: Drawn) {
       strands.push({ id: "", cover: true, xMm: at.x, yMm: at.y, radiusMm, ...look, trimMm, ...more });
     };
     const wire = (id: string, more: Partial<Strand> & Pick<Strand, "xMm" | "yMm" | "radiusMm">) => {
-      const endsMm = ends.map((end) => h.contacts.get(`${end} ${id}`) ?? null);
+      const endsMm = ends.map((end) => h.contacts.get(`${end} ${id}`) ?? rows.get(end)?.get(id) ?? null);
       strands.push({ id, color: rgba(wires.get(id)?.color), ...more, ...(endsMm.some(Boolean) ? { endsMm } : {}) });
     };
     for (const member of run.section) {
@@ -132,6 +177,7 @@ export function harnessSegments(h: Drawn) {
     return [{
       id: bundle.id, samplesMm: points.flat(), radiusMm: Math.max(0.3, run.diameterMm / 2), color: UNSET,
       nodes: ends, wires: h.wires.filter((w) => run.section.some((m) => m.id === w.id || m.id === (w.cable ?? w.twist))).map((w) => w.id),
+      leadMm: ends.map((id) => h.housings.get(id)?.sizeMm[2] ?? 0),
       ends: ends.map((id) => h.inside ?? h.holders.get(id) ?? null), strands,
     }];
   });
@@ -142,7 +188,8 @@ export function ownHarnesses(harnesses: readonly ViewHarness[], cad: ReadonlyMap
   return harnesses.map((h) => {
     const live = new Map(cad.get(h.id)?.shape?.bundles.flatMap((b) => (b.id && b.kept && b.path ? [[b.id, b.path] as const] : [])));
     return {
-      key: h.id, cables: h.cables, wires: h.wires, nodes: h.nodes, inside: null,
+      key: h.id, cables: h.cables, wires: h.wires.map((w) => ({ ...w, at: [w.a.at, w.b.at] })), nodes: h.nodes, inside: null,
+      housings: new Map(h.ends.flatMap((e) => (e.at?.housing ? [[e.id, { ...e.at.housing, normal: e.at.normal }] as const] : []))),
       bundles: h.bundles.map((b) => (b.run && live.has(b.id) ? { ...b, run: { ...b.run, points: live.get(b.id)!, source: "cad" as const } } : b)),
       holders: new Map(h.ends.flatMap((e) => (e.occ ?? e.patch ? [[e.id, (e.occ ?? e.patch)!] as const] : []))),
       contacts: new Map(h.wires.flatMap((w) => [w.a, w.b].flatMap((end) => {
@@ -161,9 +208,16 @@ export function packagedHarnesses({ items, harnesses }: Pick<SystemScene, "items
     const out = item ? pointAt(homes.get(path) ?? item, p) : p;
     return item?.parent ? place(item.parent, out) : out;
   };
+  const turned = (path: string, way: Point3): Point3 => {
+    const [a, b] = [place(path, [0, 0, 0]), place(path, way)];
+    return b.map((v, k) => v - a[k]) as Point3;
+  };
   return harnesses.map((h: SceneHarness) => ({
-    key: `${h.at}/${h.id}`, cables: h.cables, wires: h.wires, nodes: h.nodes, holders: new Map(), inside: h.at.split("/")[0],
+    key: `${h.at}/${h.id}`, cables: h.cables, wires: h.wires.map((w) => ({ ...w, at: w.ends.map((e) => e.at) })), nodes: h.nodes, holders: new Map(), inside: h.at.split("/")[0],
     bundles: h.bundles.map((b) => ({ ...b, run: b.run && { ...b.run, points: b.run.points.map((p) => place(h.at, p)) } })),
+    housings: new Map(h.ends.flatMap((e) => (e.at?.housing ? [[e.id, {
+      ...e.at.housing, atMm: place(h.at, e.at.housing.atMm), key: turned(h.at, e.at.housing.key), normal: turned(h.at, e.at.normal),
+    }] as const] : []))),
     contacts: new Map(h.wires.flatMap((w) => w.ends.flatMap((end) => (end.pointMm ? [[`${end.at} ${w.id}`, place(h.at, end.pointMm)] as const] : [])))),
   }));
 }

@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { carryHarnesses, moveDeltas } from "./harness-carry.js";
-import { tubeColor } from "./harness-descriptor.js";
+import { harnessTubes, tubeColor } from "./harness-descriptor.js";
 import { drawnTubes } from "./harness-strands.js";
+import { cross } from "./math.js";
+import { boxTurn, perpendicularTo } from "./tube-mesh.js";
 
 const wire = (id, xMm, more = {}) => ({ id, xMm, yMm: 0, radiusMm: 0.5, color: [1, 0, 0, 1], ringMm: 0, layMm: 0, phase: 0, cover: false, ...more });
 const bundle = (id, samplesMm, nodes, strands) => ({ harness: "h1", id, samplesMm, radiusMm: 2, color: [1, 1, 1, 1], nodes, strands, wires: strands.map((s) => s.id) });
@@ -71,6 +73,31 @@ test("a covering round a branch reaches as far along a bundle that is drawn out"
   const collar = { ...wire("", 0), cover: true, reachMm: [0, 14] };
   const span = (long) => first(drawnTubes([bundle("b1", [0, 0, 0, long, 0, 0], ["c1", "bp1"], [collar])]).tubes[0])[0];
   assert.deepEqual([span(100), span(250)], [86, 236]);
+});
+
+test("a wire keeps to its contact inside the connector, and nothing covers it until it is back in the bundle", () => {
+  const { tubes } = drawnTubes([{ ...bundle("b1", [0, 0, 0, 100, 0, 0], ["c1", "bp1"], [
+    wire("w1", 0, { endsMm: [[0, 10, 0], null] }), { ...wire("", 0), cover: true, trimMm: [14, 6] },
+  ]), leadMm: [8, 0] }]);
+  const [w, cover] = tubes;
+  for (let i = 3; i < cover.samplesMm.length; i += 3) assert.ok(gap(cover.samplesMm.slice(i - 3, i), cover.samplesMm.slice(i, i + 3)) > 1e-4, `${i}`);
+  assert.deepEqual(middle(w, 8).map(Math.round), [8, 10, 0]);
+  const start = first(cover)[0];
+  assert.ok(start >= 8 + 15, `${start}`);
+  assert.ok(Math.hypot(middle(w, start)[1], middle(w, start)[2]) < 1e-6);
+});
+
+test("a connector's body is a box, turned so its width runs along its rows, and moves with what it is on", () => {
+  const box = { harness: "h1", id: "c1", samplesMm: [0, 0, 0, 0, 10, 0], radiusMm: 8, box: { halfMm: 3, acrossMm: [0, 0, 1] } };
+  const r = perpendicularTo([0, 1, 0]);
+  const turn = boxTurn(box);
+  const b = cross([0, 1, 0], r);
+  assert.ok(gap(r.map((v, k) => v * Math.cos(turn) + b[k] * Math.sin(turn)), [0, 0, 1]) < 1e-9);
+  const [drawn] = drawnTubes(harnessTubes([{ harness: "h1", segments: [box] }])).tubes;
+  assert.deepEqual([drawn.ring, drawn.cover, drawn.box.halfMm], [16, true, 3]);
+  const quarter = [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const [moved] = carryHarnesses([{ harness: "h1", segments: [{ ...box, ends: ["a", "a"], box: { halfMm: 3, acrossMm: [1, 0, 0] } }] }], new Map([["a", quarter]]));
+  assert.deepEqual(moved.segments[0].box.acrossMm, [0, 1, 0]);
 });
 
 test("a moved body takes its end of the bundle and its contacts along; one on both ends takes all of it", () => {

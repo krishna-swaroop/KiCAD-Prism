@@ -9,9 +9,9 @@ use super::harness::EndPin;
 use super::{Context, datum};
 use crate::connector::{Connector, Datum, OnBoard, Owner, Pad, takes_cavity};
 use crate::harness::HarnessEnd;
-use crate::out::{BodyPose, Seat, SeatSource};
+use crate::out::{BodyPose, Housing, Seat, SeatSource};
 use crate::patch::Half;
-use crate::pose::{Pose, Vec3};
+use crate::pose::{Pose, Vec3, cross};
 use std::collections::{BTreeMap, HashMap};
 
 /// Seats in the system's frame.
@@ -36,10 +36,26 @@ impl<'a> Seats<'a> {
                 normal: at.normal.map(|v| v * way),
                 source: SeatSource::Marked,
                 pins: BTreeMap::new(),
+                housing: None,
             };
-            return Some(moved(own, self.poses.get(id)?));
+            let mut seat = moved(own, self.poses.get(id)?);
+            seat.housing = Some(housing(
+                &seat,
+                self.cx.document.patch(id)?.pin_count as usize,
+                None,
+            ));
+            return Some(seat);
         }
-        self.connector(end.occ.as_deref()?, end.conn.as_deref()?)
+        let (occ, name) = (end.occ.as_deref()?, end.conn.as_deref()?);
+        let conn = self.cx.connector(occ, name)?;
+        let mut seat = self.connector(occ, name)?;
+        let own = datum(conn, self.cx.part(conn)).map(|d| match &conn.board {
+            Some(board) => board.vector(d.key),
+            None => [d.key[0], -d.key[1], d.key[2]],
+        });
+        let key = own.and_then(|k| Some(self.poses.get(occ)?.vector(k)));
+        seat.housing = Some(housing(&seat, conn.pins.len(), key));
+        Some(seat)
     }
 
     pub fn connector(&self, occ: &str, name: &str) -> Option<Seat> {
@@ -68,6 +84,7 @@ impl<'a> Seats<'a> {
                 normal: board.vector(d.normal),
                 source: SeatSource::Catalog,
                 pins: BTreeMap::new(),
+                housing: None,
             });
         }
         let side = if board.bottom { -1.0 } else { 1.0 };
@@ -77,6 +94,7 @@ impl<'a> Seats<'a> {
                 normal: [face.out[0], face.out[1], 0.0],
                 source: SeatSource::Body,
                 pins: BTreeMap::new(),
+                housing: None,
             });
         }
         let n = board.pads.len() as f64;
@@ -87,6 +105,7 @@ impl<'a> Seats<'a> {
             normal: [0.0, 0.0, side],
             source: SeatSource::Pads,
             pins: BTreeMap::new(),
+            housing: None,
         })
     }
 
@@ -104,6 +123,7 @@ impl<'a> Seats<'a> {
                 normal: at.normal,
                 source: SeatSource::Marked,
                 pins: BTreeMap::new(),
+                housing: None,
             });
         }
         let Datum { origin, normal, .. } = datum(conn, self.cx.part(conn))?;
@@ -114,6 +134,7 @@ impl<'a> Seats<'a> {
             normal: up(*normal),
             source: SeatSource::Catalog,
             pins: BTreeMap::new(),
+            housing: None,
         })
     }
 }
@@ -130,6 +151,7 @@ fn moved(own: Seat, pose: &Pose) -> Seat {
             .into_iter()
             .map(|(pin, at)| (pin, tidy(pose.point(at), 1e2)))
             .collect(),
+        housing: None,
     }
 }
 
@@ -160,6 +182,103 @@ fn contacts(seat: &Seat, board: &OnBoard) -> BTreeMap<String, Vec3> {
             (p.pin.clone(), at)
         })
         .collect()
+}
+
+/// Between contacts nobody has placed, mm.
+const PITCH_MM: f64 = 1.5;
+
+/// The body of the part that mates what is at `seat`, round its contacts, or round `count` in two
+/// rows when nobody has said where they are.
+fn housing(seat: &Seat, count: usize, key: Option<Vec3>) -> Housing {
+    let n = seat.normal;
+    let flat = |v: Vec3| {
+        let v = minus(v, n.map(|c| c * dot(v, n)));
+        let long = dot(v, v).sqrt();
+        (long > 1e-6).then(|| v.map(|c| c / long))
+    };
+    let at: Vec<Vec3> = seat
+        .pins
+        .values()
+        .map(|p| minus(*p, seat.point_mm))
+        .collect();
+    let span = |along: Vec3| {
+        at.iter()
+            .map(|p| dot(*p, along))
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), v| {
+                (low.min(v), high.max(v))
+            })
+    };
+    let wide = |along: Vec3| span(along).1 - span(along).0;
+    // Its rows run the way that boxes its contacts in least; pin 1 is at an end of them.
+    let boxed = |along: &Vec3| (wide(*along) + 1.0) * (wide(cross(n, *along)) + 1.0);
+    let rows = at
+        .iter()
+        .skip(1)
+        .filter_map(|p| flat(minus(*p, at[0])))
+        .min_by(|a, b| boxed(a).total_cmp(&boxed(b)))
+        .map(|along| {
+            let across = cross(n, along);
+            if wide(along) >= wide(across) {
+                along
+            } else {
+                across
+            }
+        })
+        .map(|along| {
+            let (low, high) = span(along);
+            let first = dot(at[0], along) - f64::midpoint(low, high);
+            if first < 0.0 {
+                along.map(|c| -c)
+            } else {
+                along
+            }
+        });
+    let any = if n[2].abs() < 0.9 {
+        [0.0, 0.0, 1.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let along = key
+        .and_then(flat)
+        .or(rows)
+        .or_else(|| flat(cross(any, n)))
+        .unwrap_or([1.0, 0.0, 0.0]);
+    let across = cross(n, along);
+    let tidy = |v: Vec3, by: f64| v.map(|c| (c * by).round() / by + 0.0);
+    let (middle, spread, pitch) = if at.len() > 1 {
+        let mid = |v: Vec3| f64::midpoint(span(v).0, span(v).1);
+        let gaps = at.iter().enumerate().flat_map(|(i, p)| {
+            at[i + 1..].iter().map(|q| {
+                let d = minus(*p, *q);
+                dot(d, d).sqrt()
+            })
+        });
+        let pitch = gaps.filter(|g| *g > 0.1).fold(f64::INFINITY, f64::min);
+        (
+            [mid(along), mid(across)],
+            [wide(along), wide(across)],
+            pitch.min(5.0),
+        )
+    } else {
+        let rows = if count > 4 { 2 } else { 1 };
+        let gaps = |n: usize| n.saturating_sub(1) as f64 * PITCH_MM;
+        ([0.0; 2], [gaps(count.div_ceil(rows)), gaps(rows)], PITCH_MM)
+    };
+    let point = [0, 1, 2].map(|i| seat.point_mm[i] + along[i] * middle[0] + across[i] * middle[1]);
+    let [w, h] = spread.map(|s| (s + 2.4 * pitch).max(4.0));
+    Housing {
+        at_mm: tidy(point, 1e2),
+        key: tidy(along, 1e6),
+        size_mm: tidy([w, h, (5.0 * pitch).clamp(6.0, 14.0)], 1e2),
+    }
+}
+
+fn minus(a: Vec3, b: Vec3) -> Vec3 {
+    [0, 1, 2].map(|i| a[i] - b[i])
+}
+
+fn dot(a: Vec3, b: Vec3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 impl Seat {

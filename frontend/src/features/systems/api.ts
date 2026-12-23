@@ -263,7 +263,9 @@ export interface EndPin {
   plug: string | null;
 }
 /** Where a connector is in 3D, and what says so. */
-export interface Seat { pointMm: Point3; normal: Point3; source: "catalog" | "marked" | "body" | "pads"; /** Where each wired contact is, by number. */ pins?: Record<string, Point3> }
+export interface Seat { pointMm: Point3; normal: Point3; source: "catalog" | "marked" | "body" | "pads"; /** Where each wired contact is, by number. */ pins?: Record<string, Point3>; /** On a harness's end: the body of its connector. */ housing?: Housing }
+/** About as big as what it mates needs. `key` runs along its rows towards pin 1; the size is along them, across them and out. */
+export interface Housing { atMm: Point3; key: Point3; sizeMm: Point3 }
 export type Point3 = [number, number, number];
 /** A bundle in 3D: points from its `a` end, and what runs in it by its cross section. */
 export interface BundleRun { points: Point3[]; source: "cad" | "estimated"; diameterMm: number; section: { id: string; x: number; y: number; d: number }[] }
@@ -692,13 +694,15 @@ export interface SceneHarness {
   at: string;
   id: string;
   name: string;
-  ends: { id: string; occ: string | null }[];
+  ends: { id: string; occ: string | null; at: Pick<Seat, "pointMm" | "normal" | "housing"> | null }[];
   bundles: { id: string; a: string; b: string; lengthMm: number | null; coverings: Fitting[] | null; run: BundleRun | null }[];
   nodes: { id: string; kind: NodeKind; coverings: Fitting[] | null }[];
   cables: { id: string; kind: Cable["kind"]; shielded: boolean | null }[];
   wires: { id: string; color: string | null; stripe: string | null; cable: string | null; core: string | null; twist: string | null; ends: { at: string; pointMm: Point3 | null }[] }[];
 }
-export interface SystemScene extends Derived { etag: string; items: SceneItem[]; assets: SceneAsset[]; harnesses: SceneHarness[] }
+export interface SystemScene extends Derived { etag: string; items: SceneItem[]; assets: SceneAsset[]; harnesses: SceneHarness[]; /** Harness connectors with a 3D model, by `harness` as it is drawn. */ mates: SceneMate[] }
+/** `matrixMm` takes the model to its mating frame: zero on the face, Z the way it mates, pin 1 at -X. */
+export interface SceneMate { harness: string; end: string; model: SystemModel; matrixMm: number[] }
 
 /** Something in the linked design; `id` is not in the system for a part of the design's own. */
 export interface CadPlace extends Pose { id: string; name: string; model: SystemModel | null }

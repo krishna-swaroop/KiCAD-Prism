@@ -21,9 +21,10 @@ export const STRAND_SAMPLE_BUDGET = 100_000;
 /** Vertices round a wire, and round what covers one. */
 const WIRE_RING = 10;
 const COVER_RING = 24;
+const BOX_RING = 16;
 /** Samples per turn of a twisted wire. */
 const PER_TURN = 12;
-/** How far from a connector wires spread to their contacts, mm; more when the contacts are far apart. */
+/** How far from the back of a connector wires spread to their contacts, mm; more when the contacts are far apart. */
 const FAN_MM = 15;
 /** How far from a branch a wire leaves its place in the section, mm. */
 const JOIN_MM = 10;
@@ -48,14 +49,19 @@ function centreline(tube) {
   }
   if (raw.length < 2) return null;
   const length = at[at.length - 1];
+  // A wire keeps to its contact inside the connector.
+  const leads = [0, 1].map((end) => Math.min(length / 4, tube.leadMm?.[end] ?? 0));
   const fans = [0, 1].map((end) => {
     const here = end ? raw[raw.length - 1] : raw[0];
     const spread = Math.max(0, ...tube.strands.map((s) => (s.endsMm?.[end] ? apart(s.endsMm[end], here) : 0)));
-    return Math.min(length / 3, spread ? Math.max(FAN_MM, 1.2 * spread) : JOIN_MM);
+    return Math.min((length - leads[0] - leads[1]) / 3, spread ? Math.max(FAN_MM, 1.2 * spread) : JOIN_MM);
   });
   // The points every strand has, and between them the ones only a twisted wire needs.
   const marks = at.map((s) => [s, true]);
-  for (let k = 1; k <= FAN_STEPS; k += 1) marks.push([(fans[0] * k) / FAN_STEPS, true], [length - (fans[1] * k) / FAN_STEPS, true]);
+  for (let k = 1; k <= FAN_STEPS; k += 1) marks.push([leads[0] + (fans[0] * k) / FAN_STEPS, true], [length - leads[1] - (fans[1] * k) / FAN_STEPS, true]);
+  leads.forEach((lead, end) => { if (lead) marks.push([end ? length - lead : lead, true]); });
+  // Nothing goes round the wires of a connector until they have come together.
+  const bare = [0, 1].map((end) => (leads[end] || tube.strands.some((s) => s.endsMm?.[end]) ? leads[end] + fans[end] : 0));
   const lays = tube.strands.filter(turning).map((s) => s.layMm);
   if (lays.length) for (let step = Math.min(...lays) / PER_TURN, s = step; s < length; s += step) marks.push([s, false]);
   marks.sort((a, b) => a[0] - b[0] || Number(b[1]) - Number(a[1]));
@@ -74,7 +80,7 @@ function centreline(tube) {
   });
   const t = tangents(points);
   const n = rmfNormals(points);
-  return { points, arc, coarse, length, fans, n, b: points.map((_, i) => cross(t[i], n[i])) };
+  return { points, arc, coarse, length, leads, fans, bare, n, b: points.map((_, i) => cross(t[i], n[i])) };
 }
 
 /** Where `s` is in the section at sample `i`, before it leaves for a contact or a branch. */
@@ -87,7 +93,7 @@ const worldAt = (line, i, [u, v]) => [0, 1, 2].map((k) => line.points[i][k] + u 
 
 /** One strand's polyline; `ends` are the points it leaves the section for. */
 function strandSamples(line, s, ends) {
-  const { points, arc, coarse, length, fans, n, b } = line;
+  const { points, arc, coarse, length, leads, fans, bare, n, b } = line;
   const last = points.length - 1;
   const targets = ends.map((at, end) => {
     if (!at) return null;
@@ -95,7 +101,8 @@ function strandSamples(line, s, ends) {
     const d = at.map((v, k) => v - points[i][k]);
     return [n[i], b[i]].map((axis) => d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2]);
   });
-  let [from, to] = [s.trimMm?.[0] || 0, length - (s.trimMm?.[1] || 0)];
+  const trim = [0, 1].map((end) => Math.max(s.trimMm?.[end] || 0, s.cover ? bare[end] : 0));
+  let [from, to] = [trim[0], length - trim[1]];
   // One round a branch reaches as far along the bundle however long that is.
   if (s.reachMm) [from, to] = s.reachMm[1] ? [Math.max(0, length - s.reachMm[1]), length] : [0, Math.min(length, s.reachMm[0])];
   // Too short for its insets, a covering keeps half of the bundle.
@@ -105,7 +112,7 @@ function strandSamples(line, s, ends) {
   const push = (at, i, j, t) => {
     let [u, v] = placeAt(s, at);
     targets.forEach((target, end) => {
-      const w = target ? 1 - smooth((end ? length - at : at) / fans[end]) : 0;
+      const w = target ? 1 - smooth(((end ? length - at : at) - leads[end]) / fans[end]) : 0;
       if (w) [u, v] = [u + (target[0] - u) * w, v + (target[1] - v) * w];
     });
     const mix = (of, k) => of[i][k] + (of[j][k] - of[i][k]) * t;
@@ -117,7 +124,9 @@ function strandSamples(line, s, ends) {
     push(at, i, i + 1, (at - arc[i]) / (arc[i + 1] - arc[i]));
   };
   if (from > 0) between(from);
-  for (let i = 0; i <= last; i += 1) if ((every || coarse[i]) && arc[i] > from - 1e-9 && arc[i] < to + 1e-9) push(arc[i], i, i, 0);
+  // No point twice: a tube has no direction there. The cut ends are their own.
+  const [low, high] = [from > 0 ? from + 1e-3 : -1, to < length ? to - 1e-3 : length + 1];
+  for (let i = 0; i <= last; i += 1) if ((every || coarse[i]) && arc[i] > low && arc[i] < high) push(arc[i], i, i, 0);
   if (to < length) between(to);
   return out;
 }
@@ -167,7 +176,7 @@ export function drawnTubes(tubes, budget = STRAND_SAMPLE_BUDGET) {
   const out = [];
   for (const { tube, line } of lines) {
     if (!line) {
-      out.push({ ...tube, ring: COVER_RING, strand: null });
+      out.push({ ...tube, ring: tube.box ? BOX_RING : COVER_RING, cover: Boolean(tube.box), strand: null });
       continue;
     }
     for (const s of tube.strands) {

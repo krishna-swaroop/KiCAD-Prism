@@ -58,7 +58,7 @@ export function tubeColor(tube, emphasis) {
 
 /**
  * Every drawable segment of `harnesses` as a tube: `{harness, id, samplesMm,
- * radiusMm, color, selected, preview}`, with its `strands`, the `nodes` it joins and its `wires`. A segment needs at least two samples
+ * radiusMm, color, selected, preview}`; a connector's body is a `box`, `radiusMm` towards `acrossMm` and `halfMm` the other way. With its `strands`, the `nodes` it joins and its `wires`. A segment needs at least two samples
  * and a positive radius; malformed ones are left out.
  */
 export function harnessTubes(harnesses) {
@@ -82,6 +82,8 @@ export function harnessTubes(harnesses) {
         preview: Boolean(segment.preview),
         strands: strandsOf(segment.strands),
         nodes: list(segment.nodes),
+        ...(Array.isArray(segment.leadMm) ? { leadMm: segment.leadMm.map((v) => (finite(v) && v > 0 ? v : 0)) } : {}),
+        ...(segment.box?.halfMm > 0 && point3(segment.box.acrossMm) ? { box: { halfMm: Number(segment.box.halfMm), acrossMm: segment.box.acrossMm } } : {}),
         wires: list(segment.wires),
       });
     }

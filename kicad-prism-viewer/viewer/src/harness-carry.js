@@ -66,6 +66,7 @@ export function carryHarnesses(harnesses, deltas) {
       const move = (m, at) => (m && at ? at.map((v, k) => v + shift(m, at, 0)[k]) : at);
       return {
         ...segment, samplesMm: carried(segment.samplesMm, ma, mb),
+        ...(segment.box ? { box: { ...segment.box, acrossMm: move(ma, segment.box.acrossMm) } } : {}),
         strands: segment.strands?.map((s) => (s.endsMm ? { ...s, endsMm: [move(ma, s.endsMm[0]), move(mb, s.endsMm[1])] } : s)),
       };
     });

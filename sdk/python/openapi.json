@@ -34694,6 +34694,36 @@
         "title": "SceneItem",
         "type": "object"
       },
+      "SceneMate": {
+        "properties": {
+          "end": {
+            "title": "End",
+            "type": "string"
+          },
+          "harness": {
+            "title": "Harness",
+            "type": "string"
+          },
+          "matrixMm": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Matrixmm",
+            "type": "array"
+          },
+          "model": {
+            "$ref": "#/components/schemas/SystemModel"
+          }
+        },
+        "required": [
+          "harness",
+          "end",
+          "model",
+          "matrixMm"
+        ],
+        "title": "SceneMate",
+        "type": "object"
+      },
       "ScheduleIn": {
         "additionalProperties": false,
         "properties": {
@@ -42843,6 +42873,13 @@
             "title": "Items",
             "type": "array"
           },
+          "mates": {
+            "items": {
+              "$ref": "#/components/schemas/SceneMate"
+            },
+            "title": "Mates",
+            "type": "array"
+          },
           "retryAfterSeconds": {
             "anyOf": [
               {
@@ -42873,7 +42910,8 @@
           "status",
           "items",
           "assets",
-          "harnesses"
+          "harnesses",
+          "mates"
         ],
         "title": "SystemScene",
         "type": "object"

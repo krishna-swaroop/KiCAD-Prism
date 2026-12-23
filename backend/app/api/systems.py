@@ -452,6 +452,15 @@ class SceneAsset(BaseModel):
     detail: str | None = None
 
 
+class SceneMate(BaseModel):
+    #: ``h1``, or ``package/h1``.
+    harness: str
+    end: str
+    model: SystemModel
+    #: Takes the model to its mating frame: zero on the mating face, Z the way it mates, pin 1 at -X. Column-major.
+    matrixMm: list[float]
+
+
 class SystemScene(BaseModel):
     systemId: str
     etag: str
@@ -461,6 +470,8 @@ class SystemScene(BaseModel):
     assets: list[SceneAsset]
     #: The harnesses in opened packages. The system's own are in its view.
     harnesses: list[dict[str, Any]]
+    #: The harness connectors whose part has a 3D model.
+    mates: list[SceneMate]
 
 
 @router.get("/{system_id}/scene", response_model=SystemScene, summary="Read what a system's 3D view draws", responses=_PENDING)
@@ -469,7 +480,8 @@ def get_system_scene(system_id: str, response: Response, user: AuthenticatedUser
     system = _with_etag(_store.read(user.role, system_id, engine=_engine_service()), response)
     found = system_scene.scene(system["document"], system_id, engine=_engine_service(), models=_models, role=user.role,
                                read_bundle=lambda project, commit: system_scene.board_bundle(project, commit, requested_by=user.email),
-                               read_device=lambda component, revision: system_scene.device_model(component, revision, requested_by=user.email))
+                               read_device=lambda component, revision: system_scene.device_model(component, revision, requested_by=user.email),
+                               read_mate=lambda mpn: system_scene.mating_model(mpn, requested_by=user.email))
     _retry(response, found)
     return {"systemId": system_id, "etag": system["etag"], **found}
 

@@ -16,7 +16,7 @@ import { useServerState } from "@/lib/server-state";
 import { AssemblyDialog } from "./assembly-dialog";
 import { ConnectorMarks, type Pointing } from "./connector-marks";
 import { ownHarnesses, packagedHarnesses } from "./harness";
-import { changeCount, sceneDescriptor, takeChanges } from "./scene";
+import { changeCount, MATE, sceneDescriptor, takeChanges } from "./scene";
 import type { SceneState } from "./use-scene";
 
 const MODELS = ".step,.stp,.glb";
@@ -27,7 +27,7 @@ function whenReady(element: PrismSemanticViewerElement | null, command: (element
 }
 
 /** The whole system in 3D, on the viewer the board's own 3D tab uses. */
-export function System3d({ systemId, document, view, state, below, selected, trace, wires, canEdit, pointing, onPointing, fitRequest, onSelect, onItem, onTrace, onApply }: {
+export function System3d({ systemId, document, view, state, below, selected, trace, wires, canEdit, pointing, onPointing, fitRequest, onSelect, onItem, onPick, onApply }: {
   systemId: string;
   document: SystemDocument;
   view: SystemView;
@@ -47,7 +47,8 @@ export function System3d({ systemId, document, view, state, below, selected, tra
   onSelect: (id: string | null) => void;
   /** A wire or bundle, as `h1/w3`. */
   onItem: (id: string, wire: boolean) => void;
-  onTrace: (start: TraceStart | null) => void;
+  /** What a click on a board or part hit: with the net under it, or null for off everything. */
+  onPick: (id: string | null, start?: TraceStart | null) => void;
   onApply: (ops: Op[]) => void;
 }) {
   const { scene, cad, own, changes, shaping } = state;
@@ -73,7 +74,7 @@ export function System3d({ systemId, document, view, state, below, selected, tra
   const drawn = useMemo(() => new Map([...own].map(([id, pose]) => [id, changes.moved.get(id) ?? pose])), [own, changes]);
   // Polls of an unchanged design must not rebuild the scene.
   const text = useMemo(() => JSON.stringify(made), [made]);
-  const latest = useCommittedRef({ onSelect, onItem, onTrace, onApply });
+  const latest = useCommittedRef({ onSelect, onItem, onPick, onApply });
   // What the viewer last had selected, so that its own click is not sent back to it.
   const inView = useRef<string | null>(null);
 
@@ -108,20 +109,29 @@ export function System3d({ systemId, document, view, state, below, selected, tra
 
   useEffect(() => {
     if (!element) return undefined;
+    const chose = (item: string, wire: boolean) => {
+      // One inside a package belongs to the package.
+      const [first, ...rest] = item.split("/");
+      if (rest.length > 1) latest.current.onSelect(first);
+      else latest.current.onItem(item, wire);
+    };
     const onHarness = (event: Event) => {
       const { harness, kind, id } = (event as CustomEvent<{ harness: string; kind: string; id: string }>).detail;
-      // One inside a package belongs to the package.
-      if (harness.includes("/")) latest.current.onSelect(harness.split("/")[0]);
-      else latest.current.onItem(`${harness}/${id}`, kind === "wire");
+      chose(`${harness}/${id}`, kind === "wire");
     };
     const onSelection = (event: Event) => {
       const selection = (event as CustomEvent<{ selection: PrismSystemViewerSelection | null }>).detail.selection;
       const path = selection && "occurrence" in selection ? selection.occurrence ?? null : null;
+      const part = selection && "part" in selection ? selection.part : undefined;
+      if (part?.startsWith(MATE)) {
+        // A harness's connector is chosen as itself, not as what it is on.
+        inView.current = null;
+        chose(part.slice(MATE.length), false);
+        return;
+      }
       inView.current = path;
-      latest.current.onSelect(path?.split("/")[0] ?? null);
       const net = selection && "netName" in selection ? selection.netName : undefined;
-      if (path && net) latest.current.onTrace({ at: path, net });
-      else if (!path) latest.current.onTrace(null);
+      latest.current.onPick(path?.split("/")[0] ?? null, path ? (net ? { at: path, net } : undefined) : null);
     };
     const onMove = (event: Event) => {
       const { phase, enabled, dragging: held, target } = (event as CustomEvent<PrismSystemSceneMoveState>).detail;

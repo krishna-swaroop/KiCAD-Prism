@@ -6249,6 +6249,13 @@ class SceneItem(TypedDict, total=True):
     translationMm: list[Any]
 
 
+class SceneMate(TypedDict, total=True):
+    end: str
+    harness: str
+    matrixMm: list[float]
+    model: SystemModel
+
+
 class ScheduleIn(TypedDict, total=True):
     spare: dict[str, bool]
 
@@ -7635,6 +7642,7 @@ class SystemScene(TypedDict, total=False):
     etag: str
     harnesses: list[dict[str, Any]]
     items: list[SceneItem]
+    mates: list[SceneMate]
     retryAfterSeconds: int | None
     status: str
     systemId: str

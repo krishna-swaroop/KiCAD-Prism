@@ -329,7 +329,7 @@ export interface PrismSemanticViewerElement
 /** What a click in `<prism-semantic-viewer mode="system">` selected: a board's own selection with its occurrence, or the board. */
 export type PrismSystemViewerSelection =
     | (PrismSelection & { occurrence?: string })
-    | { kind: "board"; sourceContext: "3D"; occurrence: string; standIn?: string | null };
+    | { kind: "board"; sourceContext: "3D"; occurrence: string; standIn?: string | null; /** The part of it that was clicked. */ part?: string };
 
 /** One placed board of a system scene (the system view state's `boards`). */
 export interface PrismSystemBoardViewState {

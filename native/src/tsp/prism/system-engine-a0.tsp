@@ -1078,6 +1078,27 @@ model SystemSeat {
 
   /** Where each wired contact comes to the mating face, mm; absent when not known. Keys: pin numbers. Order: x, y, z. */
   pins?: Record<float64[]>;
+
+  /** The mating part on it, for the end of a harness. */
+  housing?: SystemHousing;
+}
+
+/** The body of a harness's connector: about as big as what it mates needs, not a maker's drawing. */
+model SystemHousing {
+  /** The middle of its mating face, mm, in the frame of the system. Order: x, y, z. */
+  @minItems(3)
+  @maxItems(3)
+  atMm: float64[];
+
+  /** The unit direction along its rows, towards pin 1. Order: x, y, z. */
+  @minItems(3)
+  @maxItems(3)
+  key: float64[];
+
+  /** Its size, mm. Order: along its rows, across them, and out of the connector it mates. */
+  @minItems(3)
+  @maxItems(3)
+  sizeMm: float64[];
 }
 
 /** What a revision freezes for a package port. */

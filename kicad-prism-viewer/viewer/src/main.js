@@ -1534,7 +1534,9 @@ function selectSystemHit(hit) {
   const hitItem = hit.occurrenceKey != null ? system.placements.get(hit.occurrenceKey) : null;
   if (!hitItem) return clearSelection();
   const part = hitItem.parent != null ? hitItem.occurrence.path : null;
-  const item = placementItem(hit.occurrenceKey);
+  // Something on a board inside a package selects there, as on any other board; the bare board selects the package.
+  const inside = hitItem.board && hit.featureId && !system.move.enabled;
+  const item = inside ? hitItem : placementItem(hit.occurrenceKey);
   if (!item) return clearSelection();
   if (item.standIn) return selectStandIn(item);
   if (!item.board) {
@@ -2046,7 +2048,9 @@ function selectionKey() {
 /** Follow the selection: the moving instance is the selection's movable occurrence. */
 function retargetMove({ quiet = false } = {}) {
   if (!system) return;
-  const key = selectionKey();
+  // What is selected on a board in a package moves the package.
+  const selected = selectionKey();
+  const key = placementItem(selected)?.occurrence.path ?? selected;
   const occurrence = system.move.enabled && key != null ? moveTarget(system.baseDescriptor, key) : null;
   // A child part follows its parent and is never a move target of its own.
   const target = occurrence?.movable === true && occurrence.parent == null ? occurrence.path : null;

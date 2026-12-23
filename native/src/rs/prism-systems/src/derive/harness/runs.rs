@@ -11,8 +11,12 @@ use crate::out::Seat;
 use crate::pose::{Vec3, cross};
 use std::collections::{HashMap, HashSet};
 
-/// How far a bundle runs straight out of a connector.
+/// How far a bundle runs straight out of a connector, at least.
 const EXIT_MM: f64 = 20.0;
+/// How far out of a connector its wires come together, at least.
+const FAN_MM: f64 = 15.0;
+/// Steps along the curve between two ends.
+const CURVE: usize = 24;
 /// Points closer than this have no room for a bundle between them.
 const ROOM_MM: f64 = 5.0;
 const STEPS: usize = 200;
@@ -65,7 +69,11 @@ pub(in crate::derive) fn run(h: &mut HarnessOut) {
             let (a, z) = (a?, z?);
             let (points, source) = match &b.item.path {
                 Some(path) => (reseated(path, a, z), RunSource::Cad),
-                None => (estimated(a, z), RunSource::Estimated),
+                None => {
+                    let exits = [&b.item.a, &b.item.b]
+                        .map(|id| seats.get(id.as_str()).map_or(0.0, |s| straight(s)));
+                    (estimated(a, z, exits), RunSource::Estimated)
+                }
             };
             let (section, diameter_mm) = section(h, &b.item.id);
             Some(Run {
@@ -155,14 +163,42 @@ fn arrange<'a>(h: &'a HarnessOut, seats: &HashMap<&'a str, &Seat>) -> HashMap<&'
 
 type Side = (Vec3, Option<Vec3>);
 
-/// The points a bundle nobody has shaped is drawn through.
-fn estimated((a, out_a): Side, (b, out_b): Side) -> Vec<Vec3> {
-    let turn = |at: Vec3, out: Option<Vec3>, to: Vec3| match out {
-        Some(n) => plus(at, n, EXIT_MM.min(size(minus(to, at)) / 3.0)),
-        None => plus(at, minus(to, at), 0.25),
+/// How far a bundle runs straight out of what is at `seat`: past the back of its connector and
+/// until its wires have come together, as the viewer has them (harness-strands.js).
+fn straight(seat: &Seat) -> f64 {
+    let lead = seat.housing.as_ref().map_or(0.0, |h| h.size_mm[2]);
+    let spread = seat
+        .pins
+        .values()
+        .map(|p| size(minus(*p, seat.point_mm)))
+        .fold(0.0, f64::max);
+    (lead + FAN_MM.max(1.2 * spread)).max(EXIT_MM)
+}
+
+/// The points a bundle nobody has shaped is drawn through, straight for `exits` mm out of its ends.
+fn estimated((a, out_a): Side, (b, out_b): Side, exits: [f64; 2]) -> Vec<Vec3> {
+    let leave = |at: Vec3, out: Option<Vec3>, exit: f64, to: Vec3| {
+        out.map(|n| plus(at, n, exit.min(size(minus(to, at)) / 3.0)))
     };
-    let (p, q) = (turn(a, out_a, b), turn(b, out_b, a));
-    vec![a, p, zip(p, q, f64::midpoint), q, b]
+    let (exit_a, exit_b) = (leave(a, out_a, exits[0], b), leave(b, out_b, exits[1], a));
+    let (p, q) = (exit_a.unwrap_or(a), exit_b.unwrap_or(b));
+    let across = minus(q, p);
+    let pull = size(across).max(EXIT_MM);
+    let from = out_a.map_or(across, |n| n.map(|c| c * pull));
+    let to = out_b.map_or(across, |n| n.map(|c| -c * pull));
+    let curve = (0..=CURVE).map(|i| {
+        let t = i as f64 / CURVE as f64;
+        let (t2, t3) = (t * t, t * t * t);
+        [0, 1, 2].map(|k| {
+            (2.0 * t3 - 3.0 * t2 + 1.0) * p[k]
+                + (t3 - 2.0 * t2 + t) * from[k]
+                + (3.0 * t2 - 2.0 * t3) * q[k]
+                + (t3 - t2) * to[k]
+        })
+    });
+    let first = exit_a.map(|_| a);
+    let last = exit_b.map(|_| b);
+    first.into_iter().chain(curve).chain(last).collect()
 }
 
 fn smooth(t: f64) -> f64 {
@@ -238,10 +274,12 @@ mod tests {
 
     #[test]
     fn an_estimate_leaves_both_connectors_straight() {
-        let found = estimated(([0.0; 3], Some(Y)), ([90.0, 0.0, 0.0], None));
-        close(found[1], [0.0, 20.0, 0.0]);
-        close(found[3], [67.5, 0.0, 0.0]);
-        assert_eq!((found.len(), found[4]), (5, [90.0, 0.0, 0.0]));
+        let found = estimated(([0.0; 3], Some(Y)), ([90.0, 0.0, 0.0], None), [25.0, 0.0]);
+        close(found[0], [0.0; 3]);
+        close(found[1], [0.0, 25.0, 0.0]);
+        // It goes on the way it left before it turns.
+        assert!(found[2][1] > 25.0 && found[2][0] < 1.0, "{found:?}");
+        close(found[found.len() - 1], [90.0, 0.0, 0.0]);
     }
 
     #[test]

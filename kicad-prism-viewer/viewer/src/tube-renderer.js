@@ -20,7 +20,7 @@ export const TUBE_PICK = 0xffffffff;
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
 const COMMON = /* wgsl */ `
-struct Segment { start: u32, count: u32, vertexStart: u32, color: u32, radius: f32, ring: u32, p1: u32, p2: u32 };
+struct Segment { start: u32, count: u32, vertexStart: u32, color: u32, radius: f32, ring: u32, half: f32, turn: f32 }; // half: a box's other half size, 0 for a tube
 struct Vertex { position: vec4f, normal: vec4f, surface: vec4f }; // surface: along, cos, sin, radius (scene units)
 `;
 
@@ -98,6 +98,18 @@ fn segmentOf(vertex: u32) -> u32 {
     let r = frame.xyz;
     normal = cos(angle) * r + sin(angle) * cross(t, r);
     position = point(s, i) + s.radius * normal;
+    if (s.half > 0.0) {
+      // A box: a quarter of the ring round each of its edges.
+      let across = cos(s.turn) * r + sin(s.turn) * cross(t, r);
+      let quarter = s.ring / 4u;
+      let corner = (local % s.ring) / quarter;
+      let round = 0.12 * min(s.radius, s.half);
+      let a = TAU * (f32(corner) + f32((local % s.ring) % quarter) / f32(quarter - 1u)) / 4.0;
+      let side = vec2f(select(-1.0, 1.0, corner == 0u || corner == 3u), select(-1.0, 1.0, corner < 2u));
+      let off = side * (vec2f(s.radius, s.half) - round) + round * vec2f(cos(a), sin(a));
+      normal = cos(a) * across + sin(a) * cross(t, across);
+      position = point(s, i) + off.x * across + off.y * cross(t, across);
+    }
     surface = vec4f(frame.w, cos(angle), sin(angle), s.radius);
   } else if (local == ringVertices) {
     normal = -tangent(s, 0u);
@@ -114,7 +126,7 @@ fn segmentOf(vertex: u32) -> u32 {
 const DRAW = /* wgsl */ `
 struct Globals { viewProjection: mat4x4f, inverseViewProjection: mat4x4f, light: vec4f, time: vec4f };
 @group(0) @binding(0) var<uniform> globals: Globals;
-@group(0) @binding(1) var<storage, read> colors: array<vec4f>; // per tube: (rgb, alpha), (pattern, 0, 0, 0)
+@group(0) @binding(1) var<storage, read> colors: array<vec4f>; // per tube: (rgb, alpha), (pattern, is a box, 0, 0)
 
 const TAU: f32 = 6.283185307179586;
 const PI: f32 = 3.141592653589793;
@@ -247,7 +259,13 @@ fn bumped(n: vec3f, p: vec3f, dhx: f32, dhy: f32) -> vec3f {
   var look = covering(select(kind, 0u, capped), u, v, fwU, fwV);
   let relief = select(0.0, select(0.06, 0.1, kind == 4u), kind != 0u && kind != 3u) + select(0.0, 0.015, kind == 3u);
   let height = look.height * relief * r;
-  let n0 = normalize(input.normal);
+  // Out here because a derivative may not depend on a condition.
+  let facet = cross(dpdx(input.world), dpdy(input.world));
+  var n0 = normalize(input.normal);
+  if (colors[2u * input.color + 1u].y > 0.5) { // flat faces, each lit as it lies
+    n0 = normalize(facet);
+    n0 = select(-n0, n0, dot(n0, input.toEye) > 0.0);
+  }
   let n = bumped(n0, input.world, dpdx(height), dpdy(height));
   let l = normalize(globals.light.xyz);
   let e = normalize(input.toEye);
@@ -443,6 +461,7 @@ export class TubeRenderer {
       const rgba = colorOf(tube);
       data.set(rgba, index * 8);
       data[index * 8 + 4] = TUBE_PATTERNS[tube.pattern] ?? 0;
+      data[index * 8 + 5] = tube.box ? 1 : 0;
       const span = this.tubeSpans[index];
       if (span) pushRun((rgba[3] ?? 1) < 0.999 ? translucent : opaque, span);
     });

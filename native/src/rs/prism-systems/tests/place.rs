@@ -338,6 +338,25 @@ fn a_harness_end_is_on_its_connector_and_goes_where_that_goes() {
 }
 
 #[test]
+fn a_harness_end_has_a_connector_round_all_its_contacts() {
+    let (doc, sources) = system(
+        &[
+            ("a", board([10.0, 20.0], "top", false)),
+            ("b", board([50.0, 30.0], "bottom", false)),
+        ],
+        &[],
+    );
+    let link = json!({ "a": { "occ": "a", "conn": "J1" }, "b": { "occ": "b", "conn": "J1" } });
+    let found = seats(&doc, &sources, &link);
+    let body = &found[0]["housing"];
+    // Its contacts are 2 by 5 mm, the longer way along its rows, pin 1 at the lower end.
+    near(&body["atMm"], &[11.0, 22.5, 0.8]);
+    near(&body["key"], &[0.0, -1.0, 0.0]);
+    near(&body["sizeMm"], &[9.8, 6.8, 10.0]);
+    near(&found[1]["housing"]["key"], &[0.0, -1.0, 0.0]);
+}
+
+#[test]
 fn a_connector_whose_body_lies_to_one_side_opens_that_way() {
     // Stored as KiCad places it, so a turned or flipped footprint keeps its courtyard's frame.
     let seat = |side: &str, turn: f64, courtyard: Value| {

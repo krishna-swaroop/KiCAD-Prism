@@ -36,6 +36,8 @@ interface RailProps extends Wired {
   onDeleteHarness: () => void;
   onOpenLink: (id: string) => void;
   onOpenHarness: (id: string) => void;
+  /** The connectors drawn by their part's 3D model, by end, where 3D is in view. */
+  shapes?: ReadonlyMap<string, string>;
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -245,7 +247,7 @@ function EndPanel(props: RailProps & { end: ViewEnd }) {
       {end.kind === "connector" && end.label === undefined ? null : (
         <Section><TextField label="Label" value={end.label} disabled={!canEdit} onSave={(label) => onApply([setItems(harness, "ends", [end.id], { label })])} /></Section>
       )}
-      <EndParts document={document} view={view} harness={harness} end={end} canEdit={canEdit} onApply={onApply} />
+      <EndParts document={document} view={view} harness={harness} end={end} shapes={props.shapes} canEdit={canEdit} onApply={onApply} />
       <EndWires document={document} pins={props.pins} harness={harness.id} end={end.id} wires={harness.wires} missing={props.missing} canEdit={canEdit} onPick={onSelect} onApply={onApply} />
     </>
   );

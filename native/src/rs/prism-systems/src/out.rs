@@ -220,6 +220,21 @@ pub struct Seat {
     /// Where each contact comes to its mating face, by pin number; empty when only its middle is known.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub pins: BTreeMap<String, Vec3>,
+    /// The mating part on it, for a harness's end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub housing: Option<Housing>,
+}
+
+/// The body of a harness's connector: about as big as what it mates needs, not a maker's drawing.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Housing {
+    /// The middle of its mating face.
+    pub at_mm: Vec3,
+    /// Unit length: along its rows, towards pin 1.
+    pub key: Vec3,
+    /// Along its rows, across them, and out of the connector it mates.
+    pub size_mm: Vec3,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]

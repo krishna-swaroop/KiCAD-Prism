@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import type { HarnessCad, Point3, Pose, SystemScene, ViewHarness } from "../api";
-import { harnessSegments, ownHarnesses, packagedHarnesses, smooth, type Drawn } from "./harness";
+import { harnessBodies, harnessSegments, ownHarnesses, packagedHarnesses, type Drawn } from "./harness";
 
 const LINE: Point3[] = [[0, 0, 0], [50, 0, 0], [100, 0, 0]];
 const drawn = (more: Partial<Drawn> = {}): Drawn => ({
   key: "h1", nodes: [{ id: "bp1", kind: "branch" }], cables: [], inside: null, holders: new Map([["c1", "obc"]]), contacts: new Map([["c1 w1", [-3, 1, 0]]]),
-  wires: [{ id: "w1", color: "red" }, { id: "w2" }],
+  housings: new Map([["c1", { atMm: [0, 0, 0], key: [0, 1, 0], sizeMm: [12, 6, 10], normal: [1, 0, 0] }]]),
+  wires: [{ id: "w1", color: "red", at: ["c1", "c2"] }, { id: "w2" }],
   bundles: [{ id: "b1", a: "c1", b: "bp1", run: { points: LINE, source: "cad", diameterMm: 3, section: [{ id: "w1", x: 0.5, y: 0, d: 1 }, { id: "w2", x: -0.5, y: 0, d: 1 }] } }],
   ...more,
 });
@@ -51,13 +52,30 @@ describe("a harness in 3D", () => {
     expect(covers[2].reachMm).toEqual([0, 14]);
   });
 
-  it("smooths only what Prism worked out itself", () => {
+  it("puts a connector's body on what it mates, with the wires straight through it", () => {
     const h = drawn();
-    h.bundles[0].run!.source = "estimated";
-    expect(only(h).samplesMm.length).toBeGreaterThan(LINE.length * 3);
-    expect(smooth([[0, 0, 0], [10, 5, 0], [20, 0, 0]])).toContainEqual([10, 5, 0]);
+    expect(only(h).leadMm).toEqual([10, 0]);
+    expect(harnessBodies(h)).toEqual([expect.objectContaining({
+      id: "c1", samplesMm: [-4, 0, 0, 10, 0, 0], radiusMm: 6, box: { halfMm: 3, acrossMm: [-4, 1, 0] }, ends: ["obc", "obc"], wires: ["w1"],
+    })]);
+    expect(harnessBodies(h, new Set(["c1"]))).toEqual([]);
     h.bundles[0].run = null;
     expect(harnessSegments(h)).toEqual([]);
+  });
+
+  it("leaves a connector through its back, whichever way it was drawn", () => {
+    const h = drawn();
+    h.bundles[0].run!.points = [[0, 0, 0], [0, 6, 0], [0, 30, 0], [0, 90, 0]];
+    const drawnAt = only(h).samplesMm;
+    expect(drawnAt.slice(0, 6)).toEqual([0, 0, 0, 25, 0, 0]);
+    // It goes on the way it left before it turns.
+    expect(drawnAt[6]).toBeGreaterThan(25);
+    expect(drawnAt.slice(-3)).toEqual([0, 90, 0]);
+  });
+
+  it("spreads wires across a connector whose contacts nobody has placed", () => {
+    const [w1, w2] = only(drawn({ contacts: new Map(), wires: [{ id: "w1", at: ["c1"] }, { id: "w2", at: ["c1"] }] })).strands;
+    expect([w1.endsMm, w2.endsMm]).toEqual([[[0, 2.5, 0], null], [[0, -2.5, 0], null]]);
   });
 });
 

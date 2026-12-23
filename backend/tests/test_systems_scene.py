@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from app.api import systems as systems_api
 from app.core import errors
+from app.services.component_catalog_service import catalog_service
 from app.systems import glb
 from app.systems import scene as system_scene
 from app.systems.cad_links import CadLinks
@@ -42,13 +43,16 @@ class SystemSceneTests(StoreCase):
         self.asked: list[tuple[str, str]] = []
         self.shapes: dict[str, dict] = {}
 
+        self.mating_model = system_scene.mating_model
+
         def bundle(project: str, commit: str, *, requested_by: str) -> dict:
             self.asked.append((project, commit))
             return {"status": "ready", "bundleUrl": f"/bundle/{project}"}
 
         for target, name, value in ((systems_api, "_models", self.models), (systems_api, "_cad_links", CadLinks(self.schema.connection)),
                                     (system_scene, "board_bundle", bundle),
-                                    (system_scene, "device_model", lambda component, revision, *, requested_by: self.shapes[component])):
+                                    (system_scene, "device_model", lambda component, revision, *, requested_by: self.shapes[component]),
+                                    (system_scene, "mating_model", lambda mpn, *, requested_by: {"status": "ready", "model": None, "matrixMm": None})):
             patcher = patch.object(target, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -117,12 +121,30 @@ class SystemSceneTests(StoreCase):
     def test_a_packages_harness_is_drawn_without_naming_or_placing_a_hidden_boards_contacts(self) -> None:
         side = lambda end, cavity: {"at": end, "cavity": cavity}  # noqa: E731
         harness = {"id": "h1", "name": "Main", "nodes": [], "cables": [], "bundles": [{"id": "b1", "a": "c1", "b": "c2", "run": None}],
-                   "ends": [{"id": "c1", "occ": "s1", "at": {"pins": {"41": [1, 2, 3]}}}, {"id": "c2", "occ": "o1", "at": {"pins": {"42": [4, 5, 6]}}}],
+                   "ends": [{"id": "c1", "occ": "s1", "at": {"pointMm": [7, 8, 9], "pins": {"41": [1, 2, 3]}}}, {"id": "c2", "occ": "o1", "at": {"pointMm": [0, 0, 0], "normal": [0, 0, 1], "pins": {"42": [4, 5, 6]}}}],
                    "wires": [{"id": "w1", "a": side("c1", "41"), "b": side("c2", "42"), "net": "FIRE"}]}
         found = system_scene._drawn(harness, "p1", {"p1/s1"})
         self.assertEqual(found["wires"][0]["ends"], [{"at": "c1", "pointMm": None}, {"at": "c2", "pointMm": [4, 5, 6]}])
+        self.assertEqual([end["at"] for end in found["ends"]], [None, {"pointMm": [0, 0, 0], "normal": [0, 0, 1], "housing": None}])
         for secret in ('"41"', '"42"', "FIRE"):
             self.assertNotIn(secret, json.dumps(found))
+
+    def test_a_harness_connector_is_drawn_by_its_parts_model_once_that_is_aligned(self) -> None:
+        def listed(updated: str | None, glb: dict | None) -> list[dict]:
+            return [{"assetId": "s", "name": "plug.step", "glb": glb,
+                     "alignment": {"offsetMm": [1, 2, 3], "rotationDeg": [0, 0, 0], "scale": 1, "updatedBy": "a", "updatedAt": updated}}]
+
+        relations = catalog_service.part_relations
+        mating_model = self.mating_model
+        drawn = {"key": "b" * 64, "bounds": {"minMm": [0, 0, 0], "maxMm": [1, 1, 1]}}
+        with patch.object(type(catalog_service), "part_relations", relations), patch.object(relations, "_initialize"), patch.object(relations, "_connect"), \
+                patch("app.services.catalog.part_relations_facade.catalog_mates.parts_by_mpn", lambda _conn, _mpns: {"plug-1": {"componentId": "c"}}):
+            with patch.object(relations, "list_models", lambda _id: listed(None, drawn)):
+                self.assertIsNone(mating_model("PLUG-1", requested_by="a")["model"])
+            with patch.object(relations, "list_models", lambda _id: listed("2026-01-01", drawn)):
+                found = mating_model("PLUG-1", requested_by="a")
+                self.assertEqual((found["model"]["key"], found["matrixMm"][12:15]), ("b" * 64, [1, 2, 3]))
+                self.assertIsNone(mating_model("OTHER", requested_by="a")["model"])
 
     def test_a_cad_design_reports_places_and_never_changes_the_system(self) -> None:
         client, system = self.client("designer"), self.make(ops=[board("u1", "open")])

@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { Pose, SceneItem, SystemCad, SystemDocument, SystemModel, SystemScene } from "../api";
 import { placeConnector } from "./connector-marks";
-import { cadChanges, changeCount, matrixOf, NO_CHANGES, ownPoses, quarterTurn, samePose, sceneDescriptor, spotIn, takeChanges, viewerPoint } from "./scene";
+import type { Drawn } from "./harness";
+import { cadChanges, changeCount, matePlaces, matrixOf, NO_CHANGES, ownPoses, quarterTurn, samePose, sceneDescriptor, spotIn, takeChanges, viewerPoint } from "./scene";
 
 const at = (x: number, y = 0, z = 0): Pose => ({ translationMm: [x, y, z], rotation: [0, 0, 0, 1] });
 const model = (key: string): SystemModel => ({ key, name: "fan.glb", kind: "glb", up: "y", boundsMm: { minMm: [0, 0, 0], maxMm: [1, 1, 1] }, url: `/m/${key}.glb` });
@@ -10,7 +11,7 @@ const item = (path: string, pose: Pose, more: Partial<SceneItem> = {}): SceneIte
   path, parent: null, kind: "board", name: path, source: "mate", boundsMm: { minMm: [0, 0, -1], maxMm: [10, 10, 1] }, measured: null, restricted: false,
   asset: path, model: null, opened: false, ...pose, ...more,
 });
-const scene = (...items: SceneItem[]): SystemScene => ({ status: "ready", retryAfterSeconds: null, etag: "e1", items, assets: [], harnesses: [] });
+const scene = (...items: SceneItem[]): SystemScene => ({ status: "ready", retryAfterSeconds: null, etag: "e1", items, assets: [], harnesses: [], mates: [] });
 const document = (ids: string[], more: Partial<SystemDocument> = {}) => ({ occurrences: ids.map((id) => ({ id, name: id.toUpperCase() })), ...more }) as unknown as SystemDocument;
 const cad = (items: SystemCad["items"], live = true): SystemCad => ({
   link: { tool: "solidcraft", design: "Stack", live, seenAt: "2026-01-01T00:00:00Z", linkedBy: "a" }, caughtUp: "e1", items, harnesses: {} });
@@ -119,4 +120,21 @@ it("puts a connector only on a device whose connectors are typed", () => {
   expect(placeConnector(patched, { device: "pc1", name: "PC1" }, "pc1", at)).toMatchObject({ op: { op: "set-patch", id: "pc1", set: { at } } });
   expect(placeConnector(patched, { device: "pc1", name: "PC1" }, "w", at)).toEqual({ error: "Click PC1" });
   expect(placeConnector(system, { device: null, name: null }, "b", at)).toEqual({ error: "Main has the connectors of its part" });
+});
+
+it("puts a mating part's model face to face with its connector, pin 1 to pin 1", () => {
+  const model = { key: "k", name: "Plug", kind: "step", up: "z", url: "/m.glb", boundsMm: { minMm: [0, 0, 0], maxMm: [1, 1, 1] } } as SystemModel;
+  const h = {
+    key: "h1", inside: null, holders: new Map([["c1", "a"]]), contacts: new Map(), bundles: [], cables: [], wires: [], nodes: [],
+    housings: new Map([["c1", { atMm: [10, 0, 0], key: [0, 1, 0], normal: [1, 0, 0], sizeMm: [8, 4, 6] }]]),
+  } as unknown as Drawn;
+  const homes = new Map<string, Pose>([["a", { translationMm: [10, 0, 5], rotation: [0, 0, 0, 1] }]]);
+  const [{ on, localMatrix: m }] = matePlaces([{ harness: "h1", end: "c1", model, matrixMm: [] }], [h], homes);
+  expect(on).toBe("a");
+  const at = (x: number, y: number, z: number) => [0, 1, 2].map((k) => m[k] * x + m[4 + k] * y + m[8 + k] * z + m[12 + k] + 0);
+  expect(at(0, 0, 0)).toEqual([0, 0, -5]);
+  // Its pin 1, at -X, is where the connector's is, and it mates towards the connector.
+  expect(at(-1, 0, 0)).toEqual([0, 1, -5]);
+  expect(at(0, 0, 1)).toEqual([-1, 0, -5]);
+  expect(matePlaces([{ harness: "h2", end: "c1", model, matrixMm: [] }], [h], homes)).toEqual([]);
 });

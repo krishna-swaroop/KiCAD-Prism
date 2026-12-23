@@ -1,6 +1,6 @@
 /** What the 3D view draws: the system's scene, with what the page and the linked CAD design have moved since. */
-import { harnessSegments, type Drawn } from "./harness";
-import type { Bounds, CadPlace, Op, Pose, SceneItem, Spot, SystemCad, SystemDocument, SystemModel, SystemScene } from "../api";
+import { harnessBodies, harnessSegments, type Drawn } from "./harness";
+import type { Bounds, CadPlace, Op, Point3, Pose, SceneItem, SceneMate, Spot, SystemCad, SystemDocument, SystemModel, SystemScene } from "../api";
 
 type Matrix = number[];
 
@@ -116,6 +116,34 @@ export function takeChanges(changes: CadChanges, cad: SystemCad): Op[] {
   ];
 }
 
+/** What a harness connector's model is called in the scene: `mate:h1/c2`. */
+export const MATE = "mate:";
+
+const cross = ([a, b, c]: Point3, [x, y, z]: Point3): Point3 => [b * z - c * y, c * x - a * z, a * y - b * x];
+const multiply = (a: Matrix, b: Matrix): Matrix => b.map((_, i) => [0, 1, 2, 3].reduce((sum, k) => sum + a[k * 4 + (i % 4)] * b[i - (i % 4) + k], 0));
+
+/** A rigid matrix's inverse. */
+function inverse(m: Matrix): Matrix {
+  const back = (i: number) => -(m[12] * m[i * 4] + m[13] * m[i * 4 + 1] + m[14] * m[i * 4 + 2]);
+  return [m[0], m[4], m[8], 0, m[1], m[5], m[9], 0, m[2], m[6], m[10], 0, back(0), back(1), back(2), 1];
+}
+
+/** The harness connectors whose part has a 3D model, each on what it mates. */
+export function matePlaces(mates: readonly SceneMate[], harnesses: readonly Drawn[], homes: ReadonlyMap<string, Pose>) {
+  return mates.flatMap((mate) => {
+    const h = harnesses.find((d) => d.key === mate.harness);
+    const body = h?.housings.get(mate.end);
+    const on = h?.inside ?? h?.holders.get(mate.end);
+    const home = on ? homes.get(on) : undefined;
+    if (!body || !on || !home) return [];
+    // Its Z goes into what it mates; its pin 1 is at -X.
+    const x = body.key.map((v) => -v) as Point3;
+    const z = body.normal.map((v) => -v) as Point3;
+    const world = [...x, 0, ...cross(z, x), 0, ...z, 0, ...body.atMm, 1];
+    return [{ ...mate, on, localMatrix: multiply(inverse(matrixOf(home)), world) }];
+  });
+}
+
 /** The scene as `<prism-semantic-viewer mode="system">` takes it. */
 /** A model's box in its file's own frame: drawn while the file loads, so the part can be picked at once. */
 const fileBounds = ({ up, boundsMm: { minMm: a, maxMm: b } }: SystemModel): Bounds =>
@@ -141,17 +169,24 @@ export function sceneDescriptor(scene: SystemScene, own: ReadonlyMap<string, Pos
   };
   const shown = scene.items.filter((i) => own.has(i.path.split("/")[0]));
   const assets = new Map(scene.assets.map((a) => [a.id, a]));
+  const mates = matePlaces(scene.mates, harnesses, homes).filter((m) => own.has(m.on));
   return {
     schema: "prism.system_scene.a0",
     occurrences: [
       ...shown.map((item) => draw({ ...item, model: changes.reshaped.get(item.path) ?? item.model }, item.parent ? item : changes.moved.get(item.path) ?? own.get(item.path)!)),
       ...changes.added.map((p) => draw({ path: p.id, parent: null, kind: "body", name: p.name, boundsMm: null, restricted: false, asset: null, model: p.model, opened: false }, p)),
+      ...mates.map(({ harness, end, model, matrixMm, on, localMatrix }) => ({
+        path: `${MATE}${harness}/${end}`, label: model.name, displayPath: model.name, worldMatrix: localMatrix, localMatrix, parent: on, restricted: false, explode: null,
+        kind: "body", assetId: null, pickSurface: false, boundsMm: null, model: { glbKey: model.key, url: model.url, matrixMm, boundsMm: model.boundsMm },
+      })),
     ],
     // The viewer draws a board asset in one place, so two copies of a board are two assets of one bundle.
     assets: shown.flatMap((item) => {
       const asset = item.asset ? assets.get(item.asset) : null;
       return asset ? [{ assetId: `at:${item.path}`, status: asset.status, bundleUrl: asset.bundleUrl, bundleToBoard: null }] : [];
     }),
-    harnesses: harnesses.map((h) => ({ harness: h.key, segments: harnessSegments(h) })),
+    harnesses: harnesses.map((h) => ({ harness: h.key, segments: [
+      ...harnessBodies(h, new Set(mates.flatMap((m) => (m.harness === h.key ? [m.end] : [])))), ...harnessSegments(h),
+    ] })),
   };
 }

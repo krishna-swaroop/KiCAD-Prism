@@ -24,8 +24,8 @@ export function SaverRow({ document, at, canEdit, onApply }: { document: SystemD
 export const fitSaver = (at: string): Op => ({ op: "set-savers", items: { [at]: {} } });
 
 /** All the parts that finish a harness on a connector; what is rare is added from the title. */
-export function EndParts({ document, view, harness, end, title = "Parts", saver = true, canEdit, onApply }: {
-  document: SystemDocument; view: SystemView; harness: ViewHarness; end: ViewEnd; title?: ReactNode; /** False where the saver is said elsewhere. */ saver?: boolean; canEdit: boolean; onApply: (ops: Op[]) => void;
+export function EndParts({ document, view, harness, end, title = "Parts", saver = true, shapes, canEdit, onApply }: {
+  document: SystemDocument; view: SystemView; harness: ViewHarness; end: ViewEnd; title?: ReactNode; /** False where the saver is said elsewhere. */ saver?: boolean; /** The 3D models in view, by end. */ shapes?: ReadonlyMap<string, string>; canEdit: boolean; onApply: (ops: Op[]) => void;
 }) {
   const [added, add] = useAdded();
   const set = (patch: object) => onApply([setItems(harness, "ends", [end.id], patch)]);
@@ -49,6 +49,7 @@ export function EndParts({ document, view, harness, end, title = "Parts", saver 
       <div data-fields>
         {end.kind === "connector" ? <Fact label="Mates with"><span className="font-mono" title={board ?? undefined}>{board ?? "—"}</span></Fact> : null}
         {cavities ? <Fact label="In 3D">{end.at ? SEATS[end.at.source] : "Not placed"}</Fact> : null}
+        {cavities && shapes && end.at ? <Fact label="Shape">{shapes.get(end.id) ?? "Approximate"}</Fact> : null}
         {end.kind === "lead" ? null : <PartField label={cavities ? "Housing" : "Terminal"} missing={cavities ? "No housing" : "No terminal"} value={end.part} offered={end.proposedParts} disabled={!canEdit} onSave={(part) => set({ part })} />}
         {cavities ? <PartList label="Contacts" missing={end.pins.some((p) => p.wires.length && !p.contact) ? "No contacts" : undefined} offered={end.proposedContacts} values={end.contacts ?? []} disabled={!canEdit} onSave={(contacts) => set({ contacts: contacts.length ? contacts : null })} /> : null}
         {seals ? <PartList label="Seals" values={end.seals ?? []} disabled={!canEdit} onSave={(all) => set({ seals: all.length ? all : null })} /> : null}

@@ -4440,6 +4440,10 @@
                 "pins": {
                     "$ref": "#/$defs/RecordArrayFloat64",
                     "description": "Where each wired contact comes to the mating face, mm; absent when not known. Keys: pin numbers. Order: x, y, z."
+                },
+                "housing": {
+                    "$ref": "#/$defs/SystemHousing",
+                    "description": "The mating part on it, for the end of a harness."
                 }
             },
             "required": [
@@ -5131,6 +5135,47 @@
                 "pads"
             ],
             "description": "What says where a connector is."
+        },
+        "SystemHousing": {
+            "type": "object",
+            "properties": {
+                "atMm": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "description": "The middle of its mating face, mm, in the frame of the system. Order: x, y, z."
+                },
+                "key": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "description": "The unit direction along its rows, towards pin 1. Order: x, y, z."
+                },
+                "sizeMm": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "description": "Its size, mm. Order: along its rows, across them, and out of the connector it mates."
+                }
+            },
+            "required": [
+                "atMm",
+                "key",
+                "sizeMm"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "The body of a harness's connector: about as big as what it mates needs, not a maker's drawing."
         },
         "SystemHarnessCavity": {
             "type": "object",

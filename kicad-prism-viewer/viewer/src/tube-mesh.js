@@ -25,7 +25,8 @@ export function tubeIndexCount(sampleCount, ring = RING_SEGMENTS) {
 /**
  * Pack `tubes` (`{samplesMm, radiusMm}`, samples flat in mm) for the GPU.
  * Returns `samples` (vec4 per sample, metres), `segments` (8 words per tube:
- * start, count, vertexStart, colour index, radius as float bits, ring vertices, padding),
+ * start, count, vertexStart, colour index, radius as float bits, ring vertices, and for a box its other
+ * half size and its turn about the tube, as float bits),
  * `indices` and the totals. Tubes with fewer than two samples are skipped;
  * `kept` lists the input indices that were packed, in order (colour index i).
  */
@@ -65,6 +66,10 @@ export function packTubes(tubes) {
     segmentF32[slot * 8 + 4] = tube.radiusMm * MM;
     const sides = tube.ring ?? RING_SEGMENTS;
     segmentU32[slot * 8 + 5] = sides;
+    if (tube.box) {
+      segmentF32[slot * 8 + 6] = tube.box.halfMm * MM;
+      segmentF32[slot * 8 + 7] = boxTurn(tube);
+    }
     // Written one by one: this runs for hundreds of thousands of triangles while a part is dragged.
     for (let s = 0; s + 1 < count; s += 1) {
       const here = vertexAt + s * sides;
@@ -140,6 +145,14 @@ export function rmfNormals(points) {
     normals.push(normalize(c2 < 1e-24 ? rL : sub(rL, scale(v2, (2 / c2) * dot(v2, rL)))));
   }
   return normals;
+}
+
+/** How far a box is turned from the frame its tube starts with, so that `radiusMm` is along `box.across`. */
+export function boxTurn({ samplesMm: s, box }) {
+  const t = normalize([s[3] - s[0], s[4] - s[1], s[5] - s[2]]);
+  const r = perpendicularTo(t);
+  const way = sub(box.acrossMm, s);
+  return Math.atan2(dot(way, cross(t, r)), dot(way, r));
 }
 
 /** One tube's vertices `{position, normal}` as the GPU writes them (rings, then the two cap centres). */
