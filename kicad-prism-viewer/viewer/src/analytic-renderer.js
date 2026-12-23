@@ -2615,13 +2615,14 @@ export function dilateClip({ data, width, height }) {
   const w = width + 2;
   const h = height + 2;
   const out = new Uint8Array(w * h);
+  // Original (x, y) is padded (x + 1, y + 1): it marks padded x..x+2, y..y+2. Along the rows
+  // first, then down the columns from the bottom up, so that each row is still as it was when read.
   for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      if (!data[y * width + x]) continue;
-      // Original (x, y) is padded (x + 1, y + 1): it marks padded x..x+2, y..y+2.
-      for (let dy = 0; dy < 3; dy += 1) out.fill(1, (y + dy) * w + x, (y + dy) * w + x + 3);
-    }
+    const from = y * width;
+    const to = y * w;
+    for (let x = 0; x < width; x += 1) if (data[from + x]) out[to + x] = out[to + x + 1] = out[to + x + 2] = 1;
   }
+  for (let i = out.length - 1; i >= w; i -= 1) out[i] |= out[i - w] | (i >= 2 * w ? out[i - 2 * w] : 0);
   return { data: out, width: w, height: h };
 }
 

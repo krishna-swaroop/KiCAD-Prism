@@ -24,7 +24,7 @@ export function useScene(systemId: string, record: SystemRecord | null, open: bo
   useRetry(read.data, read.refresh);
   const [live, setLive] = useState(false);
   const link = useServerState(etag ? ["systems", "cad", systemId] : null, (signal) => readCad(systemId, signal), {
-    keepPrevious: true, pollMs: live ? 400 : 4000, whileVisible: true,
+    keepPrevious: true, pollMs: live ? 100 : 4000, whileVisible: true,
   });
   const cad = link.data?.link ? link.data : null;
   const designs = link.data?.harnesses;

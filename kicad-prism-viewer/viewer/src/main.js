@@ -70,6 +70,7 @@ import {
 } from "./system-placement.js";
 import { harnessOverlayItems, harnessSignature, harnessTubes, tubeColor } from "./harness-descriptor.js";
 import { carryHarnesses, moveDeltas } from "./harness-carry.js";
+import { LoadQueue } from "./load-queue.js";
 import { STRAND_SAMPLE_BUDGET, drawnTubes } from "./harness-strands.js";
 import { advanceHarnessDrag, beginHarnessDrag, settleHarnessDrag } from "./harness-drag.js";
 import { pickTube } from "./tube-pick.js";
@@ -966,6 +967,8 @@ export async function mountSystemViewer(options = {}) {
   system = {
     scene,
     loadBundle: options.loadBundle,
+    loads: new LoadQueue(),
+    componentDecodes: new Map(),
     onEmphasis: typeof options.onEmphasis === "function" ? options.onEmphasis : null,
     onMove: typeof options.onMove === "function" ? options.onMove : null,
     onHarness: typeof options.onHarness === "function" ? options.onHarness : null,
@@ -1146,24 +1149,30 @@ function dropSystemBoard(id) {
 async function loadSystemBoard(b, token) {
   b.loadState = "loading";
   b.abort = new AbortController();
+  await system.loads.run(b.bundleUrl, () => loadSystemBoardNow(b, token));
+}
+
+/** Load `b`; `stored` settles when what was decoded for it is in the cache. */
+async function loadSystemBoardNow(b, token) {
   const current = () => viewerSessionActive(token) && system?.boards.get(b.key) === b && !b.abort.signal.aborted;
+  if (!current() || b.loadState !== "loading") return undefined;
   try {
     const loaded = await system.loadBundle(b.bundleUrl, b.abort.signal);
-    if (!current()) return;
+    if (!current()) return undefined;
     b.topology = loaded.topology || {};
     if (!b.topology.net_details) b.topology.net_details = buildNetDetails(b.topology);
     b.semanticGeometry = loaded.semanticGeometry || {};
     b.viewerReadiness = loaded.readiness || b.semanticGeometry.readiness || { stage: "semantic-ready", progress: 100 };
     b.assetCache = loaded.assetCache || null;
     const timings = {};
-    if (!(await indexBoardScene(b, token, timings)) || !current()) return;
+    if (!(await indexBoardScene(b, token, timings)) || !current()) return undefined;
     b.renderer = system.scene.asset(b.key);
     b.renderer.setBarrels(barrelsAtCopperFaces(b.scene.manifest.barrels, b.scene.manifest.layers));
     b.renderer.setHiddenBoardLayers(state.hiddenBoardLayers);
     b.renderer.setPlaceholdersVisible(state.showPlaceholders);
     applyCopperColors(b);
     const bounds = await loadAnalyticBoard(token, b, timings);
-    if (!current()) return;
+    if (!current()) return undefined;
     b.scene.runtimeBounds = bounds || runtimeBoundsFromGltf(b.scene.manifest.bbox);
     b.renderer.setBoardBounds(b.scene.runtimeBounds);
     // An analytic bundle sends no frame: its runtime bounds place it in the board frame.
@@ -1174,8 +1183,9 @@ async function loadSystemBoard(b, token) {
     placeSystem();
     // An analytic board shows once, whole: its parts arrive next (V2a).
     void loadComponents(token, b).catch((error) => console.warn("Failed to load components", error));
+    return { stored: b.analytic?.cacheWrites };
   } catch (error) {
-    if (!current()) return;
+    if (!current()) return undefined;
     console.warn(`[prism-semantic-viewer] system board ${b.key} failed to load`, error);
     b.loadState = "failed";
     b.error = error?.message || String(error);
@@ -1183,6 +1193,7 @@ async function loadSystemBoard(b, token) {
     b.renderer = null;
     if (board === b) unfocusBoard();
     placeSystem();
+    return undefined;
   }
 }
 
@@ -1433,6 +1444,12 @@ function frameSystem(now, token) {
   const dt = Math.min(0.05, (now - lastFrame) / 1000);
   lastFrame = now;
   if (!camera) return;
+  // Hidden behind another view: what it shows is kept, and nothing is drawn.
+  if (!viewerIsActive()) {
+    scheduleFrame(token);
+    return;
+  }
+  if (system.move.stale) refreshPreview();
   camera.update(dt);
   system.scene.resize();
   panel = {
@@ -2001,6 +2018,9 @@ function shownDescriptor() {
 
 /** Re-place everything after the preview changed (geometry only; boards stay loaded). */
 function refreshPreview() {
+  system.move.stale = false;
+  // While something is dragged the view draws as lightly as while it turns.
+  if (system.move.drag) lastSystemRender.dragged = true;
   if (!system.baseDescriptor) return;
   system.descriptor = shownDescriptor();
   placeSystem({ relabel: false });
@@ -2279,7 +2299,8 @@ function moveGizmoDrag(event) {
   drag.changed = drag.changed || !samePose(pose, drag.startPose);
   system.move.preview = canonicalPose(pose);
   showReadout(readout, now);
-  refreshPreview();
+  // Placed once in the next frame, however many times the mouse reports.
+  system.move.stale = true;
   emitMove("preview");
 }
 
@@ -2357,7 +2378,11 @@ function syncSystemHarnesses() {
   if (!system) return;
   const deltas = moveDeltas(system.baseDescriptor, system.descriptor);
   const moved = JSON.stringify([...deltas]);
-  const signature = harnessSignature(system.showHarnesses, system.harnesses);
+  // The same harnesses as last time while something is dragged: no need to read them all again.
+  const same = system.signedHarnesses === system.harnesses && system.signedShown === system.showHarnesses;
+  const signature = same ? system.harnessSignature : harnessSignature(system.showHarnesses, system.harnesses);
+  system.signedHarnesses = system.harnesses;
+  system.signedShown = system.showHarnesses;
   if (signature === system.harnessSignature && moved === system.harnessMoved) return;
   if (signature !== system.harnessSignature) system.drawnHarnesses = new Map();
   system.harnessSignature = signature;
@@ -2681,6 +2706,8 @@ function systemFrameNeedsRender(now, inputs, emphasis, pingAge) {
     sceneReset = true;
     moved = true;
   }
+  if (lastSystemRender.dragged) moved = true;
+  lastSystemRender.dragged = false;
   if (moved) {
     const interactive = !sceneReset && lastSystemRender.at > 0;
     lastSystemRender.matrix.set(matrix);
@@ -3408,6 +3435,23 @@ function pasteLayerId(primitive, b = board) {
   return pasteLayerIdFor(primitive, b.scene.copperLayers);
 }
 
+/** Decode a design's models once for it and the copies of it that are still loading. */
+function decodeForCopies(url, b, decode) {
+  const decodes = system.componentDecodes;
+  let made = decodes.get(url);
+  if (!made) {
+    made = { decoded: decode(), taken: new Set() };
+    decodes.set(url, made);
+    // A failed one is tried again by whoever asks next.
+    made.decoded.catch(() => { if (decodes.get(url) === made) decodes.delete(url); });
+  }
+  made.taken.add(b);
+  const coming = [...system.boards.values()].some((other) => other.bundleUrl === b.bundleUrl && !made.taken.has(other)
+    && (other.loadState === "waiting" || other.loadState === "loading"));
+  if (!coming) decodes.delete(url);
+  return made.decoded;
+}
+
 async function loadComponents(token = activeViewerToken, b = board, prefetchedBytes = null) {
   const path = b.semanticGeometry.assets?.components_glb;
   if (!path || b.scene.componentTier !== "idle") return;
@@ -3415,19 +3459,23 @@ async function loadComponents(token = activeViewerToken, b = board, prefetchedBy
   let decoded;
   try {
     const url = new URL(path, location.href).toString();
-    const bytes = (prefetchedBytes ? await prefetchedBytes : null)
-      || (await (assetFetcher(b) ? assetFetcher(b)(url) : fetch(url, { cache: "no-store" }).then((res) => {
-        if (!res.ok) throw new Error(`Failed to load ${url}: ${res.status}`);
-        return res.arrayBuffer();
-      })));
-    if (!viewerSessionActive(token)) {
+    const decode = async () => {
+      const bytes = (prefetchedBytes ? await prefetchedBytes : null)
+        || (await (assetFetcher(b) ? assetFetcher(b)(url) : fetch(url, { cache: "no-store" }).then((res) => {
+          if (!res.ok) throw new Error(`Failed to load ${url}: ${res.status}`);
+          return res.arrayBuffer();
+        })));
+      if (!viewerSessionActive(token)) return null;
+      return decodeComponentGlbBytes(bytes, {
+        componentFeatures: b.scene.componentFeatures,
+        zOffset: Number(b.scene.manifest?.componentsZOffsetMm || 0) / 1000,
+      });
+    };
+    decoded = await (system ? decodeForCopies(url, b, decode) : decode());
+    if (!decoded) {
       b.scene.componentTier = "idle";
       return;
     }
-    decoded = await decodeComponentGlbBytes(bytes, {
-      componentFeatures: b.scene.componentFeatures,
-      zOffset: Number(b.scene.manifest?.componentsZOffsetMm || 0) / 1000,
-    });
   } catch (error) {
     if (viewerSessionActive(token)) {
       const retry = noteComponentFailure(b.scene.componentFailures, performance.now());

@@ -20,7 +20,7 @@ export const cadProblem = (b: CadBundle) => ({ "lost-anchor": "Route lost its pa
 export function useHarnessCad(systemId: string, harness: string | null, etag: string | null): HarnessCad | null {
   const [live, setLive] = useState(false);
   const read = useServerState(harness && etag ? ["systems", "cad", systemId, harness, etag] : null, (signal) => readHarnessCad(systemId, harness!, signal), {
-    keepPrevious: true, pollMs: live ? 700 : 4000, whileVisible: true,
+    keepPrevious: true, pollMs: live ? 200 : 4000, whileVisible: true,
   });
   const found = harness ? read.data ?? null : null;
   const now = found?.link?.live ?? false;

@@ -11,6 +11,7 @@ import type { PrismSemanticViewerElement, PrismSystemSceneMoveState, PrismSystem
 
 import { addModel, readNewestAssembly, freeName, nextId, usedIds, type Op, type Pose, type SystemDocument, type SystemTrace, type SystemView, type TraceStart } from "../api";
 import { toolName } from "../harness/cad";
+import { useShown } from "../kept";
 import { useServerState } from "@/lib/server-state";
 
 import { AssemblyDialog } from "./assembly-dialog";
@@ -52,6 +53,7 @@ export function System3d({ systemId, document, view, state, below, selected, tra
   onApply: (ops: Op[]) => void;
 }) {
   const { scene, cad, own, changes, shaping } = state;
+  const onScreen = useShown();
   const [element, setElement] = useState<PrismSemanticViewerElement | null>(null);
   const [inset, setInset] = useState(0);
   const [moving, setMoving] = useState(false);
@@ -62,7 +64,7 @@ export function System3d({ systemId, document, view, state, below, selected, tra
   const [importing, setImporting] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const area = useRef<HTMLDivElement>(null);
-  const { data: files } = useServerState(["systems", "assemblies", systemId], (signal) => readNewestAssembly(systemId, signal), { keepPrevious: true, pollMs: 4000, whileVisible: true });
+  const { data: files } = useServerState(["systems", "assemblies", systemId], (signal) => readNewestAssembly(systemId, signal), { keepPrevious: true, pollMs: onScreen ? 4000 : undefined, whileVisible: true });
   const waiting = files?.newest && files.newest.key !== document.assembly?.file ? files.newest : null;
   const names = useMemo(() => new Map([...(document.occurrences ?? []), ...(document.bodies ?? []), ...(document.patches ?? [])].map((o) => [o.id, o.name])), [document]);
   // Where the harnesses were worked out from, which a part just moved has left.
@@ -213,7 +215,7 @@ export function System3d({ systemId, document, view, state, below, selected, tra
         </span>
       </div>
       <div ref={area} className={cn("relative min-h-0 flex-1 overflow-hidden", pointing && "[&_prism-semantic-viewer]:cursor-crosshair")}>
-        <prism-semantic-viewer ref={setElement} mode="system" hide-panel="true" active="true" move-allowed={canEdit ? "true" : "false"} className="block h-full min-h-0 w-full" />
+        <prism-semantic-viewer ref={setElement} mode="system" hide-panel="true" active={onScreen ? "true" : "false"} move-allowed={canEdit ? "true" : "false"} className="block h-full min-h-0 w-full" />
         <Semantic3dControls viewer={element} mode="system" defaultOpen={false} onVisibleWidthChange={setInset} />
         <ConnectorMarks viewer={element} host={area} document={document} poses={drawn} models={models} selected={top} pointing={canEdit ? pointing : null}
           onPlaced={(op, device) => { onApply([op]); onSelect(device); onPointing(null); }} onStop={() => onPointing(null)} onSelect={onSelect} />

@@ -29,6 +29,7 @@ import {
   isIdentity,
   normalizeLodThresholds,
   normalizeOccurrences,
+  occurrenceChange,
   packOccurrences,
 } from "./occurrences.js";
 import {
@@ -1148,6 +1149,8 @@ export class Renderer {
    */
   setOccurrences(occurrences) {
     const { matrices: next, keys, hiddenLayers, explode } = normalizeOccurrences(occurrences == null ? [IDENTITY] : occurrences);
+    const change = occurrenceChange(this, next, keys, hiddenLayers, explode);
+    if (change === "none") return;
     this.occurrenceMatrices = next;
     this.occurrenceKeys = keys;
     this.occurrenceHiddenLayers = hiddenLayers;
@@ -1167,6 +1170,11 @@ export class Renderer {
       this.rebindAll();
     }
     if (next.length) this.device.queue.writeBuffer(this.occurrenceBuffer, 0, packOccurrences(next, hiddenLayers, explode));
+    // Only moved: what was recorded still holds, and each keeps its level of detail.
+    if (change === "moved") {
+      this.invalidate();
+      return;
+    }
     // New occurrences start without history: no hysteresis carried over.
     if (this.cull) this.device.queue.writeBuffer(this.cull.lods, 0, new Uint32Array(this.occurrenceCapacity).fill(LOD_CULLED));
     if (this.selectedOccurrence >= next.length) this.selectedOccurrence = -1;

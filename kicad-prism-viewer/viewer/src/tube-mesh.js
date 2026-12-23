@@ -30,7 +30,7 @@ export function tubeIndexCount(sampleCount, ring = RING_SEGMENTS) {
  * `indices` and the totals. Tubes with fewer than two samples are skipped;
  * `kept` lists the input indices that were packed, in order (colour index i).
  */
-export function packTubes(tubes) {
+export function packTubes(tubes, was = null) {
   const kept = [];
   let sampleTotal = 0;
   let vertexTotal = 0;
@@ -47,7 +47,9 @@ export function packTubes(tubes) {
   const segmentWords = new ArrayBuffer(Math.max(kept.length, 1) * 32);
   const segmentU32 = new Uint32Array(segmentWords);
   const segmentF32 = new Float32Array(segmentWords);
-  const indices = new Uint32Array(Math.max(indexTotal, 3));
+  // Tubes that only moved keep their triangles.
+  const shape = kept.map((i) => `${Math.floor(tubes[i].samplesMm.length / 3)}/${tubes[i].ring ?? RING_SEGMENTS}`).join();
+  const indices = shape === was ? null : new Uint32Array(Math.max(indexTotal, 3));
   let sampleAt = 0;
   let vertexAt = 0;
   let indexAt = 0;
@@ -70,9 +72,13 @@ export function packTubes(tubes) {
       segmentF32[slot * 8 + 6] = tube.box.halfMm * MM;
       segmentF32[slot * 8 + 7] = boxTurn(tube);
     }
+    sampleAt += count;
+    const first = vertexAt;
+    vertexAt += tubeVertexCount(count, sides);
+    if (!indices) return;
     // Written one by one: this runs for hundreds of thousands of triangles while a part is dragged.
     for (let s = 0; s + 1 < count; s += 1) {
-      const here = vertexAt + s * sides;
+      const here = first + s * sides;
       for (let j = 0; j < sides; j += 1) {
         const next = j + 1 === sides ? 0 : j + 1;
         indices[indexAt] = here + j;
@@ -84,22 +90,20 @@ export function packTubes(tubes) {
         indexAt += 6;
       }
     }
-    const startCap = vertexAt + count * sides;
+    const startCap = first + count * sides;
     const end = startCap - sides;
     for (let j = 0; j < sides; j += 1) {
       const next = j + 1 === sides ? 0 : j + 1;
       indices[indexAt] = startCap;
-      indices[indexAt + 1] = vertexAt + next;
-      indices[indexAt + 2] = vertexAt + j;
+      indices[indexAt + 1] = first + next;
+      indices[indexAt + 2] = first + j;
       indices[indexAt + 3] = startCap + 1;
       indices[indexAt + 4] = end + j;
       indices[indexAt + 5] = end + next;
       indexAt += 6;
     }
-    sampleAt += count;
-    vertexAt += tubeVertexCount(count, sides);
   });
-  return { samples, segments: segmentU32, indices, kept, sampleCount: sampleTotal, vertexCount: vertexTotal, indexCount: indexTotal };
+  return { samples, segments: segmentU32, indices, shape, kept, sampleCount: sampleTotal, vertexCount: vertexTotal, indexCount: indexTotal };
 }
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];

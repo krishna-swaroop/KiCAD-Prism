@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 import type { Op, Pose, Spot, SystemDocument, SystemModel } from "../api";
+import { useShown } from "../kept";
 import { newConnector } from "../section-rail";
 import { spotIn, viewerPoint } from "./scene";
 
@@ -46,9 +47,10 @@ export function ConnectorMarks({ viewer, host, document, poses, models, selected
   const hover = useRef<HTMLSpanElement>(null);
   const latest = useCommittedRef({ document, poses, pointing, onPlaced, onStop });
 
+  const shown = useShown();
   // The viewer does not say when its camera moves, so the marks follow it every frame while there are any.
   useEffect(() => {
-    if (!viewer || !marks.length) return undefined;
+    if (!viewer || !marks.length || !shown) return undefined;
     let frame = 0;
     const draw = () => {
       frame = requestAnimationFrame(draw);
@@ -63,10 +65,15 @@ export function ConnectorMarks({ viewer, host, document, poses, models, selected
       }
     };
     draw();
-    return () => cancelAnimationFrame(frame);
-  }, [viewer, marks, host]);
+    const drawn = dots.current;
+    return () => {
+      cancelAnimationFrame(frame);
+      // Each says for itself whether it shows, so it would show through a hidden view.
+      for (const dot of drawn.values()) dot.style.visibility = "hidden";
+    };
+  }, [viewer, marks, host, shown]);
 
-  const on = pointing !== null;
+  const on = pointing !== null && shown;
   useEffect(() => {
     const area = host.current;
     if (!on || !viewer || !area) return undefined;

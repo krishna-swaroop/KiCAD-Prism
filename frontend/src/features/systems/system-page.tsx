@@ -29,6 +29,7 @@ import { missingIn } from "./harness/missing";
 import { holdPlaces, wiringModel } from "./harness/system-wiring-geometry";
 import { SystemWiringRail, takeOutAll } from "./harness/system-wiring-rail";
 import { SystemWiringView } from "./harness/system-wiring-view";
+import { Kept } from "./kept";
 import { NetPalette } from "./net-palette";
 import { ProblemsPanel } from "./problems-panel";
 import type { Pointing } from "./scene/connector-marks";
@@ -121,6 +122,7 @@ export function SystemPage({ user }: { user: User | null }) {
   const [reviewing, setReviewing] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [fit, setFit] = useState(0);
+  const [fit3d, setFit3d] = useState(0);
   const [zoom, setZoom] = useState(0);
   // Bumped by Escape: the sheet drops whatever it was in the middle of.
   const [cancelled, setCancelled] = useState(0);
@@ -243,7 +245,7 @@ export function SystemPage({ user }: { user: User | null }) {
       { combo: "mod+a", handler: () => { if (document) select([...(document.occurrences ?? []), ...(document.connections ?? [])].map((i) => i.id).join(",") || null); } },
     ]),
     { combo: "mod+f", handler: () => setFinding(true) },
-    { combo: "f", handler: () => setFit((n) => n + 1) },
+    { combo: "f", handler: () => (in3d ? setFit3d : setFit)((n) => n + 1) },
     { combo: "shift+f", handler: () => setZoom((n) => n + 1) },
     { combo: "mod+z", handler: copy.undo },
     { combo: "mod+shift+z", handler: copy.redo },
@@ -342,6 +344,7 @@ export function SystemPage({ user }: { user: User | null }) {
       </header>
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
+          <div className="relative flex min-h-0 flex-1 flex-col">
           {harness ? (
             <HarnessView document={document} harness={harness} missing={missing} harnesses={view.harnesses} reading={view.status === "pending"} tab={harnessTab(params.get("hview"))}
               onTab={(tab: HarnessTab) => change({ hview: tab === "wiring" ? null : tab, scale: atScale(params) ? "1" : null }, true)}
@@ -357,13 +360,7 @@ export function SystemPage({ user }: { user: User | null }) {
                 const to = document.harnesses?.find((h) => h.id === selected) ?? document.harnesses?.find((h) => h.id === last) ?? document.harnesses?.[0];
                 if (to) { setLast(to.id); change({ harness: to.id, view: null, select: null, hview: tab }); }
               }} />
-          ) : in3d ? (
-            <System3d key={systemId} systemId={systemId} document={document} view={view} wires={allLit}
-              onItem={(id, wire) => setParams((now) => { const next = withTrace(now, wire ? { start: wireStart(id), through: [] } : null); next.set("select", id.split("/").length > 2 ? id.split("/")[0] : id); return next; })} state={scene} below={() => Math.max(0, ...sheetGeometry(document, view).items.map((i) => i.y + i.h)) + 20.32} selected={selected} trace={trace} canEdit={canEdit}
-              pointing={pointing} onPointing={setPointing} fitRequest={fit} onSelect={select}
-              // Both at once: two changes of the address in one tick do not add up.
-              onPick={(id, start) => setParams((now) => { const next = start === undefined ? new URLSearchParams(now) : withTrace(now, start && { start, through: [] }); if (id) next.set("select", id); else next.delete("select"); return next; })} onApply={copy.apply} />
-          ) : (
+          ) : in3d ? null : (
           <SystemSheet key={systemId} systemId={systemId} name={record.name} revision={revision} document={document} view={view}
             selected={single} several={several} onSelectSeveral={(ids) => select(ids.join(",") || null)} trace={lit} onSelect={select} tool={tool} onTool={setTool} canEdit={canEdit} cancelled={cancelled}
             placing={placing?.name ?? null} onPlace={place} onAdd={() => setAdding(true)}
@@ -398,6 +395,14 @@ export function SystemPage({ user }: { user: User | null }) {
             }}
             onDelete={remove} fitRequest={fit} zoomRequest={zoom} onFit={() => setFit((n) => n + 1)} />
           )}
+          <Kept key={systemId} shown={in3d}>{() => (
+            <System3d systemId={systemId} document={document} view={view} wires={allLit}
+              onItem={(id, wire) => setParams((now) => { const next = withTrace(now, wire ? { start: wireStart(id), through: [] } : null); next.set("select", id.split("/").length > 2 ? id.split("/")[0] : id); return next; })} state={scene} below={() => Math.max(0, ...sheetGeometry(document, view).items.map((i) => i.y + i.h)) + 20.32} selected={selected} trace={trace} canEdit={canEdit}
+              pointing={pointing} onPointing={setPointing} fitRequest={fit3d} onSelect={select}
+              // Both at once: two changes of the address in one tick do not add up.
+              onPick={(id, start) => setParams((now) => { const next = start === undefined ? new URLSearchParams(now) : withTrace(now, start && { start, through: [] }); if (id) next.set("select", id); else next.delete("select"); return next; })} onApply={copy.apply} />
+          )}</Kept>
+          </div>
           <ProblemsPanel findings={harness ? view.findings.filter((f) => f.items.some((i) => i.split("/")[0] === harness.id)) : view.findings} canEdit={canEdit} onShow={(items) => { const net = findingTrace(items); if (net) follow(net); else show(items[0]); }} onApply={copy.apply} />
         </div>
         <ResizablePanel side="right" storageKey="prism.system.rail" defaultWidth={340} minWidth={280} maxWidth={640} aria-label="Selection"

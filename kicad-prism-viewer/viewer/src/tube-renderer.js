@@ -406,7 +406,8 @@ export class TubeRenderer {
    * (`colorOf(tube) → [r, g, b, a]`).
    */
   setTubes(tubes, colorOf) {
-    const packed = packTubes(tubes);
+    const packed = packTubes(tubes, this.shape);
+    this.shape = packed.shape;
     this.kept = packed.kept.map((index) => tubes[index]);
     this.counts = { segments: packed.kept.length, samples: packed.sampleCount, vertices: packed.vertexCount, indices: packed.indexCount };
     this.tubeSpans = [];
@@ -429,11 +430,11 @@ export class TubeRenderer {
     rebind = this.ensure("segments", packed.segments.byteLength, usage) || rebind;
     rebind = this.ensure("frames", packed.samples.byteLength, GPUBufferUsage.STORAGE) || rebind;
     rebind = this.ensure("vertices", this.counts.vertices * VERTEX_BYTES, GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX) || rebind;
-    this.ensure("indices", packed.indices.byteLength, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST);
+    if (packed.indices) this.ensure("indices", packed.indices.byteLength, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST);
     const queue = this.device.queue;
     queue.writeBuffer(this.buffers.samples, 0, packed.samples);
     queue.writeBuffer(this.buffers.segments, 0, packed.segments);
-    queue.writeBuffer(this.buffers.indices, 0, packed.indices);
+    if (packed.indices) queue.writeBuffer(this.buffers.indices, 0, packed.indices);
     queue.writeBuffer(this.countBuffer, 0, new Uint32Array([this.counts.segments, this.counts.samples, this.counts.vertices, 0]));
     if (rebind || !this.computeGroup) {
       this.computeGroup = this.device.createBindGroup({
