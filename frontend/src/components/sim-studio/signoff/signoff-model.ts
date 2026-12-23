@@ -146,6 +146,7 @@ export const QUESTIONS: Record<QuestionId, { title: string; short: string }> = {
     decoupling: { title: "Decoupling", short: "Caps" },
     droop: { title: "Droop", short: "Droop" },
     thermal: { title: "Thermal", short: "Heat" },
+    "converter-layout": { title: "Converter layout", short: "Loop" },
     "sign-off": { title: "Ratings", short: "Rating" },
 };
 
@@ -166,11 +167,11 @@ export function checksByNode(report: SignoffReport | null): Map<string, SignoffC
 
 /** Where a check is shown: its tab, the impedance analysis that names the rail there, and for DC drop the run. */
 export function targetOf(setup: SimSetup, check: Pick<SignoffCheck, "question" | "analysis_id" | "run_id">, rail?: string | null): {
-    tab: "results" | "impedance" | "decoupling" | "droop" | "thermal" | "setup"; rail: string | null; run: string | null;
+    tab: "results" | "impedance" | "decoupling" | "droop" | "thermal" | "converter-layout" | "setup"; rail: string | null; run: string | null;
 } {
     if (check.question === "sign-off") return { tab: "setup", rail: null, run: null };
     if (check.question === "dc-drop") return { tab: "results", rail: null, run: check.run_id ?? null };
-    if (check.question === "thermal") return { tab: "thermal", rail: null, run: null };
+    if (check.question === "thermal" || check.question === "converter-layout") return { tab: check.question, rail: null, run: null };
     const analysis = setup.analyses.find((item) => item.id === check.analysis_id);
     const named = analysis && "impedance" in analysis && typeof analysis.impedance === "string" ? analysis.impedance : analysis?.id;
     const own = setup.analyses.find((item) => item.kind === "pi-ac" && item.rails.includes(rail ?? ""));
@@ -183,7 +184,7 @@ export function elementOfFact(setup: SimSetup, key: string): string | null {
     if (collection === "limits" || collection === "thermal_environment") return "board";
     if (collection === "rails" && setup.rails.some((item) => item.id === id)) return `rail:${id}`;
     if (collection === "loads" && setup.loads.some((item) => item.id === id)) return `load:${id}`;
-    if (collection === "converters" && setup.converters.some((item) => item.id === id)) return `converter:${id}`;
+    if ((collection === "converters" || collection === "terminals") && setup.converters.some((item) => item.id === id)) return `converter:${id}`;
     if (collection === "sources") {
         const converter = setup.converters.find((item) => item.output_source === id);
         if (converter) return `converter:${converter.id}`;

@@ -25,6 +25,7 @@ describe("sign-off model", () => {
         expect(targetOf(setup, check({ question: "decoupling", analysis_id: "caps-3v3" }), "3v3").rail).toBe("z-3v3");
         expect(targetOf(setup, check({ question: "droop" }), "3v3")).toEqual({ tab: "droop", rail: "z-3v3", run: null });
         expect(targetOf(setup, check({ question: "thermal" })).tab).toBe("thermal");
+        expect(targetOf(setup, check({ question: "converter-layout" }), "3v3")).toEqual({ tab: "converter-layout", rail: null, run: null });
     });
 
     it("leaves out the questions that do not apply", () => {
@@ -37,6 +38,7 @@ describe("sign-off model", () => {
         expect(elementOfFact(setup, "rails/3v3/tolerance_pct")).toBe("rail:3v3");
         expect(elementOfFact(setup, "sources/u3-out/pins")).toBe("converter:u3-1v1");
         expect(elementOfFact(setup, "sources/j1/pins")).toBe("source:j1");
+        expect(elementOfFact(setup, "terminals/u3-1v1/reference")).toBe("converter:u3-1v1");
         expect(elementOfFact(setup, "part_facts/main:U1/thermal")).toBe("load:u1-3v3");
         expect(elementOfFact(setup, "part_facts/main:C9/max_voltage_v")).toBeNull();
         expect(elementOfFact(setup, "limits/board_c")).toBe("board");

@@ -107,7 +107,7 @@ export function ElementInspector({ element, setup, board, candidates, canEdit, o
                     <RailField label="Rail" value={element.rail} rails={rails} disabled={!canEdit} onCommit={(rail) => onPatch({ rail })} />
                 )}
                 {element.pins.length > 0 && (
-                    <p className="text-xs text-muted-foreground" title={element.pins.join(", ")}>
+                    <p className="text-xs text-muted-foreground" title={element.pins.join(", ")} data-fact={`terminals/${element.id}/reference`}>
                         {element.pins.length} pad{element.pins.length === 1 ? "" : "s"}: {element.pins.slice(0, 6).map((pin) => pin.slice(pin.indexOf(":") + 1)).join(", ")}
                         {element.pins.length > 6 ? ", …" : ""}
                     </p>

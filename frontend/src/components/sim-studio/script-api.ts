@@ -70,7 +70,7 @@ export interface SimStudioScriptApi {
     validate(setupId: string): Promise<SetupReport>;
     preflight(setupId: string): Promise<SetupReport>;
     /**
-     * Per question (DC drop, impedance, decoupling, droop, thermal, sign-off), whether the power tree answers it,
+     * Per question (DC drop, impedance, decoupling, droop, thermal, converter layout, sign-off), whether the power tree answers it,
      * and each missing fact: what it is, why, and the JSON Patch that enters it once its nulls are filled in.
      */
     readiness(setupId: string): Promise<SetupReadiness>;
