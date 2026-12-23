@@ -1,15 +1,25 @@
 ---
 title: Check power integrity (experimental)
-description: Set up a board's power tree in Simulation Studio, run DC IR drop and impedance checks, and read the voltage drop, each load's impedance against its target, and the plane noise.
+description: Set up a board's power tree in Simulation Studio, run its checks, and read the voltage drop, impedance, decoupling, droop and temperature of each load and part against its limits.
 sidebar:
   order: 11
 ---
 
 Simulation Studio runs board-level simulations on a revision of your project.
 Its **Power Integrity** workspace holds one power tree (sources, converters,
-rails and loads) and runs two checks on it: **DC drop**, the voltage drop and
-current density in the copper, and **Impedance**, the impedance each load sees
-against its target, with the plane resonances behind it.
+rails and loads) and answers these questions from it:
+
+- **DC drop**: does each load get enough voltage, and which copper carries too
+  much current?
+- **Impedance** and **Plane noise**: does each load see a low enough impedance,
+  and which plane resonances are behind it?
+- **Decoupling**: which capacitors matter, and which set would do?
+- **Droop**: how far does the voltage dip when a load's current steps?
+- **Thermal**: how hot do the parts and the board get?
+
+Each tab shows the verdicts and the findings, with the curves and the board
+behind them. A finding can hold fixes with their predicted effect. They are
+proposals: Prism never changes the board.
 
 ![Simulation Studio: Power integrity available, with Decoupling and Thermal with DC marked Planned](../../../assets/screenshots/simulation-studio.jpg)
 
@@ -98,7 +108,7 @@ The header has three steps, left to right:
 1. **Validate** checks the setup for missing or inconsistent values.
 2. **Pre-flight** checks that the solver can run it against this board.
 3. **Run** freezes this revision of the setup and queues the DC drop run.
-   The Impedance and Plane noise tabs have their own **Run**.
+   The other tabs have their own **Run**.
 
 Validate and Pre-flight run by themselves after each save, and you can run
 them again from their buttons. **Run** is available once Pre-flight passes.
@@ -153,6 +163,13 @@ currents, fabrication tolerances or assembly variants. The report says so.
 
 ## Read the results
 
+- **Pass** and **Fail** compare the result with a limit from the power tree.
+- **Not judged** means a fact is missing. The link beside it opens the field on
+  the power tree that holds the fact.
+- **On the board** in a finding points at the place or part it is about.
+
+### DC drop
+
 Open the **DC drop** tab. It shows a spinner while a run is queued or
 running. With more than one run, pick the one to show from the run list.
 
@@ -161,9 +178,16 @@ running. With more than one run, pick the one to show from the run list.
 - The board view colours the copper by voltage drop, current density or power
   density, with optional current arrows. **Colours and arrows** adjusts how
   they look.
-- The side panel summarises each rail and load, with a **Chart** of the
-  results.
-- The analysis drawer has the power budget (supply, converter loss, copper
+- **Checks** in the side panel lists each load's drop, its limit, its worst pin
+  and its verdict, then the findings. Results from before these checks existed
+  open without it.
+- **Drop budget** in the analysis drawer shows where a rail's millivolts go:
+  the copper of each layer, the vias and the series parts, on the supply and
+  on the return.
+- **Hot spots** lists where the current density is highest, with the copper
+  width there. Select a row, or its number on the board, to see it. **Vias**
+  lists the current in each via against its limit.
+- The analysis drawer also has the power budget (supply, converter loss, copper
   loss), via currents, convergence, and a **Profile**: draw a line on the
   copper to plot the field along it.
 - **Back to setup** returns to the setup that produced the run.
@@ -243,6 +267,59 @@ The **Plane noise** tab lists each rail's plane resonances (modes), with
 their frequency, quality factor and the load where each is strongest, and the
 coupling between loads. Select a mode to see its voltage on the board.
 
+## Improve the decoupling
+
+The **Decoupling** tab shows what each capacitor of a rail is worth. It uses
+the rail's impedance check and needs the same facts.
+
+- The curves compare each load's impedance as fitted with the target, with the
+  last what-if, and with the set the search proposes.
+- The table lists the capacitors, the one that costs most to remove first:
+  the margin lost without it, the band it works in, its loop inductance to the
+  load and its capacitance at the rail's voltage. **Idle** marks one that can
+  be removed alone without losing margin. Several idle capacitors together may
+  still matter, so try them as a what-if first.
+- **Findings** ends with single changes that help. **Use** puts one in the
+  what-if.
+- **What-if** removes or swaps capacitors on the sites you pick. **Run
+  what-if** scores the changed set beside the fitted one, without changing the
+  setup.
+- **Search** looks for a set that meets the target with the fewest parts, part
+  types, area or cost, or for the best margin with a set number of parts. It
+  uses the capacitors listed under **Board** on the **Overview** tab.
+- **Trade-off** plots each set the search kept: how many parts it takes against
+  its worst margin. Select a point to load its changes into the what-if.
+
+## Check the droop
+
+The **Droop** tab shows each load's voltage when its current steps, and in the
+worst pattern of steps the rail can meet.
+
+- The table gives the droop, overshoot and margin of both cases.
+- **Load step** and **Worst case** pick the waveform. **Edge** shows the first
+  nanoseconds of a step, and **Deepest dip** the stretch around the lowest point
+  of the worst case. **Settle** shows the voltage until it is steady. Drag on a
+  chart to zoom in further.
+- **Resonances behind it** lists the resonances that make the droop. Select a
+  frequency to open it in the **Impedance** tab.
+- **Capacitor ripple current** compares each capacitor's current with its
+  rating.
+- **Fit quality** says how closely the model behind the waveforms follows the
+  impedance.
+
+## Check the temperature
+
+The **Thermal** tab shows how hot each part and the board get.
+
+- The table compares each part's junction and case with their limits.
+- The board shows the temperature of the copper on all layers or on one, with
+  the heated parts and the hot spots marked on it.
+- **Details** shows the cooling of each face and whether the heat that goes in
+  comes out again.
+
+It needs the board's surroundings, entered under **Board** on the **Overview**
+tab.
+
 ## Script the studio from the browser
 
 While Simulation Studio is open, the browser console has a
@@ -281,6 +358,7 @@ names in a setup.
 ## Limits
 
 - The impedance sweep starts at 30 kHz.
-- Droop and Thermal are not available yet.
+- Decoupling, Droop and Thermal need a simulation engine that has them. With an
+  older engine their runs fail.
 - Prism keeps a limited number of runs per setup and deletes older ones
   automatically. Ask your administrator if you need runs kept longer.

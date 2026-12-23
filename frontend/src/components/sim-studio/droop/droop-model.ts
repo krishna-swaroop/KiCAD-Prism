@@ -98,13 +98,16 @@ export function limitsOf(setup: SimSetup | null, load: DroopLoad): { low: number
     return { low: Math.max(...known(lows)), high: Math.min(...known(highs)) };
 }
 
-/** Round steps across a window for the time axis. */
-export function timeTicks({ from, to }: TimeWindow, count = 6): number[] {
-    const raw = (to - from) / count;
-    if (!(raw > 0)) return [];
-    const decade = 10 ** Math.floor(Math.log10(raw));
-    const step = [1, 2, 5, 10].map((m) => m * decade).find((s) => s >= raw * 0.999)!;
-    const ticks: number[] = [];
-    for (let k = Math.ceil(from / step - 1e-9); k * step <= to * (1 + 1e-9); k += 1) ticks.push(k * step);
-    return ticks;
+/**
+ * The voltage axis. The limits are on it unless they lie so far out that the
+ * waveform would be a flat line; then they are only written beside its name.
+ */
+export function voltageRange(values: number[], limits: { low: number; high: number } | null): { range: [number, number]; limitsShown: boolean } {
+    const low = values.reduce((a, b) => Math.min(a, b), Infinity);
+    const high = values.reduce((a, b) => Math.max(a, b), -Infinity);
+    const swing = high - low;
+    const limitsShown = !!limits && swing > 0.2 * (Math.max(high, limits.high) - Math.min(low, limits.low));
+    const [a, b] = limitsShown ? [Math.min(low, limits.low), Math.max(high, limits.high)] : [low, high];
+    const pad = (b - a || Math.abs(b) * 1e-3 || 1) * 0.08;
+    return { range: [a - pad, b + pad], limitsShown };
 }

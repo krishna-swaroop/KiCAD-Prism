@@ -34,6 +34,12 @@ export function partRows(summary: ThermalSummary, setup: SimSetup | null): PartR
         });
 }
 
+/** The worst verdict among the parts; nothing is judged when no part is heated. */
+export function partsVerdict(parts: PartRow[]): { passing: number; verdict: Verdict } {
+    const worst = parts.reduce<Verdict>((held, part) => (RANK[part.verdict] < RANK[held] ? part.verdict : held), parts.length ? "pass" : "unjudged");
+    return { passing: parts.filter((part) => part.verdict === "pass").length, verdict: worst };
+}
+
 /** The hottest places of the board, hottest first. */
 export function hotSpots(result: ThermalResult): FieldPoint[] {
     const field = result.fields?.find((item): item is PointsField => "points" in item && item.id === "hot-spots");

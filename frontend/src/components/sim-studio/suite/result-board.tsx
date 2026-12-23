@@ -4,7 +4,7 @@ import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
-import { useBoardBundle } from "../viewer-board";
+import { useBoardBundle, useViewerReady } from "../viewer-board";
 
 import { BoardMarkers, type BoardMarker } from "./board-markers";
 
@@ -22,6 +22,8 @@ export function ResultBoard({ projectId, commit, canMutate, visible, viewer, att
     children?: ReactNode;
 }) {
     const { bundleUrl, pending, build } = useBoardBundle(projectId, commit, visible);
+    // The element has no methods until the viewer's script has loaded.
+    const ready = useViewerReady(viewer);
     const [host, setHost] = useState<HTMLDivElement | null>(null);
     return (
         <div ref={setHost} className="relative h-full min-h-0 overflow-hidden bg-muted/40">
@@ -34,7 +36,7 @@ export function ResultBoard({ projectId, commit, canMutate, visible, viewer, att
                     {!pending && canMutate && <Button size="sm" onClick={() => void build()}>Build 3D view</Button>}
                 </div>
             )}
-            <BoardMarkers viewer={viewer} host={host} markers={markers} selected={selected} onSelect={onSelect} />
+            <BoardMarkers viewer={ready ? viewer : null} host={host} markers={markers} selected={selected} onSelect={onSelect} />
             {children}
         </div>
     );

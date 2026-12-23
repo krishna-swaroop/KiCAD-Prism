@@ -470,7 +470,8 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
     const shownRun = setupRuns.find((run) => run.run_id === viewedRun) ?? null;
 
     return (
-        <div className="flex h-full min-h-0 flex-col">
+        // the dark theme's red is a fill, too dark for the text, icons and marks of a failed check
+        <div className="flex h-full min-h-0 flex-col dark:[--destructive:0_84%_60%]">
             <header className="flex h-11 shrink-0 items-center gap-1.5 overflow-hidden border-b px-2">
                 <Button variant="ghost" size="icon" className="size-8 shrink-0" onClick={onBack} title="All simulations" aria-label="All simulations">
                     <ArrowLeft className="size-4" aria-hidden />

@@ -3,7 +3,7 @@ import { amps, volts, watts } from "../dc-drop/results/results-model";
 
 import type { Finding, Fix } from "./summaries";
 
-export const celsius = (value?: number) => (value === undefined || !Number.isFinite(value) ? "—" : `${value.toFixed(1)} °C`);
+export const celsius = (value?: number) => (value === undefined || !Number.isFinite(value) ? "–" : `${value.toFixed(1)} °C`);
 
 /** Seconds as ns, µs or ms. */
 export function formatTime(seconds: number): string {

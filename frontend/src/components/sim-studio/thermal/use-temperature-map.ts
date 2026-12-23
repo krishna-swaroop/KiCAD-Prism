@@ -33,6 +33,8 @@ export function useTemperatureMap(viewer: PrismSemanticViewerElement | null, pro
                 if (cancelled) return;
                 const { overlay, range } = packOverlay(pack, null);
                 viewer.setAnalyticOverlay(overlay);
+                // the copper alone: solder mask and parts would cover the colours
+                viewer.setShowBoard?.(false);
                 viewer.setShowComponents?.(false);
                 const slices = overlay.kind === "field_grid" ? overlay.grid.slices.map((slice) => layerName(slice.slice_key)) : [];
                 setState({ phase: "ready", range, layers: [...new Set(slices)] });
@@ -41,6 +43,7 @@ export function useTemperatureMap(viewer: PrismSemanticViewerElement | null, pro
         return () => {
             cancelled = true;
             viewer.setAnalyticOverlay?.(null);
+            viewer.setShowBoard?.(true);
             viewer.setShowComponents?.(true);
         };
     }, [drawn, path, projectId, runId, viewer]);

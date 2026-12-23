@@ -126,7 +126,7 @@ export function ImpedanceView(props: PiViewProps) {
                     {result && load ? (
                         <ImpedanceChart series={curvesOf(result, load.id, curves)} target={curves.target ? target : null} frequency={frequency}
                             pins={result.summary.findings.flatMap((item) => (item.load === load.id && item.at_hz && item.value_ohm
-                                ? [{ hz: item.at_hz, ohm: item.value_ohm, bad: item.severity === "fail", label: describePi(item).text }] : []))}
+                                ? [{ hz: item.at_hz, ohm: item.value_ohm, tone: item.severity === "fail" ? "fail" as const : "warn" as const, label: describePi(item).text }] : []))}
                             onFrequency={setFrequency} />
                     ) : (
                         <div className="flex h-full items-center justify-center text-sm text-muted-foreground">

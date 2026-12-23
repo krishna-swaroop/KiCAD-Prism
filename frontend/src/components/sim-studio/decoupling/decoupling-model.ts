@@ -44,6 +44,10 @@ export const sameChanges = (a: SiteChange[], b: SiteChange[]) => {
     return text(a) === text(b);
 };
 
+/** The score the run already holds for exactly these changes: a point of its front or a single change it tried. */
+export const knownScore = (summary: DecouplingSummary, changes: SiteChange[]): DecouplingScore | null => (changes.length
+    ? [...(summary.optimisation?.front ?? []), ...summary.suggestions].find((step) => sameChanges(step.changes, changes))?.score ?? null : null);
+
 export const settingsOf = (analysis: DecouplingAnalysis | undefined): DecouplingSettings => (analysis?.settings ?? {}) as DecouplingSettings;
 
 /** The patch that evaluates `changes` on a run's frozen setup. The search is left out: only the changed board is asked about. */

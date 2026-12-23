@@ -5,6 +5,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 
 import { formatDb } from "../pi/pi-result";
 import { ChartTip, GRID, SERIES, TICK } from "../suite/chart-parts";
+import { niceTicks } from "../suite/curves";
 import type { DecouplingSummary, SiteChange } from "../suite/summaries";
 
 import { COST_TERMS, costTerms, frontPoints, sameChanges, type CostTerm, type FrontPoint } from "./decoupling-model";
@@ -62,10 +63,10 @@ export function FrontChart({ summary, guard, picked, onPick }: {
                 <ResponsiveContainer width="100%" height="100%">
                     <ScatterChart margin={{ top: 10, right: 20, bottom: 16, left: 4 }}>
                         <CartesianGrid {...GRID} />
-                        <XAxis type="number" dataKey="x" name={COST_TERMS[shown]} domain={[Math.min(...xs) - room, Math.max(...xs) + room]} tick={TICK} allowDecimals={shown === "cost" || shown === "area_mm2"}
+                        <XAxis type="number" dataKey="x" name={COST_TERMS[shown]} domain={[Math.min(...xs) - room, Math.max(...xs) + room]} tick={TICK} ticks={niceTicks(Math.min(...xs) - room, Math.max(...xs) + room, 6).filter((v) => v >= 0 && (shown === "cost" || shown === "area_mm2" || Number.isInteger(v)))}
                             tickFormatter={(v: number) => String(Number(v.toPrecision(3)))}
                             label={{ value: COST_TERMS[shown], position: "insideBottom", offset: -8, ...TICK }} />
-                        <YAxis type="number" dataKey="margin" name="Worst margin" domain={[Math.min(...margins) - pad, Math.max(...margins) + pad]} tick={TICK} width={52}
+                        <YAxis type="number" dataKey="margin" name="Worst margin" domain={[Math.min(...margins) - pad, Math.max(...margins) + pad]} ticks={niceTicks(Math.min(...margins) - pad, Math.max(...margins) + pad)} tick={TICK} width={52}
                             tickFormatter={(v: number) => `${Math.round(v)} dB`} />
                         <Tooltip isAnimationActive={false} cursor={false} content={({ active, payload }) => {
                             const point = active ? payload?.[0]?.payload as FrontPoint | undefined : undefined;

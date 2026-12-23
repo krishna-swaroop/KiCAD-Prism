@@ -28,7 +28,7 @@ import type { DecouplingAnalysis } from "../types";
 
 import { CapacitorTable } from "./capacitor-table";
 import { ChangeEditor, ScoreTable, StepList } from "./change-editor";
-import { settingsOf, whatIf, withSettings, type DecouplingResult } from "./decoupling-model";
+import { knownScore, settingsOf, whatIf, withSettings, type DecouplingResult } from "./decoupling-model";
 import { FrontChart } from "./front-chart";
 import { OptimiserForm } from "./optimiser-form";
 
@@ -102,14 +102,14 @@ function RailResult({ projectId, setup, revision, commit, canMutate, visible, re
     };
     const markers = useMemo<BoardMarker[]>(() => {
         const changed = new Map(draft.map((item) => [item.site, item]));
-        return summary.capacitors.map((item) => {
+        return summary.capacitors.map((item): BoardMarker => {
             const reference = item.component.split(":").pop()!;
             const change = changed.get(item.site ?? reference) ?? changed.get(reference);
             return {
                 id: item.component, reference, tone: item.idle ? "quiet" : "plain", text: change ? (change.part || change.like ? "↻" : "−") : undefined,
                 title: `${reference}: removing it costs ${item.effectiveness_db.toFixed(1)} dB${item.idle ? ", idle" : ""}${change ? (change.part || change.like ? ", changed in the what-if" : ", removed in the what-if") : ""}`,
             };
-        });
+        }).sort((a, b) => Number(!!a.text) - Number(!!b.text)); // changed ones on top
     }, [draft, summary.capacitors]);
     const sites = useMemo(() => {
         const names = summary.capacitors.map((item) => item.site ?? item.component.split(":").pop()!);
@@ -129,10 +129,12 @@ function RailResult({ projectId, setup, revision, commit, canMutate, visible, re
     const check = piAnalyses(setup).find((item) => item.id === row.analysis.impedance);
     const target = load ? runTarget(load) ?? (check ? loadTarget(frozen, check, load.id) : null) : null;
     const optimisation = summary.optimisation;
+    const picked = knownScore(summary, draft);
     const columns = [
         { name: "As fitted", score: summary.score },
+        ...(picked ? [{ name: "Picked", score: picked }] : []),
         ...(triedResult ? [{ name: "What-if", score: triedResult.summary.score }] : []),
-        ...(optimisation ? [{ name: "Proposed", score: optimisation.score }] : []),
+        ...(optimisation && !picked ? [{ name: "Proposed", score: optimisation.score }] : []),
     ];
     const busy = running || isBusy(row.run);
     const guard = settingsOf(frozen.analyses.find((item): item is DecouplingAnalysis => item.id === row.analysis.id && item.kind === "decoupling")).guard_db ?? 0;
@@ -157,10 +159,10 @@ function RailResult({ projectId, setup, revision, commit, canMutate, visible, re
                     )}
                 </div>
                 <div className="flex min-h-0 flex-1">
-                    <div className="min-w-0 flex-[3] overflow-auto">
+                    <div className="min-w-0 flex-[2] overflow-auto">
                         <CapacitorTable capacitors={summary.capacitors} load={load?.id ?? null} selected={selected} onSelect={pick} />
                     </div>
-                    <div className="min-w-0 flex-[2] border-l">
+                    <div className="min-w-0 flex-1 border-l">
                         <ResultBoard projectId={projectId} commit={run.commit ?? commit} canMutate={canMutate} visible={visible} viewer={viewer} attachViewer={setViewer}
                             markers={markers} selected={selected} onSelect={pick} />
                     </div>
@@ -200,7 +202,7 @@ function RailResult({ projectId, setup, revision, commit, canMutate, visible, re
                                     <h3 className="font-semibold">{optimisation.met ? "Set found" : "No set meets the target"}</h3>
                                     {optimisation.changes.length > 0 && <Button variant="outline" size="xs" className="ml-auto h-6" onClick={() => use(optimisation.changes)}>Use</Button>}
                                 </div>
-                                <ScoreTable columns={[columns[0], columns[columns.length - 1]]} />
+                                <ScoreTable columns={[columns[0], { name: "Proposed", score: optimisation.score }]} />
                                 {optimisation.steps.length > 0 && (
                                     <Collapsible>
                                         <CollapsibleTrigger className="group flex items-center gap-1 text-muted-foreground hover:text-foreground">
@@ -236,5 +238,5 @@ function pinOf(load: PiLoadSummary, { curve }: ImpedanceSeries) {
     const hz = load.worst_f_hz!;
     const k = curve.f.reduce((best, f, i) => (Math.abs(f - hz) < Math.abs(curve.f[best] - hz) ? i : best), 0);
     const ohm = curve.z[k];
-    return ohm ? { hz: curve.f[k], ohm, bad: load.verdict === "fail", label: `Smallest margin of ${load.part}` } : null;
+    return ohm ? { hz: curve.f[k], ohm, tone: load.verdict === "fail" ? "fail" as const : "plain" as const, label: `Smallest margin of ${load.part}` } : null;
 }

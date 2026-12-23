@@ -22,7 +22,7 @@ import { useRunSetup } from "../suite/use-run-setup";
 import { MissingLinks, VerdictBadge } from "../suite/verdict";
 import type { MissingFact, SetupReadiness, ThermalAnalysis } from "../types";
 
-import { boardVerdict, hotSpots, layerName, partRows, type PartRow, type ThermalResult } from "./thermal-model";
+import { boardVerdict, hotSpots, layerName, partRows, partsVerdict, type PartRow, type ThermalResult } from "./thermal-model";
 import { useTemperatureMap } from "./use-temperature-map";
 
 type Row = AnalysisRow<ThermalAnalysis, ThermalResult>;
@@ -64,6 +64,7 @@ function BoardResult({ projectId, revision, commit, canMutate, visible, report, 
     const map = useTemperatureMap(viewer, projectId, run, result, layer);
     const look = useResultLook(viewer, map.phase === "ready");
     const board = boardVerdict(summary, frozen);
+    const heated = partsVerdict(parts);
     const markers = useMemo<BoardMarker[]>(() => [
         ...parts.filter((part) => part.powerW || part.verdict === "fail").map((part): BoardMarker => ({
             id: part.component, reference: part.name, tone: part.verdict === "fail" ? "bad" : "plain", text: `${part.name} ${Math.round(part.junctionC ?? part.caseC ?? part.boardC ?? NaN) || ""}`.trim(),
@@ -87,6 +88,8 @@ function BoardResult({ projectId, revision, commit, canMutate, visible, report, 
         <div className="flex min-h-0 flex-1">
             <div className="flex min-w-0 flex-1 flex-col">
                 <RunBar title="Thermal" shown={run} revision={revision} busy={running || isBusy(row.run)} canRun={canMutate} onRun={() => void onRun(row.analysis.id)}>
+                    <span className="tabular-nums">{heated.passing} of {parts.length} parts pass</span>
+                    <VerdictBadge verdict={heated.verdict} />
                     <span className="tabular-nums">Board {celsius(summary.max_temperature_c)}{board.limitC !== undefined && `, limit ${celsius(board.limitC)}`}</span>
                     <VerdictBadge verdict={board.verdict} />
                     {board.verdict === "unjudged" && <MissingLinks facts={(report?.missing ?? []).filter((fact) => fact.key === "limits/board_c")} onFact={onFact} />}
@@ -103,7 +106,7 @@ function BoardResult({ projectId, revision, commit, canMutate, visible, report, 
                                 {map.layers.length > 1 && (
                                     <div className="absolute right-3 top-3 z-20">
                                         <Select value={layer ?? "all"} onValueChange={(value) => setLayer(value === "all" ? null : value)}>
-                                            <SelectTrigger size="sm" aria-label="Layer" className="h-7 bg-background/95 text-xs"><SelectValue /></SelectTrigger>
+                                            <SelectTrigger size="sm" aria-label="Layer" className="h-7 bg-background/95 text-xs dark:bg-background/95"><SelectValue /></SelectTrigger>
                                             <SelectContent>
                                                 <SelectItem value="all" className="text-xs">All layers</SelectItem>
                                                 {map.layers.map((item) => <SelectItem key={item} value={item} className="text-xs">{item}</SelectItem>)}
@@ -155,6 +158,10 @@ function BoardResult({ projectId, revision, commit, canMutate, visible, report, 
 /** What a part's verdict lacks: facts on its own references, not the board's. */
 const partGaps = (report: SetupReadiness | null, part: PartRow) => gapsFor(report, "thermal", [], [part.component]);
 
+const cell = (value?: number, limit?: number) => (value === undefined ? "–" : (
+    <span className={cn(limit !== undefined && value > limit && "text-destructive")}>{celsius(value)}{limit !== undefined && <span className="text-muted-foreground"> / {limit}</span>}</span>
+));
+
 function PartTable({ parts, report, selected, onSelect, onFact }: {
     parts: PartRow[];
     report: SetupReadiness | null;
@@ -162,9 +169,6 @@ function PartTable({ parts, report, selected, onSelect, onFact }: {
     onSelect: (component: string) => void;
     onFact: (fact: MissingFact) => void;
 }) {
-    const cell = (value?: number, limit?: number) => (value === undefined ? "–" : (
-        <span className={cn(limit !== undefined && value > limit && "text-destructive")}>{celsius(value)}{limit !== undefined && <span className="text-muted-foreground"> / {limit}</span>}</span>
-    ));
     return (
         <table className="w-full text-xs tabular-nums">
             <thead className="sticky top-0 z-10 bg-background text-muted-foreground">
@@ -178,7 +182,7 @@ function PartTable({ parts, report, selected, onSelect, onFact }: {
                     <tr key={part.component} className={cn("border-t", selected === part.component && "bg-primary/5")}>
                         <td className="px-3 py-1"><button type="button" aria-pressed={selected === part.component} title="Show on the board" onClick={() => onSelect(part.component)} className="font-mono text-primary underline-offset-2 hover:underline">{part.name}</button></td>
                         <td className="px-3 py-1"><VerdictBadge verdict={part.verdict} />{part.verdict === "unjudged" && <MissingLinks facts={partGaps(report, part)} onFact={onFact} />}</td>
-                        <td className="px-3 text-right">{part.marginK === undefined ? "–" : `${part.marginK.toFixed(1)} K`}</td>
+                        <td className="px-3 text-right">{part.marginK === undefined ? "–" : `${part.marginK.toFixed(1).replace("-", "\u2212")} K`}</td>
                         <td className="px-3 text-right">{cell(part.junctionC, part.junctionLimitC)}</td>
                         <td className="px-3 text-right">{cell(part.caseC, part.caseLimitC)}</td>
                         <td className="px-3 text-right">{cell(part.boardC)}</td>
