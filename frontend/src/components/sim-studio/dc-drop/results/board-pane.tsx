@@ -12,6 +12,7 @@ import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 import { LookPanel, gradientOf, useResultLook } from "../../result-look";
 import { FIELD_QUANTITIES, type FieldQuantity, type RunOverlayState } from "../../run-overlay";
 import { useBoardBundle, type ViewerBoardState } from "../../viewer-board";
+import { BoardMarkers, type BoardMarker } from "../../suite/board-markers";
 import type { SimRun } from "../../types";
 
 import { CursorProbe } from "./cursor-probe";
@@ -53,6 +54,10 @@ type Props = {
     /** The board the viewer shows, and the run's result over it. */
     pack: ViewerBoardState;
     overlay: RunOverlayState;
+    /** Marks on the board: hot spots and vias over their limit. */
+    markers: BoardMarker[];
+    mark: string | null;
+    onMark: (id: string) => void;
     /** False while the results are kept mounted behind another tab. */
     visible?: boolean;
 };
@@ -61,7 +66,7 @@ type Props = {
  * The run on the board: Prism's WebGPU viewer with the result over the
  * copper, under one docked toolbar of the view's controls.
  */
-export function BoardPane({ projectId, run, canMutate, board, onBoard, profiling, onProfiling, onProfile, viewer, attachViewer, pack, overlay, visible = true }: Props) {
+export function BoardPane({ projectId, run, canMutate, board, onBoard, profiling, onProfiling, onProfile, viewer, attachViewer, pack, overlay, markers, mark, onMark, visible = true }: Props) {
     const { bundleUrl, pending, build } = useBoardBundle(projectId, run.commit, visible);
 
     const live = overlay.phase === "ready";
@@ -127,6 +132,7 @@ export function BoardPane({ projectId, run, canMutate, board, onBoard, profiling
                         {pack.phase === "failed" ? pack.error : overlay.phase === "failed" ? overlay.error : ""}
                     </Badge>
                 )}
+                {live && !profiling && <BoardMarkers viewer={viewer} host={host} markers={markers} selected={mark} onSelect={onMark} />}
                 <CursorProbe viewer={viewer} host={host} active={visible && live && !profiling} />
                 <ProfileTool viewer={viewer} host={host} active={visible && live && profiling} units={live ? overlay.units : undefined}
                     onLine={(line) => onProfile(line && [{ mm: line[0].mm, sliceKey: line[0].sliceKey }, { mm: line[1].mm, sliceKey: line[1].sliceKey }])} />

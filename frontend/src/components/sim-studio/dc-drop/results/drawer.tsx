@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronUp, Loader2 } from "lucide-react";
 import {
     Area,
@@ -21,18 +21,22 @@ import { cn } from "@/lib/utils";
 
 import { quantityArtifact, runBase, type LoadedGrid, type ResultArtifact, type RunRealization, type RunResult } from "../../run-overlay";
 import { packItems, packOf, packValues } from "../../quantity-pack";
-import type { SimRun } from "../../types";
+import type { SimRun, SimSetup } from "../../types";
+
+import { VerdictBadge } from "../../suite/verdict";
 
 import type { ProfilePoint } from "./board-pane";
 import { formatChange } from "./format";
 import { fieldArtifact, gridFor, histogram, profile } from "./grids";
 import { amps, density, percent, volts, watts, type LoadRow, type ResultsModel } from "./results-model";
+import { BudgetTab, HotSpotsTab, ViaChecksTab } from "./checks-tabs";
+import { Row, Table } from "./result-table";
 import type { Focus } from "./side-panel";
 
-export type DrawerTab = "loads" | "rails" | "converters" | "vias" | "profile" | "distribution" | "convergence";
+export type DrawerTab = "loads" | "budget" | "hot-spots" | "rails" | "converters" | "vias" | "profile" | "distribution" | "convergence";
 
 const TITLES: Record<DrawerTab, string> = {
-    loads: "Loads", rails: "Rails", converters: "Converters", vias: "Vias",
+    loads: "Loads", budget: "Drop budget", "hot-spots": "Hot spots", rails: "Rails", converters: "Converters", vias: "Vias",
     profile: "Profile", distribution: "Distribution", convergence: "Convergence",
 };
 
@@ -50,12 +54,19 @@ type Props = {
     quantity: string;
     profilePoints: [ProfilePoint, ProfilePoint] | null;
     onFocus: (focus: Focus) => void;
+    setup: SimSetup;
+    /** The hot spot or via marked on the board. */
+    mark: string | null;
+    onMark: (id: string) => void;
 };
+
+/** Tabs that only a result with checks fills. */
+const CHECK_TABS = new Set<DrawerTab>(["budget", "hot-spots"]);
 
 /** The tabs a result has something for, in reading order. */
 export function drawerTabs(model: ResultsModel): DrawerTab[] {
-    return (["loads", "rails", "converters", "vias", "profile", "distribution", "convergence"] as DrawerTab[]).filter((tab) =>
-        (tab !== "rails" || model.rails.length > 1) && (tab !== "converters" || model.converters.length > 0));
+    return (["loads", "budget", "hot-spots", "rails", "converters", "vias", "profile", "distribution", "convergence"] as DrawerTab[]).filter((tab) =>
+        (!CHECK_TABS.has(tab) || !!model.checks) && (tab !== "rails" || model.rails.length > 1) && (tab !== "converters" || model.converters.length > 0));
 }
 
 /**
@@ -63,7 +74,7 @@ export function drawerTabs(model: ResultsModel): DrawerTab[] {
  * tab strip: a tab opens it on that tab, the open tab (or the chevron)
  * closes it again.
  */
-export function Drawer({ projectId, run, result, model, tab, open, onTab, onOpen, net, quantity, profilePoints, onFocus }: Props) {
+export function Drawer({ projectId, run, result, model, tab, open, onTab, onOpen, net, quantity, profilePoints, onFocus, setup, mark, onMark }: Props) {
     const tabs = drawerTabs(model);
     const shown = tabs.includes(tab) ? tab : tabs[0];
     const pick = (item: DrawerTab) => {
@@ -98,7 +109,10 @@ export function Drawer({ projectId, run, result, model, tab, open, onTab, onOpen
                     {shown === "loads" && <LoadsTab model={model} onFocus={onFocus} />}
                     {shown === "rails" && <RailsTab model={model} onFocus={onFocus} />}
                     {shown === "converters" && <ConvertersTab model={model} onFocus={onFocus} />}
-                    {shown === "vias" && <ViasTab projectId={projectId} run={run} result={result} />}
+                    {shown === "budget" && model.checks && <BudgetTab checks={model.checks} setup={setup} onFocus={onFocus} />}
+                    {shown === "hot-spots" && model.checks && <HotSpotsTab checks={model.checks} mark={mark} onMark={onMark} />}
+                    {shown === "vias" && model.checks && <ViaChecksTab checks={model.checks} mark={mark} onMark={onMark} />}
+                    {shown === "vias" && !model.checks && <ViasTab projectId={projectId} run={run} result={result} />}
                     {shown === "profile" && <ProfileTab projectId={projectId} run={run} result={result} net={net} quantity={quantity} points={profilePoints} />}
                     {shown === "distribution" && <DistributionTab projectId={projectId} run={run} result={result} net={net} />}
                     {shown === "convergence" && <ConvergenceTab realization={(result as { realization?: RunRealization }).realization} />}
@@ -109,29 +123,6 @@ export function Drawer({ projectId, run, result, model, tab, open, onTab, onOpen
 }
 
 const layer = (key?: string) => key?.replace(/^copper\./, "") ?? "?";
-
-function Table({ head, children }: { head: ReactNode[]; children: ReactNode }) {
-    return (
-        <table className="w-full text-xs">
-            <thead className="sticky top-0 bg-background text-left text-muted-foreground">
-                {/* react-doctor-disable-next-line no-array-index-as-key - fixed columns: a column's position is its identity */}
-                <tr>{head.map((label, index) => <th key={index} className={cn("whitespace-nowrap border-b px-3 py-1.5 font-medium", index > 0 && "text-right")}>{label}</th>)}</tr>
-            </thead>
-            <tbody className="tabular-nums">{children}</tbody>
-        </table>
-    );
-}
-
-function Row({ cells, onClick, tone }: { cells: ReactNode[]; onClick?: () => void; tone?: "bad" }) {
-    return (
-        <tr onClick={onClick} tabIndex={onClick ? 0 : undefined}
-            onKeyDown={onClick && ((event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onClick(); } })}
-            className={cn("border-b border-border/50", onClick && "cursor-pointer hover:bg-muted/60", tone === "bad" && "text-destructive")}>
-            {/* react-doctor-disable-next-line no-array-index-as-key - fixed columns: a column's position is its identity */}
-            {cells.map((cell, index) => <td key={index} className={cn("px-3 py-1", index > 0 && "text-right")}>{cell}</td>)}
-        </tr>
-    );
-}
 
 /** Supply drop, then return drop, as shares of the load's budget, on the tab's common scale. */
 function UsageBar({ load, scale, split }: { load: LoadRow; scale: number; split: boolean }) {
@@ -158,6 +149,7 @@ function UsageBar({ load, scale, split }: { load: LoadRow; scale: number; split:
  */
 function LoadsTab({ model, onFocus }: { model: ResultsModel; onFocus: (focus: Focus) => void }) {
     const loads = model.loads;
+    const judged = !!model.checks;
     const split = loads.some((load) => load.returnV !== undefined);
     const worst = loads.reduce((max, load) => Math.max(max, load.share ?? 0), 0);
     const scale = niceScale(Math.max(worst, 0.01) * 1.1);
@@ -169,15 +161,16 @@ function LoadsTab({ model, onFocus }: { model: ResultsModel; onFocus: (focus: Fo
                     <span className="ml-1 size-2 rounded-sm bg-muted-foreground/60" />return
                 </span>
             )}
-            <span>of budget, 0–{Math.round(scale * 100)} %</span>
+            <span>of {judged ? "limit" : "budget"}, 0–{Math.round(scale * 100)} %</span>
         </span>
     );
     return (
-        <Table head={["Load", "Rail", "Current", "Drop", ...(split ? ["Supply", "Return"] : []), "Budget", "Used", scaleLabel]}>
+        <Table head={["Load", "Rail", "Current", "Drop", ...(split ? ["Supply", "Return"] : []), ...(judged ? ["Limit", "Used", "Worst pin", "Verdict"] : ["Budget", "Used"]), scaleLabel]}>
             {loads.map((load) => (
                 <Row key={load.id} tone={(load.share ?? 0) > 1 ? "bad" : undefined} onClick={() => onFocus({ component: load.component })}
                     cells={[load.component ?? load.id, <span className="font-mono">{load.railNet}</span>, amps(load.currentA), volts(load.dropV),
                         ...(split ? [volts(load.supplyV), volts(load.returnV)] : []), volts(load.budgetV), percent(load.share),
+                        ...(judged ? [<span key="pin" className="font-mono">{load.worstPin ?? "—"}</span>, <VerdictBadge key="verdict" verdict={load.verdict ?? "unjudged"} />] : []),
                         <UsageBar load={load} scale={scale} split={split} />]} />
             ))}
         </Table>
@@ -193,11 +186,11 @@ function niceScale(v: number): number {
 
 function RailsTab({ model, onFocus }: { model: ResultsModel; onFocus: (focus: Focus) => void }) {
     return (
-        <Table head={["Rail", "Voltage", "Current", "Copper loss", "Peak density", "Worst load", "Worst drop", "Budget"]}>
+        <Table head={["Rail", "Voltage", "Current", "Copper loss", "Peak density", "Worst load", "Worst drop", model.checks ? "Limit" : "Budget"]}>
             {model.rails.map((rail) => (
                 <Row key={rail.id} tone={(rail.worst?.share ?? 0) > 1 ? "bad" : undefined} onClick={() => onFocus({ net: rail.net })}
                     cells={[<span className="font-mono">{rail.net}</span>, `${rail.voltageV} V`, amps(rail.currentA), watts(rail.copperLossW), density(rail.maxJ),
-                        rail.worst?.component ?? "—", volts(rail.worst?.dropV), `${volts(rail.budgetV)}${rail.budgetFromTolerance ? "" : " (5 %)"}`]} />
+                        rail.worst?.component ?? "—", volts(rail.worst?.dropV), `${volts(rail.budgetV)}${rail.budgetFromTolerance || model.checks ? "" : " (5 %)"}`]} />
             ))}
             {model.returns.map((item) => (
                 <Row key={item.net} onClick={() => onFocus({ net: item.net })}
