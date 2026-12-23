@@ -1,0 +1,263 @@
+import type { PiLoadSummary, SeriesField } from "../pi/pi-result";
+
+/**
+ * The result summaries of the power-integrity suite (prism-sim-studio
+ * `contracts/pi_result.tsp` and `result.tsp`; the TypeSpec there is the
+ * authority). Impedance keeps its own types in `pi/pi-result.ts`.
+ */
+
+export type Verdict = "pass" | "fail" | "unjudged";
+export type Severity = "fail" | "warn" | "info";
+
+/** A place on the board, metres in the board frame. */
+export interface FieldPoint {
+    x_m: number;
+    y_m: number;
+    slice_key?: string;
+    value?: number;
+    refs?: string[];
+}
+
+/** A change and what it is predicted to do; `estimate` when only to first order. */
+export interface Fix {
+    kind: string;
+    objects: string[];
+    text: string;
+    value?: number;
+    estimate: boolean;
+}
+
+/** One answer to a check: what, where, how far from its limit, and what would help. */
+export interface Finding {
+    check: string;
+    kind: string;
+    severity: Severity;
+    text: string;
+    rail?: string;
+    load?: string;
+    value?: number;
+    limit?: number;
+    unit?: string;
+    margin_pct?: number;
+    at_hz?: number;
+    at_s?: number;
+    at?: FieldPoint;
+    objects: string[];
+    fixes: Fix[];
+    assumptions?: string[];
+}
+
+// --- DC drop -------------------------------------------------------------------------
+
+export interface LoadCheck {
+    load: string;
+    rail: string;
+    voltage_v: number;
+    drop_v: number;
+    supply_drop_v?: number;
+    return_drop_v?: number;
+    limit_drop_v?: number;
+    min_v?: number;
+    margin_v?: number;
+    verdict: Verdict;
+    worst_pin?: string;
+}
+
+export interface BudgetItem {
+    kind: "copper" | "via" | "series";
+    path: "supply" | "return";
+    name: string;
+    drop_v?: number;
+    share: number;
+    at?: FieldPoint;
+}
+
+export interface DropBudget {
+    rail: string;
+    load?: string;
+    items: BudgetItem[];
+}
+
+export interface HotSpot {
+    net: string;
+    slice_key: string;
+    peak_a_per_mm2: number;
+    mean_a_per_mm2?: number;
+    area_mm2?: number;
+    width_mm?: number;
+    current_a?: number;
+    at: FieldPoint;
+    limit_a_per_mm2?: number;
+    verdict: Verdict;
+}
+
+export interface ViaCheck {
+    operation_index: number;
+    net: string;
+    at: FieldPoint;
+    current_a: number;
+    limit_a?: number;
+    /** Its current over the mean of the vias it shares the current with. */
+    crowding?: number;
+    verdict: Verdict;
+}
+
+export interface DcChecks {
+    loads: LoadCheck[];
+    budgets: DropBudget[];
+    hot_spots: HotSpot[];
+    vias: ViaCheck[];
+    findings: Finding[];
+}
+
+// --- decoupling ------------------------------------------------------------------------
+
+export interface FrequencyBand { f_min_hz: number; f_max_hz: number }
+
+export interface DecouplingScore {
+    worst_margin_db?: number;
+    worst_load?: string;
+    worst_f_hz?: number;
+    violation_db_decades: number;
+    met: boolean;
+    count: number;
+    bom_lines: number;
+    cost?: number;
+    area_mm2?: number;
+}
+
+/** What to put on a site: a library part, a copy of a fitted part, or nothing. */
+export interface SiteChange { site: string; part?: string; like?: string }
+
+export interface DecouplingStep { changes: SiteChange[]; score: DecouplingScore }
+
+export interface CapacitorSummary {
+    component: string;
+    site?: string;
+    effectiveness_db: number;
+    violation_area_db_decade: number;
+    idle: boolean;
+    mounted_inductance_h?: number;
+    loop_inductance?: { port: string; inductance_h: number }[];
+    band_of_action?: FrequencyBand;
+    derated_capacitance_f?: number;
+    flags?: string[];
+}
+
+export interface DecouplingSummary {
+    kind: "decoupling";
+    band: FrequencyBand;
+    extraction: { key: string; cached: boolean; ports: number; seconds?: number };
+    loads: PiLoadSummary[];
+    score: DecouplingScore;
+    capacitors: CapacitorSummary[];
+    suggestions: DecouplingStep[];
+    optimisation?: {
+        objective: "min-cost" | "min-violation";
+        met: boolean;
+        steps: DecouplingStep[];
+        changes: SiteChange[];
+        score: DecouplingScore;
+        front: DecouplingStep[];
+    };
+    findings: Finding[];
+}
+
+export interface DecouplingOptimiser {
+    objective?: "min-cost" | "min-violation";
+    existing?: "fixed" | "swappable" | "removable";
+    parts?: string[];
+    max_count?: number;
+    max_bom_lines?: number;
+    priority?: ("count" | "bom-lines" | "area" | "cost")[];
+    count?: number;
+}
+
+export interface DecouplingSettings {
+    guard_db?: number;
+    idle_db?: number;
+    suggestions?: number;
+    use_unpopulated?: boolean;
+    changes?: SiteChange[];
+    optimiser?: DecouplingOptimiser;
+}
+
+// --- droop -----------------------------------------------------------------------------
+
+export interface DroopExtreme {
+    min_v: number;
+    max_v: number;
+    droop_v: number;
+    overshoot_v: number;
+    t_min_s?: number;
+    margin_v?: number;
+}
+
+export interface DroopLoad {
+    id: string;
+    part: string;
+    rail: string;
+    start_v: number;
+    step?: DroopExtreme;
+    worst_case?: DroopExtreme;
+    verdict: Verdict;
+    contributions: { frequency_hz: number; q: number; share: number }[];
+}
+
+export interface CapacitorRipple {
+    component: string;
+    rms_current_a: number;
+    dissipation_w?: number;
+    limit_a?: number;
+    verdict: Verdict;
+}
+
+export interface DroopSummary {
+    kind: "pdn-transient";
+    extraction: { key: string; cached: boolean; ports: number; seconds?: number };
+    loads: DroopLoad[];
+    capacitors: CapacitorRipple[];
+    fit: { order: number; f_max_hz: number; rms_relative_error: number; passive: boolean; low_frequency: string };
+    findings: Finding[];
+}
+
+// --- thermal ---------------------------------------------------------------------------
+
+export interface PartTemperature {
+    component: string;
+    model: "uniform" | "two-resistor" | "pad-resolved";
+    case_c?: number;
+    junction_c?: number;
+    board_c?: number;
+    power_w?: number;
+    margin_k?: number;
+    verdict?: Verdict;
+}
+
+export interface ThermalSummary {
+    kind: "thermal";
+    ambient_c: number;
+    max_temperature_c: number;
+    energy_balance: { sources_w: number; losses_w: number; relative_error: number };
+    components: PartTemperature[];
+    nets?: { net: string; max_temperature_c: number }[];
+    faces: { face: "top" | "bottom" | "edges"; convection_w_per_m2k: number; radiation_w_per_m2k: number }[];
+    coupling?: { iterations: number; converged: boolean };
+    findings?: Finding[];
+}
+
+/** A result document of the suite, by its summary. */
+export interface SuiteResult<S> {
+    status: string;
+    summary: S;
+    fields?: (SeriesField | PointsField)[];
+    artifacts?: { kind: string; path: string; quantity?: string }[];
+}
+
+/** Values at places on the board (thermal's hot spots). */
+export interface PointsField {
+    discretization: "points";
+    id: string;
+    quantity: { name: string; unit: string };
+    points: FieldPoint[];
+}
