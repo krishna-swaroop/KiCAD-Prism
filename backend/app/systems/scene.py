@@ -20,6 +20,8 @@ from app.systems.models import SystemModels
 
 #: A board's 3D bundle at a commit: ``{"status", "bundleUrl"}``, building it when it is not there.
 ReadBundle = Callable[[str, str], Mapping[str, Any]]
+#: A catalog device's 3D model at a revision: ``{"status", "model"}``, converting it when it is not there.
+ReadDevice = Callable[[str, str], Mapping[str, Any]]
 
 
 @dataclass(frozen=True)
@@ -47,12 +49,38 @@ def board_bundle(project_id: str, commit: str, *, requested_by: str) -> dict[str
     return {"status": "failed" if found["status"] == "failed" else "building", "bundleUrl": None}
 
 
+NO_SIZE_MM = 1e6
+
+
+def device_model(component_id: str, revision_id: str, *, requested_by: str) -> dict[str, Any]:
+    """What draws a bought-out device: the STEP file of its catalog entry."""
+    from app.services.catalog import models as catalog_models
+    from app.services.catalog_job_service import catalog_jobs
+    from app.services.component_catalog_service import catalog_service
+
+    found = catalog_service.part_relations.device_model(component_id, revision_id)
+    if found is None:
+        return {"status": "ready", "model": None}
+    drawn = found["glb"]
+    if drawn is None:
+        job = catalog_jobs.enqueue("catalog_model_glb", {"componentId": component_id, "revisionId": revision_id},
+                                   created_by=requested_by,
+                                   idempotency_key=catalog_models.conversion_job_key(component_id, revision_id))
+        return {"status": "failed" if job.get("status") in ("failed", "cancelled") else "building", "model": None}
+    # A STEP file without a shape has no size.
+    if any(low > high or abs(low) > NO_SIZE_MM for low, high in zip(drawn["bounds"]["minMm"], drawn["bounds"]["maxMm"])):
+        return {"status": "ready", "model": None}
+    return {"status": "ready", "model": {"key": drawn["key"], "name": found["name"], "kind": "step", "up": "z",
+                                         "boundsMm": drawn["bounds"], "url": f"/api/catalog/models/{drawn['key']}.glb"}}
+
+
 def scene(document: Mapping[str, Any], system_id: str, *, engine: Engine, models: SystemModels, role: Role,
-          read_bundle: ReadBundle) -> dict[str, Any]:
+          read_bundle: ReadBundle, read_device: ReadDevice) -> dict[str, Any]:
     view = engine.view(document, role=role)
     reader = engine.reader(role)
     items: list[dict[str, Any]] = []
     assets: dict[str, dict[str, Any]] = {}
+    devices: dict[tuple[str, str], Mapping[str, Any]] = {}
     waiting = [("", Placed(system_id, document.get("occurrences") or [], document.get("bodies") or [], document.get("patches") or [],
                            document.get("assemblyParts") or {}, _by_id(view)))]
     while waiting:
@@ -75,6 +103,12 @@ def scene(document: Mapping[str, Any], system_id: str, *, engine: Engine, models
                 continue
             if kind in ("device", "patch"):
                 item["model"] = known.get((held.parts.get(thing["id"]) or {}).get("model"))
+                listed = thing.get("source") or {}
+                if item["model"] is None and listed.get("componentId"):
+                    which = (listed["componentId"], listed["revisionId"])
+                    if which not in devices:
+                        devices[which] = read_device(*which)
+                    item["model"] = devices[which]["model"]
                 item["boundsMm"] = (item["model"] or item).get("boundsMm")
                 continue
             source = thing["source"]
@@ -95,7 +129,7 @@ def scene(document: Mapping[str, Any], system_id: str, *, engine: Engine, models
                 item["boundsMm"] = item["boundsMm"] if inner is not None else None
             if item["restricted"]:
                 item["boundsMm"] = None
-    building = view["status"] == "pending" or any(a["status"] == "building" for a in assets.values())
+    building = view["status"] == "pending" or any(a["status"] == "building" for a in (*assets.values(), *devices.values()))
     return {"status": "pending" if building else "ready", "retryAfterSeconds": RETRY_AFTER_SECONDS if building else None,
             "items": items, "assets": list(assets.values())}
 
@@ -144,4 +178,4 @@ def thickness_mm(project_id: str, commit: str) -> float:
     return float(json.loads(load_board_paths(project_id, commit)[0].read_text(encoding="utf-8")).get("boardThicknessMm") or 0)
 
 
-__all__ = ["board_bundle", "board_file", "find_board", "scene", "thickness_mm"]
+__all__ = ["board_bundle", "board_file", "device_model", "find_board", "scene", "thickness_mm"]

@@ -125,6 +125,7 @@ def merge_metadata_patch(
     merged = {**revision}
     merged["identity_kind"] = str(component.get("identity_kind") or IDENTITY_KIND_MPN)
     merged["identity_source"] = str(component.get("identity_source") or "")
+    merged["kind"] = str(component.get("kind") or "part")
     if merged["identity_kind"] == IDENTITY_KIND_PROVISIONAL_IPN:
         merged["source_internal_part_number"] = str(component.get("normalized_part_number") or "")
         if target_mpn.strip():
@@ -405,8 +406,10 @@ class CatalogComponentWriter:
         *,
         actor: str = "",
         change_summary: str = "Create component",
+        kind: str = "part",
+        interface: dict[str, Any] | None = None,
     ) -> str:
-        """A new component.
+        """A new component of ``kind``, a device with the ``interface`` its record gives.
 
         With ``payload["source"]`` (``component_id`` and ``expected_revision_id``)
         the first revision links the assets, representations, previews and
@@ -416,8 +419,9 @@ class CatalogComponentWriter:
         payload = dict(payload)
         source = payload.pop("source", None)
         component_id = str(uuid.uuid4())
-        metadata = normalize_metadata(payload)
-        self.assert_custom_fields_present(conn, metadata)
+        metadata = normalize_metadata({**payload, "kind": kind})
+        if kind == "part":
+            self.assert_custom_fields_present(conn, metadata)
         if not source:
             holder = self.identity_holder(
                 conn,
@@ -427,6 +431,8 @@ class CatalogComponentWriter:
                 identity_source=metadata["identity_source"],
                 source_internal_part_number=metadata["source_internal_part_number"],
             )
+            if holder and str((self._revision_kernel.component_row(conn, str(holder["id"])) or {}).get("kind")) != kind:
+                raise ValueError(f"A {'part' if kind == 'device' else 'device'} with this manufacturer part number already exists")
             if holder and not holder["is_active"]:
                 return self.restore_component(
                     conn,
@@ -435,8 +441,9 @@ class CatalogComponentWriter:
                     metadata,
                     actor=actor,
                     change_summary=change_summary,
+                    interface=interface,
                 )
-            self.upsert_metadata_row(
+            _, revision_id = self.upsert_metadata_row(
                 conn,
                 runtime,
                 component_id=component_id,
@@ -445,7 +452,20 @@ class CatalogComponentWriter:
                 existing_component_id=None,
                 actor=actor,
                 change_summary=change_summary,
+                kind=kind,
+                finalize_revision=interface is None,
             )
+            if interface is not None:
+                self._revision_kernel.write_interface(conn, revision_id, interface)
+                self._finalizer.finalize_revision(
+                    conn,
+                    runtime,
+                    component_id=component_id,
+                    revision_id=revision_id,
+                    event_type="component.created",
+                    actor=actor,
+                    details={"change_kind": "create", "change_summary": change_summary},
+                )
             return component_id
         source_component_id = str(source.get("component_id") or "").strip()
         source_revision_id = self.released_source_revision(
@@ -494,6 +514,7 @@ class CatalogComponentWriter:
         *,
         actor: str = "",
         change_summary: str = "Create component",
+        interface: dict[str, Any] | None = None,
     ) -> str:
         self._catalog_locks.lock_component_for_mutation(conn, component_id)
         component, revision = self._revision_kernel.active_revision_row(conn, component_id, released=False)
@@ -515,6 +536,8 @@ class CatalogComponentWriter:
             finalize_revision=False,
             change_kind="new_draft",
         )
+        if interface is not None:
+            self._revision_kernel.write_interface(conn, revision_id, interface)
         conn.execute(
             "UPDATE components SET is_active = 1, released_revision_id = '', updated_at = %s WHERE id = %s",
             (now, component_id),
@@ -549,6 +572,37 @@ class CatalogComponentWriter:
         if released_revision_id != expected_revision_id:
             raise CatalogConflict("Source component was released again: refresh it before creating from it")
         return released_revision_id
+
+    def write_device(
+        self,
+        conn: Any,
+        runtime: CatalogRuntime,
+        component_id: str,
+        interface: dict[str, Any],
+        *,
+        actor: str,
+        change_summary: str,
+        expected_revision_id: str,
+    ) -> str:
+        """Give a device a new ``interface``; "" when it is the one it has, otherwise the new revision."""
+        self._catalog_locks.lock_component_for_mutation(conn, component_id)
+        component, revision = self._revision_kernel.active_revision_row(conn, component_id, released=False)
+        if not component or not revision or not int(component["is_active"] or 0) or str(component["kind"]) != "device":
+            raise NotFound("Device not found")
+        if str(revision["id"]) != expected_revision_id:
+            raise revision_conflict(component_id=component_id, current_revision_id=str(revision["id"]))
+        if json_loads(revision.get("interface_json"), {}) == interface:
+            return ""
+        made = self._revision_kernel.clone_revision(
+            conn, component_id, actor=actor, change_kind="edit", change_summary=change_summary,
+            expected_revision_id=expected_revision_id,
+        )
+        self._revision_kernel.write_interface(conn, str(made["id"]), interface)
+        self._finalizer.finalize_revision(
+            conn, runtime, component_id=component_id, revision_id=str(made["id"]), event_type="revision.created",
+            actor=actor, details={"change_kind": "edit", "change_summary": change_summary},
+        )
+        return str(made["id"])
 
     def update_metadata(
         self,
@@ -592,7 +646,8 @@ class CatalogComponentWriter:
         metadata = merge_metadata_patch(component, revision, updates)
         if metadata_matches_revision(revision, metadata):
             return ""
-        self.assert_custom_fields_present(conn, metadata)
+        if str(component["kind"]) == "part":
+            self.assert_custom_fields_present(conn, metadata)
         _, revision_id = self.upsert_metadata_row(
             conn,
             runtime,

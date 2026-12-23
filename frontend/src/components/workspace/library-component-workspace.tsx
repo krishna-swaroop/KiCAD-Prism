@@ -13,6 +13,7 @@ import {
   Link2,
   Loader2,
   PackageCheck,
+  Plug,
   RefreshCw,
   SearchCheck,
   ShieldCheck,
@@ -102,6 +103,8 @@ import {
   WhereUsedPanel,
 } from "./library-component-evidence-panels";
 import { AssetsPanel, ProvisionalNotice, isProvisionalPart } from "./library-component-assets";
+import { DeviceConnectors, type DeviceDraft } from "./library-device-connectors";
+import { DeviceOverview } from "./library-device-overview";
 import { MatesWithPanel } from "./library-component-mates";
 import { ModelsPanel } from "./library-component-models";
 import { LibraryPreviewPair } from "./library-preview-inspector";
@@ -122,7 +125,7 @@ import { resolveLibraryPreviewPairAssetIds } from "./library-preview-pair";
 import { useLibraryComponentValidation } from "./library-component-validation";
 import { isCatalogComponent } from "./library-component-guards";
 
-type ComponentTab = "overview" | "assets" | "revisions" | "review" | "usage" | "sourcing" | "audit";
+type ComponentTab = "overview" | "connectors" | "assets" | "revisions" | "review" | "usage" | "sourcing" | "audit";
 
 // Supply data is read-only for everyone who can read it, so the tab follows the Supply read role.
 const SourcingPanel = lazy(() => import("@/features/supply/sourcing-panel"));
@@ -130,6 +133,7 @@ const BomWhereUsed = lazy(() => import("@/features/supply/bom-where-used"));
 
 const COMPONENT_TABS: Array<{ id: ComponentTab; label: string; icon: typeof Boxes }> = [
   { id: "overview", label: "Overview", icon: Boxes },
+  { id: "connectors", label: "Connectors", icon: Plug },
   { id: "assets", label: "Assets", icon: FileBox },
   { id: "revisions", label: "Revisions / Compare", icon: GitCompareArrows },
   { id: "review", label: "Release Review", icon: UserRoundCheck },
@@ -137,6 +141,8 @@ const COMPONENT_TABS: Array<{ id: ComponentTab; label: string; icon: typeof Boxe
   { id: "sourcing", label: "Supply", icon: SupplyNavIcon },
   { id: "audit", label: "Audit", icon: ShieldCheck },
 ];
+
+const DEVICE_TABS: ReadonlySet<ComponentTab> = new Set(["overview", "connectors", "revisions", "review", "audit"]);
 
 const WORKFLOW_LABELS: Record<WorkflowStage, string> = {
   open: "Open",
@@ -299,14 +305,24 @@ export function LibraryComponentWorkspace({
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get("componentTab") as ComponentTab | null;
-  const tabs = COMPONENT_TABS.filter((tab) => tab.id !== "sourcing" || canOpenSupply(user?.role));
-  const activeTab: ComponentTab = requestedTab && tabs.some((tab) => tab.id === requestedTab) ? requestedTab : "overview";
   const requestedRevisionId = searchParams.get("revision") || "";
   const compareRevisionId = searchParams.get("compare") || "";
   const returnView = searchParams.get("libraryView") || "catalog";
-  const returnLabel = returnView === "releases" ? "Release Queue" : returnView === "imports" ? "Import Center" : "Catalog";
+  const returnLabel = returnView === "devices" ? "Devices" : returnView === "releases" ? "Release Queue" : returnView === "imports" ? "Import Center" : "Catalog";
   const [currentComponent, setCurrentComponent] = useState<CatalogComponent | null>(null);
   const [activeComponent, setActiveComponent] = useState<CatalogComponent | null>(null);
+  const isDevice = currentComponent?.kind === "device";
+  const tabs = COMPONENT_TABS.filter((tab) => (isDevice ? DEVICE_TABS.has(tab.id) : tab.id !== "connectors" && (tab.id !== "sourcing" || canOpenSupply(user?.role))));
+  const activeTab: ComponentTab = requestedTab && tabs.some((tab) => tab.id === requestedTab) ? requestedTab : "overview";
+  // Kept here so that it survives a look at another tab.
+  const [deviceDraft, setDeviceDraft] = useState<DeviceDraft | null>(null);
+  const unsaved = deviceDraft !== null;
+  useEffect(() => {
+    if (!unsaved) return undefined;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsaved]);
   // Every tab's evidence belongs to one component generation, so it is stored
   // as one value carrying that generation. Reading it back through the guard
   // below is what used to be an effect blanking six pieces of state.
@@ -670,12 +686,12 @@ export function LibraryComponentWorkspace({
           <Badge variant={historical ? "warning" : "default"} title={historical ? "Historical revision" : "Current revision"}>v{activeComponent.revision}</Badge>
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
             <Badge variant={WORKFLOW_BADGE_VARIANT[workflowStage(activeComponent)]} title={WORKFLOW_BADGE_TITLE[workflowStage(activeComponent)]}>{WORKFLOW_LABELS[workflowStage(activeComponent)]}</Badge>
-            <Badge variant={VALIDATION_BADGE_VARIANT[activeComponent.validation.status]} title={`${activeComponent.validation.error_count} errors · ${activeComponent.validation.warning_count} warnings`}>{VALIDATION_LABELS[activeComponent.validation.status]}</Badge>
-            <Badge variant={activeComponent.place_enabled ? "success" : AVAILABILITY_BADGE_VARIANT[activeComponent.availability_state]} title={AVAILABILITY_BADGE_TITLE[activeComponent.availability_state]}>{activeComponent.place_enabled ? "Placeable" : AVAILABILITY_LABELS[activeComponent.availability_state]}</Badge>
+            {isDevice ? null : <><Badge variant={VALIDATION_BADGE_VARIANT[activeComponent.validation.status]} title={`${activeComponent.validation.error_count} errors · ${activeComponent.validation.warning_count} warnings`}>{VALIDATION_LABELS[activeComponent.validation.status]}</Badge>
+            <Badge variant={activeComponent.place_enabled ? "success" : AVAILABILITY_BADGE_VARIANT[activeComponent.availability_state]} title={AVAILABILITY_BADGE_TITLE[activeComponent.availability_state]}>{activeComponent.place_enabled ? "Placeable" : AVAILABILITY_LABELS[activeComponent.availability_state]}</Badge></>}
             {!historical && !canMutate ? (
               <Badge variant="secondary" title={`Editing needs the Designer or Admin role${canReviewCatalogQa(user?.role) ? "; QA review stays available" : ""}`}><ShieldCheck className="h-3 w-3" />Read only</Badge>
             ) : null}
-            {canMutate ? <CreateFromButton component={currentComponent} onCreated={(created) => updateParams({ component: created.id, componentTab: "overview", revision: null, compare: null })} /> : null}
+            {canMutate && !isDevice ? <CreateFromButton component={currentComponent} onCreated={(created) => updateParams({ component: created.id, componentTab: "overview", revision: null, compare: null })} /> : null}
             <Button size="icon-sm" variant="ghost" aria-label="Refresh component workspace" title="Refresh" onClick={() => setRefreshKey((value) => value + 1)}><RefreshCw className="h-3.5 w-3.5" /></Button>
           </div>
         </div>
@@ -707,6 +723,7 @@ export function LibraryComponentWorkspace({
                   onClick={() => updateParams({ componentTab: id, compare: id === "revisions" ? compareRevisionId : null })}
                 >
                   <Icon className="size-3.5" aria-hidden />{label}
+                  {id === "connectors" && unsaved ? <span className="size-1.5 rounded-full bg-warning" role="img" aria-label="Not saved" title="Not saved" /> : null}
                 </StudioTabsTrigger>
               ))}
             </StudioTabsList>
@@ -714,9 +731,14 @@ export function LibraryComponentWorkspace({
         </div>
       </header>
 
+      {activeTab === "connectors" ? (
+        <DeviceConnectors component={activeComponent} canMutate={canMutate} draft={deviceDraft} onDraft={setDeviceDraft} onSaved={refreshAfterMutation} onAttachModel={() => openAttachDialog("3dmodel")} />
+      ) : (
       <ScrollArea className={`min-h-0 flex-1${activeTab === "sourcing" ? " themed-scrollbar" : ""}`}>
         <main className="mx-auto w-full max-w-screen-2xl p-3">
-          {activeTab === "overview" ? <OverviewPanel component={activeComponent} canMutate={canMutate} onEdit={openMetadataEditor} /> : null}
+          {activeTab === "overview" ? isDevice
+            ? <DeviceOverview component={activeComponent} canMutate={canMutate} onEdit={openMetadataEditor} onConnectors={() => updateParams({ componentTab: "connectors" })} />
+            : <OverviewPanel component={activeComponent} canMutate={canMutate} onEdit={openMetadataEditor} /> : null}
           {activeTab === "assets" ? (
             <AssetsPanel
               component={activeComponent}
@@ -782,6 +804,7 @@ export function LibraryComponentWorkspace({
           ) : null}
         </main>
       </ScrollArea>
+      )}
 
       <Dialog open={Boolean(transitionTarget)} onOpenChange={(open) => { if (!open && !transitioning) { setTransitionTarget(null); setReviewNote(""); setOverrideReason(""); } }}>
         <DialogContent>

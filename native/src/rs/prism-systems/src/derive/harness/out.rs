@@ -73,8 +73,11 @@ pub struct EndOut {
     pub assembly: usize,
     /// Its cavities, in the connector's order.
     pub pins: Vec<EndPin>,
-    /// Catalog parts that mate the connector, while no part is chosen.
+    /// Parts that mate the connector, while none is chosen: a device's own, then the catalog's.
     pub proposed_parts: Vec<PartRef>,
+    /// What the device's maker lists for the part that mates it, while none is chosen.
+    pub proposed_contacts: Vec<PartRef>,
+    pub proposed_backshell: Option<PartRef>,
 }
 
 /// A cavity: the pin it meets, its wires, and what is fitted in it.

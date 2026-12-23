@@ -163,6 +163,7 @@ Tables are the default output. Add `--json` to print the API's response instead,
 | `prism systems nets <system> <query>`, `trace <system> <board> --net N` | finds a net by its name on any board, or by a wire (`H1-W7`) or patch connector pin (`PC1 12`), and follows it from board to board; `trace <system> --item h1/w7` starts from a wire |
 | `prism systems placements <project>` | lists the systems a board is placed in |
 | `prism systems mates <component>`, `set-pair`, `datums` | reads or sets how connectors mate |
+| `prism systems device <file> [--component ID]` | creates a bought-out device from a JSON file (or `-` for stdin), or replaces the connectors of one that exists |
 | `prism systems create <name>`, `delete <system>` | creates or deletes a system |
 | `prism systems apply <system> <plan> [--dry-run] [--etag E]` | applies a JSON file of edits (or `-` for stdin) to a system's working copy, all or nothing |
 | `prism systems export <system> [--label L]` | exports a system as its next revision; `prism systems revisions <system>` lists them |

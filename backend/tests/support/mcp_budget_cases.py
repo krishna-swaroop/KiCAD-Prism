@@ -477,6 +477,14 @@ def _system_cases() -> list[Case]:
                   "updatedAt": "t"} for n in range(boards // 4 or 1)]
         datums = [{"footprint": f"Conn:DF40-{n}", "origin": "0 0 1.2", "normal": "+Z", "key": "+X", "updatedBy": "a",
                    "updatedAt": "t"} for n in range(boards // 4 or 1)]
+        sockets = [{"name": f"J{n}", "part": "SOCKET-37", "matingParts": ["PLUG-37", "PLUG-37-B"], "contacts": ["C-22", "C-24"],
+                    "backshell": "SHELL-37", "datum": {"origin": [12.5, -40.25, 8], "normal": [0, -1, 0], "key": [1, 0, 0]}, "pads": [],
+                    "pins": [{"number": f"J{n}-{p}", "pin": str(p), "name": f"HEATER_{p}_P", "type": ""} for p in range(1, 38)]}
+                   for n in range(boards // 8 or 1)]
+        device = {"componentId": COMPONENT, "revisionId": "r-1", "isDevice": True, "interface": {"connectors": sockets, "models": []},
+                  "findings": [{"code": "device.not-placed", "severity": "warning", "connector": s["name"], "message": "Not placed"}
+                               for s in sockets], "errorCount": 0, "warningCount": len(sockets), "parsedAt": "t"}
+        saved_device = {"id": COMPONENT, "revision_id": "r-1", "revision": 1, "workflow_stage": "open", "interface": {"connectors": sockets}}
         for tool, arguments, route, body in (
             ("list_systems", {}, ("GET", base), {"items": [summary] * boards}),
             ("get_system", {"system_id": system_id}, ("GET", one), {**summary, "document": document}),
@@ -500,6 +508,11 @@ def _system_cases() -> list[Case]:
              ("POST", one + "/ops"), {**summary, "document": document, "dryRun": True, "changed": True, "delta": delta}),
             ("export_system", guarded, ("POST", one + "/revisions"), {**revisions[0], "created": True}),
             ("delete_system", guarded, ("DELETE", one), None),
+            ("get_catalog_device", part, ("GET", component + "/device-interface"), device),
+            ("create_catalog_device", {"manufacturer": "Maker", "mpn": "WHEEL-100", "description": "Reaction wheel"},
+             ("POST", "/api/v1/catalog/devices"), saved_device),
+            ("write_catalog_device", {**part, "revision_id": "r-1", "connectors": [{"name": "J1"}]},
+             ("PUT", "/api/v1/catalog/devices/{component_id}"), saved_device),
             ("list_catalog_mates", part, ("GET", component + "/mates-with"), {"items": mates}),
             ("set_catalog_pair", {**part, "other_id": "c-2", "matedGapMm": 1.5}, ("PATCH", component + "/mates-with/{other_id}"),
              {"items": mates}),

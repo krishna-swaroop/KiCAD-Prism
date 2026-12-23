@@ -29,10 +29,10 @@ export function placeConnector(document: SystemDocument, pointing: Pointing, pat
 }
 
 /** Where connectors are on the devices' shapes, over the 3D view, and the tool that puts them there. */
-export function ConnectorMarks({ viewer, host, document, poses, models, selected, pointing, onPlaced, onStop, onSelect }: {
+export function ConnectorMarks({ viewer, host, document, poses, models, selected, pointing, byName, onPlaced, onStop, onSelect }: {
   viewer: PrismSemanticViewerElement | null; host: RefObject<HTMLDivElement | null>; document: SystemDocument;
   /** Where each thing is drawn. */ poses: ReadonlyMap<string, Pose>; models: ReadonlyMap<string, SystemModel>;
-  selected: string | null; pointing: Pointing | null;
+  selected: string | null; pointing: Pointing | null; /** Selects single connectors, by name, rather than what they are on. */ byName?: boolean;
   onPlaced: (op: Op, device: string) => void; onStop: () => void; onSelect: (id: string) => void;
 }) {
   const marks = useMemo(() => [
@@ -107,9 +107,9 @@ export function ConnectorMarks({ viewer, host, document, poses, models, selected
     <div className="pointer-events-none absolute inset-0 overflow-hidden">
       {marks.map((m) => (
         <button key={m.key} type="button" ref={(e) => { if (e) dots.current.set(m.key, e); else dots.current.delete(m.key); }} aria-label={m.of === m.name ? m.name : `${m.name} of ${m.of}`}
-          className={cn("invisible absolute left-0 top-0 size-0", !on && "pointer-events-auto")} onClick={() => onSelect(m.id)}>
-          <span className={cn("absolute -left-1.5 -top-1.5 size-3 rounded-full border-2 border-background", selected === m.id ? "bg-primary" : "bg-muted-foreground")} />
-          {selected === m.id || on ? <span className="absolute left-2.5 top-[-9px] rounded bg-background/90 px-1 font-mono text-xs text-foreground">{m.name}</span> : null}
+          className={cn("invisible absolute left-0 top-0 size-0", !on && "pointer-events-auto")} onClick={() => onSelect(byName ? m.name : m.id)}>
+          <span className={cn("absolute -left-1.5 -top-1.5 size-3 rounded-full border-2 border-background", selected === (byName ? m.name : m.id) ? "bg-primary" : "bg-muted-foreground")} />
+          {byName || selected === m.id || on ? <span className="absolute left-2.5 top-[-9px] rounded bg-background/90 px-1 font-mono text-xs text-foreground">{m.name}</span> : null}
         </button>
       ))}
       {on ? <span ref={hover} className="invisible absolute left-0 top-0 size-0"><span className="absolute -left-2 -top-2 size-4 rounded-full border-2 border-primary" /></span> : null}

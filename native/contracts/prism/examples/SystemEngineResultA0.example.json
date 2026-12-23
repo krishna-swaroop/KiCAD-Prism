@@ -282,6 +282,8 @@
               "at": null,
               "pins": [],
               "proposedParts": [],
+              "proposedContacts": [],
+              "proposedBackshell": null,
               "saver": null
             },
             {
@@ -293,6 +295,8 @@
               "at": null,
               "pins": [],
               "proposedParts": [],
+              "proposedContacts": [],
+              "proposedBackshell": null,
               "saver": {
                 "part": "SAVER-9"
               }

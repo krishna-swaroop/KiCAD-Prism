@@ -208,7 +208,8 @@ export interface SystemRecord extends SystemSummary { document: SystemDocument }
 
 export interface ViewPin { number: string; name: string | null; type: string | null; net: string | null }
 
-export interface ViewPart { componentId: string; mpn: string; name: string | null; manufacturer: string | null }
+/** `componentId` is null for a part the catalog does not have. */
+export interface ViewPart { componentId: string | null; mpn: string; name: string | null; manufacturer: string | null }
 
 export interface ViewConnector {
   name: string;
@@ -257,7 +258,7 @@ export interface EndPin {
 }
 /** Where a connector is in 3D, and what says so. */
 export interface Seat { pointMm: [number, number, number]; normal: [number, number, number]; source: "catalog" | "marked" | "pads" }
-export interface ViewEnd extends HarnessEnd { /** Null while nothing says where it is. */ at?: Seat | null; designator: string; name: string | null; assembly: number; pins: EndPin[]; proposedParts: ViewPart[] }
+export interface ViewEnd extends HarnessEnd { /** Null while nothing says where it is. */ at: Seat | null; designator: string; name: string | null; assembly: number; pins: EndPin[]; proposedParts: ViewPart[]; /** What a device's maker lists for its mating part, while none is chosen. */ proposedContacts: ViewPart[]; proposedBackshell: ViewPart | null }
 export interface ViewNode extends HarnessNode { designator: string; assembly: number }
 export interface ViewBundle extends Bundle { designator: string; wires: string[]; diameterMm: number | null; minBendMm: number | null }
 export interface ViewWire extends Wire {

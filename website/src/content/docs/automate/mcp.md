@@ -101,6 +101,7 @@ These tools change nothing in Prism.
 | `get_system_changes` | the boards, devices and packages in a system that have a newer version, and what accepting it changes |
 | `list_system_parts` | every part with pins on a board in a system |
 | `list_system_revisions` | a system's exported versions, newest first |
+| `get_catalog_device` | a bought-out device's connectors, pins, mating parts and positions, and what is missing |
 | `list_catalog_mates`, `list_catalog_footprint_datums` | how a connector mates with its partners, and its mating datum per footprint |
 | `search_system_addables` | the projects, devices and system revisions a system can place |
 | `find_part_alternatives` | parts distributors list as alternatives to a component's main part, closest first, and the alternates already approved |
@@ -137,6 +138,7 @@ To review a change, an assistant calls `compare_revisions`, polls `get_job` unti
 | `create_system` | creates an empty system | `design:write` |
 | `apply_system_ops` | applies a batch of edits to a system's working copy, all or nothing, or shows what they would do. It never makes a revision. | `design:write` |
 | `export_system` | freezes a system's working copy as its next revision; unchanged, it returns the latest one | `design:write` |
+| `create_catalog_device`, `write_catalog_device` | drafts a bought-out device from its ICD, or replaces its connectors in a new draft revision. A person still approves it. | `catalog:write` |
 | `set_catalog_pair`, `set_catalog_footprint_datums` | sets how two connectors mate, or a connector's mating datum per footprint. Values come from datasheets. | `catalog:write` |
 | `delete_system` | deletes a system no other system places | `design:write` |
 

@@ -141,6 +141,9 @@ def gather(conn: Any, *, mpns: Iterable[str], device_sources: Iterable[tuple[str
     devices = _devices(conn, device_sources)
     device_parts = [c.get("part") or "" for d in devices.values() if d.get("interface")
                     for c in d["interface"].get("connectors") or []]
+    if harness_mpns is not None:  # what the devices' own ICDs put on the harness side
+        device_parts += [mpn for d in devices.values() if d.get("interface") for c in d["interface"].get("connectors") or []
+                         for mpn in (*c.get("matingParts", ()), *c.get("contacts", ()))]
     parts = _parts(conn, [*mpns, *device_parts, *(harness_mpns or ())])
     if harness_mpns is not None:
         parts = {**_partners(conn, parts), **parts}

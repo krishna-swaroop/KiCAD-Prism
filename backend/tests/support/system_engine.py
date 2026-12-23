@@ -91,6 +91,8 @@ class FakeWorker:
                     connectors = [{"name": c["reference"], "pins": [
                         {"number": p["number"], "name": None, "type": None, "net": p["net"]} for p in c["pins"]]}
                         for c in self._boards[key]["components"]]
+            elif occ["kind"] == "device":
+                status = "ready"
             else:
                 revision = sources["revisions"].get(f"{source['systemId']}@{source['revision']}")
                 status = "failed" if revision is None else "restricted" if revision.get("restricted") else "ready"

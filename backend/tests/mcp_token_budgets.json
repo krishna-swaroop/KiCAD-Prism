@@ -25,6 +25,9 @@
     "create_asset_upload": {
       "bytes": 400
     },
+    "create_catalog_device": {
+      "bytes": 300
+    },
     "create_catalog_draft": {
       "bytes": 12350
     },
@@ -54,6 +57,9 @@
     },
     "get_catalog_component": {
       "bytes": 11350
+    },
+    "get_catalog_device": {
+      "bytes": 2950
     },
     "get_changes": {
       "bytes": 8650
@@ -249,20 +255,23 @@
     },
     "watch_component": {
       "bytes": 350
+    },
+    "write_catalog_device": {
+      "bytes": 300
     }
   },
   "tools_list": {
     "admin": {
-      "bytes": 49950
+      "bytes": 53400
     },
     "admin_ops": {
-      "bytes": 57450
+      "bytes": 60900
     },
     "oauth_viewer": {
-      "bytes": 23900
+      "bytes": 24550
     },
     "pat": {
-      "bytes": 20850
+      "bytes": 21500
     }
   }
 }

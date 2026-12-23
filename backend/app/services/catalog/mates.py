@@ -40,15 +40,16 @@ def summary(row: dict) -> dict[str, Any]:
 
 
 def require_modelled(conn: Any, component_id: str) -> dict:
-    """An active part: the kind that carries STEP models."""
-    return require_part(conn, component_id, "only parts carry models")
+    """An active part or device: what carries STEP models."""
+    return require_part(conn, component_id, "only parts and devices carry models", kinds=("part", "device"))
 
 
-def require_part(conn: Any, component_id: str, refusal: str = "only parts mate with parts") -> dict:
+def require_part(conn: Any, component_id: str, refusal: str = "only parts mate with parts",
+                 kinds: tuple[str, ...] = ("part",)) -> dict:
     row = _part_row(conn, component_id)
     if row is None or not int(row["is_active"] or 0):
         raise LookupError("Component not found")
-    if str(row["kind"] or "part") != "part":
+    if str(row["kind"] or "part") not in kinds:
         raise ValueError(refusal)
     return row
 

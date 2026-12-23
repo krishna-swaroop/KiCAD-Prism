@@ -426,7 +426,7 @@ fn public(connector: &Connector, part: Option<&Part>) -> ConnectorOut {
         name: connector.name.clone(),
         mpn: connector.mpn.clone().filter(|m| !m.is_empty()),
         part: part.map(|p| PartRef {
-            component_id: p.component_id.clone(),
+            component_id: Some(p.component_id.clone()),
             mpn: p.mpn.clone(),
             name: p.name.clone(),
             manufacturer: p.manufacturer.clone(),

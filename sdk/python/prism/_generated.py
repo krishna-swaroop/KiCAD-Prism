@@ -1898,6 +1898,16 @@ class CreateConnectorRequest(TypedDict, total=False):
     provider: str
 
 
+class CreateDeviceRequest(TypedDict, total=False):
+    change_summary: str
+    connectors: list[DeviceConnector]
+    datasheet_url: str
+    description: str
+    manufacturer: str
+    mpn: str
+    name: str
+
+
 class CreateDisplayedRevision(TypedDict, total=False):
     commit: str | None
     sourceRevisionKey: str | None
@@ -2394,6 +2404,16 @@ class DetectedPaths(TypedDict, total=True):
     validation: PathConfigValidation
 
 
+class DeviceConnector(TypedDict, total=False):
+    at: DevicePlace | None
+    backshell: str
+    contacts: list[str]
+    matingParts: list[str]
+    name: str
+    part: str
+    pins: list[DevicePin]
+
+
 class DeviceFinding(TypedDict, total=False):
     code: str
     connector: str | None
@@ -2414,6 +2434,23 @@ class DeviceInterfaceOut(TypedDict, total=True):
 
 class DevicePage(TypedDict, total=True):
     items: list[DeviceSummary]
+
+
+class DevicePin(TypedDict, total=False):
+    name: str
+    number: str
+
+
+class DevicePlace(TypedDict, total=False):
+    """Where a connector is on the device's 3D model."""
+    key: list[Any] | None
+    normal: list[Any]
+    pointMm: list[Any]
+
+
+class DeviceRecordRequest(TypedDict, total=False):
+    change_summary: str
+    connectors: list[DeviceConnector]
 
 
 class DeviceSummary(TypedDict, total=True):
@@ -9056,6 +9093,14 @@ class GeneratedClient:
             body=body,
         )
 
+    def create_device(self, *, body: dict[str, Any] | None = None) -> CatalogComponent:
+        """Create a bought-out device"""
+        return self._request(
+            "POST",
+            "/api/v1/catalog/devices",
+            body=body,
+        )
+
     def create_folder(self, *, body: dict[str, Any] | None = None) -> FolderRecord:
         """Create a folder"""
         return self._request(
@@ -10032,7 +10077,7 @@ class GeneratedClient:
         )
 
     def get_device_interface(self, component_id: str, *, revision_id: str | None = None) -> DeviceInterfaceOut:
-        """Read a part's system device interface and readiness findings"""
+        """Read a device's interface and findings"""
         return self._request(
             "GET",
             "/api/v1/catalog/components/{component_id}/device-interface",
@@ -10996,12 +11041,12 @@ class GeneratedClient:
             "/api/v1/catalog/categories",
         )
 
-    def list_catalog_components(self, *, q: str = '', source: str | None = None, availability_state: str | None = None, workflow_stage: str | None = None, validation_status: str | None = None, category: str | None = None, include_inactive: bool = False, page: int = 1, page_size: int = 50, sort_by: str = '', sort_dir: str = 'asc', lightweight: bool = False) -> CatalogComponentPage:
+    def list_catalog_components(self, *, q: str = '', source: str | None = None, availability_state: str | None = None, workflow_stage: str | None = None, validation_status: str | None = None, category: str | None = None, kind: str = 'part', include_inactive: bool = False, page: int = 1, page_size: int = 50, sort_by: str = '', sort_dir: str = 'asc', lightweight: bool = False) -> CatalogComponentPage:
         """List catalog components"""
         return self._request(
             "GET",
             "/api/v1/catalog/components",
-            query={"q": q, "source": source, "availability_state": availability_state, "workflow_stage": workflow_stage, "validation_status": validation_status, "category": category, "include_inactive": include_inactive, "page": page, "page_size": page_size, "sort_by": sort_by, "sort_dir": sort_dir, "lightweight": lightweight},
+            query={"q": q, "source": source, "availability_state": availability_state, "workflow_stage": workflow_stage, "validation_status": validation_status, "category": category, "kind": kind, "include_inactive": include_inactive, "page": page, "page_size": page_size, "sort_by": sort_by, "sort_dir": sort_dir, "lightweight": lightweight},
         )
 
     def list_categories(self) -> CategoryList:
@@ -11487,6 +11532,14 @@ class GeneratedClient:
             "/api/v1/catalog/components/{component_id}/models/{asset_id}/preview.svg",
             path_params={"component_id": component_id, "asset_id": asset_id},
             query={"view": view, "offset": offset, "rotation": rotation, "scale": scale, "partner": partner},
+        )
+
+    def model_step(self, key: str) -> Any:
+        """Read the STEP file a converted model came from"""
+        return self._request(
+            "GET",
+            "/api/v1/catalog/models/{key}.step",
+            path_params={"key": key},
         )
 
     def move_project_to_folder(self, project_id: str, *, body: dict[str, Any] | None = None) -> FolderMoveResult:
@@ -13262,6 +13315,16 @@ class GeneratedClient:
             "/api/v1/catalog/uploads/{upload_id}",
             path_params={"upload_id": upload_id},
             query={"exp": exp, "sig": sig},
+        )
+
+    def write_device(self, component_id: str, *, body: dict[str, Any] | None = None, if_match: str | None = None) -> CatalogComponent:
+        """Write a device's connectors"""
+        return self._request(
+            "PUT",
+            "/api/v1/catalog/devices/{component_id}",
+            path_params={"component_id": component_id},
+            body=body,
+            if_match=if_match,
         )
 
     def write_layout(self, project_id: str, setup_id: str, *, body: dict[str, Any] | None = None) -> dict[str, Any]:

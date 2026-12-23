@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 
 import type { Op, SystemDocument, SystemView, ViewEnd, ViewHarness } from "../api";
-import { AddMenu, Fact, Section } from "../rail-parts";
-import { FittingRows, PartField, PartList, Removable, fittingChoices, useAdded } from "./fields";
+import { AddMenu, Fact, Row, Section } from "../rail-parts";
+import { FittingRows, Offered, PartField, PartList, Removable, fittingChoices, useAdded } from "./fields";
 import { setItems } from "./model";
 
 const SEATS = { catalog: "From the catalog", marked: "Marked", pads: "From its pads" };
@@ -50,9 +50,12 @@ export function EndParts({ document, view, harness, end, title = "Parts", saver 
         {end.kind === "connector" ? <Fact label="Mates with"><span className="font-mono" title={board ?? undefined}>{board ?? "—"}</span></Fact> : null}
         {cavities ? <Fact label="In 3D">{end.at ? SEATS[end.at.source] : "Not placed"}</Fact> : null}
         {end.kind === "lead" ? null : <PartField label={cavities ? "Housing" : "Terminal"} missing={cavities ? "No housing" : "No terminal"} value={end.part} offered={end.proposedParts} disabled={!canEdit} onSave={(part) => set({ part })} />}
-        {cavities ? <PartList label="Contacts" missing={end.pins.some((p) => p.wires.length && !p.contact) ? "No contacts" : undefined} values={end.contacts ?? []} disabled={!canEdit} onSave={(contacts) => set({ contacts: contacts.length ? contacts : null })} /> : null}
+        {cavities ? <PartList label="Contacts" missing={end.pins.some((p) => p.wires.length && !p.contact) ? "No contacts" : undefined} offered={end.proposedContacts} values={end.contacts ?? []} disabled={!canEdit} onSave={(contacts) => set({ contacts: contacts.length ? contacts : null })} /> : null}
         {seals ? <PartList label="Seals" values={end.seals ?? []} disabled={!canEdit} onSave={(all) => set({ seals: all.length ? all : null })} /> : null}
         {plug ? <PartField label="Cavity plugs" value={end.plug} disabled={!canEdit} onSave={(mpn) => set({ plug: mpn })} /> : null}
+        {canEdit && end.proposedBackshell ? (
+          <Row label="Backshell"><Offered parts={[end.proposedBackshell]} onPick={(part) => set({ accessories: [...(end.accessories ?? []), { kind: "backshell", part }] })} /></Row>
+        ) : null}
         <FittingRows values={end.accessories ?? []} disabled={!canEdit} onSave={(accessories) => set({ accessories })} />
         {cavities && saver ? <SaverRow document={document} at={at} canEdit={canEdit} onApply={onApply} /> : null}
       </div>

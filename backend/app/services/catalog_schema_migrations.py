@@ -764,6 +764,12 @@ def _supply_scoped_catalog_marks(conn: Any) -> None:
         add_scoped_catalog_marks(getattr(conn, "_connection", conn))
 
 
+def _device_kind(conn: Any) -> None:
+    """The ``device`` kind: a bought-out unit, described by its record instead of a symbol and footprint."""
+    conn.execute("ALTER TABLE components DROP CONSTRAINT IF EXISTS components_kind_check")
+    conn.execute("ALTER TABLE components ADD CONSTRAINT components_kind_check CHECK (kind IN ('part', 'device'))")
+
+
 MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (0, "baseline", _baseline),
     (1, "portable_column_types", _portable_column_types),
@@ -793,6 +799,7 @@ MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (25, "supply_scoped_catalog_marks", _supply_scoped_catalog_marks),
     (26, "system_builder", system_builder_migration.migrate),
     (27, "harness_wire_and_seal_roles", _harness_wire_and_seal_roles),
+    (28, "device_kind", _device_kind),
 )
 
 # Migrations that a long-lived branch database recorded under an earlier number.

@@ -416,6 +416,12 @@ model SystemDeviceConnector {
   /** MPNs of the parts it mates with (`Prism.<conn>.MatingPart`), in the field's order; absent when it names none. */
   matingParts?: string[];
 
+  /** MPNs of the contacts its mating part takes, in the maker's order; absent when it names none. */
+  contacts?: string[];
+
+  /** The MPN of its mating part's backshell; absent when it names none. */
+  backshell?: string;
+
   /** Its datum in the device frame; absent when it has none. */
   datum?: SystemDatum;
 
@@ -729,8 +735,8 @@ model SystemEngineRequestA0 {
 
 /** A catalog part as a connector names it. */
 model SystemPartRef {
-  /** The catalog component. */
-  componentId: string;
+  /** The catalog component; null for a part the catalog does not have. */
+  componentId: string | null;
 
   /** Its MPN. */
   mpn: string;
@@ -1399,8 +1405,17 @@ model SystemHarnessEnd {
   /** Its cavities, in the connector's order. */
   pins: SystemHarnessPin[];
 
-  /** Catalog parts that mate the connector, while no part is chosen, sorted by MPN. */
+  /**
+   * Parts that mate the connector, while none is chosen. A device's own mating parts come first, in
+   * its maker's order, then the catalog's, sorted by MPN.
+   */
   proposedParts: SystemPartRef[];
+
+  /** Contacts the device's maker lists for its mating part, in the maker's order; empty once some are chosen. */
+  proposedContacts: SystemPartRef[];
+
+  /** The backshell the device's maker lists for its mating part; null without one, or once one is fitted. */
+  proposedBackshell: SystemPartRef | null;
 }
 
 /** What a node is. */

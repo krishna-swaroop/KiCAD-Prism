@@ -11,7 +11,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable, ContextManager
 
-from app.services.catalog import device_store, footprint_datums, mates as catalog_mates, models as catalog_models, system_parts
+from app.services.catalog import device_record, device_store, footprint_datums, mates as catalog_mates, models as catalog_models, system_parts
+from app.services.catalog.component_writer import CatalogComponentWriter
 from app.services.catalog.normalization import utc_now_iso
 from app.services.catalog.revision_kernel import CatalogRevisionKernel
 from app.services.catalog.runtime import CatalogRuntime
@@ -20,12 +21,13 @@ from app.services.catalog.runtime import CatalogRuntime
 class CatalogPartRelationsFacade:
     def __init__(
         self, *, connect: Callable[[], ContextManager[Any]], initialize: Callable[[], None], runtime: CatalogRuntime,
-        revision_kernel: CatalogRevisionKernel,
+        revision_kernel: CatalogRevisionKernel, component_writer: CatalogComponentWriter,
     ) -> None:
         self._connect = connect
         self._initialize = initialize
         self._runtime = runtime
         self._revision_kernel = revision_kernel
+        self._component_writer = component_writer
 
     # "Mates with" ---------------------------------------------------------------------
 
@@ -116,7 +118,7 @@ class CatalogPartRelationsFacade:
         """The part's device interface and findings at ``revision_id`` (default: the current revision)."""
         self._initialize()
         with self._connect() as conn:
-            part = catalog_mates.require_part(conn, component_id, "only parts are system devices")
+            part = catalog_mates.require_modelled(conn, component_id)
             revision = revision_id or str(part["current_revision_id"] or "")
             owned = conn.execute("SELECT 1 FROM component_revisions WHERE id = %s AND component_id = %s",
                                  (revision, component_id)).fetchone()
@@ -126,8 +128,29 @@ class CatalogPartRelationsFacade:
             conn.commit()
             return result
 
+    def create_device(self, payload: dict[str, Any], record: device_record.DeviceRecord, *, actor: str,
+                      change_summary: str) -> str:
+        """A new device, or a deleted one of the same maker and part number again; returns its id."""
+        self._initialize()
+        with self._connect() as conn:
+            component_id = self._component_writer.create_component(
+                conn, self._runtime, payload, actor=actor, change_summary=change_summary, kind=device_record.KIND,
+                interface=device_record.stored(record))
+            conn.commit()
+            return component_id
+
+    def write_device(self, component_id: str, record: device_record.DeviceRecord, *, actor: str, change_summary: str,
+                     expected_revision_id: str) -> None:
+        """Replace a device's record in a new revision; nothing happens when it says the same."""
+        self._initialize()
+        with self._connect() as conn:
+            if self._component_writer.write_device(
+                    conn, self._runtime, component_id, device_record.stored(record), actor=actor,
+                    change_summary=change_summary, expected_revision_id=expected_revision_id):
+                conn.commit()
+
     def search_devices(self, query: str, *, limit: int) -> list[dict[str, Any]]:
-        """Released parts that are system devices with no interface errors."""
+        """Released devices, and parts whose symbol describes one, with no interface errors."""
         self._initialize()
         with self._connect() as conn:
             items = device_store.search(conn, query, limit=limit)
@@ -160,6 +183,16 @@ class CatalogPartRelationsFacade:
             glbs = catalog_models.cached(conn, keys.values())
             aligned = catalog_models.alignments(conn, component_id)
         return [catalog_models.model_doc(a, glbs.get(keys[a["id"]]), aligned.get(a["id"])) for a in assets]
+
+    def device_model(self, component_id: str, revision_id: str) -> dict[str, Any] | None:
+        """The 3D model of a bought-out device at a revision, as ``list_models`` gives it; None without one,
+        and for a part, whose model sits on its footprint."""
+        self._initialize()
+        with self._connect() as conn:
+            component = self._revision_kernel.component_row(conn, component_id)
+        if component is None or str(component["kind"]) != device_record.KIND or not component["is_active"]:
+            return None
+        return next(iter(self.list_models(component_id, revision_id)), None)
 
     def convert_models(self, component_id: str, revision_id: str | None = None) -> list[dict[str, Any]]:
         """Convert every STEP model of the part at ``revision_id`` (default: the current revision) that has

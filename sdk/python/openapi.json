@@ -11068,6 +11068,65 @@
         "title": "CreateConnectorRequest",
         "type": "object"
       },
+      "CreateDeviceRequest": {
+        "properties": {
+          "change_summary": {
+            "default": "Create device",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Change Summary",
+            "type": "string"
+          },
+          "connectors": {
+            "items": {
+              "$ref": "#/components/schemas/DeviceConnector"
+            },
+            "maxItems": 200,
+            "title": "Connectors",
+            "type": "array"
+          },
+          "datasheet_url": {
+            "default": "",
+            "description": "Where its ICD or datasheet is.",
+            "maxLength": 2000,
+            "title": "Datasheet Url",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "manufacturer": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Manufacturer",
+            "type": "string"
+          },
+          "mpn": {
+            "description": "The maker's part number.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Mpn",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "description": "What people call it; the part number when empty.",
+            "maxLength": 200,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "manufacturer",
+          "mpn",
+          "description"
+        ],
+        "title": "CreateDeviceRequest",
+        "type": "object"
+      },
       "CreateDisplayedRevision": {
         "properties": {
           "commit": {
@@ -13701,6 +13760,73 @@
         "title": "DetectedPaths",
         "type": "object"
       },
+      "DeviceConnector": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DevicePlace"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "backshell": {
+            "default": "",
+            "maxLength": 120,
+            "title": "Backshell",
+            "type": "string"
+          },
+          "contacts": {
+            "items": {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Contacts",
+            "type": "array"
+          },
+          "matingParts": {
+            "items": {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Matingparts",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "pattern": "^[^/]*$",
+            "title": "Name",
+            "type": "string"
+          },
+          "part": {
+            "default": "",
+            "maxLength": 120,
+            "title": "Part",
+            "type": "string"
+          },
+          "pins": {
+            "items": {
+              "$ref": "#/components/schemas/DevicePin"
+            },
+            "maxItems": 2000,
+            "title": "Pins",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "DeviceConnector",
+        "type": "object"
+      },
       "DeviceFinding": {
         "additionalProperties": true,
         "properties": {
@@ -13811,6 +13937,142 @@
           "items"
         ],
         "title": "DevicePage",
+        "type": "object"
+      },
+      "DevicePin": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "default": "",
+            "maxLength": 120,
+            "title": "Name",
+            "type": "string"
+          },
+          "number": {
+            "maxLength": 40,
+            "minLength": 1,
+            "pattern": "^[^/]*$",
+            "title": "Number",
+            "type": "string"
+          }
+        },
+        "required": [
+          "number"
+        ],
+        "title": "DevicePin",
+        "type": "object"
+      },
+      "DevicePlace": {
+        "additionalProperties": false,
+        "description": "Where a connector is on the device's 3D model.",
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "maxItems": 3,
+                "minItems": 3,
+                "prefixItems": [
+                  {
+                    "maximum": 1000000.0,
+                    "minimum": -1000000.0,
+                    "type": "number"
+                  },
+                  {
+                    "maximum": 1000000.0,
+                    "minimum": -1000000.0,
+                    "type": "number"
+                  },
+                  {
+                    "maximum": 1000000.0,
+                    "minimum": -1000000.0,
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "normal": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              }
+            ],
+            "title": "Normal",
+            "type": "array"
+          },
+          "pointMm": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              }
+            ],
+            "title": "Pointmm",
+            "type": "array"
+          }
+        },
+        "required": [
+          "pointMm",
+          "normal"
+        ],
+        "title": "DevicePlace",
+        "type": "object"
+      },
+      "DeviceRecordRequest": {
+        "properties": {
+          "change_summary": {
+            "default": "Update connectors",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Change Summary",
+            "type": "string"
+          },
+          "connectors": {
+            "description": "All of them; one left out is taken away.",
+            "items": {
+              "$ref": "#/components/schemas/DeviceConnector"
+            },
+            "maxItems": 200,
+            "title": "Connectors",
+            "type": "array"
+          }
+        },
+        "required": [
+          "connectors"
+        ],
+        "title": "DeviceRecordRequest",
         "type": "object"
       },
       "DeviceSummary": {
@@ -49327,6 +49589,20 @@
           },
           {
             "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": "part",
+              "enum": [
+                "part",
+                "device"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
             "name": "include_inactive",
             "required": false,
             "schema": {
@@ -50092,7 +50368,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Read a part's system device interface and readiness findings",
+        "summary": "Read a device's interface and findings",
         "tags": [
           "catalog"
         ]
@@ -51488,6 +51764,129 @@
           }
         },
         "summary": "Search released system devices",
+        "tags": [
+          "catalog"
+        ]
+      },
+      "post": {
+        "description": "A draft, reviewed and released like any component.",
+        "operationId": "create_device",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDeviceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogComponent"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "It cannot be stored, or exists already."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create a bought-out device",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
+    "/api/v1/catalog/devices/{component_id}": {
+      "put": {
+        "description": "Makes a new draft revision, unless nothing changed. ``If-Match`` names the revision it was written from.",
+        "operationId": "write_device",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "component_id",
+            "required": true,
+            "schema": {
+              "title": "Component Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The ETag of the revision it was written from.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The ETag of the revision it was written from.",
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceRecordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogComponent"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "It cannot be stored."
+          },
+          "404": {
+            "description": "No such device."
+          },
+          "412": {
+            "description": "Someone changed it since."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Write a device's connectors",
         "tags": [
           "catalog"
         ]
@@ -53259,6 +53658,47 @@
           }
         },
         "summary": "Read a converted model GLB",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
+    "/api/v1/catalog/models/{key}.step": {
+      "get": {
+        "operationId": "model_step",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "model/step": {}
+            },
+            "description": "The STEP file"
+          },
+          "404": {
+            "description": "No such model"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read the STEP file a converted model came from",
         "tags": [
           "catalog"
         ]

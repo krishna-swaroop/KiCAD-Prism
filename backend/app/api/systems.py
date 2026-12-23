@@ -464,7 +464,8 @@ def get_system_scene(system_id: str, response: Response, user: AuthenticatedUser
     """Everything in the system, packages opened down to their boards, and where each sits."""
     system = _with_etag(_store.read(user.role, system_id), response)
     found = system_scene.scene(system["document"], system_id, engine=_engine_service(), models=_models, role=user.role,
-                               read_bundle=lambda project, commit: system_scene.board_bundle(project, commit, requested_by=user.email))
+                               read_bundle=lambda project, commit: system_scene.board_bundle(project, commit, requested_by=user.email),
+                               read_device=lambda component, revision: system_scene.device_model(component, revision, requested_by=user.email))
     _retry(response, found)
     return {"systemId": system_id, "etag": system["etag"], **found}
 

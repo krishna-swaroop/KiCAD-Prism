@@ -11,6 +11,7 @@ import json
 from typing import Any
 from urllib.parse import quote
 
+from app.core import preconditions
 from app.services.mcp import compact, invoke
 from app.services.mcp.compact import Output, Spec, items
 from app.services.mcp.registry import READ_ONLY_ANNOTATIONS, RouteRequest, Tool, register, write_annotations
@@ -107,6 +108,10 @@ _read("list_catalog_footprint_datums", "List a part's datums per footprint",
       "A connector's mating datum per footprint; each replaces the part's own datum for that footprint.",
       _PART + "/footprint-datums", {"component_id": _COMPONENT_ID}, ("component_id",), path=("component_id",))
 
+_read("get_catalog_device", "Read a bought-out device",
+      "A device's connectors, pins, mating parts and positions, and what is still missing. A system can place it once it is released.",
+      _PART + "/device-interface", {"component_id": _COMPONENT_ID}, ("component_id",), path=("component_id",))
+
 # ---------------------------------------------------------------- writes
 
 
@@ -188,7 +193,75 @@ register(Tool(
     args=lambda a: ({"component_id": a["component_id"]}, {}, {"datums": a["datums"]}),
     annotations=write_annotations(idempotent=True), action="catalog_write"))
 
+_POINT = {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}
+_MPNS = {"type": "array", "items": {"type": "string"}}
+_CONNECTORS = {"type": "array", "maxItems": 200, "description": "All of them; one left out is taken away.", "items": {
+    "type": "object", "required": ["name"], "additionalProperties": False, "properties": {
+        "name": {"type": "string", "description": "As the ICD names it, such as J1."},
+        "part": {"type": "string", "description": "The connector's own part number."},
+        "matingParts": {**_MPNS, "description": "What plugs into it, preferred first."},
+        "contacts": {**_MPNS, "description": "Contacts the mating part takes, one per wire size."},
+        "backshell": {"type": "string"},
+        "at": {"type": "object", "required": ["pointMm", "normal"], "additionalProperties": False, "properties": {
+            "pointMm": {**_POINT, "description": "In the 3D model's frame, mm, Z up."},
+            "normal": {**_POINT, "description": "The way it faces."},
+            "key": {**_POINT, "description": "Towards pin 1, across `normal`."}}},
+        "pins": {"type": "array", "items": {"type": "object", "required": ["number"], "additionalProperties": False,
+                                            "properties": {"number": {"type": "string"}, "name": {"type": "string"}}}}}}}
+_DEVICE = {"manufacturer": {"type": "string", "minLength": 1}, "mpn": {"type": "string", "minLength": 1},
+           "description": {"type": "string", "minLength": 1}, "name": {"type": "string"},
+           "datasheet_url": {"type": "string", "description": "Where its ICD is."}}
+
+
+async def _write_device(app: Any, arguments: dict[str, Any], authorization: str, request: RouteRequest) -> dict[str, Any]:
+    path = f"/api/v1/catalog/devices/{quote(str(arguments['component_id']), safe='')}"
+    return _answer(*await request(app, "put", path, "", authorization, {"connectors": arguments["connectors"]},
+                                  if_match=preconditions.etag("component", arguments["component_id"], arguments["revision_id"])))
+
+
+register(Tool(
+    name="create_catalog_device", title="Create a bought-out device",
+    description="Draft a unit known by its ICD, not a KiCad symbol. Then write_catalog_device its connectors and "
+                "attach_catalog_asset its STEP file.",
+    input_schema=_object(_DEVICE, ("manufacturer", "mpn", "description")), route=("post", "/api/v1/catalog/devices"),
+    args=lambda a: ({}, {}, dict(a)), annotations=write_annotations(), action="catalog_write"))
+register(Tool(
+    name="write_catalog_device", title="Write a device's connectors",
+    description="Set a device's connectors in a new draft revision. Take values from its ICD, never an estimate; leave out what it "
+                "does not say.",
+    input_schema=_object({"component_id": _COMPONENT_ID, "revision_id": {
+        "type": "string", "minLength": 1, "description": "The revision this is based on; refused if it is no longer the latest."},
+        "connectors": _CONNECTORS}, ("component_id", "revision_id", "connectors")),
+    route=("put", "/api/v1/catalog/devices/{component_id}"), args=lambda a: ({"component_id": a["component_id"]}, {}),
+    execute=_write_device, annotations=write_annotations(idempotent=True), action="catalog_write"))
+
 # ---------------------------------------------------------------- compact text
+
+
+def _z_up(values: list[float] | None) -> str | None:
+    """A datum's vector, which has KiCad's Y down, as a device's connectors are written."""
+    return _numbers([values[0], -values[1] + 0.0, values[2]]) if values else None
+
+
+def _device(arguments: dict[str, Any], read: dict[str, Any]) -> Output:
+    out = Output()
+    out.scalars({"component_id": read["componentId"], "revision_id": read["revisionId"], "is_device": read["isDevice"]})
+    connectors = (read.get("interface") or {}).get("connectors") or []
+    out.table("connectors", ["name", "part", "matingParts", "contacts", "backshell", "pointMm", "normal", "key"], [
+        [c["name"], c.get("part"), " ".join(c.get("matingParts") or []), " ".join(c.get("contacts") or []), c.get("backshell"),
+         *(_z_up((c.get("datum") or {}).get(k)) for k in ("origin", "normal", "key"))] for c in connectors])
+    out.table("pins", ["connector", "number", "name"], [
+        [c["name"], p["pin"], p.get("name")] for c in connectors for p in c.get("pins") or []])
+    return out.table("findings", ["severity", "code", "connector", "message"], [
+        [f["severity"], f["code"], f.get("connector"), f["message"]] for f in read.get("findings") or []])
+
+
+def _device_saved(arguments: dict[str, Any], component: dict[str, Any]) -> Output:
+    out = Output()
+    out.scalars({"component_id": component["id"], "revision_id": component["revision_id"], "revision": component.get("revision"),
+                 "stage": component.get("workflow_stage"),
+                 "connectors": len((component.get("interface") or {}).get("connectors") or [])})
+    return out
 
 _STAMPS = frozenset({"createdAt", "createdBy", "updatedAt", "updatedBy", "folderId", "schema", "version"})
 
@@ -426,7 +499,9 @@ def _scene(arguments: dict[str, Any], scene: dict[str, Any]) -> Output:
 _REVISIONS = Spec(drop=frozenset({"systemId", "exportedBy"}), first=("number", "label"), rename={"exportedAt": "exported"})
 for _name, _render in (("list_systems", _list), ("get_system", _system), ("get_system_view", _view),
                        ("search_system_nets", _nets), ("get_system_scene", _scene), ("trace_system_net", _trace),
-                       ("get_system_changes", _changes), ("apply_system_ops", _applied), ("create_system", _created)):
+                       ("get_system_changes", _changes), ("apply_system_ops", _applied), ("create_system", _created),
+                       ("get_catalog_device", _device), ("create_catalog_device", _device_saved),
+                       ("write_catalog_device", _device_saved)):
     compact.renders(_name, _render)
 compact.present_auto("list_system_parts", Spec(drop=frozenset({"systemId", "libId"}), first=("reference", "value", "mpn")))
 compact.present_auto("list_system_revisions", _REVISIONS)

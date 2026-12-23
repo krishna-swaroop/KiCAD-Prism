@@ -331,6 +331,11 @@ pub struct DeviceConnector {
     /// MPNs of the parts it mates with.
     #[serde(default, rename = "matingParts")]
     pub mating_parts: Vec<String>,
+    /// MPNs of the contacts its mating part takes.
+    #[serde(default)]
+    pub contacts: Vec<String>,
+    #[serde(default)]
+    pub backshell: Option<String>,
     #[serde(default)]
     pub datum: Option<Datum>,
     #[serde(default)]
@@ -598,6 +603,8 @@ fn device_connector(c: &DeviceConnector) -> Connector {
         detected: true,
         dnp: false,
         mating: c.mating_parts.clone(),
+        contacts: c.contacts.clone(),
+        backshell: c.backshell.clone(),
         pins: c
             .pins
             .iter()
@@ -672,6 +679,8 @@ fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
             detected: true,
             dnp: false,
             mating: Vec::new(),
+            contacts: Vec::new(),
+            backshell: None,
             pins: export
                 .pins
                 .iter()

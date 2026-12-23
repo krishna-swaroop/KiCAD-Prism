@@ -2928,7 +2928,25 @@
                     "items": {
                         "$ref": "#/$defs/SystemPartRef"
                     },
-                    "description": "Catalog parts that mate the connector, while no part is chosen, sorted by MPN."
+                    "description": "Parts that mate the connector, while none is chosen. A device's own mating parts come first, in\nits maker's order, then the catalog's, sorted by MPN."
+                },
+                "proposedContacts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemPartRef"
+                    },
+                    "description": "Contacts the device's maker lists for its mating part, in the maker's order; empty once some are chosen."
+                },
+                "proposedBackshell": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemPartRef"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The backshell the device's maker lists for its mating part; null without one, or once one is fitted."
                 }
             },
             "required": [
@@ -2940,7 +2958,9 @@
                 "at",
                 "assembly",
                 "pins",
-                "proposedParts"
+                "proposedParts",
+                "proposedContacts",
+                "proposedBackshell"
             ],
             "unevaluatedProperties": {
                 "not": {}
@@ -4199,8 +4219,15 @@
             "type": "object",
             "properties": {
                 "componentId": {
-                    "type": "string",
-                    "description": "The catalog component."
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The catalog component; null for a part the catalog does not have."
                 },
                 "mpn": {
                     "type": "string",

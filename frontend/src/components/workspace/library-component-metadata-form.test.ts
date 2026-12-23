@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { CatalogComponent, CatalogMetadataField } from "@/types/catalog";
 
 import {
+  deviceFields,
   activeMetadataFields,
   buildMetadataPatch,
   isMetadataFormComplete,
@@ -192,5 +193,19 @@ describe("identity and validation rules", () => {
     expect(errors.unknownExtrasError).toBe("Additional extra fields must be a JSON object.");
     expect(isMetadataFormComplete(errors)).toBe(false);
     expect(parseUnknownExtraJson('{"note":1}').ok).toBe(true);
+  });
+});
+
+describe("a bought-out device's fields", () => {
+  it("leaves out what only a KiCad part has and does not ask for a datasheet", () => {
+    const fields = deviceFields([
+      metadataField({ key: "mpn", label: "MPN", storage_key: "mpn", required: true }),
+      metadataField({ key: "datasheet_url", label: "Datasheet", storage_key: "datasheet_url", required: true }),
+      metadataField({ key: "package_name", label: "Package", storage_key: "package_name" }),
+    ]);
+    expect(fields.map((field) => [field.key, field.label, field.required])).toEqual([["mpn", "MPN", true], ["datasheet_url", "ICD link", false]]);
+    const missing = (values: Record<string, string>) => metadataFormErrors(fields, values, "mpn", "Edit", "{}").fieldErrors;
+    expect(missing({ mpn: "WHEEL-100", datasheet_url: "" })).toEqual({ mpn: "", datasheet_url: "" });
+    expect(missing({ mpn: "", datasheet_url: "" }).mpn).toBe("Required");
   });
 });

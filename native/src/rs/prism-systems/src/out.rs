@@ -40,7 +40,8 @@ impl From<&Pin> for PinOut {
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PartRef {
-    pub component_id: String,
+    /// None for a part the catalog does not have.
+    pub component_id: Option<String>,
     pub mpn: String,
     pub name: Option<String>,
     pub manufacturer: Option<String>,

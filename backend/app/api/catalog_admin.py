@@ -262,6 +262,7 @@ def list_catalog_components(
     workflow_stage: str | None = Query(default=None),
     validation_status: str | None = Query(default=None),
     category: str | None = Query(default=None),
+    kind: Literal["part", "device"] = Query(default="part"),
     include_inactive: bool = Query(default=False),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=500),
@@ -279,6 +280,7 @@ def list_catalog_components(
             workflow_stage=workflow_stage,
             validation_status=validation_status,
             category=category,
+            kind=kind,
             include_inactive=include_inactive,
             page=page,
             page_size=page_size,
@@ -317,6 +319,7 @@ def release_queue(
         result = catalog_service.list_components(
             query=q,
             workflow_stage=stages,
+            kind=None,
             include_inactive=False,
             page=page,
             page_size=page_size,

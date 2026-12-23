@@ -91,7 +91,7 @@ export function fitHarness(derived: ViewHarness | undefined, own: DocumentHarnes
     w.route = route(w.a.at, w.b.at);
     for (const e of [w.a, w.b]) if (e.cavity) on.set(`${e.at}/${e.cavity}`, [...(on.get(`${e.at}/${e.cavity}`) ?? []), w.id]);
   }
-  const ends = fit<HarnessEnd, ViewEnd>(own.ends, derived?.ends, { designator: "", name: null, assembly: 0, pins: [], proposedParts: [] });
+  const ends = fit<HarnessEnd, ViewEnd>(own.ends, derived?.ends, { designator: "", name: null, at: null, assembly: 0, pins: [], proposedParts: [], proposedContacts: [], proposedBackshell: null });
   const wired = (e: { at: string; cavity?: string }) => on.has(`${e.at}/${e.cavity}`);
   const patches = new Map(document.patches?.map((p) => [p.id, p]));
   // A half's pins follow the patch connector, which may have grown since.

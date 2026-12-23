@@ -450,6 +450,14 @@ def _link(client: Any, args: argparse.Namespace) -> int:
             cad.close()
 
 
+def _model_file(client: Any, url: str, suffix: str) -> Any:
+    """The file behind a scene's model: its own, or the STEP file of a bought-out device in the catalog."""
+    parts = url.split("/")
+    if parts[2] == "catalog":
+        return client.model_step(parts[-1].removesuffix(".glb"))
+    return client.get_system_model(parts[3], parts[-1].replace(".glb", f".{suffix}"))
+
+
 def _link_places(client: Any, args: argparse.Namespace) -> int:
     """Keep where a system's boards and parts sit in step with a design, until interrupted."""
     from .cad_place import Placement, with_poses
@@ -466,8 +474,7 @@ def _link_places(client: Any, args: argparse.Namespace) -> int:
 
     def download(kind: str, what: str, name: str) -> bytes | None:
         try:
-            found = (client.get_system_board_file(args.system, at=what, file=name) if kind == "board"
-                     else client.get_system_model(what.split("/")[3], what.split("/")[-1].replace(".glb", f".{name}")))
+            found = client.get_system_board_file(args.system, at=what, file=name) if kind == "board" else _model_file(client, what, name)
         except PrismError as failure:
             if failure.status == 404:
                 return None
@@ -582,6 +589,19 @@ def _set_pair(client: Any, args: argparse.Namespace) -> int:
     return _show_mates(args, client.set_pair_data(args.component, args.other, body=body))
 
 
+def _device(client: Any, args: argparse.Namespace) -> int:
+    record = _read_json(args.file)
+    if args.component:
+        now = client.get_catalog_component(args.component)
+        made = client.write_device(args.component, body={"connectors": record["connectors"]},
+                                   if_match=f'"component:{args.component}:{now["revision_id"]}"')
+    else:
+        made = client.create_device(body=record)
+    connectors = (made.get("interface") or {}).get("connectors") or []
+    return _show(args, made, ["ID", "NAME", "PART NUMBER", "REVISION", "CONNECTORS"], [
+        [made["id"], made["name"], made["mpn"], made["revision"], ", ".join(c["name"] for c in connectors)]])
+
+
 def _datums(client: Any, args: argparse.Namespace) -> int:
     page = (client.set_footprint_datums(args.component, body={"datums": _read_json(args.set)}) if args.set
             else client.list_footprint_datums(args.component))
@@ -661,6 +681,9 @@ def register(commands: Any) -> None:
     link.add_argument("--unlink", action="store_true", help="forget the linked design")
     add("delete", "Delete a system", _delete, write=True)
     add("mates", "List the parts a connector mates with", _mates, system=False).add_argument("component")
+    device = add("device", "Create a bought-out device, or replace its connectors", _device, system=False)
+    device.add_argument("file", help="JSON with its manufacturer, mpn, description and connectors, or -")
+    device.add_argument("--component", metavar="ID", help="write the connectors of this device instead")
     pair = add("set-pair", "Set how two connectors mate", _set_pair, system=False)
     pair.add_argument("component")
     pair.add_argument("other", help="the mating part's component id")

@@ -354,6 +354,8 @@ pub fn connectors(
             detected: is_connector,
             dnp: component.dnp,
             mating: Vec::new(),
+            contacts: Vec::new(),
+            backshell: None,
             pins: component.pins.iter().map(pin).collect(),
             pads: pads(component.geometry.as_ref()),
             board: component.geometry.as_ref().map(on_board),

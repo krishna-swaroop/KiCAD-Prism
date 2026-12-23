@@ -19,7 +19,7 @@ const pins = Array.from({ length: 8 }, (_, i) => ({ number: String(i + 1), name:
 /** The harness as the page has it, with eight pins an end; pin 8 is reserved. */
 function shown(document: SystemDocument): ViewHarness {
   const own = document.harnesses![0];
-  const ends = own.ends!.map((e) => ({ ...e, name: `${e.occ} ${e.conn}`, assembly: 0, proposedParts: [],
+  const ends = own.ends!.map((e) => ({ ...e, name: `${e.occ} ${e.conn}`, at: null, assembly: 0, proposedParts: [], proposedContacts: [], proposedBackshell: null,
     pins: (e.ways ? pins.slice(0, e.ways) : pins).map((p) => ({ ...p, wires: [], contact: null, seal: null, plug: null })) as unknown as ViewPin[] }));
   return fitView({ occurrences: [], connections: [], harnesses: [{ ...own, ends, wires: [], nodes: [], bundles: [], cables: [], proposed: [], bom: [] }] } as never, document).harnesses[0];
 }

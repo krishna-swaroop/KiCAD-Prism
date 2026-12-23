@@ -628,7 +628,10 @@ class CatalogComponentReadModels:
         release_status: str,
         is_active: bool,
         identity_kind: str = IDENTITY_KIND_MPN,
+        kind: str = "part",
     ) -> tuple[str, list[str], bool]:
+        if kind != "part":  # a device has no symbol or footprint to miss, and KiCad cannot place it
+            return STATE_METADATA_ONLY, [], False
         state, missing = cad_availability(
             representation_slot_present(default_symbol),
             representation_slot_present(default_footprint),
@@ -689,7 +692,7 @@ class CatalogComponentReadModels:
             default_footprint=footprint_asset,
             release_status=str(revision_row["release_status"]),
             is_active=bool(component_row["is_active"]),
-            identity_kind=str(component_row.get("identity_kind") or IDENTITY_KIND_MPN),
+            identity_kind=str(component_row.get("identity_kind") or IDENTITY_KIND_MPN),            kind=str(component_row.get("kind") or "part"),
         )
         if preloaded_local_inventory is _PRELOAD_UNSET:
             local_inventory = self.local_inventory(conn, str(component_row["id"]))
@@ -840,7 +843,7 @@ class CatalogComponentReadModels:
             default_footprint=footprint_asset,
             release_status=str(revision_row["release_status"]),
             is_active=bool(component_row["is_active"]),
-            identity_kind=str(component_row.get("identity_kind") or IDENTITY_KIND_MPN),
+            identity_kind=str(component_row.get("identity_kind") or IDENTITY_KIND_MPN),            kind=str(component_row.get("kind") or "part"),
         )
         # Lightweight payloads are used by the KiCad remote panel; avoid validation lookups on search paths.
         validation_summary = validation_summary or {

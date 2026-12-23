@@ -222,6 +222,17 @@ class PlacementTests(unittest.TestCase):
 
 
 class FrameTests(unittest.TestCase):
+    def test_a_devices_shape_comes_from_the_catalog(self) -> None:
+        from unittest.mock import Mock
+
+        from prism.cli_systems import _model_file
+
+        client = Mock()
+        self.assertIs(_model_file(client, "/api/catalog/models/abc.glb", "step"), client.model_step.return_value)
+        client.model_step.assert_called_once_with("abc")
+        _model_file(client, "/api/systems/sys_1/models/def.glb", "step")
+        client.get_system_model.assert_called_once_with("sys_1", "def.step")
+
     def test_a_placement_survives_the_round_trip(self) -> None:
         for axis, angle in (((0, 0, 1), 0.0), ((1, 0, 0), math.pi), ((0, 1, 0), math.pi), ((0, 0, 1), math.pi), ((0.6, 0, 0.8), 2.5), ((0, 0.6, -0.8), 3.1)):
             pose = pose_of(columns([1, 2, 3], axis, angle))

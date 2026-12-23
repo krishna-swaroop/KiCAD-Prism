@@ -40,13 +40,15 @@ class SystemSceneTests(StoreCase):
         super().setUp()
         self.models = SystemModels(self.schema.connection, self.root / "models")
         self.asked: list[tuple[str, str]] = []
+        self.shapes: dict[str, dict] = {}
 
         def bundle(project: str, commit: str, *, requested_by: str) -> dict:
             self.asked.append((project, commit))
             return {"status": "ready", "bundleUrl": f"/bundle/{project}"}
 
         for target, name, value in ((systems_api, "_models", self.models), (systems_api, "_cad_links", CadLinks(self.schema.connection)),
-                                    (system_scene, "board_bundle", bundle)):
+                                    (system_scene, "board_bundle", bundle),
+                                    (system_scene, "device_model", lambda component, revision, *, requested_by: self.shapes[component])):
             patcher = patch.object(target, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -73,6 +75,18 @@ class SystemSceneTests(StoreCase):
         self.assertEqual((fan["kind"], fan["model"]["key"], fan["boundsMm"]), ("body", model["key"], model["boundsMm"]))
         self.assertEqual(scene["etag"], client.get(url).headers["ETag"])
         self.assertEqual(scene["assets"], [{"id": f"open@{COMMIT_A}", "status": "ready", "bundleUrl": "/bundle/open", "detail": None}])
+
+    def test_a_catalog_device_is_drawn_by_its_own_model(self) -> None:
+        model = {"key": "a" * 64, "name": "wheel.step", "kind": "step", "up": "z", "url": f"/api/catalog/models/{'a' * 64}.glb",
+                 "boundsMm": {"minMm": [0, 0, 0], "maxMm": [10, 20, 30]}}
+        self.shapes = {"wheel": {"status": "ready", "model": model}}
+        client = self.client("designer")
+        system = self.make(ops=[{"op": "add-occurrence", "id": "w1", "name": "Wheel", "kind": "device",
+                                 "source": {"componentId": "wheel", "revisionId": "r1"}}])
+        found = client.get(f"/api/systems/{system['id']}/scene").json()
+        self.assertEqual((found["items"][0]["model"], found["items"][0]["boundsMm"]), (model, model["boundsMm"]))
+        self.shapes = {"wheel": {"status": "building", "model": None}}
+        self.assertEqual(client.get(f"/api/systems/{system['id']}/scene").json()["status"], "pending")
 
     def test_what_is_not_a_model_is_refused(self) -> None:
         client, system = self.client("designer"), self.make()

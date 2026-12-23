@@ -2,6 +2,7 @@
 
 use super::out::{EndOut, EndPin};
 use super::{Shared, Work, is_reserved};
+use crate::connector::Connector;
 use crate::harness::{EndKind, HarnessEnd, Wire, designator};
 use crate::out::PartRef;
 use crate::sources::{HarnessFacts, Part};
@@ -156,11 +157,7 @@ pub(super) fn end_out(
             }
         })
         .collect();
-    let proposed = connector
-        .filter(|_| end.part.is_none())
-        .and_then(|c| work.cx.part(c))
-        .map(|p| housings(work, p))
-        .unwrap_or_default();
+    let offer = Offer::of(work, end, connector);
     EndOut {
         designator: designator(&end.id),
         name: matches!(end.kind, EndKind::Connector | EndKind::Patch).then(|| work.end_name(end)),
@@ -176,8 +173,75 @@ pub(super) fn end_out(
         at: None,
         assembly,
         pins,
-        proposed_parts: proposed,
+        proposed_parts: offer.parts,
+        proposed_contacts: offer.contacts,
+        proposed_backshell: offer.backshell,
         item: end.clone(),
+    }
+}
+
+/// The parts to choose from where an end has none yet.
+#[derive(Default)]
+struct Offer {
+    parts: Vec<PartRef>,
+    contacts: Vec<PartRef>,
+    backshell: Option<PartRef>,
+}
+
+impl Offer {
+    fn of(work: &Work<'_>, end: &HarnessEnd, connector: Option<&Connector>) -> Self {
+        let Some(connector) = connector else {
+            return Self::default();
+        };
+        let named = |mpns: &[String]| mpns.iter().map(|m| part_ref(work, m)).collect::<Vec<_>>();
+        let mut offer = Self::default();
+        match &end.part {
+            None => {
+                offer.parts = named(&connector.mating);
+                let paired = work.cx.part(connector).map(|p| housings(work, p));
+                for part in paired.into_iter().flatten() {
+                    if !connector.mating.iter().any(|m| same(m, &part.mpn)) {
+                        offer.parts.push(part);
+                    }
+                }
+            }
+            // The maker's contacts and backshell are for its own mating part.
+            Some(part) if !connector.mating.iter().any(|m| same(m, part)) => return offer,
+            Some(_) => {}
+        }
+        if end.contacts.is_empty() {
+            offer.contacts = named(&connector.contacts);
+        }
+        if !end.accessories.iter().any(|a| a.kind == "backshell") {
+            offer.backshell = connector.backshell.as_ref().map(|m| part_ref(work, m));
+        }
+        offer
+    }
+}
+
+fn same(a: &str, b: &str) -> bool {
+    a.trim().eq_ignore_ascii_case(b.trim())
+}
+
+/// A part by its MPN, with what the catalog knows of it.
+fn part_ref(work: &Work<'_>, mpn: &str) -> PartRef {
+    match work.cx.catalog.by_mpn(mpn) {
+        Some(p) => catalog_ref(p),
+        None => PartRef {
+            component_id: None,
+            mpn: mpn.to_owned(),
+            name: None,
+            manufacturer: None,
+        },
+    }
+}
+
+fn catalog_ref(p: &Part) -> PartRef {
+    PartRef {
+        component_id: Some(p.component_id.clone()),
+        mpn: p.mpn.clone(),
+        name: p.name.clone(),
+        manufacturer: p.manufacturer.clone(),
     }
 }
 
@@ -191,11 +255,6 @@ fn housings(work: &Work<'_>, part: &Part) -> Vec<PartRef> {
     let parts = catalog.parts.values().filter(cable_side);
     parts
         .filter(|p| catalog.pair(part, p).is_some())
-        .map(|p| PartRef {
-            component_id: p.component_id.clone(),
-            mpn: p.mpn.clone(),
-            name: p.name.clone(),
-            manufacturer: p.manufacturer.clone(),
-        })
+        .map(catalog_ref)
         .collect()
 }

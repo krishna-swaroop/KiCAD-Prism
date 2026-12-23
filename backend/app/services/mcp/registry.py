@@ -63,7 +63,8 @@ OPS_ACTIONS = frozenset({"ops_read", "ops_act"})
 
 #: Catalog tools only System Builder needs: how two connectors mate.
 SYSTEMS_CATALOG = frozenset(
-    {"list_catalog_mates", "set_catalog_pair", "list_catalog_footprint_datums", "set_catalog_footprint_datums"}
+    {"list_catalog_mates", "set_catalog_pair", "list_catalog_footprint_datums", "set_catalog_footprint_datums",
+     "get_catalog_device", "create_catalog_device", "write_catalog_device"}
 )
 
 

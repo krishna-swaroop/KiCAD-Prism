@@ -1,10 +1,25 @@
-import { fieldError } from "@/lib/catalog-field-rules";
+import { fieldError, isFieldRequired } from "@/lib/catalog-field-rules";
 import type { CatalogComponent, CatalogMetadataField } from "@/types/catalog";
 
 export function activeMetadataFields(items: CatalogMetadataField[]): CatalogMetadataField[] {
   return items
     .filter((field) => !field.archived)
     .sort((left, right) => left.display_order - right.display_order || left.key.localeCompare(right.key));
+}
+
+/** A field as this form shows it; `optional` lifts the rule that parts must fill it. */
+export type FormField = CatalogMetadataField & { optional?: boolean };
+
+const DEVICE_FIELDS = ["manufacturer", "mpn", "description", "datasheet_url", "mass_g", "power_dissipation_w", "temp_min_c", "temp_max_c"];
+
+/** What of a part's metadata a bought-out device has. Its ICD often has no address. */
+export function deviceFields(fields: CatalogMetadataField[]): FormField[] {
+  return fields.filter((field) => DEVICE_FIELDS.includes(field.key))
+    .map((field) => (field.key === "datasheet_url" ? { ...field, label: "ICD link", required: false, optional: true } : field));
+}
+
+export function mustFill(field: FormField, identityKind: CatalogComponent["identity_kind"]): boolean {
+  return !field.optional && isFieldRequired(field, identityKind);
 }
 
 export function componentFieldValue(component: CatalogComponent, field: CatalogMetadataField): string {
@@ -53,7 +68,7 @@ export function parseUnknownExtraJson(
 }
 
 export function metadataFormErrors(
-  fields: CatalogMetadataField[],
+  fields: FormField[],
   values: Record<string, string>,
   identityKind: CatalogComponent["identity_kind"],
   changeSummary: string,
@@ -65,7 +80,7 @@ export function metadataFormErrors(
       // The single-component PATCH accepts the free-form strings the previous
       // editor stored, so the editor context checks presence only: blocking
       // on shape would trap saves on legacy values the user did not touch.
-      fields.map((field) => [field.key, fieldError(field, values[field.key], "editor", identityKind)]),
+      fields.map((field) => [field.key, values[field.key]?.trim() || mustFill(field, identityKind) ? fieldError(field, values[field.key], "editor", identityKind) : ""]),
     ),
     changeSummaryError: changeSummary.trim() ? "" : "Required",
     unknownExtrasError: parsed.ok ? "" : parsed.message,

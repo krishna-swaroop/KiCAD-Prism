@@ -4,7 +4,7 @@ import {
   CircleAlert,
   ClipboardCheck,
   Loader2,
-  PackageCheck,
+  PackageCheck, Satellite,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -18,6 +18,7 @@ import { Input } from "@/components/ui/input";
 import { StudioTabsList, StudioTabsTrigger } from "@/components/ui/studio-tabs";
 import { Tabs } from "@/components/ui/tabs";
 import { getReleaseQueue } from "./catalog-client";
+import { connectorsOf } from "./library-device-record";
 import { LibraryPager } from "./library-pager";
 import {
   VALIDATION_BADGE_TITLE,
@@ -58,6 +59,12 @@ const EMPTY_SUMMARY: CatalogReleaseQueueResponse["summary"] = {
 const QUEUE_GRID_TEMPLATE = "minmax(200px,2.2fr) 128px minmax(140px,1fr) 128px 112px minmax(140px,1fr)";
 
 function ReadinessBadge({ component }: { component: CatalogComponent }) {
+  if (component.kind === "device") {
+    const connectors = connectorsOf(component);
+    return connectors.length && connectors.every((c) => c.pins.length)
+      ? <Badge variant="success" className="max-w-full"><Satellite className="h-3 w-3 shrink-0" /><span className="truncate">Device</span></Badge>
+      : <Badge variant="destructive" className="max-w-full" title={connectors.length ? "A connector has no pins" : "No connectors"}><CircleAlert className="h-3 w-3 shrink-0" /><span className="truncate">Blocked</span></Badge>;
+  }
   if (component.missing_assets.length) {
     return <Badge variant="destructive" className="max-w-full" title={`Missing ${component.missing_assets.join(", ")}`}><CircleAlert className="h-3 w-3 shrink-0" /><span className="truncate">Blocked</span></Badge>;
   }
@@ -65,6 +72,7 @@ function ReadinessBadge({ component }: { component: CatalogComponent }) {
 }
 
 function ValidationBadge({ component }: { component: CatalogComponent }) {
+  if (component.kind === "device") return <span className="text-muted-foreground">—</span>;
   const { status, error_count: errors, warning_count: warnings } = component.validation;
   return (
     <Badge variant={VALIDATION_BADGE_VARIANT[status]} className="max-w-full" title={`${VALIDATION_BADGE_TITLE[status]} · ${errors} errors · ${warnings} warnings`}>

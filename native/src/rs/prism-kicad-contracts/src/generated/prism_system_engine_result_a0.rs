@@ -3561,6 +3561,8 @@ impl ::std::default::Default for SystemHarnessDefaults {
 ///    "kind",
 ///    "name",
 ///    "pins",
+///    "proposedBackshell",
+///    "proposedContacts",
 ///    "proposedParts",
 ///    "saver"
 ///  ],
@@ -3658,8 +3660,26 @@ impl ::std::default::Default for SystemHarnessDefaults {
 ///      "description": "What closes an empty cavity; absent when unset.",
 ///      "type": "string"
 ///    },
+///    "proposedBackshell": {
+///      "description": "The backshell the device's maker lists for its mating part; null without one, or once one is fitted.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemPartRef"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "proposedContacts": {
+///      "description": "Contacts the device's maker lists for its mating part, in the maker's order; empty once some are chosen.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemPartRef"
+///      }
+///    },
 ///    "proposedParts": {
-///      "description": "Catalog parts that mate the connector, while no part is chosen, sorted by MPN.",
+///      "description": "Parts that mate the connector, while none is chosen. A device's own mating parts come first, in\nits maker's order, then the catalog's, sorted by MPN.",
 ///      "type": "array",
 ///      "items": {
 ///        "$ref": "#/$defs/SystemPartRef"
@@ -3740,9 +3760,16 @@ pub struct SystemHarnessEnd {
     pub assembly: ::std::num::NonZeroU64,
     ///Its cavities, in the connector's order.
     pub pins: ::std::vec::Vec<SystemHarnessPin>,
-    ///Catalog parts that mate the connector, while no part is chosen, sorted by MPN.
+    /**Parts that mate the connector, while none is chosen. A device's own mating parts come first, in
+    its maker's order, then the catalog's, sorted by MPN.*/
     #[serde(rename = "proposedParts")]
     pub proposed_parts: ::std::vec::Vec<SystemPartRef>,
+    ///Contacts the device's maker lists for its mating part, in the maker's order; empty once some are chosen.
+    #[serde(rename = "proposedContacts")]
+    pub proposed_contacts: ::std::vec::Vec<SystemPartRef>,
+    ///The backshell the device's maker lists for its mating part; null without one, or once one is fitted.
+    #[serde(rename = "proposedBackshell")]
+    pub proposed_backshell: ::std::option::Option<SystemPartRef>,
 }
 ///What an end is.
 ///
@@ -5391,8 +5418,15 @@ pub struct SystemPartCheck {
 ///  ],
 ///  "properties": {
 ///    "componentId": {
-///      "description": "The catalog component.",
-///      "type": "string"
+///      "description": "The catalog component; null for a part the catalog does not have.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
 ///    },
 ///    "manufacturer": {
 ///      "description": "Its manufacturer; null when it has none.",
@@ -5428,9 +5462,9 @@ pub struct SystemPartCheck {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct SystemPartRef {
-    ///The catalog component.
+    ///The catalog component; null for a part the catalog does not have.
     #[serde(rename = "componentId")]
-    pub component_id: ::std::string::String,
+    pub component_id: ::std::option::Option<::std::string::String>,
     ///Its MPN.
     pub mpn: ::std::string::String,
     ///Its name; null when it has none.

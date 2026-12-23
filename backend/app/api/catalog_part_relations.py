@@ -383,6 +383,15 @@ def model_preview(
     return Response(content=svg, media_type="image/svg+xml", headers=headers)
 
 
+@router.get("/models/{key}.step", response_class=FileResponse, summary="Read the STEP file a converted model came from",
+            responses={200: {"content": {"model/step": {}}, "description": "The STEP file"}, 404: {"description": "No such model"}})
+def model_step(key: str, request: Request = None, _user: AuthenticatedUser = Depends(require_catalog_browser)):
+    path = catalog_service.part_relations.model_step_path(key) if key.isalnum() and len(key) == 64 else None
+    if path is None or not path.is_file():
+        raise HTTPException(status_code=404, detail="Model not found")
+    return accel_file_response(request, path, media_type="model/step", headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
 @router.get("/models/{key}.glb", response_class=FileResponse, summary="Read a converted model GLB",
             responses={200: {"content": {"model/gltf-binary": {}}, "description": "The converted GLB"}})
 def model_glb(key: str, request: Request = None, user: AuthenticatedUser = Depends(require_catalog_browser)):

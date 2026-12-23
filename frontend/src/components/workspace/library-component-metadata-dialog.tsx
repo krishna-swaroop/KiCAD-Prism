@@ -16,15 +16,17 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { FillFromDistributor } from "@/features/supply/fill-from-distributor";
 import { listMetadataFields, patchComponent } from "./catalog-client";
-import { isFieldRequired } from "@/lib/catalog-field-rules";
-import type { CatalogComponent, CatalogMetadataField } from "@/types/catalog";
+import type { CatalogComponent } from "@/types/catalog";
 
 import { MetadataFieldControl } from "./library-component-metadata-fields";
 import {
   activeMetadataFields,
+  deviceFields,
   buildMetadataPatch,
   isMetadataFormComplete,
   metadataFormErrors,
+  mustFill,
+  type FormField,
   parseUnknownExtraJson,
   unknownExtraFields,
   valuesFromComponent,
@@ -61,12 +63,12 @@ export function MetadataEditDialog({
   onClose: () => void;
   onSuccess: () => void;
 }) {
-  const [fields, setFields] = useState<CatalogMetadataField[] | null>(null);
+  const [fields, setFields] = useState<FormField[] | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [name, setName] = useState(session.component.name ?? "");
   const [nameTouched, setNameTouched] = useState(false);
   const [unknownExtrasJson, setUnknownExtrasJson] = useState("{}");
-  const [changeSummary, setChangeSummary] = useState("Update component metadata");
+  const [changeSummary, setChangeSummary] = useState(session.component.kind === "device" ? "Edit device" : "Update component metadata");
   const [loadError, setLoadError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const aliveRef = useRef(true);
@@ -84,7 +86,8 @@ export function MetadataEditDialog({
       try {
         const payload = await listMetadataFields();
         if (!aliveRef.current || cancelled) return;
-        const nextFields = activeMetadataFields(payload.items ?? []);
+        const active = activeMetadataFields(payload.items ?? []);
+        const nextFields = session.component.kind === "device" ? deviceFields(active) : active;
         setFields(nextFields);
         setValues(valuesFromComponent(session.component, nextFields));
         setUnknownExtrasJson(JSON.stringify(unknownExtraFields(session.component, nextFields), null, 2));
@@ -100,6 +103,7 @@ export function MetadataEditDialog({
     };
   }, [session.component]);
 
+  const isDevice = session.component.kind === "device";
   const errors = fields
     ? metadataFormErrors(fields, values, session.identityKind, changeSummary, unknownExtrasJson)
     : null;
@@ -134,7 +138,7 @@ export function MetadataEditDialog({
     <Dialog open onOpenChange={(next) => { if (!next && !submitting) onClose(); }}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
-          <DialogTitle>Edit component metadata</DialogTitle>
+          <DialogTitle>{isDevice ? "Edit device" : "Edit component metadata"}</DialogTitle>
           <DialogDescription className="sr-only">Saving creates a new revision</DialogDescription>
         </DialogHeader>
         {session.identityKind === "provisional_ipn" ? (
@@ -170,13 +174,13 @@ export function MetadataEditDialog({
                 key={field.key}
                 field={field}
                 value={values[field.key] ?? ""}
-                required={isFieldRequired(field, session.identityKind)}
+                required={mustFill(field, session.identityKind)}
                 error={errors?.fieldErrors[field.key] ?? ""}
                 onChange={(next) => setValues({ ...values, [field.key]: next })}
               />
             ))}
-            {supplyAvailable() ? <FillFromDistributor values={values} onApply={(changes) => setValues({ ...values, ...changes })} /> : null}
-            <div className="space-y-2 sm:col-span-2">
+            {supplyAvailable() && !isDevice ? <FillFromDistributor values={values} onApply={(changes) => setValues({ ...values, ...changes })} /> : null}
+            <div className={isDevice ? "hidden" : "space-y-2 sm:col-span-2"}>
               <Label htmlFor="component-edit-unknown-extras">Additional extra fields (JSON object)</Label>
               <Textarea
                 id="component-edit-unknown-extras"

@@ -140,17 +140,13 @@ export function PartField({ offered = [], ...props }: FieldProps<string> & { off
   return (
     <>
       <TextField key={props.value ?? ""} {...props} mono tool={props.disabled ? undefined : (text) => <PartSearch id={`part-${props.label}`} suggest={text} onPick={props.onSave} />} />
-      {!props.disabled && !props.value && open.length ? (
-        <div className="flex flex-wrap justify-end gap-1 py-1">
-          {open.slice(0, 4).map((p) => <Button key={p.componentId} size="xs" variant="outline" className="font-mono" title={p.name ?? undefined} onClick={() => props.onSave(p.mpn)}>{p.mpn}</Button>)}
-        </div>
-      ) : null}
+      {!props.disabled && !props.value ? <Offered parts={open} onPick={props.onSave} /> : null}
     </>
   );
 }
 
 /** Several parts to choose from, such as an end's contacts. */
-export function PartList({ label, values, missing, disabled, onSave }: { label: string; missing?: string; values: string[]; disabled: boolean; onSave: (values: string[]) => void }) {
+export function PartList({ label, values, missing, disabled, offered = [], onSave }: { label: string; missing?: string; values: string[]; /** Ones that fit, while there are none. */ offered?: ViewPart[]; disabled: boolean; onSave: (values: string[]) => void }) {
   const [text, setText] = useState("");
   const add = (mpn: string) => { const next = mpn.trim(); setText(""); if (next && !values.includes(next)) onSave([...values, next]); };
   return (
@@ -170,8 +166,18 @@ export function PartList({ label, values, missing, disabled, onSave }: { label: 
           </div>
         </Row>
       )}
+      {!disabled && !values.length ? <Offered parts={offered} onPick={add} /> : null}
     </>
   );
+}
+
+/** Parts that fit, one press away. */
+export function Offered({ parts, onPick }: { parts: ViewPart[]; onPick: (mpn: string) => void }) {
+  return parts.length ? (
+    <div className="flex flex-wrap justify-end gap-1 py-1">
+      {parts.slice(0, 4).map((p) => <Button key={p.mpn} size="xs" variant="outline" className="font-mono" title={p.name ?? undefined} onClick={() => onPick(p.mpn)}>{p.mpn}</Button>)}
+    </div>
+  ) : null;
 }
 
 const named = (kind: string) => kind.charAt(0).toUpperCase() + kind.slice(1);

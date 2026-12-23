@@ -35,6 +35,8 @@ The **Import Center** and validation runs are not available to viewers.
 The tabs along the top are:
 
 - **Catalog**: search and filter every component, and open one.
+- **Devices**: bought-out units such as radios and reaction wheels. Shown while the
+  System Builder is on.
 - **Bulk Edit**: edit metadata for many components in a spreadsheet.
 - **Import Center**: bring components in from KiCad libraries or projects.
 - **Release Queue**: components waiting for QA or ready to release.
@@ -95,6 +97,32 @@ number or SAP code. A 3D model keeps the source's alignment. It starts in
 **Open**, and it goes through review and release like any other component.
 
 **Create from** is available only when the component has a released revision.
+
+## Add a bought-out device
+
+A device is a unit you buy whole, such as a radio or a reaction wheel. It has no
+symbol or footprint. Its maker's interface control document (ICD) says which
+connectors it has, and a system in the System Builder uses that to wire it.
+
+1. Open **Devices** and select **New**. Enter the manufacturer, part number and a
+   description, then select **Create**.
+2. Select **Attach model** and choose the device's STEP file.
+3. Select **Connector**, then click the model where a connector sits. Prism marks the
+   spot and the way it faces. You can also select **+** and type the position from the
+   ICD. Positions are in millimetres in the STEP file's own axes.
+4. Select **Pins** and paste the pin table from a spreadsheet, or choose a CSV file. A
+   table with a connector column fills in every connector at once.
+5. Under **On the harness**, enter the mating part, the contacts it takes and its
+   backshell. The numbers do not have to be in the catalog.
+6. Select **Save**. All the changes since the last save become one new revision.
+
+A device goes through the same review and release as a component. It cannot be
+approved without connectors, or with a connector that has no pins. Anything else that
+is missing is listed under **Problems** and does not block it.
+
+Once released, a device can be added to a system. Its harness is then offered
+the mating part, contacts and backshell from the device. Prism does not read an ICD
+that is a PDF, and it keeps a link to the ICD, not the file.
 
 ## Import components
 

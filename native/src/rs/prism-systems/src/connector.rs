@@ -99,6 +99,9 @@ pub struct Connector {
     pub dnp: bool,
     /// MPNs this connector names as its mating parts (a device's `Prism.<conn>.MatingPart`).
     pub mating: Vec<String>,
+    /// The contacts and backshell a device's maker lists for its mating part.
+    pub contacts: Vec<String>,
+    pub backshell: Option<String>,
     pub pins: Vec<Pin>,
     pub pads: Vec<Pad>,
     /// Where the footprint's pads are on its own board; None for devices and package ports.
@@ -158,6 +161,8 @@ mod tests {
             detected: true,
             dnp: false,
             mating: Vec::new(),
+            contacts: Vec::new(),
+            backshell: None,
             pins: pins
                 .iter()
                 .map(|n| Pin {

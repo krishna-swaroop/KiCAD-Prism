@@ -2345,6 +2345,17 @@ pub struct SystemDevice {
 ///    "pins"
 ///  ],
 ///  "properties": {
+///    "backshell": {
+///      "description": "The MPN of its mating part's backshell; absent when it names none.",
+///      "type": "string"
+///    },
+///    "contacts": {
+///      "description": "MPNs of the contacts its mating part takes, in the maker's order; absent when it names none.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
 ///    "datum": {
 ///      "description": "Its datum in the device frame; absent when it has none.",
 ///      "$ref": "#/$defs/SystemDatum"
@@ -2398,6 +2409,12 @@ pub struct SystemDeviceConnector {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub mating_parts: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
+    ///MPNs of the contacts its mating part takes, in the maker's order; absent when it names none.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub contacts: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
+    ///The MPN of its mating part's backshell; absent when it names none.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub backshell: ::std::option::Option<::std::string::String>,
     ///Its datum in the device frame; absent when it has none.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub datum: ::std::option::Option<SystemDatum>,

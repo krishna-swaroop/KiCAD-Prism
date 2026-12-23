@@ -185,3 +185,57 @@ fn a_wire_or_a_patch_connector_pin_is_found_by_its_number_and_traced() {
     };
     assert!(trace(&doc, &Sources::default(), &none, &gone, &[]).is_none());
 }
+
+/// What the maker of a catalogue device lists for its mating connector is offered to the harness.
+#[test]
+fn a_devices_own_mating_parts_are_offered_to_its_harness() {
+    let device = json!({ "op": "add-occurrence", "id": "radio", "name": "Radio", "kind": "device",
+        "source": { "componentId": "c1", "revisionId": "r1" } });
+    let end = |occ| json!({ "occ": occ, "conn": "J1" });
+    let doc = with(
+        &Document::empty(),
+        json!([
+            device,
+            unit("hub", pins(&[("1", "RX")])),
+            { "op": "connect", "id": "l1", "kind": "link", "a": end("radio"), "b": end("hub") },
+            { "op": "add-harness", "id": "h1", "name": "Radio", "links": ["l1"] }
+        ]),
+    )
+    .expect("it applies");
+    let sources: Sources = serde_json::from_value(json!({ "catalog": {
+        "parts": { "plug-9s": { "componentId": "c2", "mpn": "PLUG-9S", "name": "Plug", "connector": true } },
+        "devices": { "c1|r1": { "found": true, "isDevice": true, "errors": [], "connectors": [{
+            "name": "J1", "part": "SOCKET-9P", "matingParts": ["PLUG-9S", "PLUG-9S-ALT"],
+            "contacts": ["CRIMP-24"], "backshell": "SHELL-9", "pins": [{ "pin": "1", "name": "TX" }], "pads": [] }] } },
+        "pairs": {} } }))
+    .expect("sources");
+    let radio = |doc: &Document| {
+        let view = json!(prism_systems::view(doc, &sources));
+        view["harnesses"][0]["ends"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["occ"] == "radio")
+            .unwrap()
+            .clone()
+    };
+    let bare = radio(&doc);
+    assert_eq!(bare["proposedParts"][0]["componentId"], "c2");
+    assert_eq!(bare["proposedParts"][1]["mpn"], "PLUG-9S-ALT");
+    assert_eq!(bare["proposedParts"][1]["componentId"], Value::Null);
+    assert_eq!(bare["proposedContacts"][0]["mpn"], "CRIMP-24");
+    assert_eq!(bare["proposedBackshell"]["mpn"], "SHELL-9");
+
+    let fit = |set: Value| {
+        with(&doc, json!([{ "op": "set-harness-items", "harness": "h1", "list": "ends", "ids": [bare["id"]], "set": set }]))
+            .expect("it applies")
+    };
+    let fitted = radio(&fit(json!({ "part": "PLUG-9S", "contacts": ["CRIMP-24"],
+        "accessories": [{ "kind": "backshell", "part": "SHELL-9" }] })));
+    assert_eq!(fitted["proposedParts"], json!([]));
+    assert_eq!(fitted["proposedContacts"], json!([]));
+    assert_eq!(fitted["proposedBackshell"], Value::Null);
+    // Another maker's plug takes other contacts.
+    let other = radio(&fit(json!({ "part": "SOMETHING-ELSE" })));
+    assert_eq!(other["proposedContacts"], json!([]));
+}

@@ -19,7 +19,7 @@ import math
 from pathlib import Path
 from typing import Any, Iterable
 
-from app.services.catalog import connector_datum, device_interface as di, mates, models as catalog_models
+from app.services.catalog import connector_datum, device_interface as di, device_record, mates, models as catalog_models
 from app.services.catalog.normalization import json_loads, utc_now_iso
 
 #: An origin further than this outside the model's bounding box is reported, mm.
@@ -44,10 +44,21 @@ def _sources(conn: Any, revision_id: str) -> dict[str, Any] | None:
 
 
 def refresh(conn: Any, revision_id: str) -> dict[str, Any]:
-    """Parse the revision's default symbol and footprint and store the result; returns the row."""
-    sources = _sources(conn, revision_id)
+    """Read the device's record, or the revision's default symbol and footprint, and store the result; returns the row."""
+    recorded = conn.execute(
+        """
+        SELECT r.interface_json, EXISTS (SELECT 1 FROM revision_assets ra WHERE ra.revision_id = r.id
+                                         AND ra.asset_type = '3dmodel') AS has_model
+        FROM component_revisions r JOIN components c ON c.id = r.component_id
+        WHERE r.id = %s AND c.kind = %s
+        """,
+        (revision_id, device_record.KIND),
+    ).fetchone()
+    sources = None if recorded else _sources(conn, revision_id)
     parsed = di.Parsed(False, None, [])
-    if sources and Path(str(sources["symbol_path"])).is_file() and Path(str(sources["footprint_path"])).is_file():
+    if recorded:
+        parsed = device_record.build(json_loads(recorded["interface_json"], {}), has_model=bool(recorded["has_model"]))
+    elif sources and Path(str(sources["symbol_path"])).is_file() and Path(str(sources["footprint_path"])).is_file():
         try:
             parsed = di.parse(symbol_path=Path(str(sources["symbol_path"])), symbol_name=str(sources["symbol_name"] or ""),
                               footprint_path=Path(str(sources["footprint_path"])), has_model=bool(sources["has_model"]))
@@ -159,6 +170,8 @@ def outside(point: list[float], box: tuple[list[float], list[float]]) -> float:
 
 def catalog_findings(conn: Any, component_id: str, revision_id: str, interface: dict[str, Any]) -> list[dict]:
     """The warnings that look at other catalog parts and the model bounds."""
+    # Datums and gaps are how a symbol's device plugs into a board; an ICD does not give them.
+    recorded = not interface.get("symbol")
     connectors = interface.get("connectors") or []
     mpns = [c["part"] for c in connectors if c.get("part")] + [m for c in connectors for m in c.get("matingParts", [])]
     parts = mates.parts_by_mpn(conn, mpns)
@@ -174,7 +187,7 @@ def catalog_findings(conn: Any, component_id: str, revision_id: str, interface: 
                 has_datum = connector_datum.part_datum(_part_extra_fields(conn, part["componentId"])) is not None
             except connector_datum.DatumError:
                 has_datum = False
-            if not has_datum:
+            if not has_datum and not recorded:
                 found.append(di.finding("device.part-no-datum", di.WARNING, f"{part['mpn']} has no valid datum", name))
             positions = mates.part_pins(conn, part["componentId"])
             if positions is not None and len(positions) != len(conn_doc.get("pins") or []):
@@ -185,7 +198,7 @@ def catalog_findings(conn: Any, component_id: str, revision_id: str, interface: 
             mating = parts.get(mpn.lower())
             if mating is None:
                 found.append(di.finding("device.mating-part-unresolved", di.WARNING, f"{mpn} is not in the catalog", name))
-            elif part is not None:
+            elif part is not None and not recorded:
                 pair = mates.pair_data(conn, part["componentId"], mating["componentId"])
                 if pair is None or pair.get("matedGapMm") is None or not pair.get("keyRelation"):
                     found.append(di.finding("device.pair-incomplete", di.WARNING,
@@ -223,7 +236,7 @@ def search(conn: Any, query: str, *, limit: int) -> list[dict[str, Any]]:
         """
         SELECT c.id, c.released_revision_id, r.name, r.mpn, r.manufacturer
         FROM components c JOIN component_revisions r ON r.id = c.released_revision_id
-        WHERE c.is_active = 1 AND c.kind = 'part' AND c.released_revision_id <> '' AND r.release_status = 'released'
+        WHERE c.is_active = 1 AND c.released_revision_id <> '' AND r.release_status = 'released'
           AND (lower(r.name) LIKE %s OR lower(r.mpn) LIKE %s OR lower(r.manufacturer) LIKE %s
                OR lower(coalesce(r.description, '')) LIKE %s)
         ORDER BY lower(r.name), c.id

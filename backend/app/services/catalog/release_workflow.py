@@ -375,6 +375,9 @@ class CatalogReleaseWorkflow:
         *,
         component: dict[str, Any] | None = None,
     ) -> None:
+        if str((component or {}).get("kind") or "part") == "device":
+            self._assert_device_complete(conn, revision_id)
+            return
         default_representation = conn.execute(
             """
             SELECT symbol_asset_id, footprint_asset_id
@@ -392,7 +395,12 @@ class CatalogReleaseWorkflow:
             raise ValueError("Cannot release component without one complete default representation")
         if self._klc.release_gate() == "block" and validation["status"] in _RELEASE_BLOCKING_VALIDATION:
             raise ValueError("Cannot release component until required symbol and footprint assets pass KLC validation")
-        device_errors = device_store.release_errors(conn, revision_id) if policy.systems_enabled() else []
+        if policy.systems_enabled():
+            self._assert_device_complete(conn, revision_id)
+
+    @staticmethod
+    def _assert_device_complete(conn: Any, revision_id: str) -> None:
+        device_errors = device_store.release_errors(conn, revision_id)
         if device_errors:
             codes = ", ".join(sorted({str(f["code"]) for f in device_errors}))
             raise ValueError(f"Cannot release a system device with interface errors: {codes}")

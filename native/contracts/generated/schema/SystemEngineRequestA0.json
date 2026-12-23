@@ -1226,6 +1226,17 @@
                     },
                     "description": "MPNs of the parts it mates with (`Prism.<conn>.MatingPart`), in the field's order; absent when it names none."
                 },
+                "contacts": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "MPNs of the contacts its mating part takes, in the maker's order; absent when it names none."
+                },
+                "backshell": {
+                    "type": "string",
+                    "description": "The MPN of its mating part's backshell; absent when it names none."
+                },
                 "datum": {
                     "$ref": "#/$defs/SystemDatum",
                     "description": "Its datum in the device frame; absent when it has none."
