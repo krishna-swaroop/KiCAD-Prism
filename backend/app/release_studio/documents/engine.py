@@ -397,7 +397,7 @@ def compose_documents(
     fabrication, fab_scale, fab_overflow = sheet_templates.fabrication_sheet(
         context, stats, stackup, overview, size=sheet_size, scale=scale,
         notes=sheet_notes["fabrication"], fields=title_fields, typography=typography,
-        sheet_style=sheet_style,
+        layer=overview_layer if overview is not None else "", sheet_style=sheet_style,
     )
     fabrication_pages = [
         (

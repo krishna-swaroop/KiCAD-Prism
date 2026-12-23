@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import unittest
@@ -264,6 +265,65 @@ class ReleaseCheckTests(unittest.TestCase):
             nothing = self.request("prj_9/supply", query="variant=Nope").json
         self.assertEqual((lite["available"], lite["variant"], lite["variants"], lite["rollup"]["lines"]), (True, "Lite", ["Lite"], 1))
         self.assertFalse(nothing["available"])
+
+    def priced(self, mpn: str, price: str) -> str:
+        part_id = self.part(mpn, stock=1000)
+        with self.store.connection() as conn:
+            conn.execute(
+                "UPDATE supply_offers SET price_breaks = %s::jsonb, currency = 'EUR', moq = 1, order_multiple = 1 "
+                "WHERE listing_id = (SELECT id FROM supply_listings WHERE part_id = %s)", (json.dumps([[1, price]]), part_id))
+        return part_id
+
+    def priced_project(self) -> str:
+        from app.services.supply import usage
+
+        self.priced("CHEAP-1", "0.10")
+        self.priced("DEAR-1", "2.00")
+        elsewhere = self.priced("ELSEWHERE-1", "1.00")
+        with self.store.connection() as conn:
+            usage.store_project(conn, "prj_p", "P", "rev1", usage.lines_from_components([
+                component("R1", "Acme", "CHEAP-1"), component("U1", "Acme", "DEAR-1"),
+            ]), NOW)
+            conn.execute("DELETE FROM supply_part_summaries")
+        return elsewhere
+
+    def visible_project(self) -> None:
+        # The parts list only shows the projects the caller's role may see in the workspace.
+        visible = mock.patch("app.services.workspace_service.workspace.get_all_projects", return_value=[{"id": "prj_p"}])
+        visible.start()
+        self.addCleanup(visible.stop)
+
+    def test_a_projects_parts_sort_by_price_and_only_its_own_parts_are_brought_up_to_date(self) -> None:
+        elsewhere = self.priced_project()
+        self.visible_project()
+        with mock.patch("app.api.supply_release.get_project_for_role_or_404", return_value=SimpleNamespace(id="prj_p")):
+            dear_first = self.request("prj_p/parts", query="sort=price:desc")
+            cheap_first = self.request("prj_p/parts", query="sort=price:asc")
+        self.assertEqual(dear_first.status, 200, dear_first.text)
+        self.assertEqual([item["mpn"] for item in dear_first.json["items"]], ["DEAR-1", "CHEAP-1"])
+        self.assertEqual([item["mpn"] for item in cheap_first.json["items"]], ["CHEAP-1", "DEAR-1"])
+        with self.store.connection() as conn:
+            kept = {row["part_id"] for row in conn.execute("SELECT part_id FROM supply_part_summaries").fetchall()}
+        self.assertNotIn(elsewhere, kept, "a part no line of the project uses is not worked out for its list")
+
+    def test_a_projects_parts_at_its_usual_build_read_the_kept_lines_instead_of_pricing_the_bom(self) -> None:
+        from app.services.supply import bom_lookup
+
+        self.priced_project()
+        self.visible_project()
+        usual = {"build_quantity": 10, "spares": "0"}
+        with mock.patch("app.api.supply_release.get_project_for_role_or_404", return_value=SimpleNamespace(id="prj_p")), \
+                mock.patch("app.services.supply.project_supply.tracking.tracked_project", return_value=usual):
+            self.assertEqual(self.request("prj_p/supply").status, 200)
+            with mock.patch("app.services.supply.project_supply.bom_lookup.price", wraps=bom_lookup.price) as pricing:
+                usual_build = self.request("prj_p/parts", query="sort=cost:desc")
+                pricing.assert_not_called()
+                other_build = self.request("prj_p/parts", query="sort=cost:desc&build_quantity=3")
+                pricing.assert_called_once()
+        for response, boards in ((usual_build, 10), (other_build, 3)):
+            self.assertEqual(response.status, 200, response.text)
+            self.assertEqual([item["mpn"] for item in response.json["items"]], ["DEAR-1", "CHEAP-1"])
+            self.assertEqual([Decimal(str(item["line"]["line_cost"])) for item in response.json["items"]], [Decimal("2.00") * boards, Decimal("0.10") * boards])
 
     def test_a_read_bom_with_no_fitted_parts_still_says_it_was_read(self) -> None:
         from app.services.supply import usage

@@ -22,6 +22,8 @@ export function SourcingSection({ page, panels, onOpen }: { page: SupplyInsights
   const { coverage, resilience } = page.sourcing;
   const behaviour = page.distributors.repricing.length + page.distributors.leaders.length + page.distributors.restock_first.length > 0 || page.distributors.arrivals !== null;
   const largest = Math.max(1, ...coverage.flatMap((item) => [item.listed, item.in_stock, item.cheapest]));
+  // A count takes only the width of the widest one, so it stays by its own bar and clear of the next column's.
+  const countWidth = largest.toLocaleString().length;
   return (
     <div className="space-y-3">
       <div className="grid gap-3 lg:grid-cols-2">
@@ -30,18 +32,18 @@ export function SourcingSection({ page, panels, onOpen }: { page: SupplyInsights
           answer={`${coverage[0].name} lists ${coverage[0].listed.toLocaleString()} of ${coverage[0].tracked.toLocaleString()} parts`}
         >
           <div className="space-y-1.5 text-xs">
-            <div className="grid grid-cols-[6rem_repeat(3,1fr)] gap-2 text-muted-foreground">
+            <div className="grid grid-cols-[6rem_repeat(3,1fr)] gap-6 text-muted-foreground">
               <span aria-hidden />
               {COVERAGE.map((column) => <span key={column.key}>{column.label}</span>)}
             </div>
             {coverage.map((item) => (
-              <div key={item.connector_id} className="grid grid-cols-[6rem_repeat(3,1fr)] items-center gap-2">
+              <div key={item.connector_id} className="grid grid-cols-[6rem_repeat(3,1fr)] items-center gap-6">
                 <p className="flex min-w-0 items-center gap-1.5 font-medium">
                   <span aria-hidden className="h-2 w-2 shrink-0 rounded-[2px]" style={{ backgroundColor: vendorColor(item.provider) ?? "#6b7280" }} /><span className="truncate">{item.name}</span>
                 </p>
                 {COVERAGE.map((column) => (
                   <button
-                    key={column.key} type="button" className="grid grid-cols-[1fr_2.5rem] items-center gap-1.5 text-left hover:bg-muted/30"
+                    key={column.key} type="button" className="grid items-center gap-1.5 text-left hover:bg-muted/30" style={{ gridTemplateColumns: `1fr ${countWidth}ch` }}
                     aria-label={`${item.name} ${column.label.toLowerCase()}: ${item[column.key]}`} onClick={() => onOpen(`${COVERAGE_FILTER[column.key]}:${item.name}`)}
                   >
                     <span className="h-3.5 bg-muted/30"><span className={cn("block h-full", item[column.key] === 0 ? "bg-muted" : "bg-primary")} style={{ width: `${Math.max((item[column.key] / largest) * 100, item[column.key] === 0 ? 2 : 0)}%` }} /></span>

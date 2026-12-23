@@ -120,6 +120,8 @@ it.
 Each connector's day is split into a share for scheduled reads (at most 90%)
 and a pool for people's reads, first searches and one-off checks. The card
 shows today's spending, what is waiting for room and how many more parts fit.
+**Per distributor**, above the cards, lists the parts tracked at each distributor,
+the calls they take a day, and roughly how many more parts have room.
 Choose **Edit settings** on a connector to set its daily budget, the share kept
 for people, and the hour and time zone its day starts; match these to the
 provider's. Calls the scheduled reads don't need go to the **Background reads**
