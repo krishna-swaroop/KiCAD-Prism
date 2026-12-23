@@ -105,9 +105,12 @@ These tools change nothing in Prism.
 | `find_part_alternatives` | parts distributors list as alternatives to a component's main part, closest first, and the alternates already approved |
 | `pi_list_setups` | a project's Simulation Studio setups, each with its id, revision and newest run and status. It needs Simulation Studio. |
 | `pi_list_runs` | a project's newest 50 simulation runs, filtered by setup or status, 25 to a page (`limit`, then the `cursor` in the `more:` line). It needs Simulation Studio. |
-| `pi_power_tree` | a power tree's rails, sources, loads and converters, each part's AC model and derating, the impedance targets and checks, and the revision to edit it at. It needs Simulation Studio. |
-| `pi_results` | a finished impedance run: each load's worst margin to its target, where, the verdict, and the parts whose removal costs most; plane modes and the coupling between loads. It returns no curves. |
-| `pi_findings` | an impedance run's findings, such as over target or an anti-resonance between two parts, for one load or severity if you choose |
+| `pi_power_tree` | a power tree with every fact and where it came from: rails, loads with their current steps, converters, part models and ratings, limits, cooling, the capacitor library and the analyses, and the revision to edit it at. It needs Simulation Studio. |
+| `pi_results` | a finished run of any analysis (DC drop, impedance, decoupling, droop, thermal): the verdict and worst margin per load or part and what decides them. It returns no curves. |
+| `pi_readiness` | which questions a power tree can answer, and every missing fact with its key and the values `pi_set_fact` takes |
+| `pi_signoff` | the sign-off report: per rail, part and question whether it passes, fails, isn't judged, hasn't run or is out of date, with the worst margin, and the assumptions the verdict rests on |
+| `pi_findings` | the findings of the latest run of every analysis in a setup, worst first, for one rail, check, load or severity if you choose |
+| `pi_finding` | one finding in full: where it is, the value against its limit, fixes, assumptions, and what the run measured there |
 
 To review a change, an assistant calls `compare_revisions`, then reads `get_changes`: it answers as soon as the schematic or PCB domain is ready, and `get_job` shows the job's progress until then. A client that supports the MCP tasks extension gets a task for `compare_revisions` instead, and follows it with `tasks/get`.
 
@@ -137,9 +140,11 @@ To check a revision before a release, an assistant calls `run_design_checks` and
 | `resolve_comment` | changes nothing: returns the Prism page where you resolve the thread yourself | `comments:write` |
 | `watch_component` | puts a component's main part on watch, in the packaging you choose, so Prism reads its stock and price on a schedule. Watching again changes only the packaging. | `supply:write` |
 | `refresh_component_supply` | reads a component's main part from its distributors now. It needs a supply role (designer, QA or administrator), and runs once every 15 minutes per person and part. | `supply:write` |
-| `pi_update_power_tree` | changes a power tree's PI fields (a part's AC model or derating, a target, a check's settings) at the revision it read. It is refused if someone saved a newer revision. | `design:write` |
-| `pi_run` | builds one impedance check per rail with loads from the power tree and queues them, for every rail or the ones you name; returns run ids | `design:write` |
-| `pi_what_if` | runs a finished impedance check again with a change applied, such as a part removed or swapped. The saved power tree doesn't change. | `design:write` |
+| `pi_update_power_tree` | changes a power tree (an element, a part's model, a target, a setting) with a JSON Patch at the revision it read. It is refused if someone saved a newer revision. | `design:write` |
+| `pi_run` | runs one analysis, or without a name every one that is ready and has no current result; lists what it skipped and the facts it lacks | `design:write` |
+| `pi_what_if` | runs a finished impedance or decoupling run again with a change applied, such as a part removed or swapped. The saved power tree doesn't change. | `design:write` |
+| `pi_set_fact` | enters or changes one fact on the power tree and records where it came from | `design:write` |
+| `pi_try_capacitors` | scores capacitor changes against a finished decoupling run and returns the score before and after. The saved power tree doesn't change. | `design:write` |
 
 `resolve_comment`, `request_release_approval` and `request_catalog_approval` hand the step back to you as a link. Your client opens it, and you act in Prism.
 

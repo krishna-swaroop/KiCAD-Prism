@@ -27,8 +27,9 @@ BASE, HEAD = "a" * 40, "b" * 40
 ENGINES = [{"id": "sim", "analyses": ["dc-drop", "pi-ac", "decoupling", "pdn-transient", "thermal"]}]
 
 
-@requires_scratch_postgres("Simulation sign-off tests")
-class SignoffApiTest(unittest.TestCase):
+class SignoffBench(unittest.TestCase):
+    """A setup with every fact in PostgreSQL behind the real routes; runs are stored, never executed."""
+
     def setUp(self) -> None:
         scratch = scratch_schema(self, "sim_signoff", ledgers=(WORKSPACE_LEDGER,))
         seed_repository(scratch.conn, "repo_sim")
@@ -86,6 +87,9 @@ class SignoffApiTest(unittest.TestCase):
         row = next(row for row in report["rows"] if row["node"] == "rail:3v3")
         return next(check for check in row["checks"] if check["question"] == question)
 
+
+@requires_scratch_postgres("Simulation sign-off tests")
+class SignoffApiTest(SignoffBench):
     def test_the_report_follows_the_stored_runs(self) -> None:
         self.stored("dc", dc_summary(-0.01))
         newest = self.stored("dc", dc_summary())

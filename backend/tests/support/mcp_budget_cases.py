@@ -32,6 +32,7 @@ REPRESENTATION = "rep-default-0001"
 RUN = "run-2c4e6a8b"
 SETUP = "setup-main"
 SETUP_ROUTE = "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}"
+RUN_ROUTE = "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}"
 WORST_FILL = 1.0
 TYPICAL_FILL = 0.6
 
@@ -304,6 +305,81 @@ def _pi_check_chain(loads: int) -> dict[tuple[str, str], Any]:
         ("GET", SETUP_ROUTE): lambda faker, request: {"setup_id": SETUP, "revision": 7, "setup": document},
         ("POST", SETUP_ROUTE + "/pi-ac"): lambda faker, request: {"setup_id": SETUP, "revision": 8, "setup": document},
         ("POST", SETUP_ROUTE + "/submit"): lambda faker, request: {"run_id": f"run-{request.body.get('analysis_id', 'x')}", "status": "queued"},
+        ("POST", SETUP_ROUTE + "/run-all"): lambda faker, request: {
+            "setup_id": SETUP, "revision": 8, "current": ["dc"],
+            "started": [{"analysis_id": f"z-rail{index}", "question": "impedance", "rails": [f"rail{index}"], "run_id": f"run-{index:02d}-2c4e6a8b"}
+                        for index in range(loads)],
+            "skipped": [{"analysis_id": f"droop-rail{index}", "question": "droop", "rails": [f"rail{index}"], "missing": [f"loads/load{index}/step"],
+                         "reason": f"Load load{index} has no current step."} for index in range(loads)],
+        },
+    }
+
+
+def _pi_signoff(loads: int) -> dict[tuple[str, str], Any]:
+    """A setup's readiness, sign-off and one run's result, for ``loads`` loads on a third as many rails."""
+
+    rails = max(2, loads // 3)
+    questions = ("dc-drop", "impedance", "decoupling", "droop", "thermal")
+
+    def check(question: str, index: int) -> dict[str, Any]:
+        state = ("pass", "fail", "not_judged", "stale")[index % 4]
+        return {"question": question, "state": state, "analysis_id": f"{question}-{index}", "run_id": f"run-{index:02d}-2c4e6a8b",
+                "margin": {"value": 0.0123 - index * 0.01, "unit": "V", "of": f"load{index}"}, "missing": [],
+                "finding": f"run-{index:02d}-2c4e6a8b:0" if state == "fail" else None,
+                "reason": {"not_judged": f"Rail rail{index} has no tolerance.", "stale": f"Changed since the run: Load load{index} current."}.get(state)}
+
+    findings = [
+        {"id": f"run-{index:02d}-2c4e6a8b:{index}", "key": f"k{index}", "question": questions[index % 5], "check": "dc", "kind": "rail-over-drop",
+         "severity": ("fail", "warn", "info")[index % 3], "text": f"load{index} is 12 mV below its lowest voltage.", "analysis_id": "dc", "run_id": RUN,
+         "stale": False, "rail": f"rail{index % rails}", "load": f"load{index % loads}", "value": 0.045, "limit": 0.033, "unit": "V", "margin_pct": -36.0,
+         "at": {"x_m": 0.02, "y_m": 0.01, "slice_key": "copper.f"}, "objects": ["main:C1"], "assumptions": ["loads/load1/current_a"],
+         "fixes": [{"kind": "widen", "text": "Widen the neck by 20 %.", "value": 0.02, "estimate": True}] * 3}
+        for index in range(loads * 3)
+    ]
+    report = {
+        "setup_id": SETUP, "name": "Core", "revision": 7, "etag": '"x"', "commit": COMMIT, "board_id": "main", "state": "fail", "counts": {"fail": 3, "pass": 9},
+        "rows": [{"node": f"rail:rail{index}", "kind": "rail", "id": f"rail{index}", "label": f"+{index}V", "rail": f"rail{index}", "match": "m",
+                  "checks": [check(question, index) for question in questions[:4]]} for index in range(rails)]
+        + [{"node": f"load:load{index}", "kind": "load", "id": f"load{index}", "label": f"U{index}", "rail": f"rail{index % rails}", "match": "m",
+            "checks": [check(question, index) for question in questions]} for index in range(loads)],
+        "findings": findings,
+        "assumptions": [{"key": f"loads/load{index}/current_a", "label": f"Load load{index} current", "value": 0.2, "note": None,
+                         "questions": ["dc-drop", "thermal"], "analyses": ["dc"]} for index in range(loads)],
+        "missing": [{"key": f"loads/load{index}/step", "node": "n", "title": "t", "message": "m"} for index in range(loads)],
+        "analyses": [{"analysis_id": "dc", "question": "dc-drop", "rails": [], "state": "done", "run_id": RUN, "revision": 7, "commit": COMMIT, "changed": []}],
+        "not_covered": ["Fault currents, fabrication tolerances and assembly variants are not checked."],
+    }
+    readiness = {
+        "setup_id": SETUP, "revision": 7, "etag": '"x"', "prepare": [], "unconfirmed": ["loads/load0/current_a"],
+        "questions": [{"question": question, "title": question, "status": "blocked", "problems": [],
+                       "subjects": [{"kind": "rail", "id": f"rail{index}", "status": "blocked", "missing": []} for index in range(rails)]} for question in questions],
+        "missing": [{"key": f"loads/load{index}/step", "path": f"/loads/{index}/step", "node": f"load:load{index}", "title": "Current step",
+                     "message": f"load{index} has no current step.", "why": "Because.", "refs": [],
+                     "fields": [{"name": "amplitude_a", "meaning": "Step", "unit": "A"}, {"name": "rise_time_s", "meaning": "Edge", "unit": "s"}],
+                     "patch": [{"op": "add", "path": f"/loads/{index}/step", "value": {"amplitude_a": None, "rise_time_s": None}}],
+                     "needed_for": [{"question": "impedance", "need": "verdict"}, {"question": "droop", "need": "answer"}]} for index in range(loads)],
+    }
+    return {
+        ("GET", SETUP_ROUTE + "/signoff"): lambda faker, request: report,
+        ("GET", SETUP_ROUTE + "/readiness"): lambda faker, request: readiness,
+        ("GET", RUN_ROUTE + "/result"): lambda faker, request: {"summary": {
+            "kind": "dc-drop", "checks": {"loads": [{"load": "load0", "margin_v": -0.012, "limit_drop_v": 0.033, "verdict": "fail"}],
+                                          "budgets": [{"load": "load0", "items": [{"kind": "copper", "name": "copper.f", "drop_v": 0.02, "share": 0.4}] * 8}]}}},
+        ("PATCH", SETUP_ROUTE): lambda faker, request: {"setup_id": SETUP, "revision": 8},
+    }
+
+
+def _pi_capacitors(loads: int) -> dict[tuple[str, str], Any]:
+    """A finished decoupling run and its finished what-if."""
+
+    summary = {"kind": "decoupling", "score": {"worst_margin_db": -7.9, "worst_load": "load0", "worst_f_hz": 1.7e8, "met": False, "count": 9, "bom_lines": 2},
+               "loads": [{"id": f"load{index}", "part": f"U{index}", "rail": "rail0", "worst_margin_db": 2.0 - index, "worst_f_hz": 1e6, "verdict": "fail"}
+                         for index in range(loads)]}
+    return {
+        ("GET", RUN_ROUTE): lambda faker, request: {"run_id": RUN, "analysis_id": "caps-rail0", "status": "succeeded"},
+        ("GET", RUN_ROUTE + "/setup"): lambda faker, request: {"analyses": [{"id": "caps-rail0", "kind": "decoupling", "impedance": "z-rail0"}]},
+        ("GET", RUN_ROUTE + "/result"): lambda faker, request: {"summary": summary},
+        ("POST", RUN_ROUTE + "/what-if"): lambda faker, request: {"run_id": "run-9d8c7b6a", "parent_run_id": RUN, "status": "queued"},
     }
 
 
@@ -402,8 +478,14 @@ def other_cases() -> list[Case]:
             Case("pi_power_tree", label, {**project, "setup_id": SETUP}, fill=fill, overrides={("GET", SETUP_ROUTE): _pi_setup(loads)}),
             Case("pi_results", label, {**project, "run_id": RUN}, fill=fill,
                  overrides={("GET", "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/result"): _pi_summary(loads, parts)}),
-            Case("pi_findings", label, {**project, "run_id": RUN}, fill=fill,
-                 overrides={("GET", "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/result"): _pi_summary(loads, parts)}),
+            Case("pi_readiness", label, {**project, "setup_id": SETUP}, fill=fill, overrides=_pi_signoff(loads)),
+            Case("pi_signoff", label, {**project, "setup_id": SETUP}, fill=fill, overrides=_pi_signoff(loads)),
+            Case("pi_findings", label, {**project, "setup_id": SETUP}, fill=fill, overrides=_pi_signoff(loads)),
+            Case("pi_finding", label, {**project, "setup_id": SETUP, "finding_id": "run-00-2c4e6a8b:0"}, fill=fill, overrides=_pi_signoff(loads)),
+            Case("pi_set_fact", label, {**project, "setup_id": SETUP, "key": "loads/load0/step", "values": {"amplitude_a": 0.4, "rise_time_s": 5e-9},
+                                        "source": "datasheet"}, fill=fill, overrides=_pi_signoff(loads)),
+            Case("pi_try_capacitors", label, {**project, "run_id": RUN, "changes": [{"site": "C13", "part": "c4u7-0402"}, {"site": "C9"}]}, fill=fill,
+                 overrides=_pi_capacitors(loads)),
             Case("pi_run", label, {**project, "setup_id": SETUP}, fill=fill, overrides=_pi_check_chain(loads)),
             Case("pi_update_power_tree", label, {**project, "setup_id": SETUP, "revision": 7, "operations": [{"op": "replace", "path": "/components/main:C12/model/ac/capacitance_f", "value": 2.2e-6}]},
                  fill=fill, overrides={("PATCH", SETUP_ROUTE): lambda faker, request: {"setup_id": SETUP, "revision": 8}}),

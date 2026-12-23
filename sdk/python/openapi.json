@@ -862,6 +862,115 @@
         "title": "AlternativeCandidate",
         "type": "object"
       },
+      "AnalysisState": {
+        "additionalProperties": false,
+        "properties": {
+          "analysis_id": {
+            "title": "Analysis Id",
+            "type": "string"
+          },
+          "changed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Changed",
+            "type": "array"
+          },
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "question": {
+            "enum": [
+              "dc-drop",
+              "impedance",
+              "decoupling",
+              "droop",
+              "thermal",
+              "sign-off"
+            ],
+            "title": "Question",
+            "type": "string"
+          },
+          "rails": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Rails",
+            "type": "array"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "state": {
+            "enum": [
+              "done",
+              "not_run",
+              "stale",
+              "running",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "analysis_id",
+          "question",
+          "rails",
+          "state"
+        ],
+        "title": "AnalysisState",
+        "type": "object"
+      },
       "AnalyzeRequest": {
         "properties": {
           "ref": {
@@ -1561,6 +1670,64 @@
           "items"
         ],
         "title": "AssetSearchPage",
+        "type": "object"
+      },
+      "Assumption": {
+        "additionalProperties": false,
+        "description": "A value marked ``assumed``, and the questions whose answer reads it.",
+        "properties": {
+          "analyses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Analyses",
+            "type": "array"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "questions": {
+            "items": {
+              "enum": [
+                "dc-drop",
+                "impedance",
+                "decoupling",
+                "droop",
+                "thermal",
+                "sign-off"
+              ],
+              "type": "string"
+            },
+            "title": "Questions",
+            "type": "array"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "questions",
+          "analyses"
+        ],
+        "title": "Assumption",
         "type": "object"
       },
       "AuditEvent": {
@@ -5906,6 +6073,120 @@
           "now"
         ],
         "title": "ChangedPart",
+        "type": "object"
+      },
+      "Check": {
+        "additionalProperties": false,
+        "properties": {
+          "analysis_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis Id"
+          },
+          "finding": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finding"
+          },
+          "margin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Margin"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "question": {
+            "enum": [
+              "dc-drop",
+              "impedance",
+              "decoupling",
+              "droop",
+              "thermal",
+              "sign-off"
+            ],
+            "title": "Question",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "state": {
+            "enum": [
+              "pass",
+              "fail",
+              "not_judged",
+              "not_run",
+              "stale",
+              "running",
+              "failed",
+              "off"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pass",
+                  "fail",
+                  "not_judged"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict"
+          }
+        },
+        "required": [
+          "question",
+          "state"
+        ],
+        "title": "Check",
         "type": "object"
       },
       "CheckAccessRequest": {
@@ -11306,6 +11587,104 @@
           "error_rate"
         ],
         "title": "DeliveryHealth",
+        "type": "object"
+      },
+      "DeltaRow": {
+        "additionalProperties": false,
+        "properties": {
+          "base": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Check"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "change": {
+            "enum": [
+              "better",
+              "worse",
+              "same",
+              "only_base",
+              "only_head",
+              "unknown"
+            ],
+            "title": "Change",
+            "type": "string"
+          },
+          "delta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta"
+          },
+          "head": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Check"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "enum": [
+              "board",
+              "rail",
+              "load",
+              "converter"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "match": {
+            "title": "Match",
+            "type": "string"
+          },
+          "question": {
+            "enum": [
+              "dc-drop",
+              "impedance",
+              "decoupling",
+              "droop",
+              "thermal",
+              "sign-off"
+            ],
+            "title": "Question",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "match",
+          "label",
+          "kind",
+          "question",
+          "change"
+        ],
+        "title": "DeltaRow",
         "type": "object"
       },
       "DesignAssemblyOut": {
@@ -26248,6 +26627,48 @@
         "title": "ManualRates",
         "type": "object"
       },
+      "Margin": {
+        "additionalProperties": false,
+        "description": "The distance to the limit; negative is a violation.",
+        "properties": {
+          "of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Of"
+          },
+          "pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pct"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "value",
+          "unit"
+        ],
+        "title": "Margin",
+        "type": "object"
+      },
       "MarketBehaviour": {
         "additionalProperties": true,
         "properties": {
@@ -37956,6 +38377,66 @@
         "title": "RouteLatencyRow",
         "type": "object"
       },
+      "Row": {
+        "additionalProperties": false,
+        "description": "The board, a rail, or a part on the tree; ``node`` is its element on the canvas.",
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/Check"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "board",
+              "rail",
+              "load",
+              "converter"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "match": {
+            "title": "Match",
+            "type": "string"
+          },
+          "node": {
+            "title": "Node",
+            "type": "string"
+          },
+          "rail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rail"
+          }
+        },
+        "required": [
+          "node",
+          "kind",
+          "id",
+          "label",
+          "match",
+          "checks"
+        ],
+        "title": "Row",
+        "type": "object"
+      },
       "RowDistributor": {
         "additionalProperties": true,
         "description": "A distributor that lists the part: stock above zero is filled.",
@@ -38202,6 +38683,49 @@
           }
         },
         "title": "RulesRequest",
+        "type": "object"
+      },
+      "RunAllResult": {
+        "additionalProperties": false,
+        "properties": {
+          "current": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Current",
+            "type": "array"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "setup_id": {
+            "title": "Setup Id",
+            "type": "string"
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/SkippedRun"
+            },
+            "title": "Skipped",
+            "type": "array"
+          },
+          "started": {
+            "items": {
+              "$ref": "#/components/schemas/StartedRun"
+            },
+            "title": "Started",
+            "type": "array"
+          }
+        },
+        "required": [
+          "setup_id",
+          "revision",
+          "started",
+          "skipped",
+          "current"
+        ],
+        "title": "RunAllResult",
         "type": "object"
       },
       "Runout": {
@@ -39411,6 +39935,63 @@
         "title": "SheetRows",
         "type": "object"
       },
+      "Side": {
+        "additionalProperties": false,
+        "description": "One report being compared.",
+        "properties": {
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "setup_id": {
+            "title": "Setup Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "pass",
+              "fail",
+              "not_judged",
+              "not_run",
+              "stale",
+              "running",
+              "failed",
+              "off"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "setup_id",
+          "name",
+          "state"
+        ],
+        "title": "Side",
+        "type": "object"
+      },
       "SigninStarted": {
         "additionalProperties": true,
         "properties": {
@@ -39424,6 +40005,476 @@
           "url"
         ],
         "title": "SigninStarted",
+        "type": "object"
+      },
+      "SignoffComparison": {
+        "additionalProperties": false,
+        "properties": {
+          "base": {
+            "$ref": "#/components/schemas/Side"
+          },
+          "head": {
+            "$ref": "#/components/schemas/Side"
+          },
+          "kept": {
+            "title": "Kept",
+            "type": "integer"
+          },
+          "new": {
+            "items": {
+              "$ref": "#/components/schemas/SignoffFinding"
+            },
+            "title": "New",
+            "type": "array"
+          },
+          "resolved": {
+            "items": {
+              "$ref": "#/components/schemas/SignoffFinding"
+            },
+            "title": "Resolved",
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/DeltaRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "unmatched": {
+            "items": {
+              "$ref": "#/components/schemas/SignoffFinding"
+            },
+            "title": "Unmatched",
+            "type": "array"
+          }
+        },
+        "required": [
+          "base",
+          "head",
+          "rows",
+          "new",
+          "resolved",
+          "kept",
+          "unmatched"
+        ],
+        "title": "SignoffComparison",
+        "type": "object"
+      },
+      "SignoffFact": {
+        "additionalProperties": false,
+        "description": "A missing fact: the readiness item with the same key holds the patch that enters it.",
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "node": {
+            "title": "Node",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "node",
+          "title",
+          "message"
+        ],
+        "title": "SignoffFact",
+        "type": "object"
+      },
+      "SignoffFinding": {
+        "additionalProperties": false,
+        "properties": {
+          "analysis_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis Id"
+          },
+          "assumptions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Assumptions",
+            "type": "array"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "at_hz": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At Hz"
+          },
+          "at_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At S"
+          },
+          "check": {
+            "title": "Check",
+            "type": "string"
+          },
+          "fixes": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Fixes",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "load": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Load"
+          },
+          "margin_db": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Margin Db"
+          },
+          "margin_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Margin Pct"
+          },
+          "objects": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Objects",
+            "type": "array"
+          },
+          "question": {
+            "enum": [
+              "dc-drop",
+              "impedance",
+              "decoupling",
+              "droop",
+              "thermal",
+              "sign-off"
+            ],
+            "title": "Question",
+            "type": "string"
+          },
+          "rail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rail"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "severity": {
+            "enum": [
+              "fail",
+              "warn",
+              "info"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "question",
+          "check",
+          "kind",
+          "severity",
+          "text"
+        ],
+        "title": "SignoffFinding",
+        "type": "object"
+      },
+      "SignoffReport": {
+        "additionalProperties": false,
+        "properties": {
+          "analyses": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisState"
+            },
+            "title": "Analyses",
+            "type": "array"
+          },
+          "assumptions": {
+            "items": {
+              "$ref": "#/components/schemas/Assumption"
+            },
+            "title": "Assumptions",
+            "type": "array"
+          },
+          "board_id": {
+            "title": "Board Id",
+            "type": "string"
+          },
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "pass",
+                "fail",
+                "not_judged",
+                "not_run",
+                "stale",
+                "running",
+                "failed",
+                "off"
+              ]
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "etag": {
+            "title": "Etag",
+            "type": "string"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/SignoffFinding"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/SignoffFact"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "not_covered": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Not Covered",
+            "type": "array"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/Row"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "setup_id": {
+            "title": "Setup Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "pass",
+              "fail",
+              "not_judged",
+              "not_run",
+              "stale",
+              "running",
+              "failed",
+              "off"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "setup_id",
+          "name",
+          "revision",
+          "etag",
+          "board_id",
+          "state",
+          "counts",
+          "rows",
+          "findings",
+          "assumptions",
+          "missing",
+          "analyses",
+          "not_covered"
+        ],
+        "title": "SignoffReport",
+        "type": "object"
+      },
+      "SignoffRevision": {
+        "additionalProperties": false,
+        "description": "Results a report can be compared with: a setup at a commit it was run on.",
+        "properties": {
+          "analyses": {
+            "title": "Analyses",
+            "type": "integer"
+          },
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ran_at": {
+            "title": "Ran At",
+            "type": "string"
+          },
+          "setup_id": {
+            "title": "Setup Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "setup_id",
+          "name",
+          "analyses",
+          "ran_at"
+        ],
+        "title": "SignoffRevision",
         "type": "object"
       },
       "SimilarIn": {
@@ -39520,6 +40571,53 @@
           "reason"
         ],
         "title": "SkippedProjectLine",
+        "type": "object"
+      },
+      "SkippedRun": {
+        "additionalProperties": false,
+        "properties": {
+          "analysis_id": {
+            "title": "Analysis Id",
+            "type": "string"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "question": {
+            "enum": [
+              "dc-drop",
+              "impedance",
+              "decoupling",
+              "droop",
+              "thermal",
+              "sign-off"
+            ],
+            "title": "Question",
+            "type": "string"
+          },
+          "rails": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Rails",
+            "type": "array"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "analysis_id",
+          "question",
+          "rails",
+          "reason"
+        ],
+        "title": "SkippedRun",
         "type": "object"
       },
       "SlowQueriesOut": {
@@ -39917,6 +41015,46 @@
           "job_id"
         ],
         "title": "StartDesignCompareResponse",
+        "type": "object"
+      },
+      "StartedRun": {
+        "additionalProperties": false,
+        "properties": {
+          "analysis_id": {
+            "title": "Analysis Id",
+            "type": "string"
+          },
+          "question": {
+            "enum": [
+              "dc-drop",
+              "impedance",
+              "decoupling",
+              "droop",
+              "thermal",
+              "sign-off"
+            ],
+            "title": "Question",
+            "type": "string"
+          },
+          "rails": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Rails",
+            "type": "array"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "analysis_id",
+          "question",
+          "rails",
+          "run_id"
+        ],
+        "title": "StartedRun",
         "type": "object"
       },
       "StatusCount": {
@@ -67055,7 +68193,7 @@
     },
     "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/what-if": {
       "post": {
-        "description": "Queue a pi-ac run's frozen setup with a JSON Patch applied; the saved setup is not changed.",
+        "description": "Queue a pi-ac or decoupling run's frozen setup with a JSON Patch applied; the saved setup is not changed.",
         "operationId": "submit_what_if",
         "parameters": [
           {
@@ -67761,6 +68899,291 @@
           }
         },
         "summary": "What the power tree can answer, and what it lacks",
+        "tags": [
+          "sim-studio"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/run-all": {
+      "post": {
+        "description": "Queue what has no current result (If-Match), impedance before what builds on it; what lacks a fact is skipped with its reason.",
+        "operationId": "run_all_analyses",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "setup_id",
+            "required": true,
+            "schema": {
+              "title": "Setup Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunAllResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run every analysis that is ready and not up to date",
+        "tags": [
+          "sim-studio"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/signoff": {
+      "get": {
+        "description": "The verdict of each question per rail and part from the latest runs, all findings ranked, and the assumptions.",
+        "operationId": "read_signoff",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "setup_id",
+            "required": true,
+            "schema": {
+              "title": "Setup Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignoffReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Whether every rail and part passes every check",
+        "tags": [
+          "sim-studio"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/signoff/compare": {
+      "get": {
+        "description": "Margin changes per rail, part and question, and the findings that are new or resolved since the base.",
+        "operationId": "compare_signoff",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "setup_id",
+            "required": true,
+            "schema": {
+              "title": "Setup Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Another setup of the same board; its latest results.",
+            "in": "query",
+            "name": "base_setup",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Another setup of the same board; its latest results.",
+              "title": "Base Setup"
+            }
+          },
+          {
+            "description": "The base's results at this commit.",
+            "in": "query",
+            "name": "base_commit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9a-f]{40}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The base's results at this commit.",
+              "title": "Base Commit"
+            }
+          },
+          {
+            "description": "One run as the base.",
+            "in": "query",
+            "name": "base_run",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "One run as the base.",
+              "title": "Base Run"
+            }
+          },
+          {
+            "description": "One run instead of this setup's latest results.",
+            "in": "query",
+            "name": "head_run",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "One run instead of this setup's latest results.",
+              "title": "Head Run"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignoffComparison"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Margins and findings against another revision",
+        "tags": [
+          "sim-studio"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/signoff/revisions": {
+      "get": {
+        "description": "The project's setups and the commits they have results for, newest first.",
+        "operationId": "list_signoff_revisions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "setup_id",
+            "required": true,
+            "schema": {
+              "title": "Setup Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SignoffRevision"
+                  },
+                  "title": "Response List Signoff Revisions",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Results the sign-off can be compared with",
         "tags": [
           "sim-studio"
         ]

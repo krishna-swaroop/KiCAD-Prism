@@ -127,6 +127,19 @@ class AlternativeCandidate(TypedDict, total=True):
     unknown: list[str]
 
 
+class AnalysisState(TypedDict, total=False):
+    analysis_id: str
+    changed: list[str]
+    commit: str | None
+    finished_at: str | None
+    message: str | None
+    question: str
+    rails: list[str]
+    revision: int | None
+    run_id: str | None
+    state: str
+
+
 class AnalyzeRequest(TypedDict, total=False):
     ref: str | None
     url: str
@@ -259,6 +272,16 @@ class AssetSearchItem(TypedDict, total=True):
 
 class AssetSearchPage(TypedDict, total=True):
     items: list[AssetSearchItem]
+
+
+class Assumption(TypedDict, total=False):
+    """A value marked ``assumed``, and the questions whose answer reads it."""
+    analyses: list[str]
+    key: str
+    label: str
+    note: str | None
+    questions: list[str]
+    value: Any
 
 
 class AuditEvent(TypedDict, total=True):
@@ -1024,6 +1047,18 @@ class ChangedPart(TypedDict, total=True):
     now: str
     part_id: str
     was: str | None
+
+
+class Check(TypedDict, total=False):
+    analysis_id: str | None
+    finding: str | None
+    margin: Margin | None
+    missing: list[str]
+    question: str
+    reason: str | None
+    run_id: str | None
+    state: str
+    verdict: str | None
 
 
 class CheckAccessRequest(TypedDict, total=True):
@@ -2027,6 +2062,18 @@ class DeliveryHealth(TypedDict, total=True):
     error_rate: float
     failed: int
     ok: int
+
+
+class DeltaRow(TypedDict, total=False):
+    base: Check | None
+    change: str
+    delta: float | None
+    head: Check | None
+    kind: str
+    label: str
+    match: str
+    question: str
+    unit: str | None
 
 
 class DesignAssemblyOut(TypedDict, total=False):
@@ -4552,6 +4599,14 @@ class ManualRates(TypedDict, total=True):
     rates: dict[str, float]
 
 
+class Margin(TypedDict, total=False):
+    """The distance to the limit; negative is a violation."""
+    of: str | None
+    pct: float | None
+    unit: str
+    value: float
+
+
 class MarketBehaviour(TypedDict, total=True):
     arrivals: Arrivals | None
     exchange: dict[str, dict[str, Any]]
@@ -6696,6 +6751,17 @@ class RouteLatencyRow(TypedDict, total=True):
     status5xx: int
 
 
+class Row(TypedDict, total=False):
+    """The board, a rail, or a part on the tree; ``node`` is its element on the canvas."""
+    checks: list[Check]
+    id: str
+    kind: str
+    label: str
+    match: str
+    node: str
+    rail: str | None
+
+
 class RowDistributor(TypedDict, total=False):
     """A distributor that lists the part: stock above zero is filled."""
     connector_id: str
@@ -6732,6 +6798,14 @@ class RulesRequest(TypedDict, total=False):
     price_rise_percent: int | None
     target_currency: str
     target_price: str | None
+
+
+class RunAllResult(TypedDict, total=True):
+    current: list[str]
+    revision: int
+    setup_id: str
+    skipped: list[SkippedRun]
+    started: list[StartedRun]
 
 
 class Runout(TypedDict, total=True):
@@ -6986,8 +7060,87 @@ class SheetRows(TypedDict, total=True):
     rows: list[list[str]]
 
 
+class Side(TypedDict, total=False):
+    """One report being compared."""
+    commit: str | None
+    name: str
+    run_id: str | None
+    setup_id: str
+    state: str
+
+
 class SigninStarted(TypedDict, total=True):
     url: str
+
+
+class SignoffComparison(TypedDict, total=True):
+    base: Side
+    head: Side
+    kept: int
+    new: list[SignoffFinding]
+    resolved: list[SignoffFinding]
+    rows: list[DeltaRow]
+    unmatched: list[SignoffFinding]
+
+
+class SignoffFact(TypedDict, total=True):
+    """A missing fact: the readiness item with the same key holds the patch that enters it."""
+    key: str
+    message: str
+    node: str
+    title: str
+
+
+class SignoffFinding(TypedDict, total=False):
+    analysis_id: str | None
+    assumptions: list[str]
+    at: dict[str, Any] | None
+    at_hz: float | None
+    at_s: float | None
+    check: str
+    fixes: list[dict[str, Any]]
+    id: str
+    key: str
+    kind: str
+    limit: float | None
+    load: str | None
+    margin_db: float | None
+    margin_pct: float | None
+    objects: list[str]
+    question: str
+    rail: str | None
+    run_id: str | None
+    severity: str
+    stale: bool
+    text: str
+    unit: str | None
+    value: float | None
+
+
+class SignoffReport(TypedDict, total=False):
+    analyses: list[AnalysisState]
+    assumptions: list[Assumption]
+    board_id: str
+    commit: str | None
+    counts: dict[str, int]
+    etag: str
+    findings: list[SignoffFinding]
+    missing: list[SignoffFact]
+    name: str
+    not_covered: list[str]
+    revision: int
+    rows: list[Row]
+    setup_id: str
+    state: str
+
+
+class SignoffRevision(TypedDict, total=False):
+    """Results a report can be compared with: a setup at a commit it was run on."""
+    analyses: int
+    commit: str | None
+    name: str
+    ran_at: str
+    setup_id: str
 
 
 class SimilarIn(TypedDict, total=True):
@@ -7006,6 +7159,14 @@ class SkippedProjectLine(TypedDict, total=False):
     candidates: list[LineCandidate] | None
     manufacturer: str | None
     mpn: str
+    reason: str
+
+
+class SkippedRun(TypedDict, total=False):
+    analysis_id: str
+    missing: list[str]
+    question: str
+    rails: list[str]
     reason: str
 
 
@@ -7094,6 +7255,13 @@ class StageRunOut(TypedDict, total=False):
 
 class StartDesignCompareResponse(TypedDict, total=True):
     job_id: str
+
+
+class StartedRun(TypedDict, total=True):
+    analysis_id: str
+    question: str
+    rails: list[str]
+    run_id: str
 
 
 class StatusCount(TypedDict, total=True):
@@ -9276,6 +9444,15 @@ class GeneratedClient:
             "/api/v1/catalog/components/{component_id}/revisions/compare",
             path_params={"component_id": component_id},
             query={"before": before, "after": after},
+        )
+
+    def compare_signoff(self, project_id: str, setup_id: str, *, base_setup: str | None = None, base_commit: str | None = None, base_run: str | None = None, head_run: str | None = None) -> SignoffComparison:
+        """Margins and findings against another revision"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/signoff/compare",
+            path_params={"project_id": project_id, "setup_id": setup_id},
+            query={"base_setup": base_setup, "base_commit": base_commit, "base_run": base_run, "head_run": head_run},
         )
 
     def complete_folder_snapshot(self, snapshot_id: str, *, body: dict[str, Any] | None = None) -> ImportSessionCreated:
@@ -11617,6 +11794,14 @@ class GeneratedClient:
             path_params={"project_id": project_id},
         )
 
+    def list_signoff_revisions(self, project_id: str, setup_id: str) -> list[SignoffRevision]:
+        """Results the sign-off can be compared with"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/signoff/revisions",
+            path_params={"project_id": project_id, "setup_id": setup_id},
+        )
+
     def list_supply_connectors(self) -> Items_SupplyConnector_:
         """List Supply Connectors"""
         return self._request(
@@ -12316,6 +12501,14 @@ class GeneratedClient:
             body=body,
         )
 
+    def read_signoff(self, project_id: str, setup_id: str) -> SignoffReport:
+        """Whether every rail and part passes every check"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/signoff",
+            path_params={"project_id": project_id, "setup_id": setup_id},
+        )
+
     def ready(self) -> dict[str, Any]:
         """Ready"""
         return self._request(
@@ -12700,6 +12893,14 @@ class GeneratedClient:
             "POST",
             "/api/v1/settings/webhooks/{webhook_id}/rotate-secret",
             path_params={"webhook_id": webhook_id},
+        )
+
+    def run_all_analyses(self, project_id: str, setup_id: str) -> RunAllResult:
+        """Run every analysis that is ready and not up to date"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/run-all",
+            path_params={"project_id": project_id, "setup_id": setup_id},
         )
 
     def run_artifact_maintenance(self) -> CatalogJobQueued:
