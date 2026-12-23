@@ -1,6 +1,7 @@
 //! Case-expanded board text variables with bounded substitution.
 
 use super::text_limit_error;
+use crate::schematic_connectivity::label_text::unescape;
 use crate::sexpr::Error;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -47,9 +48,24 @@ impl BoardTextVariables {
         self.by_name.get(name).map(AsRef::as_ref)
     }
 
-    /// Resolve with a constant-size carrier-local overlay. This avoids
-    /// cloning the complete board/project map for every table cell.
+    /// The text KiCad draws: variables resolved, then `{slash}`-style
+    /// escapes decoded. `local` is a constant-size carrier-local overlay. This
+    /// avoids cloning the complete board/project map for every table cell.
     pub(super) fn substitute_bounded_with_local(
+        &self,
+        text: &str,
+        local: &[(&str, &str)],
+        max_bytes: usize,
+    ) -> Result<String, Error> {
+        let resolved = self.resolve_bounded(text, local, max_bytes)?;
+        Ok(if resolved.contains('{') {
+            unescape(&resolved)
+        } else {
+            resolved
+        })
+    }
+
+    fn resolve_bounded(
         &self,
         text: &str,
         local: &[(&str, &str)],
