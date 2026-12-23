@@ -8,7 +8,7 @@ use std::path::Path;
 
 fn materialize(fixture: &str, version: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../../fixtures/release-studio")
+        .join("../../../..")
         .join(fixture);
     let source = std::fs::read_to_string(&path).expect("fixture");
     assert!(
@@ -44,14 +44,34 @@ fn has_diagnostic(document: &Value, code: &str) -> bool {
 
 #[test]
 fn a_kicad_7_board_keeps_all_its_text() {
-    let document = materialize("cynthion/cynthion.kicad_pcb", "20221018");
+    let document = materialize(
+        "fixtures/release-studio/cynthion/cynthion.kicad_pcb",
+        "20221018",
+    );
     assert!(!has_diagnostic(&document, "text_not_plotted"));
     assert!(count(&document, "board_text") > 0);
 }
 
 #[test]
 fn a_kicad_9_board_keeps_all_its_text() {
-    let document = materialize("usb-pd/USB-PD-Trigger-Board.kicad_pcb", "20241229");
+    let document = materialize(
+        "fixtures/release-studio/usb-pd/USB-PD-Trigger-Board.kicad_pcb",
+        "20241229",
+    );
     assert!(!has_diagnostic(&document, "text_not_plotted"));
     assert!(count(&document, "footprint_text") > 0);
+}
+
+/// One board, written by KiCad 8 and then saved by KiCad 10.
+#[test]
+fn kicad_8_and_10_files_of_one_board_give_the_same_document() {
+    let boards = "native/src/rs/kicad-prism-geometry/tests/boards";
+    let old = materialize(&format!("{boards}/kicad8.kicad_pcb"), "20240108");
+    let new = materialize(&format!("{boards}/kicad10.kicad_pcb"), "20260206");
+    for part in ["stack", "nets", "operations", "binding"] {
+        assert_eq!(old[part], new[part], "{part}");
+    }
+    for kind in ["pad", "track", "track_arc", "via", "zone_fill", "profile"] {
+        assert!(count(&new, kind) > 0, "{kind}");
+    }
 }

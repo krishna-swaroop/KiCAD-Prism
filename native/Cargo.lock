@@ -704,6 +704,7 @@ dependencies = [
 name = "kicad-prism-geometry"
 version = "0.1.0"
 dependencies = [
+ "prism-kicad-contracts",
  "prism-kicad-core",
  "pyo3",
  "pyo3-build-config",

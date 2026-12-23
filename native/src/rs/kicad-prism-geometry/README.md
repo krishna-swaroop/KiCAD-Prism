@@ -15,8 +15,14 @@ for op in doc["operations"]:
 
 - Lengths are integer nanometres. Y points down, as in KiCad.
 - Zones are taken as they are filled in the file.
-- `doc["diagnostics"]` lists what could not be read completely. Show it to your users.
-- The document's fields are in `native/contracts/`, schema `kicad_monkey.materialization`. A change to them raises this package's minor version while it is below 1.0.
+- `doc["diagnostics"]` lists what could not be read completely. Show it to your users. A board from an older or newer KiCad is still read, with the diagnostic `board_format_untested`.
+- `products` selects what you get: `copper`, `holes`, `dielectric` (these three are the default), `solder_mask`, `paste`, `silkscreen` and `components`.
+- A board that cannot be read raises `BoardError`, a `ValueError`.
+- The document's fields are described in [`MaterializationDocumentA1.json`](https://github.com/krishna-swaroop/KiCAD-Prism/blob/dev/native/contracts/generated/schema/MaterializationDocumentA1.json).
+
+## Versions
+
+Any change to what the package returns for a board, or to the fields, raises its version. Below 1.0, a change that can break a caller raises the minor version and any other change the patch version. `doc["producer"]["version"]` is not this version and does not follow these rules.
 
 ## Build and test
 
@@ -25,4 +31,14 @@ uvx maturin@1.9.6 build --release -o dist
 uv run --no-project --with dist/*.whl --with pytest pytest tests
 ```
 
-A `kicad-prism-geometry-v<version>` tag builds the wheels and attaches them to a GitHub release.
+`document-pin.json` holds the version and digests of what it returns. When they no longer match, a test of `prism-kicad-core` fails. Raise `version` in `Cargo.toml`, then run in `native/`:
+
+```bash
+PRISM_GEOMETRY_BLESS=1 cargo test -p prism-kicad-core --test board_materialization package_pin
+```
+
+`tests/test_hertzon_fields.py` lists the fields that Hertzon, the first user, reads. Tell its maintainers before you change one.
+
+## Release
+
+Push a `kicad-prism-geometry-v<version>` tag on the commit to release. It builds the wheels and attaches them to a GitHub release.
