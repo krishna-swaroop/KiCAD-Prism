@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { connectionName, type SystemDocument, type TraceSegment } from "./api";
-import { boardUrl, findingTrace, itemName, readTraceParams, sheetTrace, traceTree, withTrace } from "./trace";
+import { boardUrl, findingTrace, isWire, itemName, readTraceParams, sheetTrace, tracedWires, traceTree, wireStart, withTrace } from "./trace";
 
 const via = (id: string, path = "") => ({ id, kind: "mate" as const, path, harness: null });
 const pin = (conn: string, number: string, to: [number, string, string, ReturnType<typeof via>][] = []) => ({
@@ -67,4 +67,21 @@ it("opens a hop on its part, with its net, at the pinned commit", () => {
 it("opens the net a finding is about from the pin it lists, and nothing for a harness's wire", () => {
   expect(findingTrace(["a", "a/J1/B16", "b"])).toEqual({ start: { at: "a", conn: "J1", pin: "B16" }, through: [] });
   expect(findingTrace(["h1", "h1/w3", "m2"])).toBeNull();
+});
+
+it("names the wires a net runs along as the 3D view does, in this system and inside a package", () => {
+  const along = (path: string, wires: string[], parts: string[] = []) => ({ ...via("l1", path), harnesses: [{ id: "h1", wires, parts }] });
+  const segments = [segment("a", [pin("J1", "1", [[1, "J2", "4", along("", ["W3"], ["C1"])]])]), segment("pkg/b", [pin("J9", "2", [[2, "J8", "1", along("pkg", ["W7"])]])])];
+  expect([...tracedWires(segments as TraceSegment[])].map(([h, ids]) => [h, [...ids]])).toEqual([["h1", ["w3", "c1"]], ["pkg/h1", ["w7"]]]);
+});
+
+it("starts a wire's trace in the system its harness belongs to", () => {
+  expect(wireStart("h1/w7")).toEqual({ at: "", item: "h1/w7" });
+  expect(wireStart("pkg/h1/w7")).toEqual({ at: "pkg", item: "h1/w7" });
+});
+
+it("knows a selected wire from a bundle, a connection or several wires", () => {
+  const wired = { harnesses: [{ id: "h1", wires: [{ id: "w1" }, { id: "w2" }] }] } as unknown as SystemDocument;
+  expect(isWire(wired, "h1/w2")).toBe(true);
+  for (const other of ["h1", "h1/b1", "h1/w1,w2", "m1", null]) expect(isWire(wired, other)).toBe(false);
 });

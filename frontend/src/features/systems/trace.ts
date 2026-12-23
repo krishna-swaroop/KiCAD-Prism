@@ -89,6 +89,31 @@ export function harnessTrace(segments: TraceSegment[], harness: string): Readonl
   return crossed.length ? new Set(crossed.map((d) => d.toLowerCase())) : null;
 }
 
+/** The wires a trace runs along, by the harness as the 3D tab names it: `h1`, or `pkg/h1` inside a package. */
+export function tracedWires(segments: TraceSegment[]): ReadonlyMap<string, ReadonlySet<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const c of segments.flatMap((s) => [s.from?.connection, ...s.pins.flatMap((p) => p.to.map((far) => far.connection))])) {
+    for (const h of c?.harnesses ?? []) {
+      const key = c!.path ? `${c!.path}/${h.id}` : h.id;
+      if (!out.has(key)) out.set(key, new Set());
+      for (const d of [...h.wires, ...h.parts]) out.get(key)!.add(d.toLowerCase());
+    }
+  }
+  return out;
+}
+
+/** The trace of a wire named as the 3D tab names it: `h1/w7`, or `pkg/h1/w7` inside a package. */
+export function wireStart(id: string): TraceStart {
+  const parts = id.split("/");
+  return { at: parts.slice(0, -2).join("/"), item: parts.slice(-2).join("/") };
+}
+
+/** Whether `selected` is one wire of a harness: `h1/w7`. */
+export function isWire(document: SystemDocument | undefined, selected: string | null): boolean {
+  const [harness, id, ...rest] = selected?.split("/") ?? [];
+  return !rest.length && Boolean(document?.harnesses?.find((h) => h.id === harness)?.wires?.some((w) => w.id === id));
+}
+
 /** Segments in reading order, each followed by what was reached from it, with how deep it is. */
 export function traceTree(segments: TraceSegment[]): { segment: TraceSegment; index: number; depth: number }[] {
   const out: { segment: TraceSegment; index: number; depth: number }[] = [];

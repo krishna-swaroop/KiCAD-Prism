@@ -144,7 +144,9 @@ export class SceneRenderer {
     const live = this.renderers.filter((renderer) => renderer.occurrenceCount > 0);
     const options = new Map(live.map((renderer) => [renderer, { ...optionsFor(renderer), interactive: Boolean(interactive) }]));
     const viewport = clampedViewport(panel.viewport, this.canvas);
+    const hazy = live.filter((renderer) => options.get(renderer).xray && !options.get(renderer).quiet).length;
     for (const [renderer, value] of options) {
+      if (interactive && hazy) value.faintFaces = movingFaces(hazy);
       writeLayerOffsets(renderer, value);
       // An analytic board draws through its own viewport, as the one-board path sets it.
       if (renderer.analytic) renderer.analytic.viewport = viewport;
@@ -171,11 +173,14 @@ export class SceneRenderer {
         depthStencilAttachment: host.depthAttachment(),
       });
       setViewport(pass, panel.viewport, this.canvas);
-      for (const renderer of live) {
-        const counted = renderer.encodeDraws(pass, panel, options.get(renderer));
+      // X-ray: the faint boards back to front, then the lit nets of all of them over every faint layer.
+      const xray = live.some((renderer) => options.get(renderer).xray);
+      for (const renderer of xray ? farthestFirst(live, panel.matrix) : live) {
+        const counted = renderer.encodeDraws(pass, panel, xray ? { ...options.get(renderer), deferNets: true } : options.get(renderer));
         triangles += counted.triangles;
         draws += counted.draws;
       }
+      if (xray) for (const renderer of live) draws += renderer.encodeNets(pass, panel, options.get(renderer));
       if (this.tubes?.counts.segments) {
         triangles += this.tubes.draw(pass, panel.matrix, performance.now() / 1000);
         draws += 1;
@@ -188,13 +193,18 @@ export class SceneRenderer {
     this.device.queue.submit([encoder.finish()]);
     for (const renderer of reads) renderer.readCullCounts();
     this.frameStats = { triangles: Math.round(triangles), draws };
+    // The outline is two passes a lit board: it steps aside while the camera moves, and is back when it stops.
+    const outlined = interactive ? [] : live.filter((renderer) => options.get(renderer).highlight);
+    for (const renderer of outlined) renderer.renderHighlight({ ...options.get(renderer), panels: [panel] }, host);
+    if (!hazy) host.highlightPass?.destroyTargets();
   }
 
   /**
-   * Pick at canvas pixel (x, y) across every asset: its key, renderer and
-   * local hit. Each asset is picked into the shared target in turn, so an
-   * analytic hit (whose tags are pack-local) still names its board; boards
-   * that overlap on screen are resolved in placement order.
+   * Pick at canvas pixel (x, y): the nearest thing drawn there on any asset,
+   * its key, renderer and local hit. Every asset draws in a pass of its own
+   * (an analytic tag is pack-local, so the pass is what names its board), all
+   * of them against one depth buffer: what a pass leaves at the pixel is in
+   * front of every earlier one, so the last pass that left anything wins.
    */
   pick(panel, x, y, optionsFor) {
     const operation = this.host.pickSerial.then(() => this.performPick(panel, x, y, optionsFor));
@@ -202,62 +212,73 @@ export class SceneRenderer {
     return operation;
   }
 
-  /** The tube seen at a canvas pixel, or null when there is none or something is in front of it. */
-  async pickTube(panel, pixelX, pixelY, optionsFor) {
-    if (!this.tubes?.counts.segments) return null;
-    const host = this.host;
-    const encoder = this.device.createCommandEncoder();
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [{ view: host.pickTexture.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: "clear", storeOp: "store" }],
-      depthStencilAttachment: host.depthAttachment(true),
-    });
-    setViewport(pass, panel.viewport, this.canvas);
-    for (const renderer of this.renderers) {
-      if (renderer.occurrenceCount === 0) continue;
-      const options = optionsFor(renderer);
-      writeLayerOffsets(renderer, options);
-      if (renderer.analytic) renderer.analytic.viewport = clampedViewport(panel.viewport, this.canvas);
-      renderer.encodePick(pass, panel, options);
-    }
-    this.tubes.drawPick(pass, panel.matrix, host.pickTexture.format);
-    pass.end();
-    const [red, green] = await host.readPickPixel(encoder, pixelX, pixelY);
-    return red === TUBE_PICK ? this.tubes.kept[green - 1] ?? null : null;
-  }
-
   async performPick(panel, x, y, optionsFor) {
     const host = this.host;
     host.resize();
     const pixelX = Math.max(0, Math.min(this.canvas.width - 1, Math.floor(x)));
     const pixelY = Math.max(0, Math.min(this.canvas.height - 1, Math.floor(y)));
-    const tube = await this.pickTube(panel, pixelX, pixelY, optionsFor);
-    if (tube) return { occurrenceIndex: -1, occurrenceKey: null, featureId: 0, kind: "tube", tube, renderer: null, standIn: false };
+    const steps = [];
     for (const renderer of this.renderers) {
       if (renderer.occurrenceCount === 0) continue;
       const options = optionsFor(renderer);
       writeLayerOffsets(renderer, options);
       if (renderer.analytic) renderer.analytic.viewport = clampedViewport(panel.viewport, this.canvas);
-      const encoder = this.device.createCommandEncoder();
+      // A solid board stops a click: its body first, so what lies on it still wins.
+      if (renderer.picksBody(options)) steps.push({ kind: "body", renderer, draw: (pass) => renderer.encodeBodyPick(pass, panel, options) });
+      steps.push({ kind: "asset", renderer, draw: (pass) => renderer.encodePick(pass, panel, options) });
+    }
+    if (this.tubes?.counts.segments) steps.push({ kind: "tube", renderer: null, draw: (pass) => this.tubes.drawPick(pass, panel.matrix, host.pickTexture.format) });
+    const texels = await this.pickTexels(panel, pixelX, pixelY, steps);
+    const nearest = lastHit(texels);
+    if (nearest < 0) return { occurrenceIndex: -1, occurrenceKey: null, featureId: 0, kind: "empty", renderer: null, standIn: false };
+    const { kind, renderer } = steps[nearest];
+    const [red, green] = texels[nearest];
+    if (kind === "tube") {
+      const tube = red === TUBE_PICK ? this.tubes.kept[green - 1] ?? null : null;
+      return { occurrenceIndex: -1, occurrenceKey: null, featureId: 0, kind: tube ? "tube" : "empty", tube, renderer: null, standIn: false };
+    }
+    if (kind === "body") {
+      return { occurrenceIndex: renderer.occurrenceBase, occurrenceKey: renderer.occurrenceKeys[0] ?? null, featureId: 0, kind: "board", renderer, standIn: false };
+    }
+    const hit = host.decodePickTexel(red, green, renderer);
+    // The read names a scene-wide occurrence; this asset's keys are local.
+    const local = hit.occurrenceIndex - renderer.occurrenceBase;
+    return {
+      ...hit,
+      occurrenceKey: local >= 0 ? renderer.occurrenceKeys[local] ?? null : renderer.occurrenceKeys[0] ?? null,
+      renderer,
+      standIn: Boolean(renderer.standIn),
+    };
+  }
+
+  /** Run `steps` over the one picked pixel, sharing depth: the texel each left there. */
+  async pickTexels(panel, pixelX, pixelY, steps) {
+    if (!steps.length) return [];
+    const host = this.host;
+    const encoder = this.device.createCommandEncoder({ label: "scene-pick" });
+    const buffer = this.device.createBuffer({ label: "pick-readback", size: 256 * steps.length, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const view = host.pickTexture.createView();
+    steps.forEach((step, index) => {
       const pass = encoder.beginRenderPass({
-        colorAttachments: [{ view: host.pickTexture.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: "clear", storeOp: "store" }],
-        depthStencilAttachment: host.depthAttachment(true),
+        colorAttachments: [{ view, clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: "clear", storeOp: "store" }],
+        depthStencilAttachment: { ...host.depthAttachment(true), depthLoadOp: index ? "load" : "clear", depthStoreOp: "store" },
       });
       setViewport(pass, panel.viewport, this.canvas);
-      renderer.encodePick(pass, panel, options);
+      // Only the picked pixel is read: nothing else needs shading.
+      pass.setScissorRect(pixelX, pixelY, 1, 1);
+      step.draw(pass);
       pass.end();
-      const hit = await host.readPick(encoder, pixelX, pixelY, renderer);
-      if (hit.kind === "analytic" || hit.occurrenceIndex >= 0) {
-        // The read names a scene-wide occurrence; this asset's keys are local.
-        const local = hit.occurrenceIndex - renderer.occurrenceBase;
-        return {
-          ...hit,
-          occurrenceKey: local >= 0 ? renderer.occurrenceKeys[local] ?? null : renderer.occurrenceKeys[0] ?? null,
-          renderer,
-          standIn: Boolean(renderer.standIn),
-        };
-      }
+      encoder.copyTextureToBuffer({ texture: host.pickTexture, origin: { x: pixelX, y: pixelY } }, { buffer, offset: 256 * index, bytesPerRow: 256 }, { width: 1, height: 1 });
+    });
+    this.device.queue.submit([encoder.finish()]);
+    try {
+      await buffer.mapAsync(GPUMapMode.READ);
+      const data = new DataView(buffer.getMappedRange());
+      return steps.map((_, index) => [data.getUint32(256 * index, true), data.getUint32(256 * index + 4, true)]);
+    } finally {
+      if (buffer.mapState === "mapped") buffer.unmap();
+      buffer.destroy();
     }
-    return { occurrenceIndex: -1, occurrenceKey: null, featureId: 0, kind: "empty", renderer: null, standIn: false };
   }
 
   gpuMemoryBytes() {
@@ -307,6 +328,27 @@ export class SceneRenderer {
     this.host.context?.unconfigure?.();
     this.device.destroy?.();
   }
+}
+
+/** While the camera moves, the faint copper layers X-ray draws in all: each costs its board's whole area. */
+const MOVING_FACES = 12;
+/** The share of them each of `boards` gets. */
+export function movingFaces(boards) {
+  return Math.max(1, Math.floor(MOVING_FACES / boards));
+}
+
+/** The last of the picked texels that holds anything, or -1 (see `pick`). */
+export function lastHit(texels) {
+  return texels.findLastIndex(([red]) => red !== 0);
+}
+
+/** `renderers` from the farthest to the nearest, by each one's first placement: faint boards blend in that order. */
+export function farthestFirst(renderers, matrix) {
+  const depth = (renderer) => {
+    const m = renderer.occurrenceMatrices?.[0];
+    return m ? matrix[3] * m[12] + matrix[7] * m[13] + matrix[11] * m[14] + matrix[15] : 0;
+  };
+  return renderers.map((renderer) => [depth(renderer), renderer]).sort((a, b) => b[0] - a[0]).map(([, renderer]) => renderer);
 }
 
 function writeLayerOffsets(renderer, options) {

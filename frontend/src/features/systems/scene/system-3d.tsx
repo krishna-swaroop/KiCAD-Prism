@@ -45,7 +45,7 @@ export function System3d({ systemId, document, view, state, below, selected, tra
   /** Bumped to show everything. */
   fitRequest: number;
   onSelect: (id: string | null) => void;
-  /** A wire or bundle, as `h1/w3`. */
+  /** A wire or bundle, as `h1/w3`; a wire inside a package as `pkg/h1/w3`. */
   onItem: (id: string, wire: boolean) => void;
   /** What a click on a board or part hit: with the net under it, or null for off everything. */
   onPick: (id: string | null, start?: TraceStart | null) => void;
@@ -110,9 +110,9 @@ export function System3d({ systemId, document, view, state, below, selected, tra
   useEffect(() => {
     if (!element) return undefined;
     const chose = (item: string, wire: boolean) => {
-      // One inside a package belongs to the package.
+      // One inside a package belongs to the package; its wire still traces.
       const [first, ...rest] = item.split("/");
-      if (rest.length > 1) latest.current.onSelect(first);
+      if (rest.length > 1 && !wire) latest.current.onSelect(first);
       else latest.current.onItem(item, wire);
     };
     const onHarness = (event: Event) => {

@@ -148,7 +148,7 @@ export class HighlightPass {
     const depth = this.device.createTexture({ label: "highlight-depth", size: [width, height], format: this.renderer.depthFormat, usage: GPUTextureUsage.RENDER_ATTACHMENT });
     this.width = width;
     this.height = height;
-    this.targets = { ids, depth, bindGroup: null, bound: null, idsView: ids.createView(), depthView: depth.createView() };
+    this.targets = { ids, depth, bindGroups: new Map(), idsView: ids.createView(), depthView: depth.createView() };
     return this.targets;
   }
 
@@ -156,8 +156,10 @@ export class HighlightPass {
   bindGroup(nets, netMask) {
     const targets = this.targets;
     const source = nets || this.noNets;
-    if (!targets.bindGroup || targets.bound?.nets !== source || targets.bound?.netMask !== netMask) {
-      targets.bindGroup = this.device.createBindGroup({
+    // Each board of a system scene has tables of its own.
+    let held = targets.bindGroups.get(source);
+    if (held?.netMask !== netMask) {
+      const group = this.device.createBindGroup({
         layout: this.layout,
         entries: [
           { binding: 0, resource: { buffer: this.uniform } },
@@ -166,9 +168,10 @@ export class HighlightPass {
           { binding: 3, resource: { buffer: netMask } },
         ],
       });
-      targets.bound = { nets: source, netMask };
+      held = { netMask, group };
+      targets.bindGroups.set(source, held);
     }
-    return targets.bindGroup;
+    return held.group;
   }
 
   write({ width, height, ping, scale, feature }) {

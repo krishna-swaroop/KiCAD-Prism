@@ -2293,18 +2293,20 @@ export class Renderer {
    * The highlight over the frame just drawn (highlight-pass.js): an id pass
    * of only the highlighted geometry, then the outline, halo and ping.
    */
-  renderHighlight(options) {
+  renderHighlight(options, owner = this) {
     const [panel] = options.panels;
     const { width, height } = this.canvas;
-    this.highlightPass ||= new HighlightPass(this);
-    const targets = this.highlightPass.ensure(width, height);
+    // A system scene's boards take turns with their host's pass.
+    owner.highlightPass ||= new HighlightPass(owner);
+    const highlightPass = owner.highlightPass;
+    const targets = highlightPass.ensure(width, height);
     const viewport = clampViewport(panel.viewport, width, height);
     const scale = this.canvas.clientWidth ? width / this.canvas.clientWidth : 1;
     // Both passes cover only the highlighted geometry's box on screen, grown by the
     // outline, halo and ping's reach: their cost follows what is lit, not the canvas.
     const reach = Math.ceil(HIGHLIGHT_REACH_PX * scale);
     const box = this.highlightBox(options);
-    const rect = box === undefined ? viewport : box && screenRect(box, panel.matrix, viewport, reach);
+    const rect = box === undefined ? viewport : box && screenRect(box, this.analyticView(panel.matrix), viewport, reach);
     if (!rect) {
       this.frameStats.highlightDraws = 0;
       this.frameStats.highlightPixels = 0;
@@ -2327,13 +2329,13 @@ export class Renderer {
     this.frameStats.highlightPixels = rect.width * rect.height;
     // A lit net outlines its copper; a component's outline shows only without one.
     const feature = options.xray ? 0 : options.selectedFeatureId || 0;
-    this.highlightPass.write({ width, height, ping: options.pingAge ?? 99, scale, feature });
+    highlightPass.write({ width, height, ping: options.pingAge ?? 99, scale, feature });
     const post = encoder.beginRenderPass({
-      colorAttachments: [{ view: this.context.getCurrentTexture().createView(), loadOp: "load", storeOp: "store" }],
+      colorAttachments: [{ view: owner.context.getCurrentTexture().createView(), loadOp: "load", storeOp: "store" }],
     });
     post.setScissorRect(rect.x, rect.y, rect.width, rect.height);
-    post.setPipeline(this.highlightPass.pipeline);
-    post.setBindGroup(0, this.highlightPass.bindGroup(this.analytic?.netsBuffer, this.netMaskBuffer));
+    post.setPipeline(highlightPass.pipeline);
+    post.setBindGroup(0, highlightPass.bindGroup(this.analytic?.netsBuffer, this.netMaskBuffer));
     post.draw(3);
     post.end();
     this.device.queue.submit([encoder.finish()]);
@@ -2341,7 +2343,8 @@ export class Renderer {
 
   /** The lit nets: the emphasised ones and the active (clicked) one. */
   litNets(activeNetId) {
-    const nets = new Set(this.emphasizedNetIds);
+    // In a system an analytic board is placed once: its nets are its one occurrence's.
+    const nets = new Set(this.occurrenceEmphasis ? this.occurrenceEmphasis[0]?.keys() : this.emphasizedNetIds);
     if (activeNetId) nets.add(Number(activeNetId));
     return nets;
   }
@@ -2494,6 +2497,10 @@ export class Renderer {
     xrayParts = null,
     selectionOutline = false,
     interactive = false,
+    quiet = false,
+    haze,
+    faintFaces,
+    deferNets = false,
   }) {
     let triangles = 0;
     let draws = 0;
@@ -2506,7 +2513,7 @@ export class Renderer {
     const { pipelines, indirect, barrelInstances } = this.drawSet();
     // Paste would sit over highlighted pads; it steps aside while a net is lit.
     const hidePaste = !showPaste || Boolean(activeNetId || this.netHighlightActive);
-    const ghosting = Boolean(xray && this.analytic && !compareMode);
+    const ghosting = Boolean(xray && !compareMode);
     const dynamicPerFrame = compareMode || Boolean(compareOffsets?.size) || Boolean(layerAlphas?.size);
     const cache = this.drawStateCache;
     const sameVisibleLayers = (saved, current) => {
@@ -2623,7 +2630,7 @@ export class Renderer {
     draws += visibleEntries.length;
     // Analytic slices (VT analytic spike) draw with the opaque geometry, before the barrels and the mask.
     if (this.analytic && !compareMode) {
-      analyticContext = { matrix: this.analyticView(panel.matrix), showBoard, boardOpacity, hidePaste, isolateNet, panelLayer: panel.layerId, assemblyOpacity: showPaste ? 1 : componentOpacity, hiddenBoardLayers: this.hiddenBoardLayers, xray, litNets: xray ? this.litNets(activeNetId) : null, interactive: Boolean(interactive) };
+      analyticContext = { matrix: this.analyticView(panel.matrix), showBoard, boardOpacity, hidePaste, isolateNet, panelLayer: panel.layerId, assemblyOpacity: showPaste ? 1 : componentOpacity, hiddenBoardLayers: this.hiddenBoardLayers, xray, litNets: xray ? this.litNets(activeNetId) : null, quiet, haze, faintFaces, interactive: Boolean(interactive) };
       draws += this.analytic.encodeInto(pass, layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers, false, analyticContext);
       // The pack's barrels, exact, in place of the mesh barrels.
       draws += this.analytic.encodeBarrels(pass, layerOffsets, analyticContext.matrix);
@@ -2659,7 +2666,8 @@ export class Renderer {
       }
     }
     // The lit nets last, over the faint layers, ghosts and board (none of which wrote depth).
-    if (xray && analyticContext) draws += this.analytic.encodeNetOnTop(pass, layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers, analyticContext);
+    if (analyticContext) this.netContext = analyticContext;
+    if (xray && analyticContext && !deferNets) draws += this.analytic.encodeNetOnTop(pass, layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers, analyticContext);
     // A simulation mesh (mesh-overlay.js) lies over everything, on its copper faces.
     if (this.meshOverlay?.shown && !compareMode) {
       const mesh = this.meshOverlay.encode(pass, this.analyticView(panel.matrix), layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers);
@@ -2667,6 +2675,23 @@ export class Renderer {
       draws += mesh.draws;
     }
     return { triangles, draws };
+  }
+
+  /** X-ray in a system: this board's lit nets, over the faint layers of every board (`deferNets`). */
+  encodeNets(pass, panel, { xray, visibleLayers, layerOffsets }) {
+    if (!xray || !this.analytic || !this.netContext?.litNets?.size) return 0;
+    return this.analytic.encodeNetOnTop(pass, layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers, this.netContext);
+  }
+
+  /** Whether a click stops at this board's body: it is drawn solid. */
+  picksBody(options) {
+    return Boolean(this.analytic && options.showBoard && !options.compareMode && (options.boardOpacity ?? 1) >= 0.999);
+  }
+
+  /** The board's outside faces, into a pick pass of their own (see `SceneRenderer.pick`). */
+  encodeBodyPick(pass, panel, options) {
+    this.writeGlobals(panel.matrix, options.activeNetId, panel.layerId, performance.now() / 1000, options.selectedFeatureId);
+    this.analytic.encodeBodyPick(pass, options.layerOffsets, { matrix: this.analyticView(panel.matrix), panelLayer: panel.layerId, isolateNet: options.isolateNet, showBoard: true, boardOpacity: options.boardOpacity });
   }
 
   /**
@@ -2964,7 +2989,7 @@ export class Renderer {
     if (indirect && !options.compareMode) this.drawBox(pass, pipelines.boxPick);
     if (this.analytic && !options.compareMode) {
       const layers = panel.layerId ? new Set([panel.layerId]) : options.visibleLayers;
-      this.analytic.encodeInto(pass, options.layerOffsets, layers, true, { matrix: this.analyticView(panel.matrix), panelLayer: panel.layerId, isolateNet: options.isolateNet, showBoard: options.showBoard });
+      this.analytic.encodeInto(pass, options.layerOffsets, layers, true, { matrix: this.analyticView(panel.matrix), panelLayer: panel.layerId, isolateNet: options.isolateNet, showBoard: options.showBoard, quiet: options.quiet });
       this.analytic.encodeBarrels(pass, options.layerOffsets, this.analyticView(panel.matrix), true);
     }
     if (this.analytic && options.compareMode) {
@@ -3000,6 +3025,11 @@ export class Renderer {
   /** Read the pick texel; `owner` is the renderer whose draw it holds (a system scene's asset reads through its host). */
   async readPick(encoder, pixelX, pixelY, owner = this) {
     const [red, green] = await this.readPickPixel(encoder, pixelX, pixelY);
+    return this.decodePickTexel(red, green, owner);
+  }
+
+  /** What a pick texel of `owner`'s draw names. */
+  decodePickTexel(red, green, owner = this) {
     if (owner.analytic && (red & ANALYTIC_PICK_TAG) && green) {
       return { kind: "analytic", occurrenceIndex: -1, featureId: 0, operationIndex: green - 1, occurrenceKey: null };
     }

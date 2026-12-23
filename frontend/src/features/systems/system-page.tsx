@@ -39,7 +39,7 @@ import { clearSpot } from "./sheet/rules";
 import { sheetGeometry, type Point } from "./sheet/geometry";
 import { SheetManyPanel, sourceUrl, SystemRail } from "./system-rail";
 import { SystemSheet, type SheetTool } from "./system-sheet";
-import { findingTrace, harnessTrace, readTraceParams, sheetTrace, withTrace, type TraceRequest } from "./trace";
+import { findingTrace, harnessTrace, isWire, readTraceParams, sheetTrace, tracedWires, wireStart, withTrace, type TraceRequest } from "./trace";
 import { TracePanel } from "./trace-panel";
 import { useSystem, useTrace } from "./use-system";
 import { preview } from "./working-copy";
@@ -110,7 +110,10 @@ export function SystemPage({ user }: { user: User | null }) {
   const { copy, record, view, saving, failure, notice, canUndo, canRedo, error, changes, reread } = useSystem(systemId);
   const request = useMemo(() => readTraceParams(params), [params]);
   const follow = useCallback((next: TraceRequest | null) => setParams((now) => withTrace(now, next)), [setParams]);
-  const { trace, error: untraced } = useTrace(systemId, record?.etag ?? null, request);
+  // In 3D a selected wire lights its net too, however it was selected.
+  const wire = params.get("view") === "3d" && !params.get("harness") && isWire(record?.document, selected) ? selected : null;
+  const wired = useMemo(() => (wire ? { start: wireStart(wire), through: [] } : null), [wire]);
+  const { trace, error: untraced } = useTrace(systemId, record?.etag ?? null, request ?? wired);
   const [finding, setFinding] = useState(false);
   const [tool, setTool] = useState<SheetTool>("select");
   const [adding, setAdding] = useState(false);
@@ -148,7 +151,7 @@ export function SystemPage({ user }: { user: User | null }) {
   const picked = railed ? selectedItems(selected, railed.id) : [];
   const wiresLit = useMemo(() => (trace && harness ? harnessTrace(trace.segments, harness.id) ?? new Set<string>() : null), [trace, harness]);
 
-  const allLit = useMemo(() => (trace && document ? new Map((document.harnesses ?? []).flatMap((h) => { const own = harnessTrace(trace.segments, h.id); return own ? [[h.id, own] as const] : []; })) : null), [trace, document]);
+  const allLit = useMemo(() => (trace ? tracedWires(trace.segments) : null), [trace]);
   const pickedAll = inAll && selected ? (selected.split(",").every((id) => pins.has(id)) ? selected.split(",") : [selected]) : [];
   // Escape first drops what the pointer or a tool is in the middle of.
   const pressed = useRef(false);
@@ -355,8 +358,8 @@ export function SystemPage({ user }: { user: User | null }) {
                 if (to) { setLast(to.id); change({ harness: to.id, view: null, select: null, hview: tab }); }
               }} />
           ) : in3d ? (
-            <System3d key={systemId} systemId={systemId} document={document} view={view} wires={request ? allLit : null}
-              onItem={(id, wire) => setParams((now) => { const next = withTrace(now, wire ? { start: { at: "", item: id }, through: [] } : null); next.set("select", id); return next; })} state={scene} below={() => Math.max(0, ...sheetGeometry(document, view).items.map((i) => i.y + i.h)) + 20.32} selected={selected} trace={request ? trace : undefined} canEdit={canEdit}
+            <System3d key={systemId} systemId={systemId} document={document} view={view} wires={allLit}
+              onItem={(id, wire) => setParams((now) => { const next = withTrace(now, wire ? { start: wireStart(id), through: [] } : null); next.set("select", id.split("/").length > 2 ? id.split("/")[0] : id); return next; })} state={scene} below={() => Math.max(0, ...sheetGeometry(document, view).items.map((i) => i.y + i.h)) + 20.32} selected={selected} trace={trace} canEdit={canEdit}
               pointing={pointing} onPointing={setPointing} fitRequest={fit} onSelect={select}
               // Both at once: two changes of the address in one tick do not add up.
               onPick={(id, start) => setParams((now) => { const next = start === undefined ? new URLSearchParams(now) : withTrace(now, start && { start, through: [] }); if (id) next.set("select", id); else next.delete("select"); return next; })} onApply={copy.apply} />

@@ -1443,8 +1443,15 @@ function frameSystem(now, token) {
     lod: cameraLod(canvas.height / Math.min(devicePixelRatio || 1, 2), false),
   };
   const emphasis = anyEmphasis();
+  // As on the 3D tab: a lit net shows in X-ray, on every board at once.
+  const xray = systemXray();
+  // Boards stacked on one another add their haze up: each gets less of it than a board on its own.
+  const haze = systemBoards().filter((b) => b.renderer?.occurrenceCount).length > 1 ? XRAY_SYSTEM_HAZE : undefined;
+  const pingAge = highlightPingAge(now, xray ? systemLitKey() : "");
   const inputs = new Map();
   for (const b of systemBoards()) {
+    const lit = litNetIds(b);
+    applyXrayParts(xray ? lit : null, b);
     // An analytic board is one occurrence and lifts its slices by metres: its own
     // separation's offsets (the board 3D tab's rules). A mesh board holds per-layer
     // steps and each occurrence its gap (SB2-31f).
@@ -1452,7 +1459,7 @@ function frameSystem(now, token) {
     const layerZOffsets = b.analytic ? analyticStackupOffsets(b, separation) : stackupSteps(b);
     if (b.scene.copperRealism !== copperRealism(b)) applyCopperColors(b);
     // As on the 3D tab (SB2-85): all inner copper once the board is exploded or hidden, else only lit nets'.
-    b.renderer.setInnerCopperMode(innerCopperMode(!state.showBoard || boardSeparated(b), litNetIds(b).size > 0));
+    b.renderer.setInnerCopperMode(innerCopperMode(!state.showBoard || boardSeparated(b) || xray, lit.size > 0));
     // Copper of boards with nothing lit dims too while any net is lit anywhere.
     b.renderer.dimCopper = emphasis;
     const selected = b === board;
@@ -1462,13 +1469,20 @@ function frameSystem(now, token) {
       time: now / 1000,
       layerOffsets: layerZOffsets,
       visibleLayers: b.visible3dLayers,
-      showBoard: state.showBoard,
+      showBoard: state.showBoard && !xray,
       showComponents: state.showComponents,
+      xray,
+      // A board none of the lit nets reach steps back.
+      quiet: xray && !lit.size,
+      haze,
+      xrayParts: xray ? b.xrayParts : null,
+      highlight: xray && lit.size > 0,
+      pingAge,
       // Paste, parts and mask opacity follow each placement's own separation
       // (explodeFor on a mesh board's occurrences; here for an analytic board).
       showPaste: separation === 0,
-      componentOpacity: clamp(1 - separation / 0.1, 0, 1),
-      boardOpacity: emphasis ? 0.34 : 1 - separation * 0.72,
+      componentOpacity: xray ? XRAY_PART_OPACITY : clamp(1 - separation / 0.1, 0, 1),
+      boardOpacity: xray ? XRAY_BOARD_OPACITY : emphasis ? 0.34 : 1 - separation * 0.72,
       isolateNet: state.isolateNet,
       compareMode: false,
       compareOffsets: new Map(),
@@ -1479,7 +1493,7 @@ function frameSystem(now, token) {
   system.inputs = inputs;
   system.scene.setSelectedOccurrence(board.renderer && hasSystemSelection() ? board.renderer.occurrenceBase + state.selectedOccurrence : -1);
   // As on the 3D tab (R1): an idle view skips the GPU work; labels follow the picture.
-  if (systemFrameNeedsRender(now, inputs, emphasis)) {
+  if (systemFrameNeedsRender(now, inputs, emphasis, xray ? pingAge : null)) {
     system.scene.render(panel, (renderer) => inputs.get(renderer) || extraInputs(renderer, now), { interactive: lastSystemRender.interactive });
     system.scene.host?.prewarmInteractive?.();
     drawGizmo();
@@ -1510,7 +1524,9 @@ function standInInputs(now) {
 
 /** A catalog model's triangles draw as components; the board's body and layers do not. */
 function modelInputs(now) {
-  return { ...standInInputs(now), showBoard: false, showComponents: true };
+  // In X-ray the lit nets show through a unit or its case, as through a board's parts.
+  const xray = systemXray();
+  return { ...standInInputs(now), showBoard: false, showComponents: true, ...(xray ? { xray, componentOpacity: XRAY_PART_OPACITY } : {}) };
 }
 
 /** Inputs for a renderer the boards' frame inputs don't cover: a catalog model, or a stand-in box. */
@@ -1671,6 +1687,16 @@ function litNetIds(b = board) {
     if (row) for (const id of row.keys()) ids.add(Number(id));
   }
   return ids;
+}
+
+/** Whether a net is lit on any board of the scene, so all of it draws in X-ray. */
+function systemXray() {
+  return Boolean(system) && systemBoards().some((b) => b.analytic && b.renderer?.stencil && litNetIds(b).size > 0);
+}
+
+/** Names what is lit in the scene: it pings when this changes. */
+function systemLitKey() {
+  return systemBoards().map((b) => `${b.key}:${[...litNetIds(b)].sort((a, c) => a - c).join(",")}`).join("|");
 }
 
 /**
@@ -2639,7 +2665,7 @@ function updateSystemLabels() {
 // draw state the per-frame inputs carry, and the camera. Lit nets pulse, at 30 fps (R3).
 const lastSystemRender = { scene: null, key: "", matrix: new Float32Array(16), at: 0, movedAt: 0, interactive: false };
 
-function systemFrameNeedsRender(now, inputs, emphasis) {
+function systemFrameNeedsRender(now, inputs, emphasis, pingAge) {
   const matrix = panel.matrix;
   let moved = false;
   for (let index = 0; index < 16; index += 1) {
@@ -2693,7 +2719,8 @@ function systemFrameNeedsRender(now, inputs, emphasis) {
     );
   }
   const key = parts.join("|");
-  const animating = Boolean(emphasis || state.activeNetId || state.selectedFeatureId);
+  // X-ray pings once and then holds still.
+  const animating = pingAge == null ? Boolean(emphasis || state.activeNetId || state.selectedFeatureId) : pingAge < PING_SECONDS;
   const changed = key !== lastSystemRender.key;
   // R3: with the view still, only the highlight pulse moves; a slow sine needs no more than 30 fps.
   const pulse = animating && now - lastSystemRender.at >= PULSE_FRAME_MS;
@@ -2901,7 +2928,8 @@ function emphasizedNetIds() {
 function applyNetProbeVisibility() {
   // An analytic board shows a lit net in X-ray instead (3D; layer mode draws only copper), so the
   // board and parts stay as the user set them. The snapshot is still taken: clearing restores it.
-  if (!system && board.analytic) {
+  // A system is in X-ray as a whole, whichever of its boards holds the selection (none, at first).
+  if (board.analytic || (system && systemBoards().some((b) => b.analytic))) {
     if (state.showBoard || state.showComponents) {
       state.savedShowBoard = state.showBoard;
       state.savedShowComponents = state.showComponents;
@@ -3441,6 +3469,8 @@ async function loadComponents(token = activeViewerToken, b = board, prefetchedBy
   // alternate-footprint pairs as ordinary references and hid them; redo it now
   // that the pairs are known, so load order never changes what is hidden.
   if (b.hiddenComponentRequest) applyHiddenComponents(b.hiddenComponentRequest);
+  // An X-ray planned before the models were known is planned again.
+  b.xrayKey = null;
   // SB2-86: models placed often draw once per placement from one copy; the rest bake in, merged by material.
   const metadataOf = (primitive) => ({ kind: "component", layerId: 0, material: primitive.material, color: primitive.material.baseColor });
   b.scene.componentEntries = [
@@ -3704,7 +3734,7 @@ function frame(now, token = activeViewerToken) {
   // X-ray's faint and lit copper are stencil fills: without stencil the lit net keeps the plain highlight.
   const xray = litNets.size > 0 && Boolean(board.analytic) && Boolean(board.renderer.stencil) && state.mode === "3d";
   // The ping belongs to the 3D highlight: a change made in another mode pings on entering 3D.
-  const pingAge = state.mode === "3d" ? highlightPingAge(now, litNets) : Infinity;
+  const pingAge = state.mode === "3d" ? highlightPingAge(now, [...litNets].sort((a, b) => a - b).join(",")) : Infinity;
   applyXrayParts(xray ? litNets : null);
   // SB2-85: all inner copper once the board is exploded or hidden; on an opaque board only the lit nets'.
   board.renderer.setInnerCopperMode(innerCopperMode(!state.showBoard || state.separation > 0.001 || xray, litNets.size > 0));
@@ -3761,6 +3791,8 @@ const INTERACTIVE_SETTLE_MS = 24;
 // X-ray: how much of the board body and the parts stays around a lit net.
 const XRAY_BOARD_OPACITY = 0.12;
 const XRAY_PART_OPACITY = 0.28;
+// The faint copper of each board of a system, whole stack (one board alone: 0.5).
+const XRAY_SYSTEM_HAZE = 0.22;
 
 /**
  * X-ray hides every part the lit nets do not connect to (on top of the
@@ -3769,28 +3801,28 @@ const XRAY_PART_OPACITY = 0.28;
  * parts come from the pack's pad bindings (netParts), read once per net in
  * the background: until they are known, no part shows.
  */
-function applyXrayParts(litNets) {
-  const key = litNets ? [...litNets].sort((a, b) => a - b).join(",") : "";
-  if (key === board.xrayKey || !board.renderer) return;
-  board.xrayKey = key;
-  const groups = componentFeatureGroups();
-  const own = planComponentVisibility(board.hiddenComponentRequest || [], groups).hiddenFeatureIds;
+function applyXrayParts(litNets, b = board) {
+  // Nothing lit on a board in X-ray (one of a system) is not the same as no X-ray: its parts go.
+  const key = litNets ? `x${[...litNets].sort((a, c) => a - c).join(",")}` : "";
+  if (key === b.xrayKey || !b.renderer) return;
+  b.xrayKey = key;
+  const groups = componentFeatureGroups(b);
+  const own = planComponentVisibility(b.hiddenComponentRequest || [], groups).hiddenFeatureIds;
   if (!litNets) {
-    board.xrayParts = null;
-    board.renderer.setHiddenFeatureIds(own);
+    b.xrayParts = null;
+    b.renderer.setHiddenFeatureIds(own);
     return;
   }
   const show = (references) => {
     const plan = planXrayVisibility(groups, references, own);
-    board.xrayParts = plan.shownFeatureIds;
-    board.renderer.setHiddenFeatureIds(plan.hiddenFeatureIds);
+    b.xrayParts = plan.shownFeatureIds;
+    b.renderer.setHiddenFeatureIds(plan.hiddenFeatureIds);
   };
   show([]);
-  const b = board;
-  const analytic = board.analytic;
+  const analytic = b.analytic;
   void netParts(b, litNets).then((references) => {
     // A reloaded pack can light the same ids: its parts come from its own bindings.
-    if (board !== b || b.analytic !== analytic || board.xrayKey !== key) return;
+    if (!b.renderer || b.analytic !== analytic || b.xrayKey !== key) return;
     show(references);
   }).catch(() => {});
 }
@@ -3833,8 +3865,8 @@ async function netPartLookup(analytic, net) {
 const highlightPing = { key: "", at: -Infinity };
 
 /** Seconds since what is highlighted (lit nets, the selected part) last changed; it pings then. */
-function highlightPingAge(now, litNets) {
-  const key = `${[...litNets].sort((a, b) => a - b).join(",")}|${state.selectedFeatureId || 0}`;
+function highlightPingAge(now, lit) {
+  const key = `${lit}|${state.selectedFeatureId || 0}`;
   if (key !== highlightPing.key) {
     highlightPing.key = key;
     highlightPing.at = key === "|0" ? -Infinity : now;

@@ -51,6 +51,8 @@ const SCISSOR_MARGIN_PX = 2;
 // X-ray (a lit net): the copper around it, neutral grey, all its faces together this opaque.
 const XRAY_COPPER_RGB = [0.5, 0.55, 0.64];
 const XRAY_STACK_ALPHA = 0.5;
+// A board of a system that holds none of the lit nets: its nearest layer only, fainter still.
+const XRAY_QUIET_ALPHA = 0.08;
 
 /** How far (mm) a conformal mask's step stands off its copper, clearing the copper's wall. */
 export const STEP_CLEARANCE_MM = 0.0005;
@@ -1758,7 +1760,7 @@ export class AnalyticRenderer {
       if (!context.xray || !look) return look;
       // Neutral, so the lit net's colour carries; each face's opacity chosen so the whole stack adds up to XRAY_STACK_ALPHA.
       const faces = Math.max(1, this.xrayFaces || 1);
-      return { ...look, metallic: 0, color: [...XRAY_COPPER_RGB, 1 - (1 - XRAY_STACK_ALPHA) ** (1 / faces)] };
+      return { ...look, metallic: 0, color: [...XRAY_COPPER_RGB, context.quiet ? XRAY_QUIET_ALPHA : 1 - (1 - (context.haze ?? XRAY_STACK_ALPHA)) ** (1 / faces)] };
     }
     const opacity = context.boardOpacity ?? 1;
     const of = (role, alpha) => {
@@ -1825,6 +1827,8 @@ export class AnalyticRenderer {
       if (fromBelow) ordered = [...this.slices].reverse();
     }
     const wallsDrawn = !pick && !context.flat ? new Set() : null;
+    // A quiet board draws one layer, so only that one is there to pick.
+    const quiet = pick && context.quiet ? new Set(this.copperBackToFront(visibleLayers, { oneFace: true }).slice(-1)) : null;
     for (const slice of ordered) {
       const isCopper = slice.role === undefined || slice.role === "copper";
       if (isCopper ? visibleLayers && !visibleLayers.has(slice.layerId) : pick || slice.role !== "dielectric" || !solid) continue;
@@ -1832,6 +1836,7 @@ export class AnalyticRenderer {
       if (isCopper && context.xray && !pick) continue;
       // A highlight's id pass draws only the slices that hold a lit net.
       if (context.onlySlices && !context.onlySlices.has(slice)) continue;
+      if (quiet && !quiet.has(slice)) continue;
       if (isCopper && !slice.outer && slice.role !== undefined && this.renderer.innerCopperMode === "none") continue;
       // A solid board that is not separated shows only its outside faces
       // (the viewer then draws inner copper only when lit, if at all).
@@ -1849,6 +1854,19 @@ export class AnalyticRenderer {
     // The base pipelines compare against reference 1.
     if (this.stencil) pass.setStencilReference(1);
     return drawn;
+  }
+
+  /** The outside faces of a solid board, into a pick pass: what it hides from a click. */
+  encodeBodyPick(pass, layerOffsets, context) {
+    this.context = context;
+    if (this.renderer.netMaskBuffer !== this.boundNetMask) this.rebind();
+    this.writeView(context.matrix, layerOffsets, context);
+    const [copper, board] = [this.copperLooks(), this.boardLooks()];
+    for (const slice of this.slices) {
+      if (slice.role !== "dielectric" || !slice.skin || this.behindBoard(slice, context)) continue;
+      this.encodeSlice(pass, this.pipelines.pick, slice, "opaque", layerOffsets, this.lookFor(slice, copper, board, context), false);
+    }
+    if (this.stencil) pass.setStencilReference(1);
   }
 
   /** A copper layer's height (world metres, the middle of its faces); null when no slice draws it. */
@@ -1902,7 +1920,7 @@ export class AnalyticRenderer {
     if (fading) drawn += this.encodeWalls(pass, true);
     if (context.xray) {
       // X-ray: every copper layer, faint and back to front; no mask, paste or silkscreen.
-      const faces = this.copperBackToFront(visibleLayers, { oneFace: true });
+      const faces = this.copperBackToFront(visibleLayers, { oneFace: true }).slice(context.quiet ? -1 : -(context.faintFaces ?? Infinity));
       this.xrayFaces = faces.length;
       for (const slice of faces) draw(slice, "blend");
       pass.setStencilReference(1);
