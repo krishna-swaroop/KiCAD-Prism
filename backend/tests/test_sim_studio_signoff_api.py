@@ -122,7 +122,7 @@ class SignoffApiTest(SignoffBench):
         self.assertEqual(first.status, 202, first.text)
         started = [item["analysis_id"] for item in first.json["started"]]
         self.assertEqual(started, self.queued)
-        self.assertEqual([name for name in started if name != "z-12v"], ["z-3v3", "caps-3v3", "droop-3v3", "thermal"])
+        self.assertEqual(started, ["z-12v", "z-3v3", "caps-12v", "caps-3v3", "droop-12v", "droop-3v3", "thermal"])
         self.assertEqual(first.json["current"], ["dc"])
         again = self.call("POST", "run-all", user="designer", headers={"If-Match": f'"simsetup:{self.setup_id}:{first.json["revision"]}"'}).json
         self.assertEqual((again["started"], {item["reason"] for item in again["skipped"]}), ([], {"Already queued or running."}))
