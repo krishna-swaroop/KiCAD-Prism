@@ -236,6 +236,7 @@ export interface ViewConnection extends Omit<DocumentConnection, "mapping"> {
   pins: { a: ViewPin; b: ViewPin; net: string }[];
   unpaired: { side: "a" | "b"; pin: ViewPin }[];
   /** Free pins whose nets have the same name on both sides, for the author to accept. */
+  /** Left out by the engine when there are none; `fitView` fills it in. */
   proposed: { a: ViewPin; b: ViewPin }[];
   /** The harnesses that carry a link. */
   harnesses: string[];

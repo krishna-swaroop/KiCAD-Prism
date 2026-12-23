@@ -13,6 +13,7 @@ import {
 } from "./api";
 import { ConnectorPins, PinMap } from "./pin-map";
 import { Fact, Head, Item, Row, Section, Title } from "./rail-parts";
+import { pinText } from "./harness/model";
 import { freeStretches } from "./harness/stretches";
 import { AssemblyFact, SectionField, SectionList, SectionPanel, TypedConnectors } from "./section-rail";
 import { connectorOf, endName } from "./sheet/rules";
@@ -267,7 +268,7 @@ function NamedPanel({ record: { document }, id, canEdit, onSelect, onApply, onDe
         <Fact label={subport ? "Connector" : "Exports"}>
           <button type="button" className="hover:underline" onClick={() => onSelect(end.subport ?? connectorKey(end.occ, end.conn))}>{endName(document, end)}</button>
         </Fact>
-        {subport ? <Fact label="Pins">{subport.pins.join(", ")}</Fact> : null}
+        {subport ? <Fact label="Pins">{[...new Set(subport.pins.map(pinText))].join(", ")}</Fact> : null}
       </Section>
     </>
   );

@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import type { Op, SystemDocument, ViewWire, WireEnd } from "../api";
 import { Section } from "../rail-parts";
 import { wireEach, type Missing } from "./missing";
-import { designator, unconnected } from "./model";
+import { designator, pinText, unconnected } from "./model";
 import { NetList, lookOf, type WireLine } from "./net-list";
 import type { LinkPins } from "./route";
 
@@ -25,7 +25,7 @@ export const SelectAll = ({ wires, onSelect }: { wires: readonly { id: string }[
 
 /** Wires by net, with this end's pin first when they are looked at from one. */
 export function wireLines(wires: readonly ViewWire[], from?: string): WireLine[] {
-  const code = (e: WireEnd) => ({ place: designator(e.at), pin: e.cavity?.toUpperCase() ?? (e.land ? "shield" : "") });
+  const code = (e: WireEnd) => ({ place: designator(e.at), pin: e.cavity ? pinText(e.cavity) : e.land ? "shield" : "" });
   const all = wires.map((w): WireLine => {
     const [here, there] = w.a.at === from ? [w.a, w.b] : [w.b, w.a];
     return { id: w.id, net: w.signal ?? (w.core === "S" ? "Shield" : ""), look: lookOf(w), wire: w, stops: from ? [{ pin: code(here).pin }, code(there)] : [{ pin: w.designator }] };
@@ -37,7 +37,7 @@ const inOrder = (lines: WireLine[]) => lines.sort((p, q) => (p.stops[0].pin ?? "
 function missingLines(missing: readonly Missing[], from: string): WireLine[] {
   return missing.filter((m) => m.a.at === from || m.b.at === from).map((m) => {
     const [here, there] = m.a.at === from ? [m.a, m.b] : [m.b, m.a];
-    return { id: m.id, net: unconnected(m.net) ? "" : m.net, look: lookOf(undefined), stops: [{ pin: here.cavity! }, { place: designator(there.at), pin: there.cavity! }] };
+    return { id: m.id, net: unconnected(m.net) ? "" : m.net, look: lookOf(undefined), stops: [{ pin: pinText(here.cavity!) }, { place: designator(there.at), pin: pinText(there.cavity!) }] };
   });
 }
 

@@ -12,6 +12,7 @@ import { ZoomButtons } from "../zoom-buttons";
 import { destinations, pinOptions, pinsOf, placeCode, placeName, placeOptions } from "./destinations";
 import { CARD, HEAD, PART, ROW, TABLE, curve, groupMarks, path, wiringGeometry, type Card, type Part, type Point, type Port, type WiringGeometry } from "./geometry";
 import {
+  pinText,
   WIRE_COLOURS, designator, endTitle, leaf, netAt, netsDiffer, pinOf, pointKey, pointName, refusal, samePoint, unconnected, wiresAt, type Refusal,
 } from "./model";
 import type { Missing } from "./missing";
@@ -114,12 +115,12 @@ function EndCard({ card, harness, selected, pin, from, moving, faded, canEdit, p
         const place = pending && samePoint(pending.from, point) ? pending.at : to?.to.at;
         const cavity = place === to?.to.at ? to?.to.cavity ?? to?.to.land : undefined;
         const open = !wires.length && !place && asked.has(pointKey(point));
-        const [first, second] = others.length ? [`${others.length + 1} wires`, ""] : [place ? placeCode(harness, place) : open ? "Not wired" : "", cavity ?? ""];
+        const [first, second] = others.length ? [`${others.length + 1} wires`, ""] : [place ? placeCode(harness, place) : open ? "Not wired" : "", pinText(cavity ?? "")];
         return (
           <g key={pointKey(point)} data-point={pointKey(point)} className="cursor-crosshair" opacity={from && !ok && !samePoint(from, point) ? 0.35 : 1}>
             <title>{[pointName(point), known?.net, known?.reserved ? "Reserved" : null].filter(Boolean).join("  ")}</title>
             <rect x={x - (side < 0 ? 12 : 0)} y={at - ROW / 2} width={CARD + 12} height={ROW} className={picked ? "fill-primary/15" : "fill-transparent hover:fill-accent"} />
-            <text x={x + TABLE.pin} y={at + 4} fontSize={11} className="select-none fill-foreground font-mono">{point.cavity ?? ""}</text>
+            <text x={x + TABLE.pin} y={at + 4} fontSize={11} className="select-none fill-foreground font-mono">{pinText(point.cavity ?? "")}</text>
             <text x={x + TABLE.net} y={at + 4} fontSize={11}
               className={cn("select-none", known?.reserved ? "fill-muted-foreground line-through" : unconnected(known?.net) && end.kind !== "patch" ? "fill-muted-foreground" : "fill-foreground")}>
               {short.get(netOf(point))}

@@ -23,7 +23,7 @@ from app.core import errors, policy, preconditions
 from app.core.roles import Role
 from app.services import event_log
 from app.services.workspace_connection import connect as workspace_connection
-from app.systems import document as system_document
+from app.systems import document as system_document, masking
 from app.systems.access import project_visible, system_visible
 from app.systems.engine import Engine, full_commit, resolved
 
@@ -98,6 +98,12 @@ def _summary(row: Mapping[str, Any]) -> dict[str, Any]:
 
 def _public(row: Mapping[str, Any]) -> dict[str, Any]:
     return {**_summary(row), "document": dict(row["document"])}
+
+
+def _shown(document: Mapping[str, Any], system_id: str, role: Role, engine: Engine) -> dict[str, Any]:
+    """A stored document as ``role`` may read it. Everything derived for them is derived from this."""
+    unseen = engine.unseen(document.get("occurrences") or [], role=role)
+    return dict(document) if unseen is None else masking.mask(document, system_id, *unseen)
 
 
 def _revision(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -193,9 +199,15 @@ class SystemStore:
                 " ORDER BY lower(s.name), s.id", policy.folder_visibility_params(role)).fetchall()
         return [_summary(row) for row in rows]
 
-    def read(self, role: Role, system_id: str) -> dict[str, Any]:
+    def check(self, role: Role, system_id: str) -> None:
+        """Raise unless ``role`` can open the system."""
         with self._connect() as conn:
-            return _public(self._visible(conn, role, system_id))
+            self._visible(conn, role, system_id)
+
+    def read(self, role: Role, system_id: str, *, engine: Engine) -> dict[str, Any]:
+        with self._connect() as conn:
+            found = _public(self._visible(conn, role, system_id))
+        return {**found, "document": _shown(found["document"], system_id, role, engine)}
 
     def create(self, role: Role, *, name: str, folder_id: Optional[str], actor: str, actor_type: str) -> dict[str, Any]:
         name = name.strip()
@@ -243,6 +255,7 @@ class SystemStore:
               engine: Engine, actor: str, actor_type: str) -> dict[str, Any]:
         """Apply ``ops``, all or nothing, and save the working copy; ``dry_run`` saves nothing and adds the ``delta``.
 
+        Someone who cannot see every board edits the document as they see it, so no edit shows them a pin or loses one.
         No connection is held while the engine reads boards; the save is refused if someone else saved meanwhile.
         """
         if not ops:
@@ -252,29 +265,35 @@ class SystemStore:
         with self._connect() as conn:
             row = self._visible(conn, role, system_id)
             edit = self._current(row, expected)
-            before = dict(row["document"])
-            _check_sources(conn, role, before, ops)
+            stored_before = dict(row["document"])
+            _check_sources(conn, role, stored_before, ops)
             _check_models(conn, system_id, ops)
             nesting = _nesting(conn, system_id)
         now = datetime.now(timezone.utc).isoformat()
+        before = _shown(stored_before, system_id, role, engine)
         after = engine.apply(before, ops, actor=actor, now=now, role=role, nesting=nesting,
                              connecting=system_document.placed(before, ops))
-        changed = after != before
+        kept = after
+        if engine.unseen(stored_before.get("occurrences") or [], role=role) is not None:
+            unseen = engine.unseen(after.get("occurrences") or [], role=role) or (lambda occ, conn: False, set())
+            kept = masking.unmask(after, stored_before, system_id, *unseen)
+            after = _shown(kept, system_id, role, engine)
+        changed = kept != stored_before
         if dry_run:
             delta = engine.view(after, baseline=before, role=role)["delta"]
             return {**_public(row), "document": after, "dryRun": True, "changed": changed, "delta": delta}
         if not changed:
-            return {**_public(row), "dryRun": False, "changed": False}
+            return {**_public(row), "document": after, "dryRun": False, "changed": False}
         with self._connect() as conn:
             self._lock(conn, system_id, edit)
             conn.execute("UPDATE ws_systems SET document = %s, edit = edit + 1, updated_by = %s, updated_at = now()"
-                         " WHERE id = %s", (Jsonb(after), actor, system_id))
+                         " WHERE id = %s", (Jsonb(kept), actor, system_id))
             self._record(conn, system_id, edit + 1, "ops", ops, actor, actor_type)
             event_log.record(EVENT_CHANGED, project_id=None, topic=topic(system_id),
                              payload={"systemId": system_id}, conn=conn)
             stored = _public(self._visible(conn, role, system_id))
             conn.commit()
-        return {**stored, "dryRun": False, "changed": True}
+        return {**stored, "document": after, "dryRun": False, "changed": True}
 
     def placements(self, role: Role, project_id: str) -> list[dict[str, Any]]:
         """Each place a board has in a system the caller can see, inside packages they can see too."""
@@ -328,7 +347,7 @@ class SystemStore:
                                " WHERE system_id = %s AND number = %s", (system_id, number)).fetchone()
         if row is None:
             raise RevisionNotFound()
-        document = dict(row["document"])
+        document = _shown(row["document"], system_id, role, engine)
         whole = engine.sees_all(document["occurrences"], role=role)
         view = {**row["view"], "retryAfterSeconds": None} if whole else engine.view(document, role=role)
         return {**_revision(row), "document": document, "view": view, "partial": not whole}

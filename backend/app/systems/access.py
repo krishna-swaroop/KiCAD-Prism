@@ -2,8 +2,9 @@
 
 A system may place a board, or a package holding a board, that lives in a folder
 its reader cannot open. The reader then sees the block and its connectors' names,
-never its pins or nets. A project or system that no longer exists has no folder
-to check, so only an admin may read what was stored of it.
+never its pins or nets: ``masking`` keeps them out of the document itself. A
+project or system that no longer exists has no folder to check, so only an admin
+may read what was stored of it.
 """
 
 from __future__ import annotations

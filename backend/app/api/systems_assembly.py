@@ -96,7 +96,7 @@ async def add_system_assembly(system_id: str, request: Request,
                               name: str = Query(min_length=1, max_length=200, description="The file's name, with its ending."),
                               user: AuthenticatedUser = Depends(require_designer)) -> dict[str, Any]:
     """The body is the STEP file. This only stores it."""
-    await run_in_threadpool(systems._store.read, user.role, system_id)
+    await run_in_threadpool(systems._store.check, user.role, system_id)
     if system_models.kind_of(name) != "step":
         raise errors.Invalid("Bring in a STEP or STP file", code="model_unsupported")
     kept = _assemblies()
@@ -118,13 +118,13 @@ class NewestAssembly(BaseModel):
 
 @router.get("/{system_id}/assemblies", response_model=NewestAssembly, summary="Read which CAD assembly came in last")
 def get_newest_system_assembly(system_id: str, user: AuthenticatedUser = Depends(require_viewer)) -> dict[str, Any]:
-    systems._store.read(user.role, system_id)
+    systems._store.check(user.role, system_id)
     return {"newest": _assemblies().newest(system_id)}
 
 
 @router.get("/{system_id}/assemblies/{key}", response_model=Assembly, summary="Read a CAD assembly against the system")
 def get_system_assembly(system_id: str, key: Key, user: AuthenticatedUser = Depends(require_viewer)) -> dict[str, Any]:
-    system = systems._store.read(user.role, system_id)
+    system = systems._store.read(user.role, system_id, engine=systems._engine_service())
     found = _assemblies().read(system_id, key)
     return {**found, **systems._engine_service().assembly(system["document"], found["placements"])}
 
@@ -133,5 +133,5 @@ def get_system_assembly(system_id: str, key: Key, user: AuthenticatedUser = Depe
 def add_system_assembly_models(system_id: str, key: Key, body: AssemblyPaths,
                                user: AuthenticatedUser = Depends(require_designer)) -> dict[str, Any]:
     """Each part as a model of its own, in the frame of its ``anchor``. A part that cannot be made says why."""
-    systems._store.read(user.role, system_id)
+    systems._store.check(user.role, system_id)
     return {"items": _assemblies().cut(system_id, key, body.paths, actor=user.email)}

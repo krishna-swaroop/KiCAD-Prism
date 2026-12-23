@@ -224,6 +224,22 @@ class _Gathering:
         port = next((e for e in (inner or {"view": {}})["view"].get("exports") or [] if e["name"] == end.get("conn")), None)
         return inner is None or port is None or self._hidden(inner["view"], port.get("end") or {})
 
+    def unseen(self, occurrences: Iterable[Mapping[str, Any]]) -> tuple[Callable[[str, str], bool], set[str]] | None:
+        """Which connectors' pins the caller may not see, and the occurrences that hold them; None when they see all."""
+        held = [o for o in occurrences if not self.sees_all([o])]
+        if not held:
+            return None
+        ids, known = {o["id"] for o in held}, dict[tuple[str, str], bool]()
+
+        def hidden(occ: str, conn: str) -> bool:
+            if occ not in ids:
+                return False
+            if (occ, conn) not in known:
+                known[occ, conn] = self._hidden({"occurrences": held}, {"occ": occ, "conn": conn})
+            return known[occ, conn]
+
+        return hidden, ids
+
     def sees_all(self, occurrences: Iterable[Mapping[str, Any]]) -> bool:
         """Whether the caller may see every board under ``occurrences``, at any depth."""
         for occ in occurrences:
@@ -468,6 +484,9 @@ class Engine:
 
     def sees_all(self, occurrences: Iterable[Mapping[str, Any]], *, role: Role) -> bool:
         return _Gathering(self, role).sees_all(occurrences)
+
+    def unseen(self, occurrences: Iterable[Mapping[str, Any]], *, role: Role) -> tuple[Callable[[str, str], bool], set[str]] | None:
+        return _Gathering(self, role).unseen(occurrences)
 
     def parts(self, document: Mapping[str, Any], occurrence_id: str, *, role: Role) -> dict[str, Any]:
         """Every component with pins on a placed board, in the board's order. Naming one in a mate, link,

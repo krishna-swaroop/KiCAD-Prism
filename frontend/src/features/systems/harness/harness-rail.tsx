@@ -11,7 +11,7 @@ import { cadProblem } from "./cad";
 import { EndParts } from "./end-parts";
 import { ChoiceField, ColourField, Coverings, NumberField, PartField, TextField, useAdded } from "./fields";
 import { BundleLengths, HarnessPanel, holding, type Wired } from "./harness-panel";
-import { COVERINGS, NODE_NAMES, SIDES, common, designator, endOf, endTitle, items, mm, nodeOf, pinOf, pinTitle, pointName, setItems, unconnected } from "./model";
+import { COVERINGS, NODE_NAMES, SIDES, common, designator, endOf, endTitle, items, mm, nodeOf, pinOf, pinText, pinTitle, pointName, setItems, unconnected } from "./model";
 import type { Missing } from "./missing";
 import { NetList } from "./net-list";
 import { PatchPanel } from "./patch-panel";
@@ -169,7 +169,7 @@ function ShieldEnd({ harness, wire, side, canEdit, onApply }: Pick<RailProps, "h
   const e = wire[side];
   return (
     <ChoiceField label={`At ${designator(e.at)}`} value={e.land ?? "pin"} disabled={!canEdit}
-      choices={{ backshell: "Backshell", open: "Not connected", ...(e.cavity ? { pin: `Pin ${e.cavity}` } : {}) } as Record<string, string>}
+      choices={{ backshell: "Backshell", open: "Not connected", ...(e.cavity ? { pin: `Pin ${pinText(e.cavity)}` } : {}) } as Record<string, string>}
       onSave={(land) => { if (land !== "pin") onApply([setItems(harness, "wires", [wire.id], { [side]: { at: e.at, land } })]); }} />
   );
 }
@@ -184,7 +184,7 @@ function PinPanel({ document, pins, missing, harness, end, number, canEdit, onSe
   const there = first && (first.a.at === end.id && first.a.cavity === number ? first.b : first.a);
   return (
     <>
-      <Head name={`${end.designator}-${number}`} kind="Pin" detail={<button type="button" className="hover:underline" onClick={() => onSelect([end.id])}>{endTitle(end)}</button>}
+      <Head name={`${end.designator}-${pinText(number)}`} kind="Pin" detail={<button type="button" className="hover:underline" onClick={() => onSelect([end.id])}>{endTitle(end)}</button>}
         action={end.occ && end.conn && (unit || !unconnected(point.net)) ? <Button size="xs" variant="outline" onClick={() => onTrace({ at: end.occ!, conn: end.conn!, pin: number })}><Waypoints /> Trace</Button> : null} />
       <Section>
         <Row label={unit ? "Name" : "Net"}><span className="pl-2.5"><NetName>{unit || !unconnected(point.net) ? pinTitle(point) : ""}</NetName></span></Row>

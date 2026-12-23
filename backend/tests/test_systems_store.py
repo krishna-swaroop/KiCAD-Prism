@@ -125,7 +125,7 @@ class SystemStoreTests(StoreCase):
         self.assertEqual(self.store.revisions("admin", system["id"]), [])
         first = self.export(system, label="PDR")
         self.assertEqual((first["number"], first["label"], first["created"]), (1, "PDR", True))
-        read = self.store.read("admin", system["id"])
+        read = self.store.read("admin", system["id"], engine=self.engine)
         self.assertEqual(read["latestRevision"]["number"], 1)
         self.assertFalse(read["unexportedChanges"])
 
@@ -189,7 +189,7 @@ class SystemStoreTests(StoreCase):
                                                        "content": {"ends": [{"id": "t1", "kind": "terminal"}]}}])
         self.apply(system, {"op": "set-layout", "items": {"h1/t1": {"x": 1, "y": 1, "lx": 10, "ly": 20}}})
         self.assertEqual(self.export(system)["number"], 1)
-        self.assertFalse(self.store.read("admin", system["id"])["unexportedChanges"])
+        self.assertFalse(self.store.read("admin", system["id"], engine=self.engine)["unexportedChanges"])
         wiring = self.apply(system, {"op": "set-layout", "items": {"h1/t1": {"x": 9, "y": 9, "lx": 10, "ly": 20}}})
         self.assertFalse(wiring["unexportedChanges"])
         self.assertEqual(self.export(system)["number"], 1)
@@ -272,7 +272,7 @@ class SystemStoreTests(StoreCase):
             self.assertTrue(sent["link"]["live"])
             self.assertEqual(client.put(url, json=link("/b.sc", 1)).json()["code"], "cad_linked_elsewhere")
             self.assertEqual(client.get(url).json()["bundles"], sent["bundles"])
-            self.assertEqual(self.store.read("admin", system["id"])["etag"], system["etag"])
+            self.assertEqual(self.store.read("admin", system["id"], engine=self.engine)["etag"], system["etag"])
             with self.schema.connection() as conn:
                 conn.execute("UPDATE ws_system_cad_links SET seen_at = now() - interval '1 minute'")
                 conn.commit()
@@ -307,10 +307,10 @@ class SystemStoreTests(StoreCase):
             self.apply(system, {"op": "rename-occurrence", "id": "u1", "name": "X"},
                        {"op": "rename-occurrence", "id": "nope", "name": "Y"})
         self.assertEqual(refused.exception.refusal["index"], 1)
-        self.assertEqual(self.store.read("admin", system["id"])["document"], system["document"])
+        self.assertEqual(self.store.read("admin", system["id"], engine=self.engine)["document"], system["document"])
         dry = self.apply(system, {"op": "rename-occurrence", "id": "u1", "name": "X"}, dry_run=True)
         self.assertTrue(dry["changed"] and "counts" in dry["delta"])
-        self.assertEqual(self.store.read("admin", system["id"])["etag"], system["etag"])
+        self.assertEqual(self.store.read("admin", system["id"], engine=self.engine)["etag"], system["etag"])
 
     def test_a_pending_board_blocks_an_export(self) -> None:
         system = self.make(ops=[board("u1", "open")])
@@ -328,7 +328,7 @@ class SystemStoreTests(StoreCase):
         system = self.make(folder="hidden", ops=[board("u1", "open")])
         self.export(system)
         self.assertEqual(self.store.list("designer"), [])
-        for call in (lambda: self.store.read("designer", system["id"]),
+        for call in (lambda: self.store.read("designer", system["id"], engine=self.engine),
                      lambda: self.store.revisions("designer", system["id"]),
                      lambda: self.store.revision("designer", system["id"], 1, engine=self.engine),
                      lambda: self.apply(system, {"op": "rename-occurrence", "id": "u1", "name": "X"}, role="designer"),
@@ -360,7 +360,7 @@ class SystemStoreTests(StoreCase):
         outer = self.make("Outer", ops=[package("p1", middle["id"], 1)])
         self.export(outer)
         for system in (inner, middle, outer):
-            document = self.store.read("admin", system["id"])["document"]
+            document = self.store.read("admin", system["id"], engine=self.engine)["document"]
             self.assertIn(SECRET_NET, json.dumps(self.engine.view(document, role="admin")))
             self.assertNotIn(SECRET_NET, json.dumps(self.engine.view(document, role="designer")))
             whole = self.store.revision("admin", system["id"], 1, engine=self.engine)
@@ -373,6 +373,30 @@ class SystemStoreTests(StoreCase):
                 self.export(system, role="designer")
             self.assertIn("restricted", [b["reason"] for b in blocked.exception.extra["blockers"]])
         self.assertEqual(self.engine.parts(inner["document"], "u1", role="designer")["items"], [])
+
+    def test_a_hidden_boards_pins_are_masked_wherever_the_document_is_read_and_survive_edits(self) -> None:
+        system = self.make(ops=[board("u1", "secret"), board("u2", "open")])
+        with self.schema.connection() as conn:
+            conn.execute("""UPDATE ws_systems SET document = jsonb_set(document, '{subports}',
+                '[{"id": "s1", "occ": "u1", "conn": "J1", "name": "P", "pins": ["PIN77"]}]'::jsonb) WHERE id = %s""", (system["id"],))
+            conn.commit()
+        whole = self.store.read("admin", system["id"], engine=self.engine)["document"]
+        self.assertIn("PIN77", json.dumps(whole))
+        client = self.client("designer")
+        read = client.get(f"/api/systems/{system['id']}")
+        self.assertNotIn("PIN77", read.text)
+        edit = {"ops": [{"op": "rename-occurrence", "id": "u2", "name": "OBC"}]}
+        for dry in (True, False):
+            done = client.post(f"/api/systems/{system['id']}/ops", json={**edit, "dryRun": dry}, headers={"If-Match": read.headers["etag"]})
+            self.assertEqual(done.status_code, 200, done.text)
+            self.assertTrue(done.json()["changed"])
+            self.assertNotIn("PIN77", done.text)
+        after = self.store.read("admin", system["id"], engine=self.engine)["document"]
+        self.assertEqual(after["subports"], whole["subports"])
+        self.assertEqual(after["occurrences"][1]["name"], "OBC")
+        same = self.apply(system, {"op": "rename-occurrence", "id": "u2", "name": "OBC"}, role="designer")
+        self.assertFalse(same["changed"])
+        self.assertNotIn("PIN77", json.dumps(same))
 
     def test_a_trace_opens_only_what_the_caller_may_see(self) -> None:
         inner = self.make("Inner", ops=[board("u1", "secret")])

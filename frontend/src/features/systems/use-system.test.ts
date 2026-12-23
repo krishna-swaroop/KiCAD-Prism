@@ -23,6 +23,13 @@ it("shows the pins joined here before the engine has answered, so the next join 
   expect(joined(undefined)).toEqual({ pins: [], free: ["a1", "a2", "a3", "b9", "b2", "b8"], proposed: 1 });
 });
 
+it("joins and separates pins when the engine offers none, which it says by leaving them out", () => {
+  const { proposed: _, ...connection } = VIEW.connections[0];
+  const view = { ...VIEW, connections: [connection] } as unknown as SystemView;
+  expect(joined({ kind: "pin-map", pinMap: { 1: "9", 2: "8" } }, view)).toEqual({ pins: [["1", "9"], ["2", "8"]], free: ["a3", "b2"], proposed: 0 });
+  expect(joined(undefined, view).pins).toEqual([]);
+});
+
 it("leaves what the engine answered alone when it is up to date", () => {
   const same = fitView(VIEW, { connections: [{ id: "l1", kind: "link", ...ends, mapping: { kind: "pin-map", pinMap: { 1: "9" } } }] } as unknown as SystemDocument);
   expect(same.connections[0].pins).toBe(VIEW.connections[0].pins);

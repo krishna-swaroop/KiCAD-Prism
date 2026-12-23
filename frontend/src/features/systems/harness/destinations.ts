@@ -1,6 +1,6 @@
 /** The connection table on each card of the wiring view: where a pin's wire goes, and what it can go to. */
 import type { ViewHarness, ViewWire, WireEnd } from "../api";
-import { NODE_NAMES, SIDES, designator, endOf, endTitle, leaf, netAt, nodeOf, pinOf, pointKey, samePoint, unconnected, wiresAt } from "./model";
+import { NODE_NAMES, SIDES, designator, endOf, endTitle, leaf, netAt, nodeOf, pinOf, pinText, pointKey, samePoint, unconnected, wiresAt } from "./model";
 
 export interface Destination { wire: ViewWire; side: "a" | "b"; to: WireEnd }
 
@@ -75,6 +75,6 @@ export function pinOptions(h: ViewHarness, from: WireEnd, at: string): Option[] 
     const same = !!net && netAt(h, point)?.toLowerCase() === net;
     const rank = pin?.reserved ? 4 : wires.length ? 3 : meant.has(pointKey(point)) ? 0 : same ? 1 : 2;
     const detail = pin?.reserved ? "Reserved" : wires.length ? wires.map((w) => w.designator).join(", ") : undefined;
-    return [{ rank, option: { value: cavity, code: cavity, label: name, ...(detail ? { detail, held: true } : {}) } }];
+    return [{ rank, option: { value: cavity, code: pinText(cavity), label: name, ...(detail ? { detail, held: true } : {}) } }];
   }).sort((p, q) => p.rank - q.rank).map((o) => o.option);
 }

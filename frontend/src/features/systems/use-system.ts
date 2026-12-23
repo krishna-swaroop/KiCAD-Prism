@@ -27,7 +27,7 @@ function joinedAs(derived: ViewConnection, { kind, mapping }: Pick<DocumentConne
   return {
     pins: wanted.map(([x, y]) => known.get(`${x}/${y}`) ?? { a: a.get(x)!, b: b.get(y)!, net: "" }),
     unpaired: (["a", "b"] as const).flatMap((s) => [...(s === "a" ? a : b).values()].filter((p) => !taken[s].has(p.number)).map((pin) => ({ side: s, pin }))),
-    proposed: derived.proposed.filter((p) => !taken.a.has(p.a.number) && !taken.b.has(p.b.number)),
+    proposed: (derived.proposed ?? []).filter((p) => !taken.a.has(p.a.number) && !taken.b.has(p.b.number)),
   };
 }
 

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import type { ViewHarness, WireEnd } from "../api";
 import { Row } from "../rail-parts";
 import { pinOptions, pinsOf, placeOptions } from "./destinations";
-import { designator, refusal } from "./model";
+import { designator, pinText, refusal } from "./model";
 import { PickList } from "./pick-list";
 
 /** Where wires finish: what they are on, by its designator, then its pin, each from a list that narrows as one types. */
@@ -44,7 +44,7 @@ export function PointPick({ label, harness, from, value, wires, disabled, onMove
   return (
     <Row label={label}>
       {button("place", designator(at), "min-w-0 flex-1")}
-      {pinsOf(harness, at) || value.cavity ? button("pin", at === value.at ? (value.cavity ?? "—").toUpperCase() : "—", "w-16 shrink-0") : null}
+      {pinsOf(harness, at) || value.cavity ? button("pin", at === value.at ? pinText(value.cavity ?? "—") : "—", "w-16 shrink-0") : null}
     </Row>
   );
 }

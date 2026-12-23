@@ -18,6 +18,8 @@ export const END_NAMES: Record<EndKind, string> = { connector: "Connector", patc
 export const SIDES: Partial<Record<NodeKind, [string, string]>> = { resistor: ["1", "2"], diode: ["a", "k"] };
 
 export const designator = (id: string) => id.toUpperCase();
+/** A pin as people read it. One of a board they may not see comes as a token. */
+export const pinText = (pin: string) => (/^\?[a-z2-7]{13,}$/.test(pin) ? "Hidden" : pin);
 export const samePoint = (a: WireEnd, b: WireEnd) => a.at === b.at && a.cavity === b.cavity && a.land === b.land;
 export const pointKey = (e: WireEnd) => `${e.at}/${e.cavity ?? e.land ?? ""}`;
 export const endOf = (h: ViewHarness, id: string): ViewEnd | undefined => h.ends.find((e) => e.id === id);
@@ -30,7 +32,7 @@ export const wiresAt = (h: ViewHarness, e: WireEnd): ViewWire[] => h.wires.filte
 /** `C1-12`, `S1`, `R1-2`, `C1 backshell`. */
 export function pointName(e: WireEnd): string {
   if (e.land) return `${designator(e.at)} ${e.land}`;
-  return e.cavity ? `${designator(e.at)}-${e.cavity}` : designator(e.at);
+  return e.cavity ? `${designator(e.at)}-${pinText(e.cavity)}` : designator(e.at);
 }
 
 /** What an end is called next to its designator. */
@@ -93,7 +95,7 @@ export function parsePoint(h: ViewHarness, text: string): WireEnd | { error: str
     if (/^(backshell|open)$/i.test(cavity) && end) return { at, land: cavity.toLowerCase() as WireEnd["land"] };
     const known = end ? end.pins.map((p) => p.number) : SIDES[node!.kind]!;
     const hit = known.find((n) => n.toLowerCase() === cavity.toLowerCase());
-    return hit ? { at, cavity: hit } : { error: `${designator(at)} has no pin ${cavity}` };
+    return hit ? { at, cavity: hit } : { error: `${designator(at)} has no pin ${pinText(cavity)}` };
   }
   return { error: `No ${wanted || "pin"} here` };
 }
