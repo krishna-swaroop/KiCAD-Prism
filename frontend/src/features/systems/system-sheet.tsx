@@ -7,13 +7,14 @@ import { Input } from "@/components/ui/input";
 
 import { BoxMark } from "./box-mark";
 import {
-  connectorKey, snap, type ConnectionEnd, type ConnectionKind, type SystemDocument, type SystemView,
+  connectorKey, snap, type ConnectionEnd, type ConnectionKind, type ItemLayout, type Stretch, type SystemDocument, type SystemView,
 } from "./api";
 import { focusSoon } from "./focus";
-import { isCarried } from "./harness/stretches";
+import { freeStretches, isCarried } from "./harness/stretches";
 import { PartPicker } from "./part-picker";
 import { adds, boxOf } from "./select-box";
 import { itemsIn } from "./sheet/box-select";
+import { moveRun, runAt } from "./sheet/shape";
 import {
   annotationAt, contentBounds, itemAt, route, sheetGeometry, sourceAt, type Point, type Port, type SheetGeometry, type Source,
 } from "./sheet/geometry";
@@ -49,7 +50,12 @@ type Gesture =
   | { kind: "box"; from: Point; moved: boolean; selects: boolean }
   /** `alone` is what is selected instead when it was a click after all. */
   | { kind: "move"; origins: Record<string, Point>; from: Point; moved: boolean; alone: string | null }
+  /** One run of a mate's or link's line; `line` is how it lay when it was taken. */
+  | { kind: "run"; id: string; line: Point[]; index: number; from: Point; by: Point; moved: boolean; alone: string | null }
   | { kind: "wire"; from: Point; source: Source; moved: boolean };
+
+/** What moved, by id: a block to a place, or a line through others. */
+type Moved = Record<string, Partial<ItemLayout>>;
 
 export interface SystemSheetProps {
   systemId: string;
@@ -71,7 +77,7 @@ export interface SystemSheetProps {
   placing: string | null;
   onPlace: (at: Point) => void;
   onAdd: () => void;
-  onMove: (to: Record<string, Point>) => void;
+  onMove: (to: Moved) => void;
   onConnect: (kind: ConnectionKind, a: ConnectionEnd, b: ConnectionEnd) => void;
   onUnfold: (occ: string, conn: string) => void;
   onGroup: (occ: string, conn: string, pins: string[], name: string) => void;
@@ -79,6 +85,9 @@ export interface SystemSheetProps {
   onExport: (end: ConnectionEnd, name: string) => void;
   onOpen: (id: string) => void;
   onDelete: (ids: string[]) => void;
+  /** Lets Prism draw these lines again. */
+  onResetRoutes: (ids: string[]) => void;
+  onNewHarness: (links: Stretch[]) => void;
   /** Bumped to drop whatever is in progress. */
   cancelled: number;
   /** Bumped to fit everything, or to bring the selection into view. */
@@ -96,7 +105,7 @@ export function SystemSheet(props: SystemSheetProps) {
   const { systemId, document: stored, view, selected, several, onSelect, onSelectSeveral, tool, onTool, canEdit, placing } = props;
   const gesture = useRef<Gesture | null>(null);
   const [cursor, setCursor] = useState<Point | null>(null);
-  const [dragged, setDragged] = useState<Record<string, Point> | null>(null);
+  const [dragged, setDragged] = useState<{ to: Moved; /** Worked out already, for a line. */ geometry?: SheetGeometry } | null>(null);
   const [box, setBox] = useState<{ from: Point; x: number; y: number; add: boolean } | null>(null);
   const [heldDraft, setDraft] = useState<Draft | null>(null);
   const [partsOf, setPartsOf] = useState<{ occ: string; at: Point } | null>(null);
@@ -111,9 +120,9 @@ export function SystemSheet(props: SystemSheetProps) {
   const picked = tool === "select" ? grouping.picked : null;
 
   const document = useMemo(() => (dragged
-    ? { ...stored, layout: { ...stored.layout, ...Object.fromEntries(Object.entries(dragged).map(([id, at]) => [id, { ...stored.layout?.[id], ...at }])) } }
+    ? { ...stored, layout: { ...stored.layout, ...Object.fromEntries(Object.entries(dragged.to).map(([id, at]) => [id, { ...stored.layout?.[id], ...at }])) } }
     : stored), [stored, dragged]);
-  const geometry = useMemo(() => sheetGeometry(document, view), [document, view]);
+  const geometry = useMemo(() => dragged?.geometry ?? sheetGeometry(document, view), [document, view, dragged]);
 
   // Fit when asked, and once when the boards' connectors first arrive; never because a block moved.
   const loaded = view.status === "ready" || view.occurrences.some((o) => o.connectors.length > 0);
@@ -256,6 +265,11 @@ export function SystemSheet(props: SystemSheetProps) {
       }
       const among = several.includes(hit);
       if (!among) onSelect(hit);
+      const wire = geometry.wires.find((w) => w.id === hit);
+      if (wire && canEdit && !(among && geometry.items.some((i) => several.includes(i.id)))) {
+        gesture.current = { kind: "run", id: hit, line: wire.points, index: runAt(wire.points, at).index, from: at, by: { x: 0, y: 0 }, moved: false, alone: among ? hit : null };
+        return;
+      }
       const blocks = geometry.items.filter((i) => (among ? several.includes(i.id) : i.id === hit));
       gesture.current = { kind: "move", origins: canEdit ? Object.fromEntries(blocks.map((i) => [i.id, { x: i.x, y: i.y }])) : {}, from: at, moved: false, alone: among ? hit : null };
       return;
@@ -279,9 +293,32 @@ export function SystemSheet(props: SystemSheetProps) {
       setBox({ from: g.from, x: event.clientX - edge.left, y: event.clientY - edge.top, add: adds(event) });
     } else if (g.kind === "move") {
       g.moved = true;
-      const to = Object.fromEntries(Object.entries(g.origins).map(([id, from]) => [id, { x: snap(from.x + dx), y: snap(from.y + dy) }]));
+      const to: Moved = Object.fromEntries(Object.entries(g.origins).map(([id, from]) => [id, { x: snap(from.x + dx), y: snap(from.y + dy) }]));
       // The sheet only changes when a block reaches the next grid point.
-      setDragged((was) => (was && Object.entries(to).every(([id, p]) => was[id]?.x === p.x && was[id].y === p.y) ? was : to));
+      if (dragged && Object.entries(to).every(([id, p]) => dragged.to[id]?.x === p.x && dragged.to[id].y === p.y)) return;
+      // A line put somewhere goes along when both its blocks do.
+      const [one] = Object.keys(g.origins);
+      for (const c of one ? stored.connections ?? [] : []) {
+        const own = stored.layout?.[c.id]?.route;
+        if (own && to[c.a.occ] && to[c.b.occ]) to[c.id] = { route: own.map((v) => ({ ...v, x: v.x + to[one].x! - g.origins[one].x, y: v.y + to[one].y! - g.origins[one].y })) };
+      }
+      setDragged({ to });
+    } else if (g.kind === "run") {
+      g.moved = true;
+      const by = { x: snap(dx), y: snap(dy) };
+      if (by.x === g.by.x && by.y === g.by.y) return;
+      g.by = by;
+      if (!by.x && !by.y) { setDragged(null); return; }
+      const before = new Map(geometry.wires.map((w) => [w.id, w]));
+      for (const route of moveRun(g.line, g.index, by)) {
+        const to = { [g.id]: { route } };
+        const next = sheetGeometry({ ...stored, layout: { ...stored.layout, [g.id]: { ...stored.layout?.[g.id], route } } }, view);
+        // Where it cannot go, or would push another off its place, it stays at the last place it could.
+        const fits = next.wires.every((w) => (w.id === g.id ? w.held : (w.held || !before.get(w.id)?.held) && (!w.blocked || before.get(w.id)?.blocked)));
+        if (!fits) continue;
+        setDragged({ to, geometry: next });
+        return;
+      }
     } else if (!g.moved) {
       g.moved = true;
       const why = refusal("link", g.source, null, rules);
@@ -304,9 +341,9 @@ export function SystemSheet(props: SystemSheetProps) {
       onSelectSeveral([...new Set([...had, ...itemsIn(geometry, boxOf(box.from, at))])]);
     }
     setBox(null);
-    if (g?.kind === "move" && !g.moved && g.alone) onSelect(g.alone);
-    if (g?.kind === "move" && dragged) {
-      if (Object.keys(dragged).length) props.onMove(dragged);
+    if ((g?.kind === "move" || g?.kind === "run") && !g.moved && g.alone) onSelect(g.alone);
+    if ((g?.kind === "move" || g?.kind === "run") && dragged) {
+      if (Object.keys(dragged.to).length) props.onMove(dragged.to);
       setDragged(null);
     }
     if (g?.kind === "wire" && g.moved && at) {
@@ -341,6 +378,11 @@ export function SystemSheet(props: SystemSheetProps) {
   const boxed = drawn ? itemsIn(geometry, drawn) : [];
   const marked = new Set([...(box && !box.add ? [] : several), ...boxed]);
 
+  // Which way the line under the pointer can be moved.
+  const over = canEdit && tool === "select" && !placing && !hover && !box && cursor
+    ? geometry.wires.find((w) => w.id === itemAt(geometry, cursor)) : undefined;
+  const runCursor = dragged?.geometry ? "grabbing" : over && (runAt(over.points, cursor!).across ? "ns-resize" : "ew-resize");
+
   const drawing = draft && cursor ? {
     points: route(draft.port, hover ?? { end: cursor, side: cursor.x >= draft.port.end.x ? "left" : "right" }),
     ok: Boolean(hover && !hoverRefusal),
@@ -349,7 +391,7 @@ export function SystemSheet(props: SystemSheetProps) {
   return (
     <div ref={host} role="application" aria-label="Sheet" data-testid="system-sheet"
       className="relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden outline-none"
-      style={{ background: SCH.background, cursor: panning ? "grabbing" : placing || tool !== "select" ? "crosshair" : hover && canEdit ? "crosshair" : "default" }}
+      style={{ background: SCH.background, cursor: panning ? "grabbing" : placing || tool !== "select" ? "crosshair" : hover && canEdit ? "crosshair" : runCursor ?? "default" }}
       // The second press of a double-click would select text beside the sheet.
       onMouseDown={(event) => { if (event.detail > 1 && !(event.target as Element).closest("[data-overlay]")) event.preventDefault(); }}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={() => setCursor(null)}
@@ -427,13 +469,20 @@ export function SystemSheet(props: SystemSheetProps) {
   );
 }
 
-function menuActions(id: string, props: SystemSheetProps, exportEnd: (e: { end: ConnectionEnd; name: string }) => void) {
+interface MenuAction { label: string; destructive?: boolean; run: () => void }
+
+function menuActions(id: string, props: SystemSheetProps, exportEnd: (e: { end: ConnectionEnd; name: string }) => void): MenuAction[] {
   const { document, canEdit, several } = props;
-  if (several.includes(id)) return canEdit ? [{ label: `Delete ${several.length}`, destructive: true, run: () => props.onDelete(several) }] : [];
+  const all = several.includes(id) ? several : [id];
+  const placed = canEdit ? all.filter((x) => document.layout?.[x]?.route) : [];
+  const reset = placed.length ? [{ label: placed.length > 1 ? `Reset ${placed.length} routes` : "Reset route", run: () => props.onResetRoutes(placed) }] : [];
+  const free = canEdit ? freeStretches(document).filter((s) => all.includes(s.link)) : [];
+  const harness = free.length ? [{ label: "Create harness", run: () => props.onNewHarness(free) }] : [];
+  if (several.includes(id)) return canEdit ? [...harness, ...reset, { label: `Delete ${several.length}`, destructive: true, run: () => props.onDelete(several) }] : [];
   const connector = connectorOf(id);
   const subport = document.subports?.find((s) => s.id === id);
   const occurrence = document.occurrences?.find((o) => o.id === id);
-  const actions: { label: string; destructive?: boolean; run: () => void }[] = [];
+  const actions: MenuAction[] = [];
   if (occurrence && occurrence.kind !== "device") actions.push({ label: "Open", run: () => props.onOpen(id) });
   if (!canEdit) return actions;
   const end = connector ?? (subport && { occ: subport.occ, conn: subport.conn, subport: subport.id });
@@ -444,6 +493,7 @@ function menuActions(id: string, props: SystemSheetProps, exportEnd: (e: { end: 
   if (end && !document.exports?.some((x) => endKey(x.end) === id)) {
     actions.push({ label: "Export", run: () => exportEnd({ end, name: subport?.name ?? end.conn }) });
   }
+  actions.push(...harness, ...reset);
   if (!connector && !id.startsWith("sug:")) actions.push({ label: "Delete", destructive: true, run: () => props.onDelete([id]) });
   return actions;
 }

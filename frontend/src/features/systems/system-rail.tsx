@@ -108,16 +108,19 @@ function SystemPanel({ record, view, canEdit, onSelect, onApply, onOpenHarness, 
 }
 
 /** Blocks, mates and links selected together on the Sheet. */
-export function SheetManyPanel({ document, ids, canEdit, onSelect, onDelete }: { document: SystemDocument; ids: string[]; canEdit: boolean; onSelect: (id: string) => void; onDelete: () => void }) {
+export function SheetManyPanel({ document, ids, canEdit, onSelect, onDelete, ...harness }: Pick<RailProps, "onApply" | "onOpenHarness" | "onNewHarness" | "canEdit"> & { document: SystemDocument; ids: string[]; onSelect: (id: string) => void; onDelete: () => void }) {
   const blocks = (document.occurrences ?? []).filter((o) => ids.includes(o.id));
   const wires = (document.connections ?? []).filter((c) => ids.includes(c.id));
+  const free = canEdit ? freeStretches(document).filter((s) => ids.includes(s.link)) : [];
+  const carriers = (id: string) => (document.harnesses ?? []).filter((h) => h.links.some((s) => s.link === id)).map((h) => h.name).join(", ");
   return (
     <>
       <Head name={`${ids.length} selected`} onDelete={canEdit ? onDelete : undefined} />
+      {free.length ? <Section><Row label="Harness"><span className="flex flex-wrap gap-1.5"><HarnessButtons document={document} free={free} {...harness} /></span></Row></Section> : null}
       {blocks.length ? <Section title="Blocks">{blocks.map((o) => <Item key={o.id} onClick={() => onSelect(o.id)}>{o.name}</Item>)}</Section> : null}
       {(["mate", "link"] as const).map((kind) => {
         const own = wires.filter((c) => c.kind === kind);
-        return own.length ? <Section key={kind} title={kind === "mate" ? "Mates" : "Links"}>{own.map((c) => <Item key={c.id} code={connectionName(c.id)} onClick={() => onSelect(c.id)}>{`${endName(document, c.a)} – ${endName(document, c.b)}`}</Item>)}</Section> : null;
+        return own.length ? <Section key={kind} title={kind === "mate" ? "Mates" : "Links"}>{own.map((c) => <Item key={c.id} code={connectionName(c.id)} detail={carriers(c.id) || null} onClick={() => onSelect(c.id)}>{`${endName(document, c.a)} – ${endName(document, c.b)}`}</Item>)}</Section> : null;
       })}
     </>
   );
@@ -217,16 +220,31 @@ const BASIS: Record<string, string> = {
   geometry: "Pin positions", "pin-map": "Catalog", system: "Set here",
 };
 
+/** Puts links no harness has yet in one: a new one, or one that already ends on their connectors. */
+function HarnessButtons({ document, free, without = [], onApply, onOpenHarness, onNewHarness }: Pick<RailProps, "onApply" | "onOpenHarness" | "onNewHarness"> & { document: SystemDocument; free: Stretch[]; without?: string[] }) {
+  if (!free.length) return null;
+  const ends = (links: Stretch[]) => (document.connections ?? []).filter((c) => links.some((s) => s.link === c.id)).flatMap((c) => [c.a, c.b].map((e) => connectorKey(e.occ, e.conn)));
+  const at = ends(free);
+  const near = (document.harnesses ?? []).filter((h) => !without.includes(h.id) && ends(h.links).some((key) => at.includes(key)));
+  return (
+    <>
+      {near.map((h) => (
+        <Button key={h.id} size="xs" variant="outline" onClick={() => { onApply([{ op: "set-harness", id: h.id, links: [...h.links, ...free] }]); onOpenHarness(h.id); }}>
+          <Plus /> {free.length > 1 ? `Add ${free.length} links to ${h.name}` : `Add to ${h.name}`}
+        </Button>
+      ))}
+      <Button size="xs" variant="outline" onClick={() => onNewHarness(free)}><Plus /> {free.length > 1 ? `Create from ${free.length} links` : "Create harness"}</Button>
+    </>
+  );
+}
+
 function ConnectionPanel({ record: { document }, view, id, canEdit, onSelect, onTrace, onApply, onDelete, onOpenHarness, onNewHarness }: RailProps & { id: string }) {
   const connection = view.connections.find((c) => c.id === id)!;
   const names = { a: endName(document, connection.a), b: endName(document, connection.b) };
   const select = (end: ConnectionEnd) => onSelect(end.subport ?? connectorKey(end.occ, end.conn));
   const carriers = view.harnesses.filter((h) => connection.harnesses.includes(h.id));
-  const [free] = freeStretches(document).filter((s) => s.link === id);
-  // The harnesses that already end on one of its connectors.
-  const at = [connection.a, connection.b].map((e) => connectorKey(e.occ, e.conn));
-  const near = (document.harnesses ?? []).filter((h) => !connection.harnesses.includes(h.id) && document.connections?.some((c) => h.links.some((s) => s.link === c.id)
-    && [c.a, c.b].some((e) => at.includes(connectorKey(e.occ, e.conn)))));
+  const free = freeStretches(document).filter((s) => s.link === id).slice(0, 1);
+  const placed = document.layout?.[id]?.route;
   const authored = document.connections?.some((c) => c.id === id && c.mapping);
   return (
     <>
@@ -235,25 +253,22 @@ function ConnectionPanel({ record: { document }, view, id, canEdit, onSelect, on
       <Section>
         {connection.kind === "link" ? (
           <Row label="Harness">
-            {carriers.length || (canEdit && free) ? (
+            {carriers.length || (canEdit && free.length) ? (
               <span className="flex flex-wrap gap-1.5">
                 {carriers.map((h) => <Button key={h.id} size="xs" variant="outline" onClick={() => onOpenHarness(h.id)}><Cable /> {h.name}</Button>)}
-                {canEdit && free ? (
-                  <>
-                    {near.map((h) => (
-                      <Button key={h.id} size="xs" variant="outline" onClick={() => { onApply([{ op: "set-harness", id: h.id, links: [...h.links, free] }]); onOpenHarness(h.id); }}>
-                        <Plus /> {`Add to ${h.name}`}
-                      </Button>
-                    ))}
-                    <Button size="xs" variant="outline" onClick={() => onNewHarness([free])}><Plus /> Create harness</Button>
-                  </>
-                ) : null}
+                {canEdit ? <HarnessButtons document={document} free={free} without={connection.harnesses} onApply={onApply} onOpenHarness={onOpenHarness} onNewHarness={onNewHarness} /> : null}
               </span>
             ) : <span className="pl-2.5">—</span>}
           </Row>
         ) : null}
         {connection.kind === "link" ? (
           <Row label="Test only"><Switch aria-label="Test only" checked={!!connection.testOnly} disabled={!canEdit} onCheckedChange={(testOnly) => onApply([{ op: "set-link", id, testOnly }])} /></Row>
+        ) : null}
+        {placed ? (
+          <Fact label="Route">
+            Moved
+            {canEdit ? <Button size="xs" variant="ghost" className="ml-1" onClick={() => onApply([{ op: "set-layout", items: { [id]: null } }])}>Reset</Button> : null}
+          </Fact>
         ) : null}
         {/* A link's pins are always joined here. */}
         {connection.kind === "mate" ? (

@@ -68,6 +68,8 @@ export interface SheetWire {
   patched?: boolean;
   /** No path round the bodies: drawn through one, dashed. */
   blocked?: boolean;
+  /** It runs where someone put it. */
+  held?: boolean;
 }
 
 /** A suggested mate, drawn as a ghosted wire until accepted or dismissed. */
@@ -311,14 +313,14 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     ...connections.map((c) => ({ kind: "wire" as const, c, a: portOf(c.a), b: portOf(c.b) })),
     ...(view?.suggestions ?? []).map((c) => ({ kind: "ghost" as const, c, a: pins.get(connectorKey(c.a.occ, c.a.conn)), b: pins.get(connectorKey(c.b.occ, c.b.conn)) })),
   ].filter((p): p is typeof p & { a: Port; b: Port } => p.a != null && p.b != null);
-  const routes = routeAll(placed.map((p) => [p.a, p.b]), walls)
-    .map((found, i) => found ?? { points: route(placed[i].a, placed[i].b), blocked: true });
+  const routes = routeAll(placed.map((p) => [p.a, p.b]), walls, placed.map((p) => (p.kind === "wire" ? document.layout?.[p.c.id]?.route : undefined)))
+    .map((found, i) => found ?? { points: route(placed[i].a, placed[i].b), blocked: true, held: false });
   const marks = marksOf(routes.map((r) => r.points));
 
   const wires: SheetWire[] = [];
   const ghosts: SheetGhost[] = [];
   placed.forEach((p, i) => {
-    const { points, blocked } = routes[i];
+    const { points, blocked, held } = routes[i];
     if (p.kind === "wire") {
       wires.push({
         id: p.c.id,
@@ -329,6 +331,7 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
         pinCount: p.c.pins.length,
         ...(patched.has(p.c.id) ? { patched: true } : {}),
         blocked,
+        held,
       });
     } else ghosts.push({ key: p.c.key, points, mark: marks[i], ambiguous: p.c.ambiguous });
   });

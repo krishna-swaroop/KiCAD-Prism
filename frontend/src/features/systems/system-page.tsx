@@ -286,6 +286,7 @@ export function SystemPage({ user }: { user: User | null }) {
     change({ harness: first, view: null, select: item ? id : null, ...(laid ? { hview: "layout" } : harnessTab(params.get("hview")) === "parts" ? { hview: null } : {}) });
   };
   const newHarness = (links: Stretch[] | null) => { if (links) createHarness(harnessName(document), links); else setCreating(true); };
+  const resetRoutes = (ids: string[]) => copy.apply([{ op: "set-layout", items: Object.fromEntries(ids.map((id) => [id, null])) }]);
   const body = document.bodies?.find((b) => b.id === selected);
   const placedPatch = in3d ? document.patches?.find((p) => p.id === selected) : undefined;
   const sceneItem = scene.scene?.items.find((i) => i.path === selected);
@@ -357,6 +358,7 @@ export function SystemPage({ user }: { user: User | null }) {
             selected={single} several={several} onSelectSeveral={(ids) => select(ids.join(",") || null)} trace={lit} onSelect={select} tool={tool} onTool={setTool} canEdit={canEdit} cancelled={cancelled}
             placing={placing?.name ?? null} onPlace={place} onAdd={() => setAdding(true)}
             onMove={(to) => copy.apply([{ op: "set-layout", items: Object.fromEntries(Object.entries(to).map(([id, at]) => [id, { ...document.layout?.[id], ...at }])) }])}
+            onResetRoutes={resetRoutes} onNewHarness={newHarness}
             onConnect={(kind, a, b) => {
               const id = nextId(kind === "mate" ? "m" : "l", usedIds(document));
               copy.apply([{ op: "connect", id, kind, a, b }]);
@@ -406,7 +408,7 @@ export function SystemPage({ user }: { user: User | null }) {
             ) : placedPatch ? (
               <PlacedPatch patch={placedPatch} document={document} canEdit={canEdit} pointing={pointing?.device === placedPatch.id} onPoint={sceneItem?.model ? (on) => setPointing(on ? { device: placedPatch.id, name: placedPatch.name } : null) : undefined} onApply={copy.apply} onOpen={() => openAll(placedPatch.id)} />
             ) : several.length ? (
-              <SheetManyPanel document={document} ids={several} canEdit={canEdit} onSelect={select} onDelete={() => remove(several)} />
+              <SheetManyPanel document={document} ids={several} canEdit={canEdit} onSelect={select} onApply={copy.apply} onOpenHarness={(id) => openHarness(id)} onNewHarness={newHarness} onDelete={() => remove(several)} />
             ) : (
               <SystemRail record={record} view={view} selected={selected} canEdit={canEdit} onSelect={select}
                 onTrace={(start) => follow({ start, through: [] })} onApply={copy.apply} onDelete={(id) => remove([id])} onOpenHarness={(id) => openHarness(id)} onNewHarness={newHarness}

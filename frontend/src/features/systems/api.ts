@@ -85,6 +85,9 @@ export interface DocumentSubport { id: string; occ: string; conn: string; name: 
 export interface DocumentExport { id: string; name: string; end: ConnectionEnd }
 export interface AcceptedFinding { key: string; note: string; by: string; at: string; fingerprint?: string }
 
+/** A place on the sheet a line runs through, and which way it goes there. */
+export interface Via { x: number; y: number; along: "x" | "y" }
+
 /** Where a block sits on the sheet, and its connectors drawn pin by pin. In a harness, `lx`, `ly` is the place in its layout
  *  and `turn` a bundle's angle to scale, in degrees. */
 export interface ItemLayout {
@@ -94,6 +97,8 @@ export interface ItemLayout {
   lx?: number;
   ly?: number;
   turn?: number;
+  /** What a mate's or link's line runs through, where someone moved it. */
+  route?: Via[];
   /** Where a block's connectors are in the wiring of all harnesses. */
   wiring?: Record<string, { x: number; y: number }>;
 }
