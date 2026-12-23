@@ -84,6 +84,14 @@ pub(super) fn progress(cx: &Context<'_>, wiring: &mut Union, connections: &mut [
             pins: 0,
             wired: 0,
         };
+        if entry.basis == Some("wires") {
+            entry.wired = entry.pins.len();
+            entry.stretches = link.way(cx.document, None).into_iter().map(blank).collect();
+            for stretch in &mut entry.stretches {
+                (stretch.pins, stretch.wired) = (entry.wired, entry.wired);
+            }
+            continue;
+        }
         let pairs = intent(cx, link).map(|(_, _, m)| m).unwrap_or_default();
         if pairs.is_empty() {
             found.extend(link.way(cx.document, None).into_iter().map(blank));

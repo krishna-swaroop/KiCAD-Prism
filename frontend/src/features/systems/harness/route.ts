@@ -157,6 +157,8 @@ function setLinks(draft: Draft, id: string, links: Stretch[]): string | null {
 export function reroute(document: SystemDocument, pins: LinkPin[], id: string, through: Through[], carriers: (string | null)[]): Routed {
   const link = linkOf(document, id)!;
   const draft = new Draft(document);
+  // A link nobody mapped joins what its wires do, which a patch connector needs told.
+  if (!link.mapping && through.length && pins.length) draft.push({ op: "set-mapping", id, mapping: { kind: "pin-map", pinMap: Object.fromEntries(pins.map((p) => [p.a, p.b])) } });
   const old = legsOf(document, link).map((leg) => ({ leg, strands: strandsOf(document, leg, pins) }));
   const used = usedIds(document);
   const made = carriers.map((c) => { if (c !== NEW) return c; const h = nextId("h", used); used.add(h); return h; });

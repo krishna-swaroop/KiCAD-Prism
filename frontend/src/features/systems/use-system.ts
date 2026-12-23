@@ -13,6 +13,7 @@ import { hasUnsaved, workingCopy } from "./working-copy";
 /** A connection's pins joined as the document has them, which the engine may not have answered for yet: the next join
  *  is added to these, so one read from an older view would undo the last. */
 function joinedAs(derived: ViewConnection, { kind, mapping }: Pick<DocumentConnection, "kind" | "mapping">): Partial<ViewConnection> {
+  if (!mapping && derived.basis === "wires") return {};
   const side = (s: "a" | "b") => new Map([...derived.pins.map((p) => p[s]), ...derived.unpaired.filter((u) => u.side === s).map((u) => u.pin)].map((p) => [p.number, p]));
   const [a, b] = [side("a"), side("b")];
   const byNumber = mapping?.kind === "by-number" && derived.pins.length === 0;

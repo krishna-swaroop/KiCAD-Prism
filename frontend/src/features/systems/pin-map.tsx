@@ -208,7 +208,7 @@ export function PinMap({ connection, names, canEdit, onMap, onTrace }: {
               {onTrace ? (
                 <Button variant="ghost" size="icon-xs" className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100" title="Trace" aria-label={`Trace ${own[0]}`} onClick={() => onTrace(own[0])}><Waypoints /></Button>
               ) : null}
-              {canEdit ? (
+              {canEdit && connection.basis !== "wires" ? (
                 <Button variant="ghost" size="icon-xs" className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100" title="Separate" aria-label={`Separate ${span(0)}`}
                   onClick={() => store(Object.fromEntries(Object.entries(current).filter(([n]) => !own.includes(n))))}><X /></Button>
               ) : null}

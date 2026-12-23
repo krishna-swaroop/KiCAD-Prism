@@ -125,3 +125,13 @@ it("gives both halves spare pins, and keeps the pins that have a wire", () => {
   expect(all(more).map((h) => h.ends.find((e) => e.patch)!.pins.length)).toEqual([6, 6]);
   expect(resizeOps(more, "pc1", 2)).toEqual({ error: "C4-3 has a wire" });
 });
+
+it("gives a link nobody mapped the pins its wires join, when one is cut", () => {
+  const document = preview({}, [link("l1", "b"), { op: "add-harness", id: "h1", name: "Main", links: ["l1"] }, add("wires", [{ a: cav("c1", "1"), b: cav("c2", "3") }])]);
+  const h = shown(document);
+  const pins = ["1", "2", "3"].map((number) => ({ number, net: null }));
+  const read = { ...h, ends: h.ends.map((e) => ({ ...e, pins })) } as unknown as ViewHarness;
+  const cut = made(document, patchWires(document, read, read.wires));
+  expect(cut.connections![0].mapping).toEqual({ kind: "pin-map", pinMap: { 1: "3" } });
+  expect(cut.patches![0].pins).toEqual({ 1: [{ link: "l1", pin: "1" }] });
+});

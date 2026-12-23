@@ -151,8 +151,9 @@ pub fn derive(
     let (mut connections, mut union) = mates::connections(&cx, &mut findings);
     harness::join(&cx, &mut union);
     nets::join_inside(&cx, &mut union, false);
-    let nets = nets::nets(&union, &mut connections);
     let mut wiring = harness::wiring(&cx);
+    mates::from_wires(&cx, &mut wiring, &mut connections);
+    let nets = nets::nets(&union, &mut connections);
     let mut harnesses = harness::harnesses(&cx, &mut union, &mut wiring, &nets, &mut findings);
     patches::progress(&cx, &mut wiring, &mut connections);
     let patches = patches::patches(&cx, &mut findings);

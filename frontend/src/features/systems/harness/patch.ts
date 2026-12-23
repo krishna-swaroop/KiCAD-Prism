@@ -112,19 +112,23 @@ export function patchOps(document: SystemDocument, h: ViewHarness, bundle: ViewB
   // Each link's pins take the patch pin their wire has; those with no wire yet take the next.
   const joined = groups(h.wires.filter((w) => !cut.includes(w) && w.a.land !== "open" && w.b.land !== "open").map((w): [string, string] => [placeOf(w.a), placeOf(w.b)]));
   const pins: NonNullable<DocumentPatch["pins"]> = {};
+  // A link nobody mapped joins what its wires do. They are about to be cut, so it takes that as its mapping.
+  const mappings: Op[] = [];
+  const met = groups(h.wires.filter((w) => w.a.land !== "open" && w.b.land !== "open").map((w): [string, string] => [placeOf(w.a), placeOf(w.b)]));
   for (const s of crossing) {
     const [a, b] = endsOf(document, h, s) as [ViewHarness["ends"][number], ViewHarness["ends"][number]];
     const link = linkOf(document, s.link)!;
+    const wired = () => a.pins.flatMap((p) => { const q = b.pins.find((x) => met(`${a.id}/${p.number}`) === met(`${b.id}/${x.number}`)); return q ? [[p.number, q.number]] : []; });
     const mapped = link.mapping?.kind === "pin-map" ? Object.entries(link.mapping.pinMap)
-      : a.pins.filter((p) => b.pins.some((q) => q.number === p.number) || !link.mapping).map((p) => [p.number, p.number]);
+      : link.mapping ? a.pins.filter((p) => b.pins.some((q) => q.number === p.number)).map((p) => [p.number, p.number]) : wired();
+    if (!link.mapping && mapped.length) mappings.push({ op: "set-mapping", id: s.link, mapping: { kind: "pin-map", pinMap: Object.fromEntries(mapped) } });
     // On a patch connector it already passes, a link's pin has that one's number.
     const cavityAt = (end: HarnessEnd, pin: string, mine: string) => (end.patch
       ? Object.entries(document.patches?.find((p) => p.id === end.patch)?.pins ?? {}).find(([, on]) => on.some((x) => x.link === s.link && x.pin === pin))?.[0] : mine);
     for (const [p, q] of mapped) {
       const [x, y] = [cavityAt(a, p, p), cavityAt(b, p, q)];
       const wire = cut.find((w) => pinOf.has(w.id) && [w.a, w.b].some((e) => x !== undefined && joined(placeOf(e)) === joined(`${a.id}/${x}`)))
-        ?? (link.mapping ? cut.find((w) => pinOf.has(w.id) && [w.a, w.b].some((e) => y !== undefined && joined(placeOf(e)) === joined(`${b.id}/${y}`))) : undefined);
-      if (!wire && !link.mapping) continue;
+        ?? cut.find((w) => pinOf.has(w.id) && [w.a, w.b].some((e) => y !== undefined && joined(placeOf(e)) === joined(`${b.id}/${y}`)));
       const pin = wire ? pinOf.get(wire.id)! : String((cavity += 1));
       (pins[pin] ??= []).push({ link: s.link, pin: p });
     }
@@ -168,6 +172,7 @@ export function patchOps(document: SystemDocument, h: ViewHarness, bundle: ViewB
   const left = (own.cables ?? []).filter((c) => uses([...(own.wires ?? [])]).has(c.id) && !uses(nearWires).has(c.id));
   const facing = (id: string): Through => { const [a] = endsOf(document, h, crossing.find((s) => s.link === id)!); return { patch, half: isFar(a!.id) ? "b" : "a" }; };
   const ops: Op[] = [
+    ...mappings,
     { op: "add-patch", id: patch, name: patchName(document, patch), pinCount: Math.max(1, cavity) },
     ...crossing.map((s): Op => {
       const through = [...(linkOf(document, s.link)!.through ?? [])];

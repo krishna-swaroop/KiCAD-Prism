@@ -2,11 +2,12 @@
 
 use super::findings::Findings;
 use super::geometry::geometry_map;
+use super::harness::point_at;
 use super::nets::Union;
 use super::{Context, datum, is_reserved, listed, node};
 use crate::connector::{Connector, Pin};
 use crate::document::{AuthoredMapping, Connection, End};
-use crate::harness::designator;
+use crate::harness::{HarnessEnd, designator};
 use crate::names::{Called, same_name};
 use crate::out::{ConnectionOut, PairOut, PinRow, ProposedPair, Severity, Unpaired};
 use crate::sources::Part;
@@ -187,6 +188,73 @@ pub(super) fn intent<'a>(
         .as_ref()
         .map(|m| authored_rows(m, &a, &b, &link.kind));
     Some((a, b, mapping.unwrap_or_default()))
+}
+
+/// A link nobody gave a mapping joins what the wires of its harness do: they were laid without
+/// one, so they are all there is to say which pin goes to which. `wiring` holds what the wires
+/// join. A link that goes through a patch connector needs a mapping to have pins there.
+pub(super) fn from_wires(cx: &Context<'_>, wiring: &mut Union, connections: &mut [ConnectionOut]) {
+    for entry in connections {
+        let link = cx.document.connections.iter().find(|c| c.id == entry.id);
+        let Some(link) = link.filter(|c| c.kind == "link" && c.mapping.is_none()) else {
+            continue;
+        };
+        let carrier = cx.document.harnesses_of(&link.id).next();
+        let (Some(harness), true) = (carrier, link.through.is_empty()) else {
+            continue;
+        };
+        let Some((ca, cb, _)) = intent(cx, link) else {
+            continue;
+        };
+        let end = |on: &End| {
+            let here = |e: &&HarnessEnd| {
+                e.occ.as_deref() == Some(on.occ.as_str())
+                    && e.conn.as_deref() == Some(on.conn.as_str())
+            };
+            harness.ends.iter().find(here)
+        };
+        let (Some(a), Some(b)) = (end(&link.a), end(&link.b)) else {
+            continue;
+        };
+        let mut met: HashMap<String, &Pin> = HashMap::new();
+        for pin in &cb.pins {
+            let root = wiring.find(&point_at(harness, &b.id, &pin.number));
+            met.entry(root).or_insert(pin);
+        }
+        for pin in &ca.pins {
+            let root = wiring.find(&point_at(harness, &a.id, &pin.number));
+            if let Some(far) = met.get(&root) {
+                entry.pins.push(PinRow {
+                    a: pin.into(),
+                    b: (*far).into(),
+                    net: node(&link.a.occ, &link.a.conn, pin),
+                });
+            }
+        }
+        if entry.pins.is_empty() {
+            continue;
+        }
+        let taken = |side: &str, number: &str| {
+            let on = |row: &PinRow| {
+                if side == "a" {
+                    row.a.number == number
+                } else {
+                    row.b.number == number
+                }
+            };
+            entry.pins.iter().any(on)
+        };
+        entry.unpaired.retain(|u| !taken(u.side, &u.pin.number));
+        entry
+            .proposed
+            .retain(|p| !taken("a", &p.a.number) && !taken("b", &p.b.number));
+        entry.status = if entry.unpaired.is_empty() {
+            "mapped"
+        } else {
+            "partial"
+        };
+        entry.basis = Some("wires");
+    }
 }
 
 /// The pin pairs whose names agree, as pin numbers.

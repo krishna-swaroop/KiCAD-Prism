@@ -1005,3 +1005,40 @@ fn the_halves_of_a_patch_connector_are_apart_until_plugged_in() {
         }
     }
 }
+
+#[test]
+fn the_wires_of_a_link_without_a_mapping_say_which_pins_it_joins() {
+    let doc = done(
+        &base(),
+        &json!([{ "op": "set-mapping", "id": "l1", "mapping": null }]),
+    );
+    let bare = view(&doc);
+    let link = bare
+        .connections
+        .iter()
+        .find(|c| c.id == "l1")
+        .expect("the link");
+    assert_eq!((link.status, link.basis, link.wired), ("unmapped", None, 0));
+
+    let wire = json!([{ "id": "w1", "a": { "at": "c1", "cavity": "1" }, "b": { "at": "c2", "cavity": "3" } }]);
+    let wired = view(&done(&doc, &json!([add("wires", &wire)])));
+    let link = wired
+        .connections
+        .iter()
+        .find(|c| c.id == "l1")
+        .expect("the link");
+    let pins: Vec<_> = link
+        .pins
+        .iter()
+        .map(|p| (p.a.number.as_str(), p.b.number.as_str()))
+        .collect();
+    assert_eq!(pins, [("1", "3")]);
+    assert_eq!((link.basis, link.wired), (Some("wires"), 1));
+    assert_eq!((link.stretches[0].pins, link.stretches[0].wired), (1, 1));
+    let free = |side: &str, pin: &str| {
+        link.unpaired
+            .iter()
+            .any(|u| u.side == side && u.pin.number == pin)
+    };
+    assert!(!free("a", "1") && !free("b", "3") && free("b", "1"));
+}
