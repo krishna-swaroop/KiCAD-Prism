@@ -245,15 +245,21 @@ ANSWERS: dict[str, Any] = {
 }
 
 
-def answer(fact: readiness.MissingFact, facts: BoardFacts) -> list[dict[str, Any]]:
-    """The fact's patch with every ``null`` replaced, using nothing but the report and ``ANSWERS``."""
+def answer(fact: readiness.MissingFact, facts: BoardFacts, document: dict[str, Any]) -> list[dict[str, Any]]:
+    """The fact's patch with every ``null`` replaced, using nothing but the report, the setup and ``ANSWERS``."""
 
     answers = dict(ANSWERS)
     model = any(operation.path.startswith("/components/") for operation in fact.patch)
     answers["source"] = "override" if model else "datasheet"
     if any(field.name == "positive" for field in fact.fields):
         net = next(field.meaning for field in fact.fields if field.name == "positive").split(" on ")[1].split(",")[0]
-        ref = facts.net_pads[net][0].partition(".")[0]
+        on_net = list(facts.net_pads[net])
+        if any(operation.path.startswith("/loads/") for operation in fact.patch):
+            # another part than the source's: on the same pins its current would never cross the board
+            sources = {item["terminal"] for item in document["sources"]}
+            fed = {pin.split(":", 1)[1] for item in document["terminals"] if item["id"] in sources for pin in item["positive"]}
+            on_net = [pad for pad in reversed(on_net[1:]) if pad not in fed]
+        ref = on_net[0].partition(".")[0]
         pads = [pad for pad in facts.pad_nets if pad.startswith(ref + ".")]
         answers |= {"component": f"main:{ref}", "positive": [f"main:{pad}" for pad in pads if facts.pad_nets[pad] == net],
                     "reference": [f"main:{pad}" for pad in pads if facts.pad_nets[pad] == "GND"]}
@@ -297,10 +303,9 @@ class ReadinessTest(unittest.TestCase):
                     report = self.read(document, facts)
                     if not report.missing:
                         break
-                    operations = [item.model_dump() for item in report.prepare]
+                    document = apply_patch(document, [item.model_dump() for item in report.prepare])
                     for fact in report.missing:
-                        operations += answer(fact, facts)
-                    document = apply_patch(document, operations)
+                        document = apply_patch(document, answer(fact, facts, document))
                     document = derivation.derive(SimSetup.model_validate(document).document(), facts)
                 self.assertEqual([fact.key for fact in report.missing], [])
                 self.assertEqual({key: value for key, value in self.status(report).items() if value != "ready"},
@@ -389,6 +394,16 @@ class ReadinessTest(unittest.TestCase):
         report = self.read(document, small_board())
         self.assertNotIn("loads/j2/current_a", [item.key for item in report.missing])
         self.assertEqual(report.unconfirmed, ["loads/u1/current_a"])
+
+    def test_a_load_on_its_sources_pins_is_refused(self) -> None:
+        def codes(document: dict[str, Any]) -> list[str]:
+            return [item.code for item in validation.validate(SimSetup.model_validate(document), small_board())]
+
+        document = small_setup()
+        self.assertNotIn("load-on-source-pins", codes(document))
+        load = document["loads"][0]
+        load["terminal"] = next(item["terminal"] for item in document["sources"] if item["rail"] == load["rail"])
+        self.assertIn("load-on-source-pins", codes(document))
 
     def test_a_broken_reference_blocks_the_question_it_touches(self) -> None:
         document = {**small_setup(), "part_facts": {"main:U99": {"dissipation_w": 1}}, "thermal_environment": ENVIRONMENT}

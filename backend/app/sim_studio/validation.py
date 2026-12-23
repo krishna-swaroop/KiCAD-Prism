@@ -133,6 +133,19 @@ def _on_rail(kind: str, owner: str, path: str, terminal: str, rail: str,
                      f"{owner}: terminal {terminal!r} has positive pads on {', '.join(stray)}, not on rail {rail!r} ({net}).")
 
 
+def _loads_at_a_source(setup: SimSetup, issues: _Issues) -> None:
+    """A load on the very pins that feed its rail: none of its current crosses the board, so there is nothing to solve."""
+
+    pins = {terminal.id: set(terminal.positive) for terminal in setup.terminals}
+    for position, load in enumerate(setup.loads):
+        own = pins.get(load.terminal)
+        for source in setup.sources:
+            if own and source.rail == load.rail and own <= pins.get(source.terminal, set()):
+                issues.error("load-on-source-pins", f"/loads/{position}/terminal",
+                             f"Load {load.id!r} sits on the pins that feed its rail ({', '.join(sorted(own))}), so its current "
+                             "never crosses the board. Put the source on the part that supplies the rail, or remove the load.")
+
+
 def validate(setup: SimSetup, facts: BoardFacts) -> list[SetupIssue]:
     issues = _Issues()
     _duplicate_ids(setup, issues)
@@ -146,6 +159,7 @@ def validate(setup: SimSetup, facts: BoardFacts) -> list[SetupIssue]:
         if source.sense_terminal and source.sense_terminal not in terminals:
             issues.error("unknown-terminal", f"/sources/{position}/sense_terminal",
                          f"Source {source.id!r} senses at {source.sense_terminal!r}, which is not defined.")
+    _loads_at_a_source(setup, issues)
     source_ids = {source.id for source in setup.sources}
     for position, converter in enumerate(setup.converters):
         if (converter.kind or "switching") == "switching" and converter.efficiency is None:
