@@ -272,6 +272,22 @@ class ReadinessTest(unittest.TestCase):
                 errors = [item for item in validation.preflight(SimSetup.model_validate(document), facts) if item.severity == "error"]
                 self.assertEqual(errors, [])
 
+    def test_every_fact_belongs_to_an_element_the_canvas_draws(self) -> None:
+        """A converter's output source is not drawn: its facts, and its inductor's rating, belong to the converter."""
+
+        facts = board("rs-cynthion")
+        inferred = power_tree.infer(facts).document()
+        tree = {**drafting.draft("dc-drop", "Nodes", facts), **{name: inferred[name] for name in ("rails", "terminals", "sources", "loads", "converters")}}
+        buck = small_setup()
+        next(item for item in buck["terminals"] if item["id"] == "u5-2")["positive"] = ["main:L1.2"]
+        rating = next(fact for fact in self.read(buck, small_board()).missing if fact.key == "part_facts/main:L1/max_current_a")
+        self.assertEqual(rating.node, "converter:u5")
+        for document, on in ((buck, small_board()), (tree, facts)):
+            outputs = {item["output_source"] for item in document["converters"]}
+            drawn = {"board"} | {f"{name[:-1]}:{item['id']}" for name in ("rails", "loads", "converters", "sources")
+                                 for item in document[name] if item["id"] not in outputs}
+            self.assertEqual({fact.node for fact in self.read(document, on).missing} - drawn, set())
+
     def test_each_question_says_what_it_lacks(self) -> None:
         report = self.read(small_setup(), small_board())
         facts = {item.key: item for item in report.missing}

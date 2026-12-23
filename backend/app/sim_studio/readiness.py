@@ -406,15 +406,18 @@ class _Reader:
 
         found: dict[str, str] = {}
         terminals = {terminal.id: terminal for terminal in self.setup.terminals}
+        # A converter's output has no element of its own on the canvas.
+        outputs = {converter.output_source: f"converter:{converter.id}" for converter in self.setup.converters}
         for kind, items in (("source", self.setup.sources), ("load", self.setup.loads)):
             for item in items:
                 if item.component and self.connector(item.component):
-                    found.setdefault(item.component, f"{kind}:{item.id}")
+                    node = outputs.get(item.id) if kind == "source" else None
+                    found.setdefault(item.component, node or f"{kind}:{item.id}")
         for source in self.setup.sources:
             for pin in getattr(terminals.get(source.terminal), "positive", []):
                 board, part, _ = split_pin_ref(pin)
                 if _prefix(part) == "L":
-                    found.setdefault(f"{board}:{part}", f"source:{source.id}")
+                    found.setdefault(f"{board}:{part}", outputs.get(source.id, f"source:{source.id}"))
         return found
 
     # -------------------------------------------------------------- the report
