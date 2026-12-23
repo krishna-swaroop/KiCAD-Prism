@@ -73,7 +73,15 @@ jobs:
       - name: Build
         env:
           ARGS: ${{ matrix.args }}
-        run: pipx run --spec "maturin[zig]==1.9.6" maturin build --release --locked --out dist $ARGS
+        # Activated, not `pipx run`: maturin finds zig through the `python3` on PATH.
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/build"
+          bin="$RUNNER_TEMP/build/bin"
+          [ -d "$bin" ] || bin="$RUNNER_TEMP/build/Scripts"
+          . "$bin/activate"
+          python -m pip install --quiet "maturin[zig]==1.9.6"
+          maturin build --release --locked --out dist $ARGS
 
       - name: Test the wheel
         run: |
