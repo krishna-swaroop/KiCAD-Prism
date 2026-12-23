@@ -17,6 +17,7 @@ pub mod connector;
 pub mod derive;
 pub mod document;
 pub mod harness;
+pub mod names;
 pub mod ops;
 pub mod out;
 pub mod patch;
@@ -37,5 +38,5 @@ use sources::Sources;
 pub fn view(document: &Document, sources: &Sources) -> View {
     let interfaces = sources::interfaces(document, sources);
     let candidates = sources::candidates(document, sources);
-    derive::derive(document, &interfaces, &sources.catalog, &candidates)
+    derive::derive(document, &interfaces, sources, &candidates)
 }

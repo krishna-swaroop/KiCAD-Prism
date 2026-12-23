@@ -37,7 +37,7 @@ import { clearSpot } from "./sheet/rules";
 import { sheetGeometry, type Point } from "./sheet/geometry";
 import { sourceUrl, SystemRail } from "./system-rail";
 import { SystemSheet, type SheetTool } from "./system-sheet";
-import { harnessTrace, readTraceParams, sheetTrace, withTrace, type TraceRequest } from "./trace";
+import { findingTrace, harnessTrace, readTraceParams, sheetTrace, withTrace, type TraceRequest } from "./trace";
 import { TracePanel } from "./trace-panel";
 import { useSystem, useTrace } from "./use-system";
 import { preview } from "./working-copy";
@@ -342,7 +342,7 @@ export function SystemPage({ user }: { user: User | null }) {
             }}
             onDelete={remove} fitRequest={fit} zoomRequest={zoom} onFit={() => setFit((n) => n + 1)} />
           )}
-          <ProblemsPanel findings={harness ? view.findings.filter((f) => f.items.some((i) => i.split("/")[0] === harness.id)) : view.findings} canEdit={canEdit} onShow={show} onApply={copy.apply} />
+          <ProblemsPanel findings={harness ? view.findings.filter((f) => f.items.some((i) => i.split("/")[0] === harness.id)) : view.findings} canEdit={canEdit} onShow={(items) => { const net = findingTrace(items); if (net) follow(net); else show(items[0]); }} onApply={copy.apply} />
         </div>
         <ResizablePanel side="right" storageKey="prism.system.rail" defaultWidth={340} minWidth={280} maxWidth={640} aria-label="Selection"
           className="bg-card">

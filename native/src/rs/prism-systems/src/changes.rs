@@ -266,7 +266,7 @@ fn touched_wires(document: &Document, occ: &str, diff: &InterfaceDiff) -> Vec<St
 pub fn review(document: &Document, sources: &Sources, occurrence: Option<&str>) -> Vec<Change> {
     let interfaces = sources::interfaces(document, sources);
     let candidates = sources::candidates(document, sources);
-    let before = derive(document, &interfaces, &sources.catalog, &candidates);
+    let before = derive(document, &interfaces, sources, &candidates);
     let mut items = Vec::new();
     for (occ_id, candidate) in &candidates {
         if occurrence.is_some_and(|o| o != occ_id) {
@@ -280,7 +280,7 @@ pub fn review(document: &Document, sources: &Sources, occurrence: Option<&str>) 
         let after = derive(
             &candidate_doc,
             &after_interfaces,
-            &sources.catalog,
+            sources,
             &sources::candidates(&candidate_doc, sources),
         );
         let source = after_interfaces.get(occ_id.as_str());

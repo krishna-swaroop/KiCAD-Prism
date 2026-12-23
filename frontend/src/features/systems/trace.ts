@@ -33,6 +33,12 @@ export function withTrace(params: URLSearchParams, request: TraceRequest | null)
   return next;
 }
 
+/** The trace of the net a finding is about, when it is about one: the engine lists a pin on it, `obc/J24/1`. */
+export function findingTrace(items: string[]): TraceRequest | null {
+  const [, at, conn, pin] = items.map((item) => /^([^/]+)\/(.+)\/([^/]+)$/.exec(item)).find(Boolean) ?? [];
+  return at ? { start: { at, conn, pin }, through: [] } : null;
+}
+
 /** What is written on the wire or patch connector pin a trace starts from: `H1-W7`, `PC1 12`. */
 export function itemName(item: string, patches: SystemDocument["patches"]): string {
   const at = item.indexOf("/");

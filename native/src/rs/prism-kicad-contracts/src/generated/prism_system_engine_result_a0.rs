@@ -2925,7 +2925,7 @@ pub struct SystemExported {
 ///      "type": "string"
 ///    },
 ///    "items": {
-///      "description": "The ids it concerns, sorted.",
+///      "description": "The ids it concerns, sorted; about a net, also one pin on it as `occurrence/connector/pin`.",
 ///      "type": "array",
 ///      "items": {
 ///        "type": "string"
@@ -2959,7 +2959,7 @@ pub struct SystemFinding {
     pub severity: SystemSeverity,
     ///What is wrong.
     pub message: ::std::string::String,
-    ///The ids it concerns, sorted.
+    ///The ids it concerns, sorted; about a net, also one pin on it as `occurrence/connector/pin`.
     pub items: ::std::vec::Vec<::std::string::String>,
     ///What resolves it; null when only the user can.
     pub action: ::std::option::Option<SystemAction>,

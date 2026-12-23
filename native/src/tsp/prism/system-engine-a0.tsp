@@ -1096,7 +1096,7 @@ model SystemFinding {
   /** What is wrong. */
   message: string;
 
-  /** The ids it concerns, sorted. */
+  /** The ids it concerns, sorted; about a net, also one pin on it as `occurrence/connector/pin`. */
   items: string[];
 
   /** What resolves it; null when only the user can. */

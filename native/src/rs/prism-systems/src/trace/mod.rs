@@ -169,7 +169,7 @@ fn graph(
     items: bool,
 ) -> Graph {
     let interfaces = sources::interfaces(document, sources);
-    let view = derive(document, &interfaces, &sources.catalog, &BTreeMap::new());
+    let view = derive(document, &interfaces, sources, &BTreeMap::new());
     Graph::new(&Level::from(&view), sources, packages, through, items)
 }
 

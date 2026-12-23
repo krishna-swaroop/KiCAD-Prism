@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { connectionName, type SystemDocument, type TraceSegment } from "./api";
-import { boardUrl, itemName, readTraceParams, sheetTrace, traceTree, withTrace } from "./trace";
+import { boardUrl, findingTrace, itemName, readTraceParams, sheetTrace, traceTree, withTrace } from "./trace";
 
 const via = (id: string, path = "") => ({ id, kind: "mate" as const, path, harness: null });
 const pin = (conn: string, number: string, to: [number, string, string, ReturnType<typeof via>][] = []) => ({
@@ -62,4 +62,9 @@ it("opens a hop on its part, with its net, at the pinned commit", () => {
   expect(url.pathname).toBe("/project/p%201");
   expect(Object.fromEntries(url.searchParams)).toEqual({ section: "visualizers", tab: "sch", commit: "abc", sel: "J2", nets: "%2FCAN_P" });
   expect(connectionName("m1")).toBe("M1");
+});
+
+it("opens the net a finding is about from the pin it lists, and nothing for a harness's wire", () => {
+  expect(findingTrace(["a", "a/J1/B16", "b"])).toEqual({ start: { at: "a", conn: "J1", pin: "B16" }, through: [] });
+  expect(findingTrace(["h1", "h1/w3", "m2"])).toBeNull();
 });

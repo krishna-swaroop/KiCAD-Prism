@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronUp, Zap } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,19 +15,24 @@ const GROUPS: { severity: Severity; one: string; many: string; variant: "destruc
   { severity: "info", one: "note", many: "notes", variant: "info" },
 ];
 
+/** Wrong on the board, not only in the drawing: these come first. */
+const electrical = (f: ViewFinding) => f.code.startsWith("electrical.");
+
 /** The engine names connections by id; people read M3, L12. */
 const readable = (f: ViewFinding) => f.message.replace(/^([ml]\d+)(?=:)/, connectionName);
 
 /** Everything the engine found, worst first. A row selects what it is about and brings it into view. */
 export function ProblemsPanel({ findings, canEdit, onShow, onApply }: {
-  findings: ViewFinding[]; canEdit: boolean; onShow: (id: string) => void; onApply: (ops: Op[]) => void;
+  findings: ViewFinding[]; canEdit: boolean; onShow: (items: string[]) => void; onApply: (ops: Op[]) => void;
 }) {
-  const [shown, setShown] = useState<Severity | "accepted" | null>(null);
+  const [shown, setShown] = useState<Severity | "electrical" | "accepted" | null>(null);
   const [accepting, setAccepting] = useState<string | null>(null);
   const [note, setNote] = useState("");
-  const open = findings.filter((f) => !f.accepted);
+  const all = findings.filter((f) => !f.accepted);
+  const wrong = all.filter(electrical);
+  const open = [...wrong, ...all.filter((f) => !electrical(f))];
   const accepted = findings.filter((f) => f.accepted);
-  const rows = shown === "accepted" ? accepted : open.filter((f) => f.severity === shown);
+  const rows = shown === "accepted" ? accepted : shown === "electrical" ? wrong : open.filter((f) => f.severity === shown);
   const toggle = (value: typeof shown) => setShown(shown === value ? null : value);
   const accept = (finding: ViewFinding) => {
     if (!note.trim()) return;
@@ -47,6 +52,11 @@ export function ProblemsPanel({ findings, canEdit, onShow, onApply }: {
             </Button>
           );
         })}
+        {wrong.length > 0 ? (
+          <Button variant={shown === "electrical" ? "secondary" : "ghost"} size="xs" aria-pressed={shown === "electrical"} onClick={() => toggle("electrical")}>
+            <Zap />{`${wrong.length} electrical`}
+          </Button>
+        ) : null}
         {accepted.length > 0 ? (
           <Button variant={shown === "accepted" ? "secondary" : "ghost"} size="xs" aria-pressed={shown === "accepted"} onClick={() => toggle("accepted")}>
             {`${accepted.length} accepted`}
@@ -63,7 +73,7 @@ export function ProblemsPanel({ findings, canEdit, onShow, onApply }: {
         <ul className="max-h-56 overflow-y-auto border-t py-1">
           {rows.map((f) => (
             <li key={f.key} className="flex items-center gap-2 px-3 py-0.5 text-xs hover:bg-accent">
-              <button type="button" disabled={!f.items.length} onClick={() => onShow(f.items[0])} className="min-w-0 flex-1 truncate py-1 text-left" title={readable(f)}>
+              <button type="button" disabled={!f.items.length} onClick={() => onShow(f.items)} className="min-w-0 flex-1 truncate py-1 text-left" title={readable(f)}>
                 {readable(f)}
                 {f.accepted ? <span className="ml-2 text-muted-foreground">{(f.accepted as { note?: string }).note}</span> : null}
               </button>

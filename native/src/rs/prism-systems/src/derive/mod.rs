@@ -7,6 +7,7 @@
 //! of each occurrence's local nets through the mapped pins; exports with the
 //! pins each exposes; and findings, each with a stable key.
 
+mod electrical;
 mod exports;
 mod findings;
 pub mod geometry;
@@ -22,7 +23,7 @@ pub mod suggestions;
 use crate::connector::{Connector, Datum, Owner, Pin};
 use crate::document::{Document, Source};
 use crate::out::{ConnectorOut, OccurrenceOut, PartRef, Severity, View};
-use crate::sources::{Catalog, Interface, Interfaces, Part, Status};
+use crate::sources::{Catalog, Interface, Interfaces, Part, Sources, Status};
 use crate::text::{connected, prefix, py_str, token};
 use findings::Findings;
 pub(crate) use harness::point;
@@ -132,13 +133,13 @@ pub fn node(occ: &str, conn: &str, pin: &Pin) -> String {
 pub fn derive(
     document: &Document,
     interfaces: &Interfaces,
-    catalog: &Catalog,
+    sources: &Sources,
     changes: &BTreeMap<String, Source>,
 ) -> View {
     let cx = Context {
         document,
         interfaces,
-        catalog,
+        catalog: &sources.catalog,
     };
     let mut findings = Findings::new(&document.accepted_findings);
     let occurrences = document
@@ -158,6 +159,7 @@ pub fn derive(
     let places = place::places(&cx, &connections);
     let exports = exports::exports(&cx, union, &mut findings);
     board_safety_findings(&cx, &mut findings);
+    electrical::check(&cx, sources, &nets, &harnesses, &mut findings);
     parts::unresolved(&cx, &mut findings);
     let subport_suggestions = subports::suggestions(&cx);
     let suggestions = suggestions::suggestions(&cx);

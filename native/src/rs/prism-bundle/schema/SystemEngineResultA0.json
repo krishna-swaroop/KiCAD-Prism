@@ -1659,7 +1659,7 @@
                     "items": {
                         "type": "string"
                     },
-                    "description": "The ids it concerns, sorted."
+                    "description": "The ids it concerns, sorted; about a net, also one pin on it as `occurrence/connector/pin`."
                 },
                 "action": {
                     "anyOf": [
