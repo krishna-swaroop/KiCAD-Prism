@@ -281,6 +281,9 @@ export interface ConverterLoop {
     shares_with_parts: boolean;
     /** Of the copper, the parts standing as shorts. */
     impedance: LoopImpedance[];
+    /** The power tree's limit; without one the loop is not judged. */
+    limit_h?: number;
+    verdict?: Verdict;
     switch_node_area_m2?: number;
     left_out_capacitors?: string[];
     field_paths?: string[];

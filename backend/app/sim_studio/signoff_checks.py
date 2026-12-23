@@ -18,8 +18,8 @@ Summary = Mapping[str, Any]
 #: The engines' word for a verdict nobody could give.
 _VERDICTS: dict[Any, Verdict] = {"pass": "pass", "fail": "fail"}
 
-#: Not a gap anybody can fill: nothing on the tree, or in a datasheet, says how large a loop may be.
-NO_LIMIT = "Solved. A loop's inductance has no limit to be judged by."
+#: Not a gap: the limit is optional, and a loop without one is only shown.
+NO_LIMIT = "Solved. The tree gives this converter's loop no limit."
 OLD_RESULT = "This run was made before Prism judged DC drop. Run it again."
 
 
@@ -242,10 +242,20 @@ def _thermal(summary: Summary, document: Mapping[str, Any], subject: Subject) ->
 
 
 def _converter_layout(summary: Summary, subject: Subject) -> Judgement:
-    """Never a verdict: whether the converter's loop was solved, or why nothing is known of it."""
+    """The converter's loops, one per phase, against its limit when the tree gives one."""
 
-    solved = any(item.get("converter") == subject.converter for item in summary.get("converters") or [])
-    return Judgement(reason=NO_LIMIT if solved else "The run did not solve this converter's loop.")
+    solved = [item for item in summary.get("converters") or [] if item.get("converter") == subject.converter]
+    if not solved:
+        return Judgement(reason="The run did not solve this converter's loop.")
+    if all(_number(item, "limit_h") is None for item in solved):
+        return Judgement(reason=NO_LIMIT)
+    inductance = {item["loop"]: _number(item, "high_frequency_inductance_h") for item in summary.get("loops") or []}
+    tally = _Tally()
+    for item in solved:
+        limit, now = _number(item, "limit_h"), inductance.get(item["loop"])
+        tally.add(item.get("verdict"), Margin(value=limit - now, unit="H", pct=_share(now, limit), of=item["loop"])
+                  if limit is not None and now is not None else None)
+    return tally.judgement()
 
 
 def judge(summary: Summary, analysis: Mapping[str, Any], document: Mapping[str, Any], subject: Subject) -> Judgement:

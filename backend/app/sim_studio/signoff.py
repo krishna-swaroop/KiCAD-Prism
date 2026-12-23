@@ -29,7 +29,7 @@ _WHOLE_BOARD = frozenset({"thermal", "converter-layout"})
 _ENDED = frozenset({"succeeded", "failed", "cancelled"})
 
 NOT_COVERED = [
-    "The loop of each switching converter is solved and listed, but no limit exists to pass or fail it by.",
+    "The loop of a switching converter is judged only when the tree gives its inductance a limit; otherwise it is solved and listed.",
     "Current ratings of parts are listed, but no check compares them with the current through the part yet.",
     "Fault currents, fabrication tolerances and assembly variants are not checked.",
 ]
@@ -352,7 +352,7 @@ def read_with_answers(document: Mapping[str, Any], board: BoardFacts, readiness:
     rows = reader.rows(("board", board.board_id))
     missing = reader.needed()
     # A part's electrical checks are within its rail's; its temperature and its loop are its own. A loop that was solved
-    # has nothing left to answer, so it does not hold back a pass; one that was not still does.
+    # and has no limit is not a gap, so it does not hold back a pass; one that was not solved does.
     counted = [check for row in rows for check in row.checks
                if (row.kind in ("board", "rail") or check.question in _WHOLE_BOARD) and not (check.state == "not_judged" and check.reason == NO_LIMIT)]
     state, counts = _overall(counted, missing, reader.over_rated)

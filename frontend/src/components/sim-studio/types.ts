@@ -79,6 +79,8 @@ export interface Converter {
     quiescent_current_a?: number;
     /** Switching converters: the frequency the hot loop is judged at. */
     switching_hz?: number;
+    /** Switching converters: the most inductance the hot loop's copper may have. Absent: the loop is not judged. */
+    max_loop_inductance_h?: number;
     /** How its input current changes when the output load steps. */
     input_step?: LoadStep;
 }

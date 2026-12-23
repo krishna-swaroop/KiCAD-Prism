@@ -184,6 +184,7 @@
       "kind": "switching",
       "efficiency": 0.92,
       "switching_hz": 1000000.0,
+      "max_loop_inductance_h": 1.5e-09,
       "input_step": {
         "amplitude_a": 0.4,
         "rise_time_s": 0.00002

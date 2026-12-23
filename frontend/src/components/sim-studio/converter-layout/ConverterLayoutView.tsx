@@ -24,7 +24,7 @@ import { MissingLinks, VerdictBadge } from "../suite/verdict";
 import type { LoopInductanceAnalysis, MissingFact, SetupReadiness, SimSetup } from "../types";
 
 import { LoopCapacitors } from "./loop-capacitors";
-import { densityPath, findingsOf, leaf, loopRows, mainCapacitor, mainLayer, pathOf, shareAt, viasOf, type LoopResult, type LoopRow } from "./loop-model";
+import { densityPath, findingsOf, leaf, limitFact, loopRows, mainCapacitor, mainLayer, pathOf, shareAt, viasOf, type LoopResult, type LoopRow } from "./loop-model";
 import { ShareChart } from "./share-chart";
 
 type Row = AnalysisRow<LoopInductanceAnalysis, LoopResult>;
@@ -76,8 +76,9 @@ function LoopsResult(props: SuiteViewProps & { row: Row }) {
             <div className="flex min-w-0 flex-1 flex-col">
                 <RunBar title={shown?.name ?? TITLE} shown={run} revision={revision} busy={running || isBusy(row.run)} canRun={canMutate} onRun={() => void onRun(row.analysis.id)}>
                     {shown?.loop && <Headline row={shown} />}
-                    <VerdictBadge verdict="unjudged" />
-                    {gaps.length ? <MissingLinks facts={gaps} onFact={onFact} /> : shown?.loop && <span className="text-muted-foreground">No limit exists for a loop</span>}
+                    <VerdictBadge verdict={shown?.loop?.verdict ?? "unjudged"} />
+                    {shown?.loop?.limit_h !== undefined && <span className="tabular-nums text-muted-foreground">Limit {formatHenry(shown.loop.limit_h)}</span>}
+                    <MissingLinks facts={gaps.length || !shown?.loop || shown.loop.limit_h !== undefined ? gaps : [limitFact(shown.converter)]} onFact={onFact} />
                 </RunBar>
                 {row.run?.status === "failed" && <div className="p-2"><RunFailure run={row.run} /></div>}
                 {shown?.loop

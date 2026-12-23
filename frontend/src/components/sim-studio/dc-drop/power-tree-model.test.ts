@@ -126,15 +126,17 @@ describe("power-tree model", () => {
         expect(state.setup.provenance?.["loads/u1-3v3/step"]).toEqual({ source: "user" });
     });
 
-    it("drops the efficiency and switching frequency of a regulator that becomes linear", () => {
+    it("drops the switching facts of a regulator that becomes linear", () => {
         const b = board();
         let { state } = addElement(blank(), b, "rail", { net: "+12V" });
         ({ state } = addElement(state, b, "rail", { net: "+3V3" }));
-        const added = addElement(state, b, "converter", { component: "U5", input_rail: "12v", output_rail: "3v3", values: { efficiency: 0.9, switching_hz: 5e5 } });
+        const added = addElement(state, b, "converter", { component: "U5", input_rail: "12v", output_rail: "3v3", values: { efficiency: 0.9, switching_hz: 5e5, max_loop_inductance_h: 1.5e-9 } });
+        expect(added.state.setup.converters[0].max_loop_inductance_h).toBe(1.5e-9);
         ({ state } = updateElement(added.state, b, added.node, { values: { converter_kind: "linear" } }));
         expect(state.setup.converters[0]).not.toHaveProperty("efficiency");
         expect(state.setup.converters[0]).not.toHaveProperty("switching_hz");
-        expect(Object.keys(state.setup.provenance ?? {}).filter((key) => /efficiency|switching/.test(key))).toEqual([]);
+        expect(state.setup.converters[0]).not.toHaveProperty("max_loop_inductance_h");
+        expect(Object.keys(state.setup.provenance ?? {}).filter((key) => /efficiency|switching|loop/.test(key))).toEqual([]);
     });
 
     it("takes an inferred tree's part facts and sources under the ids they get here", () => {

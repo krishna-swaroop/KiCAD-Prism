@@ -223,7 +223,7 @@ class _Reader:
         for converter in self.document.get("converters") or []:
             if converter["id"] not in named:
                 continue
-            self.take("converters", converter, ("component", "kind", "input_rail", "output_source", "switching_hz"))
+            self.take("converters", converter, ("component", "kind", "input_rail", "output_source", "switching_hz", "max_loop_inductance_h"))
             self.put(f"converters/{converter['id']}/pins", self.pins(converter["input_terminal"]))
             parts.add(split_ref(converter["component"])[1])
             source = self.sources.get(converter["output_source"]) or {}
@@ -282,6 +282,7 @@ _FIELDS = {
     "voltage_v": "voltage", "tolerance_pct": "tolerance", "limits/ripple_pct": "ripple limit", "limits/dc_drop_pct": "allowed drop",
     "limits/min_v": "lowest voltage", "limits/max_v": "highest voltage", "current_a": "current", "step": "current step", "input_step": "input current step",
     "efficiency": "efficiency", "quiescent_current_a": "quiescent current", "switching_hz": "switching frequency",
+    "max_loop_inductance_h": "loop inductance limit",
     "input_rail": "input rail", "output_source": "output", "net": "net", "pins": "pins", "sense": "sense pins", "kind": "type",
     "model": "model", "dc": "resistance", "dissipation_w": "heat", "thermal": "thermal model", "max_junction_c": "junction limit",
     "max_case_c": "case limit", "max_ripple_current_a": "ripple current rating", "max_voltage_v": "voltage rating",

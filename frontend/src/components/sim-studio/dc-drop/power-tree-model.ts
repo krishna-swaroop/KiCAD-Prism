@@ -31,6 +31,7 @@ export interface ElementValues {
     efficiency?: number;
     quiescent_current_a?: number;
     switching_hz?: number;
+    max_loop_inductance_h?: number;
     input_step?: LoadStep;
 }
 
@@ -42,7 +43,9 @@ const VALUE_FIELDS: Record<ElementKind, Partial<Record<keyof ElementValues, stri
         min_v: "limits/min_v", max_v: "limits/max_v",
     },
     load: { current_a: "current_a", step: "step" },
-    converter: { converter_kind: "kind", efficiency: "efficiency", quiescent_current_a: "quiescent_current_a", switching_hz: "switching_hz", input_step: "input_step" },
+    converter: {
+        converter_kind: "kind", efficiency: "efficiency", quiescent_current_a: "quiescent_current_a", switching_hz: "switching_hz", max_loop_inductance_h: "max_loop_inductance_h", input_step: "input_step",
+    },
 };
 
 const COLLECTIONS = { source: "sources", rail: "rails", load: "loads", converter: "converters" } as const;
@@ -600,10 +603,10 @@ function commit(state: TreeState, board: BoardIndex, item: PendingElement): stri
     return id;
 }
 
-/** A linear regulator passes its output current: it has no efficiency or switching frequency. */
+/** A linear regulator passes its output current: it has no efficiency, switching frequency or hot loop. */
 function dropUnusedValues(setup: SimSetup, converterId: string) {
     if (setup.converters.find((item) => item.id === converterId)?.kind !== "linear") return;
-    for (const field of ["efficiency", "switching_hz"]) putFact(setup, factKey("converter", converterId, field), undefined);
+    for (const field of ["efficiency", "switching_hz", "max_loop_inductance_h"]) putFact(setup, factKey("converter", converterId, field), undefined);
 }
 
 function pinsFor(

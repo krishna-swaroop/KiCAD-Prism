@@ -1,5 +1,5 @@
 import type { ConverterLoop, FieldPoint, Finding, LoopCapacitor, LoopInductanceSummary, LoopShare, PointsField, SuiteResult } from "../suite/summaries";
-import type { SimSetup } from "../types";
+import type { MissingFact, SimSetup } from "../types";
 
 export type LoopResult = SuiteResult<LoopInductanceSummary>;
 
@@ -35,6 +35,13 @@ export function loopRows(summary: LoopInductanceSummary, setup: SimSetup): LoopR
         ...without.map((item): LoopRow => ({ id: item.id, converter: item.id, name: partOf(item.id), loop: null })),
     ];
 }
+
+/** The way to a converter's optional limit on the power tree. The readiness report never asks for it. */
+export const limitFact = (converter: string): MissingFact => ({
+    key: `converters/${converter}/max_loop_inductance_h`, path: "/converters", node: `converter:${converter}`, title: "Set a limit",
+    message: "This converter's loop has no limit.", why: "Optional. Without a limit the loop is shown but not judged.",
+    fields: [], patch: [], refs: [], needed_for: [],
+});
 
 /** The findings of one loop. */
 export const findingsOf = (summary: LoopInductanceSummary, row: LoopRow): Finding[] =>

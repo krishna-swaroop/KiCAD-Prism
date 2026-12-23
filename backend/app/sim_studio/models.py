@@ -226,6 +226,8 @@ class Converter(Strict):
     efficiency: Optional[Fraction] = None
     quiescent_current_a: Optional[NonNegativeFloat] = None
     switching_hz: Optional[PositiveFloat] = None
+    # The most inductance the copper of its hot loop may have. Optional: without it the loop is not judged.
+    max_loop_inductance_h: Optional[PositiveFloat] = None
     # How the input current changes when the output load steps; the control loop sets how fast.
     input_step: Optional[LoadStep] = None
 

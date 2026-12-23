@@ -241,7 +241,7 @@ class StatesTest(Bench):
 
 
 class ConverterLayoutTest(Bench):
-    """A loop is solved, never judged: no limit for it exists."""
+    """A loop is solved, and judged only against a limit the tree gives."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -268,6 +268,26 @@ class ConverterLayoutTest(Bench):
         self.assertEqual((self.loop().state, self.loop().verdict, self.loop().reason), ("not_judged", "not_judged", NO_LIMIT))
         self.assertEqual({state: count for state, count in before.items() if state != "not_run"}, report.counts)
         self.assertTrue(any("loop" in line for line in report.not_covered))
+
+    def test_a_loop_with_a_limit_is_judged_by_its_worst_phase(self) -> None:
+        def judged(*verdicts: str) -> Check:
+            self.runs = []
+            summary = loop_summary("u5", "u5-2")
+            summary["loops"][1]["high_frequency_inductance_h"] = 1.8e-9
+            for item, verdict in zip(summary["converters"], verdicts):
+                item |= {"converter": "u5", "limit_h": 1.5e-9 if "fail" in verdicts else 2e-9, "verdict": verdict}
+            self.run_of("loops", summary)
+            return self.loop()
+
+        self.assertEqual((passed := judged("pass", "pass")).state, "pass")
+        self.assertEqual((passed.margin.of, passed.margin.unit, round(passed.margin.pct or 0)), ("u5-2", "H", 10))
+        self.assertEqual((failed := judged("pass", "fail")).state, "fail")
+        self.assertEqual((failed.margin.of, round(failed.margin.pct or 0)), ("u5-2", -20))
+
+    def test_a_missing_limit_is_not_asked_for(self) -> None:
+        self.run_of("loops", loop_summary("u5"))
+        self.assertEqual(self.loop().missing, [])
+        self.assertFalse([fact.key for fact in self.report().missing if "loop_inductance" in fact.key])
 
     def test_a_loop_that_was_not_solved_counts(self) -> None:
         self.run_everything()
@@ -305,6 +325,7 @@ class ConverterLayoutTest(Bench):
             return found
 
         self.assertEqual(state(lambda d: d["converters"][0].update(switching_hz=1e6)), "stale")
+        self.assertEqual(state(lambda d: d["converters"][0].update(max_loop_inductance_h=1e-9)), "stale")
         self.assertEqual(state(lambda d: d["components"]["main:C4"]["model"]["ac"].update(esl_h=5e-10)), "stale")
         self.assertEqual(state(lambda d: d["converters"][0].update(efficiency=0.8)), "not_judged")
         self.assertEqual(state(lambda d: d["loads"][0].update(current_a=0.3)), "not_judged")

@@ -184,7 +184,7 @@ def _present_tree(arguments: dict[str, Any], result: dict[str, Any]) -> dict[str
         "rails": rows("rails", "id", "net", "voltage_v", "tolerance_pct", "limits"),
         "sources": rows("sources", "id", "rail", "component"),
         "loads": rows("loads", "id", "rail", "component", "current_a", "step"),
-        "converters": rows("converters", "id", "component", "input_rail", "output_source", "kind", "efficiency", "quiescent_current_a", "switching_hz", "input_step"),
+        "converters": rows("converters", "id", "component", "input_rail", "output_source", "kind", "efficiency", "quiescent_current_a", "switching_hz", "max_loop_inductance_h", "input_step"),
         "parts": [
             {"component": ref, "source": item.get("source"), "ac": (item.get("model") or {}).get("ac"),
              "derating": (item.get("model") or {}).get("derating")}
@@ -318,7 +318,7 @@ def _loop_result(summary: dict[str, Any]) -> dict[str, Any]:
     inductance = {loop["loop"]: loop["high_frequency_inductance_h"] for loop in summary.get("loops") or []}
     loops = summary.get("converters") or []
     return {
-        "loops": [{**{key: loop.get(key) for key in ("loop", "converter", "topology", "switch_net", "shares_with_parts")},
+        "loops": [{**{key: loop.get(key) for key in ("loop", "converter", "topology", "switch_net", "shares_with_parts", "limit_h", "verdict")},
                    "inductance_h": inductance.get(loop["loop"])} for loop in loops],
         "capacitors": [{"loop": loop["loop"], **{key: item.get(key) for key in ("component", "inductance_h", "if_removed_h", "distance_m")},
                         "highest_share_pct": max((share["percent"] for share in item.get("shares") or []), default=None)}

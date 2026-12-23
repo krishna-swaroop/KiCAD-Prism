@@ -225,6 +225,7 @@ function ConverterFacts({ element }: { element: TreeElement }) {
                     <>
                         <FactNumber label="Efficiency" keys={[key("efficiency")]} unit="%" scale={100} min={1} max={100} />
                         <FactNumber label="Switching" keys={[key("switching_hz")]} unit="kHz" scale={1e-3} min={0} />
+                        <FactNumber label="Loop limit" keys={[key("max_loop_inductance_h")]} unit="nH" scale={1e9} min={0} placeholder="Optional" />
                     </>
                 )}
                 <StepFields step={converter.input_step} factKey={key("input_step")} label="Input step" rise="µs" />
