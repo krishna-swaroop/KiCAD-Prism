@@ -7,7 +7,7 @@ import type { DcChecks } from "../../suite/summaries";
 import { VerdictBadge } from "../../suite/verdict";
 import type { SimSetup } from "../../types";
 
-import { budgetRows, layerOf, leaf, spotId, viaId } from "./checks-model";
+import { budgetRows, layerOf, leaf, partOfLoad, spotId, viaId } from "./checks-model";
 import { Row, Table } from "./result-table";
 import { amps, percent, volts } from "./results-model";
 import type { Focus } from "./side-panel";
@@ -22,7 +22,6 @@ export function BudgetTab({ checks, setup, onFocus }: { checks: DcChecks; setup:
     const rows = budgetRows(budget);
     const top = Math.max(...rows.map((row) => row.share), 1e-9);
     const net = (id: string) => leaf(setup.rails.find((item) => item.id === id)?.net ?? id);
-    const load = setup.loads.find((item) => item.id === budget.load);
     return (
         <div>
             <div className="flex flex-wrap items-center gap-3 px-3 py-2 text-xs">
@@ -33,7 +32,7 @@ export function BudgetTab({ checks, setup, onFocus }: { checks: DcChecks; setup:
                         ))}
                     </div>
                 )}
-                <span className="text-muted-foreground">To <span className="font-mono text-foreground">{load?.component ? leaf(load.component) : budget.load}</span></span>
+                <span className="text-muted-foreground">To <span className="font-mono text-foreground">{(budget.load && partOfLoad(setup, budget.load)) ?? budget.load}</span></span>
                 <span className="tabular-nums">{volts(rows.reduce((sum, row) => sum + row.drop_v, 0))}</span>
             </div>
             <Table head={["Where", "Path", "Drop", "Share", ""]}>

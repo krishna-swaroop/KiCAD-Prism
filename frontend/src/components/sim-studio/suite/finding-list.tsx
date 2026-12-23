@@ -2,7 +2,6 @@ import { Crosshair, Wrench } from "lucide-react";
 
 import { formatHz } from "../pi/pi-result";
 import type { MissingFact } from "../types";
-import { cn } from "@/lib/utils";
 
 import { formatUnit, type ShownFinding } from "./quantities";
 import { MissingLinks, SeverityIcon } from "./verdict";
@@ -12,6 +11,13 @@ const RANK: Record<Severity, number> = { fail: 0, warn: 1, info: 2 };
 
 export function rankFindings<F extends { severity: Severity }>(findings: F[]): F[] {
     return [...findings].sort((a, b) => RANK[a.severity] - RANK[b.severity]);
+}
+
+/** A fix's predicted value, unless its own sentence already says it. */
+export function fixValue(fix: ShownFinding["fixes"][number], unit: string | undefined): string {
+    if (fix.effect) return fix.effect;
+    if (fix.value === undefined || fix.text.includes(Math.abs(fix.value).toFixed(1))) return "";
+    return `to ${formatUnit(fix.value, unit)}`;
 }
 
 const link = "inline-flex items-center gap-1 rounded text-primary underline-offset-2 hover:underline";
@@ -53,8 +59,7 @@ export function FindingList({ findings, onShow, onFrequency, factsOf, onFact }: 
                                         <Wrench className="mt-0.5 size-3 shrink-0 text-muted-foreground" aria-hidden />
                                         <span className="min-w-0 flex-1 break-words">{fix.text}</span>
                                         <span className="shrink-0 text-right tabular-nums text-muted-foreground">
-                                            {fix.effect ?? (fix.value !== undefined ? `to ${formatUnit(fix.value, item.unit)}` : "")}
-                                            {fix.estimate && <span className={cn((fix.effect || fix.value !== undefined) && "ml-1")}>est.</span>}
+                                            {[fixValue(fix, item.unit), fix.estimate && "est."].filter(Boolean).join(" ")}
                                         </span>
                                     </li>
                                 ))}

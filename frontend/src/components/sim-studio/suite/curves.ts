@@ -13,6 +13,17 @@ export function resample(curve: Curve, f: number[]): (number | null)[] {
     });
 }
 
+/** Round steps (1, 2, 5 times a power of ten) that fall inside a linear range. */
+export function niceTicks(min: number, max: number, count = 5): number[] {
+    const raw = (max - min) / count;
+    if (!(raw > 0)) return [];
+    const decade = 10 ** Math.floor(Math.log10(raw));
+    const step = [1, 2, 5, 10].map((m) => m * decade).find((s) => s >= raw * 0.999)!;
+    const ticks: number[] = [];
+    for (let k = Math.ceil(min / step - 1e-9); k * step <= max + step * 1e-9; k += 1) ticks.push(Number((k * step).toPrecision(12)));
+    return ticks;
+}
+
 /** Powers of ten inside a range, or 1-2-5 steps when it holds fewer than three. */
 export function logTicks(min: number, max: number): number[] {
     if (!(min > 0) || !(max > min)) return [];

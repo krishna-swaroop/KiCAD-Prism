@@ -19,6 +19,12 @@ export function SeverityIcon({ severity }: { severity: Severity }) {
     return <Info className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-label="Note" />;
 }
 
+/** A fact's title, with the part or element it belongs to where others share the title. */
+export function factLabel(fact: MissingFact, facts: MissingFact[]): string {
+    if (facts.filter((item) => item.title === fact.title).length < 2) return fact.title;
+    return `${fact.title}, ${(fact.refs[0] ?? fact.node).split(":").pop()}`;
+}
+
 /** The facts something lacks, each a link to the field on the power tree that holds it. */
 export function MissingLinks({ facts, onFact }: { facts: MissingFact[]; onFact: (fact: MissingFact) => void }) {
     if (!facts.length) return null;
@@ -28,7 +34,7 @@ export function MissingLinks({ facts, onFact }: { facts: MissingFact[]; onFact: 
                 <li key={fact.key}>
                     <button type="button" onClick={() => onFact(fact)} title={fact.why}
                         className="inline-flex items-center gap-1 rounded text-left text-primary underline-offset-2 hover:underline">
-                        {fact.title}<ArrowUpRight className="size-3 shrink-0" aria-hidden />
+                        {factLabel(fact, facts)}<ArrowUpRight className="size-3 shrink-0" aria-hidden />
                     </button>
                 </li>
             ))}

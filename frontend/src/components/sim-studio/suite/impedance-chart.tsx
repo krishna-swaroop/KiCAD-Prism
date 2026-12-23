@@ -9,7 +9,9 @@ import { logTicks, resample } from "./curves";
 
 export interface ImpedanceSeries extends LegendItem { curve: Curve }
 
-export interface Pin { hz: number; ohm: number; bad: boolean; label: string }
+export interface Pin { hz: number; ohm: number; tone: "fail" | "warn" | "plain"; label: string }
+
+const PIN: Record<Pin["tone"], string> = { fail: "hsl(var(--destructive))", warn: "hsl(var(--warning))", plain: SERIES.limit };
 
 /** Impedance against frequency, both logarithmic: any number of curves, the target, and pins on what was found. */
 export function ImpedanceChart({ series, target, pins = [], frequency, onFrequency }: {
@@ -45,7 +47,7 @@ export function ImpedanceChart({ series, target, pins = [], frequency, onFrequen
                         }}>
                         <CartesianGrid {...GRID} />
                         <XAxis dataKey="hz" type="number" scale="log" domain={["dataMin", "dataMax"]} ticks={xTicks} tick={TICK} tickFormatter={formatHz} />
-                        <YAxis scale="log" domain={yDomain} ticks={yTicks} allowDataOverflow tick={TICK} width={56} tickFormatter={formatOhm} />
+                        <YAxis scale="log" domain={yDomain} ticks={yTicks} allowDataOverflow tick={TICK} width={64} tickFormatter={formatOhm} />
                         <Tooltip isAnimationActive={false} content={({ active, payload, label }) => (active && payload?.length ? (
                             <ChartTip title={formatHz(Number(label))} rows={legend.flatMap((item) => {
                                 const value = (payload[0].payload as Record<string, number | null>)[item.key];
@@ -62,7 +64,7 @@ export function ImpedanceChart({ series, target, pins = [], frequency, onFrequen
                         )}
                         {pins.map((pin) => (
                             <ReferenceDot key={`${pin.label}:${pin.hz}`} x={pin.hz} y={pin.ohm} r={5} stroke="hsl(var(--background))" strokeWidth={2}
-                                fill={pin.bad ? "hsl(var(--destructive))" : "hsl(var(--warning))"} aria-label={pin.label} onClick={() => onFrequency(pin.hz)} />
+                                fill={PIN[pin.tone]} aria-label={pin.label} onClick={() => onFrequency(pin.hz)} />
                         ))}
                     </LineChart>
                 </ResponsiveContainer>

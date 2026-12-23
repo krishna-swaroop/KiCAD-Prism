@@ -97,7 +97,7 @@ function LoadTable({ loads, selected, onSelect, missing }: {
     onSelect: (id: string) => void;
     missing: (load: DroopLoad) => React.ReactNode;
 }) {
-    const cells = (extreme: DroopExtreme | undefined) => [volts(extreme?.droop_v), volts(extreme?.overshoot_v), volts(extreme?.margin_v)];
+    const cells = (extreme: DroopExtreme | undefined) => [volts(extreme?.droop_v), volts(extreme?.overshoot_v), volts(extreme?.margin_v).replace("-", "\u2212")];
     return (
         <div className="max-h-44 shrink-0 overflow-auto border-b">
             <table className="w-full text-xs tabular-nums">
@@ -226,7 +226,7 @@ function Ripple({ summary }: { summary: DroopSummary }) {
                         ))}
                     </tbody>
                 </table>
-            ) : <p className="text-muted-foreground">No switching converter on this rail</p>}
+            ) : <p className="text-muted-foreground">None calculated</p>}
         </section>
     );
 }

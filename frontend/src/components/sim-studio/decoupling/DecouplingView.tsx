@@ -28,7 +28,7 @@ import type { DecouplingAnalysis } from "../types";
 
 import { CapacitorTable } from "./capacitor-table";
 import { ChangeEditor, ScoreTable, StepList } from "./change-editor";
-import { settingsOf, whatIf, withSettings, type DecouplingResult } from "./decoupling-model";
+import { knownScore, sameChanges, settingsOf, whatIf, withSettings, type DecouplingResult } from "./decoupling-model";
 import { FrontChart } from "./front-chart";
 import { OptimiserForm } from "./optimiser-form";
 
@@ -129,8 +129,10 @@ function RailResult({ projectId, setup, revision, commit, canMutate, visible, re
     const check = piAnalyses(setup).find((item) => item.id === row.analysis.impedance);
     const target = load ? runTarget(load) ?? (check ? loadTarget(frozen, check, load.id) : null) : null;
     const optimisation = summary.optimisation;
+    const picked = knownScore(summary, draft);
     const columns = [
         { name: "As fitted", score: summary.score },
+        ...(picked && !sameChanges(draft, optimisation?.changes ?? []) ? [{ name: "Picked", score: picked }] : []),
         ...(triedResult ? [{ name: "What-if", score: triedResult.summary.score }] : []),
         ...(optimisation ? [{ name: "Proposed", score: optimisation.score }] : []),
     ];
@@ -157,10 +159,10 @@ function RailResult({ projectId, setup, revision, commit, canMutate, visible, re
                     )}
                 </div>
                 <div className="flex min-h-0 flex-1">
-                    <div className="min-w-0 flex-[3] overflow-auto">
+                    <div className="min-w-0 flex-[2] overflow-auto">
                         <CapacitorTable capacitors={summary.capacitors} load={load?.id ?? null} selected={selected} onSelect={pick} />
                     </div>
-                    <div className="min-w-0 flex-[2] border-l">
+                    <div className="min-w-0 flex-1 border-l">
                         <ResultBoard projectId={projectId} commit={run.commit ?? commit} canMutate={canMutate} visible={visible} viewer={viewer} attachViewer={setViewer}
                             markers={markers} selected={selected} onSelect={pick} />
                     </div>
@@ -236,5 +238,5 @@ function pinOf(load: PiLoadSummary, { curve }: ImpedanceSeries) {
     const hz = load.worst_f_hz!;
     const k = curve.f.reduce((best, f, i) => (Math.abs(f - hz) < Math.abs(curve.f[best] - hz) ? i : best), 0);
     const ohm = curve.z[k];
-    return ohm ? { hz: curve.f[k], ohm, bad: load.verdict === "fail", label: `Smallest margin of ${load.part}` } : null;
+    return ohm ? { hz: curve.f[k], ohm, tone: load.verdict === "fail" ? "fail" as const : "plain" as const, label: `Smallest margin of ${load.part}` } : null;
 }

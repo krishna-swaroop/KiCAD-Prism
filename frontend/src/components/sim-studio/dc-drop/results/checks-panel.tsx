@@ -5,7 +5,7 @@ import type { DcChecks } from "../../suite/summaries";
 import { MissingLinks, VerdictBadge } from "../../suite/verdict";
 import type { MissingFact, SetupReadiness, SimSetup } from "../../types";
 
-import { orderedLoads } from "./checks-model";
+import { orderedLoads, partOfLoad } from "./checks-model";
 import { volts } from "./results-model";
 import type { Focus } from "./side-panel";
 
@@ -19,7 +19,6 @@ export function ChecksPanel({ checks, setup, report, onFact, onFocus, onShow }: 
     onFocus: (focus: Focus) => void;
     onShow: (finding: ShownFinding) => void;
 }) {
-    const partOf = (id: string) => setup.loads.find((item) => item.id === id)?.component?.split(":").pop();
     const net = (rail: string) => setup.rails.find((item) => item.id === rail)?.net.split(":").pop() ?? rail;
     return (
         <div className="h-full space-y-4 overflow-y-auto p-1 text-xs">
@@ -30,7 +29,7 @@ export function ChecksPanel({ checks, setup, report, onFact, onFocus, onShow }: 
                 </thead>
                 <tbody>
                     {orderedLoads(checks.loads).map((item) => {
-                        const part = partOf(item.load);
+                        const part = partOfLoad(setup, item.load);
                         const gaps = item.verdict === "unjudged" ? gapsFor(report, "dc-drop", loadNodes(setup, { id: item.load, part, rail: item.rail })) : [];
                         return (
                             <tr key={item.load} className="border-t align-top">

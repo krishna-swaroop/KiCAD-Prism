@@ -1,5 +1,6 @@
 import type { BoardMarker } from "../../suite/board-markers";
 import type { BudgetItem, DcChecks, DropBudget, FieldPoint, LoadCheck, Verdict } from "../../suite/summaries";
+import type { SimSetup } from "../../types";
 
 import { amps } from "./results-model";
 
@@ -12,6 +13,10 @@ export const orderedLoads = (loads: LoadCheck[]) => [...loads].sort((a, b) => RA
 /** "copper.front" is "front", "main:+3V3" is "+3V3". */
 export const layerOf = (key?: string) => key?.replace(/^copper[.-]/, "") ?? "?";
 export const leaf = (ref: string) => ref.slice(ref.indexOf(":") + 1);
+
+/** The part a checked load stands for: a load of the tree, or the converter that draws from the rail. */
+export const partOfLoad = (setup: SimSetup, id: string) =>
+    (setup.loads.find((item) => item.id === id) ?? setup.converters?.find((item) => item.id === id))?.component?.split(":").pop();
 
 export interface BudgetRow { key: string; label: string; path: BudgetItem["path"]; drop_v: number; share: number; reference?: string }
 
