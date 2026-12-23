@@ -1,3 +1,4 @@
+import type { ResultWarning } from "../suite/summaries";
 import type { ImpedanceTarget, PiAcAnalysis, SimRun, SimSetup } from "../types";
 
 /** The pi-ac summary the engine writes (prism-sim-studio `PiAcSummary`). */
@@ -76,6 +77,7 @@ export interface SeriesField {
 export interface PiResult {
     status: string;
     summary: PiAcSummary;
+    warnings?: ResultWarning[];
     fields?: SeriesField[];
     artifacts?: { kind: string; path: string }[];
 }

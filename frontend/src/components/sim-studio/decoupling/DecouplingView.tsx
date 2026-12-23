@@ -14,7 +14,7 @@ import { railDetail, railName, runState } from "../pi/rail-list";
 import { useChildRuns, usePiResults } from "../pi/use-pi-run";
 import type { BoardMarker } from "../suite/board-markers";
 import { SERIES } from "../suite/chart-parts";
-import { FindingList } from "../suite/finding-list";
+import { FindingList, RunNotes } from "../suite/finding-list";
 import { factsBehind, gapsFor, loadNodes, subjectOf } from "../suite/gaps";
 import { ImpedanceChart, type ImpedanceSeries } from "../suite/impedance-chart";
 import { NavList } from "../suite/nav-list";
@@ -184,6 +184,7 @@ function RailResult({ projectId, setup, revision, commit, canMutate, visible, re
                                 <StepList steps={summary.suggestions} setup={frozen} onUse={use} />
                             </section>
                         )}
+                        <RunNotes warnings={result.warnings} />
                     </TabsContent>
                     <TabsContent value="what-if" className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 pb-3">
                         <ChangeEditor setup={frozen} sites={sites} changes={draft} canRun={canMutate} busy={isBusy(tried)} onChanges={setDraft}

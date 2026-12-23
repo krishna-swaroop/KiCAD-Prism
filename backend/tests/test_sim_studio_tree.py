@@ -395,6 +395,23 @@ class ReadinessTest(unittest.TestCase):
         self.assertNotIn("loads/j2/current_a", [item.key for item in report.missing])
         self.assertEqual(report.unconfirmed, ["loads/u1/current_a"])
 
+    def test_a_regulator_behind_its_inductor_asks_where_it_returns(self) -> None:
+        facts, moved = small_board(), {"U5.2": "SW", "L1.1": "SW", "L1.2": "+3V3"}
+        nets = {**facts.pad_nets, **moved}
+        facts = dataclasses.replace(facts, components=facts.components | {"L1"}, pad_nets=nets,
+                                    net_pads={net: tuple(sorted(pad for pad, on in nets.items() if on == net)) for net in {*nets.values()}})
+        document = small_setup()
+        terminal = next(item for item in document["terminals"] if item["id"] == "u5-2")
+        terminal |= {"positive": ["main:L1.2"], "reference": []}
+        document = derivation.derive(document, facts)
+        report = self.read(document, facts)
+        fact = next(item for item in report.missing if item.key == "terminals/u5-2/reference")
+        self.assertEqual((fact.node, {item.question for item in fact.needed_for}), ("converter:u5", {"impedance", "decoupling", "droop", "sign-off"}))
+        document = derivation.derive(apply_patch(document, [item.model_dump() for item in (*report.prepare, *fact.patch)]), facts)
+        by_id = {item["id"]: item for item in document["analyses"]}
+        self.assertEqual((by_id["z-3v3"]["vrm"], by_id["z-3v3"]["vrm_terminal"]), ("U5", "u5-2"))
+        self.assertNotIn(fact.key, [item.key for item in self.read(document, facts).missing])
+
     def test_a_load_on_its_sources_pins_is_refused(self) -> None:
         def codes(document: dict[str, Any]) -> list[str]:
             return [item.code for item in validation.validate(SimSetup.model_validate(document), small_board())]

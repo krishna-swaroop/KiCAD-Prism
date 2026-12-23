@@ -3,7 +3,7 @@ import { fetchJson } from "@/lib/api";
 import type { PrismAnalyticOverlay, PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 import { packGrid, packNets, packOf, packRange, packValues, type PackGrid, type QuantityPack } from "./quantity-pack";
-import type { DcChecks } from "./suite/summaries";
+import type { DcChecks, ResultWarning } from "./suite/summaries";
 import type { SimRun, SimSetup } from "./types";
 
 export const runBase = (projectId: string, runId: string) =>
@@ -143,6 +143,7 @@ export interface LoadResult {
 }
 
 export interface RunResult {
+    warnings?: ResultWarning[];
     status: string;
     engine: { id: string; engine_version: string };
     summary?: {

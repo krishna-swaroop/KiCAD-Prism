@@ -10,7 +10,7 @@ import { watts } from "../dc-drop/results/results-model";
 import { useResultLook } from "../result-look";
 import { quantityArtifact } from "../run-overlay";
 import type { BoardMarker } from "../suite/board-markers";
-import { FindingList } from "../suite/finding-list";
+import { FindingList, RunNotes } from "../suite/finding-list";
 import { factsBehind, gapsFor } from "../suite/gaps";
 import { MapLegend, MapSelect } from "../suite/map-controls";
 import { celsius, layerName, type ShownFinding } from "../suite/quantities";
@@ -133,6 +133,7 @@ function BoardResult({ projectId, revision, commit, canMutate, visible, report, 
                         </ol>
                     </section>
                 )}
+                <RunNotes warnings={result.warnings} />
                 <Details summary={summary} />
             </aside>
         </div>

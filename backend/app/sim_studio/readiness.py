@@ -17,7 +17,7 @@ from pydantic import Field
 from app.sim_studio import derivation, validation
 from app.sim_studio.board_facts import BoardFacts, split_pin_ref, split_ref
 from app.sim_studio.model_base import Strict
-from app.sim_studio.models import Converter, Load, PiAcAnalysis, Rail, SetupIssue, SimSetup
+from app.sim_studio.models import Converter, Load, PiAcAnalysis, Rail, SetupIssue, SimSetup, Source
 from app.sim_studio.pi_validation import DEFAULT_REFERENCE, judged, sites, steps
 from app.sim_studio.power_tree import _is_connector, _prefix
 from app.sim_studio.readiness_facts import Facts, MissingFact, Need, NeededFor, PatchOperation, QuestionId
@@ -250,6 +250,12 @@ class _Reader:
             alike[(info.get("value", ""), info.get("footprint", ""))].append(ref)
         return list(alike.values())
 
+    def _supply(self, source: Source) -> str:
+        """The canvas element of a rail's supply: the converter that makes it, or the source itself."""
+
+        converter = next((item for item in self.setup.converters if item.output_source == source.id), None)
+        return f"converter:{converter.id}" if converter else f"source:{source.id}"
+
     def _models(self, rail: Rail, analysis: PiAcAnalysis, questions: Iterable[QuestionId]) -> None:
         wanted: list[tuple[Need, MissingFact]] = []
         for group in self.capacitors(rail, analysis):
@@ -264,6 +270,11 @@ class _Reader:
         source = next((item for item in self.setup.sources if item.rail == rail.id), None)
         if source is None:
             wanted.append(("answer", self.facts.element("sources", rail)))
+        elif analysis.vrm is None and source.component and self.facts.ground_pads(source.component):
+            # Its output reaches the rail through another part (an inductor), so only the tree can say where it returns.
+            wanted.append(("answer", self.facts.return_pins(
+                source.terminal, source.component, self._supply(source), f"{split_ref(source.component)[1]} has no return pins for its output.",
+                "Without them the regulator is left open, and nothing holds the rail at low frequency.")))
         elif analysis.vrm is None:
             why = "The rail's source has no ground pad, so its regulator is left open."
             for question in questions:
@@ -274,8 +285,7 @@ class _Reader:
             ref = f"{self.board.board_id}:{analysis.vrm}"
             item = self.setup.components.get(ref)
             if not (item and item.model and item.model.ac):
-                converter = next((c for c in self.setup.converters if c.output_source == source.id), None)
-                wanted.append(("answer", self.facts.regulator_model(ref, f"converter:{converter.id}" if converter else f"source:{source.id}")))
+                wanted.append(("answer", self.facts.regulator_model(ref, self._supply(source))))
         for question in questions:
             for need, fact in wanted:
                 self.ledger.ask(question, ("rail", rail.id), need, fact)
@@ -383,7 +393,9 @@ class _Reader:
             key = ("part", converter.component)
             ledger.subject(question, key)
             if not derivation.loop_closes(self.setup, converter, self.board):
-                ledger.ask(question, key, "answer", facts.return_pins(converter))
+                ledger.ask(question, key, "answer", facts.return_pins(
+                    converter.input_terminal, converter.component, f"converter:{converter.id}",
+                    f"Converter {converter.id} has no return pins on one net.", "Its hot loop closes through them."))
             if converter.switching_hz is None:
                 ledger.ask(question, key, "verdict", facts.switching(converter))
             rail = self._switched(converter)

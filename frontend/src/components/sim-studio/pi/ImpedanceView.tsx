@@ -9,7 +9,7 @@ import { StudioTabsList, StudioTabsTrigger } from "@/components/ui/studio-tabs";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 
 import { SERIES } from "../suite/chart-parts";
-import { FindingList } from "../suite/finding-list";
+import { FindingList, RunNotes } from "../suite/finding-list";
 import { factsBehind, gapsFor, loadNodes } from "../suite/gaps";
 import { ImpedanceChart, type ImpedanceSeries } from "../suite/impedance-chart";
 import { describePi } from "../suite/quantities";
@@ -154,11 +154,12 @@ export function ImpedanceView(props: PiViewProps) {
                         {row && <PartsPanel projectId={projectId} setupId={setupId} setup={setup} analysisId={row.analysis.id}
                             load={load?.id ?? null} result={result} onEdit={() => onElement(`rail:${row.analysis.rails[0]}`)} />}
                     </TabsContent>
-                    <TabsContent value="findings" className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+                    <TabsContent value="findings" className="min-h-0 flex-1 space-y-4 overflow-y-auto px-2 pb-2">
                         {result ? (
                             <FindingList findings={result.summary.findings.map(describePi)} onFrequency={setFrequency} onFact={onFact}
                                 factsOf={(finding) => factsBehind(report, "impedance", finding)} />
                         ) : null}
+                        <RunNotes warnings={result?.warnings} />
                     </TabsContent>
                     <TabsContent value="target" className="px-3">
                         {load && <TargetSummary target={target} own={!!load.target} onEdit={() => onElement(`load:${load.id}`)}

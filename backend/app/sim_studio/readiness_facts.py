@@ -305,19 +305,23 @@ class Facts:
                             f"converter:{converter.id}", "Switching frequency", "Hz", "Switching frequency",
                             "The hot loop's inductance is taken at it.", f"Converter {converter.id} has no switching frequency.")
 
-    def return_pins(self, converter: Converter) -> MissingFact:
-        """Where a converter's input current returns: its part's ground pads, proposed when it has any."""
+    def ground_pads(self, component: str) -> list[str]:
+        board, part = split_ref(component)
+        return [f"{board}:{pad}" for pad, net in self.board.pad_nets.items() if net == DEFAULT_REFERENCE and pad.partition(".")[0] == part]
 
-        path = f"/terminals/{self.index('terminals', converter.input_terminal)}/reference"
-        key = f"terminals/{converter.input_terminal}/reference"
-        board, part = split_ref(converter.component)
-        pads = [f"{board}:{pad}" for pad, net in self.board.pad_nets.items() if net == DEFAULT_REFERENCE and pad.partition(".")[0] == part]
+    def return_pins(self, terminal: str, component: str, node: str, message: str, why: str) -> MissingFact:
+        """Where the current of a converter's terminal returns: its part's ground pads, proposed when it has any."""
+
+        path = f"/terminals/{self.index('terminals', terminal)}/reference"
+        key = f"terminals/{terminal}/reference"
+        board, part = split_ref(component)
+        pads = self.ground_pads(component)
         meaning = f"{part}'s ground pads, as {board}:{part}.3; all on one net"
         return MissingFact(
-            key=key, path=path, node=f"converter:{converter.id}", title="Return pins", why="Its hot loop closes through them.",
-            message=f"Converter {converter.id} has no return pins on one net." + (" The netlist proposes its ground pads." if pads else ""),
+            key=key, path=path, node=node, title="Return pins", why=why,
+            message=message + (" The netlist proposes its ground pads." if pads else ""),
             fields=[] if pads else [_field("reference", meaning), SOURCE],
-            patch=[_add(path, pads or None), self._provenance(key, {"source": "project"} if pads else None)], refs=[converter.component],
+            patch=[_add(path, pads or None), self._provenance(key, {"source": "project"} if pads else None)], refs=[component],
         )
 
     # ------------------------------------------------------------------- parts

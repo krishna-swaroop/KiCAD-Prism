@@ -159,7 +159,7 @@ export function ResultsView({ projectId, run, canMutate, onViewer, visible = tru
                 <ResizablePanel side="left" storageKey="prism.sim.dc.results-side" defaultWidth={380} minWidth={280} maxWidth={720}
                     aria-label="Result summary" className="border-l">
                     <SidePanel model={model} onFocus={focus} checks={checks && (
-                        <ChecksPanel checks={checks} setup={data.setup} report={report} onFact={onFact} onFocus={focus} onShow={showFinding} />
+                        <ChecksPanel checks={checks} warnings={data.result.warnings} setup={data.setup} report={report} onFact={onFact} onFocus={focus} onShow={showFinding} />
                     )} />
                 </ResizablePanel>
             </div>

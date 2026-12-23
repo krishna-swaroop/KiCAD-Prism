@@ -170,6 +170,8 @@ currents, fabrication tolerances or assembly variants. The report says so.
 - **Not judged** means a fact is missing. The link beside it opens the field on
   the power tree that holds the fact.
 - **On the board** in a finding points at the place or part it is about.
+- **Assumed or left out** lists what the solver had to assume, such as a typical
+  laminate, and what it could not include.
 
 ### DC drop
 
@@ -321,7 +323,13 @@ The **Thermal** tab shows how hot each part and the board get.
   comes out again.
 
 It needs the board's surroundings, entered under **Board** on the **Overview**
-tab.
+tab. A part's heat comes from the tree: its load's current, its converter's loss
+or the heat you give it. Without a thermal model, only the board under the part is
+known, so the part is **Not judged** unless that alone is over its limit.
+
+On the boards checked, the highest temperature rise is within 5 % of an
+independent 3D solution with the same cooling. Free-air cooling itself comes
+from textbook formulas, which are less certain on a small board lying flat.
 
 ## Check the converter layout
 

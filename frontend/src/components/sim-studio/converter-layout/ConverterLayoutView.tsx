@@ -9,7 +9,7 @@ import { needOf } from "../dc-drop/readiness";
 import { formatHz, formatOhm } from "../pi/pi-result";
 import { useResultLook } from "../result-look";
 import type { BoardMarker, BoardPath } from "../suite/board-markers";
-import { FindingList } from "../suite/finding-list";
+import { FindingList, RunNotes } from "../suite/finding-list";
 import { gapsFor } from "../suite/gaps";
 import { MapLegend, MapSelect } from "../suite/map-controls";
 import { NavList } from "../suite/nav-list";
@@ -201,6 +201,7 @@ function LoopPane({ projectId, commit, canMutate, visible, report, onFact, row, 
                 </section>
                 <CapacitorModels report={report} loop={loop} onFact={onFact} />
                 <LoopFacts loop={loop} ran={ran} />
+                <RunNotes warnings={result.warnings} />
             </aside>
         </div>
     );

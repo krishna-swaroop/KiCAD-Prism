@@ -294,10 +294,14 @@ export interface LoopInductanceSummary {
     findings?: Finding[];
 }
 
+/** What an engine assumed or left out, without stopping. */
+export interface ResultWarning { code: string; message: string; refs?: string[] }
+
 /** A result document of the suite, by its summary. */
 export interface SuiteResult<S> {
     status: string;
     summary: S;
+    warnings?: ResultWarning[];
     fields?: (SeriesField | PointsField)[];
     artifacts?: { kind: string; path: string; quantity?: string }[];
 }

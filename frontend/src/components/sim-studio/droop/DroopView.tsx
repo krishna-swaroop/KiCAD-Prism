@@ -10,7 +10,7 @@ import { amps, percent, volts, watts } from "../dc-drop/results/results-model";
 import { formatHz, piAnalyses } from "../pi/pi-result";
 import { railDetail, railName, runState } from "../pi/rail-list";
 import { SERIES } from "../suite/chart-parts";
-import { FindingList } from "../suite/finding-list";
+import { FindingList, RunNotes } from "../suite/finding-list";
 import { factsBehind, gapsFor, loadNodes, subjectOf } from "../suite/gaps";
 import { NavList } from "../suite/nav-list";
 import { NoRunYet, RunBar, RunFailure, type SuiteViewProps } from "../suite/run-view";
@@ -81,6 +81,7 @@ export function DroopView(props: SuiteViewProps) {
                     <Resonances load={load} onOpen={(hz) => onImpedance(row.analysis.impedance, hz)} />
                     <Ripple summary={summary} />
                     <Fit summary={summary} />
+                    <RunNotes warnings={row.result?.warnings} />
                 </aside>
             )}
         </div>

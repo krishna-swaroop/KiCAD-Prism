@@ -5,7 +5,7 @@ import type { MissingFact } from "../types";
 
 import { formatUnit, type ShownFinding } from "./quantities";
 import { MissingLinks, SeverityIcon } from "./verdict";
-import type { Severity } from "./summaries";
+import type { ResultWarning, Severity } from "./summaries";
 
 const RANK: Record<Severity, number> = { fail: 0, warn: 1, info: 2 };
 
@@ -18,6 +18,21 @@ export function fixValue(fix: ShownFinding["fixes"][number], unit: string | unde
     if (fix.effect) return fix.effect;
     if (fix.value === undefined || fix.text.includes(Math.abs(fix.value).toFixed(1))) return "";
     return `to ${formatUnit(fix.value, unit)}`;
+}
+
+/** What the run assumed or left out: every number of the tab rests on it. */
+export function RunNotes({ warnings }: { warnings: ResultWarning[] | undefined }) {
+    if (!warnings?.length) return null;
+    return (
+        <section className="space-y-1.5 text-xs">
+            <h3 className="font-semibold">Assumed or left out</h3>
+            <ul className="space-y-1 text-muted-foreground">
+                {warnings.map((item) => (
+                    <li key={`${item.code}:${item.message}`} className="break-words leading-snug">{item.message.charAt(0).toUpperCase() + item.message.slice(1)}</li>
+                ))}
+            </ul>
+        </section>
+    );
 }
 
 const link = "inline-flex items-center gap-1 rounded text-primary underline-offset-2 hover:underline";

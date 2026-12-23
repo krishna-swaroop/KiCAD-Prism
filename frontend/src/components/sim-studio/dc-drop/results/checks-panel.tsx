@@ -1,7 +1,7 @@
-import { FindingList } from "../../suite/finding-list";
+import { FindingList, RunNotes } from "../../suite/finding-list";
 import { factsBehind, gapsFor, loadNodes } from "../../suite/gaps";
 import type { ShownFinding } from "../../suite/quantities";
-import type { DcChecks } from "../../suite/summaries";
+import type { DcChecks, ResultWarning } from "../../suite/summaries";
 import { MissingLinks, VerdictBadge } from "../../suite/verdict";
 import type { MissingFact, SetupReadiness, SimSetup } from "../../types";
 
@@ -10,8 +10,9 @@ import { volts } from "./results-model";
 import type { Focus } from "./side-panel";
 
 /** The answer first: each load's drop against its limit, then what was found. */
-export function ChecksPanel({ checks, setup, report, onFact, onFocus, onShow }: {
+export function ChecksPanel({ checks, warnings, setup, report, onFact, onFocus, onShow }: {
     checks: DcChecks;
+    warnings?: ResultWarning[];
     /** The setup the run froze. */
     setup: SimSetup;
     report: SetupReadiness | null;
@@ -50,6 +51,7 @@ export function ChecksPanel({ checks, setup, report, onFact, onFocus, onShow }: 
                 <h3 className="px-1 font-semibold">Findings</h3>
                 <FindingList findings={checks.findings} onShow={onShow} onFact={onFact} factsOf={(finding) => factsBehind(report, "dc-drop", finding)} />
             </section>
+            <div className="px-1"><RunNotes warnings={warnings} /></div>
         </div>
     );
 }
