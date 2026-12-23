@@ -355,7 +355,7 @@ export type JsonPatchOperation =
 
 // --- readiness (GET .../readiness) ------------------------------------------------
 
-export type QuestionId = "dc-drop" | "impedance" | "decoupling" | "droop" | "thermal" | "sign-off";
+export type QuestionId = "dc-drop" | "impedance" | "decoupling" | "droop" | "thermal" | "converter-layout" | "sign-off";
 /** `answer`: nothing without it. `verdict`: it runs, but nothing is judged. `accuracy`: a less exact answer. */
 export type FactNeed = "answer" | "verdict" | "accuracy";
 export type ReadinessStatus = "ready" | "partial" | "blocked" | "off";

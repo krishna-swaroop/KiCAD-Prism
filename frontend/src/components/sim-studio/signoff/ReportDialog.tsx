@@ -12,7 +12,7 @@ import "./print.css";
 import { STATE, StateBadge, StateIcon } from "./check-state";
 import { marginText, QUESTIONS, valueText, type SignoffCheck, type SignoffReport, type SignoffRow } from "./signoff-model";
 
-const COLUMNS: QuestionId[] = ["dc-drop", "impedance", "decoupling", "droop", "thermal"];
+const COLUMNS: QuestionId[] = ["dc-drop", "impedance", "decoupling", "droop", "thermal", "converter-layout"];
 const head = "border-b px-2 py-1 text-left font-medium text-muted-foreground";
 const cell = "border-b border-border/50 px-2 py-1 align-top";
 

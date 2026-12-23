@@ -19,9 +19,11 @@ RowKind = Literal["board", "rail", "load", "converter"]
 #: The questions a run answers, in the order the runs depend on each other.
 QUESTIONS: dict[QuestionId, str] = {
     "dc-drop": "DC drop", "impedance": "Impedance", "decoupling": "Decoupling", "droop": "Droop", "thermal": "Thermal",
+    "converter-layout": "Converter layout",
 }
 QUESTION_OF: dict[str, QuestionId] = {
     "dc-drop": "dc-drop", "pi-ac": "impedance", "decoupling": "decoupling", "pdn-transient": "droop", "thermal": "thermal",
+    "loop-inductance": "converter-layout",
 }
 
 
@@ -140,7 +142,7 @@ class SignoffReport(Strict):
     commit: Optional[str] = None
     board_id: str
     state: State
-    #: How many checks are in each state: the board's, the rails' and the parts' temperatures.
+    #: How many checks are in each state: the board's, the rails', and the parts' temperatures and converter loops.
     counts: dict[State, int]
     rows: list[Row]
     findings: list[SignoffFinding]

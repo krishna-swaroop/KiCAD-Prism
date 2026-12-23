@@ -11,7 +11,7 @@ import { editDcAnalysis, withSetting } from "./settings";
 import { withoutFacts } from "./tree-facts";
 
 /** The workspace's views: the tree (Overview), and what each analysis of it answers. */
-export const STUDIO_TABS = ["setup", "results", "impedance", "noise", "decoupling", "droop", "thermal"] as const;
+export const STUDIO_TABS = ["setup", "results", "impedance", "noise", "decoupling", "droop", "thermal", "converter-layout"] as const;
 
 export type StudioTab = (typeof STUDIO_TABS)[number];
 

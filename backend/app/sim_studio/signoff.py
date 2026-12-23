@@ -17,16 +17,19 @@ from app.sim_studio import concerns, derivation, signoff_findings, signoff_ratin
 from app.sim_studio.board_facts import BoardFacts, split_ref
 from app.sim_studio.readiness import SetupReadiness, Subject as ReadinessSubject
 from app.sim_studio.readiness_facts import QuestionId
-from app.sim_studio.signoff_checks import OLD_RESULT, Judgement, Subject, judge
+from app.sim_studio.signoff_checks import NO_LIMIT, OLD_RESULT, Judgement, Subject, judge
 from app.sim_studio.signoff_models import (
     QUESTION_OF, QUESTIONS, AnalysisState, Assumption, Check, Row, SignoffFact, SignoffFinding, SignoffReport, State,
 )
 
 #: Worst first: what one row says when several analyses answer the same question, and the report as a whole.
 _WORST: tuple[State, ...] = ("fail", "failed", "running", "stale", "not_run", "not_judged", "pass", "off")
+#: Questions one analysis answers for the whole board.
+_WHOLE_BOARD = frozenset({"thermal", "converter-layout"})
 _ENDED = frozenset({"succeeded", "failed", "cancelled"})
 
 NOT_COVERED = [
+    "The loop of each switching converter is solved and listed, but no limit exists to pass or fail it by.",
     "Current ratings of parts are listed, but no check compares them with the current through the part yet.",
     "Fault currents, fabrication tolerances and assembly variants are not checked.",
 ]
@@ -137,11 +140,12 @@ class _Reader:
         self.readiness = readiness
         nets = {ident: rail["net"] for ident, rail in self.rails.items()}
         parts = {item["id"]: split_ref(item["component"])[1] for name in ("loads", "converters") for item in document[name] if item.get("component")}
+        converters = {item["id"]: (item["component"], item["input_rail"]) for item in document["converters"]}
         self.over_rated = signoff_ratings.read(document, board)
         self.findings = sorted([*self.over_rated, *(
             item for answer in found if answer.result
             for item in signoff_findings.read(answer.summary, {"id": answer.state.analysis_id, "rails": answer.rails},
-                                              str(answer.result["run_id"]), nets, parts, not answer.current))], key=signoff_findings.rank)
+                                              str(answer.result["run_id"]), nets, parts, not answer.current, converters))], key=signoff_findings.rank)
 
     # --------------------------------------------------------------- one check
 
@@ -164,7 +168,7 @@ class _Reader:
             return Check(question=question, state="off", reason=asked.reason)
         gaps = self.gaps(question, key)
         mine = [answer for answer in self.found if answer.question == question and (
-            question == "thermal" or subject.rail is None or subject.rail in answer.rails)]
+            question in _WHOLE_BOARD or subject.rail is None or subject.rail in answer.rails)]
         if not mine:
             reason = self._why(question, gaps) if gaps else (asked.reason if asked else None) or "No analysis covers this."
             return Check(question=question, state="not_judged", reason=reason, missing=gaps)
@@ -220,6 +224,8 @@ class _Reader:
                 return item.load is None or answer.question == "thermal"
             if subject.component and answer.question == "thermal":
                 return any(name.partition(".")[0] == subject.component for name in item.objects)
+            if subject.converter:
+                return item.load == subject.converter
             return item.load in subject.loads if subject.kind == "part" else item.rail == subject.rail
 
         mine = [item for item in self.findings if about(item)]
@@ -232,7 +238,7 @@ class _Reader:
             self.check("dc-drop", board, Subject("board")), self.check("thermal", board, Subject("board"))])]
         for ident, rail in self.rails.items():
             rows.append(Row(node=f"rail:{ident}", kind="rail", id=ident, label=split_ref(rail["net"])[1], rail=ident, match=f"rail:{rail['net']}",
-                            checks=[self.check(question, ("rail", ident), self._rail(question, ident)) for question in QUESTIONS if question != "thermal"]))
+                            checks=[self.check(question, ("rail", ident), self._rail(question, ident)) for question in QUESTIONS if question not in _WHOLE_BOARD]))
         for kind, collection, rail_of in (("converter", "converters", "input_rail"), ("load", "loads", "rail")):
             taken: Counter[str] = Counter()
             for item in self.document[collection]:
@@ -276,6 +282,8 @@ class _Reader:
                 checks.append(self.check(question, ("rail", rail), Subject("part", rail=rail, net=net, loads=(port["id"],), component=component)))
         if component:
             checks.append(self._heat(component))
+        if kind == "converter" and item.get("kind") != "linear":
+            checks.append(self.check("converter-layout", ("part", component or ""), Subject("part", component=component, converter=item["id"])))
         return Row(node=f"{kind}:{item['id']}", kind=kind, id=item["id"], label=part, rail=rail,  # type: ignore[arg-type]
                    match=f"{kind}:{component or item['id']}@{net}", checks=checks)
 
@@ -343,8 +351,10 @@ def read_with_answers(document: Mapping[str, Any], board: BoardFacts, readiness:
     reader = _Reader(document, board, readiness, found)
     rows = reader.rows(("board", board.board_id))
     missing = reader.needed()
-    # A part's electrical checks are within its rail's; its temperature is its own.
-    counted = [check for row in rows for check in row.checks if row.kind in ("board", "rail") or check.question == "thermal"]
+    # A part's electrical checks are within its rail's; its temperature and its loop are its own. A loop that was solved
+    # has nothing left to answer, so it does not hold back a pass; one that was not still does.
+    counted = [check for row in rows for check in row.checks
+               if (row.kind in ("board", "rail") or check.question in _WHOLE_BOARD) and not (check.state == "not_judged" and check.reason == NO_LIMIT)]
     state, counts = _overall(counted, missing, reader.over_rated)
     report = SignoffReport(
         setup_id=readiness.setup_id, name=str(document["name"]), revision=readiness.revision, etag=readiness.etag, commit=now.commit,

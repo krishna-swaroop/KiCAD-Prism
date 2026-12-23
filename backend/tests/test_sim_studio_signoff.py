@@ -8,8 +8,9 @@ import unittest
 from typing import Any
 
 from app.sim_studio import concerns, derivation, power_tree, readiness, run_all, signoff, signoff_compare
+from app.sim_studio.signoff_checks import NO_LIMIT
 from app.sim_studio.signoff_models import Check, Side, SignoffReport
-from test_sim_studio_tree import ENVIRONMENT, small_board, small_setup
+from test_sim_studio_tree import ENVIRONMENT, buck_board, small_board, small_setup
 
 NOW = signoff.BoardVersion("c1", "copper-1")
 
@@ -62,6 +63,17 @@ def thermal_summary(margin: float = 20.0, balance: float = 1e-9) -> dict[str, An
     parts = [{"component": ref, "margin_k": margin, "verdict": "pass" if margin >= 0 else "fail"} for ref in ("main:U1", "main:U5")]
     return {"kind": "thermal", "max_temperature_c": 60.0, "ambient_c": 25.0, "components": parts, "findings": [],
             "energy_balance": {"relative_error": balance}, "coupling": {"converged": True}}
+
+
+def loop_summary(*converters: str, findings: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    def capacitor(ref: str) -> dict[str, Any]:
+        return {"component": ref, "distance_m": 1e-3, "inductance_h": 1e-9, "resistance_ohm": 1e-3, "modelled": True, "shares": []}
+
+    return {"kind": "loop-inductance", "findings": findings or [],
+            "loops": [{"loop": ident, "dc_resistance_ohm": 1e-3, "low_frequency_inductance_h": 2e-9, "high_frequency_inductance_h": 1e-9} for ident in converters],
+            "converters": [{"loop": ident, "converter": ident, "topology": "buck", "hot_net": "main:+12V", "switch_net": "main:SW", "return_net": "main:GND",
+                            "parts": [], "capacitors": [capacitor("main:C4")], "shares_with_parts": True, "impedance": [], "cell_m": 1e-4, "branches": 10}
+                           for ident in converters]}
 
 
 def finding(kind: str, severity: str, margin: float | None = None, **more: Any) -> dict[str, Any]:
@@ -226,6 +238,82 @@ class StatesTest(Bench):
         self.document["part_facts"]["main:C1"]["max_voltage_v"] = 3.4  # 3.3 V + 5 % is more
         report = self.report()
         self.assertEqual((report.state, report.findings[0].kind, report.findings[0].run_id), ("fail", "over-rated-voltage", None))
+
+
+class ConverterLayoutTest(Bench):
+    """A loop is solved, never judged: no limit for it exists."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.board = buck_board()
+        document = full_setup()
+        document["converters"][0] |= {"kind": "switching", "efficiency": 0.9, "switching_hz": 5e5}
+        document["components"]["main:C4"] = copy.deepcopy(document["components"]["main:C1"])
+        document["part_facts"]["main:C4"] = {"max_voltage_v": 25.0, "max_ripple_current_a": 1.0}
+        self.document = derivation.derive(document, self.board)
+
+    def run_everything(self) -> None:
+        super().run_everything()
+        self.run_of("z-12v", pi_summary(loads=[]))
+
+    def loop(self) -> Check:
+        return self.check("converter:u5", "converter-layout")
+
+    def test_a_solved_loop_is_not_judged_and_does_not_hold_back_the_board(self) -> None:
+        self.run_everything()
+        self.assertEqual((self.loop().state, self.report().counts.get("not_run")), ("not_run", 1))
+        before = {**self.report().counts}
+        self.run_of("loops", loop_summary("u5"))
+        report = self.report()
+        self.assertEqual((self.loop().state, self.loop().verdict, self.loop().reason), ("not_judged", "not_judged", NO_LIMIT))
+        self.assertEqual({state: count for state, count in before.items() if state != "not_run"}, report.counts)
+        self.assertTrue(any("loop" in line for line in report.not_covered))
+
+    def test_a_loop_that_was_not_solved_counts(self) -> None:
+        self.run_everything()
+        counts = {**self.report().counts}
+        lost = {**finding("loop-not-found", "warn"), "check": "loop", "objects": ["main:U5"]}
+        self.run_of("loops", loop_summary(findings=[lost]))
+        report = self.report()
+        found = self.check("converter:u5", "converter-layout", report)
+        self.assertEqual((found.state, report.counts["not_judged"]), ("not_judged", counts.get("not_judged", 0) + 1))
+        self.assertNotEqual(found.reason, NO_LIMIT)
+        self.assertEqual(next(item.kind for item in report.findings if item.id == found.finding), "loop-not-found")
+
+    def test_a_missing_frequency_is_a_gap(self) -> None:
+        del self.document["converters"][0]["switching_hz"]
+        self.run_everything()
+        self.run_of("loops", loop_summary("u5"))
+        self.assertEqual((self.loop().missing, self.report().counts.get("not_judged", 0) > 0), (["converters/u5/switching_hz"], True))
+
+    def test_findings_belong_to_their_converter(self) -> None:
+        idle = {**finding("idle-capacitor", "info"), "check": "loop", "objects": ["main:C4"]}
+        self.run_of("loops", loop_summary("u5", findings=[idle]))
+        (item,) = self.report().findings
+        self.assertEqual((item.question, item.load, item.rail), ("converter-layout", "u5", "12v"))
+        # Two loops share the capacitor, and the finding names no converter.
+        self.run_of("loops", loop_summary("u5", "u6", findings=[idle]))
+        self.assertIsNone(self.report().findings[0].load)
+
+    def test_only_what_the_loop_reads_puts_it_out_of_date(self) -> None:
+        def state(change: Any) -> str:
+            self.runs, kept = [], copy.deepcopy(self.document)
+            self.run_of("loops", loop_summary("u5"))
+            change(self.document)
+            found = self.loop().state
+            self.document = kept
+            return found
+
+        self.assertEqual(state(lambda d: d["converters"][0].update(switching_hz=1e6)), "stale")
+        self.assertEqual(state(lambda d: d["components"]["main:C4"]["model"]["ac"].update(esl_h=5e-10)), "stale")
+        self.assertEqual(state(lambda d: d["converters"][0].update(efficiency=0.8)), "not_judged")
+        self.assertEqual(state(lambda d: d["loads"][0].update(current_a=0.3)), "not_judged")
+
+    def test_run_all_runs_the_loops_that_can_close(self) -> None:
+        found = run_all.plan(signoff.answers(self.document, [], NOW, self.board), self.readiness(), None)
+        self.assertEqual(found.start[-1].analysis["id"], "loops")
+        without = run_all.plan(signoff.answers(self.document, [], NOW, self.board), self.readiness(), {"dc-drop"})
+        self.assertIn(("loops", "No installed engine runs this analysis."), [(item.analysis_id, item.reason) for item in without.skip])
 
 
 class StalenessTest(Bench):

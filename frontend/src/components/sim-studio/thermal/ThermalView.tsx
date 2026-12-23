@@ -1,29 +1,29 @@
 import { useMemo, useState } from "react";
-import { ChevronRight, Loader2 } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 import { watts } from "../dc-drop/results/results-model";
-import { gradientOf, useResultLook } from "../result-look";
+import { useResultLook } from "../result-look";
+import { quantityArtifact } from "../run-overlay";
 import type { BoardMarker } from "../suite/board-markers";
 import { FindingList } from "../suite/finding-list";
 import { factsBehind, gapsFor } from "../suite/gaps";
-import { celsius, type ShownFinding } from "../suite/quantities";
+import { MapLegend, MapSelect } from "../suite/map-controls";
+import { celsius, layerName, type ShownFinding } from "../suite/quantities";
 import { ResultBoard } from "../suite/result-board";
 import { NoRunYet, RunBar, RunFailure, type SuiteViewProps } from "../suite/run-view";
 import type { ThermalSummary } from "../suite/summaries";
 import { isBusy, useAnalysisRows, type AnalysisRow } from "../suite/use-analysis";
+import { useBoardMap } from "../suite/use-board-map";
 import { useRunSetup } from "../suite/use-run-setup";
 import { MissingLinks, VerdictBadge } from "../suite/verdict";
 import type { MissingFact, SetupReadiness, ThermalAnalysis } from "../types";
 
-import { boardVerdict, hotSpots, layerName, partRows, partsVerdict, type PartRow, type ThermalResult } from "./thermal-model";
-import { useTemperatureMap } from "./use-temperature-map";
+import { boardVerdict, hotSpots, partRows, partsVerdict, type PartRow, type ThermalResult } from "./thermal-model";
 
 type Row = AnalysisRow<ThermalAnalysis, ThermalResult>;
 
@@ -61,7 +61,7 @@ function BoardResult({ projectId, revision, commit, canMutate, visible, report, 
     const [viewer, setViewer] = useState<PrismSemanticViewerElement | null>(null);
     const [layer, setLayer] = useState<string | null>(null);
     const [selected, setSelected] = useState<string | null>(null);
-    const map = useTemperatureMap(viewer, projectId, run, result, layer);
+    const map = useBoardMap(viewer, projectId, run.run_id, quantityArtifact(result.artifacts ?? [], "temperature_c")?.path ?? null, layer);
     const look = useResultLook(viewer, map.phase === "ready");
     const board = boardVerdict(summary, frozen);
     const heated = partsVerdict(parts);
@@ -99,28 +99,12 @@ function BoardResult({ projectId, revision, commit, canMutate, visible, report, 
                 <div className="min-h-0 flex-[3]">
                     <ResultBoard projectId={projectId} commit={run.commit ?? commit} canMutate={canMutate} visible={visible} viewer={viewer} attachViewer={setViewer}
                         markers={markers} selected={selected} onSelect={pick}>
-                        {map.phase === "loading" && <Badge variant="secondary" className="absolute left-3 top-3 z-20"><Loader2 className="animate-spin" aria-hidden /> Loading map</Badge>}
-                        {map.phase === "failed" && <Badge variant="destructive" className="absolute left-3 top-3 z-20">{map.error}</Badge>}
-                        {map.phase === "ready" && (
-                            <>
-                                {map.layers.length > 1 && (
-                                    <div className="absolute right-3 top-3 z-20">
-                                        <Select value={layer ?? "all"} onValueChange={(value) => setLayer(value === "all" ? null : value)}>
-                                            <SelectTrigger size="sm" aria-label="Layer" className="h-7 bg-background/95 text-xs dark:bg-background/95"><SelectValue /></SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="all" className="text-xs">All layers</SelectItem>
-                                                {map.layers.map((item) => <SelectItem key={item} value={item} className="text-xs">{item}</SelectItem>)}
-                                            </SelectContent>
-                                        </Select>
-                                    </div>
-                                )}
-                                <div className="absolute bottom-3 right-3 z-20 rounded-md border bg-background/95 px-3 py-2 text-xs shadow-sm backdrop-blur">
-                                    <div className="mb-1 font-medium">Temperature (°C)</div>
-                                    <div className="h-2 w-48 rounded-sm" style={{ background: gradientOf(look.fieldStops) }} />
-                                    <div className="mt-1 flex justify-between tabular-nums text-muted-foreground"><span>{map.range[0].toFixed(1)}</span><span>{map.range[1].toFixed(1)}</span></div>
-                                </div>
-                            </>
+                        {map.phase === "ready" && map.layers.length > 1 && (
+                            <div className="absolute right-3 top-3 z-20">
+                                <MapSelect label="Layer" value={layer} all="All layers" options={map.layers.map((item) => ({ value: item, label: item }))} onChange={setLayer} />
+                            </div>
                         )}
+                        <MapLegend map={map} title="Temperature (°C)" stops={look.fieldStops} format={(value) => value.toFixed(1)} />
                     </ResultBoard>
                 </div>
                 <div className="min-h-0 flex-[2] overflow-auto border-t">

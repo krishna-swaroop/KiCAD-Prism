@@ -35,6 +35,7 @@ import { ResultsView } from "./results/ResultsView";
 import { DecouplingView } from "../decoupling/DecouplingView";
 import { DroopView } from "../droop/DroopView";
 import { ThermalView } from "../thermal/ThermalView";
+import { ConverterLayoutView } from "../converter-layout/ConverterLayoutView";
 import { ImpedanceView } from "../pi/ImpedanceView";
 import { NoiseView } from "../pi/NoiseView";
 import { FactProvider, type FactEditing, type FactFocus } from "./fact-context";
@@ -74,7 +75,7 @@ export type StudioProps = {
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const ignorePollError = () => undefined;
 const EMPTY_BOARD = new BoardIndex(null);
-const SUITE_VIEWS = { decoupling: DecouplingView, droop: DroopView, thermal: ThermalView };
+const SUITE_VIEWS = { decoupling: DecouplingView, droop: DroopView, thermal: ThermalView, "converter-layout": ConverterLayoutView };
 const SETTLED: Promise<unknown> = Promise.resolve();
 
 type Checked = { report: SetupReport; revision: number };
@@ -492,6 +493,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                         <StudioTabsTrigger value="decoupling">Decoupling</StudioTabsTrigger>
                         <StudioTabsTrigger value="droop">Droop</StudioTabsTrigger>
                         <StudioTabsTrigger value="thermal">Thermal</StudioTabsTrigger>
+                        <StudioTabsTrigger value="converter-layout">Converter layout</StudioTabsTrigger>
                     </StudioTabsList>
                 </Tabs>
                 {tab === "results" && <RunSwitcher runs={setupRuns} current={shownRun} onPick={setViewedRun} />}
@@ -568,7 +570,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                             running={submitting} rail={piRail} onRail={showRail} frequency={piHz} onFrequency={setPiHz} report={report} onFact={openFact} onElement={(node) => { onTabChange("setup"); selectNodes([node]); }} />
                     );
                 })()}
-                {(tab === "decoupling" || tab === "droop" || tab === "thermal") && record && (() => {
+                {(tab === "decoupling" || tab === "droop" || tab === "thermal" || tab === "converter-layout") && record && (() => {
                     const View = SUITE_VIEWS[tab];
                     return (
                         <View projectId={projectId} setupId={record.setup_id} setup={record.setup} revision={record.revision} runs={allSetupRuns} commit={boardCommit}

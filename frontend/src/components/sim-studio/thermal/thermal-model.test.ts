@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import thermal from "../suite/fixtures/thermal.json";
+import { layerName } from "../suite/quantities";
 import type { SimSetup } from "../types";
 
-import { boardVerdict, hotSpots, layerName, partRows, partsVerdict, type ThermalResult } from "./thermal-model";
+import { boardVerdict, hotSpots, partRows, partsVerdict, type ThermalResult } from "./thermal-model";
 
 const result = thermal as unknown as ThermalResult;
 const setup = { part_facts: { "main:U1": { max_junction_c: 105 } }, limits: { board_c: 70 } } as unknown as SimSetup;

@@ -314,9 +314,24 @@ def _thermal_result(summary: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-_SHAPES = {"pi-ac": _impedance_result, "dc-drop": _dc_result, "decoupling": _decoupling_result, "pdn-transient": _droop_result, "thermal": _thermal_result}
+def _loop_result(summary: dict[str, Any]) -> dict[str, Any]:
+    inductance = {loop["loop"]: loop["high_frequency_inductance_h"] for loop in summary.get("loops") or []}
+    loops = summary.get("converters") or []
+    return {
+        "loops": [{**{key: loop.get(key) for key in ("loop", "converter", "topology", "switch_net", "shares_with_parts")},
+                   "inductance_h": inductance.get(loop["loop"])} for loop in loops],
+        "capacitors": [{"loop": loop["loop"], **{key: item.get(key) for key in ("component", "inductance_h", "if_removed_h", "distance_m")},
+                        "highest_share_pct": max((share["percent"] for share in item.get("shares") or []), default=None)}
+                       for loop in loops for item in (loop.get("capacitors") or [])[:MAX_PARTS]],
+        "findings": len(summary.get("findings") or []),
+    }
+
+
+_SHAPES = {"pi-ac": _impedance_result, "dc-drop": _dc_result, "decoupling": _decoupling_result, "pdn-transient": _droop_result, "thermal": _thermal_result,
+           "loop-inductance": _loop_result}
 #: The workspace tab that shows each kind.
-_VIEWS = {"pi-ac": "impedance", "dc-drop": "results", "decoupling": "decoupling", "pdn-transient": "droop", "thermal": "thermal"}
+_VIEWS = {"pi-ac": "impedance", "dc-drop": "results", "decoupling": "decoupling", "pdn-transient": "droop", "thermal": "thermal",
+          "loop-inductance": "converter-layout"}
 
 
 register(

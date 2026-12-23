@@ -28,10 +28,12 @@ from app.sim_studio.tree_validation import has_heat_path
 Status = Literal["ready", "partial", "blocked", "off"]
 
 TITLES: dict[QuestionId, str] = {
-    "dc-drop": "DC drop", "impedance": "Impedance", "decoupling": "Decoupling", "droop": "Droop", "thermal": "Thermal", "sign-off": "Sign-off",
+    "dc-drop": "DC drop", "impedance": "Impedance", "decoupling": "Decoupling", "droop": "Droop", "thermal": "Thermal",
+    "converter-layout": "Converter layout", "sign-off": "Sign-off",
 }
 _KINDS: dict[str, QuestionId] = {
     "dc-drop": "dc-drop", "pi-ac": "impedance", "decoupling": "decoupling", "pdn-transient": "droop", "thermal": "thermal",
+    "loop-inductance": "converter-layout",
 }
 #: Problems the missing facts already say in better words.
 _SAID = frozenset({"missing-efficiency", "analysis-without-rails"})
@@ -369,11 +371,39 @@ class _Reader:
         if self.part_fact(ref, "thermal") is None:
             ledger.ask("thermal", key, "accuracy" if junction is None else "verdict", facts.thermal_model(ref, node))
 
+    def converter_layout(self) -> None:
+        """The hot loop of each switching converter: where its current returns, how fast it switches, what its capacitors are."""
+
+        ledger, facts, question = self.ledger, self.facts, "converter-layout"
+        switching = [converter for converter in self.setup.converters if converter.kind != "linear"]
+        if not switching:
+            ledger.subject(question, ("board", self.board.board_id), "No switching converter is on the tree.", off=True)
+        ports = {rail: analysis for analysis in self.impedance.values() for rail in analysis.rails}
+        for converter in switching:
+            key = ("part", converter.component)
+            ledger.subject(question, key)
+            if not derivation.loop_closes(self.setup, converter, self.board):
+                ledger.ask(question, key, "answer", facts.return_pins(converter))
+            if converter.switching_hz is None:
+                ledger.ask(question, key, "verdict", facts.switching(converter))
+            rail = self._switched(converter)
+            for group in self.capacitors(rail, ports.get(rail.id)) if rail else ():
+                bare = [ref for ref in group if not ((item := self.setup.components.get(ref)) and item.model and item.model.ac)]
+                if bare:
+                    ledger.ask(question, key, "accuracy", facts.capacitor_model(bare, rail))
+
+    def _switched(self, converter: Converter) -> Rail | None:
+        """The rail whose capacitors carry the switched current: the higher one, a buck's input or a boost's output."""
+
+        output = next((source.rail for source in self.setup.sources if source.id == converter.output_source), None)
+        rails = [self.rails[name] for name in (converter.input_rail, output) if name in self.rails]
+        return max(rails, key=lambda rail: rail.voltage_v, default=None)
+
     def sign_off(self) -> None:
         """Every check of every other question, and the parts' own ratings."""
 
         ledger, facts = self.ledger, self.facts
-        for question in ("dc-drop", "impedance", "decoupling", "droop", "thermal"):
+        for question in ("dc-drop", "impedance", "decoupling", "droop", "thermal", "converter-layout"):
             for key, needs in ledger.needs[question].items():
                 if (question, key) in ledger.off:
                     continue
@@ -392,9 +422,6 @@ class _Reader:
             ledger.subject("sign-off", ("part", ref))
             if self.part_fact(ref, "max_current_a") is None:
                 ledger.ask("sign-off", ("part", ref), "verdict", facts.part([ref], "max_current_a", node))
-        for converter in self.setup.converters:
-            if converter.kind != "linear" and converter.switching_hz is None:
-                ledger.ask("sign-off", ("part", converter.component), "accuracy", facts.switching(converter))
 
     def _carriers(self) -> dict[str, str]:
         """Connectors on the tree and converters' output inductors: parts a rail's whole current flows through."""
@@ -443,6 +470,7 @@ def read(document: Mapping[str, Any], board: BoardFacts, inferred: Mapping[str, 
     reader.dc_drop()
     reader.ac()
     reader.thermal()
+    reader.converter_layout()
     reader.sign_off()
     ledger, problems = reader.ledger, reader.problems()
     questions = []

@@ -51,12 +51,3 @@ export function boardVerdict(summary: ThermalSummary, setup: SimSetup | null): {
     const limitC = setup?.limits?.board_c;
     return { limitC, verdict: limitC === undefined ? "unjudged" : summary.max_temperature_c > limitC ? "fail" : "pass" };
 }
-
-/** A slice key as the board editor names the layer: `copper.front` is F.Cu, `copper.in2` is In2.Cu. */
-export function layerName(key: string | undefined): string {
-    const slice = key?.replace(/^copper[.-]/, "") ?? "";
-    if (/^f(ront)?$/.test(slice)) return "F.Cu";
-    if (/^b(ack)?$/.test(slice)) return "B.Cu";
-    const inner = /^in(\d+)$/.exec(slice);
-    return inner ? `In${inner[1]}.Cu` : slice || "?";
-}

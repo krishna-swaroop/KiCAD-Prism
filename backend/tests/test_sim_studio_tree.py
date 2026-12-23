@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 import unittest
 from pathlib import Path
@@ -59,6 +60,22 @@ def small_setup() -> dict[str, Any]:
     }
 
 
+def buck_board() -> BoardFacts:
+    """The small board with U5 switching: C4 on its input."""
+
+    facts, pads = small_board(), {"C4.1": "+12V", "C4.2": "GND"}
+    return dataclasses.replace(
+        facts, components=facts.components | {"C4"}, pad_nets=facts.pad_nets | pads, parts=facts.parts | {"C4": {**facts.parts["C2"], "value": "10uF"}},
+        net_pads=facts.net_pads | {net: tuple(sorted((*facts.net_pads[net], pad))) for pad, net in pads.items()},
+    )
+
+
+def buck_setup() -> dict[str, Any]:
+    document = small_setup()
+    document["converters"][0] |= {"kind": "switching", "efficiency": 0.9, "switching_hz": 5e5}
+    return document
+
+
 ENVIRONMENT = {
     "medium": "air", "ambient_c": 25.0,
     "top": {"convection": {"kind": "natural", "orientation": "horizontal"}, "emissivity": 0.9},
@@ -105,6 +122,23 @@ class DerivationTest(unittest.TestCase):
             item["rail"] = "vdd" if item["rail"] == "3v3" else item["rail"]
         self.assertEqual([item["id"] for item in derivation.derive(document, small_board())["analyses"]],
                          ["dc", "z-12v", "caps-12v", "droop-12v", "z-vdd", "caps-vdd", "droop-vdd"])
+
+    def test_switching_converters_give_one_loop_analysis(self) -> None:
+        document = derivation.derive(buck_setup(), buck_board())
+        loops = document["analyses"][-1]
+        self.assertEqual(loops, {"id": "loops", "kind": "loop-inductance", "converters": ["u5"]})
+        self.assertEqual([item for item in validation.validate(SimSetup.model_validate(document), buck_board()) if item.severity == "error"], [])
+        loops["frequencies"] = {"kind": "list", "values_hz": [1e6]}
+        self.assertEqual(derivation.derive(copy.deepcopy(document), buck_board()), document)
+        document["converters"][0]["kind"] = "linear"
+        self.assertNotIn("loops", [item["id"] for item in derivation.derive(document, buck_board())["analyses"]])
+
+    def test_a_converter_without_one_return_net_is_left_out(self) -> None:
+        for reference in ([], ["main:U5.3", "main:U5.2"]):
+            with self.subTest(reference):
+                document = buck_setup()
+                document["terminals"][1]["reference"] = reference
+                self.assertNotIn("loops", [item["id"] for item in derivation.derive(document, buck_board())["analyses"]])
 
     def test_an_id_the_user_gave_another_kind_is_theirs(self) -> None:
         document = small_setup()
@@ -269,7 +303,8 @@ class ReadinessTest(unittest.TestCase):
                     document = apply_patch(document, operations)
                     document = derivation.derive(SimSetup.model_validate(document).document(), facts)
                 self.assertEqual([fact.key for fact in report.missing], [])
-                self.assertEqual({key: value for key, value in self.status(report).items() if value != "ready"}, {})
+                self.assertEqual({key: value for key, value in self.status(report).items() if value != "ready"},
+                                 {"converter-layout": "off"})  # every regulator the netlist shows is linear
                 errors = [item for item in validation.preflight(SimSetup.model_validate(document), facts) if item.severity == "error"]
                 self.assertEqual(errors, [])
 
@@ -304,7 +339,24 @@ class ReadinessTest(unittest.TestCase):
         self.assertIn("main:C2", asked)
         self.assertNotIn("main:C3", asked)
         self.assertEqual(facts["components/main:C1/model"].patch[0].value["model"]["ac"]["capacitance_f"], 1e-5)
-        self.assertEqual(set(self.status(report).values()), {"blocked", "partial"})
+        self.assertEqual(self.status(report).pop("converter-layout"), "off")
+        self.assertLessEqual(set(self.status(report).values()), {"blocked", "partial", "off"})
+
+    def test_what_a_converters_loop_lacks(self) -> None:
+        document = buck_setup()
+        del document["converters"][0]["switching_hz"]
+        document["terminals"][1]["reference"] = []
+        report = self.read(document, buck_board())
+        needs = {fact.key: next((item.need for item in fact.needed_for if item.question == "converter-layout"), None) for fact in report.missing}
+        self.assertEqual({key: need for key, need in needs.items() if need}, {
+            "terminals/u5-1/reference": "answer", "converters/u5/switching_hz": "verdict", "components/main:C4/model": "accuracy"})
+        # The netlist knows U5's ground pad, so the fact is an offer to accept.
+        pins = next(fact for fact in report.missing if fact.key == "terminals/u5-1/reference")
+        self.assertEqual((pins.node, pins.fields, pins.patch[0].value), ("converter:u5", [], ["main:U5.3"]))
+        done = apply_patch(document, [item.model_dump() for item in (*report.prepare, *pins.patch)])
+        self.assertEqual(done["terminals"][1]["reference"], ["main:U5.3"])
+        again = self.read(done, buck_board())
+        self.assertEqual({item.question: item.status for item in again.questions}["converter-layout"], "partial")
 
     def test_a_rail_that_only_feeds_converters_asks_for_their_input_steps(self) -> None:
         document = small_setup()

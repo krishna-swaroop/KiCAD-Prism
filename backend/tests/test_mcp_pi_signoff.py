@@ -12,7 +12,7 @@ from app.services.mcp import registry, tools, tools_pi, tools_pi_signoff  # noqa
 from support.asgi import request as _request
 from support.postgres import requires_scratch_postgres
 from test_sim_studio_api import PROJECT, _app
-from test_sim_studio_signoff import dc_summary, finding, pi_summary
+from test_sim_studio_signoff import dc_summary, finding, loop_summary, pi_summary
 from test_sim_studio_signoff_api import SignoffBench
 
 
@@ -100,6 +100,16 @@ class PiToolsTest(SignoffBench):
         self.assertEqual((proof["evidence"]["load"]["margin_v"], proof["evidence"]["budget"][0]["kind"]), (-0.01, "via"))
         self.assertEqual(tools_pi.readable({"met": False, "c_f": 1e-7, "idle": False, "v": 3.3}), {"met": "no", "c_f": "1e-07", "idle": False, "v": 3.3})
         self.assertIn("error", self.call_tool("pi_finding", setup_id=self.setup_id, finding_id="nope"))
+
+    def test_a_converters_loop_reads_like_any_result(self) -> None:
+        summary = loop_summary("u5", findings=[finding("idle-capacitor", "info", objects=["main:C4"])])
+        summary["converters"][0]["capacitors"][0]["shares"] = [{"f_hz": 5e5, "percent": 60.0, "phase_deg": 0.0}, {"f_hz": 5e6, "percent": 104.0, "phase_deg": 0.0}]
+        shaped = tools_pi._loop_result(summary)
+        self.assertEqual((shaped["loops"][0]["inductance_h"], shaped["findings"]), (1e-9, 1))
+        self.assertEqual((shaped["capacitors"][0]["component"], shaped["capacitors"][0]["highest_share_pct"]), ("main:C4", 104.0))
+        self.assertEqual(tools_pi._VIEWS[tools_pi_signoff._KIND_OF["converter-layout"]], "converter-layout")
+        evidence = tools_pi_signoff._evidence(summary, {"load": "u5", "objects": ["main:C4"]})
+        self.assertEqual(evidence["loop"]["converter"], "u5")
 
     def test_trying_capacitors_returns_the_score_and_leaves_the_tree(self) -> None:
         parent = self.stored("caps-3v3", pi_summary("decoupling", 6.0))

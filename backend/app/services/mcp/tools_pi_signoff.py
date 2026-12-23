@@ -19,9 +19,10 @@ from app.services.mcp.tools_pi import _PROJECT_ID, _RESULT, _RUN_ID, _SETUP, _SE
 
 _READINESS = _SETUP + "/readiness"
 _SIGNOFF = _SETUP + "/signoff"
-_QUESTIONS = ["dc-drop", "impedance", "decoupling", "droop", "thermal"]
+_QUESTIONS = ["dc-drop", "impedance", "decoupling", "droop", "thermal", "converter-layout"]
 _FACT_SOURCES = ["user", "datasheet", "measurement", "project", "component-db", "override", "assumed"]
-_KIND_OF = {"dc-drop": "dc-drop", "impedance": "pi-ac", "decoupling": "decoupling", "droop": "pdn-transient", "thermal": "thermal"}
+_KIND_OF = {"dc-drop": "dc-drop", "impedance": "pi-ac", "decoupling": "decoupling", "droop": "pdn-transient", "thermal": "thermal",
+            "converter-layout": "loop-inductance"}
 #: How long the decoupling what-if waits for its score. The run works on a stored extraction, so it ends in seconds
 #: once a worker takes it; a busy queue answers with the run id instead.
 WAIT_SECONDS = 45.0
@@ -79,7 +80,7 @@ register(
         name="pi_readiness",
         title="List what a PI setup lacks",
         description=(
-            "Which questions a power tree can answer (DC drop, impedance, decoupling, droop, thermal, sign-off) and every missing fact: "
+            "Which questions a power tree can answer (DC drop, impedance, decoupling, droop, thermal, converter layout, sign-off) and every missing fact: "
             "its key and the values pi_set_fact takes. Also values marked assumed, to confirm."
         ),
         input_schema=_object(
@@ -344,6 +345,7 @@ def _evidence(summary: dict[str, Any], finding: dict[str, Any]) -> dict[str, Any
         "load": next((item for item in loads if load and load in (item.get("load"), item.get("id"))), None),
         "budget": next((item.get("items") for item in checks.get("budgets") or [] if load and item.get("load") == load), None),
         "parts": [item for name in ("capacitors", "components") for item in summary.get(name) or [] if item.get("component") in objects][:15] or None,
+        "loop": next((item for item in summary.get("converters") or [] if load and item.get("converter") == load and "loop" in item), None),
         "band": summary.get("band"), "extraction": summary.get("extraction"), "fit": summary.get("fit"),
         "energy_balance": summary.get("energy_balance"),
     }

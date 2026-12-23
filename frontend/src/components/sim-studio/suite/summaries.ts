@@ -246,6 +246,52 @@ export interface ThermalSummary {
     findings?: Finding[];
 }
 
+// --- converter hot loops ----------------------------------------------------------------
+
+export interface LoopImpedance { f_hz: number; resistance_ohm: number; inductance_h: number }
+
+/** A capacitor's part of the loop current; near a resonance it can be over 100 %. */
+export interface LoopShare { f_hz: number; percent: number; phase_deg: number }
+
+export interface LoopCapacitor {
+    component: string;
+    distance_m: number;
+    /** Of the loop closed by this capacitor alone. */
+    inductance_h: number;
+    resistance_ohm: number;
+    /** The loop's inductance without it. */
+    if_removed_h?: number;
+    modelled: boolean;
+    shares: LoopShare[];
+}
+
+export interface ConverterLoop {
+    /** The converter's id; `-2`, `-3` for its further phases. */
+    loop: string;
+    converter: string;
+    topology: "buck" | "boost";
+    hot_net: string;
+    switch_net: string;
+    return_net: string;
+    parts: { component: string; role: "high-side" | "low-side" | "switch-pair" | "inductor"; share_pct?: number }[];
+    capacitors: LoopCapacitor[];
+    /** Whether the shares count the capacitors' own impedance, not the copper's alone. */
+    shares_with_parts: boolean;
+    /** Of the copper, the parts standing as shorts. */
+    impedance: LoopImpedance[];
+    switch_node_area_m2?: number;
+    left_out_capacitors?: string[];
+    field_paths?: string[];
+    field_f_hz?: number;
+}
+
+export interface LoopInductanceSummary {
+    kind: "loop-inductance";
+    loops: { loop: string; dc_resistance_ohm: number; low_frequency_inductance_h: number; high_frequency_inductance_h: number }[];
+    converters?: ConverterLoop[];
+    findings?: Finding[];
+}
+
 /** A result document of the suite, by its summary. */
 export interface SuiteResult<S> {
     status: string;
@@ -254,7 +300,7 @@ export interface SuiteResult<S> {
     artifacts?: { kind: string; path: string; quantity?: string }[];
 }
 
-/** Values at places on the board (thermal's hot spots). */
+/** Values at places on the board: thermal's hot spots, a loop's path and suggested vias. */
 export interface PointsField {
     discretization: "points";
     id: string;

@@ -16,9 +16,10 @@ from app.sim_studio import stated_facts
 from app.sim_studio.board_facts import BoardFacts, split_ref
 from app.sim_studio.model_base import Strict
 from app.sim_studio.models import Converter, Load, Rail, SimSetup
+from app.sim_studio.pi_validation import DEFAULT_REFERENCE
 from app.sim_studio.tree_validation import escape
 
-QuestionId = Literal["dc-drop", "impedance", "decoupling", "droop", "thermal", "sign-off"]
+QuestionId = Literal["dc-drop", "impedance", "decoupling", "droop", "thermal", "converter-layout", "sign-off"]
 #: ``answer``: the question cannot be answered without it. ``verdict``: it runs
 #: but nothing is judged. ``accuracy``: the answer is less exact.
 Need = Literal["answer", "verdict", "accuracy"]
@@ -303,6 +304,21 @@ class Facts:
         return self._number(f"/converters/{self.index('converters', converter.id)}", f"converters/{converter.id}/switching_hz",
                             f"converter:{converter.id}", "Switching frequency", "Hz", "Switching frequency",
                             "The hot loop's inductance is taken at it.", f"Converter {converter.id} has no switching frequency.")
+
+    def return_pins(self, converter: Converter) -> MissingFact:
+        """Where a converter's input current returns: its part's ground pads, proposed when it has any."""
+
+        path = f"/terminals/{self.index('terminals', converter.input_terminal)}/reference"
+        key = f"terminals/{converter.input_terminal}/reference"
+        board, part = split_ref(converter.component)
+        pads = [f"{board}:{pad}" for pad, net in self.board.pad_nets.items() if net == DEFAULT_REFERENCE and pad.partition(".")[0] == part]
+        meaning = f"{part}'s ground pads, as {board}:{part}.3; all on one net"
+        return MissingFact(
+            key=key, path=path, node=f"converter:{converter.id}", title="Return pins", why="Its hot loop closes through them.",
+            message=f"Converter {converter.id} has no return pins on one net." + (" The netlist proposes its ground pads." if pads else ""),
+            fields=[] if pads else [_field("reference", meaning), SOURCE],
+            patch=[_add(path, pads or None), self._provenance(key, {"source": "project"} if pads else None)], refs=[converter.component],
+        )
 
     # ------------------------------------------------------------------- parts
 

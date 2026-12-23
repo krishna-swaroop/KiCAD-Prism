@@ -6,10 +6,10 @@ import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 import { useBoardBundle, useViewerReady } from "../viewer-board";
 
-import { BoardMarkers, type BoardMarker } from "./board-markers";
+import { BoardMarkers, type BoardMarker, type BoardPath } from "./board-markers";
 
 /** The board a result was computed on, with markers over it. */
-export function ResultBoard({ projectId, commit, canMutate, visible, viewer, attachViewer, markers, selected, onSelect, children }: {
+export function ResultBoard({ projectId, commit, canMutate, visible, viewer, attachViewer, markers, paths, selected, onSelect, children }: {
     projectId: string;
     commit: string | undefined;
     canMutate: boolean;
@@ -17,6 +17,7 @@ export function ResultBoard({ projectId, commit, canMutate, visible, viewer, att
     viewer: PrismSemanticViewerElement | null;
     attachViewer: (viewer: PrismSemanticViewerElement | null) => void;
     markers: BoardMarker[];
+    paths?: BoardPath[];
     selected: string | null;
     onSelect: (id: string) => void;
     children?: ReactNode;
@@ -36,7 +37,7 @@ export function ResultBoard({ projectId, commit, canMutate, visible, viewer, att
                     {!pending && canMutate && <Button size="sm" onClick={() => void build()}>Build 3D view</Button>}
                 </div>
             )}
-            <BoardMarkers viewer={ready ? viewer : null} host={host} markers={markers} selected={selected} onSelect={onSelect} />
+            <BoardMarkers viewer={ready ? viewer : null} host={host} markers={markers} paths={paths} selected={selected} onSelect={onSelect} />
             {children}
         </div>
     );

@@ -29,6 +29,7 @@ export function formatUnit(value: number, unit?: string): string {
         case "W": return watts(value);
         case "Hz": return formatHz(value);
         case "s": return formatTime(value);
+        case "H": return formatHenry(value);
         case "ohm": case "Ω": return formatOhm(value);
         case "dB": return formatDb(value);
         case "degC": case "°C": return celsius(value);
@@ -71,4 +72,13 @@ export function describePi(item: PiFinding): ShownFinding {
             effect: fix.predicted_margin_db === undefined ? undefined : `margin ${formatDb(fix.predicted_margin_db)}`,
         })),
     };
+}
+
+/** A slice key as the board editor names the layer: `copper.front` is F.Cu, `copper.in2` is In2.Cu. */
+export function layerName(key: string | undefined): string {
+    const slice = key?.replace(/^copper[.-]/, "") ?? "";
+    if (/^f(ront)?$/.test(slice)) return "F.Cu";
+    if (/^b(ack)?$/.test(slice)) return "B.Cu";
+    const inner = /^in(\d+)$/.exec(slice);
+    return inner ? `In${inner[1]}.Cu` : slice || "?";
 }
