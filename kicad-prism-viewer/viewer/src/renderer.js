@@ -1,3 +1,4 @@
+import { webGpuUnavailableError } from "./viewer-error.js";
 import { GeometryArena } from "./geometry-arena.js";
 import { buildVariant, featureKey, hook, sortedFeatures, stripHooks } from "./shader-variants.js";
 import {
@@ -842,7 +843,7 @@ const FLAT_LAYER_OFFSETS = new Float32Array(256);
 
 export class Renderer {
   static async create(canvas, { sampleCount = 4 } = {}) {
-    if (!navigator.gpu) throw new Error("WebGPU is unavailable in this browser");
+    if (!navigator.gpu) throw webGpuUnavailableError();
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
     if (!adapter) throw new Error("No WebGPU adapter is available");
     // Stencil keeps the float depth precision only with this format; without it

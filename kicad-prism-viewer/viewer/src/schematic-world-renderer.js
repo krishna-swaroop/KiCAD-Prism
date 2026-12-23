@@ -1,3 +1,4 @@
+import { webGpuUnavailableError } from "./viewer-error.js";
 import { clamp } from "./math.js";
 
 const PAGE_SHADER = `
@@ -286,7 +287,7 @@ const MAX_CONCURRENT_VECTOR_LOADS = 2;
 
 export class SchematicWorldRenderer {
   static async create(canvas, manifestUrl) {
-    if (!navigator.gpu) throw new Error("WebGPU is unavailable in this browser");
+    if (!navigator.gpu) throw webGpuUnavailableError();
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
     if (!adapter) throw new Error("No WebGPU adapter is available");
     const device = await adapter.requestDevice();
