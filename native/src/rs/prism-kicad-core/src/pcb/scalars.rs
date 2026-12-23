@@ -318,6 +318,33 @@ pub(super) fn optional_vector(
     ])
 }
 
+/// Position and angle of a footprint text, and whether its `at` says
+/// `unlocked`: files up to KiCad 7 write `(at X Y [ANGLE] [unlocked])`.
+pub(super) fn text_position(
+    source: &str,
+    children: &[FormSpan],
+    maximum: usize,
+) -> Result<([f64; 3], bool), Error> {
+    let Some(span) = child(children, "at") else {
+        return Ok(([0.0; 3], false));
+    };
+    let mut values = bounded_scalar_values(source, span, maximum)?;
+    let unlocked = values
+        .last()
+        .is_some_and(|value| value.lexeme == "unlocked");
+    if unlocked {
+        values.pop();
+    }
+    Ok((
+        [
+            required_f64(values.first(), "Expected first numeric value", span)?,
+            required_f64(values.get(1), "Expected second numeric value", span)?,
+            optional_f64(values.get(2), span)?.unwrap_or(0.0),
+        ],
+        unlocked,
+    ))
+}
+
 pub(super) fn nested_xyz(
     source: &str,
     children: &[FormSpan],

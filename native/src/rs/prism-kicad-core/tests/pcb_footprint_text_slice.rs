@@ -235,3 +235,47 @@ fn incomplete_text_box_points_are_ignored_when_deriving_fallback_extents() {
     assert_eq!((text_box.start.x, text_box.start.y), (-2.0, -1.0));
     assert_eq!((text_box.end.x, text_box.end.y), (3.0, 4.0));
 }
+
+/// KiCad 7 writes the flag inside `at`, with or without an angle.
+#[test]
+fn footprint_text_reads_unlocked_inside_at() {
+    for (at, angle, unlocked) in [
+        ("(at 1 2 unlocked)", 0.0, true),
+        ("(at 1 2 90 unlocked)", 90.0, true),
+        ("(at 1 2 90)", 90.0, false),
+    ] {
+        let source = format!(
+            r#"(kicad_pcb (footprint "Demo:Text" (layer "F.Cu")
+              (fp_text user "T" {at} (layer "F.Fab"))
+              (property "Sim" "P" {at} (layer "F.Fab"))))"#
+        );
+        let view = PcbView::parse(&source, PcbLimits::default()).expect("board");
+        let text = view.footprint_texts().next().expect("text").expect(at);
+        assert_eq!(
+            (text.at.x, text.at.y, text.angle),
+            (1.0, 2.0, angle),
+            "{at}"
+        );
+        assert_eq!(text.unlocked, unlocked, "{at}");
+        let property = view.footprint_properties().next().expect("one").expect(at);
+        assert_eq!(
+            (property.angle, property.unlocked),
+            (angle, unlocked),
+            "{at}"
+        );
+    }
+}
+
+#[test]
+fn footprint_text_rejects_a_misplaced_unlocked() {
+    for at in ["(at 1 unlocked)", "(at unlocked)", "(at 1 2 unlocked 90)"] {
+        let source = format!(
+            r#"(kicad_pcb (footprint "Demo:Text" (layer "F.Cu") (fp_text user "T" {at} (layer "F.Fab"))))"#
+        );
+        let view = PcbView::parse(&source, PcbLimits::default()).expect("board");
+        assert!(
+            view.footprint_texts().next().expect("text").is_err(),
+            "{at}"
+        );
+    }
+}
