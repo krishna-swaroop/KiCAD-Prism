@@ -16,14 +16,16 @@ The transport is injectable so tests (and unusual deployments) can replace
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
+import ssl
 import time
 import uuid
 from typing import Any, Callable, Iterator, Mapping
 from urllib import error as urllib_error
 from urllib import request as urllib_request
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 from ._generated import GeneratedClient
 from ._version import __version__
@@ -102,6 +104,7 @@ class Client(GeneratedClient):
         self.base_url = resolved
         self.token = token if token is not None else os.environ.get("PRISM_TOKEN")
         self.timeout = timeout
+        self._default_transport = transport is None
         self._transport = transport or self._urllib_transport()
 
     # -- transport -------------------------------------------------------
@@ -119,6 +122,46 @@ class Client(GeneratedClient):
                     return response.status, dict(response.headers.items()), response.read()
             except urllib_error.HTTPError as error:
                 return error.code, dict((error.headers or {}).items()), error.read()
+
+        return send
+
+    def keep_connection(self) -> None:
+        """Send every request from now on over one connection, for a loop that asks many times a second.
+
+        For one thread. A given transport, or a proxy, stays as it is.
+        """
+        base = urlsplit(self.base_url)
+        proxied = base.scheme in urllib_request.getproxies() and not urllib_request.proxy_bypass(base.netloc)
+        if self._default_transport and not proxied:
+            self._transport = self._kept_transport(base.scheme, base.netloc, self._transport)
+
+    def _kept_transport(self, scheme: str, host: str, otherwise: Transport) -> Transport:
+        def connect() -> http.client.HTTPConnection:
+            if scheme == "https":
+                return http.client.HTTPSConnection(host, timeout=self.timeout, context=ssl.create_default_context())
+            return http.client.HTTPConnection(host, timeout=self.timeout)
+
+        connection = connect()
+
+        def send(
+            method: str,
+            url: str,
+            headers: dict[str, str],
+            body: bytes | None,
+        ) -> tuple[int, Mapping[str, str], bytes]:
+            while True:
+                # The server may have closed it since. A write carries its idempotency key, so it can go again.
+                reused = connection.sock is not None
+                try:
+                    connection.request(method, url[len(f"{scheme}://{host}"):], body, headers)
+                    response = connection.getresponse()
+                    found = response.status, dict(response.getheaders()), response.read()
+                    break
+                except (ConnectionError, http.client.HTTPException, OSError) as failure:
+                    connection.close()
+                    if not reused or isinstance(failure, TimeoutError):
+                        raise failure if isinstance(failure, OSError) else ConnectionError(str(failure)) from failure
+            return otherwise(method, url, headers, body) if found[0] in (301, 302, 303, 307, 308) else found
 
         return send
 

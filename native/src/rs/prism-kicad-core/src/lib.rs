@@ -10,6 +10,7 @@
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod barcode;
+pub mod bare_board;
 pub mod board_materialization;
 pub mod board_plot_contract;
 pub mod board_plotter_ir;

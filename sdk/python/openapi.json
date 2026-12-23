@@ -75101,12 +75101,12 @@
             }
           },
           {
-            "description": "Its KiCad file, or its parts as one mesh, Z up, in the board's frame.",
+            "description": "A KiCad board with only its outline and holes, or its parts as one mesh, Z up, in the board's frame.",
             "in": "query",
             "name": "file",
             "required": true,
             "schema": {
-              "description": "Its KiCad file, or its parts as one mesh, Z up, in the board's frame.",
+              "description": "A KiCad board with only its outline and holes, or its parts as one mesh, Z up, in the board's frame.",
               "enum": [
                 "board.kicad_pcb",
                 "parts.glb"

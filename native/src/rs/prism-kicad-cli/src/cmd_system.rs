@@ -5,12 +5,14 @@
 //!   `prism.system_engine.result.a0` document.
 //! - `--step <file>`: the parts of a STEP assembly; with `--request <paths.json>` and
 //!   `--output <dir>`, those parts as `0.step`, `1.step`… in the list's order.
+//! - `--board <file>`: a KiCad board with only its outline, holes and thickness.
 //! - `--serve`: persistent JSON-lines worker over stdin/stdout with an in-memory
 //!   LRU board cache so callers never re-serialize multi-megabyte board JSON per call.
 
 use crate::args::Args;
 use crate::inputs;
 use prism_bundle::{Failure, LimitName, Outcome, schema};
+use prism_kicad_core::{bare_board::bare_board, sexpr::utf8_text};
 use prism_systems::board::{Occurrences, SystemInterface};
 use prism_systems::request::{BoardCache, REQUEST_SCHEMA, RunError, run as engine, run_with_cache};
 use prism_systems::sources::CachedBoard;
@@ -21,6 +23,20 @@ use std::io::{self, BufRead, Write};
 use std::path::Path;
 
 const BOARD_CACHE_CAPACITY: usize = 64;
+
+/// `system --board`: a KiCad board cut down to its bare laminate, for a CAD tool.
+pub fn board(args: &Args, file: &str) -> Outcome<Value> {
+    let bytes = inputs::read(
+        Path::new(file),
+        "board",
+        LimitName::MaxMemoryBytes,
+        &args.limits,
+    )?;
+    let bare = utf8_text(&bytes).and_then(bare_board).map_err(|why| {
+        Failure::input("input-invalid", format!("--board cannot be read: {why}")).argument("board")
+    })?;
+    Ok(json!({ "board": bare }))
+}
 
 /// `system --step`: the parts of a STEP assembly, or the listed ones as a file each. One line of
 /// JSON, like a `--serve` reply.

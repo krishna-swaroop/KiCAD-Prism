@@ -66,10 +66,20 @@ class Drawing:
         A bundle still as Prism first drew it is left out: Layout is not to scale, so
         its length means nothing until someone has moved it.
         """
+        return self._routes(*self._measured())
+
+    def read(self) -> dict[str, Any]:
+        """The paths and how the harness is drawn, from one look at the design: the open app answers one question a frame."""
+        own, curves, measured = self._measured()
+        return {"routes": self._routes(own, curves, measured), "sketch": self._sketched(own, curves, measured)}
+
+    def _measured(self) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
         _, own, curves = self._drawn()
+        return own, curves, {c: self.cad.curve(self.document, own["sketch"], wire) for c, wire in curves.items()} if own else {}
+
+    def _routes(self, own: dict[str, Any] | None, curves: Mapping[str, Any], measured: Mapping[str, dict[str, Any]]) -> list[dict[str, Any]]:
         found = self.cad.routes(self.document, skip=own["sketch"] if own else None)
         if own:
-            measured = {c: self.cad.curve(self.document, own["sketch"], wire) for c, wire in curves.items()}
             users = Counter(c for note in own["bundles"].values() for c in note["curves"])
             for bundle, note in own["bundles"].items():
                 # A curve two bundles lie along has no one length.
@@ -80,13 +90,12 @@ class Drawing:
 
     def sketch(self) -> dict[str, Any] | None:
         """How the harness is drawn now, for Prism to tell where it branches."""
-        _, own, curves = self._drawn()
+        return self._sketched(*self._measured())
+
+    def _sketched(self, own: dict[str, Any] | None, curves: Mapping[str, Any], measured: Mapping[str, dict[str, Any]]) -> dict[str, Any] | None:
         if not own:
             return None
-        pieces = []
-        for curve, wire in curves.items():
-            measured = self.cad.curve(self.document, own["sketch"], wire)
-            pieces.append({"curve": curve, **measured, "asDrawn": _same(own["first"].get(curve), measured)})
+        pieces = [{"curve": c, **found, "asDrawn": _same(own["first"].get(c), found)} for c, found in measured.items()]
         if _parts(pieces) > 1 or not all(p["asDrawn"] for p in pieces):
             pieces = self._traced(own["sketch"], pieces)
         return {"pieces": pieces, "places": self._places(own, curves),

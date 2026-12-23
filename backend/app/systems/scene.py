@@ -9,7 +9,10 @@ loses its size.
 from __future__ import annotations
 
 import json
+import logging
+import tempfile
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
 from app.core import errors
@@ -17,6 +20,8 @@ from app.core.roles import Role
 from app.services.design_bundle.errors import RETRY_AFTER_SECONDS
 from app.systems.engine import Engine, load_board_paths
 from app.systems.models import SystemModels
+
+log = logging.getLogger(__name__)
 
 #: A board's 3D bundle at a commit: ``{"status", "bundleUrl"}``, building it when it is not there.
 ReadBundle = Callable[[str, str], Mapping[str, Any]]
@@ -225,12 +230,26 @@ def board_file(project_id: str, commit: str, file: str) -> bytes:
         name = next((n for n in names if n.startswith("sources/") and n.endswith(".kicad_pcb")), None)
         if name is None:
             raise errors.NotFound("This board has no KiCad board file yet", code="system_board_file_missing")
-        return opened.read(name)
+        return _bare(opened.read(name))
     if "viewer/models/components.glb" not in names:
         raise errors.NotFound("This board has no 3D parts", code="system_board_file_missing")
     # KiCad's parts have the board's underside at zero; everything here has zero halfway through it.
     down = -thickness_mm(project_id, commit) / 2000
     return glb.merged(opened.read("viewer/models/components.glb"), (*glb.Y_UP[:14], down, 1.0))
+
+
+def _bare(board: bytes) -> bytes:
+    """The board with only its outline and holes: the same solid, from a file hundreds of times smaller."""
+    from app.services.design_bundle import cli
+
+    with tempfile.TemporaryDirectory(prefix="prism-board-") as folder:
+        file = Path(folder) / "board.kicad_pcb"
+        file.write_bytes(board)
+        try:
+            return (cli.run_plain(["system", "--board", str(file)], timeout_seconds=60).document or {})["board"].encode()
+        except (cli.CliUnavailable, cli.CliFailure, KeyError) as failure:
+            log.warning("a board could not be cut down for a CAD tool: %s", failure)
+            return board
 
 
 def thickness_mm(project_id: str, commit: str) -> float:

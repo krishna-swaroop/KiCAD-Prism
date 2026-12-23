@@ -246,6 +246,12 @@ fn run(argv: &[String], started: Instant) -> u8 {
             0
         }
         Command::Version => version_command(&stderr),
+        Command::System if args.option("board").is_some() => {
+            match cmd_system::board(&args, args.option("board").unwrap_or_default()) {
+                Ok(reply) => print_line(&reply, &stderr),
+                Err(failure) => fail(&failure, &stderr, stage),
+            }
+        }
         Command::System if args.option("step").is_some() => {
             match cmd_system::step(&args, args.option("step").unwrap_or_default()) {
                 Ok(reply) => print_line(&reply, &stderr),

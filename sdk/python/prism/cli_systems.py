@@ -353,6 +353,10 @@ _HELD = {"not-joined": "a connector is not joined", "loose-end": "a curve ends o
          "same-point": "two connectors at one point", "changed-in-both": "it has changed here and in Prism"}
 
 
+#: Seconds between looks at the design, which cost a millisecond, and at Prism.
+_LOOK_S, _ASK_S = 0.03, 0.1
+
+
 def _link(client: Any, args: argparse.Namespace) -> int:
     """Keep a harness and a design in step until interrupted. A lost connection on either side is tried again."""
     if args.harness is None:
@@ -364,12 +368,13 @@ def _link(client: Any, args: argparse.Namespace) -> int:
     if args.unlink:
         client.delete_harness_cad(args.system, args.harness)
         return 0
+    client.keep_connection()
     cache = Path.home() / ".cache" / "prism" / "cad"
     cache.mkdir(parents=True, exist_ok=True)
     cad = drawing = None
     # After the first connection only the same design will do, whichever tab is in front.
     wanted = (args.design,) if args.design else ()
-    said, body, revision, sent, etag, view = "", None, None, 0.0, None, None
+    said, body, revision, sent, asked, etag, view = "", None, None, 0.0, 0.0, None, None
     redraw = args.redraw
 
     def say(text: str) -> None:
@@ -379,8 +384,7 @@ def _link(client: Any, args: argparse.Namespace) -> int:
             said = text
 
     def read() -> dict[str, Any]:
-        return {"tool": "solidcraft", "design": {"id": drawing.design.get("path") or drawing.document, "name": drawing.design["name"]},
-                "routes": drawing.routes(), "sketch": drawing.sketch()}
+        return {"tool": "solidcraft", "design": {"id": drawing.design.get("path") or drawing.document, "name": drawing.design["name"]}, **drawing.read()}
 
     try:
         while True:
@@ -393,14 +397,18 @@ def _link(client: Any, args: argparse.Namespace) -> int:
                     view = None
                 # Said again every few seconds, so that Prism knows the design is still open.
                 due = time.monotonic() - sent >= 3 or not sent
-                if due and not args.read_only:
+                if (due or time.monotonic() - asked >= _ASK_S) and not args.read_only:
+                    asked = time.monotonic()
                     system = client.get_system(args.system)
                     if system["etag"] != etag:
                         if drawing.busy():
                             say(f"Waiting to draw: finish the sketch or component, or bring {drawing.design['name']} to the front")
                         else:
                             etag = system["etag"]
-                            body, revision = read(), None
+                            # The design is read again only when it has changed since.
+                            if body is None or cad.revision(drawing.document) != revision:
+                                body = read()
+                            revision = None
                             shape = client.put_harness_cad(args.system, args.harness, body=body).get("shape") or {}
                             drawing.adopt(shape)
                             view, layout = client.get_system_view(args.system, harness=args.harness), system["document"].get("layout") or {}
@@ -454,7 +462,7 @@ def _link(client: Any, args: argparse.Namespace) -> int:
                 time.sleep(3)
             if args.once:
                 return 0
-            time.sleep(0.3)
+            time.sleep(_LOOK_S)
     except KeyboardInterrupt:
         return 0
     finally:
@@ -481,6 +489,7 @@ def _link_places(client: Any, args: argparse.Namespace) -> int:
     if args.unlink:
         client.delete_system_cad(args.system)
         return 0
+    client.keep_connection()
     cache = Path.home() / ".cache" / "prism" / "cad"
     cache.mkdir(parents=True, exist_ok=True)
 
@@ -498,7 +507,8 @@ def _link_places(client: Any, args: argparse.Namespace) -> int:
 
     cad = design = None
     wanted = (args.design,) if args.design else ()
-    said, revision, sent, caught_up, asked, items = "", None, 0.0, None, 0.0, []
+    said, revision, sent, caught_up, asked, looked, items = "", None, 0.0, None, 0.0, 0.0, []
+    system: dict[str, Any] | None = None
     scene: dict[str, Any] | None = None
 
     def say(text: str) -> None:
@@ -518,7 +528,8 @@ def _link_places(client: Any, args: argparse.Namespace) -> int:
                                        read_only=args.read_only)
                     revision, caught_up, asked, scene = None, None, 0.0, None
                 name = design.design["name"]
-                system = client.get_system(args.system)
+                if system is None or time.monotonic() - looked >= _ASK_S:
+                    looked, system = time.monotonic(), client.get_system(args.system)
                 if system["etag"] != caught_up and not args.read_only and time.monotonic() >= asked:
                     if design.busy():
                         say(f"Waiting: finish the sketch or bring {name} to the front")
@@ -571,7 +582,7 @@ def _link_places(client: Any, args: argparse.Namespace) -> int:
                 time.sleep(3)
             if args.once and caught_up is not None or args.once and args.read_only:
                 return 0
-            time.sleep(0.15)
+            time.sleep(_LOOK_S)
     except KeyboardInterrupt:
         return 0
     finally:

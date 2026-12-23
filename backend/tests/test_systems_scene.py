@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import struct
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -14,6 +15,7 @@ from fastapi.testclient import TestClient
 from app.api import systems as systems_api
 from app.core import errors
 from app.services.component_catalog_service import catalog_service
+from app.services.design_bundle import cli as bundle_cli
 from app.systems import glb
 from app.systems import scene as system_scene
 from app.systems.cad_links import CadLinks
@@ -117,6 +119,16 @@ class SystemSceneTests(StoreCase):
         with patch.object(system_scene, "board_file", lambda project, commit, file: f"{project} {file}".encode()):
             given = client.get(f"/api/systems/{outer['id']}/board-file", params={"at": "p1/o1", "file": "parts.glb"})
         self.assertEqual(given.content, b"open parts.glb")
+
+    def test_a_cad_tool_gets_the_bare_board_and_the_whole_one_if_it_cannot_be_cut_down(self) -> None:
+        opened = SimpleNamespace(archive=SimpleNamespace(entries=["sources/a/b.kicad_pcb"]), read=lambda name: b"whole")
+        with patch("app.services.design_bundle.reader.open_revision", lambda *_args, **_kwargs: opened), \
+                patch("app.services.design_bundle.cli.run_plain") as run:
+            run.return_value = SimpleNamespace(document={"board": "bare"})
+            self.assertEqual(system_scene.board_file("p", "c", "board.kicad_pcb"), b"bare")
+            self.assertEqual(run.call_args.args[0][:2], ["system", "--board"])
+            run.side_effect = bundle_cli.CliUnavailable("none")
+            self.assertEqual(system_scene.board_file("p", "c", "board.kicad_pcb"), b"whole")
 
     def test_a_packages_harness_is_drawn_without_naming_or_placing_a_hidden_boards_contacts(self) -> None:
         side = lambda end, cavity: {"at": end, "cavity": cavity}  # noqa: E731

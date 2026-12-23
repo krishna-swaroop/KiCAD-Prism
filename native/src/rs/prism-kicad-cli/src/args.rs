@@ -130,7 +130,7 @@ fn work_of(command: Command, stage: Option<StageArg>) -> Work {
     }
 }
 
-const VALUE_OPTIONS: [&str; 40] = [
+const VALUE_OPTIONS: [&str; 41] = [
     "output",
     "review-out",
     "in",
@@ -171,6 +171,7 @@ const VALUE_OPTIONS: [&str; 40] = [
     "render-dir",
     "layer",
     "step",
+    "board",
 ];
 
 fn allowed(command: Command, option: &str) -> bool {
@@ -234,7 +235,7 @@ fn sheet_options(command: Command) -> &'static [&'static str] {
         Command::PlacementHashMmh3 => &["in"],
         Command::PlacementEmbedModel => &["request", "output"],
         Command::PlacementMaterializeBatch => &["request"],
-        Command::System => &["request", "serve", "step", "output"],
+        Command::System => &["request", "serve", "step", "board", "output"],
         _ => &[],
     }
 }
@@ -882,13 +883,22 @@ fn check_stroke_text(raw: &Raw) -> Outcome<()> {
     }
 }
 
-/// `system` takes exactly one of `--request`, `--serve` and `--step`, and no positional argument.
+/// `system` takes exactly one of `--request`, `--serve`, `--step` and `--board`, and no positional argument.
 /// With `--step`, `--request` and `--output` go together: the parts to write, and where.
 fn check_system(raw: &Raw) -> Outcome<()> {
     if !raw.positional.is_empty() {
         return Err(usage("system takes no positional argument").argument("command"));
     }
     let given = |name: &str| raw.options.contains_key(name);
+    if given("board") {
+        return match ["request", "step", "output"]
+            .into_iter()
+            .find(|name| given(name))
+        {
+            None if !raw.serve => Ok(()),
+            _ => Err(conflict("system --board takes no other option", "board")),
+        };
+    }
     if given("step") {
         return match (raw.serve, given("request") == given("output")) {
             (false, true) => Ok(()),
@@ -908,7 +918,7 @@ fn check_system(raw: &Raw) -> Outcome<()> {
             "request",
         )),
         (false, false) => {
-            Err(usage("system takes --request, --serve or --step").argument("request"))
+            Err(usage("system takes --request, --serve, --step or --board").argument("request"))
         }
     }
 }

@@ -492,7 +492,7 @@ def get_system_scene(system_id: str, response: Response, user: AuthenticatedUser
 async def get_system_board_file(
     system_id: str,
     at: str = Query(min_length=1, max_length=1000, description="The board's occurrence ids from the system down, joined by `/`."),
-    file: Literal["board.kicad_pcb", "parts.glb"] = Query(description="Its KiCad file, or its parts as one mesh, Z up, in the board's frame."),
+    file: Literal["board.kicad_pcb", "parts.glb"] = Query(description="A KiCad board with only its outline and holes, or its parts as one mesh, Z up, in the board's frame."),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
     def read() -> bytes:
