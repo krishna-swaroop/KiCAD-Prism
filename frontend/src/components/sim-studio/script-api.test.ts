@@ -139,6 +139,20 @@ describe("window.prismSimStudio", () => {
         await expect(scriptApi.setFact("sup_1", "components/main:C1/model", {})).rejects.toThrow("/components");
     });
 
+    it("reads the sign-off report and runs everything with the ETag it read", async () => {
+        fetchJson.mockResolvedValueOnce({ setup_id: "sup_1", rows: [] });
+        const scriptApi = createSimStudioScriptApi("prj 1", hooks);
+        await scriptApi.signoff("sup_1");
+        expect(fetchJson.mock.calls[0][0]).toBe(`${SETUP}/signoff`);
+
+        fetchJson.mockResolvedValueOnce(record(4)).mockResolvedValueOnce({ setup_id: "sup_1", started: [], skipped: [], current: ["dc"] });
+        expect((await scriptApi.runAll("sup_1")).current).toEqual(["dc"]);
+        const [url, init] = fetchJson.mock.calls[2] as [string, RequestInit];
+        expect(url).toBe(`${SETUP}/run-all`);
+        expect(init).toMatchObject({ method: "POST", headers: { "If-Match": '"simsetup:sup_1:4"' } });
+        expect(hooks.onChange).toHaveBeenCalledWith("sup_1");
+    });
+
     it("installs on window and removes only itself", () => {
         const remove = installSimStudioScriptApi("prj 1", hooks);
         expect(window.prismSimStudio?.projectId).toBe("prj 1");

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     Background, MarkerType, Panel, ReactFlow, ReactFlowProvider, useReactFlow,
     type Edge, type FinalConnectionState, type Node, type NodeChange,
@@ -17,6 +17,9 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useHotkeys } from "@/hooks/use-hotkeys";
 import { cn } from "@/lib/utils";
 
+import type { SignoffCheck } from "../signoff/signoff-model";
+import { useLatest } from "../use-latest";
+
 import type { BoardIndex } from "./board-index";
 import { netLeaf } from "./board-index";
 import type { Candidates, Pick, PickContext } from "./candidates";
@@ -24,7 +27,7 @@ import { ElementInspector } from "./ElementInspector";
 import { ElementPalette } from "./element-palette";
 import {
     addPicked, autoArrange, connect, parseNode, removeElement, setSolved, treeOf, updateElement,
-    type ElementKind, type Point, type TreeState,
+    type ElementKind, type Point, type TreeElement, type TreeState,
 } from "./power-tree-model";
 import { EDGE_STROKE, ELEMENT_STYLE, NODE_TYPES, type ElementNodeData } from "./power-tree-nodes";
 
@@ -47,7 +50,12 @@ type Props = {
     focus: { nodes: string[]; seq: number } | null;
     /** Per element, how many facts it lacks. */
     gaps: Map<string, number>;
+    /** Per element, its sign-off checks. */
+    checks: Map<string, SignoffCheck[]>;
+    onCheck: (check: SignoffCheck, element: TreeElement) => void;
 };
+
+const NO_CHECKS: SignoffCheck[] = [];
 
 const ADD: { kind: ElementKind; key: string; title: string }[] = [
     { kind: "source", key: "s", title: "Add an input supply: a connector that feeds a rail" },
@@ -73,7 +81,7 @@ interface PaletteState {
     from?: string;
 }
 
-function Canvas({ state, board, candidates, canEdit, active, selected, onSelect, onEdit, onInfer, inferring, focus, gaps }: Props) {
+function Canvas({ state, board, candidates, canEdit, active, selected, onSelect, onEdit, onInfer, inferring, focus, gaps, checks, onCheck }: Props) {
     const flow = useReactFlow();
     const wrapper = useRef<HTMLDivElement>(null);
     const { elements, edges } = useMemo(() => treeOf(state), [state]);
@@ -88,15 +96,18 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
         return (id?: string) => (id ? labels.get(id) ?? id : "?");
     }, [state.setup.rails]);
 
+    const latestCheck = useLatest(onCheck);
+    const openCheck = useCallback((check: SignoffCheck, element: TreeElement) => latestCheck.current(check, element), [latestCheck]);
+
     const nodes: Node[] = useMemo(() => elements.map((element) => ({
         id: element.node,
         type: element.kind,
         position: dragging[element.node] ?? state.layout.positions[element.node] ?? fallback[element.node] ?? { x: 0, y: 0 },
-        data: { element, railLabel, gaps: gaps.get(element.node) ?? 0 } satisfies ElementNodeData,
+        data: { element, railLabel, gaps: gaps.get(element.node) ?? 0, checks: checks.get(element.node) ?? NO_CHECKS, onCheck: openCheck } satisfies ElementNodeData,
         selected: element.node === selected,
         draggable: canEdit,
         ...(measured[element.node] ? { measured: measured[element.node] } : {}),
-    })), [elements, dragging, state.layout.positions, fallback, railLabel, gaps, selected, canEdit, measured]);
+    })), [elements, dragging, state.layout.positions, fallback, railLabel, gaps, checks, openCheck, selected, canEdit, measured]);
 
     const flowEdges: Edge[] = useMemo(() => edges.map((edge) => {
         const lit = selected !== null && (edge.source === selected || edge.target === selected);

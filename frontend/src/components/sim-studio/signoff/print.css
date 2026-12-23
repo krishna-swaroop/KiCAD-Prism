@@ -1,0 +1,26 @@
+/* Printing an open sheet ([data-print-sheet]) prints it alone, as a document. */
+@media print {
+    @page { size: A4; margin: 14mm; }
+
+    body:has([data-print-sheet]) > *:not([data-print-sheet], :has([data-print-sheet])),
+    [data-slot="dialog-overlay"], [data-slot="dialog-close"], [data-print-sheet] [data-print-hide] { display: none !important; }
+
+    html:has([data-print-sheet]), body:has([data-print-sheet]) { height: auto !important; overflow: visible !important; }
+
+    [data-print-sheet] {
+        position: static !important;
+        display: block !important;
+        width: auto !important;
+        max-width: none !important;
+        max-height: none !important;
+        padding: 0 !important;
+        border: 0 !important;
+        box-shadow: none !important;
+        transform: none !important;
+        translate: none !important;
+    }
+
+    [data-print-sheet] [data-print-body] { overflow: visible !important; }
+    [data-print-sheet] tr, [data-print-sheet] li { break-inside: avoid; }
+    [data-print-sheet] h3 { break-after: avoid; }
+}
