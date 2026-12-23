@@ -1,3 +1,5 @@
+import type { ComponentAssignment, SimSetup } from "../types";
+
 /**
  * Part models for decoupling sites. The capacitance comes from the part's
  * board value when it states one; ESR and ESL are never assumed.
@@ -25,7 +27,7 @@ export interface RlcInput {
 }
 
 /** The setup component of a capacitor with an RLC model, keeping any derating it had. */
-export function rlcComponent(input: RlcInput, previous?: { model?: { derating?: unknown } } | null) {
+export function rlcComponent(input: RlcInput, previous?: ComponentAssignment | null): ComponentAssignment {
     const ac: Record<string, unknown> = {
         kind: "rlc", capacitance_f: input.capacitance_f, esr_ohm: input.esr_ohm, esl_h: input.esl_h,
     };
@@ -50,7 +52,7 @@ export function isTouchstone(name: string): boolean {
 }
 
 /** The setup component of a capacitor read from a stored file, its hash pinned. */
-export function fileComponent(input: FileInput) {
+export function fileComponent(input: FileInput): ComponentAssignment {
     const ac = isTouchstone(input.name)
         ? { kind: "touchstone", file: input.name, ...(input.mount ? { mount: input.mount } : {}) }
         : { kind: "spice", file: input.name, ...(input.subcircuit ? { subcircuit: input.subcircuit } : {}) };
@@ -75,11 +77,45 @@ export interface AvpInput {
 }
 
 /** The setup component of a regulator with a one-phase network or an AVP model. */
-export function regulatorComponent(input: { network: NetworkInput } | { avp: AvpInput }) {
+export function regulatorComponent(input: { network: NetworkInput } | { avp: AvpInput }): ComponentAssignment {
     const ac = "network" in input
         ? { kind: "vrm", phases: [{ percent: 100, ...input.network }] }
         : { kind: "vrm-avp", ...input.avp };
     return { source: "override", model: { kind: "regulator", ac } };
+}
+
+type DeviceModel = NonNullable<ComponentAssignment["model"]>;
+export type Derating = NonNullable<DeviceModel["derating"]>;
+
+/** The setup with one model for every part in `refs` (null removes it); each keeps its own derating. */
+export function withModel(setup: SimSetup, refs: string[], model: DeviceModel | null): SimSetup {
+    const components = { ...setup.components };
+    for (const ref of refs) {
+        const derating = components[ref]?.model?.derating;
+        if (model) components[ref] = { source: "override", model: { ...model, ...(derating ? { derating } : {}) } };
+        else delete components[ref];
+    }
+    return { ...setup, components };
+}
+
+/** The setup with where the parts' models came from; `ignored` leaves a part open in the run. */
+export function withModelSource(setup: SimSetup, refs: string[], source: ComponentAssignment["source"]): SimSetup {
+    const components = { ...setup.components };
+    for (const ref of refs) if (components[ref] || source === "ignored") components[ref] = { ...components[ref], source };
+    return { ...setup, components };
+}
+
+/** The setup with one list of derating points for the parts that have a model; an empty list removes it. */
+export function withDerating(setup: SimSetup, refs: string[], change: Derating): SimSetup {
+    const components = { ...setup.components };
+    for (const ref of refs) {
+        const item = components[ref];
+        if (!item?.model) continue;
+        const { derating: before, ...model } = item.model;
+        const derating = Object.fromEntries(Object.entries({ ...before, ...change }).filter(([, points]) => points?.length)) as Derating;
+        components[ref] = { ...item, model: { ...model, kind: item.model.kind, ...(Object.keys(derating).length ? { derating } : {}) } };
+    }
+    return { ...setup, components };
 }
 
 const fmt = (v: number, units: [number, string][]) => {

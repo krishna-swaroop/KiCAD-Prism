@@ -20,6 +20,17 @@ export interface BoardPart {
     value: string;
     libraryRef: string;
     description: string;
+    footprint: string;
+    /** Marked "do not populate". */
+    dnp: boolean;
+}
+
+/** Capacitors alike in value and footprint: they share a datasheet. */
+export interface CapacitorGroup {
+    value: string;
+    footprint: string;
+    /** Reference designators. */
+    parts: string[];
 }
 
 export interface BoardPad {
@@ -65,6 +76,8 @@ export class BoardIndex {
                 value: component.value ?? "",
                 libraryRef: component.libraryRef ?? "",
                 description: String(component.fields?.Description ?? ""),
+                footprint: component.footprint ?? "",
+                dnp: /^(?:true|yes|1)$/i.test(String(component.fields?.kicad_dnp || component.fields?.DNP || "").trim()),
             });
         }
         for (const terminal of index?.terminals ?? []) {
@@ -123,6 +136,21 @@ export class BoardIndex {
     /** Parts with pads on a net, connectors and ICs first. */
     partsOn(net: string): string[] {
         return [...new Set(this.padsOn(net).map((pad) => pad.reference))].sort(compareNatural);
+    }
+
+    /** The fitted two-pad capacitors from a net to ground, like ones together (as backend `readiness.py` groups them). */
+    capacitorsOn(net: string): CapacitorGroup[] {
+        const groups = new Map<string, CapacitorGroup>();
+        for (const reference of this.partsOn(net)) {
+            const part = this.parts.get(reference);
+            const pads = this.padsOf(reference);
+            if (!part || part.dnp || !/^C\d/i.test(reference) || pads.length !== 2 || !pads.some((pad) => isGround(pad.net))) continue;
+            const key = `${part.value}\n${part.footprint}`;
+            const group = groups.get(key);
+            if (group) group.parts.push(reference);
+            else groups.set(key, { value: part.value, footprint: part.footprint, parts: [reference] });
+        }
+        return [...groups.values()];
     }
 
     /**

@@ -110,6 +110,24 @@ export function targetCurve(target: ImpedanceTarget, f: number[]): (number | nul
     });
 }
 
+/**
+ * What a load is judged against: its own target, else the tree's: the rail's
+ * ripple limit over the load's current step, up to 0.35 over its rise time
+ * (sim-adr-0023). Null when the tree lacks either fact.
+ */
+export function loadTarget(setup: SimSetup, analysis: PiAcAnalysis, loadId: string): ImpedanceTarget | null {
+    const own = analysis.loads.find((item) => item.id === loadId)?.target;
+    if (own) return setup.targets?.find((item) => item.id === own) ?? null;
+    const load = setup.loads.find((item) => item.id === loadId);
+    const rail = setup.rails.find((item) => item.id === load?.rail);
+    const ripple = rail?.limits?.ripple_pct;
+    if (!rail || !load?.step || !ripple) return null;
+    return {
+        id: `${loadId}-tree`, port: loadId, kind: "flat", z_ohm: (rail.voltage_v * ripple) / 100 / load.step.amplitude_a,
+        band: { f_min_hz: 0, f_max_hz: 0.35 / load.step.rise_time_s },
+    };
+}
+
 /** The setup's pi-ac analyses, in setup order. */
 export function piAnalyses(setup: SimSetup): PiAcAnalysis[] {
     return setup.analyses.filter((analysis): analysis is PiAcAnalysis => analysis.kind === "pi-ac");

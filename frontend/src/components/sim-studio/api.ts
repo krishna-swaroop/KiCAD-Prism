@@ -7,6 +7,7 @@ import type { CanvasLayout, InferredTree } from "./dc-drop/power-tree-model";
 import type {
     JsonPatchOperation,
     SetupRecord,
+    SetupReadiness,
     SetupRecordSummary,
     SetupReport,
     SimCatalog,
@@ -84,6 +85,11 @@ export function checkSetup(projectId: string, setupId: string, stage: "validate"
     return fetchJson(`${setup(projectId, setupId)}/${stage}`, { method: "POST" }, `Could not ${stage} the setup`);
 }
 
+/** Per question, what the power tree can answer now, and each fact it lacks with the patch that enters it. */
+export function readReadiness(projectId: string, setupId: string, signal?: AbortSignal): Promise<SetupReadiness> {
+    return fetchJson(`${setup(projectId, setupId)}/readiness`, { signal }, "Could not read what is missing");
+}
+
 const project = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}`;
 const commitQuery = (commit?: string) => (commit ? `?commit=${encodeURIComponent(commit)}` : "");
 
@@ -104,7 +110,7 @@ export function readSemanticIndex(projectId: string, commit?: string, signal?: A
     return fetchJson(`${project(projectId)}/semantic-index/identity${commitQuery(commit)}`, { signal }, "Could not load the board's design index");
 }
 
-/** Rebuild the setup's per-rail impedance analyses from its power tree. */
+/** Rebuild the setup's derived analyses (impedance, decoupling, droop, thermal) from its power tree. */
 export function refreshImpedance(projectId: string, setupId: string, etag: string): Promise<SetupRecord> {
     return fetchJson(`${setup(projectId, setupId)}/pi-ac`, { method: "POST", headers: { "If-Match": etag } });
 }

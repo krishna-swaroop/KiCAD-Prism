@@ -7,7 +7,8 @@ import type { SetupRecord, SimSetup } from "../types";
 import { BoardIndex } from "./board-index";
 import { NO_CANDIDATES, type Candidates } from "./candidates";
 import { asLayout, autoArrange, emptyLayout, mergeInferred, type CanvasLayout, type TreeState } from "./power-tree-model";
-import { withSetting } from "./settings";
+import { editDcAnalysis, withSetting } from "./settings";
+import { withoutFacts } from "./tree-facts";
 
 /** The workspace's views: the tree (Overview), DC drop results, Impedance and Plane noise. */
 export type StudioTab = "setup" | "results" | "impedance" | "noise";
@@ -100,7 +101,7 @@ export async function createSetup(projectId: string, name: string, seed: "inferr
     if (seed === "inferred") {
         state = autoArrange(mergeInferred(state, await api.readPowerTree(projectId, commit), "replace"));
     } else {
-        setup = { ...setup, rails: [], analyses: setup.analyses.map((analysis) => ({ ...analysis, rails: [] })) };
+        setup = withoutFacts({ ...setup, rails: [], analyses: [{ ...editDcAnalysis(setup), rails: [] }] }, "rails/");
         state = { setup, layout: emptyLayout() };
     }
     return saveTree(projectId, { record, layout: emptyLayout() }, state);

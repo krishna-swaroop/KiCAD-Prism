@@ -100,7 +100,63 @@ describe("power-tree model", () => {
         expect(state.setup.rails).toEqual([]);
         expect(state.setup.loads).toEqual([]);
         expect(state.setup.terminals).toEqual([]);
-        expect(state.layout.pending).toEqual([{ id: "u1-3v3", kind: "load", component: "U1", rail: undefined, input_rail: undefined, output_rail: undefined, values: { current_a: 1 } }]);
+        expect(state.layout.pending).toEqual([{ id: "u1-3v3", kind: "load", component: "U1", rail: undefined, input_rail: undefined, output_rail: undefined, values: { current_a: 1 },
+            provenance: { current_a: { source: "user" } } }]);
+        expect(state.setup.provenance).toBeUndefined();
+    });
+
+    it("records where values came from and keeps it while an element waits", () => {
+        const b = board();
+        let { state } = addElement(blank(), b, "rail", { net: "+3V3" });
+        expect(state.setup.provenance).toEqual({ "rails/3v3/voltage_v": { source: "project", note: "Net name +3V3" } });
+        ({ state } = updateElement(state, b, "rail:3v3", { values: { ripple_pct: 2, tolerance_pct: 5 }, source: "datasheet", note: "p. 4" }));
+        expect(state.setup.rails[0]).toMatchObject({ tolerance_pct: 5, limits: { ripple_pct: 2 } });
+        expect(state.setup.provenance?.["rails/3v3/limits/ripple_pct"]).toEqual({ source: "datasheet", note: "p. 4" });
+
+        const step = { amplitude_a: 1, rise_time_s: 1e-8 };
+        ({ state } = addElement(state, b, "load", { component: "U1", rail: "3v3", values: { current_a: 0, step } }));
+        // 0 A that someone stated is an answer, not a gap.
+        expect(treeOf(state).elements.find((item) => item.kind === "load")?.needs).toEqual([]);
+        state = removeElement(state, "rail:3v3");
+        const pending = state.layout.pending[0];
+        ({ state } = addElement(state, b, "rail", { net: "+3V3" }));
+        ({ state } = connect(state, b, "rail:3v3", `load:${pending.id}`));
+        expect(state.setup.loads[0].step).toEqual(step);
+        expect(state.setup.provenance?.["loads/u1-3v3/step"]).toEqual({ source: "user" });
+    });
+
+    it("drops the efficiency and switching frequency of a regulator that becomes linear", () => {
+        const b = board();
+        let { state } = addElement(blank(), b, "rail", { net: "+12V" });
+        ({ state } = addElement(state, b, "rail", { net: "+3V3" }));
+        const added = addElement(state, b, "converter", { component: "U5", input_rail: "12v", output_rail: "3v3", values: { efficiency: 0.9, switching_hz: 5e5 } });
+        ({ state } = updateElement(added.state, b, added.node, { values: { converter_kind: "linear" } }));
+        expect(state.setup.converters[0]).not.toHaveProperty("efficiency");
+        expect(state.setup.converters[0]).not.toHaveProperty("switching_hz");
+        expect(Object.keys(state.setup.provenance ?? {}).filter((key) => /efficiency|switching/.test(key))).toEqual([]);
+    });
+
+    it("takes an inferred tree's part facts and sources under the ids they get here", () => {
+        const b = board();
+        let { state } = addElement(blank(), b, "rail", { net: "+3V3" });
+        state.setup.part_facts = { "main:J1": { max_current_a: 2 } };
+        const tree: InferredTree = {
+            rails: [{ id: "v3", net: "main:+3V3", voltage_v: 3.3 }], terminals: [{ id: "t", positive: ["main:U1.1"], reference: [] }],
+            sources: [], converters: [], loads: [{ id: "u1-v3", rail: "v3", terminal: "t", current_a: 0, distribution: "uniform", component: "main:U1" }],
+            part_facts: { "main:J1": { dissipation_w: 0, max_current_a: 5 } },
+            provenance: {
+                "part_facts/main:J1/dissipation_w": { source: "assumed" }, "part_facts/main:J1/max_current_a": { source: "project" },
+                "loads/u1-v3/terminal": { source: "project" }, "rails/v3/voltage_v": { source: "assumed" },
+            },
+            analysis_rails: ["v3"], notes: [],
+        };
+        state = mergeInferred(state, tree, "add");
+        expect(state.setup.part_facts).toEqual({ "main:J1": { max_current_a: 2, dissipation_w: 0 } });
+        expect(state.setup.provenance).toEqual({
+            // The rail was here already, so what it says stays.
+            "rails/3v3/voltage_v": { source: "project", note: "Net name +3V3" },
+            "part_facts/main:J1/dissipation_w": { source: "assumed" }, "loads/u1-v3/terminal": { source: "project" },
+        });
     });
 
     it("merges an inferred tree without duplicating what is there", () => {

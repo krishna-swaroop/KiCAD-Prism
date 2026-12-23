@@ -195,7 +195,7 @@ export type RunOverlayState =
 /** Net names of the rails the run's analysis solved, from its frozen setup. */
 export function solvedNets(setup: SimSetup, analysisId: string): string[] {
     const analysis = setup.analyses.find((item) => item.id === analysisId);
-    const rails = new Set(analysis?.rails ?? []);
+    const rails = new Set(analysis && "rails" in analysis ? (analysis.rails as string[]) : []);
     return setup.rails.flatMap((rail) => (rails.has(rail.id) ? [rail.net.slice(rail.net.indexOf(":") + 1)] : []));
 }
 

@@ -1,0 +1,100 @@
+import type { BoardAxis, Convection, FaceBoundary, SimSetup, ThermalEnvironment, ThermalMount } from "../types";
+
+import { BOARD_ID, type BoardIndex } from "./board-index";
+import { putProvenance } from "./tree-facts";
+
+/** The board's surroundings as the Board panel edits them: drafts that become contract values once complete. */
+
+/** How a face loses heat to the air, as one choice. */
+export type Cooling = "none" | "flat" | "upright" | "forced" | "fixed";
+
+export const COOLINGS: Record<Cooling, string> = {
+    none: "No airflow", flat: "Still air, board flat", upright: "Still air, board upright", forced: "Fan", fixed: "Known coefficient",
+};
+
+export const AXES: BoardAxis[] = ["+x", "-x", "+y", "-y"];
+
+export interface CoolingDraft {
+    cooling?: Cooling;
+    axis?: BoardAxis;
+    /** Air speed (m/s) or heat transfer coefficient (W/m²K). */
+    amount?: number;
+}
+
+export function draftOf(convection: Convection | undefined): CoolingDraft {
+    if (!convection) return {};
+    switch (convection.kind) {
+        case "none": return { cooling: "none" };
+        case "fixed": return { cooling: "fixed", amount: convection.h_w_per_m2k };
+        case "forced": return { cooling: "forced", amount: convection.air_speed_m_per_s, axis: convection.direction };
+        case "natural": return convection.orientation === "horizontal" ? { cooling: "flat" } : { cooling: "upright", axis: convection.up };
+    }
+}
+
+/** The draft as a contract value, or null while something it needs is not given. */
+export function convectionOf({ cooling, axis, amount }: CoolingDraft): Convection | null {
+    if (cooling === "none") return { kind: "none" };
+    if (cooling === "flat") return { kind: "natural", orientation: "horizontal" };
+    if (cooling === "upright") return axis ? { kind: "natural", orientation: "vertical", up: axis } : null;
+    if (cooling === "forced") return axis && amount && amount > 0 ? { kind: "forced", air_speed_m_per_s: amount, direction: axis } : null;
+    if (cooling === "fixed") return amount !== undefined && amount >= 0 ? { kind: "fixed", h_w_per_m2k: amount } : null;
+    return null;
+}
+
+/** The setup with its surroundings changed by the user; null removes them. */
+export function withEnvironment(setup: SimSetup, change: (environment: ThermalEnvironment) => ThermalEnvironment): SimSetup {
+    if (!setup.thermal_environment) return setup;
+    return putEnvironment(setup, change(structuredClone(setup.thermal_environment)));
+}
+
+export function putEnvironment(setup: SimSetup, environment: ThermalEnvironment): SimSetup {
+    const next = { ...setup, thermal_environment: environment };
+    // Vacuum carries no heat away by air, whatever a face was set to before.
+    if (environment.medium === "vacuum") {
+        for (const name of ["top", "bottom", "edges"] as const) {
+            const face = environment[name];
+            if (face) environment[name] = { ...face, convection: { kind: "none" } };
+        }
+    }
+    putProvenance(next, "thermal_environment", { source: "user" });
+    return next;
+}
+
+/** New surroundings: the same cooling on both faces, until one is changed. */
+export function newEnvironment(medium: ThermalEnvironment["medium"], ambient_c: number, convection: Convection): ThermalEnvironment {
+    const face = (): FaceBoundary => ({ convection: structuredClone(convection) });
+    return { medium, ambient_c, top: face(), bottom: face() };
+}
+
+const words = (text: string) => text.split(/[\s,;]+/).filter(Boolean);
+
+/**
+ * Where a mount touches the board, from what the user typed: parts (`H1`) and
+ * pads (`J3.1`). Throws with the first one the board does not have.
+ */
+export function regionOf(text: string, board: BoardIndex | null): ThermalMount["region"] {
+    const pads: string[] = [];
+    const components: string[] = [];
+    for (const word of words(text)) {
+        if (board?.parts.has(word)) components.push(`${BOARD_ID}:${word}`);
+        else if (board?.padsOf(word.slice(0, word.indexOf("."))).some((pad) => `${pad.reference}.${pad.pin}` === word)) pads.push(`${BOARD_ID}:${word}`);
+        else throw new Error(`${word} is not a part or pad on the board.`);
+    }
+    if (!pads.length && !components.length) throw new Error("Name a part or a pad.");
+    return { ...(pads.length ? { pads } : {}), ...(components.length ? { components } : {}) };
+}
+
+const local = (ref: string) => ref.slice(ref.indexOf(":") + 1);
+
+export function regionText({ pads = [], components = [], polygon }: ThermalMount["region"]): string {
+    return [...components, ...pads].map(local).join(", ") || (polygon ? "Outline" : "");
+}
+
+/** Pad references of one part from the pad names the user typed (`1, 2, EP`). */
+export function padRefs(reference: string, text: string, board: BoardIndex | null): string[] {
+    const known = new Set(board?.padsOf(reference).map((pad) => pad.pin));
+    return words(text).map((pin) => {
+        if (!known.has(pin)) throw new Error(`${reference} has no pad ${pin}.`);
+        return `${BOARD_ID}:${reference}.${pin}`;
+    });
+}

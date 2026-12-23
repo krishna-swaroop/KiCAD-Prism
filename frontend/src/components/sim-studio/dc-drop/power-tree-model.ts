@@ -1,6 +1,8 @@
-import type { Converter, Load, Rail, SimSetup, Source, Terminal } from "../types";
+import type { Converter, Load, LoadStep, PartFacts, Provenance, Rail, SimSetup, Source, Terminal } from "../types";
 
 import { BOARD_ID, type BoardIndex, compareNatural, netLeaf, railVoltage } from "./board-index";
+import { dcAnalysis, editDcAnalysis } from "./settings";
+import { factAt, provenanceUnder, putFact, putProvenance, withoutFacts } from "./tree-facts";
 
 /**
  * The power tree on the setup canvas, and every edit it allows, as pure
@@ -19,11 +21,33 @@ export const ELEMENT_KINDS: readonly ElementKind[] = ["source", "rail", "convert
 export interface ElementValues {
     voltage_v?: number;
     tolerance_pct?: number;
+    dc_drop_pct?: number;
+    ripple_pct?: number;
+    min_v?: number;
+    max_v?: number;
     current_a?: number;
+    step?: LoadStep;
     converter_kind?: "switching" | "linear";
     efficiency?: number;
     quiescent_current_a?: number;
+    switching_hz?: number;
 }
+
+/** Where each value of an element lives under it, as the end of its fact key. */
+const VALUE_FIELDS: Record<ElementKind, Partial<Record<keyof ElementValues, string>>> = {
+    source: {},
+    rail: {
+        voltage_v: "voltage_v", tolerance_pct: "tolerance_pct", dc_drop_pct: "limits/dc_drop_pct", ripple_pct: "limits/ripple_pct",
+        min_v: "limits/min_v", max_v: "limits/max_v",
+    },
+    load: { current_a: "current_a", step: "step" },
+    converter: { converter_kind: "kind", efficiency: "efficiency", quiescent_current_a: "quiescent_current_a", switching_hz: "switching_hz" },
+};
+
+const COLLECTIONS = { source: "sources", rail: "rails", load: "loads", converter: "converters" } as const;
+
+/** The key of an element's fact: its value's provenance key. */
+export const factKey = (kind: ElementKind, id: string, field: string) => `${COLLECTIONS[kind]}/${id}/${field}`;
 
 /** What a user sets on an element; rails are named by rail id. */
 export interface ElementPatch {
@@ -33,11 +57,16 @@ export interface ElementPatch {
     input_rail?: string;
     output_rail?: string;
     values?: ElementValues;
+    /** Where the values came from; `user` when left out. */
+    source?: Provenance["source"];
+    note?: string;
 }
 
 export interface PendingElement extends ElementPatch {
     id: string;
     kind: ElementKind;
+    /** Where values it had in the setup came from, by field, until it is back there. */
+    provenance?: Record<string, Provenance>;
 }
 
 export interface Point {
@@ -99,6 +128,8 @@ export interface InferredTree {
     sources: Source[];
     loads: Load[];
     converters: Converter[];
+    part_facts?: Record<string, PartFacts>;
+    provenance?: Record<string, Provenance>;
     analysis_rails: string[];
     notes: InferenceNote[];
 }
@@ -136,24 +167,46 @@ export function slug(text: string, taken: Iterable<string>): string {
     return candidate;
 }
 
-function analysis(setup: SimSetup) {
-    if (!setup.analyses.length) setup.analyses.push({ id: "dc", kind: "dc-drop", rails: [] });
-    return setup.analyses[0];
+/** An element's values as the setup holds them. */
+function valuesOf(setup: SimSetup, kind: ElementKind, id: string): ElementValues {
+    return Object.fromEntries(Object.entries(VALUE_FIELDS[kind]).flatMap(([name, field]) => {
+        const value = factAt(setup, factKey(kind, id, field));
+        return value === undefined ? [] : [[name, value]];
+    }));
 }
+
+/** Set an element's values with where they came from. */
+function applyValues(setup: SimSetup, kind: ElementKind, id: string, values: ElementValues | undefined, from: (field: string) => Provenance) {
+    checkValues(values);
+    for (const [name, field] of Object.entries(VALUE_FIELDS[kind])) {
+        if (values && name in values) putFact(setup, factKey(kind, id, field), values[name as keyof ElementValues], from(field));
+    }
+}
+
+function checkValues(values: ElementValues = {}) {
+    const { voltage_v, current_a, efficiency, step, min_v, max_v } = values;
+    if ("voltage_v" in values && !(voltage_v! > 0)) throw new Error("A rail's voltage must be above 0 V.");
+    if ("current_a" in values && !(current_a! >= 0)) throw new Error("A load's current cannot be negative.");
+    if (efficiency !== undefined && !(efficiency > 0 && efficiency <= 1)) throw new Error("Efficiency is a fraction between 0 and 1.");
+    if (step && !(step.amplitude_a > 0 && step.rise_time_s > 0)) throw new Error("A current step needs an amplitude and a rise time above 0.");
+    if (min_v !== undefined && max_v !== undefined && min_v >= max_v) throw new Error("The lowest voltage must be below the highest.");
+}
+
+const givenBy = (patch: ElementPatch): Provenance => ({ source: patch.source ?? "user", ...(patch.note ? { note: patch.note } : {}) });
 
 // --- reading -------------------------------------------------------------------
 
 export function treeOf({ setup, layout }: TreeState): { elements: TreeElement[]; edges: TreeEdge[] } {
     const elements: TreeElement[] = [];
     const terminal = (id: string) => setup.terminals.find((item) => item.id === id);
-    const solved = new Set(setup.analyses[0]?.rails ?? []);
+    const solved = new Set(dcAnalysis(setup)?.rails ?? []);
     const outputs = new Set(setup.converters.map((item) => item.output_source));
     const sourceById = new Map(setup.sources.map((item) => [item.id, item]));
 
     for (const rail of setup.rails) {
         elements.push({
             node: nodeId("rail", rail.id), kind: "rail", id: rail.id, pending: false,
-            net: netOf(rail.net), values: { voltage_v: rail.voltage_v, tolerance_pct: rail.tolerance_pct },
+            net: netOf(rail.net), values: valuesOf(setup, "rail", rail.id),
             needs: [], pins: [], solved: solved.has(rail.id), inferred: rail.inferred,
         });
     }
@@ -171,7 +224,7 @@ export function treeOf({ setup, layout }: TreeState): { elements: TreeElement[];
         elements.push({
             node: nodeId("converter", converter.id), kind: "converter", id: converter.id, pending: false,
             component: refOf(converter.component), input_rail: converter.input_rail, output_rail: output?.rail,
-            values: { converter_kind: kind, efficiency: converter.efficiency, quiescent_current_a: converter.quiescent_current_a },
+            values: { converter_kind: kind, ...valuesOf(setup, "converter", converter.id) },
             needs: kind === "switching" && converter.efficiency === undefined ? ["efficiency"] : [],
             pins: terminal(converter.input_terminal)?.positive ?? [],
         });
@@ -179,8 +232,9 @@ export function treeOf({ setup, layout }: TreeState): { elements: TreeElement[];
     for (const load of setup.loads) {
         elements.push({
             node: nodeId("load", load.id), kind: "load", id: load.id, pending: false,
-            component: refOf(load.component), rail: load.rail, values: { current_a: load.current_a },
-            needs: load.current_a > 0 ? [] : ["current"], pins: terminal(load.terminal)?.positive ?? [],
+            component: refOf(load.component), rail: load.rail, values: valuesOf(setup, "load", load.id),
+            // 0 A is a placeholder until someone says it is so.
+            needs: load.current_a > 0 || setup.provenance?.[factKey("load", load.id, "current_a")] ? [] : ["current"], pins: terminal(load.terminal)?.positive ?? [],
         });
     }
     for (const item of layout.pending) {
@@ -308,19 +362,18 @@ export function updateElement(state: TreeState, board: BoardIndex, node: string,
     const { kind, id } = parseNode(node);
     const pending = next.layout.pending.find((item) => item.kind === kind && item.id === id);
     if (pending) {
-        Object.assign(pending, { ...patch, values: { ...pending.values, ...patch.values } });
+        const { source: _source, note: _note, values, ...fields } = patch;
+        checkValues(values);
+        const provenance = { ...pending.provenance };
+        for (const [name, field] of Object.entries(VALUE_FIELDS[kind])) if (values && name in values) provenance[field] = givenBy(patch);
+        Object.assign(pending, { ...fields, values: { ...pending.values, ...values }, ...(Object.keys(provenance).length ? { provenance } : {}) });
         return settle(next, board, node);
     }
     const setup = next.setup;
     if (kind === "rail") {
         const rail = must(setup.rails.find((item) => item.id === id), node);
         if (patch.net !== undefined) rail.net = board.netRef(patch.net);
-        if (patch.values?.voltage_v !== undefined) {
-            if (!(patch.values.voltage_v > 0)) throw new Error("A rail's voltage must be above 0 V.");
-            rail.voltage_v = patch.values.voltage_v;
-            delete rail.inferred;
-        }
-        if (patch.values && "tolerance_pct" in patch.values) setOptional(rail, "tolerance_pct", patch.values.tolerance_pct);
+        if (patch.values?.voltage_v !== undefined) delete rail.inferred;
     } else if (kind === "source") {
         const source = must(setup.sources.find((item) => item.id === id), node);
         const component = patch.component ?? refOf(source.component);
@@ -329,6 +382,7 @@ export function updateElement(state: TreeState, board: BoardIndex, node: string,
             setTerminal(setup, source.terminal, pinsFor(board, setup, must(component, node), rail, "supply"), board.groundPins(component!));
             source.rail = rail;
             source.component = `${BOARD_ID}:${component}`;
+            putProvenance(setup, factKey(kind, id, "terminal"), givenBy(patch));
         }
     } else if (kind === "load") {
         const load = must(setup.loads.find((item) => item.id === id), node);
@@ -338,10 +392,7 @@ export function updateElement(state: TreeState, board: BoardIndex, node: string,
             setTerminal(setup, load.terminal, pinsFor(board, setup, must(component, node), rail, "supply"), board.groundPins(component!));
             load.rail = rail;
             load.component = `${BOARD_ID}:${component}`;
-        }
-        if (patch.values?.current_a !== undefined) {
-            if (!(patch.values.current_a >= 0)) throw new Error("A load's current cannot be negative.");
-            load.current_a = patch.values.current_a;
+            putProvenance(setup, factKey(kind, id, "terminal"), givenBy(patch));
         }
     } else {
         const converter = must(setup.converters.find((item) => item.id === id), node);
@@ -356,9 +407,11 @@ export function updateElement(state: TreeState, board: BoardIndex, node: string,
             converter.component = output.component = `${BOARD_ID}:${component}`;
             converter.input_rail = inputRail;
             output.rail = outputRail;
+            putProvenance(setup, factKey("source", output.id, "terminal"), givenBy(patch));
         }
-        applyConverterValues(converter, patch.values);
     }
+    applyValues(setup, kind, id, patch.values, () => givenBy(patch));
+    if (kind === "converter") dropUnusedValues(setup, id);
     return { state: next, node };
 }
 
@@ -406,7 +459,7 @@ export function removeElement(state: TreeState, node: string): TreeState {
         }
         // demote() replaced next.setup; edit the current one.
         next.setup.rails = next.setup.rails.filter((rail) => rail.id !== id);
-        for (const item of next.setup.analyses) item.rails = item.rails.filter((rail) => rail !== id);
+        dropRailFromAnalyses(next.setup, id);
     } else if (kind === "source") {
         const source = must(setup.sources.find((item) => item.id === id), node);
         setup.sources = setup.sources.filter((item) => item.id !== id);
@@ -421,13 +474,31 @@ export function removeElement(state: TreeState, node: string): TreeState {
         setup.converters = setup.converters.filter((item) => item.id !== id);
         setup.sources = setup.sources.filter((item) => item.id !== converter.output_source);
         dropTerminals(converter.input_terminal, ...(output ? [output.terminal] : []));
+        next.setup = withoutFacts(next.setup, factKey("source", converter.output_source, ""));
     }
+    next.setup = withoutFacts(next.setup, factKey(kind, id, ""));
     return next;
+}
+
+/** Take a rail out of every analysis; one that asked only about it goes, and what worked on that one. */
+function dropRailFromAnalyses(setup: SimSetup, railId: string) {
+    const gone = new Set<string>();
+    for (const item of setup.analyses) {
+        if (!("rails" in item) || !item.rails) continue;
+        const rails = (item.rails as string[]).filter((rail) => rail !== railId);
+        if (item.kind === "pi-ac") {
+            if (!rails.length) gone.add(item.id);
+            item.loads = item.loads.filter((load) => load.rail !== railId);
+        }
+        item.rails = rails;
+    }
+    setup.analyses = setup.analyses.filter((item) => !gone.has(item.id) && !("impedance" in item && gone.has(item.impedance as string)));
 }
 
 /** Move a committed element back to pending, without the given rail. */
 function demote(state: TreeState, element: TreeElement, rail: string) {
     const position = state.layout.positions[element.node];
+    const provenance = provenanceUnder(state.setup, factKey(element.kind, element.id, ""));
     const removed = removeElement(state, element.node);
     state.setup = removed.setup;
     state.layout.pending = removed.layout.pending;
@@ -437,7 +508,7 @@ function demote(state: TreeState, element: TreeElement, rail: string) {
     state.layout.pending.push({
         id, kind: element.kind, component: element.component,
         rail: clear(element.rail), input_rail: clear(element.input_rail), output_rail: clear(element.output_rail),
-        values: element.values,
+        values: element.values, ...(Object.keys(provenance).length ? { provenance } : {}),
     });
     delete state.layout.positions[element.node];
     if (position) state.layout.positions[nodeId(element.kind, id)] = position;
@@ -446,7 +517,7 @@ function demote(state: TreeState, element: TreeElement, rail: string) {
 /** Include or leave out a rail from the analysis. */
 export function setSolved(state: TreeState, railId: string, solved: boolean): TreeState {
     const next = clone(state);
-    const target = analysis(next.setup);
+    const target = editDcAnalysis(next.setup);
     target.rails = solved
         ? [...new Set([...target.rails, railId])]
         : target.rails.filter((rail) => rail !== railId);
@@ -476,15 +547,16 @@ function settle(state: TreeState, board: BoardIndex, focus: string): { state: Tr
 function commit(state: TreeState, board: BoardIndex, item: PendingElement): string | null {
     const setup = state.setup;
     const values = item.values ?? {};
+    const from = (field: string): Provenance => item.provenance?.[field] ?? givenBy(item);
     if (item.kind === "rail") {
         const voltage = values.voltage_v ?? (item.net ? railVoltage(item.net) : null);
         if (!item.net || !voltage) return null;
         if (setup.rails.some((rail) => netOf(rail.net) === item.net)) throw new Error(`${item.net} is already a rail.`);
         const id = slug(netLeaf(item.net).replace(/^\+/, ""), setup.rails.map((rail) => rail.id));
-        const rail: Rail = { id, net: board.netRef(item.net), voltage_v: voltage };
-        if (values.tolerance_pct !== undefined) rail.tolerance_pct = values.tolerance_pct;
-        setup.rails.push(rail);
-        analysis(setup).rails.push(id);
+        setup.rails.push({ id, net: board.netRef(item.net), voltage_v: voltage });
+        if (values.voltage_v === undefined) putProvenance(setup, factKey("rail", id, "voltage_v"), { source: "project", note: `Net name ${item.net}` });
+        applyValues(setup, "rail", id, values, from);
+        editDcAnalysis(setup).rails.push(id);
         return id;
     }
     if (!item.component) return null;
@@ -504,8 +576,9 @@ function commit(state: TreeState, board: BoardIndex, item: PendingElement): stri
             id, component, input_rail: item.input_rail, input_terminal: inTerminal, output_source: sourceId,
             kind: values.converter_kind ?? "switching",
         };
-        applyConverterValues(converter, values);
         setup.converters.push(converter);
+        applyValues(setup, "converter", id, values, from);
+        dropUnusedValues(setup, id);
         return id;
     }
     if (!item.rail) return null;
@@ -520,21 +593,16 @@ function commit(state: TreeState, board: BoardIndex, item: PendingElement): stri
     const id = slug(`${item.component}-${item.rail}`, setup.loads.map((l) => l.id));
     setup.loads.push({
         id, rail: item.rail, terminal: addTerminal(setup, `${id}-t`, pins, ground),
-        current_a: values.current_a ?? 0, distribution: "uniform", component,
+        current_a: 0, distribution: "uniform", component,
     });
+    applyValues(setup, "load", id, values, from);
     return id;
 }
 
-function applyConverterValues(converter: Converter, values?: ElementValues) {
-    if (!values) return;
-    if (values.converter_kind) converter.kind = values.converter_kind;
-    if ("efficiency" in values) {
-        const efficiency = values.efficiency;
-        if (efficiency !== undefined && !(efficiency > 0 && efficiency <= 1)) throw new Error("Efficiency is a fraction between 0 and 1.");
-        setOptional(converter, "efficiency", efficiency);
-    }
-    if ("quiescent_current_a" in values) setOptional(converter, "quiescent_current_a", values.quiescent_current_a);
-    if (converter.kind === "linear") delete converter.efficiency;
+/** A linear regulator passes its output current: it has no efficiency or switching frequency. */
+function dropUnusedValues(setup: SimSetup, converterId: string) {
+    if (setup.converters.find((item) => item.id === converterId)?.kind !== "linear") return;
+    for (const field of ["efficiency", "switching_hz"]) putFact(setup, factKey("converter", converterId, field), undefined);
 }
 
 function pinsFor(
@@ -561,11 +629,6 @@ function setTerminal(setup: SimSetup, id: string, positive: string[], reference:
     const terminal = must(setup.terminals.find((item) => item.id === id), id);
     terminal.positive = positive;
     terminal.reference = reference;
-}
-
-function setOptional<T extends object, K extends keyof T>(target: T, key: K, value: T[K] | undefined) {
-    if (value === undefined || value === null) delete target[key];
-    else target[key] = value;
 }
 
 function idsOf(setup: SimSetup, kind: ElementKind): string[] {
@@ -598,11 +661,15 @@ export function mergeInferred(state: TreeState, tree: InferredTree, mode: "repla
         setup.loads = clone(tree.loads);
         setup.converters = clone(tree.converters);
         setup.probes = [];
-        analysis(setup).rails = [...tree.analysis_rails];
+        editDcAnalysis(setup).rails = [...tree.analysis_rails];
         next.layout = { version: 1, positions: {}, pending: [], notes: tree.notes };
+        for (const collection of Object.values(COLLECTIONS)) next.setup = withoutFacts(next.setup, `${collection}/`);
+        takeFacts(next.setup, tree, (_collection, id) => id);
         return next;
     }
 
+    /** Inferred ids of what this adds -> their ids here, per collection. */
+    const added = new Map<string, string>();
     const railByNet = new Map(setup.rails.map((rail) => [rail.net, rail.id]));
     const railMap = new Map<string, string>();
     const analysed = new Set(tree.analysis_rails);
@@ -615,7 +682,8 @@ export function mergeInferred(state: TreeState, tree: InferredTree, mode: "repla
         const id = slug(rail.id, setup.rails.map((item) => item.id));
         railMap.set(rail.id, id);
         setup.rails.push({ ...clone(rail), id });
-        if (analysed.has(rail.id)) analysis(setup).rails.push(id);
+        added.set(`rails/${rail.id}`, id);
+        if (analysed.has(rail.id)) editDcAnalysis(setup).rails.push(id);
     }
     const netOfRail = (id: string) => setup.rails.find((rail) => rail.id === id)?.net;
     const key = (component: string | undefined, rail: string) => `${component ?? ""}@${netOfRail(rail) ?? rail}`;
@@ -634,7 +702,9 @@ export function mergeInferred(state: TreeState, tree: InferredTree, mode: "repla
         if (outputs.has(source.id)) continue;
         const rail = railMap.get(source.rail)!;
         if (haveSources.has(key(source.component, rail))) continue;
-        setup.sources.push({ ...clone(source), id: slug(source.id, setup.sources.map((s) => s.id)), rail, terminal: takeTerminal(source.terminal) });
+        const id = slug(source.id, setup.sources.map((s) => s.id));
+        setup.sources.push({ ...clone(source), id, rail, terminal: takeTerminal(source.terminal) });
+        added.set(`sources/${source.id}`, id);
     }
     const haveConverters = new Set(setup.converters.map((c) => {
         const output = setup.sources.find((s) => s.id === c.output_source);
@@ -647,8 +717,10 @@ export function mergeInferred(state: TreeState, tree: InferredTree, mode: "repla
         if (haveConverters.has(key(converter.component, outRail))) continue;
         const sourceId = slug(output.id, setup.sources.map((s) => s.id));
         setup.sources.push({ ...clone(output), id: sourceId, rail: outRail, terminal: takeTerminal(output.terminal) });
+        const id = slug(converter.id, setup.converters.map((c) => c.id));
+        added.set(`sources/${output.id}`, sourceId).set(`converters/${converter.id}`, id);
         setup.converters.push({
-            ...clone(converter), id: slug(converter.id, setup.converters.map((c) => c.id)),
+            ...clone(converter), id,
             input_rail: railMap.get(converter.input_rail)!, input_terminal: takeTerminal(converter.input_terminal), output_source: sourceId,
         });
     }
@@ -656,9 +728,26 @@ export function mergeInferred(state: TreeState, tree: InferredTree, mode: "repla
     for (const load of tree.loads) {
         const rail = railMap.get(load.rail)!;
         if (haveLoads.has(key(load.component, rail))) continue;
-        setup.loads.push({ ...clone(load), id: slug(load.id, setup.loads.map((l) => l.id)), rail, terminal: takeTerminal(load.terminal) });
+        const id = slug(load.id, setup.loads.map((l) => l.id));
+        setup.loads.push({ ...clone(load), id, rail, terminal: takeTerminal(load.terminal) });
+        added.set(`loads/${load.id}`, id);
     }
+    takeFacts(setup, tree, (collection, id) => added.get(`${collection}/${id}`));
     return next;
+}
+
+/** Bring in what the project states about its parts, where the setup says nothing, and where the added values came from. */
+function takeFacts(setup: SimSetup, tree: InferredTree, idOf: (collection: string, id: string) => string | undefined) {
+    for (const [key, provenance] of Object.entries(tree.provenance ?? {})) {
+        const [collection, id, ...field] = key.split("/");
+        if (collection === "part_facts") {
+            const value = tree.part_facts?.[id]?.[field[0] as keyof PartFacts];
+            if (value !== undefined && factAt(setup, key) === undefined) putFact(setup, key, clone(value), provenance);
+            continue;
+        }
+        const here = idOf(collection, id);
+        if (here) putProvenance(setup, [collection, here, ...field].join("/"), provenance);
+    }
 }
 
 // --- auto-arrange --------------------------------------------------------------

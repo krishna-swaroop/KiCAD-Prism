@@ -21,7 +21,24 @@ export interface Rail {
     net: string;
     voltage_v: number;
     tolerance_pct?: number;
+    limits?: RailLimits;
     inferred?: boolean;
+}
+
+/** What a rail's loads accept beyond its tolerance; percentages are of its nominal voltage. */
+export interface RailLimits {
+    dc_drop_pct?: number;
+    ripple_pct?: number;
+    min_v?: number;
+    max_v?: number;
+}
+
+/** The largest fast change of a load's current. */
+export interface LoadStep {
+    amplitude_a: number;
+    rise_time_s: number;
+    /** Current before the step; absent means the load's current less the step. */
+    from_a?: number;
 }
 
 export interface Terminal {
@@ -45,6 +62,7 @@ export interface Load {
     current_a: number;
     distribution: "uniform";
     component?: string;
+    step?: LoadStep;
 }
 
 export interface Converter {
@@ -59,6 +77,95 @@ export interface Converter {
     efficiency?: number;
     /** Linear converters: the regulator's own input current. */
     quiescent_current_a?: number;
+    /** Switching converters: the frequency the hot loop is judged at. */
+    switching_hz?: number;
+}
+
+export type ThermalModel =
+    | { kind: "two-resistor"; theta_jc_k_per_w: number; theta_jb_k_per_w: number; theta_sa_k_per_w?: number }
+    | { kind: "pad-resolved"; groups: { pads: string[]; theta_k_per_w: number }[] };
+
+/** Facts about one part that are not its electrical model. */
+export interface PartFacts {
+    dissipation_w?: number;
+    thermal?: ThermalModel;
+    max_junction_c?: number;
+    max_case_c?: number;
+    max_voltage_v?: number;
+    max_current_a?: number;
+    max_ripple_current_a?: number;
+}
+
+/** A part's electrical model in the setup. */
+export interface ComponentAssignment {
+    source: "component-db" | "override" | "assumed" | "ignored";
+    model?: {
+        kind: string;
+        ac?: Record<string, unknown>;
+        derating?: { dc_bias?: { v: number; c_ratio: number }[]; temperature?: { t_c: number; c_ratio: number }[] };
+        [key: string]: unknown;
+    };
+}
+
+/** A capacitor the decoupling optimiser may use. */
+export interface LibraryPart {
+    id: string;
+    part: string;
+    model: NonNullable<ComponentAssignment["model"]>;
+    footprints?: string[];
+    cost?: number;
+    area_mm2?: number;
+    max_voltage_v?: number;
+}
+
+export interface BoardLimits {
+    current_density_a_per_mm2?: number;
+    via_current_a?: number;
+    board_c?: number;
+}
+
+export type BoardAxis = "+x" | "-x" | "+y" | "-y";
+
+export type Convection =
+    | { kind: "none" }
+    | { kind: "fixed"; h_w_per_m2k: number }
+    | { kind: "natural"; orientation: "horizontal" | "vertical"; up?: BoardAxis }
+    | { kind: "forced"; air_speed_m_per_s: number; direction: BoardAxis };
+
+export interface FaceBoundary {
+    convection: Convection;
+    emissivity?: number;
+}
+
+export interface ThermalMount {
+    id: string;
+    region: { pads?: string[]; components?: string[]; polygon?: { x_m: number; y_m: number }[] };
+    temperature_c: number;
+    resistance_k_per_w: number;
+}
+
+export interface ComponentSink {
+    component: string;
+    resistance_k_per_w: number;
+    sink_c: number;
+}
+
+export interface ThermalEnvironment {
+    medium: "air" | "vacuum";
+    ambient_c: number;
+    surroundings_c?: number;
+    top: FaceBoundary;
+    bottom: FaceBoundary;
+    edges?: FaceBoundary;
+    mounts?: ThermalMount[];
+    attachments?: ComponentSink[];
+}
+
+export type FactSource = "user" | "datasheet" | "measurement" | "project" | "assumed";
+
+export interface Provenance {
+    source: FactSource;
+    note?: string;
 }
 
 export interface Probe {
@@ -95,7 +202,49 @@ export interface PiAcAnalysis {
     settings?: Record<string, unknown>;
 }
 
-export type Analysis = DcDropAnalysis | PiAcAnalysis;
+/** Analyses derived from the tree beside the impedance checks; each names the analysis it works on. */
+export interface DecouplingAnalysis {
+    id: string;
+    kind: "decoupling";
+    impedance: string;
+    settings?: Record<string, unknown>;
+}
+
+export interface PdnTransientAnalysis {
+    id: string;
+    kind: "pdn-transient";
+    impedance: string;
+    stimuli?: string[];
+    settings?: Record<string, unknown>;
+}
+
+export interface ThermalAnalysis {
+    id: string;
+    kind: "thermal";
+    dc?: string;
+    heat_sources?: unknown[];
+    settings?: Record<string, unknown>;
+}
+
+export interface AcPdnAnalysis {
+    id: string;
+    kind: "ac-pdn";
+    rails: string[];
+    ports: string[];
+    targets?: string[];
+    settings: Record<string, unknown>;
+}
+
+export interface LoopInductanceAnalysis {
+    id: string;
+    kind: "loop-inductance";
+    converters?: string[];
+    settings?: Record<string, unknown>;
+    [key: string]: unknown;
+}
+
+export type Analysis =
+    | DcDropAnalysis | PiAcAnalysis | DecouplingAnalysis | PdnTransientAnalysis | ThermalAnalysis | AcPdnAnalysis | LoopInductanceAnalysis;
 
 export type ImpedanceTarget =
     | { id: string; port: string; kind: "flat"; z_ohm: number; band?: { f_min_hz: number; f_max_hz: number } }
@@ -107,7 +256,7 @@ export interface SimSetup {
     name: string;
     bundle: { board_id: string; sha256?: string };
     materials: { library?: Record<string, string>; slices: Record<string, unknown> };
-    components: Record<string, unknown>;
+    components: Record<string, ComponentAssignment>;
     rails: Rail[];
     terminals: Terminal[];
     sources: Source[];
@@ -116,6 +265,14 @@ export interface SimSetup {
     probes: Probe[];
     ports?: unknown[];
     targets?: ImpedanceTarget[];
+    stimuli?: unknown[];
+    thermal_environment?: ThermalEnvironment;
+    /** By component reference, `main:U5`. */
+    part_facts?: Record<string, PartFacts>;
+    library?: LibraryPart[];
+    limits?: BoardLimits;
+    /** Where values came from, by fact key: `loads/u7/step`, `part_facts/main:U5/dissipation_w`. */
+    provenance?: Record<string, Provenance>;
     analyses: Analysis[];
 }
 
@@ -193,3 +350,46 @@ export type JsonPatchOperation =
     | { op: "add" | "replace" | "test"; path: string; value: unknown }
     | { op: "remove"; path: string }
     | { op: "move" | "copy"; from: string; path: string };
+
+// --- readiness (GET .../readiness) ------------------------------------------------
+
+export type QuestionId = "dc-drop" | "impedance" | "decoupling" | "droop" | "thermal" | "sign-off";
+/** `answer`: nothing without it. `verdict`: it runs, but nothing is judged. `accuracy`: a less exact answer. */
+export type FactNeed = "answer" | "verdict" | "accuracy";
+export type ReadinessStatus = "ready" | "partial" | "blocked" | "off";
+
+export interface MissingFact {
+    /** The fact's provenance key. */
+    key: string;
+    path: string;
+    /** The canvas element it belongs to (`rail:3v3`), or `board`. */
+    node: string;
+    title: string;
+    message: string;
+    why: string;
+    /** The `null` values of `patch` to fill in; empty when the patch is complete. */
+    fields: { name: string; meaning: string; unit?: string | null; choices?: string[] | null }[];
+    patch: { op: "add"; path: string; value: unknown }[];
+    refs: string[];
+    needed_for: { question: QuestionId; need: FactNeed }[];
+}
+
+export interface ReadinessQuestion {
+    question: QuestionId;
+    title: string;
+    status: ReadinessStatus;
+    subjects: { kind: "rail" | "part" | "board"; id: string; status: ReadinessStatus; missing: string[]; reason?: string | null }[];
+    problems: SetupIssue[];
+}
+
+export interface SetupReadiness {
+    setup_id: string;
+    revision: number;
+    etag: string;
+    questions: ReadinessQuestion[];
+    missing: MissingFact[];
+    /** Creates the parents the patches write into; apply it first. */
+    prepare: { op: "add"; path: string; value: unknown }[];
+    /** Fact keys of values marked `assumed`. */
+    unconfirmed: string[];
+}

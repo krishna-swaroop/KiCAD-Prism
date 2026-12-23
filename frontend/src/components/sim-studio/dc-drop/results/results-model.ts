@@ -1,6 +1,8 @@
 import type { RunResult } from "../../run-overlay";
 import type { SimSetup } from "../../types";
 
+import { dcAnalysis } from "../settings";
+
 import { netLeaf } from "../board-index";
 
 /**
@@ -93,8 +95,8 @@ const refOf = (ref?: string) => (ref ? ref.slice(ref.indexOf(":") + 1) : undefin
 
 export function buildResultsModel(result: RunResult, setup: SimSetup, analysisId: string): ResultsModel {
     const summary: Summary = result.summary ?? { loads: [], sources: [], probes: [] };
-    const analysis = setup.analyses.find((item) => item.id === analysisId) ?? setup.analyses[0];
-    const solved = new Set(analysis?.rails ?? []);
+    const analysis = setup.analyses.find((item) => item.id === analysisId) ?? dcAnalysis(setup);
+    const solved = new Set(analysis && "rails" in analysis ? (analysis.rails as string[]) : []);
     const nets = new Map(((summary as { nets?: NetResult[] }).nets ?? []).map((item) => [item.net, item]));
     const railById = new Map(setup.rails.map((rail) => [rail.id, rail]));
     const outputs = new Set(setup.converters.map((item) => item.output_source));
