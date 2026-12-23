@@ -263,8 +263,11 @@ class _Reader:
         if source is None:
             wanted.append(("answer", self.facts.element("sources", rail)))
         elif analysis.vrm is None:
+            why = "The rail's source has no ground pad, so its regulator is left open."
             for question in questions:
-                self.ledger.subject(question, ("rail", rail.id), "The rail's source has no ground pad, so its regulator is left open.")
+                self.ledger.subject(question, ("rail", rail.id), why)
+            # Without a regulator, what the rail settles to after a step is unknown.
+            self.ledger.subject("droop", ("rail", rail.id), why, off=True)
         else:
             ref = f"{self.board.board_id}:{analysis.vrm}"
             item = self.setup.components.get(ref)
