@@ -1,6 +1,6 @@
 import { ANALYTIC_BUNDLE_SCHEMA } from "./analytic-scene.js";
 import viewerCss from "../styles.css";
-import { escapeHtml } from "./escape-html.js";
+import { viewerErrorHtml } from "./viewer-error.js";
 import { AssetCache } from "./asset-cache.js";
 import { absolutizeAssetPaths, bundleIsFinal } from "./bundle-urls.js";
 import { mountStandaloneViewer, mountSystemViewer } from "./main.js";
@@ -387,9 +387,12 @@ export class PrismSemanticViewerElement extends HTMLElement {
       <style>
         :host{display:block;height:100%;background:#020817;color:#e5e7eb;font:14px system-ui}
         .error{height:100%;display:grid;place-items:center;padding:24px}
-        pre{max-width:100%;white-space:pre-wrap;color:#fecaca;background:#111827;border:1px solid #374151;padding:16px}
+        .box{box-sizing:border-box;max-width:100%;max-height:100%;overflow:auto;background:#111827;border:1px solid #374151;padding:16px}
+        p{margin:0;color:#fecaca}
+        details{margin-top:12px;color:#94a3b8}
+        pre{margin:8px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
       </style>
-      <div class="error"><pre>${escapeHtml(error?.stack || error?.message || String(error))}</pre></div>
+      <div class="error">${viewerErrorHtml(error)}</div>
     `;
   }
 
