@@ -4,6 +4,7 @@ import type { RunResult } from "../../run-overlay";
 import type { SimSetup } from "../../types";
 
 import { buildResultsModel } from "./results-model";
+import { dcAnalysis } from "../settings";
 
 function setup(): SimSetup {
     return {
@@ -71,7 +72,7 @@ describe("results model", () => {
     it("tells a single rail from several", () => {
         const one = setup();
         one.converters = [];
-        one.analyses[0].rails = ["3v3"];
+        dcAnalysis(one)!.rails = ["3v3"];
         expect(buildResultsModel({ ...result, summary: { ...result.summary!, converters: [] } }, one, "dc").shape).toBe("rail");
         const two = setup();
         two.converters = [];

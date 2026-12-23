@@ -9,6 +9,7 @@ import {
     addElement, addPicked, autoArrange, connect, emptyLayout, mergeInferred, removeElement, treeOf, updateElement,
     type InferredTree, type TreeState,
 } from "./power-tree-model";
+import { dcAnalysis } from "./settings";
 
 const PADS: [string, string, string, string, string][] = [
     ["J1", "1", "1", "PASSIVE", "+12V"], ["J1", "2", "2", "PASSIVE", "GND"],
@@ -47,7 +48,7 @@ describe("power-tree model", () => {
         let { state } = addElement(blank(), b, "rail", { net: "+12V" });
         ({ state } = addElement(state, b, "rail", { net: "+3V3" }));
         expect(state.setup.rails.map((rail) => [rail.id, rail.voltage_v])).toEqual([["12v", 12], ["3v3", 3.3]]);
-        expect(state.setup.analyses[0].rails).toEqual(["12v", "3v3"]);
+        expect(dcAnalysis(state.setup)!.rails).toEqual(["12v", "3v3"]);
 
         let node: string;
         ({ state, node } = addElement(state, b, "converter", { component: "U5" }));
@@ -177,7 +178,7 @@ describe("power-tree model", () => {
         expect(added.sources.map((s) => s.id)).toEqual(["j1-12v"]);
         const replaced = mergeInferred(state, tree, "replace").setup;
         expect(replaced.loads[0].current_a).toBe(0);
-        expect(replaced.analyses[0].rails).toEqual(["12v", "3v3"]);
+        expect(dcAnalysis(replaced)!.rails).toEqual(["12v", "3v3"]);
     });
 
     it("places a picked element filled in, adding the rails it needs", () => {
