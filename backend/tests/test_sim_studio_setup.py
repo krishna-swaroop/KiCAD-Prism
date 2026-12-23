@@ -62,9 +62,15 @@ class ContractProjectionTest(unittest.TestCase):
     """The Pydantic models accept and refuse what the TypeSpec contract does."""
 
     def test_setup_vectors(self) -> None:
-        SimSetup.model_validate(vector("SimSetup.valid.json"))
-        with self.assertRaises(ValidationError):
-            SimSetup.model_validate(vector("SimSetup.invalid.json"))
+        accepted, refused = sorted(VECTORS.glob("SimSetup.valid*.json")), sorted(VECTORS.glob("SimSetup.invalid*.json"))
+        self.assertTrue(len(accepted) >= 3 and len(refused) >= 10)
+        for path in accepted:
+            with self.subTest(path.name):
+                document = vector(path.name)
+                self.assertEqual(SimSetup.model_validate(document).document(), document)
+        for path in refused:
+            with self.subTest(path.name), self.assertRaises(ValidationError):
+                SimSetup.model_validate(vector(path.name))
 
     def test_report_and_catalog_vectors(self) -> None:
         for issue in vector("SetupReport.valid.json")["issues"]:
@@ -77,10 +83,6 @@ class ContractProjectionTest(unittest.TestCase):
         with self.assertRaises(ValidationError):
             for entry in vector("SimCatalog.invalid.json")["entries"]:
                 CatalogEntry.model_validate(entry)
-
-    def test_round_trip_keeps_the_contract_shape(self) -> None:
-        document = vector("SimSetup.valid.json")
-        self.assertEqual(SimSetup.model_validate(document).document(), document)
 
     def test_unknown_fields_are_refused_with_a_pointer(self) -> None:
         document = single_net_setup()

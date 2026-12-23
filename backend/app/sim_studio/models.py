@@ -1,33 +1,28 @@
 """Pydantic projection of the prism-sim-studio ``a0`` setup contracts.
 
-The TypeSpec in prism-sim-studio (``contracts/contracts/setup.tsp`` and
-``studio.tsp``) is the authority. These models mirror it field for field;
-``tests/test_sim_studio_contract.py`` checks them against the contract's own
-accepted and rejected vectors, vendored under ``contract_vectors/``.
+The TypeSpec in prism-sim-studio (``contracts/contracts/setup.tsp``,
+``pi_setup.tsp`` and ``studio.tsp``) is the authority. These models mirror it field for field;
+``tests/test_sim_studio_setup.py`` checks them against the contract's own
+accepted and rejected vectors, vendored under ``tests/fixtures/sim_studio_contract``.
 """
 
 from __future__ import annotations
 
 from typing import Annotated, Any, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import ConfigDict, Field
 
-Slug = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,79}$")]
-Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
-CommitSha = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
-PinRef = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,79}:[^:.\s]+\.[^:\s]+$")]
-NetRef = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,79}:\S+$")]
-ComponentRef = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,79}:[^:.\s]+$")]
-SliceRef = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,79}:\S+$")]
-PositiveFloat = Annotated[float, Field(gt=0)]
-NonNegativeFloat = Annotated[float, Field(ge=0)]
-
-
-class _Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+from app.sim_studio.model_base import (
+    AtLeastTwo, CommitSha, ComponentRef, Fraction, LinearSolverSettings, LoweringSettings, NetRef, NonNegativeFloat, Percent, PinRef,
+    PositiveFloat, PositiveInt, Sha256, SliceRef, Slug, Strict,
+)
+from app.sim_studio.pi_models import (
+    AcPdnAnalysis, DecouplingAnalysis, LoopInductanceAnalysis, PartFacts, PdnTransientAnalysis, PiAcAnalysis, Port,
+    Stimulus, Target, ThermalAnalysis, ThermalEnvironment,
+)
 
 
-class SetupBundle(_Strict):
+class SetupBundle(Strict):
     board_id: Slug
     sha256: Optional[Sha256] = None
 
@@ -35,7 +30,7 @@ class SetupBundle(_Strict):
 PropertySource = Literal["kicad", "datasheet", "measurement", "assumed"]
 
 
-class ConductorOverride(_Strict):
+class ConductorOverride(Strict):
     conductivity_s_per_m: Optional[PositiveFloat] = None
     reference_temperature_c: Optional[float] = None
     temperature_coefficient_per_k: Optional[float] = None
@@ -43,18 +38,18 @@ class ConductorOverride(_Strict):
     source: PropertySource
 
 
-class SliceMaterial(_Strict):
+class SliceMaterial(Strict):
     material: Optional[Slug] = None
     conductor: Optional[ConductorOverride] = None
 
 
-class MaterialLibraryRef(_Strict):
+class MaterialLibraryRef(Strict):
     id: Slug
     version: str
     sha256: Sha256
 
 
-class SetupMaterials(_Strict):
+class SetupMaterials(Strict):
     library: Optional[MaterialLibraryRef] = None
     slices: dict[SliceRef, SliceMaterial]
 
@@ -64,12 +59,12 @@ DeviceModelKind = Literal[
 ]
 
 
-class DcSeriesModel(_Strict):
+class DcSeriesModel(Strict):
     resistance_ohm: NonNegativeFloat
     pads: Optional[list[str]] = None
 
 
-class RlcAcModel(_Strict):
+class RlcAcModel(Strict):
     kind: Literal["rlc"]
     capacitance_f: PositiveFloat
     esr_ohm: NonNegativeFloat
@@ -78,19 +73,19 @@ class RlcAcModel(_Strict):
     dielectric: Optional[str] = None
 
 
-class TouchstoneAcModel(_Strict):
+class TouchstoneAcModel(Strict):
     kind: Literal["touchstone"]
     file: str
     mount: Optional[Literal["series-through", "shunt-through"]] = None
 
 
-class SpiceAcModel(_Strict):
+class SpiceAcModel(Strict):
     kind: Literal["spice"]
     file: str
     subcircuit: Optional[str] = None
 
 
-class RegulatorPhase(_Strict):
+class RegulatorPhase(Strict):
     percent: Annotated[float, Field(gt=0, le=100)]
     r0_ohm: NonNegativeFloat
     l_out_h: NonNegativeFloat
@@ -98,24 +93,24 @@ class RegulatorPhase(_Strict):
     l_skew_h: NonNegativeFloat
 
 
-class NetworkRegulatorModel(_Strict):
+class NetworkRegulatorModel(Strict):
     kind: Literal["vrm"]
     phases: Annotated[list[RegulatorPhase], Field(min_length=1)]
 
 
-class MeasuredRegulatorPoint(_Strict):
+class MeasuredRegulatorPoint(Strict):
     file: str
     load_current_a: Optional[float] = None
 
 
-class MeasuredRegulatorModel(_Strict):
+class MeasuredRegulatorModel(Strict):
     kind: Literal["vrm-measured"]
     points: Annotated[list[MeasuredRegulatorPoint], Field(min_length=1)]
     load_current_a: Optional[float] = None
     reference_impedance_ohm: Optional[PositiveFloat] = None
 
 
-class AvpRegulatorModel(_Strict):
+class AvpRegulatorModel(Strict):
     kind: Literal["vrm-avp"]
     f_loop_lo_hz: PositiveFloat
     f_loop_hi_hz: PositiveFloat
@@ -130,22 +125,22 @@ AcDeviceModel = Annotated[
 ]
 
 
-class BiasPoint(_Strict):
+class BiasPoint(Strict):
     v: NonNegativeFloat
     c_ratio: PositiveFloat
 
 
-class TemperaturePoint(_Strict):
+class TemperaturePoint(Strict):
     t_c: float
     c_ratio: PositiveFloat
 
 
-class CapacitorDerating(_Strict):
+class CapacitorDerating(Strict):
     dc_bias: Optional[Annotated[list[BiasPoint], Field(min_length=1)]] = None
     temperature: Optional[Annotated[list[TemperaturePoint], Field(min_length=1)]] = None
 
 
-class DeviceModelSnapshot(_Strict):
+class DeviceModelSnapshot(Strict):
     kind: DeviceModelKind
     revision_id: Optional[str] = None
     file_sha256: Optional[dict[str, Sha256]] = None
@@ -154,26 +149,36 @@ class DeviceModelSnapshot(_Strict):
     derating: Optional[CapacitorDerating] = None
 
 
-class ComponentAssignment(_Strict):
+class ComponentAssignment(Strict):
     source: Literal["component-db", "override", "assumed", "ignored"]
     model: Optional[DeviceModelSnapshot] = None
 
 
-class Rail(_Strict):
+class RailLimits(Strict):
+    """What a rail's loads accept beyond its tolerance, in percent of its nominal voltage."""
+
+    dc_drop_pct: Optional[Percent] = None
+    ripple_pct: Optional[Percent] = None
+    min_v: Optional[float] = None
+    max_v: Optional[float] = None
+
+
+class Rail(Strict):
     id: Slug
     net: NetRef
     voltage_v: PositiveFloat
     tolerance_pct: Optional[NonNegativeFloat] = None
+    limits: Optional[RailLimits] = None
     inferred: Optional[bool] = None
 
 
-class Terminal(_Strict):
+class Terminal(Strict):
     id: Slug
     positive: Annotated[list[PinRef], Field(min_length=1)]
     reference: list[PinRef]
 
 
-class Source(_Strict):
+class Source(Strict):
     id: Slug
     rail: Slug
     terminal: Slug
@@ -181,16 +186,25 @@ class Source(_Strict):
     component: Optional[ComponentRef] = None
 
 
-class Load(_Strict):
+class LoadStep(Strict):
+    """The largest fast change of a load's current: its target impedance, droop and worst case."""
+
+    amplitude_a: PositiveFloat
+    rise_time_s: PositiveFloat
+    from_a: Optional[NonNegativeFloat] = None
+
+
+class Load(Strict):
     id: Slug
     rail: Slug
     terminal: Slug
     current_a: NonNegativeFloat
     distribution: Literal["uniform"]
     component: Optional[ComponentRef] = None
+    step: Optional[LoadStep] = None
 
 
-class Converter(_Strict):
+class Converter(Strict):
     id: Slug
     component: ComponentRef
     input_rail: Slug
@@ -198,36 +212,46 @@ class Converter(_Strict):
     output_source: Slug
     # Absent means switching; a linear regulator passes its output current.
     kind: Optional[Literal["switching", "linear"]] = None
-    efficiency: Optional[Annotated[float, Field(gt=0, le=1)]] = None
-    quiescent_current_a: Optional[Annotated[float, Field(ge=0)]] = None
+    efficiency: Optional[Fraction] = None
+    quiescent_current_a: Optional[NonNegativeFloat] = None
+    switching_hz: Optional[PositiveFloat] = None
 
 
-class Probe(_Strict):
+class LibraryPart(Strict):
+    """A capacitor the decoupling optimiser may use."""
+
+    id: Slug
+    part: Annotated[str, Field(min_length=1)]
+    model: DeviceModelSnapshot
+    footprints: Optional[Annotated[list[str], Field(min_length=1)]] = None
+    cost: Optional[NonNegativeFloat] = None
+    area_mm2: Optional[PositiveFloat] = None
+    max_voltage_v: Optional[PositiveFloat] = None
+
+
+class BoardLimits(Strict):
+    current_density_a_per_mm2: Optional[PositiveFloat] = None
+    via_current_a: Optional[PositiveFloat] = None
+    board_c: Optional[float] = None
+
+
+class Provenance(Strict):
+    source: Literal["user", "datasheet", "measurement", "project", "assumed"]
+    note: Optional[str] = None
+
+
+class Probe(Strict):
     id: Slug
     terminal: Slug
 
 
-class LoweringSettings(_Strict):
-    chord_tolerance_um: Optional[PositiveFloat] = None
-    min_feature_um: Optional[NonNegativeFloat] = None
-
-
-class LinearSolverSettings(_Strict):
-    method: Optional[Literal["direct", "iterative"]] = None
-    backend: Optional[Annotated[str, Field(min_length=1)]] = None
-    ordering: Optional[Annotated[str, Field(min_length=1)]] = None
-    preconditioner: Optional[Annotated[str, Field(min_length=1)]] = None
-    tolerance: Optional[PositiveFloat] = None
-    max_iterations: Optional[Annotated[int, Field(ge=1)]] = None
-
-
-class OutputSettings(_Strict):
-    fields: Optional[list[Literal["voltage", "current-density", "power-density"]]] = None
+class OutputSettings(Strict):
+    fields: Optional[list[Literal["voltage", "current-density", "power-density", "joule-loss"]]] = None
     field_pitch_um: Optional[PositiveFloat] = None
     via_currents: Optional[bool] = None
 
 
-class DcMeshSettings(_Strict):
+class DcMeshSettings(Strict):
     accuracy_level: Optional[Annotated[int, Field(ge=0, le=16)]] = None
     budget_mode: Optional[Literal["single", "trial"]] = None
     representative_point: Optional[Literal["fragment-centroid", "cell-blend"]] = None
@@ -237,34 +261,34 @@ class DcMeshSettings(_Strict):
     refine_near_terminals: Optional[bool] = None
     refine_near_vias: Optional[bool] = None
     adaptive: Optional[bool] = None
-    max_adaptive_passes: Optional[Annotated[int, Field(ge=1)]] = None
+    max_adaptive_passes: Optional[PositiveInt] = None
     target_error: Optional[PositiveFloat] = None
     # Stop once no load's drop moves more than this share of the largest, two passes running.
-    convergence_tolerance: Optional[Annotated[float, Field(gt=0, lt=1)]] = None
+    convergence_tolerance: Optional[Fraction] = None
 
 
-class DcCopperCleanupSettings(_Strict):
+class DcCopperCleanupSettings(Strict):
     drop_floating_islands: Optional[bool] = None
     min_neck_um: Optional[NonNegativeFloat] = None
 
 
-class DcViaMatch(_Strict):
+class DcViaMatch(Strict):
     sources: Optional[list[Literal["via", "pad"]]] = None
     spans: Optional[list[Literal["through", "blind", "buried"]]] = None
-    min_layers: Optional[Annotated[int, Field(ge=2)]] = None
-    max_layers: Optional[Annotated[int, Field(ge=2)]] = None
+    min_layers: Optional[AtLeastTwo] = None
+    max_layers: Optional[AtLeastTwo] = None
     min_drill_um: Optional[PositiveFloat] = None
     max_drill_um: Optional[PositiveFloat] = None
     nets: Optional[list[str]] = None
     filled: Optional[bool] = None
 
 
-class DcViaFill(_Strict):
+class DcViaFill(Strict):
     kind: Literal["none", "non-conductive", "conductive"]
     conductivity_s_per_m: Optional[PositiveFloat] = None
 
 
-class DcViaClass(_Strict):
+class DcViaClass(Strict):
     id: Annotated[str, Field(min_length=1)]
     match: Optional[DcViaMatch] = None
     plating_um: Optional[PositiveFloat] = None
@@ -272,24 +296,24 @@ class DcViaClass(_Strict):
     fill: Optional[DcViaFill] = None
 
 
-class DcViaSettings(_Strict):
+class DcViaSettings(Strict):
     plating_um: Optional[PositiveFloat] = None
     pad_to_barrel: Optional[Literal["annular-ring", "ideal"]] = None
     merge_arrays: Optional[bool] = None
     classes: Optional[list[DcViaClass]] = None
 
 
-class DcTerminalSettings(_Strict):
+class DcTerminalSettings(Strict):
     contact: Optional[Literal["ideal-pad", "distributed"]] = None
     source_pin_resistance_ohm: Optional[PositiveFloat] = None
     pad_association: Optional[Literal["touch", "majority"]] = None
 
 
-class DcTemperatureSettings(_Strict):
+class DcTemperatureSettings(Strict):
     board_c: Optional[float] = None
 
 
-class DcDropSettings(_Strict):
+class DcDropSettings(Strict):
     lowering: Optional[LoweringSettings] = None
     linear_solver: Optional[LinearSolverSettings] = None
     outputs: Optional[OutputSettings] = None
@@ -301,94 +325,24 @@ class DcDropSettings(_Strict):
     engine_options: Optional[dict[str, Any]] = None
 
 
-class DcDropAnalysis(_Strict):
+class DcDropAnalysis(Strict):
     id: Slug
     kind: Literal["dc-drop"]
     rails: list[Slug]
+    ports: Optional[list[Slug]] = None
     settings: Optional[DcDropSettings] = None
 
 
-class FrequencyBand(_Strict):
-    f_min_hz: PositiveFloat
-    f_max_hz: PositiveFloat
+Analysis = Annotated[
+    Union[
+        DcDropAnalysis, AcPdnAnalysis, PiAcAnalysis, DecouplingAnalysis, PdnTransientAnalysis, ThermalAnalysis,
+        LoopInductanceAnalysis,
+    ],
+    Field(discriminator="kind"),
+]
 
 
-class TerminalPort(_Strict):
-    id: Slug
-    terminal: Slug
-    grouping: Literal["tie", "uniform"]
-
-
-class PinPort(_Strict):
-    id: Slug
-    positive: Annotated[list[PinRef], Field(min_length=1)]
-    reference: Annotated[list[PinRef], Field(min_length=1)]
-    grouping: Literal["tie", "uniform"]
-
-
-Port = Union[TerminalPort, PinPort]
-
-
-class FlatTarget(_Strict):
-    id: Slug
-    port: Slug
-    kind: Literal["flat"]
-    z_ohm: PositiveFloat
-    band: Optional[FrequencyBand] = None
-
-
-class TargetPoint(_Strict):
-    f_hz: PositiveFloat
-    z_ohm: PositiveFloat
-
-
-class MaskTarget(_Strict):
-    id: Slug
-    port: Slug
-    kind: Literal["mask"]
-    points: Annotated[list[TargetPoint], Field(min_length=2)]
-
-
-Target = Annotated[Union[FlatTarget, MaskTarget], Field(discriminator="kind")]
-
-
-class PiAcLoad(_Strict):
-    id: Slug
-    part: str
-    rail: Slug
-    target: Optional[Slug] = None
-
-
-class PiAcSettings(_Strict):
-    f_min_hz: Optional[PositiveFloat] = None
-    f_max_hz: Optional[PositiveFloat] = None
-    points: Optional[Annotated[int, Field(ge=2)]] = None
-    derate: Optional[bool] = None
-    board_temperature_c: Optional[float] = None
-    peak_prominence_db: Optional[NonNegativeFloat] = None
-    redundant_db: Optional[NonNegativeFloat] = None
-
-
-class PiAcAnalysis(_Strict):
-    """The impedance check and plane noise of rails, on one extraction per board and port set."""
-
-    id: Slug
-    kind: Literal["pi-ac"]
-    rails: Annotated[list[Slug], Field(min_length=1)]
-    reference: Optional[str] = None
-    loads: Annotated[list[PiAcLoad], Field(min_length=1)]
-    vrm: Optional[str] = None
-    #: The setup terminal the regulator's port stands at, when its own pads are
-    #: not on the rail (a switching regulator behind its output inductor).
-    vrm_terminal: Optional[Slug] = None
-    probes: Optional[list[str]] = None
-    settings: Optional[PiAcSettings] = None
-
-
-Analysis = Annotated[Union[DcDropAnalysis, PiAcAnalysis], Field(discriminator="kind")]
-
-
-class SimSetup(_Strict):
+class SimSetup(Strict):
     schema_: Literal["prism.sim.setup"] = Field(alias="schema")
     version: Literal["a0"]
     name: Annotated[str, Field(min_length=1)]
@@ -403,6 +357,13 @@ class SimSetup(_Strict):
     probes: list[Probe]
     ports: Optional[list[Port]] = None
     targets: Optional[list[Target]] = None
+    stimuli: Optional[list[Stimulus]] = None
+    thermal_environment: Optional[ThermalEnvironment] = None
+    part_facts: Optional[dict[ComponentRef, PartFacts]] = None
+    library: Optional[list[LibraryPart]] = None
+    limits: Optional[BoardLimits] = None
+    #: Keyed ``<collection>/<id>/<field>``, e.g. ``loads/u7/step``.
+    provenance: Optional[dict[str, Provenance]] = None
     analyses: Annotated[list[Analysis], Field(min_length=1)]
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
@@ -412,7 +373,7 @@ class SimSetup(_Strict):
         return self.model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
-class SetupIssue(_Strict):
+class SetupIssue(Strict):
     severity: Literal["error", "warning"]
     code: Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]*$")]
     path: str
@@ -420,25 +381,25 @@ class SetupIssue(_Strict):
     refs: Optional[list[str]] = None
 
 
-class CatalogEntry(_Strict):
+class CatalogEntry(Strict):
     kind: Slug
     display_name: str
     summary: str
     status: Literal["available", "planned"]
 
 
-class SetupSource(_Strict):
+class SetupSource(Strict):
     commit: Optional[CommitSha] = None
     project_path: Annotated[str, Field(min_length=1)]
 
 
-class DraftSetupRequest(_Strict):
+class DraftSetupRequest(Strict):
     kind: Slug
     name: Annotated[str, Field(min_length=1, max_length=200)]
     commit: Optional[CommitSha] = None
 
 
-class JsonPatchOperation(_Strict):
+class JsonPatchOperation(Strict):
     op: Literal["add", "remove", "replace", "move", "copy", "test"]
     path: str
     from_: Optional[str] = Field(default=None, alias="from")
@@ -447,18 +408,18 @@ class JsonPatchOperation(_Strict):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
 
-class SubmitSetupRequest(_Strict):
+class SubmitSetupRequest(Strict):
     analysis_id: Slug
 
 
-class FieldRunRequest(_Strict):
+class FieldRunRequest(Strict):
     """Plane voltage at one frequency with 1 A into ``drive`` (a load's or site's part)."""
 
     f_hz: PositiveFloat
     drive: Annotated[str, Field(min_length=1, max_length=80)]
 
 
-class WhatIfRequest(_Strict):
+class WhatIfRequest(Strict):
     """JSON Patch on the parent run's frozen setup (part models, targets, settings)."""
 
     operations: Annotated[list[JsonPatchOperation], Field(min_length=1, max_length=500)]
