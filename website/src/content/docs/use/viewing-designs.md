@@ -85,10 +85,13 @@ The **Board display** panel on the left of the **PCB** tab has two parts.
 
 **Objects & filters**
 
+- **Colour by** colours copper by **Layer** or by **Net**. By net, each net
+  keeps its colour across revisions, ground is grey, and copper below the
+  front visible layer is dimmed.
 - **Object opacity** sliders for **Tracks**, **Vias**, **Pads** and **Zones**.
 - **Visibility filters** for **References**, **Values**, **Footprint text**,
   **Hidden text**, **Pad numbers**, **Net names on pads** and **Net names on
-  tracks & vias**.
+  tracks & vias**. **Values** and **Hidden text** start off.
 - **Highlight connected track** emphasizes the copper connected to what you
   select.
 

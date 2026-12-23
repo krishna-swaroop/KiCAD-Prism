@@ -39,6 +39,7 @@ export function ProjectCostCards({ supply, boards, onOpenPart }: { supply: Proje
         <ChartCard title="Cost allocation" answer={`${money.lines.length} of the lines cost ${percent(1 - money.other.share)} of ${formatPrice(money.total, currency, 2)}`}>
           <BarList
             labelWidth="11rem"
+            formatValue={(value) => value.toLocaleString(undefined, { maximumFractionDigits: 0 })}
             rows={[
               ...money.lines.map((item) => ({
                 key: item.key, label: `${item.mpn} · ${percent(item.share)}`, value: Number(item.cost),

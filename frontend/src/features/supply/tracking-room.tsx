@@ -35,6 +35,7 @@ function spendSentence(account: TrackingRoomAccount): { text: string; off: boole
   return { text: `Yesterday: expected ${expected.toLocaleString()}, spent ${spent.toLocaleString()}`, off: Math.abs(spent - expected) / expected > 0.25 };
 }
 
+/** What tracking reads at a distributor now, then how many more parts would fit there. */
 function RoomRow({ item }: { item: TrackingRoomAccount }) {
   const withheld = item.room.daily === null;
   return (
@@ -42,6 +43,9 @@ function RoomRow({ item }: { item: TrackingRoomAccount }) {
       <th scope="row" className="py-1.5 pr-3 text-left font-medium">
         {item.name}{item.assembly_only ? <span className="ml-1 font-normal text-muted-foreground">(assembly)</span> : null}
       </th>
+      <td className="py-1.5 pr-3 text-right tabular-nums">{item.by_tier["1"].parts.toLocaleString()}</td>
+      <td className="py-1.5 pr-3 text-right tabular-nums">{item.by_tier["2"].parts.toLocaleString()}</td>
+      <td className="py-1.5 pr-3 text-right tabular-nums">{(item.capacity - item.free).toLocaleString()} of {item.capacity.toLocaleString()}</td>
       <td className="py-1.5 pr-3 text-right tabular-nums">{withheld ? "–" : roughly(item.room.daily ?? 0)}</td>
       <td className="py-1.5 pr-3 text-right tabular-nums">{withheld ? "–" : roughly(item.room.weekly ?? 0)}</td>
       <td className="py-1.5 text-muted-foreground">
@@ -78,7 +82,7 @@ export function TrackingRoomSection() {
   const spend = first ? spendSentence(first) : null;
   return (
     <section aria-label="Daily call limit" className="space-y-2">
-      <h3 className="text-sm font-semibold">Daily call limit</h3>
+      <h3 className="text-sm font-semibold">Daily call limit{first ? <span className="ml-2 text-xs font-normal text-muted-foreground">{first.name}</span> : null}</h3>
       {first && daily && weekly ? (
         <div className="space-y-2">
           <TierProgress label="Tier 1" calls={first.by_tier["1"].calls} parts={first.by_tier["1"].parts} capacity={first.capacity} room={daily.room} />
@@ -97,6 +101,9 @@ export function TrackingRoomSection() {
                 <th scope="col" className="pb-1 pr-3 text-left font-normal">Distributor</th>
                 <th scope="col" className="pb-1 pr-3 text-right font-normal">Tier 1 parts</th>
                 <th scope="col" className="pb-1 pr-3 text-right font-normal">Tier 2 parts</th>
+                <th scope="col" className="pb-1 pr-3 text-right font-normal">Calls a day</th>
+                <th scope="col" className="pb-1 pr-3 text-right font-normal">Room for tier 1</th>
+                <th scope="col" className="pb-1 pr-3 text-right font-normal">Room for tier 2</th>
                 <th scope="col" className="pb-1 text-left font-normal">Based on</th>
               </tr>
             </thead>
