@@ -462,6 +462,15 @@ class PlanTest(Bench):
         self.assertIn("step", skipped["droop-3v3"].reason)
         self.assertIn("dc", [item.analysis["id"] for item in out.start])
 
+    def test_a_question_that_is_off_for_the_rail_is_skipped(self) -> None:
+        ready = self.readiness()
+        droop = next(item for item in ready.questions if item.question == "droop")
+        subject = next(item for item in droop.subjects if item.id == "3v3")
+        subject.status, subject.reason = "off", "The source has no ground pad."
+        out = run_all.plan(signoff.answers(self.document, self.runs, NOW, self.board), ready, None)
+        self.assertIn(("droop-3v3", "The source has no ground pad."), [(item.analysis_id, item.reason) for item in out.skip])
+        self.assertIn("droop-12v", [item.analysis["id"] for item in out.start])
+
     def test_a_kind_no_engine_runs_is_skipped(self) -> None:
         out = self.plan({"dc-drop", "pi-ac"})
         self.assertIn(("thermal", "No installed engine runs this analysis."), [(item.analysis_id, item.reason) for item in out.skip])

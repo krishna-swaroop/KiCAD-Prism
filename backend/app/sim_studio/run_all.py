@@ -44,6 +44,16 @@ def _blocked(answer: Answer, readiness: SetupReadiness) -> tuple[list[str], bool
     return list(keys), stopped
 
 
+def _off(answer: Answer, readiness: SetupReadiness) -> str | None:
+    """Why the question does not apply to any rail the analysis solves; ``None`` when it does."""
+
+    asked = next((item for item in readiness.questions if item.question == answer.question), None)
+    own = [subject for subject in asked.subjects if subject.kind == "rail" and subject.id in answer.rails] if asked else []
+    if not own or any(subject.status != "off" for subject in own):
+        return None
+    return own[0].reason or "The question does not apply to this rail."
+
+
 def plan(found: Iterable[Answer], readiness: SetupReadiness, runnable: set[str] | None) -> Plan:
     """What to start and what to leave out; ``runnable`` is the kinds the installed engines run, ``None`` when unknown."""
 
@@ -61,6 +71,8 @@ def plan(found: Iterable[Answer], readiness: SetupReadiness, runnable: set[str] 
             out.current.append(state.analysis_id)
         elif runnable is not None and answer.analysis["kind"] not in runnable:
             skip("No installed engine runs this analysis.")
+        elif (why := _off(answer, readiness)) is not None:
+            skip(why)
         else:
             missing, stopped = _blocked(answer, readiness)
             if stopped:
