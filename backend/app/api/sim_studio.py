@@ -20,6 +20,7 @@ from app.core.config import settings
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
 from app.sim_studio.models import DraftSetupRequest, FieldRunRequest, SubmitSetupRequest, WhatIfRequest
 from app.sim_studio import model_files, runs
+from app.sim_studio.readiness import SetupReadiness
 from app.sim_studio.service import cached_engine_descriptors, sim_studio
 from app.sim_studio.store import ETAG_KIND
 
@@ -146,9 +147,9 @@ async def replace_setup(
     document: Any = Body(...), user: AuthenticatedUser = Depends(require_designer),
 ) -> dict[str, Any]:
     def _replace() -> dict[str, Any]:
-        get_project_for_role_or_404(project_id, user.role)
+        project = get_project_for_role_or_404(project_id, user.role)
         expected = _expected(request, setup_id)
-        return sim_studio.replace(project_id, setup_id, expected, document)
+        return sim_studio.replace(project, setup_id, expected, document)
 
     return _with_etag(await _run(_replace), response)
 
@@ -161,9 +162,9 @@ async def patch_setup(
     """RFC 6902 JSON Patch on the setup document (``application/json-patch+json`` or JSON)."""
 
     def _patch() -> dict[str, Any]:
-        get_project_for_role_or_404(project_id, user.role)
+        project = get_project_for_role_or_404(project_id, user.role)
         expected = _expected(request, setup_id)
-        return sim_studio.patch(project_id, setup_id, expected, operations)
+        return sim_studio.patch(project, setup_id, expected, operations)
 
     return _with_etag(await _run(_patch), response)
 
@@ -204,6 +205,19 @@ async def preflight_setup(
     return await _check(project_id, setup_id, "preflight", user)
 
 
+@router.get(SETUP + "/readiness", response_model=SetupReadiness, summary="What the power tree can answer, and what it lacks")
+async def read_readiness(
+    project_id: str, setup_id: str, user: AuthenticatedUser = Depends(require_viewer),
+) -> SetupReadiness:
+    """Per question, rail and part: whether it can be answered, and each missing fact with the patch that enters it."""
+
+    def _read() -> SetupReadiness:
+        project = get_project_for_role_or_404(project_id, user.role)
+        return sim_studio.readiness(project, setup_id)
+
+    with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
+        return await _run(_read)
+
 
 @router.post(SETUP + "/submit", status_code=202)
 async def submit_setup(
@@ -226,12 +240,12 @@ async def refresh_impedance(
     project_id: str, setup_id: str, request: Request, response: Response,
     user: AuthenticatedUser = Depends(require_designer),
 ) -> dict[str, Any]:
-    """Rebuild the per-rail impedance (pi-ac) analyses from the setup's power tree."""
+    """Rebuild the setup's derived analyses (impedance, decoupling, droop, thermal) from its power tree."""
 
     def _refresh() -> dict[str, Any]:
         project = get_project_for_role_or_404(project_id, user.role)
         expected = _expected(request, setup_id)
-        return sim_studio.refresh_impedance(project, setup_id, expected)
+        return sim_studio.refresh_analyses(project, setup_id, expected)
 
     with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
         record = await _run(_refresh)

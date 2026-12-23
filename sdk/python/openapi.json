@@ -14848,6 +14848,51 @@
         "title": "FabricationView",
         "type": "object"
       },
+      "FactField": {
+        "additionalProperties": false,
+        "description": "One value to fill in: a ``null`` of this name in the patch.",
+        "properties": {
+          "choices": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choices"
+          },
+          "meaning": {
+            "title": "Meaning",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "name",
+          "meaning"
+        ],
+        "title": "FactField",
+        "type": "object"
+      },
       "FactSource": {
         "additionalProperties": true,
         "properties": {
@@ -27495,6 +27540,75 @@
         "title": "MetadataGridPreferencesRequest",
         "type": "object"
       },
+      "MissingFact": {
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/FactField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "needed_for": {
+            "items": {
+              "$ref": "#/components/schemas/NeededFor"
+            },
+            "title": "Needed For",
+            "type": "array"
+          },
+          "node": {
+            "title": "Node",
+            "type": "string"
+          },
+          "patch": {
+            "items": {
+              "$ref": "#/components/schemas/PatchOperation"
+            },
+            "title": "Patch",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "refs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Refs",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "why": {
+            "title": "Why",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "path",
+          "node",
+          "title",
+          "message",
+          "why",
+          "fields",
+          "patch"
+        ],
+        "title": "MissingFact",
+        "type": "object"
+      },
       "MissingPart": {
         "additionalProperties": true,
         "properties": {
@@ -28151,6 +28265,38 @@
           "currency"
         ],
         "title": "NativePrice",
+        "type": "object"
+      },
+      "NeededFor": {
+        "additionalProperties": false,
+        "properties": {
+          "need": {
+            "enum": [
+              "answer",
+              "verdict",
+              "accuracy"
+            ],
+            "title": "Need",
+            "type": "string"
+          },
+          "question": {
+            "enum": [
+              "dc-drop",
+              "impedance",
+              "decoupling",
+              "droop",
+              "thermal",
+              "sign-off"
+            ],
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "need"
+        ],
+        "title": "NeededFor",
         "type": "object"
       },
       "NewCheck": {
@@ -30215,6 +30361,30 @@
           "role"
         ],
         "title": "PasswordLoginResponse",
+        "type": "object"
+      },
+      "PatchOperation": {
+        "additionalProperties": false,
+        "properties": {
+          "op": {
+            "const": "add",
+            "title": "Op",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "op",
+          "path",
+          "value"
+        ],
+        "title": "PatchOperation",
         "type": "object"
       },
       "PathConfig": {
@@ -35115,6 +35285,59 @@
         "title": "PushedOffer",
         "type": "object"
       },
+      "Question": {
+        "additionalProperties": false,
+        "properties": {
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/SetupIssue"
+            },
+            "title": "Problems",
+            "type": "array"
+          },
+          "question": {
+            "enum": [
+              "dc-drop",
+              "impedance",
+              "decoupling",
+              "droop",
+              "thermal",
+              "sign-off"
+            ],
+            "title": "Question",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "partial",
+              "blocked",
+              "off"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "subjects": {
+            "items": {
+              "$ref": "#/components/schemas/Subject"
+            },
+            "title": "Subjects",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "title",
+          "status",
+          "subjects"
+        ],
+        "title": "Question",
+        "type": "object"
+      },
       "QueueDepth": {
         "properties": {
           "count": {
@@ -39023,6 +39246,111 @@
         "title": "SettledPart",
         "type": "object"
       },
+      "SetupIssue": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "pattern": "^[a-z][a-z0-9-]*$",
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "minLength": 1,
+            "title": "Message",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "refs": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refs"
+          },
+          "severity": {
+            "enum": [
+              "error",
+              "warning"
+            ],
+            "title": "Severity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "severity",
+          "code",
+          "path",
+          "message"
+        ],
+        "title": "SetupIssue",
+        "type": "object"
+      },
+      "SetupReadiness": {
+        "additionalProperties": false,
+        "properties": {
+          "etag": {
+            "title": "Etag",
+            "type": "string"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/MissingFact"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "prepare": {
+            "items": {
+              "$ref": "#/components/schemas/PatchOperation"
+            },
+            "title": "Prepare",
+            "type": "array"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/Question"
+            },
+            "title": "Questions",
+            "type": "array"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "setup_id": {
+            "title": "Setup Id",
+            "type": "string"
+          },
+          "unconfirmed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unconfirmed",
+            "type": "array"
+          }
+        },
+        "required": [
+          "setup_id",
+          "revision",
+          "etag",
+          "questions",
+          "missing",
+          "prepare",
+          "unconfirmed"
+        ],
+        "title": "SetupReadiness",
+        "type": "object"
+      },
       "SheetPdf": {
         "additionalProperties": true,
         "properties": {
@@ -39840,6 +40168,61 @@
           "since"
         ],
         "title": "StoresState",
+        "type": "object"
+      },
+      "Subject": {
+        "additionalProperties": false,
+        "description": "A rail or part a question is about, or the whole board.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "rail",
+              "part",
+              "board"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "partial",
+              "blocked",
+              "off"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "status",
+          "missing"
+        ],
+        "title": "Subject",
         "type": "object"
       },
       "SubmitSetupRequest": {
@@ -67169,7 +67552,7 @@
     },
     "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/pi-ac": {
       "post": {
-        "description": "Rebuild the per-rail impedance (pi-ac) analyses from the setup's power tree.",
+        "description": "Rebuild the setup's derived analyses (impedance, decoupling, droop, thermal) from its power tree.",
         "operationId": "refresh_impedance",
         "parameters": [
           {
@@ -67326,6 +67709,58 @@
           }
         },
         "summary": "Preflight Setup",
+        "tags": [
+          "sim-studio"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/readiness": {
+      "get": {
+        "description": "Per question, rail and part: whether it can be answered, and each missing fact with the patch that enters it.",
+        "operationId": "read_readiness",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "setup_id",
+            "required": true,
+            "schema": {
+              "title": "Setup Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupReadiness"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "What the power tree can answer, and what it lacks",
         "tags": [
           "sim-studio"
         ]

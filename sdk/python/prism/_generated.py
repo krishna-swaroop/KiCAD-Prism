@@ -2669,6 +2669,14 @@ class FabricationView(TypedDict, total=True):
     size: BoardSize | None
 
 
+class FactField(TypedDict, total=False):
+    """One value to fill in: a ``null`` of this name in the patch."""
+    choices: list[str] | None
+    meaning: str
+    name: str
+    unit: str | None
+
+
 class FactSource(TypedDict, total=True):
     observed_at: str
     provider: str
@@ -4797,6 +4805,19 @@ class MetadataGridPreferencesRequest(TypedDict, total=False):
     widths: dict[str, int]
 
 
+class MissingFact(TypedDict, total=False):
+    fields: list[FactField]
+    key: str
+    message: str
+    needed_for: list[NeededFor]
+    node: str
+    patch: list[PatchOperation]
+    path: str
+    refs: list[str]
+    title: str
+    why: str
+
+
 class MissingPart(TypedDict, total=True):
     package: str
     ref: str
@@ -4925,6 +4946,11 @@ class NamedParts(TypedDict, total=True):
 class NativePrice(TypedDict, total=True):
     currency: str
     price: str
+
+
+class NeededFor(TypedDict, total=True):
+    need: str
+    question: str
 
 
 class NewCheck(TypedDict, total=False):
@@ -5285,6 +5311,12 @@ class PasswordLoginResponse(TypedDict, total=False):
     name: str
     picture: str
     role: str
+
+
+class PatchOperation(TypedDict, total=True):
+    op: str
+    path: str
+    value: Any
 
 
 class PathConfig(TypedDict, total=False):
@@ -6158,6 +6190,14 @@ class PushedOffer(TypedDict, total=False):
     stock: int
 
 
+class Question(TypedDict, total=False):
+    problems: list[SetupIssue]
+    question: str
+    status: str
+    subjects: list[Subject]
+    title: str
+
+
 class QueueDepth(TypedDict, total=True):
     count: int
     kind: str
@@ -6914,6 +6954,24 @@ class SettledPart(TypedDict, total=True):
     part_id: str
 
 
+class SetupIssue(TypedDict, total=False):
+    code: str
+    message: str
+    path: str
+    refs: list[str] | None
+    severity: str
+
+
+class SetupReadiness(TypedDict, total=True):
+    etag: str
+    missing: list[MissingFact]
+    prepare: list[PatchOperation]
+    questions: list[Question]
+    revision: int
+    setup_id: str
+    unconfirmed: list[str]
+
+
 class SheetPdf(TypedDict, total=True):
     media_type: str
     path: str
@@ -7083,6 +7141,15 @@ class StoresState(TypedDict, total=True):
     available: float | None
     since: str | None
     state: str
+
+
+class Subject(TypedDict, total=False):
+    """A rail or part a question is about, or the whole board."""
+    id: str
+    kind: str
+    missing: list[str]
+    reason: str | None
+    status: str
 
 
 class SubmitSetupRequest(TypedDict, total=True):
@@ -12175,6 +12242,14 @@ class GeneratedClient:
             "POST",
             "/api/v1/supply/tracking/projects/{project_id}/read",
             path_params={"project_id": project_id},
+        )
+
+    def read_readiness(self, project_id: str, setup_id: str) -> SetupReadiness:
+        """What the power tree can answer, and what it lacks"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/readiness",
+            path_params={"project_id": project_id, "setup_id": setup_id},
         )
 
     def read_release_bom(self, project_id: str, build_id: str) -> ReleaseBomKept:

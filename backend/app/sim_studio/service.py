@@ -12,10 +12,12 @@ from typing import Any, Callable, Optional
 from pydantic import ValidationError
 
 from app.core import errors, preconditions
-from app.sim_studio import drafting, power_tree, validation
+from app.services.design_bundle.errors import DesignDataFailed, DesignDataPending
+from app.sim_studio import derivation, drafting, power_tree, readiness, validation
 from app.sim_studio.board_facts import BoardFacts, from_semantic_index
 from app.sim_studio.json_patch import PatchError, apply_patch
 from app.sim_studio.models import DraftSetupRequest, SimSetup
+from app.sim_studio.readiness import SetupReadiness
 from app.sim_studio.run_store import RunStore, public as public_run
 from app.sim_studio.store import ETAG_KIND, LayoutStore, SetupStore
 
@@ -236,20 +238,39 @@ class SimStudioService:
         )
         return record(row)
 
-    def replace(self, project_id: str, setup_id: str, expected_revision: Optional[int], document: Any) -> dict[str, Any]:
-        setup = parse_setup(document).document()
-        row = self.store.update(project_id, setup_id, expected_revision=expected_revision, change=lambda _old: setup)
-        return record(row)
+    def _board(self, project: Any, setup_id: str) -> BoardFacts | None:
+        """The setup's board, or ``None`` when its revision cannot be read now: an edit is still saved then."""
 
-    def patch(self, project_id: str, setup_id: str, expected_revision: Optional[int], operations: Any) -> dict[str, Any]:
+        commit = self.store.read(str(project.id), setup_id).get("source_commit")
+        try:
+            return self._facts(project, commit)
+        except (LookupError, OSError, RuntimeError, ValueError, DesignDataPending, DesignDataFailed):
+            return None
+
+    def _save(self, project: Any, setup_id: str, expected_revision: Optional[int],
+              change: Callable[[dict[str, Any]], Any]) -> dict[str, Any]:
+        """Store ``change`` of the setup with its derived analyses in step with the new tree."""
+
+        # Read before the row is locked: the board may have to be loaded.
+        board = self._board(project, setup_id)
+
+        def derived(current: dict[str, Any]) -> dict[str, Any]:
+            document = parse_setup(change(current)).document()
+            return document if board is None else parse_setup(derivation.derive(document, board)).document()
+
+        return record(self.store.update(str(project.id), setup_id, expected_revision=expected_revision, change=derived))
+
+    def replace(self, project: Any, setup_id: str, expected_revision: Optional[int], document: Any) -> dict[str, Any]:
+        return self._save(project, setup_id, expected_revision, lambda _old: document)
+
+    def patch(self, project: Any, setup_id: str, expected_revision: Optional[int], operations: Any) -> dict[str, Any]:
         def change(current: dict[str, Any]) -> dict[str, Any]:
             try:
-                patched = apply_patch(current, operations)
+                return apply_patch(current, operations)
             except PatchError as exc:
                 raise InvalidSetup(f"The patch does not apply: {exc}", code="sim_setup_patch_failed") from exc
-            return parse_setup(patched).document()
 
-        return record(self.store.update(project_id, setup_id, expected_revision=expected_revision, change=change))
+        return self._save(project, setup_id, expected_revision, change)
 
     def power_tree(self, project: Any, commit: Optional[str]) -> dict[str, Any]:
         """The power tree Prism infers from the netlist, as setup fragments plus notes,
@@ -306,16 +327,29 @@ class SimStudioService:
         self.runs.read(run_id, project_id)
         return [public_run(row) for row in self.runs.children(run_id)]
 
-    def refresh_impedance(self, project: Any, setup_id: str, expected_revision: Optional[int]) -> dict[str, Any]:
-        """Rebuild the setup's per-rail pi-ac analyses from its power tree and the board."""
-
-        from app.sim_studio import pi_drafting
+    def refresh_analyses(self, project: Any, setup_id: str, expected_revision: Optional[int]) -> dict[str, Any]:
+        """Rebuild the setup's derived analyses from its power tree and the board (``derivation``)."""
 
         project_id = str(project.id)
-        facts = self._facts(project, self.store.read(project_id, setup_id).get("source_commit"))
-        row = self.store.update(project_id, setup_id, expected_revision=expected_revision,
-                                change=lambda old: parse_setup(pi_drafting.refresh(old, facts)).document())
-        return record(row)
+        board = self._facts(project, self.store.read(project_id, setup_id).get("source_commit"))
+
+        def derived(current: dict[str, Any]) -> dict[str, Any]:
+            document = parse_setup(derivation.derive(current, board)).document()
+            if not any(item["kind"] == "pi-ac" for item in document["analyses"]):
+                raise ValueError("The power tree has no rail with loads, so there is nothing to check.")
+            return document
+
+        return record(self.store.update(project_id, setup_id, expected_revision=expected_revision, change=derived))
+
+    def readiness(self, project: Any, setup_id: str) -> SetupReadiness:
+        """What the setup's power tree can answer, and what it lacks (``readiness``)."""
+
+        row = self.store.read(str(project.id), setup_id)
+        commit = row.get("source_commit")
+        return readiness.read(
+            row["document"], self._facts(project, commit), self.power_tree(project, commit), setup_id=setup_id,
+            revision=int(row["revision"]), etag=preconditions.etag(ETAG_KIND, setup_id, row["revision"]),
+        )
 
     def pi_sites(self, project: Any, setup_id: str) -> list[dict[str, Any]]:
         """Each impedance check's decoupling sites with their board values and models."""

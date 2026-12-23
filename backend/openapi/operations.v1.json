@@ -1994,6 +1994,11 @@
     "path": "/api/v1/supply/tracking/projects/{project_id}/read",
     "typed": true
   },
+  "read_readiness": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/readiness",
+    "typed": true
+  },
   "read_release_bom": {
     "method": "POST",
     "path": "/api/v1/supply/projects/{project_id}/release-builds/{build_id}/read-bom",

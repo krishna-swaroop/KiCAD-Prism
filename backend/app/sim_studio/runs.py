@@ -128,7 +128,8 @@ def submit(
     setup = parse_setup(row["document"])
     if setup.document()["analyses"] and not any(item.id == analysis_id for item in setup.analyses):
         raise errors.Invalid(f"The setup has no analysis {analysis_id!r}.", code="sim_unknown_analysis")
-    issues = validation.preflight(setup, facts_loader(project, row.get("source_commit")))
+    found = validation.preflight(setup, facts_loader(project, row.get("source_commit")))
+    issues = validation.concerning(setup, analysis_id, found)
     report = validation.report("preflight", canonical_sha256(row["document"]), issues)
     if not report["ok"]:
         raise SetupNotReady("Preflight found errors; fix them before running.", report=report)
@@ -180,7 +181,8 @@ def submit_child(
     if "what_if" in variant:
         document = apply_patch(document, variant["what_if"])
         setup = parse_setup(document)
-        issues = validation.validate(setup, facts_loader(project, parent.get("source_commit")))
+        every = validation.validate(setup, facts_loader(project, parent.get("source_commit")))
+        issues = validation.concerning(setup, str(parent["analysis_id"]), every)
         found = validation.report("validate", canonical_sha256(document), issues)
         if not found["ok"]:
             raise SetupNotReady("The what-if does not validate.", report=found)

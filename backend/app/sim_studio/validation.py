@@ -9,9 +9,11 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any, Iterable
 
-from app.sim_studio import model_files, pi_validation
+from app.sim_studio import model_files, pi_validation, tree_validation
 from app.sim_studio.board_facts import BoardFacts, split_pin_ref, split_ref
 from app.sim_studio.models import DcDropAnalysis, PiAcAnalysis, SetupIssue, SimSetup
+from app.sim_studio.pi_models import AcPdnAnalysis
+from app.sim_studio.tree_validation import escape as _escape
 
 
 class _Issues:
@@ -89,10 +91,6 @@ def _check_references(setup: SimSetup, facts: BoardFacts, issues: _Issues) -> di
     return rail_nets
 
 
-def _escape(token: str) -> str:
-    return token.replace("~", "~0").replace("/", "~1")
-
-
 def _terminal_nets(setup: SimSetup, facts: BoardFacts, issues: _Issues) -> dict[str, tuple[set[str], set[str]]]:
     """terminal id -> (nets of positive pads, nets of reference pads)."""
 
@@ -167,6 +165,7 @@ def validate(setup: SimSetup, facts: BoardFacts) -> list[SetupIssue]:
         if isinstance(analysis, PiAcAnalysis):
             pi_validation.check(setup, analysis, f"/analyses/{position}", rail_nets, facts, issues.error, issues.warning)
     _check_targets(setup, issues)
+    tree_validation.check(setup, facts, issues.error)
     return issues.items
 
 
@@ -186,6 +185,9 @@ def _check_analyses(setup: SimSetup, issues: _Issues) -> None:
     rail_ids = {rail.id for rail in setup.rails}
     for position, analysis in enumerate(setup.analyses):
         path = f"/analyses/{position}"
+        # The other kinds name an analysis or the whole board, not rails.
+        if not isinstance(analysis, (DcDropAnalysis, PiAcAnalysis, AcPdnAnalysis)):
+            continue
         if not analysis.rails:
             issues.error("analysis-without-rails", f"{path}/rails", f"Analysis {analysis.id!r} solves no rails yet; pick at least one.")
         for index, rail in enumerate(analysis.rails):
@@ -207,7 +209,7 @@ def preflight(setup: SimSetup, facts: BoardFacts) -> list[SetupIssue]:
     for position, analysis in enumerate(setup.analyses):
         if isinstance(analysis, PiAcAnalysis):
             pi_validation.preflight(setup, analysis, f"/analyses/{position}", rail_nets, facts, issues.warning)
-        else:
+        elif isinstance(analysis, DcDropAnalysis):
             dc = True
             _power_tree(setup, analysis.id, analysis.rails, f"/analyses/{position}", issues)
     if dc:
@@ -221,8 +223,9 @@ def _model_files(setup: SimSetup, issues: _Issues) -> None:
     """Every file a model reads is uploaded and pinned, each name to one file."""
 
     document = setup.document()
-    for ref, name in model_files.unpinned(document):
-        issues.error("model-file-unpinned", f"/components/{ref}", f"{ref}: its model reads {name!r}, which has no uploaded file.")
+    for owner, name in model_files.unpinned(document):
+        # The owner's path holds a component reference or a list position; neither needs escaping.
+        issues.error("model-file-unpinned", owner, f"{owner.rpartition('/')[2]}: its model reads {name!r}, which has no uploaded file.")
     try:
         model_files.pins(document)
     except ValueError as exc:
@@ -250,6 +253,46 @@ def _power_tree(setup: SimSetup, analysis_id: str, rails: Iterable[str], path: s
             issues.warning("converter-input-not-solved", path,
                            f"{analysis_id}: converter {converter.id!r} feeds {source.rail!r} from {converter.input_rail!r}, "
                            f"which this analysis does not solve; its input current is not modelled.")
+
+
+#: Where a problem only touches some kinds of analysis: path prefix, codes (all when empty), the kinds.
+_ONLY_FOR: tuple[tuple[str, frozenset[str], frozenset[str]], ...] = (
+    ("/converters/", frozenset({"missing-efficiency"}), frozenset({"dc-drop", "thermal"})),
+    ("/thermal_environment", frozenset(), frozenset({"thermal"})),
+    ("/part_facts/", frozenset(), frozenset({"thermal"})),
+    ("/library/", frozenset(), frozenset({"decoupling"})),
+    ("/targets/", frozenset(), frozenset({"pi-ac", "ac-pdn", "decoupling"})),
+    ("/stimuli/", frozenset(), frozenset({"pdn-transient"})),
+    ("/ports/", frozenset(), frozenset({"ac-pdn", "loop-inductance"})),
+)
+
+
+def concerning(setup: SimSetup, analysis_id: str, items: Iterable[SetupIssue]) -> list[SetupIssue]:
+    """The issues that touch one analysis: its own, those of the analysis it names, and the tree's.
+
+    The analyses are derived together, so a gap that only the thermal run
+    minds must not stop a DC drop run.
+    """
+
+    by_id = {analysis.id: analysis for analysis in setup.analyses}
+    kinds, positions = set(), set()
+    names: list[str | None] = [analysis_id]
+    while names:
+        analysis = by_id.get(names.pop() or "")
+        if analysis is None or analysis.kind in kinds:
+            continue
+        kinds.add(analysis.kind)
+        positions.add(next(index for index, item in enumerate(setup.analyses) if item is analysis))
+        names += [getattr(analysis, "impedance", None), getattr(analysis, "dc", None)]
+
+    def touches(item: SetupIssue) -> bool:
+        head = item.path.split("/")
+        if len(head) > 2 and head[1] == "analyses":
+            return int(head[2]) in positions
+        return all(kinds & needing for prefix, codes, needing in _ONLY_FOR
+                   if item.path.startswith(prefix) and (not codes or item.code in codes))
+
+    return [item for item in items if touches(item)]
 
 
 def report(stage: str, setup_sha256: str, items: list[SetupIssue]) -> dict[str, Any]:

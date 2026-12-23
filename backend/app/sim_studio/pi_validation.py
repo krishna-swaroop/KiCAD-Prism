@@ -11,6 +11,7 @@ from typing import Any, Callable
 
 from app.sim_studio.board_facts import BoardFacts, split_ref
 from app.sim_studio.models import PiAcAnalysis, SimSetup
+from app.sim_studio.pi_models import PiAcLoad
 
 Report = Callable[..., None]
 
@@ -94,11 +95,21 @@ def _part_on_rail(owner: str, part: str, rail_net: str | None, reference: str, p
         error("part-not-on-reference", path, f"{owner}: {part} has no pad on {reference}.")
 
 
+def judged(setup: SimSetup, load: PiAcLoad) -> bool:
+    """Whether a load has a target: its own, or the tree's (its rail's ripple limit over its current step)."""
+
+    if load.target is not None:
+        return True
+    in_tree = next((item for item in setup.loads if item.id == load.id), None)
+    rail = next((item for item in setup.rails if in_tree and item.id == in_tree.rail), None)
+    return bool(in_tree and in_tree.step and rail and rail.limits and rail.limits.ripple_pct)
+
+
 def preflight(setup: SimSetup, analysis: PiAcAnalysis, path: str, rail_nets: dict[str, str], facts: BoardFacts,
               warning: Report) -> None:
     """What the run will assume: loads with no target, sites with no model."""
 
-    untargeted = [load.part for load in analysis.loads if load.target is None]
+    untargeted = [load.part for load in analysis.loads if not judged(setup, load)]
     if untargeted:
         warning("load-without-target", f"{path}/loads",
                 f"{len(untargeted)} load(s) have no target, so they get curves but no verdict: {', '.join(untargeted[:12])}"
