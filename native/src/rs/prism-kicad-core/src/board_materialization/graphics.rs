@@ -625,6 +625,15 @@ fn text_limitations(spec: &TextSpec<'_>, drawn: &mut Drawn) {
     if spec.cache.is_some() {
         return;
     }
+    if spec.text.contains("${") || spec.text.contains("@{") {
+        drawn.unsupported.push((
+            "text_variables_unresolved",
+            format!(
+                "text {:?} has a variable or expression that is drawn as written",
+                spec.text
+            ),
+        ));
+    }
     if !spec.font_face.is_empty() {
         drawn.unsupported.push((
             "outline_font_drawn_as_stroke",

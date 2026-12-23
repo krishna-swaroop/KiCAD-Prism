@@ -184,3 +184,60 @@ fn an_unlocked_footprint_text_keeps_the_text_of_the_board() {
             .contains("text_not_plotted")
     );
 }
+
+/// `text` as board text, a text box, footprint text and a footprint property.
+fn written_everywhere(text: &str) -> Vec<String> {
+    let effects = "(effects (font (size 1 1) (thickness 0.15)))";
+    vec![
+        format!(r#"(gr_text "{text}" (at 10 10) (layer "F.Cu") (uuid u) {effects})"#),
+        format!(
+            r#"(gr_text_box "{text}" (start 10 10) (end 60 20) (layer "F.Cu") (uuid u) {effects}
+              (border no) (stroke (width 0.1) (type solid)))"#
+        ),
+        format!(
+            r#"(footprint "a:b" (layer "F.Cu") (uuid f) (at 10 10)
+              (fp_text user "{text}" (at 0 0) (layer "F.Cu") (uuid u) {effects}))"#
+        ),
+        format!(
+            r#"(footprint "a:b" (layer "F.Cu") (uuid f) (at 10 10)
+              (property "Note" "{text}" (at 0 0) (layer "F.Cu") (uuid u) {effects}))"#
+        ),
+    ]
+}
+
+fn codes(document: &Value) -> Vec<&str> {
+    let diagnostics = document["diagnostics"].as_array().expect("diagnostics");
+    diagnostics
+        .iter()
+        .filter_map(|entry| entry["code"].as_str())
+        .collect()
+}
+
+#[test]
+fn escapes_in_copper_text_are_drawn_as_their_characters() {
+    for (escaped, plain) in written_everywhere("A{slash}B{lt}~{C{colon}D}")
+        .iter()
+        .zip(written_everywhere("A/B<~{C:D}"))
+    {
+        let escaped = materialize(escaped, &["copper"]);
+        assert_eq!(
+            escaped["operations"],
+            materialize(&plain, &["copper"])["operations"],
+            "{plain}"
+        );
+        assert!(!codes(&escaped).contains(&"text_variables_unresolved"));
+    }
+}
+
+#[test]
+fn copper_text_that_keeps_a_variable_is_reported() {
+    for text in ["${LAYER}", "@{1+1}"] {
+        for item in written_everywhere(text) {
+            let document = materialize(&item, &["copper"]);
+            assert!(
+                codes(&document).contains(&"text_variables_unresolved"),
+                "{item}"
+            );
+        }
+    }
+}
