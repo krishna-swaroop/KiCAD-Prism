@@ -459,6 +459,8 @@ class SystemScene(BaseModel):
     retryAfterSeconds: int | None = None
     items: list[SceneItem]
     assets: list[SceneAsset]
+    #: The harnesses in opened packages. The system's own are in its view.
+    harnesses: list[dict[str, Any]]
 
 
 @router.get("/{system_id}/scene", response_model=SystemScene, summary="Read what a system's 3D view draws", responses=_PENDING)
@@ -564,6 +566,8 @@ class CadPiece(BaseModel):
     lengthMm: Millimetres
     #: Nobody has moved the curve since Prism drew it.
     asDrawn: bool = False
+    #: Points along it, close together, for drawing it.
+    points: list[tuple[Coordinate, Coordinate, Coordinate]] = Field(default=[], max_length=2000)
 
 
 class CadDrawn(BaseModel):
@@ -636,15 +640,18 @@ class SystemCad(BaseModel):
     caughtUp: str | None
     #: Where the design has each thing now. None of it is in the system until ``set-poses`` takes it.
     items: list[CadPlace]
+    #: The harnesses with a design open now, each with a key that changes when the design does.
+    harnesses: dict[str, str]
 
 
 def _system_cad(system_id: str) -> dict[str, Any]:
+    harnesses = _cad_links.live(system_id)
     found = _cad_links.read(system_id, cad_links.PLACEMENT)
     if found is None:
-        return {"link": None, "caughtUp": None, "items": []}
+        return {"link": None, "caughtUp": None, "items": [], "harnesses": harnesses}
     link = found.pop("link")
     known = _models.read(system_id, sorted({item["model"] for item in link["items"] if "model" in item}))
-    return {"link": {**found, "tool": link["tool"], "design": link["design"]["name"]}, "caughtUp": link.get("caughtUp"),
+    return {"link": {**found, "tool": link["tool"], "design": link["design"]["name"]}, "caughtUp": link.get("caughtUp"), "harnesses": harnesses,
             "items": [{**item, "model": known.get(item.get("model"))} for item in link["items"]]}
 
 
@@ -692,6 +699,8 @@ class CadShaped(BaseModel):
     b: str
     lengthMm: float | None
     source: list[CadPortion] = Field(alias="from")
+    #: Where it runs, from ``a``. Null while the design does not say.
+    path: list[list[float]] | None
     curves: list[str]
     #: It joins the same connectors as the bundle in Prism does.
     kept: bool

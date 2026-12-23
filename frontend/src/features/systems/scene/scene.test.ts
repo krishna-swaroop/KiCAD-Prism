@@ -10,10 +10,10 @@ const item = (path: string, pose: Pose, more: Partial<SceneItem> = {}): SceneIte
   path, parent: null, kind: "board", name: path, source: "mate", boundsMm: { minMm: [0, 0, -1], maxMm: [10, 10, 1] }, measured: null, restricted: false,
   asset: path, model: null, opened: false, ...pose, ...more,
 });
-const scene = (...items: SceneItem[]): SystemScene => ({ status: "ready", retryAfterSeconds: null, etag: "e1", items, assets: [] });
+const scene = (...items: SceneItem[]): SystemScene => ({ status: "ready", retryAfterSeconds: null, etag: "e1", items, assets: [], harnesses: [] });
 const document = (ids: string[], more: Partial<SystemDocument> = {}) => ({ occurrences: ids.map((id) => ({ id, name: id.toUpperCase() })), ...more }) as unknown as SystemDocument;
 const cad = (items: SystemCad["items"], live = true): SystemCad => ({
-  link: { tool: "solidcraft", design: "Stack", live, seenAt: "2026-01-01T00:00:00Z", linkedBy: "a" }, caughtUp: "e1", items });
+  link: { tool: "solidcraft", design: "Stack", live, seenAt: "2026-01-01T00:00:00Z", linkedBy: "a" }, caughtUp: "e1", items, harnesses: {} });
 const place = (id: string, pose: Pose, m: SystemModel | null = null) => ({ id, name: id, model: m, ...pose });
 
 describe("poses", () => {

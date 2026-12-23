@@ -2195,6 +2195,23 @@
                     },
                     "description": "The curves it runs along. Order: along the bundle's parts."
                 },
+                "path": {
+                    "anyOf": [
+                        {
+                            "type": "array",
+                            "items": {
+                                "type": "array",
+                                "items": {
+                                    "type": "number"
+                                }
+                            }
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Where it runs, mm. Order: from its `a` end; null while part of it is as Prism drew it, or the tool does not tell."
+                },
                 "kept": {
                     "type": "boolean",
                     "description": "Whether it joins the same connectors as the bundle in Prism."
@@ -2207,6 +2224,7 @@
                 "lengthMm",
                 "from",
                 "curves",
+                "path",
                 "kept"
             ],
             "unevaluatedProperties": {
@@ -3086,6 +3104,17 @@
                         }
                     ],
                     "description": "Its least bend radius, mm; null without a diameter or a bend ratio."
+                },
+                "run": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemBundleRun"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Where it runs in 3D; null while a connector it joins has no place."
                 }
             },
             "required": [
@@ -3095,7 +3124,8 @@
                 "b",
                 "wires",
                 "diameterMm",
-                "minBendMm"
+                "minBendMm",
+                "run"
             ],
             "unevaluatedProperties": {
                 "not": {}
@@ -4406,6 +4436,10 @@
                 "source": {
                     "$ref": "#/$defs/SystemSeatSource",
                     "description": "What says so."
+                },
+                "pins": {
+                    "$ref": "#/$defs/RecordArrayFloat64",
+                    "description": "Where each wired contact comes to the mating face, mm; absent when not known. Keys: pin numbers. Order: x, y, z."
                 }
             },
             "required": [
@@ -4570,6 +4604,46 @@
                 "diode"
             ],
             "description": "What a node is."
+        },
+        "SystemBundleRun": {
+            "type": "object",
+            "properties": {
+                "points": {
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "number"
+                        }
+                    },
+                    "description": "Points along it, mm, in the frame of the system. Order: from its `a` end."
+                },
+                "source": {
+                    "$ref": "#/$defs/SystemRunSource",
+                    "description": "What says so."
+                },
+                "diameterMm": {
+                    "type": "number",
+                    "description": "The diameter to draw it at, mm; sizes nobody gave are guessed."
+                },
+                "section": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemBundleMember"
+                    },
+                    "description": "What runs in it, by its cross section. Order: largest first."
+                }
+            },
+            "required": [
+                "points",
+                "source",
+                "diameterMm",
+                "section"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A bundle in 3D."
         },
         "SystemWireEnd": {
             "type": "object",
@@ -5074,6 +5148,45 @@
                 "not": {}
             },
             "description": "What a cavity takes instead of the choice by size. An absent field follows the choice."
+        },
+        "SystemRunSource": {
+            "type": "string",
+            "enum": [
+                "cad",
+                "estimated"
+            ],
+            "description": "What says where a bundle runs."
+        },
+        "SystemBundleMember": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "The wire's or cable's id."
+                },
+                "x": {
+                    "type": "number",
+                    "description": "Its middle from the bundle's, mm."
+                },
+                "y": {
+                    "type": "number",
+                    "description": "Its middle from the bundle's, square to `x`, mm."
+                },
+                "d": {
+                    "type": "number",
+                    "description": "Its diameter, mm."
+                }
+            },
+            "required": [
+                "id",
+                "x",
+                "y",
+                "d"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A wire, twist or cable in a bundle's cross section."
         },
         "SystemHarnessLand": {
             "type": "string",

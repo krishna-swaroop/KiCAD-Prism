@@ -68,9 +68,9 @@ import {
   assetLoadable, assetOccurrenceMatrix, boardTransition, bundleToBoardFromBounds, childWorldMatrix, drawnOccurrences,
   explodedWorldMatrix, STAND_INS, standInKind, standInMatrix,
 } from "./system-placement.js";
-import {
-  DEFAULT_HARNESS_COLOR, PREVIEW_ALPHA, SELECTED_HARNESS_COLOR, harnessOverlayItems, harnessSignature, harnessTubes,
-} from "./harness-descriptor.js";
+import { harnessOverlayItems, harnessSignature, harnessTubes, tubeColor } from "./harness-descriptor.js";
+import { carryHarnesses, moveDeltas } from "./harness-carry.js";
+import { STRAND_SAMPLE_BUDGET, drawnTubes } from "./harness-strands.js";
 import { advanceHarnessDrag, beginHarnessDrag, settleHarnessDrag } from "./harness-drag.js";
 import { pickTube } from "./tube-pick.js";
 
@@ -981,10 +981,14 @@ export async function mountSystemViewer(options = {}) {
     showHarnesses: true,
     harnesses: [],
     harnessTubes: [],
+    // The tubes of each harness as last drawn, and what they were drawn from.
+    drawnHarnesses: new Map(),
     harnessSignature: "",
-    // The press/drag in flight, and the tube a click landed on.
+    harnessMoved: "",
+    harnessEmphasis: null,
+    // The press/drag in flight, and whether the last click was on a harness.
     harnessDrag: null,
-    harnessClick: null,
+    harnessClicked: false,
     harnessOverlay: { signature: "", items: [] },
     // A selected stand-in board (it has no board of its own), or null.
     standInKey: null,
@@ -1038,6 +1042,7 @@ export async function mountSystemViewer(options = {}) {
     setMoveMode,
     setMoveSpace,
     setRouteMode,
+    setHarnessEmphasis,
     previewPose,
     cancelMove,
     getMoveState: () => (system ? moveState() : null),
@@ -1971,6 +1976,7 @@ function refreshPreview() {
   if (!system.baseDescriptor) return;
   system.descriptor = shownDescriptor();
   placeSystem({ relabel: false });
+  syncSystemHarnesses();
 }
 
 function moveTargetOccurrence() {
@@ -2316,26 +2322,44 @@ function setLabelsVisible(visible) {
 // frame. A click reports a harness selection; in Route mode a drag reports its
 // screen-plane movement, and the host turns that into the saved waypoint.
 
-/** Upload the descriptor's harnesses only when they changed. */
+/** Upload the descriptor's harnesses, as far as unsaved moves have taken them, only when they changed. */
 function syncSystemHarnesses() {
   if (!system) return;
+  const deltas = moveDeltas(system.baseDescriptor, system.descriptor);
+  const moved = JSON.stringify([...deltas]);
   const signature = harnessSignature(system.showHarnesses, system.harnesses);
-  if (signature === system.harnessSignature) return;
+  if (signature === system.harnessSignature && moved === system.harnessMoved) return;
+  if (signature !== system.harnessSignature) system.drawnHarnesses = new Map();
   system.harnessSignature = signature;
+  system.harnessMoved = moved;
   if (!system.showHarnesses) cancelHarnessDrag();
-  system.harnessTubes = harnessTubes(system.showHarnesses ? system.harnesses : []);
-  system.scene.setTubes(system.harnessTubes, tubeColor);
+  system.harnessTubes = [];
+  let left = STRAND_SAMPLE_BUDGET;
+  for (const entry of system.showHarnesses ? carryHarnesses(system.harnesses, deltas) : []) {
+    // Only the harnesses on what is moving are drawn anew.
+    let drawn = system.drawnHarnesses.get(entry.harness);
+    if (drawn?.entry !== entry || drawn.used > left) {
+      drawn = { entry, ...drawnTubes(harnessTubes([entry]), left) };
+      system.drawnHarnesses.set(entry.harness, drawn);
+    }
+    left -= drawn.used;
+    for (const tube of drawn.tubes) system.harnessTubes.push(tube);
+  }
+  system.scene.setTubes(system.harnessTubes, colorOfTube);
   system.harnessOverlay.signature = "";
   buildHarnessOverlay();
   // A new tube set must draw even when nothing else about the frame changed.
   lastSystemRender.key = "";
 }
 
-/** A tube's colour: amber or its own, sky blue when selected, translucent while previewed. */
-function tubeColor(tube) {
-  const base = tube.selected ? SELECTED_HARNESS_COLOR : tube.color || DEFAULT_HARNESS_COLOR;
-  const alpha = tube.preview ? PREVIEW_ALPHA : (Number.isFinite(base[3]) ? base[3] : 1);
-  return [base[0], base[1], base[2], alpha];
+const colorOfTube = (tube) => tubeColor(tube, system.harnessEmphasis);
+
+/** Which wires and bundles (`harness/id`) are selected, and which wires a traced net runs on: null while none is traced. */
+function setHarnessEmphasis({ selected = [], lit = null } = {}) {
+  if (!system) return;
+  system.harnessEmphasis = { selected: new Set(selected), lit: lit && new Set(lit) };
+  system.scene.setTubeColors(colorOfTube);
+  lastSystemRender.key = "";
 }
 
 /** Route mode: a press on a tube or handle drags it (only while moving is allowed). */
@@ -5448,15 +5472,14 @@ function bindInteractions() {
   canvas.addEventListener("pointerdown", (event) => {
     if (system) {
       system.framed = true;
-      const hit = event.button === 0 ? tubeAt(event) : null;
       // Route mode (with moving allowed) owns a press on a tube: no camera orbit.
-      if (hit && system.routeMode && system.move.allowed && !event.shiftKey) {
+      const routing = event.button === 0 && system.routeMode && system.move.allowed && !event.shiftKey;
+      const hit = routing ? tubeAt(event) : null;
+      if (hit) {
         beginHarnessPress(event, { harness: hit.tube.harness, kind: "segment", id: hit.tube.id, fromMm: hit.pointMm });
         canvas.setPointerCapture(event.pointerId);
         return;
       }
-      // A click on a tube selects the harness, not the board under it.
-      system.harnessClick = hit;
     }
     state.dragging = true;
     state.lastX = event.clientX;
@@ -5501,17 +5524,7 @@ function bindInteractions() {
     state.dragging = false;
     camera?.clearOrbitPivot?.();
     canvas.releasePointerCapture(event.pointerId);
-    if (Math.hypot(event.clientX - state.pointerStartX, event.clientY - state.pointerStartY) >= 3) {
-      if (system) system.harnessClick = null;
-      return;
-    }
-    // A click on a tube is a harness selection, not a board pick.
-    const harnessHit = system?.harnessClick || null;
-    if (system) system.harnessClick = null;
-    if (harnessHit) {
-      emitHarnessSelect({ harness: harnessHit.tube.harness, kind: "segment", id: harnessHit.tube.id, pointMm: harnessHit.pointMm }, event.shiftKey);
-      return;
-    }
+    if (Math.hypot(event.clientX - state.pointerStartX, event.clientY - state.pointerStartY) >= 3) return;
     // A host tool (a profile line, say) owns clicks while it runs; dragging still moves the camera.
     if (!state.clickSelect) return;
     if (event.button === 0) await pickAt(event);
@@ -5521,12 +5534,11 @@ function bindInteractions() {
     cancelHarnessDrag();
     state.dragging = false;
     camera?.clearOrbitPivot?.();
-    if (system) system.harnessClick = null;
   });
   canvas.addEventListener("dblclick", async (event) => {
     if (!state.clickSelect) return;
     // A double-click on a tube is still a harness gesture, never a board pick.
-    if (system && tubeAt(event)) return;
+    if (system?.harnessClicked) return;
     await pickAt(event);
     if (state.selectedFeatureId || state.activeNetId) frameSelection();
     else camera?.frame(activeBoardBounds());
@@ -5801,7 +5813,11 @@ async function pickAt(event) {
   const hit = await pickHitAtEvent(event);
   if (sequence !== pickSequence) return;
   if (system) {
-    selectSystemHit(hit);
+    // A thin wire is hard to hit: with nothing under the cursor, one close by will do.
+    const tube = hit.kind === "tube" ? hit.tube : hit.occurrenceKey == null && hit.kind !== "analytic" ? tubeAt(event)?.tube : null;
+    system.harnessClicked = Boolean(tube);
+    if (tube) emitHarnessSelect({ harness: tube.harness, kind: tube.strand ? "wire" : "segment", id: tube.strand ?? tube.id }, event.shiftKey);
+    else selectSystemHit(hit);
     return;
   }
   if (hit.kind === "feature" || hit.kind === "board") state.selectedOccurrence = hit.occurrenceIndex;

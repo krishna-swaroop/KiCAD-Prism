@@ -13,6 +13,14 @@ it("takes only the lengths that differ, and keeps where they came from", () => {
   expect(ops).toEqual([{ op: "set-harness-items", harness: "h1", list: "bundles", ids: ["b2"], set: { lengthMm: 223.1, measured: { tool: "solidcraft", design: "Sat" } } }]);
 });
 
+it("keeps where a bundle runs only when the design tells all of it", () => {
+  const harness = { id: "h1", bundles: [{ id: "b1" }] } as unknown as ViewHarness;
+  const set = (path: CadBundle["path"]) => takeLengths(harness, cad([{ ...routed("b1", "changed", 100), path }]))[0].set;
+  expect(set([[0, 0, 0], [50, 0, 0], [50, 50, 0]])).toHaveProperty("path");
+  // Straight between its ends, though it is longer than that.
+  expect(set([[0, 0, 0], [70, 0, 0]])).not.toHaveProperty("path");
+});
+
 it("says why a bundle has no length in CAD", () => {
   expect([routed("b1", "missing"), routed("b1", "ambiguous"), routed("b1", "broken", null, "bend-does-not-fit")].map(cadProblem)).toEqual(["No route", "Two routes", "Bend does not fit"]);
 });

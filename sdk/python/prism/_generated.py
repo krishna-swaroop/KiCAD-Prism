@@ -7479,6 +7479,7 @@ class SystemAddablePage(TypedDict, total=True):
 
 class SystemCad(TypedDict, total=True):
     caughtUp: str | None
+    harnesses: dict[str, str]
     items: list[CadPlace]
     link: CadLinkInfo | None
 
@@ -7632,6 +7633,7 @@ class SystemRevisionPage(TypedDict, total=True):
 class SystemScene(TypedDict, total=False):
     assets: list[SceneAsset]
     etag: str
+    harnesses: list[dict[str, Any]]
     items: list[SceneItem]
     retryAfterSeconds: int | None
     status: str

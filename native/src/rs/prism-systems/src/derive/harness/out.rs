@@ -4,6 +4,7 @@
 use crate::harness::{Bundle, Cable, Defaults, HarnessEnd, Land, Node, Wire, WireEnd};
 use crate::out::{PartRef, Seat};
 use crate::patch::{Saver, Stretch};
+use crate::pose::Vec3;
 use serde::Serialize;
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -113,6 +114,38 @@ pub struct BundleOut {
     /// Estimated diameter; null while a wire's is unknown.
     pub diameter_mm: Option<f64>,
     pub min_bend_mm: Option<f64>,
+    /// Where it runs in 3D, in place of its stored `path`; null while an end has no place.
+    pub run: Option<Run>,
+}
+
+/// A bundle in 3D, from its `a` end, mm in the system's frame.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Run {
+    pub points: Vec<Vec3>,
+    pub source: RunSource,
+    /// What it is drawn as thick as, mm. Sizes nobody gave are guessed.
+    pub diameter_mm: f64,
+    /// What runs in it, largest first.
+    pub section: Vec<Member>,
+}
+
+/// A wire, twist or cable in a bundle's cross section: its middle from the bundle's and its diameter, mm.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Member {
+    pub id: String,
+    pub x: f64,
+    pub y: f64,
+    pub d: f64,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum RunSource {
+    /// Someone shaped it in CAD.
+    Cad,
+    /// Nobody has: a few points a curve through them shows what it joins.
+    Estimated,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]

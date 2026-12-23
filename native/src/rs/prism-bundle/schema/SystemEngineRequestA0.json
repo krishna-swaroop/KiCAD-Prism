@@ -1346,6 +1346,10 @@
                 "source": {
                     "$ref": "#/$defs/SystemSeatSource",
                     "description": "What says so."
+                },
+                "pins": {
+                    "$ref": "#/$defs/RecordArrayFloat64",
+                    "description": "Where each wired contact comes to the mating face, mm; absent when not known. Keys: pin numbers. Order: x, y, z."
                 }
             },
             "required": [
@@ -1412,6 +1416,16 @@
                 "pads"
             ],
             "description": "What says where a connector is."
+        },
+        "RecordArrayFloat64": {
+            "type": "object",
+            "properties": {},
+            "unevaluatedProperties": {
+                "type": "array",
+                "items": {
+                    "type": "number"
+                }
+            }
         }
     }
 }

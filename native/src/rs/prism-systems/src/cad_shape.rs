@@ -37,6 +37,9 @@ pub struct Piece {
     /// Nobody has moved the curve since Prism drew it, so its length means nothing.
     #[serde(default)]
     pub as_drawn: bool,
+    /// The points along it, close together, when the tool told them.
+    #[serde(default)]
+    pub points: Vec<Point>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -87,6 +90,8 @@ pub struct Shaped {
     /// How much of which drawn bundles it is made of.
     pub from: Vec<Portion>,
     pub curves: Vec<String>,
+    /// Where it runs, from `a` to `b`; none while part of it is as Prism drew it or is not told.
+    pub path: Option<Vec<Point>>,
     /// It joins the same connectors as the bundle in Prism does.
     pub kept: bool,
 }
@@ -401,6 +406,61 @@ fn curves(sketch: &Sketch, pieces: &[usize]) -> Vec<String> {
     found
 }
 
+/// How far a path may be from the curve it stands for, mm.
+const TRUE_MM: f64 = 0.05;
+
+/// The pieces end to end from `start`; none when one does not say where it runs.
+fn path(sketch: &Sketch, pieces: &[usize], start: Point) -> Option<Vec<Point>> {
+    let mut left: Vec<&Piece> = pieces.iter().map(|p| &sketch.pieces[*p]).collect();
+    let mut path = vec![start];
+    while !left.is_empty() {
+        let at = path[path.len() - 1];
+        let meets = |p: Point| distance(p, at) <= 2.0 * MEET_MM;
+        let next = left.iter().position(|p| meets(p.from) || meets(p.to))?;
+        let piece = left.swap_remove(next);
+        let mut points = piece.points.clone();
+        if points.len() < 2 {
+            return None;
+        }
+        if !meets(points[0]) {
+            points.reverse();
+        }
+        path.extend(points.into_iter().skip(1));
+    }
+    Some(thinned(&path))
+}
+
+/// The fewest of `path`'s points that stay true to it (Ramer, Douglas and Peucker).
+fn thinned(path: &[Point]) -> Vec<Point> {
+    let mut keep = vec![false; path.len()];
+    let mut spans = vec![(0, path.len() - 1)];
+    while let Some((from, to)) = spans.pop() {
+        (keep[from], keep[to]) = (true, true);
+        let off = |i: usize| {
+            let (a, b, p) = (path[from], path[to], path[i]);
+            let whole = distance(a, b).powi(2);
+            let along: f64 = (0..3).map(|k| (p[k] - a[k]) * (b[k] - a[k])).sum();
+            let t = if whole > 0.0 {
+                (along / whole).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            distance(p, [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t))
+        };
+        let farthest = (from + 1..to)
+            .map(|i| (i, off(i)))
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((i, gap)) = farthest
+            && gap > TRUE_MM
+        {
+            spans.extend([(from, i), (i, to)]);
+        }
+    }
+    let kept = path.iter().zip(keep).filter(|(_, k)| *k);
+    kept.map(|(p, _)| p.map(|c| (c * 100.0).round() / 100.0 + 0.0))
+        .collect()
+}
+
 /// Compare how `sketch` branches with how `harness` does.
 pub fn shape(harness: &Harness, sketch: &Sketch) -> Shape {
     let bare = |state, reason: Option<Problem>| {
@@ -463,6 +523,8 @@ pub fn shape(harness: &Harness, sketch: &Sketch) -> Shape {
                 std::mem::swap(&mut a, &mut b);
             }
             let measured = edge.pieces.iter().all(|p| !sketch.pieces[*p].as_drawn);
+            let starts = if a == names[&edge.a] { edge.a } else { edge.b };
+            let path = || path(sketch, &edge.pieces, drawing.at[starts]);
             Shaped {
                 id: old.map(|o| o.id.clone()),
                 a,
@@ -480,6 +542,7 @@ pub fn shape(harness: &Harness, sketch: &Sketch) -> Shape {
                     })
                     .collect(),
                 curves: curves(sketch, &edge.pieces),
+                path: if measured { path() } else { None },
                 kept: kept[i],
             }
         })
@@ -596,6 +659,33 @@ mod tests {
         assert_eq!(found.bundles[0].curves, ["w8", "w9"]);
         assert_eq!(short(&found)[3], (Some("b4"), "bp1", "c4", Some(100.0)));
         assert_eq!(found.points["bp1"], Q);
+    }
+
+    #[test]
+    fn a_bundle_runs_along_its_pieces_from_its_own_start() {
+        let h = harness(star());
+        let with = |mut p: Value, points: Value| {
+            p["points"] = points;
+            p
+        };
+        let found = of(
+            &h,
+            &star(),
+            &[
+                with(
+                    piece("w1", Q, C1),
+                    json!([Q, [20.0, 9.0, 0.0], [10.0, 4.5, 0.0], C1]),
+                ),
+                with(piece("w2", Q, MID), json!([Q, MID])),
+                with(piece("w5", C2, MID), json!([C2, [150.0, 0.0, 0.0], MID])),
+                piece("w3", Q, C3),
+                piece("w4", Q, C4),
+            ],
+        );
+        // The point halfway along a straight part says nothing.
+        assert_eq!(found.bundles[0].path, Some(vec![C1, [20.0, 9.0, 0.0], Q]));
+        assert_eq!(found.bundles[1].path, Some(vec![Q, C2]));
+        assert_eq!(found.bundles[2].path, None);
     }
 
     #[test]

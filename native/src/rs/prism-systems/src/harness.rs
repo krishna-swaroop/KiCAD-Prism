@@ -5,6 +5,7 @@
 
 use crate::document::Document;
 use crate::patch::{Half, Patch, Stop, Stretch};
+use crate::pose::Vec3;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -156,6 +157,11 @@ pub struct Node {
     pub coverings: Vec<Fitting>,
 }
 
+/// How far from the system's origin a bundle may run, mm.
+const FAR_MM: f64 = 100_000.0;
+/// The most points a bundle's path may have.
+const MOST_POINTS: usize = 2000;
+
 /// A run of the harness between two ends or nodes. The bundles never form a loop.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -170,6 +176,9 @@ pub struct Bundle {
     /// Where `lengthMm` was measured; none when someone typed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub measured: Option<Measured>,
+    /// Where it runs in 3D as someone shaped it in CAD, from `a` to `b`, mm in the system's frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<Vec<Vec3>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub coverings: Vec<Fitting>,
 }
@@ -495,6 +504,13 @@ impl Harness {
     }
 
     fn check_bundles(&self) -> Result<(), Problem> {
+        for bundle in &self.bundles {
+            let near = |p: &Vec3| p.iter().all(|c| c.is_finite() && c.abs() <= FAR_MM);
+            let fits = |p: &Vec<Vec3>| (2..=MOST_POINTS).contains(&p.len()) && p.iter().all(near);
+            if !bundle.path.as_ref().is_none_or(fits) {
+                return Err(("invalid", format!("{} has no such path", bundle.id)));
+            }
+        }
         let mut group: HashMap<&str, &str> = HashMap::new();
         fn root<'a>(group: &HashMap<&'a str, &'a str>, mut at: &'a str) -> &'a str {
             while let Some(&next) = group.get(at) {

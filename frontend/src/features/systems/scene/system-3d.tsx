@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Boxes, FileBox, Loader2, Plug, Maximize, Move3d, MousePointer2, Tag } from "lucide-react";
+import { Boxes, Cable, FileBox, Loader2, Plug, Maximize, Move3d, MousePointer2, Tag } from "lucide-react";
 import { toast } from "sonner";
 
 import { Semantic3dControls, prismViewerThemeStyle } from "@/components/semantic-3d-controls";
@@ -9,12 +9,13 @@ import { ensureSemanticViewerLoaded } from "@/lib/viewer-scripts";
 import { cn } from "@/lib/utils";
 import type { PrismSemanticViewerElement, PrismSystemSceneMoveState, PrismSystemViewerSelection } from "@/types/prism-semantic-viewer";
 
-import { addModel, readNewestAssembly, freeName, nextId, usedIds, type Op, type Pose, type SystemDocument, type SystemTrace, type TraceStart } from "../api";
+import { addModel, readNewestAssembly, freeName, nextId, usedIds, type Op, type Pose, type SystemDocument, type SystemTrace, type SystemView, type TraceStart } from "../api";
 import { toolName } from "../harness/cad";
 import { useServerState } from "@/lib/server-state";
 
 import { AssemblyDialog } from "./assembly-dialog";
 import { ConnectorMarks, type Pointing } from "./connector-marks";
+import { ownHarnesses, packagedHarnesses } from "./harness";
 import { changeCount, sceneDescriptor, takeChanges } from "./scene";
 import type { SceneState } from "./use-scene";
 
@@ -26,14 +27,17 @@ function whenReady(element: PrismSemanticViewerElement | null, command: (element
 }
 
 /** The whole system in 3D, on the viewer the board's own 3D tab uses. */
-export function System3d({ systemId, document, state, below, selected, trace, canEdit, pointing, onPointing, fitRequest, onSelect, onTrace, onApply }: {
+export function System3d({ systemId, document, view, state, below, selected, trace, wires, canEdit, pointing, onPointing, fitRequest, onSelect, onItem, onTrace, onApply }: {
   systemId: string;
   document: SystemDocument;
+  view: SystemView;
   state: SceneState;
   /** Where the sheet ends. */
   below: () => number;
   selected: string | null;
   trace: SystemTrace | undefined;
+  /** The wires a trace runs along, by harness. */
+  wires: ReadonlyMap<string, ReadonlySet<string>> | null;
   canEdit: boolean;
   /** What the next click on a shape places. */
   pointing: Pointing | null;
@@ -41,15 +45,18 @@ export function System3d({ systemId, document, state, below, selected, trace, ca
   /** Bumped to show everything. */
   fitRequest: number;
   onSelect: (id: string | null) => void;
+  /** A wire or bundle, as `h1/w3`. */
+  onItem: (id: string, wire: boolean) => void;
   onTrace: (start: TraceStart | null) => void;
   onApply: (ops: Op[]) => void;
 }) {
-  const { scene, cad, own, changes } = state;
+  const { scene, cad, own, changes, shaping } = state;
   const [element, setElement] = useState<PrismSemanticViewerElement | null>(null);
   const [inset, setInset] = useState(0);
   const [moving, setMoving] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [labels, setLabels] = useState(false);
+  const [cabled, setCabled] = useState(true);
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
   const file = useRef<HTMLInputElement>(null);
@@ -57,12 +64,16 @@ export function System3d({ systemId, document, state, below, selected, trace, ca
   const { data: files } = useServerState(["systems", "assemblies", systemId], (signal) => readNewestAssembly(systemId, signal), { keepPrevious: true, pollMs: 4000, whileVisible: true });
   const waiting = files?.newest && files.newest.key !== document.assembly?.file ? files.newest : null;
   const names = useMemo(() => new Map([...(document.occurrences ?? []), ...(document.bodies ?? []), ...(document.patches ?? [])].map((o) => [o.id, o.name])), [document]);
-  const made = useMemo(() => (scene ? sceneDescriptor(scene, own, changes, names, canEdit) : null), [scene, own, changes, names, canEdit]);
+  // Where the harnesses were worked out from, which a part just moved has left.
+  const homes = useMemo(() => new Map(view.places.map(({ id, translationMm, rotation }) => [id, { translationMm, rotation }])), [view]);
+  const harnesses = useMemo(() => (scene ? [...ownHarnesses(view.harnesses, shaping), ...packagedHarnesses(scene, homes)] : []), [scene, view, shaping, homes]);
+  const made = useMemo(() => (scene ? sceneDescriptor(scene, own, changes, names, canEdit, cabled ? harnesses : [], homes) : null), [scene, own, changes, names, canEdit, cabled, harnesses, homes]);
+  const unrouted = harnesses.flatMap((h) => (h.inside ? [] : h.bundles.filter((b) => b.run?.source !== "cad"))).length;
   const models = useMemo(() => new Map((scene?.items ?? []).flatMap((i) => { const model = changes.reshaped.get(i.path) ?? i.model; return model ? [[i.path, model] as const] : []; })), [scene, changes]);
   const drawn = useMemo(() => new Map([...own].map(([id, pose]) => [id, changes.moved.get(id) ?? pose])), [own, changes]);
   // Polls of an unchanged design must not rebuild the scene.
   const text = useMemo(() => JSON.stringify(made), [made]);
-  const latest = useCommittedRef({ onSelect, onTrace, onApply });
+  const latest = useCommittedRef({ onSelect, onItem, onTrace, onApply });
   // What the viewer last had selected, so that its own click is not sent back to it.
   const inView = useRef<string | null>(null);
 
@@ -89,7 +100,20 @@ export function System3d({ systemId, document, state, below, selected, trace, ca
   }, [element, lit, ready]);
 
   useEffect(() => {
+    const item = selected?.split("/")[0];
+    const chosen = item && view.harnesses.some((h) => h.id === item) ? selected!.slice(item.length + 1).split(",").map((id) => `${item}/${id}`) : [];
+    // A trace on no harness still sets the harnesses back.
+    whenReady(element, (v) => v.setHarnessEmphasis({ selected: chosen, lit: trace ? [...(wires ?? [])].flatMap(([h, ids]) => [...ids].map((id) => `${h}/${id}`)) : null }));
+  }, [element, selected, trace, wires, view]);
+
+  useEffect(() => {
     if (!element) return undefined;
+    const onHarness = (event: Event) => {
+      const { harness, kind, id } = (event as CustomEvent<{ harness: string; kind: string; id: string }>).detail;
+      // One inside a package belongs to the package.
+      if (harness.includes("/")) latest.current.onSelect(harness.split("/")[0]);
+      else latest.current.onItem(`${harness}/${id}`, kind === "wire");
+    };
     const onSelection = (event: Event) => {
       const selection = (event as CustomEvent<{ selection: PrismSystemViewerSelection | null }>).detail.selection;
       const path = selection && "occurrence" in selection ? selection.occurrence ?? null : null;
@@ -108,10 +132,12 @@ export function System3d({ systemId, document, state, below, selected, trace, ca
     const onError = () => toast.error("The 3D view could not start");
     element.addEventListener("prism-semantic-viewer:selectionchange", onSelection);
     element.addEventListener("prism-semantic-viewer:move", onMove);
+    element.addEventListener("prism-semantic-viewer:harness-select", onHarness);
     element.addEventListener("prism-semantic-viewer:error", onError);
     return () => {
       element.removeEventListener("prism-semantic-viewer:selectionchange", onSelection);
       element.removeEventListener("prism-semantic-viewer:move", onMove);
+      element.removeEventListener("prism-semantic-viewer:harness-select", onHarness);
       element.removeEventListener("prism-semantic-viewer:error", onError);
     };
   }, [element, latest]);
@@ -154,6 +180,7 @@ export function System3d({ systemId, document, state, below, selected, trace, ca
         <span className="mx-1 h-5 w-px bg-border" />
         {tool("Fit", "F", false, <Maximize />, () => element?.frameAll())}
         {tool("Labels", "", labels, <Tag />, () => setLabels((on) => !on))}
+        {harnesses.length ? tool("Harnesses", "", cabled, <Cable />, () => setCabled((on) => !on)) : null}
         {canEdit ? (
           <>
             <span className="mx-1 h-5 w-px bg-border" />
@@ -163,6 +190,7 @@ export function System3d({ systemId, document, state, below, selected, trace, ca
           </>
         ) : null}
         <span className="ml-auto flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+          {unrouted ? <span className="shrink-0">{`${unrouted} ${unrouted === 1 ? "bundle" : "bundles"} not routed`}</span> : null}
           {building ? <span className="flex items-center gap-1.5"><Loader2 className="size-3 animate-spin" />{`${building} ${building === 1 ? "board" : "boards"}`}</span> : null}
           {cad?.link ? (
             <span className="flex min-w-0 items-center gap-1.5" title={cad.link.live ? undefined : `Last seen ${new Date(cad.link.seenAt).toLocaleString()}`}>

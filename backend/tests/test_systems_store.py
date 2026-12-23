@@ -292,6 +292,13 @@ class SystemStoreTests(StoreCase):
             sent = client.put(url, json=link("/a.sc", 223.1)).json()
             self.assertEqual((sent["bundles"][0]["state"], sent["bundles"][0]["lengthMm"], sent["unmatched"]), ("changed", 223.1, ["Hose"]))
             self.assertTrue(sent["link"]["live"])
+            # The 3D view reads a harness's design again only when this key changes.
+            before = links.live(system["id"])
+            client.put(url, json=link("/a.sc", 223.1))
+            self.assertEqual(links.live(system["id"]), before)
+            client.put(url, json=link("/a.sc", 224))
+            self.assertNotEqual(links.live(system["id"]), before)
+            client.put(url, json=link("/a.sc", 223.1))
             self.assertEqual(client.put(url, json=link("/b.sc", 1)).json()["code"], "cad_linked_elsewhere")
             self.assertEqual(client.get(url).json()["bundles"], sent["bundles"])
             self.assertEqual(self.store.read("admin", system["id"], engine=self.engine)["etag"], system["etag"])
@@ -308,6 +315,10 @@ class SystemStoreTests(StoreCase):
             drawn["sketch"] = {"pieces": ends, "places": {"c1": [0, 0, 0], "c2": [9, 5, 0]}, "drawn": [{"bundle": "b1", "a": "c1", "b": "c2", "curves": ["w1"]}]}
             shape = client.put(url, json=drawn).json()["shape"]
             self.assertEqual((shape["state"], shape["bundles"][0]["lengthMm"], shape["bundles"][0]["from"]), ("same", 14.5, [{"bundle": "b1", "share": 1}]))
+            self.assertIsNone(shape["bundles"][0]["path"])
+            ends[0]["points"] = [[0, 0, 0], [4, 1, 0], [9, 0, 0]]
+            shape = client.put(url, json=drawn).json()["shape"]
+            self.assertEqual(shape["bundles"][0]["path"], [[0, 0, 0], [4, 1, 0], [9, 0, 0], [9, 5, 0]])
             self.assertEqual(client.put(url, json={**drawn, "sketch": {**drawn["sketch"], "pieces": ends[:1]}}).json()["shape"]["reason"], "not-joined")
             self.assertEqual(client.put(url, json=link("/b.sc", 1e9)).status_code, 422)
             self.assertEqual(client.put(url.replace("h1", "h9"), json=link("/b.sc", 1)).status_code, 404)

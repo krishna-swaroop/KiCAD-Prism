@@ -15,7 +15,7 @@
 
 import { LOD_BOX, LOD_THRESHOLDS, normalizeLodThresholds } from "./occurrences.js";
 import { Renderer } from "./renderer.js";
-import { TubeRenderer } from "./tube-renderer.js";
+import { TUBE_PICK, TubeRenderer } from "./tube-renderer.js";
 
 const UNIT_BOX = [0, 0, 0, 1, 1, 1];
 
@@ -152,7 +152,6 @@ export class SceneRenderer {
     const useInteractive1x = Boolean(
       interactive
       && host.sampleCount > 1
-      && !this.tubes?.counts.segments
       && (host.pickDepthView || host.pickDepth)
       && live.every((renderer) => !renderer.meshOverlay?.shown && !renderer.relief?.ready && !renderer.analytic?.arrows),
     );
@@ -203,11 +202,36 @@ export class SceneRenderer {
     return operation;
   }
 
+  /** The tube seen at a canvas pixel, or null when there is none or something is in front of it. */
+  async pickTube(panel, pixelX, pixelY, optionsFor) {
+    if (!this.tubes?.counts.segments) return null;
+    const host = this.host;
+    const encoder = this.device.createCommandEncoder();
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [{ view: host.pickTexture.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: "clear", storeOp: "store" }],
+      depthStencilAttachment: host.depthAttachment(true),
+    });
+    setViewport(pass, panel.viewport, this.canvas);
+    for (const renderer of this.renderers) {
+      if (renderer.occurrenceCount === 0) continue;
+      const options = optionsFor(renderer);
+      writeLayerOffsets(renderer, options);
+      if (renderer.analytic) renderer.analytic.viewport = clampedViewport(panel.viewport, this.canvas);
+      renderer.encodePick(pass, panel, options);
+    }
+    this.tubes.drawPick(pass, panel.matrix, host.pickTexture.format);
+    pass.end();
+    const [red, green] = await host.readPickPixel(encoder, pixelX, pixelY);
+    return red === TUBE_PICK ? this.tubes.kept[green - 1] ?? null : null;
+  }
+
   async performPick(panel, x, y, optionsFor) {
     const host = this.host;
     host.resize();
     const pixelX = Math.max(0, Math.min(this.canvas.width - 1, Math.floor(x)));
     const pixelY = Math.max(0, Math.min(this.canvas.height - 1, Math.floor(y)));
+    const tube = await this.pickTube(panel, pixelX, pixelY, optionsFor);
+    if (tube) return { occurrenceIndex: -1, occurrenceKey: null, featureId: 0, kind: "tube", tube, renderer: null, standIn: false };
     for (const renderer of this.renderers) {
       if (renderer.occurrenceCount === 0) continue;
       const options = optionsFor(renderer);

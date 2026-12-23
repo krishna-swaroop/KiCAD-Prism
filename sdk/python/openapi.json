@@ -4752,6 +4752,34 @@
             "title": "Lengthmm",
             "type": "number"
           },
+          "points": {
+            "default": [],
+            "items": {
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                },
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                },
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 2000,
+            "title": "Points",
+            "type": "array"
+          },
           "to": {
             "maxItems": 3,
             "minItems": 3,
@@ -5100,6 +5128,23 @@
               }
             ],
             "title": "Lengthmm"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
           }
         },
         "required": [
@@ -5108,6 +5153,7 @@
           "b",
           "lengthMm",
           "from",
+          "path",
           "curves",
           "kept"
         ],
@@ -42025,6 +42071,13 @@
             ],
             "title": "Caughtup"
           },
+          "harnesses": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Harnesses",
+            "type": "object"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/CadPlace"
@@ -42046,7 +42099,8 @@
         "required": [
           "link",
           "caughtUp",
-          "items"
+          "items",
+          "harnesses"
         ],
         "title": "SystemCad",
         "type": "object"
@@ -42774,6 +42828,14 @@
             "title": "Etag",
             "type": "string"
           },
+          "harnesses": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Harnesses",
+            "type": "array"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/SceneItem"
@@ -42810,7 +42872,8 @@
           "etag",
           "status",
           "items",
-          "assets"
+          "assets",
+          "harnesses"
         ],
         "title": "SystemScene",
         "type": "object"

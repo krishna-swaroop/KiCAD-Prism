@@ -10,6 +10,7 @@ use crate::patch::{Mounting, PatchKind, PatchPin, Through};
 use crate::pose::{Pose, Vec3};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 
 /// A pin as the view shows it.
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -216,6 +217,9 @@ pub struct Seat {
     /// Unit length.
     pub normal: Vec3,
     pub source: SeatSource,
+    /// Where each contact comes to its mating face, by pin number; empty when only its middle is known.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pins: BTreeMap<String, Vec3>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]

@@ -8,18 +8,24 @@
 // read, builds the index buffer (it depends only on sample counts), and keeps a
 // CPU reference of the frames and rings for the tests to check the WGSL against.
 
+/** Vertices round a tube that does not say (`ring`). */
 export const RING_SEGMENTS = 12;
 const MM = 0.001; // descriptor millimetres → renderer metres
 
 /** Vertices of one tube: a ring per sample, then the two cap centres. */
-export function tubeVertexCount(sampleCount) {
-  return sampleCount * RING_SEGMENTS + 2;
+export function tubeVertexCount(sampleCount, ring = RING_SEGMENTS) {
+  return sampleCount * ring + 2;
+}
+
+/** Its indices: two triangles per ring vertex between samples, one at each cap. */
+export function tubeIndexCount(sampleCount, ring = RING_SEGMENTS) {
+  return (sampleCount - 1) * ring * 6 + 2 * ring * 3;
 }
 
 /**
  * Pack `tubes` (`{samplesMm, radiusMm}`, samples flat in mm) for the GPU.
  * Returns `samples` (vec4 per sample, metres), `segments` (8 words per tube:
- * start, count, vertexStart, colour index, radius as float bits, padding),
+ * start, count, vertexStart, colour index, radius as float bits, ring vertices, padding),
  * `indices` and the totals. Tubes with fewer than two samples are skipped;
  * `kept` lists the input indices that were packed, in order (colour index i).
  */
@@ -33,8 +39,8 @@ export function packTubes(tubes) {
     if (count < 2) continue;
     kept.push(i);
     sampleTotal += count;
-    vertexTotal += tubeVertexCount(count);
-    indexTotal += (count - 1) * RING_SEGMENTS * 6 + 2 * RING_SEGMENTS * 3;
+    vertexTotal += tubeVertexCount(count, tubes[i].ring);
+    indexTotal += tubeIndexCount(count, tubes[i].ring);
   }
   const samples = new Float32Array(Math.max(sampleTotal, 1) * 4);
   const segmentWords = new ArrayBuffer(Math.max(kept.length, 1) * 32);
@@ -57,21 +63,36 @@ export function packTubes(tubes) {
     segmentU32[slot * 8 + 2] = vertexAt;
     segmentU32[slot * 8 + 3] = slot;
     segmentF32[slot * 8 + 4] = tube.radiusMm * MM;
-    const ring = (s, j) => vertexAt + s * RING_SEGMENTS + (j % RING_SEGMENTS);
+    const sides = tube.ring ?? RING_SEGMENTS;
+    segmentU32[slot * 8 + 5] = sides;
+    // Written one by one: this runs for hundreds of thousands of triangles while a part is dragged.
     for (let s = 0; s + 1 < count; s += 1) {
-      for (let j = 0; j < RING_SEGMENTS; j += 1) {
-        indices.set([ring(s, j), ring(s + 1, j), ring(s + 1, j + 1), ring(s, j), ring(s + 1, j + 1), ring(s, j + 1)], indexAt);
+      const here = vertexAt + s * sides;
+      for (let j = 0; j < sides; j += 1) {
+        const next = j + 1 === sides ? 0 : j + 1;
+        indices[indexAt] = here + j;
+        indices[indexAt + 1] = here + sides + j;
+        indices[indexAt + 2] = here + sides + next;
+        indices[indexAt + 3] = here + j;
+        indices[indexAt + 4] = here + sides + next;
+        indices[indexAt + 5] = here + next;
         indexAt += 6;
       }
     }
-    const startCap = vertexAt + count * RING_SEGMENTS;
-    for (let j = 0; j < RING_SEGMENTS; j += 1) {
-      indices.set([startCap, ring(0, j + 1), ring(0, j)], indexAt);
-      indices.set([startCap + 1, ring(count - 1, j), ring(count - 1, j + 1)], indexAt + 3);
+    const startCap = vertexAt + count * sides;
+    const end = startCap - sides;
+    for (let j = 0; j < sides; j += 1) {
+      const next = j + 1 === sides ? 0 : j + 1;
+      indices[indexAt] = startCap;
+      indices[indexAt + 1] = vertexAt + next;
+      indices[indexAt + 2] = vertexAt + j;
+      indices[indexAt + 3] = startCap + 1;
+      indices[indexAt + 4] = end + j;
+      indices[indexAt + 5] = end + next;
       indexAt += 6;
     }
     sampleAt += count;
-    vertexAt += tubeVertexCount(count);
+    vertexAt += tubeVertexCount(count, sides);
   });
   return { samples, segments: segmentU32, indices, kept, sampleCount: sampleTotal, vertexCount: vertexTotal, indexCount: indexTotal };
 }

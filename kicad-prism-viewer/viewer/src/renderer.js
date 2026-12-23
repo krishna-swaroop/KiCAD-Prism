@@ -2973,9 +2973,8 @@ export class Renderer {
     }
   }
 
-  // Copy one pick texel, submit, and decode it. Occurrence numbers are scene-wide.
-  /** Read the pick texel; `owner` is the renderer whose draw it holds (a system scene's asset reads through its host). */
-  async readPick(encoder, pixelX, pixelY, owner = this) {
+  /** Copy one pick texel and submit: its two channels. */
+  async readPickPixel(encoder, pixelX, pixelY) {
     const readBuffer = this.device.createBuffer({
       label: "pick-readback", // one rg32uint texel; rows are 256-byte aligned
       size: 256,
@@ -2990,18 +2989,22 @@ export class Renderer {
     try {
       await readBuffer.mapAsync(GPUMapMode.READ);
       const view = new DataView(readBuffer.getMappedRange());
-      const red = view.getUint32(0, true);
-      const green = view.getUint32(4, true);
-      readBuffer.unmap();
-      if (owner.analytic && (red & ANALYTIC_PICK_TAG) && green) {
-        return { kind: "analytic", occurrenceIndex: -1, featureId: 0, operationIndex: green - 1, occurrenceKey: null };
-      }
-      const hit = decodePick(red, green);
-      return { ...hit, occurrenceKey: hit.occurrenceIndex >= 0 ? owner.occurrenceKeys[hit.occurrenceIndex] ?? null : null };
+      return [view.getUint32(0, true), view.getUint32(4, true)];
     } finally {
       if (readBuffer.mapState === "mapped") readBuffer.unmap();
       readBuffer.destroy();
     }
+  }
+
+  // Decode the pick texel. Occurrence numbers are scene-wide.
+  /** Read the pick texel; `owner` is the renderer whose draw it holds (a system scene's asset reads through its host). */
+  async readPick(encoder, pixelX, pixelY, owner = this) {
+    const [red, green] = await this.readPickPixel(encoder, pixelX, pixelY);
+    if (owner.analytic && (red & ANALYTIC_PICK_TAG) && green) {
+      return { kind: "analytic", occurrenceIndex: -1, featureId: 0, operationIndex: green - 1, occurrenceKey: null };
+    }
+    const hit = decodePick(red, green);
+    return { ...hit, occurrenceKey: hit.occurrenceIndex >= 0 ? owner.occurrenceKeys[hit.occurrenceIndex] ?? null : null };
   }
 }
 

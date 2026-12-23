@@ -612,7 +612,7 @@ export class BoardModeController extends ModeController {
 export const SYSTEM_MEMBERS = Object.freeze([
   "setSystemScene", "setNetEmphasis", "frameNetEmphasis", "frameAll", "frameBoard", "frameParts",
   "setMoveMode", "setMoveSpace", "previewPose", "cancelMove", "getMoveState",
-  "setAssemblyExplode", "setMoveSnap", "pickSurfaceAt", "setRouteMode",
+  "setAssemblyExplode", "setMoveSnap", "pickSurfaceAt", "setRouteMode", "setHarnessEmphasis",
   "setLabelsVisible", "setHelpVisible", "isHelpVisible", "viewAxis",
 ]);
 
@@ -627,6 +627,7 @@ export class SystemModeController extends ModeController {
   #labels = null;
   #moveAllowed = false;
   #routeMode = false;
+  #harnessEmphasis = null;
   #assemblyExplode = 0;
   #moveSnap = { ...DEFAULT_MOVE_SNAP };
 
@@ -642,6 +643,7 @@ export class SystemModeController extends ModeController {
     if (this.#netEmphasis) this.#applyNetEmphasis(port, this.#netEmphasis);
     port.setMoveAllowed(this.#moveAllowed);
     port.setRouteMode(this.#routeMode);
+    if (this.#harnessEmphasis) port.setHarnessEmphasis(this.#harnessEmphasis);
     port.setAssemblyExplode(this.#assemblyExplode);
     port.setMoveSnap({ ...this.#moveSnap });
     if (this.#labels != null) port.setLabelsVisible(this.#labels);
@@ -721,6 +723,12 @@ export class SystemModeController extends ModeController {
   setRouteMode(on) {
     this.#routeMode = Boolean(on);
     this.port?.setRouteMode(this.#routeMode);
+  }
+
+  /** The selected wires and bundles and the wires on the traced net; the last is replayed on the next mount. */
+  setHarnessEmphasis(emphasis) {
+    this.#harnessEmphasis = emphasis ?? {};
+    this.port?.setHarnessEmphasis(this.#harnessEmphasis);
   }
 
   previewPose(pose) {

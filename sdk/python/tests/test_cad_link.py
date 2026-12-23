@@ -208,6 +208,21 @@ class DrawingTests(unittest.TestCase):
                          [(trunk["id"], [0, 0, 0], [40, 0, 0], 40), (trunk["id"], [40, 0, 0], [100, 0, 0], 60)])
         self.assertEqual((drawn["places"]["n1"], drawn["places"]["c3"]), ([100, 0, 0], [100, 80, 0]))
 
+    def test_a_shaped_curve_is_told_point_by_point_and_read_once(self) -> None:
+        self.drawing.draw(view(("b1", "c1", "n1"), ("b2", "n1", "c2")), {})
+        self.assertNotIn("points", self.drawing.sketch()["pieces"][0])
+        curve = next(iter(self.cad.wires.values()))
+        start, curve["end"] = curve["start"], [90, 0, 0]
+        self.cad.bent = {curve["id"]: [start, [30, 20, 0], [60, 20, 0], [90, 0, 0]]}
+        reads, paths = [], self.cad.paths
+        self.cad.paths = lambda *a: reads.append(1) or paths(*a)
+        first = self.drawing.sketch()["pieces"]
+        self.assertEqual(first[0]["points"], [start, [30, 20, 0], [60, 20, 0], [90, 0, 0]])
+        self.assertEqual((self.drawing.sketch()["pieces"], len(reads)), (first, 1))
+        curve["end"] = [95, 0, 0]
+        self.drawing.sketch()
+        self.assertEqual(len(reads), 2)
+
     def test_taking_the_shape_keeps_the_curves_that_are_there(self) -> None:
         layout = {"h1/c1": {"lx": 0, "ly": 0}, "h1/c2": {"lx": 200, "ly": 0}, "h1/c3": {"lx": 100, "ly": -80}, "h1/n1": {"lx": 100, "ly": 0}}
         self.drawing.draw(view(("b1", "c1", "n1", 6.0), ("b2", "n1", "c2"), ("b3", "n1", "c3", 5.0)), layout)

@@ -41,6 +41,8 @@ fn sane(field: &str, value: &Value) -> Step {
             let ok = match field {
                 "awg" => (-3.0..=50.0).contains(&n),
                 "lengthMm" | "endAllowanceMm" => (0.0..=MAX_MM).contains(&n),
+                // Where it is, and not how much.
+                "path" => n.abs() <= MAX_MM,
                 _ => n > 0.0 && n <= MAX_MM,
             };
             if !ok {
@@ -362,6 +364,18 @@ pub(super) fn add_items(b: &mut Batch<'_>, op: &Op) -> Step {
     Ok(())
 }
 
+/// Take away what `set` makes untrue of a bundle that is `length` long: how it was
+/// measured, and where it runs.
+fn outdate(set: &mut Map<String, Value>, length: Option<f64>) {
+    let longer = set.get("lengthMm").is_some_and(|mm| mm.as_f64() != length);
+    if longer {
+        set.entry("measured").or_insert(Value::Null);
+    }
+    if longer || set.contains_key("a") || set.contains_key("b") {
+        set.entry("path").or_insert(Value::Null);
+    }
+}
+
 /// Lay `set` over every item in `ids`: null takes a field away.
 pub(super) fn set_items(b: &mut Batch<'_>, op: &Op) -> Step {
     let at = at(b, op, "harness")?;
@@ -381,11 +395,9 @@ pub(super) fn set_items(b: &mut Batch<'_>, op: &Op) -> Step {
             let item = items.iter_mut().find(|i| i.id == *id)
                 .ok_or_else(|| reject("not-found", format!("no {id} in {list}")))?;
             let mut set = set.clone();
-            // Another length is no longer the one that was measured.
-            if list == "bundles" && set.get("lengthMm").is_some_and(|mm| {
-                mm.as_f64() != serde_json::to_value(&*item).ok().and_then(|i| i["lengthMm"].as_f64())
-            }) {
-                set.entry("measured").or_insert(Value::Null);
+            if list == "bundles" {
+                let length = serde_json::to_value(&*item).ok().and_then(|i| i["lengthMm"].as_f64());
+                outdate(&mut set, length);
             }
             *item = patched(item, &set, id)?;
         }

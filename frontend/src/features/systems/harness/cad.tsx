@@ -28,11 +28,18 @@ export function useHarnessCad(systemId: string, harness: string | null, etag: st
   return found?.link ? found : null;
 }
 
-/** Take every length that differs, and say where it came from. */
+/** A bundle's length as the design has it, and where it runs when the design tells more than its corners. */
+export function shapedIn({ link }: HarnessCad, b: CadBundle) {
+  const long = b.path.slice(1).reduce((sum, p, i) => sum + Math.hypot(...p.map((v, k) => v - b.path[i][k])), 0);
+  const whole = b.path.length > 1 && Math.abs(long - (b.lengthMm ?? 0)) <= 0.5 + long / 100;
+  return { lengthMm: b.lengthMm, measured: { tool: link!.tool, design: link!.design }, ...(whole ? { path: b.path } : {}) };
+}
+
+/** Take every bundle that differs, and say where it came from. */
 export function takeLengths(harness: ViewHarness, cad: HarnessCad): Op[] {
   const own = new Set(harness.bundles.map((b) => b.id));
   return cad.bundles.filter((b) => b.state === "changed" && b.lengthMm !== null && own.has(b.bundle)).map((b) =>
-    setItems(harness, "bundles", [b.bundle], { lengthMm: b.lengthMm, measured: { tool: cad.link!.tool, design: cad.link!.design } }));
+    setItems(harness, "bundles", [b.bundle], shapedIn(cad, b)));
 }
 
 /** The harness as someone has shaped it in the design, when it branches another way there. */
@@ -66,7 +73,7 @@ export function CadStatus({ harness, cad, canEdit, shape, onReview, onShape, onA
         <Button size="sm" onPointerEnter={() => onReview(true)} onPointerLeave={() => onReview(false)} onFocus={() => onReview(true)} onBlur={() => onReview(false)}
           onClick={() => { onReview(false); onShape(); }}><GitBranch /> Accept new branches</Button>
       ) : null}
-      {canEdit && ops.length ? <Button size="sm" onClick={() => onApply(ops)}><Ruler /> {`Accept ${ops.length} ${ops.length === 1 ? "length" : "lengths"}`}</Button> : null}
+      {canEdit && ops.length ? <Button size="sm" onClick={() => onApply(ops)}><Ruler /> {`Accept ${ops.length} ${ops.length === 1 ? "bundle" : "bundles"}`}</Button> : null}
     </>
   );
 }

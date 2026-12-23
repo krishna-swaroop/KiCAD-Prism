@@ -33,6 +33,14 @@ class CadLinks:
         return None if row is None else {"link": dict(row["link"]), "live": bool(row["live"]), "linkedBy": row["linked_by"],
                                          "seenAt": row["seen_at"].isoformat()}
 
+    def live(self, system_id: str) -> dict[str, str]:
+        """The harnesses whose design is open now, each with a key that changes when the design does."""
+        with self._connect() as conn:
+            rows = conn.execute("SELECT harness_id, md5(link::text) AS key FROM ws_system_cad_links"
+                                " WHERE system_id = %s AND harness_id <> %s AND seen_at > now() - make_interval(secs => %s)",
+                                (system_id, PLACEMENT, LIVE_SECONDS)).fetchall()
+        return {row["harness_id"]: row["key"] for row in rows}
+
     def write(self, system_id: str, harness_id: str, link: Mapping[str, Any], *, actor: str) -> None:
         """Keep ``link`` as the harness's design. Refused while another design is live on it."""
         with self._connect() as conn:

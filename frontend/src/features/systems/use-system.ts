@@ -41,7 +41,7 @@ export function fitView(view: SystemView | undefined, document: SystemDocument):
   const busy = new Set((document.connections ?? []).flatMap((c) => [c.a, c.b].map((e) => `${e.occ}/${e.conn}`)));
   const free = (e: { occ: string; conn: string }) => placed.has(e.occ) && !busy.has(`${e.occ}/${e.conn}`);
   return {
-    etag: "", status: "pending", retryAfterSeconds: null, exports: [], findings: [], counts: {}, ...view,
+    etag: "", status: "pending", retryAfterSeconds: null, exports: [], findings: [], counts: {}, places: [], ...view,
     occurrences: (document.occurrences ?? []).map((o) => ({ connectors: [], status: "pending", ...occurrences.get(o.id), id: o.id, name: o.name, kind: o.kind, source: o.source })),
     connections: (document.connections ?? []).map((c) => {
       const derived = connections.get(c.id);
@@ -107,7 +107,7 @@ export function fitHarness(derived: ViewHarness | undefined, own: DocumentHarnes
     proposed: [], bom: [], ...derived, id: own.id, name: own.name, links: own.links, defaults: own.defaults ?? {},
     ends: ends.map((e) => ({ ...e, name: patches.get(e.patch ?? "")?.name ?? e.name, pins: pinsOf(e).map((p) => ({ ...p, wires: on.get(`${e.id}/${p.number}`) ?? [] })) })),
     nodes: fit<HarnessNode, ViewNode>(own.nodes, derived?.nodes, { designator: "", assembly: 0 }),
-    bundles: fit<Bundle, ViewBundle>(own.bundles, derived?.bundles, { designator: "", wires: [], diameterMm: null, minBendMm: null })
+    bundles: fit<Bundle, ViewBundle>(own.bundles, derived?.bundles, { designator: "", wires: [], diameterMm: null, minBendMm: null, run: null })
       .map((b) => ({ ...b, wires: wires.filter((w) => w.route.includes(b.id)).map((w) => w.id) })),
     wires,
     cables: fit<Cable, ViewCable>(own.cables, derived?.cables, { designator: "", wires: [], cutMm: null })

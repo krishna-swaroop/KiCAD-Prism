@@ -32,6 +32,8 @@ MEET_MM = 0.05
 #: The samples SolidCraft 0.70 takes from one drawn point of a 3D spline to the next; a straight one has only its ends.
 _SAMPLES = 24
 _MOST_POINTS = 500
+#: The most points Prism takes along one curve.
+_MOST_TRACED = 2000
 
 
 class Drawing:
@@ -43,6 +45,8 @@ class Drawing:
         self._harness = harness
         self._cache = cache
         self._seen: dict[str, list[float]] = {}
+        # The curves as they were when last read point by point, and those points.
+        self._read: tuple[list[dict[str, Any]], dict[str, list[list[float]]]] = ([], {})
         self._parts = Placement(cad, design, system, cache=cache, download=lambda *_: None, upload=lambda *_: "", read_only=True)
 
     def _state(self, *, sketches: bool) -> dict[str, Any]:
@@ -83,17 +87,20 @@ class Drawing:
         for curve, wire in curves.items():
             measured = self.cad.curve(self.document, own["sketch"], wire)
             pieces.append({"curve": curve, **measured, "asDrawn": _same(own["first"].get(curve), measured)})
-        if _parts(pieces) > 1:
-            pieces = self._cut(own["sketch"], pieces)
+        if _parts(pieces) > 1 or not all(p["asDrawn"] for p in pieces):
+            pieces = self._traced(own["sketch"], pieces)
         return {"pieces": pieces, "places": self._places(own, curves),
                 "drawn": [{"bundle": b, "a": n["a"], "b": n["b"], "curves": n["curves"]} for b, n in own["bundles"].items()]}
 
-    def _cut(self, sketch: int, pieces: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """The curves cut wherever another one ends partway along them."""
-        try:
-            paths = self.cad.paths(self.document, sketch, self._cache)
-        except (SolidCraftError, OSError, ValueError):
-            return pieces
+    def _traced(self, sketch: int, pieces: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The curves with the points along them, cut wherever another one ends partway."""
+        # Reading the points takes a copy of the whole design.
+        if self._read[0] != pieces:
+            try:
+                self._read = (pieces, self.cad.paths(self.document, sketch, self._cache))
+            except (SolidCraftError, OSError, ValueError):
+                return pieces
+        paths = self._read[1]
         ends = [(p["curve"], p[side]) for p in pieces for side in ("from", "to")]
         out = []
         for piece in pieces:
@@ -109,7 +116,10 @@ class Drawing:
             at, start = 0.0, piece["from"]
             for along, end in [*sorted(stops.values(), key=lambda s: s[0]), (whole, piece["to"])]:
                 share = (along - at) / whole if whole else 1.0
-                out.append({**piece, "from": start, "to": end, "lengthMm": piece["lengthMm"] * share})
+                part = {**piece, "from": start, "to": end, "lengthMm": piece["lengthMm"] * share}
+                if not piece["asDrawn"] and len(path) > 1:
+                    part["points"] = _thinned(_between(path, at, along, start, end))
+                out.append(part)
                 at, start = along, end
         return out
 
@@ -434,6 +444,22 @@ def _along(path: list[list[float]], point: list[float]) -> float | None:
             best = (gap, at + size * t)
         at += size
     return best and best[1]
+
+
+def _between(path: list[list[float]], first: float, last: float, start: list[float], end: list[float]) -> list[list[float]]:
+    """The path from one distance along it to another, where the points ``start`` and ``end`` are."""
+    at, inside = 0.0, []
+    for p, q in zip(path, path[1:]):
+        at += math.dist(p, q)
+        if first + 0.01 < at < last - 0.01:
+            inside.append(q)
+    return [start, *inside, end]
+
+
+def _thinned(path: list[list[float]]) -> list[list[float]]:
+    """At most as many points as Prism takes, evenly picked."""
+    step = max(1, math.ceil((len(path) - 1) / (_MOST_TRACED - 1)))
+    return [*path[:-1:step], path[-1]]
 
 
 def _shifted(was: Any, now: Seat) -> bool:

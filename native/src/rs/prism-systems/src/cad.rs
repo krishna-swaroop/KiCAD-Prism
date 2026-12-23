@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) type Point = [f64; 3];
 
+/// How far apart two paths may be, mm, and still run the same way.
+const SAME_PATH_MM: f64 = 0.5;
 /// Lengths closer than this are the same, mm.
 const SAME_MM: f64 = 0.05;
 /// A turn closer to straight back than this has no arc, radians.
@@ -198,10 +200,29 @@ fn names(route: &Route, harness: &Harness, bundle: &Bundle) -> bool {
     own.is_some_and(|b| b.trim().eq_ignore_ascii_case(&bundle.id))
 }
 
-/// Whether a bundle has the length CAD gives it.
-fn agree(bundle: &Bundle, length: f64) -> State {
+/// Whether two paths run the same way.
+fn alike(one: &[Point], other: &[Point]) -> bool {
+    let near = |path: &[Point], p: Point| {
+        path.windows(2).any(|w| {
+            let (a, b) = (w[0], w[1]);
+            let whole = distance(a, b).powi(2);
+            let along: f64 = (0..3).map(|k| (p[k] - a[k]) * (b[k] - a[k])).sum();
+            let t = if whole > 0.0 {
+                (along / whole).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            distance(p, [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t)) <= SAME_PATH_MM
+        })
+    };
+    one.iter().all(|p| near(other, *p)) && other.iter().all(|p| near(one, *p))
+}
+
+/// Whether a bundle has the length CAD gives it, and runs where it does when CAD tells.
+fn agree(bundle: &Bundle, length: f64, path: Option<&[Point]>) -> State {
     let own = bundle.length_mm;
-    if own.is_some_and(|mm| (mm - length).abs() <= SAME_MM) {
+    let there = path.is_none_or(|p| bundle.path.as_ref().is_some_and(|own| alike(own, p)));
+    if there && own.is_some_and(|mm| (mm - length).abs() <= SAME_MM) {
         State::Same
     } else {
         State::Changed
@@ -250,9 +271,12 @@ fn reshape(bundles: &mut [Routed], harness: &Harness, sketch: &Sketch, shape: &S
             Some(b) => {
                 if let Some(length) = b.length_mm {
                     *routed = Routed {
-                        state: agree(bundle, length),
+                        state: agree(bundle, length, b.path.as_deref()),
                         length_mm: Some(length),
-                        path: vec![shape.points[&b.a], shape.points[&b.b]],
+                        path: b
+                            .path
+                            .clone()
+                            .unwrap_or_else(|| vec![shape.points[&b.a], shape.points[&b.b]]),
                         reason: None,
                         ..routed.clone()
                     }
@@ -293,7 +317,7 @@ pub fn compare(harness: &Harness, link: &Link) -> Compared {
                         length_mm: Some(length),
                         od_mm: route.od_mm,
                         path,
-                        ..blank(agree(bundle, length), None)
+                        ..blank(agree(bundle, length, None), None)
                     }
                 }
             }

@@ -1075,6 +1075,9 @@ model SystemSeat {
 
   /** What says so. */
   source: SystemSeatSource;
+
+  /** Where each wired contact comes to the mating face, mm; absent when not known. Keys: pin numbers. Order: x, y, z. */
+  pins?: Record<float64[]>;
 }
 
 /** What a revision freezes for a package port. */
@@ -1513,6 +1516,48 @@ model SystemHarnessBundle {
 
   /** Its least bend radius, mm; null without a diameter or a bend ratio. */
   minBendMm: float64 | null;
+
+  /** Where it runs in 3D; null while a connector it joins has no place. */
+  run: SystemBundleRun | null;
+}
+
+/** What says where a bundle runs. */
+enum SystemRunSource {
+  /** Someone shaped it in CAD. Its ends follow what they are on. */
+  cad,
+
+  /** Nobody has: a curve through a few points shows what it joins. */
+  estimated,
+}
+
+/** A bundle in 3D. */
+model SystemBundleRun {
+  /** Points along it, mm, in the frame of the system. Order: from its `a` end. */
+  points: float64[][];
+
+  /** What says so. */
+  source: SystemRunSource;
+
+  /** The diameter to draw it at, mm; sizes nobody gave are guessed. */
+  diameterMm: float64;
+
+  /** What runs in it, by its cross section. Order: largest first. */
+  section: SystemBundleMember[];
+}
+
+/** A wire, twist or cable in a bundle's cross section. */
+model SystemBundleMember {
+  /** The wire's or cable's id. */
+  id: string;
+
+  /** Its middle from the bundle's, mm. */
+  x: float64;
+
+  /** Its middle from the bundle's, square to `x`, mm. */
+  y: float64;
+
+  /** Its diameter, mm. */
+  d: float64;
 }
 
 /** How a wire finishes at a connector without a cavity. */
@@ -2640,6 +2685,9 @@ model SystemCadShaped {
 
   /** The curves it runs along. Order: along the bundle's parts. */
   curves: string[];
+
+  /** Where it runs, mm. Order: from its `a` end; null while part of it is as Prism drew it, or the tool does not tell. */
+  path: float64[][] | null;
 
   /** Whether it joins the same connectors as the bundle in Prism. */
   kept: boolean;

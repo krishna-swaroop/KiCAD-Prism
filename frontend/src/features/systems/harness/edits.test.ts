@@ -65,6 +65,14 @@ it("renumbers new items someone else's save has overtaken, with what refers to t
   ]);
 });
 
+it("drops where a bundle ran in CAD with its length, and brings both back", () => {
+  const measured = { tool: "solidcraft", design: "Sat" };
+  const routed = preview(BASE, [add("bundles", [{ a: "c1", b: "c2", lengthMm: 120, measured, path: [[0, 0, 0], [60, 20, 0], [120, 0, 0]] }])]);
+  const typed: Op[] = [{ op: "set-harness-items", harness: "h1", list: "bundles", ids: ["b1"], set: { lengthMm: 90 } }];
+  expect(harness(preview(routed, typed)).bundles).toEqual([{ id: "b1", a: "c1", b: "c2", lengthMm: 90 }]);
+  expect(harness(undone(routed, typed)).bundles).toEqual(harness(routed).bundles);
+});
+
 it("puts a removed wire back in its row", () => {
   const back = undone(BASE, [{ op: "remove-harness-items", harness: "h1", list: "wires", ids: ["w1"] }]);
   expect(harness(back).wires!.map((w) => w.id)).toEqual(["w1", "w2"]);

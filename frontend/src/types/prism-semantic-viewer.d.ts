@@ -430,6 +430,8 @@ export interface PrismSemanticSystemMode {
     setMoveMode(enabled: boolean): void;
     /** Route tool: a press on a tube or handle drags it (only while moving is allowed). */
     setRouteMode(on: boolean): void;
+    /** The wires and bundles selected, and the wires a traced net runs on (null: none is traced), as `harness/id`. */
+    setHarnessEmphasis(emphasis: { selected?: readonly string[]; lit?: readonly string[] | null }): void;
     setMoveSpace(space: "world" | "local"): void;
     /** The gizmo's steps in millimetres and degrees. */
     setMoveSnap(snap: { mm: number; deg: number }): void;

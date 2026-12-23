@@ -7,7 +7,7 @@ import { Switch } from "@/components/ui/switch";
 
 import type { HarnessCad, TraceStart, ViewBundle, ViewCable, ViewEnd, ViewNode, ViewWire, WireEnd } from "../api";
 import { AddMenu, Between, Fact, Head, Item, NetName, Row, Section } from "../rail-parts";
-import { cadProblem } from "./cad";
+import { cadProblem, shapedIn } from "./cad";
 import { EndParts } from "./end-parts";
 import { ChoiceField, ColourField, Coverings, NumberField, PartField, TextField, useAdded } from "./fields";
 import { BundleLengths, HarnessPanel, holding, type Wired } from "./harness-panel";
@@ -296,10 +296,11 @@ function BundlePanel({ harness, bundle, cad, canEdit, onSelect, onApply, onDelet
         {canEdit || bundle.label ? <TextField label="Name" value={bundle.label} disabled={!canEdit} onSave={(label) => set({ label })} /> : null}
         <NumberField label="Length" unit="mm" missing="No length" value={bundle.lengthMm} disabled={!canEdit} onSave={(lengthMm) => set({ lengthMm })} />
         {bundle.measured ? <Fact label="From">{bundle.measured.design}</Fact> : null}
+        <Fact label="In 3D">{bundle.run ? (bundle.run.source === "cad" ? "As in CAD" : "Not routed") : "Not placed"}</Fact>
         {routed && routed.state !== "same" ? (
           <Row label="In CAD">
             <span className="min-w-0 flex-1 pl-2.5">{routed.lengthMm === null ? cadProblem(routed) : `${mm(routed.lengthMm)} mm`}</span>
-            {canEdit && routed.lengthMm !== null ? <Button size="xs" variant="outline" onClick={() => set({ lengthMm: routed.lengthMm, measured: { tool: cad!.link!.tool, design: cad!.link!.design } })}>Use</Button> : null}
+            {canEdit && routed.lengthMm !== null ? <Button size="xs" variant="outline" onClick={() => set(shapedIn(cad!, routed))}>Use</Button> : null}
           </Row>
         ) : null}
         {bundle.diameterMm !== null ? <Fact label="Diameter">{`${mm(bundle.diameterMm)} mm`}</Fact> : null}

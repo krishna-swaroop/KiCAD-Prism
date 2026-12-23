@@ -491,3 +491,84 @@ fn a_package_port_is_where_its_revision_left_it() {
     near(&found[1]["pointMm"], &[511.0, -22.5, -7.8]);
     near(&found[1]["normal"], &[0.0, 0.0, -1.0]);
 }
+
+#[test]
+fn a_bundle_runs_as_it_was_shaped_and_goes_where_its_connectors_go() {
+    let (doc, sources) = system(
+        &[
+            ("a", board([10.0, 20.0], "top", false)),
+            ("b", board([50.0, 30.0], "top", false)),
+        ],
+        &[],
+    );
+    let done = |doc: &Document, ops: Value| apply(doc, &ops).expect("applied");
+    let pose = |x: f64| json!({ "op": "set-poses", "items": { "b": { "translationMm": [x, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0] } } });
+    let doc = done(
+        &doc,
+        json!([
+            pose(200.0),
+            { "op": "connect", "id": "l1", "kind": "link", "a": { "occ": "a", "conn": "J1" }, "b": { "occ": "b", "conn": "J1" } },
+            { "op": "add-harness", "id": "h1", "name": "Main", "links": ["l1"] },
+            { "op": "add-harness-items", "harness": "h1", "list": "wires", "items": [{ "a": { "at": "c1", "cavity": "1" }, "b": { "at": "c2", "cavity": "1" } }] },
+            { "op": "add-harness-items", "harness": "h1", "list": "bundles", "items": [{ "a": "c1", "b": "c2" }] },
+        ]),
+    );
+    let read = |doc: &Document| {
+        let view = prism_systems::view(doc, &sources);
+        json!(view.harnesses[0])
+    };
+    let at = |harness: &Value, end: usize| harness["ends"][end]["at"]["pointMm"].clone();
+    let points = |harness: &Value| -> Vec<Value> {
+        harness["bundles"][0]["run"]["points"]
+            .as_array()
+            .expect("points")
+            .clone()
+    };
+    let numbers = |v: &Value| -> Vec<f64> {
+        v.as_array()
+            .expect("a point")
+            .iter()
+            .filter_map(Value::as_f64)
+            .collect()
+    };
+
+    // Nobody has shaped it: a way from one connector to the other, wires in its middle.
+    let first = read(&doc);
+    assert_eq!(first["bundles"][0]["run"]["source"], "estimated");
+    assert_eq!(first["bundles"][0]["run"]["section"][0]["id"], "w1");
+    assert!(first["ends"][0]["at"]["pins"]["1"].is_array());
+    near(&points(&first)[0], &numbers(&at(&first, 0)));
+    near(
+        points(&first).last().expect("an end"),
+        &numbers(&at(&first, 1)),
+    );
+
+    let (from, to) = (numbers(&at(&first, 0)), numbers(&at(&first, 1)));
+    let middle = [(from[0] + to[0]) / 2.0, from[1] - 80.0, 0.0];
+    let shaped = done(
+        &doc,
+        json!([{ "op": "set-harness-items", "harness": "h1", "list": "bundles", "ids": ["b1"],
+            "set": { "lengthMm": 260.0, "measured": { "tool": "solidcraft", "design": "Sat" }, "path": [from, middle, to] } }]),
+    );
+    let harness = read(&shaped);
+    assert_eq!(harness["bundles"][0]["run"]["source"], "cad");
+    near(&points(&harness)[1], &middle);
+    // It is told once, as the run.
+    assert_eq!(harness["bundles"][0].get("path"), None);
+
+    // Its end follows the board.
+    let moved = read(&done(&shaped, json!([pose(230.0)])));
+    assert_eq!(moved["bundles"][0]["run"]["source"], "cad");
+    near(
+        points(&moved).last().expect("an end"),
+        &numbers(&at(&moved, 1)),
+    );
+    near(&points(&moved)[0], &from);
+
+    // Of another length, it runs elsewhere.
+    let typed = done(
+        &shaped,
+        json!([{ "op": "set-harness-items", "harness": "h1", "list": "bundles", "ids": ["b1"], "set": { "lengthMm": 300.0 } }]),
+    );
+    assert_eq!(read(&typed)["bundles"][0]["run"]["source"], "estimated");
+}

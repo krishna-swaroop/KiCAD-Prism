@@ -185,7 +185,7 @@ fn pitch(contacts: &[[f64; 2]]) -> f64 {
 const NO_CAVITY: [&str; 2] = ["MP", "SH"];
 
 /// Whether a pad is a contact: not a mounting, alignment or shield pad.
-fn takes_cavity(number: &str) -> bool {
+pub(crate) fn takes_cavity(number: &str) -> bool {
     !number.is_empty() && !NO_CAVITY.iter().any(|n| number.eq_ignore_ascii_case(n))
 }
 

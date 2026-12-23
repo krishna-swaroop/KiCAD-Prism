@@ -114,11 +114,21 @@ class SystemSceneTests(StoreCase):
             given = client.get(f"/api/systems/{outer['id']}/board-file", params={"at": "p1/o1", "file": "parts.glb"})
         self.assertEqual(given.content, b"open parts.glb")
 
+    def test_a_packages_harness_is_drawn_without_naming_or_placing_a_hidden_boards_contacts(self) -> None:
+        side = lambda end, cavity: {"at": end, "cavity": cavity}  # noqa: E731
+        harness = {"id": "h1", "name": "Main", "nodes": [], "cables": [], "bundles": [{"id": "b1", "a": "c1", "b": "c2", "run": None}],
+                   "ends": [{"id": "c1", "occ": "s1", "at": {"pins": {"41": [1, 2, 3]}}}, {"id": "c2", "occ": "o1", "at": {"pins": {"42": [4, 5, 6]}}}],
+                   "wires": [{"id": "w1", "a": side("c1", "41"), "b": side("c2", "42"), "net": "FIRE"}]}
+        found = system_scene._drawn(harness, "p1", {"p1/s1"})
+        self.assertEqual(found["wires"][0]["ends"], [{"at": "c1", "pointMm": None}, {"at": "c2", "pointMm": [4, 5, 6]}])
+        for secret in ('"41"', '"42"', "FIRE"):
+            self.assertNotIn(secret, json.dumps(found))
+
     def test_a_cad_design_reports_places_and_never_changes_the_system(self) -> None:
         client, system = self.client("designer"), self.make(ops=[board("u1", "open")])
         url = f"/api/systems/{system['id']}"
         model = client.post(f"{url}/models", params={"name": "part.glb"}, content=make_glb((1, 1, 1))).json()
-        self.assertEqual(client.get(f"{url}/cad").json(), {"link": None, "caughtUp": None, "items": []})
+        self.assertEqual(client.get(f"{url}/cad").json(), {"link": None, "caughtUp": None, "items": [], "harnesses": {}})
 
         def places(design: str, x: float) -> dict:
             pose = {"translationMm": [x, 0, 0], "rotation": [0, 0, 0, 1]}

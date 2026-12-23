@@ -1,0 +1,281 @@
+//! Where a harness's bundles run in 3D.
+//!
+//! A bundle someone shaped in CAD runs where it does there, its ends taken along when what they
+//! are on has moved since. Any other is estimated: straight out of its connectors, then the
+//! shortest way, through whatever is there, each branch amid what it joins. That shows what
+//! joins what, not a route. A bundle with an end nobody has placed has no run.
+
+use super::out::{HarnessOut, Run, RunSource};
+use super::section::section;
+use crate::out::Seat;
+use crate::pose::{Vec3, cross};
+use std::collections::{HashMap, HashSet};
+
+/// How far a bundle runs straight out of a connector.
+const EXIT_MM: f64 = 20.0;
+/// Points closer than this have no room for a bundle between them.
+const ROOM_MM: f64 = 5.0;
+const STEPS: usize = 200;
+/// An end nearer than this to its connector is on it.
+const ON_MM: f64 = 0.01;
+/// How far from a connector that has turned its bundle turns with it, at most.
+const TURN_MM: f64 = 60.0;
+
+fn zip(a: Vec3, b: Vec3, f: impl Fn(f64, f64) -> f64) -> Vec3 {
+    [f(a[0], b[0]), f(a[1], b[1]), f(a[2], b[2])]
+}
+
+fn plus(a: Vec3, b: Vec3, by: f64) -> Vec3 {
+    zip(a, b, |p, q| p + q * by)
+}
+
+fn minus(a: Vec3, b: Vec3) -> Vec3 {
+    zip(a, b, |p, q| p - q)
+}
+
+fn dot(a: Vec3, b: Vec3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn size(a: Vec3) -> f64 {
+    dot(a, a).sqrt()
+}
+
+fn unit(a: Vec3) -> Option<Vec3> {
+    let n = size(a);
+    (n > 1e-9).then(|| a.map(|c| c / n))
+}
+
+/// Give every bundle its run, once the ends have their seats.
+pub(in crate::derive) fn run(h: &mut HarnessOut) {
+    let seats: HashMap<&str, &Seat> = h
+        .ends
+        .iter()
+        .filter_map(|e| Some((e.item.id.as_str(), e.at.as_ref()?)))
+        .collect();
+    let places = arrange(h, &seats);
+    let runs: Vec<Option<Run>> = h
+        .bundles
+        .iter()
+        .map(|b| {
+            let [a, z] = [&b.item.a, &b.item.b].map(|id| {
+                let at = *places.get(id.as_str())?;
+                Some((at, seats.get(id.as_str()).map(|s| s.normal)))
+            });
+            let (a, z) = (a?, z?);
+            let (points, source) = match &b.item.path {
+                Some(path) => (reseated(path, a, z), RunSource::Cad),
+                None => (estimated(a, z), RunSource::Estimated),
+            };
+            let (section, diameter_mm) = section(h, &b.item.id);
+            Some(Run {
+                points,
+                source,
+                diameter_mm,
+                section,
+            })
+        })
+        .collect();
+    for (bundle, run) in h.bundles.iter_mut().zip(runs) {
+        bundle.run = run.map(|r| Run {
+            points: r
+                .points
+                .into_iter()
+                .map(|p| p.map(|c| (c * 100.0).round() / 100.0 + 0.0))
+                .collect(),
+            ..r
+        });
+        // The run says it, wherever its ends are now.
+        bundle.item.path = None;
+    }
+}
+
+/// A place for every end and branch that can have one.
+fn arrange<'a>(h: &'a HarnessOut, seats: &HashMap<&'a str, &Seat>) -> HashMap<&'a str, Vec3> {
+    let mut at: HashMap<&str, Vec3> = seats.iter().map(|(id, s)| (*id, s.point_mm)).collect();
+    let mut beside: HashMap<&str, Vec<&str>> = HashMap::new();
+    for b in &h.bundles {
+        let (a, z) = (b.item.a.as_str(), b.item.b.as_str());
+        beside.entry(a).or_default().push(z);
+        beside.entry(z).or_default().push(a);
+        if let Some([first, .., last]) = b.item.path.as_deref() {
+            at.entry(a).or_insert(*first);
+            at.entry(z).or_insert(*last);
+        }
+    }
+    if at.is_empty() {
+        return at;
+    }
+    let ends: HashSet<&str> = h.ends.iter().map(|e| e.item.id.as_str()).collect();
+    let near = |id: &str| beside.get(id).into_iter().flatten().copied();
+    let mean = |of: &[Vec3]| {
+        let sum = of.iter().fold([0.0; 3], |s, p| plus(s, *p, 1.0));
+        sum.map(|c| c / of.len() as f64)
+    };
+    // In the document's order, so that the same harness is always arranged the same way.
+    let ids = h.ends.iter().map(|e| e.item.id.as_str());
+    let mut reached: Vec<&str> = ids
+        .chain(h.nodes.iter().map(|n| n.item.id.as_str()))
+        .filter(|id| at.contains_key(id))
+        .collect();
+    let middle = mean(&reached.iter().map(|id| at[id]).collect::<Vec<_>>());
+    let mut branches = Vec::new();
+    let mut next = 0;
+    while let Some(here) = reached.get(next).copied() {
+        next += 1;
+        for id in near(here) {
+            if !at.contains_key(id) && !ends.contains(id) {
+                at.insert(id, middle);
+                branches.push(id);
+                reached.push(id);
+            }
+        }
+    }
+    for _ in 0..STEPS {
+        for id in &branches {
+            let around: Vec<Vec3> = near(id).filter_map(|q| at.get(q).copied()).collect();
+            at.insert(id, mean(&around));
+        }
+    }
+    for id in &branches {
+        // Each lift clears at least one neighbour for good.
+        for _ in 0..=near(id).count() {
+            let here = at[id];
+            let crowded = near(id)
+                .filter_map(|q| at.get(q))
+                .any(|q| size(minus(here, *q)) < ROOM_MM);
+            if !crowded {
+                break;
+            }
+            at.insert(id, plus(here, [0.0, 0.0, 1.0], 2.0 * ROOM_MM));
+        }
+    }
+    at
+}
+
+type Side = (Vec3, Option<Vec3>);
+
+/// The points a bundle nobody has shaped is drawn through.
+fn estimated((a, out_a): Side, (b, out_b): Side) -> Vec<Vec3> {
+    let turn = |at: Vec3, out: Option<Vec3>, to: Vec3| match out {
+        Some(n) => plus(at, n, EXIT_MM.min(size(minus(to, at)) / 3.0)),
+        None => plus(at, minus(to, at), 0.25),
+    };
+    let (p, q) = (turn(a, out_a, b), turn(b, out_b, a));
+    vec![a, p, zip(p, q, f64::midpoint), q, b]
+}
+
+fn smooth(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// `path` with its ends where they are now, giving way evenly between them.
+fn reseated(path: &[Vec3], a: Side, b: Side) -> Vec<Vec3> {
+    let mut along = vec![0.0];
+    for pair in path.windows(2) {
+        along.push(along[along.len() - 1] + size(minus(pair[1], pair[0])));
+    }
+    let whole = along[along.len() - 1];
+    let last = path.len() - 1;
+    let sides =
+        [(a, path[0], path[1]), (b, path[last], path[last - 1])].map(|((at, out), end, inner)| {
+            let shift = minus(at, end);
+            let moved = size(shift) > ON_MM;
+            // A connector that has turned takes the first of its bundle round with it.
+            let turn = out
+                .filter(|_| moved)
+                .and_then(|out| Some((unit(minus(inner, end))?, out)));
+            (end, if moved { shift } else { [0.0; 3] }, turn)
+        });
+    path.iter()
+        .zip(&along)
+        .map(|(p, s)| {
+            let from = [*s, whole - s];
+            let mut now = *p;
+            for ((end, shift, turn), s) in sides.iter().zip(from) {
+                let share = if whole > 0.0 { 1.0 - s / whole } else { 1.0 };
+                now = plus(now, *shift, smooth(share));
+                if let Some((was, out)) = turn {
+                    let arm = minus(*p, *end);
+                    let turned = minus(rotated(arm, *was, *out), arm);
+                    now = plus(now, turned, smooth(1.0 - s / TURN_MM.min(whole / 2.0)));
+                }
+            }
+            now
+        })
+        .collect()
+}
+
+/// `v` by the least turn that takes the direction `from` to `to`.
+fn rotated(v: Vec3, from: Vec3, to: Vec3) -> Vec3 {
+    let axis = cross(from, to);
+    let cos = dot(from, to);
+    if cos < -0.999_999 {
+        // Straight back: about anything square to it.
+        let square = if from[0].abs() < 0.9 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        let axis = unit(cross(from, square)).unwrap_or(square);
+        return minus(axis.map(|c| c * 2.0 * dot(axis, v)), v);
+    }
+    let k = dot(axis, v) / (1.0 + cos);
+    plus(plus(v.map(|c| c * cos), cross(axis, v), 1.0), axis, k)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn close(a: Vec3, b: Vec3) {
+        assert!(size(minus(a, b)) < 1e-6, "{a:?} != {b:?}");
+    }
+
+    const X: Vec3 = [1.0, 0.0, 0.0];
+    const Y: Vec3 = [0.0, 1.0, 0.0];
+
+    #[test]
+    fn an_estimate_leaves_both_connectors_straight() {
+        let found = estimated(([0.0; 3], Some(Y)), ([90.0, 0.0, 0.0], None));
+        close(found[1], [0.0, 20.0, 0.0]);
+        close(found[3], [67.5, 0.0, 0.0]);
+        assert_eq!((found.len(), found[4]), (5, [90.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn a_path_stays_put_while_its_ends_do() {
+        let path = [[0.0; 3], [50.0, 10.0, 0.0], [100.0, 0.0, 0.0]];
+        // Its first leg is not quite along the connector: someone drew it so.
+        let found = reseated(&path, (path[0], Some(X)), (path[2], Some(X.map(|c| -c))));
+        assert_eq!(found, path);
+    }
+
+    #[test]
+    fn a_moved_end_takes_the_path_along_and_leaves_the_other() {
+        let path = [[0.0; 3], [50.0, 0.0, 0.0], [100.0, 0.0, 0.0]];
+        let up = [100.0, 0.0, 20.0];
+        let found = reseated(&path, (path[0], None), (up, None));
+        close(found[0], path[0]);
+        close(found[1], [50.0, 0.0, 10.0]);
+        close(found[2], up);
+    }
+
+    #[test]
+    fn a_turned_connector_turns_the_start_of_its_path() {
+        let path: Vec<Vec3> = (0..=20).map(|i| [f64::from(i) * 10.0, 0.0, 0.0]).collect();
+        let at = [0.0, 5.0, 0.0];
+        let found = reseated(&path, (at, Some(Y)), (path[20], None));
+        close(found[0], at);
+        let first = unit(minus(found[1], found[0])).unwrap();
+        assert!(dot(first, Y) > 0.9, "{first:?}");
+        close(found[20], path[20]);
+    }
+
+    #[test]
+    fn a_direction_turns_straight_back_too() {
+        close(rotated(X, X, Y), Y);
+        close(rotated(X, X, X.map(|c| -c)), [-1.0, 0.0, 0.0]);
+    }
+}

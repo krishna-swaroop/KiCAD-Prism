@@ -6,12 +6,16 @@ mod checks;
 mod continuity;
 mod out;
 mod parts;
+mod runs;
+mod section;
 
 pub(crate) use bom::system as system_bom;
 pub use out::{
     BomItem, BomLine, BomUse, BundleOut, CableOut, Continuity, EndOut, EndPin, HarnessOut,
     NetCheck, NodeOut, PartCheck, ProposedWire, SystemBomLine, TestPoint, WireOut,
 };
+
+pub(super) use runs::run;
 
 use super::findings::Findings;
 use super::mates::{intent, name_pairs};
@@ -491,6 +495,7 @@ fn bundle_out(work: &Work<'_>, bundle: &crate::harness::Bundle, wires: &[WireOut
         wires: inside.iter().map(|w| w.item.id.clone()).collect(),
         diameter_mm: diameter.map(rounded),
         min_bend_mm: diameter.zip(bend).map(|(d, r)| rounded(d * r)),
+        run: None,
         item: bundle.clone(),
     }
 }

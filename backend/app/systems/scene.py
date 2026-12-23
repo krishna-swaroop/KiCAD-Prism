@@ -81,6 +81,7 @@ def scene(document: Mapping[str, Any], system_id: str, *, engine: Engine, models
     view = engine.view(document, role=role)
     reader = engine.reader(role)
     items: list[dict[str, Any]] = []
+    harnesses: list[dict[str, Any]] = []
     assets: dict[str, dict[str, Any]] = {}
     devices: dict[tuple[str, str], Mapping[str, Any]] = {}
     waiting = [("", Placed(system_id, document.get("occurrences") or [], document.get("bodies") or [], document.get("patches") or [],
@@ -126,14 +127,36 @@ def scene(document: Mapping[str, Any], system_id: str, *, engine: Engine, models
                 # A revision exported before there was a 3D view has no places, and stays a box.
                 if inner is not None and inner["view"].get("places"):
                     item["opened"] = True
+                    harnesses.extend((path, h) for h in inner["view"].get("harnesses") or [])
                     waiting.append((path, Placed(source["systemId"], inner["view"].get("occurrences") or [], inner["bodies"],
                                                  inner["view"].get("patches") or [], inner["parts"], _by_id(inner["view"]))))
                 item["boundsMm"] = item["boundsMm"] if inner is not None else None
             if item["restricted"]:
                 item["boundsMm"] = None
     building = view["status"] == "pending" or any(a["status"] == "building" for a in (*assets.values(), *devices.values()))
+    hidden = {i["path"] for i in items if i["restricted"]}
     return {"status": "pending" if building else "ready", "retryAfterSeconds": RETRY_AFTER_SECONDS if building else None,
-            "items": items, "assets": list(assets.values())}
+            "items": items, "assets": list(assets.values()), "harnesses": [{"at": at, **_drawn(h, at, hidden)} for at, h in harnesses]}
+
+
+def _drawn(harness: Mapping[str, Any], at: str, hidden: set[str]) -> dict[str, Any]:
+    """What draws the harness of the package ``at``: no pin or net by name, and no contact of a ``hidden`` board."""
+    def some(thing: Mapping[str, Any], *names: str) -> dict[str, Any]:
+        return {name: thing.get(name) for name in names}
+
+    # Where each wire's contact is, in place of the contact's name.
+    pins = {end["id"]: (end.get("at") or {}).get("pins") or {} for end in harness["ends"]
+            if f"{at}/{end.get('occ')}" not in hidden}
+    return {
+        "id": harness["id"], "name": harness["name"],
+        "ends": [some(end, "id", "occ") for end in harness["ends"]],
+        "bundles": [some(b, "id", "a", "b", "lengthMm", "coverings", "run") for b in harness["bundles"]],
+        "nodes": [some(n, "id", "kind", "coverings") for n in harness["nodes"]],
+        "cables": [some(c, "id", "kind", "shielded") for c in harness["cables"]],
+        "wires": [{**some(w, "id", "color", "stripe", "cable", "core", "twist"),
+                   "ends": [{"at": side["at"], "pointMm": pins.get(side["at"], {}).get(side.get("cavity"))} for side in (w["a"], w["b"])]}
+                  for w in harness["wires"]],
+    }
 
 
 def _by_id(view: Mapping[str, Any]) -> dict[str, dict[str, Any]]:

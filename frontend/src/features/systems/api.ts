@@ -131,7 +131,7 @@ export interface HarnessEnd {
 export interface HarnessNode { id: string; kind: NodeKind; label?: string; part?: string; value?: string; coverings?: Fitting[] }
 /** The CAD design a length came from. */
 export interface Measured { tool: string; design: string }
-export interface Bundle { id: string; a: string; b: string; label?: string; lengthMm?: number; measured?: Measured; coverings?: Fitting[] }
+export interface Bundle { id: string; a: string; b: string; label?: string; lengthMm?: number; measured?: Measured; /** Where it runs in 3D as it was shaped in CAD; a view has it in `run`. */ path?: Point3[]; coverings?: Fitting[] }
 
 /** One end of a wire: a cavity, a side of a part, or for a shield the backshell. */
 export interface WireEnd { at: string; cavity?: string; land?: "backshell" | "open" }
@@ -263,10 +263,13 @@ export interface EndPin {
   plug: string | null;
 }
 /** Where a connector is in 3D, and what says so. */
-export interface Seat { pointMm: [number, number, number]; normal: [number, number, number]; source: "catalog" | "marked" | "body" | "pads" }
+export interface Seat { pointMm: Point3; normal: Point3; source: "catalog" | "marked" | "body" | "pads"; /** Where each wired contact is, by number. */ pins?: Record<string, Point3> }
+export type Point3 = [number, number, number];
+/** A bundle in 3D: points from its `a` end, and what runs in it by its cross section. */
+export interface BundleRun { points: Point3[]; source: "cad" | "estimated"; diameterMm: number; section: { id: string; x: number; y: number; d: number }[] }
 export interface ViewEnd extends HarnessEnd { /** Null while nothing says where it is. */ at: Seat | null; designator: string; name: string | null; assembly: number; pins: EndPin[]; proposedParts: ViewPart[]; /** What a device's maker lists for its mating part, while none is chosen. */ proposedContacts: ViewPart[]; proposedBackshell: ViewPart | null }
 export interface ViewNode extends HarnessNode { designator: string; assembly: number }
-export interface ViewBundle extends Bundle { designator: string; wires: string[]; diameterMm: number | null; minBendMm: number | null }
+export interface ViewBundle extends Bundle { designator: string; wires: string[]; diameterMm: number | null; minBendMm: number | null; /** Null while an end has no place. */ run: BundleRun | null }
 export interface ViewWire extends Wire {
   designator: string;
   signal: string | null;
@@ -365,6 +368,8 @@ export interface SystemView {
   status: "ready" | "pending";
   retryAfterSeconds: number | null;
   occurrences: ViewOccurrence[];
+  /** Where each thing sits in the system. */
+  places: (Pose & { id: string })[];
   connections: ViewConnection[];
   harnesses: ViewHarness[];
   patches: ViewPatch[];
@@ -612,7 +617,7 @@ export interface CadBundle {
   state: "same" | "changed" | "broken" | "ambiguous" | "missing";
   lengthMm: number | null;
   odMm: number | null;
-  path: number[][];
+  path: Point3[];
   reason: string | null;
 }
 
@@ -626,6 +631,8 @@ export interface CadShaped {
   b: string;
   lengthMm: number | null;
   from: { bundle: string; share: number }[];
+  /** Where it runs, from `a`; null while the design does not say. */
+  path: Point3[] | null;
   kept: boolean;
 }
 
@@ -679,11 +686,23 @@ export interface SceneItem extends Pose {
   opened: boolean;
 }
 export interface SceneAsset { id: string; status: "ready" | "building" | "failed"; bundleUrl: string | null }
-export interface SystemScene extends Derived { etag: string; items: SceneItem[]; assets: SceneAsset[] }
+/** A harness inside an opened package, whose contacts are places and not names. */
+export interface SceneHarness {
+  /** The package: occurrence ids joined by `/`. */
+  at: string;
+  id: string;
+  name: string;
+  ends: { id: string; occ: string | null }[];
+  bundles: { id: string; a: string; b: string; lengthMm: number | null; coverings: Fitting[] | null; run: BundleRun | null }[];
+  nodes: { id: string; kind: NodeKind; coverings: Fitting[] | null }[];
+  cables: { id: string; kind: Cable["kind"]; shielded: boolean | null }[];
+  wires: { id: string; color: string | null; stripe: string | null; cable: string | null; core: string | null; twist: string | null; ends: { at: string; pointMm: Point3 | null }[] }[];
+}
+export interface SystemScene extends Derived { etag: string; items: SceneItem[]; assets: SceneAsset[]; harnesses: SceneHarness[] }
 
 /** Something in the linked design; `id` is not in the system for a part of the design's own. */
 export interface CadPlace extends Pose { id: string; name: string; model: SystemModel | null }
-export interface SystemCad { link: CadLinkInfo | null; /** The edit the design has caught up with. */ caughtUp: string | null; items: CadPlace[] }
+export interface SystemCad { link: CadLinkInfo | null; /** The edit the design has caught up with. */ caughtUp: string | null; items: CadPlace[]; /** Harnesses with a design open now, each with a key that changes when it does. */ harnesses: Record<string, string> }
 
 export const readScene = (id: string, signal?: AbortSignal) => fetchJson<SystemScene>(at(id, "/scene"), { signal }, "Could not load the 3D view");
 export const readCad = (id: string, signal?: AbortSignal) => fetchJson<SystemCad>(at(id, "/cad"), { signal });

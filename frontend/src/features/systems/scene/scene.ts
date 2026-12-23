@@ -1,4 +1,5 @@
 /** What the 3D view draws: the system's scene, with what the page and the linked CAD design have moved since. */
+import { harnessSegments, type Drawn } from "./harness";
 import type { Bounds, CadPlace, Op, Pose, SceneItem, Spot, SystemCad, SystemDocument, SystemModel, SystemScene } from "../api";
 
 type Matrix = number[];
@@ -120,13 +121,15 @@ export function takeChanges(changes: CadChanges, cad: SystemCad): Op[] {
 const fileBounds = ({ up, boundsMm: { minMm: a, maxMm: b } }: SystemModel): Bounds =>
   up === "y" ? { minMm: [a[0], a[2], -b[1]], maxMm: [b[0], b[2], -a[1]] } : { minMm: a, maxMm: b };
 
-export function sceneDescriptor(scene: SystemScene, own: ReadonlyMap<string, Pose>, changes: CadChanges, names: ReadonlyMap<string, string>, canMove: boolean) {
+export function sceneDescriptor(scene: SystemScene, own: ReadonlyMap<string, Pose>, changes: CadChanges, names: ReadonlyMap<string, string>, canMove: boolean, harnesses: readonly Drawn[] = [], homes: ReadonlyMap<string, Pose> = new Map()) {
   const draw = (item: Pick<SceneItem, "path" | "parent" | "kind" | "name" | "boundsMm" | "restricted" | "asset" | "model" | "opened">, pose: Pose) => {
     const matrix = matrixOf(pose);
     const group = item.kind === "package" && item.opened;
     const label = names.get(item.path) ?? item.name;
     return {
       pickSurface: Boolean(item.model),
+      // Where the harnesses have it, while it is on its way elsewhere.
+      ...(!item.parent && homes.has(item.path) ? { harnessMatrix: matrixOf(homes.get(item.path)!) } : {}),
       path: item.path, label, displayPath: label, worldMatrix: matrix, restricted: item.restricted, explode: null,
       // The viewer draws the model of a body only.
       kind: item.kind === "body" || item.model ? "body" : item.kind === "board" ? "board" : "entry",
@@ -149,6 +152,6 @@ export function sceneDescriptor(scene: SystemScene, own: ReadonlyMap<string, Pos
       const asset = item.asset ? assets.get(item.asset) : null;
       return asset ? [{ assetId: `at:${item.path}`, status: asset.status, bundleUrl: asset.bundleUrl, bundleToBoard: null }] : [];
     }),
-    harnesses: [],
+    harnesses: harnesses.map((h) => ({ harness: h.key, segments: harnessSegments(h) })),
   };
 }

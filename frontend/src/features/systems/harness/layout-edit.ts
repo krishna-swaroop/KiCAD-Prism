@@ -59,7 +59,8 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness, scaled: Sc
 
   const isEnd = (id: string) => h.ends.some((e) => e.id === id);
   const at = (id: string) => legs.filter((b) => b.a === id || b.b === id);
-  const change = (id: string, patch: Partial<Bundle>) => { legs = legs.map((b) => (b.id === id ? { ...b, ...patch } : b)); };
+  // Between other points, or of another length, it no longer runs where it was shaped to.
+  const change = (id: string, patch: Partial<Bundle>) => { legs = legs.map((b) => (b.id === id ? { ...b, ...("a" in patch || "b" in patch || "lengthMm" in patch ? { path: undefined } : {}), ...patch } : b)); };
   const turned = (id: string, patch: Partial<Bundle>) => { turns.delete(id); change(id, patch); };
   const branch = (p: Point) => {
     const id = next("nodes", "branch");
@@ -243,12 +244,12 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness, scaled: Sc
         // One drawn whole keeps what it had. So does one drawn anew, which still joins the same connectors.
         const whole = s.kept && was && (!parts.length || (s.from.length === 1 && s.from[0].bundle === was.id && s.from[0].share > 0.999));
         const made: Partial<Bundle> = whole ? was : parts.length ? parts.slice(1).reduce((p, q) => ({ lengthMm: sum(p.lengthMm, q.lengthMm), coverings: together(p, q) }), parts[0]) : {};
-        const carried = { lengthMm: made.lengthMm, coverings: made.coverings, measured: whole ? was.measured : undefined };
-        const bundle = { a: name(s.a), b: name(s.b), ...carried, ...(s.lengthMm === null ? {} : { lengthMm: s.lengthMm, measured }) };
+        const carried = { lengthMm: made.lengthMm, coverings: made.coverings, measured: whole ? was.measured : undefined, path: whole ? was.path : undefined };
+        const bundle = { a: name(s.a), b: name(s.b), ...carried, ...(s.lengthMm === null ? {} : { lengthMm: s.lengthMm, measured, path: s.path ?? undefined }) };
         if (was) {
           if (was.a !== bundle.a || was.b !== bundle.b) turns.delete(was.id);
           legs.push({ ...was, ...bundle });
-        } else add(bundle.a, bundle.b, { lengthMm: bundle.lengthMm, coverings: bundle.coverings, measured: bundle.measured });
+        } else add(bundle.a, bundle.b, { lengthMm: bundle.lengthMm, coverings: bundle.coverings, measured: bundle.measured, path: bundle.path });
       }
       return { id: [...named.values()][0] ?? shaped.find((s) => !s.kept)?.id ?? "" };
     },
@@ -299,7 +300,7 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness, scaled: Sc
       return [
         ...(nodes.length ? [items(h, "nodes", nodes.map((id) => ({ id, kind: "branch" })))] : []),
         ...(lifted.length ? [{ op: "remove-harness-items", harness: h.id, list: "bundles", ids: lifted.map((b) => b.id) }] : []),
-        ...edited.map((b) => { const { lengthMm = null, coverings = null, measured } = now.get(b.id)!; return setItems(h, "bundles", [b.id], { lengthMm, coverings, ...(measured ? { measured } : {}) }); }),
+        ...edited.map((b) => { const { lengthMm = null, coverings = null, measured, path } = now.get(b.id)!; return setItems(h, "bundles", [b.id], { lengthMm, coverings, ...(measured ? { measured } : {}), ...(path ? { path } : {}) }); }),
         ...(back.length ? [{ ...items(h, "bundles", back), restore: true }] : []),
         ...(fresh.length ? [items(h, "bundles", fresh)] : []),
         ...(dropped.length ? [{ op: "remove-harness-items", harness: h.id, list: "nodes", ids: dropped }] : []),

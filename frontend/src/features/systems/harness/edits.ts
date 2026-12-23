@@ -169,6 +169,11 @@ export function addedHarness(document: SystemDocument, given: Fields): SystemDoc
 }
 
 const laid = (item: Fields, set: Fields) => Object.fromEntries(Object.entries({ ...item, ...set }).filter(([, v]) => v !== null));
+/** What a bundle's edit makes untrue of it: a length typed is not measured, and it runs elsewhere now. */
+const outdated = (bundle: Fields, set: Fields) => {
+  const longer = "lengthMm" in set && set.lengthMm !== (bundle.lengthMm ?? null);
+  return { ...(longer ? { measured: null } : {}), ...(longer || "a" in set || "b" in set ? { path: null } : {}) };
+};
 const sameEnd = (a: WireEnd, b: WireEnd) => a.at === b.at && a.cavity === b.cavity && a.land === b.land;
 
 /** `document` after one op on a harness that exists; any other op leaves it as it is. */
@@ -205,7 +210,7 @@ export function applyHarnessOp(document: SystemDocument, op: string, given: Fiel
       // Back where it was, not at the end: wires are listed by their numbers.
       return put(given.restore && list === "wires" ? all.sort((x, y) => Number(x.id.slice(1)) - Number(y.id.slice(1))) : all);
     }
-    case "set-harness-items": return put(items.map((x) => (args.ids?.includes(x.id) ? laid(x, args.set ?? {}) : x)));
+    case "set-harness-items": return put(items.map((x) => (args.ids?.includes(x.id) ? laid(x, { ...(list === "bundles" ? outdated(x, args.set ?? {}) : {}), ...args.set }) : x)));
     case "remove-harness-items": return {
       ...put(items.filter((x) => !args.ids?.includes(x.id))),
       layout: Object.fromEntries(Object.entries(document.layout ?? {}).filter(([key]) => !args.ids?.some((x) => key === `${harness.id}/${x}`))),

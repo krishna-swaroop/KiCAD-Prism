@@ -5,13 +5,14 @@
 //! other opens out of its side of the board, over the middle of its pads. Anything else has no seat: a guess would give wire lengths
 //! nobody could tell from real ones.
 
+use super::harness::EndPin;
 use super::{Context, datum};
-use crate::connector::{Connector, Datum, Owner};
+use crate::connector::{Connector, Datum, OnBoard, Owner, Pad, takes_cavity};
 use crate::harness::HarnessEnd;
 use crate::out::{BodyPose, Seat, SeatSource};
 use crate::patch::Half;
 use crate::pose::{Pose, Vec3};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Seats in the system's frame.
 pub(super) struct Seats<'a> {
@@ -34,6 +35,7 @@ impl<'a> Seats<'a> {
                 point_mm: at.point_mm,
                 normal: at.normal.map(|v| v * way),
                 source: SeatSource::Marked,
+                pins: BTreeMap::new(),
             };
             return Some(moved(own, self.poses.get(id)?));
         }
@@ -43,7 +45,11 @@ impl<'a> Seats<'a> {
     pub fn connector(&self, occ: &str, name: &str) -> Option<Seat> {
         let conn = self.cx.connector(occ, name)?;
         let own = match conn.owner {
-            Owner::Board => self.on_board(occ, conn)?,
+            Owner::Board => {
+                let seat = self.on_board(occ, conn)?;
+                let pins = contacts(&seat, conn.board.as_ref()?);
+                Seat { pins, ..seat }
+            }
             Owner::Device => self.on_device(occ, conn)?,
             Owner::Package => conn.seat.clone()?,
         };
@@ -61,6 +67,7 @@ impl<'a> Seats<'a> {
                 point_mm: [board.at[0] + x, board.at[1] + y, face + z],
                 normal: board.vector(d.normal),
                 source: SeatSource::Catalog,
+                pins: BTreeMap::new(),
             });
         }
         let side = if board.bottom { -1.0 } else { 1.0 };
@@ -69,6 +76,7 @@ impl<'a> Seats<'a> {
                 point_mm: [face.at[0], face.at[1], side * (half + face.height)],
                 normal: [face.out[0], face.out[1], 0.0],
                 source: SeatSource::Body,
+                pins: BTreeMap::new(),
             });
         }
         let n = board.pads.len() as f64;
@@ -78,6 +86,7 @@ impl<'a> Seats<'a> {
             point_mm: [mean(|p| p.x), mean(|p| p.y), side * half],
             normal: [0.0, 0.0, side],
             source: SeatSource::Pads,
+            pins: BTreeMap::new(),
         })
     }
 
@@ -94,6 +103,7 @@ impl<'a> Seats<'a> {
                 point_mm: at.point_mm,
                 normal: at.normal,
                 source: SeatSource::Marked,
+                pins: BTreeMap::new(),
             });
         }
         let Datum { origin, normal, .. } = datum(conn, self.cx.part(conn))?;
@@ -103,6 +113,7 @@ impl<'a> Seats<'a> {
             point_mm: up(*origin),
             normal: up(*normal),
             source: SeatSource::Catalog,
+            pins: BTreeMap::new(),
         })
     }
 }
@@ -114,5 +125,50 @@ fn moved(own: Seat, pose: &Pose) -> Seat {
         point_mm: tidy(pose.point(own.point_mm), 1e4),
         normal: tidy(pose.vector(own.normal), 1e6),
         source: own.source,
+        pins: own
+            .pins
+            .into_iter()
+            .map(|(pin, at)| (pin, tidy(pose.point(at), 1e2)))
+            .collect(),
+    }
+}
+
+/// Where a board connector's contacts come to its mating face. An upright one's are over their
+/// pads; those of one that lies on its board bend over, so the row farthest back is the highest.
+fn contacts(seat: &Seat, board: &OnBoard) -> BTreeMap<String, Vec3> {
+    let pads: Vec<_> = board.pads.iter().filter(|p| takes_cavity(&p.pin)).collect();
+    let [px, py, pz] = seat.point_mm;
+    let [nx, ny, nz] = seat.normal;
+    let lies = nz.abs() < 0.5;
+    let behind = |p: &Pad| (px - p.x) * nx + (py - p.y) * ny;
+    let (near, far) = pads
+        .iter()
+        .map(|p| behind(p))
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), d| {
+            (low.min(d), high.max(d))
+        });
+    let up = if board.bottom { -1.0 } else { 1.0 };
+    pads.iter()
+        .map(|p| {
+            let at = if lies {
+                let back = behind(p);
+                let height = back - f64::midpoint(near, far);
+                [p.x + nx * back, p.y + ny * back, pz + up * height]
+            } else {
+                [p.x, p.y, pz]
+            };
+            (p.pin.clone(), at)
+        })
+        .collect()
+}
+
+impl Seat {
+    /// With the contacts that have a wire, which are all a harness needs.
+    pub(super) fn of(mut self, pins: &[EndPin]) -> Self {
+        self.pins.retain(|number, _| {
+            pins.iter()
+                .any(|p| p.number == *number && !p.wires.is_empty())
+        });
+        self
     }
 }
