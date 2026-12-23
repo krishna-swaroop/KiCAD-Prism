@@ -75572,6 +75572,18 @@
               "title": "Label Size",
               "type": "string"
             }
+          },
+          {
+            "description": "Draw `drawing.pdf` as Layout shows it with To scale on, each bundle in proportion to its length.",
+            "in": "query",
+            "name": "to_scale",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Draw `drawing.pdf` as Layout shows it with To scale on, each bundle in proportion to its length.",
+              "title": "To Scale",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {

@@ -178,7 +178,7 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
               <PrintMenu harness={harness.id} source={source} blocked={unknown.length > 0 || !harness.bundles.length} />
             </>
           ) : null}
-          <OutputsMenu harness={harness.id} source={source} />
+          <OutputsMenu harness={harness.id} source={source} toScale={tab === "layout" && toScale} />
         </div>
       </HarnessBar>
       {wiring ? canvas : tab === "layout" ? (

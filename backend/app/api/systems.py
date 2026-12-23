@@ -805,6 +805,7 @@ def get_harness_output(
     paper: Literal["a4", "a3", "single"] = Query(default="a4", description="What `formboard.pdf` prints on: sheets to join, or a single one as large as the harness."),
     label: list[Literal["connectors", "bundles", "wires"]] = Query(default=["connectors", "bundles"], description="What the labels files hold labels for."),
     label_size: Literal["small", "large"] = Query(default="small", description="The A4 label sheet of `labels.pdf`: 65 of 38.1 × 21.2 mm, or 21 of 63.5 × 38.1 mm."),
+    to_scale: bool = Query(default=False, description="Draw `drawing.pdf` as Layout shows it with To scale on, each bundle in proportion to its length."),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
     """The drawing holds the layout and every table, `formboard.pdf` the harness at 1:1, and the CSV files one table each;
@@ -843,7 +844,7 @@ def get_harness_output(
         if stem == "continuity":
             body = harness_continuity.pdf(harness, title)
         else:
-            body = harness_drawing.pdf(harness, layout, title) if stem == "drawing" else harness_formboard.pdf(harness, layout, title, paper)
+            body = harness_drawing.pdf(harness, layout, title, to_scale) if stem == "drawing" else harness_formboard.pdf(harness, layout, title, paper)
         media = "application/pdf"
     else:
         columns, rows = harness_outputs.TABLES[output]

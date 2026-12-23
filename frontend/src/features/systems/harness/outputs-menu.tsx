@@ -28,14 +28,14 @@ export interface OutputSource {
 }
 
 /** A harness's files, or without one the system's BOM, from the last revision and from the working copy when that differs. */
-export function OutputsMenu({ harness, source }: { harness: string | null; source: OutputSource }) {
+export function OutputsMenu({ harness, source, toScale = false }: { harness: string | null; source: OutputSource; /** Draw the harness as it is on screen, to scale. */ toScale?: boolean }) {
   const [busy, setBusy] = useState(false);
   /** What to print labels from; undefined while nobody is. */
   const [labelling, setLabelling] = useState<number | null>();
   const { systemId, revision, edited, unsaved } = source;
   const get = async (file: HarnessOutput, from: number | null) => {
     setBusy(true);
-    try { await downloadHarnessOutput(systemId, harness, file, from); } catch (error) { toast.error((error as Error).message); } finally { setBusy(false); }
+    try { await downloadHarnessOutput(systemId, harness, file, from, toScale && file === "drawing.pdf" ? { to_scale: true } : {}); } catch (error) { toast.error((error as Error).message); } finally { setBusy(false); }
   };
   const group = (label: string, from: number | null, disabled = false) => (
     <DropdownMenuGroup aria-label={label}>

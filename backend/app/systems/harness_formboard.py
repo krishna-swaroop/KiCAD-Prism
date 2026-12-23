@@ -11,7 +11,6 @@ make every place past it wrong, so nothing is printed until all have one.
 from __future__ import annotations
 
 import math
-from collections import defaultdict
 from dataclasses import dataclass, replace
 from typing import Any, Mapping
 
@@ -19,13 +18,11 @@ from app.core import errors
 from app.release_studio.documents.layout import Line, Polyline, Sheet, SheetBuilder, Text, text_width
 from app.release_studio.documents.pdf import render_pdf_pages
 from app.release_studio.documents.style import INK, MUTED
-from app.systems.harness_drawing import Point, Title, _places, _text, _unit, draw_harness
+from app.systems.harness_drawing import Point, Title, _text, draw_harness, lay
 
 #: Paper as width and height, upright. ``None`` is one sheet as large as the harness, for a plotter.
 PAPERS: dict[str, tuple[float, float] | None] = {"a4": (210.0, 297.0), "a3": (297.0, 420.0), "single": None}
 
-#: Millimetres between assemblies, which lie one under another.
-_APART = 60.0
 #: Millimetres of paper per symbol unit. A bundle's unit is a quarter of its diameter, so bundles print at size.
 _SYMBOL = 0.25
 #: Most printers leave the first out; the second carries the ruler; the third is shared with the next sheet.
@@ -59,33 +56,6 @@ class _Page(Sheet):
         return self.paper[1]
 
 
-def lay(h: Mapping[str, Any], layout: Mapping[str, Any]) -> dict[str, Point]:
-    """Where everything lies, in millimetres; mirrors ``lay`` in ``formboard.ts``."""
-    drawn = {key: place.at for key, place in _places(layout, h).items()}
-    legs: dict[str, list[tuple[str, float, float]]] = defaultdict(list)
-    for b in h["bundles"]:
-        p, q = drawn[b["a"]], drawn[b["b"]]
-        own = (layout.get(f"{h['id']}/{b['id']}") or {}).get("turn")
-        turn = math.atan2(q[1] - p[1], q[0] - p[0]) if own is None else math.radians(own)
-        legs[b["a"]].append((b["b"], turn, b["lengthMm"]))
-        legs[b["b"]].append((b["a"], turn, -b["lengthMm"]))
-    out: dict[str, Point] = {}
-    top = 0.0
-    for start in drawn:
-        if start in out:
-            continue
-        mine, waiting = {start: (0.0, 0.0)}, [start]
-        for here in waiting:
-            for far, turn, length in legs[here]:
-                if far not in mine:
-                    mine[far] = (mine[here][0] + math.cos(turn) * length, mine[here][1] + math.sin(turn) * length)
-                    waiting.append(far)
-        left, high = min(x for x, _ in mine.values()), min(y for _, y in mine.values())
-        out |= {key: (x - left, y - high + top) for key, (x, y) in mine.items()}
-        top += max(y for _, y in mine.values()) - high + _APART
-    return out
-
-
 def _girth(b: Mapping[str, Any]) -> float:
     return max(1.0, b.get("diameterMm") or 1.7 * math.sqrt(max(1, len(b["wires"])))) / _SYMBOL
 
@@ -101,19 +71,8 @@ def _drawn(h: Mapping[str, Any], layout: Mapping[str, Any]) -> tuple[list[Any], 
     unknown = [b["designator"] for b in h["bundles"] if b.get("lengthMm") is None]
     if unknown:
         raise FormboardBlocked(f"{_listed(unknown)} {'has' if len(unknown) == 1 else 'have'} no length")
-    flat = lay(h, layout)
-    at = {key: (x + _ROOM, y + _ROOM) for key, (x, y) in flat.items()}
-    ways: dict[str, list[Point]] = defaultdict(list)
-    for b in h["bundles"]:
-        for here, far in ((b["a"], b["b"]), (b["b"], b["a"])):
-            way = _unit(at[far][0] - at[here][0], at[far][1] - at[here][1])
-            if way:
-                ways[here].append(way)
-    places = {}
-    for key, place in _places(layout, h).items():
-        mine = ways[key]
-        way = (mine[0] if mine else None) if place.node else _unit(sum(w[0] for w in mine), sum(w[1] for w in mine))
-        places[key] = replace(place, at=at[key], way=way or (1.0, 0.0))
+    places = {key: replace(p, at=(p.at[0] + _ROOM, p.at[1] + _ROOM)) for key, p in lay(h, layout).items()}
+    at = {key: p.at for key, p in places.items()}
     builder = SheetBuilder("board", h["name"], "A4")
     draw_harness(builder, h, places, at, _SYMBOL, _girth)
     # The exact point a length is measured to, over whatever is drawn there.

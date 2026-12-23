@@ -34,8 +34,23 @@ def crosses(sheet) -> set[tuple[float, float]]:
 
 class FormboardTests(unittest.TestCase):
     def test_it_lies_as_it_does_on_screen(self) -> None:
-        found = formboard.lay(SHARED["harness"], SHARED["layout"])
+        found = {key: place.at for key, place in formboard.lay(SHARED["harness"], SHARED["layout"]).items()}
         self.assertEqual({k: [round(v, 3) for v in at] for k, at in found.items()}, SHARED["places"])
+
+    def test_the_drawing_is_as_layout_shows_it_with_to_scale_on(self) -> None:
+        def runs(scaled: bool) -> list[float]:
+            h = harness(b1=100.0, b2=300.0)
+            places = drawing._to_scale(h, {}) if scaled else drawing._places({}, h)
+            return [math.dist(places[b["a"]].at, places[b["b"]].at) for b in h["bundles"][:2]]
+
+        short, long = runs(True)
+        self.assertAlmostEqual(long / short, 3)
+        self.assertNotAlmostEqual(runs(False)[1] / runs(False)[0], 3)
+        # One without a length is drawn in the middle of the others, and the sheet says so.
+        h = harness(b1=100.0, b2=300.0)
+        del h["bundles"][1]["lengthMm"]
+        self.assertIn("Not in proportion, having no length: B2.", drawing._notes(h, True))
+        self.assertTrue(drawing._formboard(h, {}, True).build().elements)
 
     def test_one_sheet_holds_every_length_at_size(self) -> None:
         (sheet,) = formboard.sheets(harness(), {}, TITLE, "single")

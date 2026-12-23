@@ -263,7 +263,7 @@ export interface EndPin {
   plug: string | null;
 }
 /** Where a connector is in 3D, and what says so. */
-export interface Seat { pointMm: [number, number, number]; normal: [number, number, number]; source: "catalog" | "marked" | "pads" }
+export interface Seat { pointMm: [number, number, number]; normal: [number, number, number]; source: "catalog" | "marked" | "body" | "pads" }
 export interface ViewEnd extends HarnessEnd { /** Null while nothing says where it is. */ at: Seat | null; designator: string; name: string | null; assembly: number; pins: EndPin[]; proposedParts: ViewPart[]; /** What a device's maker lists for its mating part, while none is chosen. */ proposedContacts: ViewPart[]; proposedBackshell: ViewPart | null }
 export interface ViewNode extends HarnessNode { designator: string; assembly: number }
 export interface ViewBundle extends Bundle { designator: string; wires: string[]; diameterMm: number | null; minBendMm: number | null }
@@ -590,13 +590,13 @@ export function connectionName(id: string): string {
 /** Sheets to join, or one as large as the harness. */
 export type FormboardPaper = "a4" | "a3" | "single";
 export type LabelKind = "connectors" | "bundles" | "wires";
-export interface OutputOptions { paper?: FormboardPaper; label?: LabelKind[]; label_size?: "small" | "large" }
+export interface OutputOptions { paper?: FormboardPaper; label?: LabelKind[]; label_size?: "small" | "large"; to_scale?: boolean }
 export type HarnessOutput = "drawing.pdf" | "formboard.pdf" | "labels.pdf" | "labels.csv" | "continuity.pdf" | "continuity.csv" | "wires.csv" | "connectors.csv" | "bom.csv" | "matings.csv";
 
 /** Save a harness's file, or without `harness` the system's: from a revision, or from the working copy as a draft. */
 export async function downloadHarnessOutput(systemId: string, harness: string | null, output: HarnessOutput, revision: number | null, options: OutputOptions = {}): Promise<void> {
   const query = new URLSearchParams(revision === null ? {} : { revision: String(revision) });
-  for (const [key, value] of Object.entries(options)) for (const one of [value].flat()) query.append(key, one);
+  for (const [key, value] of Object.entries(options)) for (const one of [value].flat()) query.append(key, String(one));
   const response = await fetchChecked(`/api/systems/${encodeURIComponent(systemId)}${harness === null ? "" : `/harnesses/${encodeURIComponent(harness)}`}/${output}${query.size ? `?${query}` : ""}`);
   const href = URL.createObjectURL(await response.blob());
   const anchor = window.document.createElement("a");

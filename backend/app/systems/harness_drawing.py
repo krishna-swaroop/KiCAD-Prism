@@ -33,6 +33,8 @@ _WARN = "#b42318"
 _TABLE_SIZE = "A3"
 #: Millimetres of paper per layout unit: sheets grow until the drawing is at least the first, symbols stop at the second.
 _LEAST, _MOST = 0.17, 0.3
+#: Millimetres between assemblies at true lengths, which lie one under another.
+_APART = 60.0
 #: Room round the outermost places for their labels.
 _SIDE, _ENDS = 42.0, 26.0
 _GAP = 7.0
@@ -109,6 +111,50 @@ def _places(layout: Mapping[str, Any], h: Mapping[str, Any]) -> dict[str, _Place
         along = (mine[0] if mine else None) if key in nodes else _unit(sum(w[0] for w in mine), sum(w[1] for w in mine))
         out[key] = _Place(key, (x, y), along or _unit(middle[0] - x, middle[1] - y) or (1.0, 0.0), ends.get(key), nodes.get(key))
     return out
+
+
+def lay(h: Mapping[str, Any], layout: Mapping[str, Any], unknown: float | None = None) -> dict[str, _Place]:
+    """Where everything lies at the bundles' true lengths, in millimetres, one without a length being ``unknown`` long;
+    mirrors ``lay`` in ``formboard.ts``."""
+    drawn = _places(layout, h)
+    legs: dict[str, list[tuple[str, float, float]]] = defaultdict(list)
+    for b in h["bundles"]:
+        p, q = drawn[b["a"]].at, drawn[b["b"]].at
+        own = (layout.get(f"{h['id']}/{b['id']}") or {}).get("turn")
+        turn = math.atan2(q[1] - p[1], q[0] - p[0]) if own is None else math.radians(own)
+        length = b["lengthMm"] if b.get("lengthMm") is not None else unknown
+        if length is None:
+            raise ValueError(f"{b['designator']} has no length")
+        legs[b["a"]].append((b["b"], turn, length))
+        legs[b["b"]].append((b["a"], turn, -length))
+    at: dict[str, Point] = {}
+    top = 0.0
+    for start in drawn:
+        if start in at:
+            continue
+        mine, waiting = {start: (0.0, 0.0)}, [start]
+        for here in waiting:
+            for far, turn, length in legs[here]:
+                if far not in mine:
+                    mine[far] = (mine[here][0] + math.cos(turn) * length, mine[here][1] + math.sin(turn) * length)
+                    waiting.append(far)
+        left, high = min(x for x, _ in mine.values()), min(y for _, y in mine.values())
+        at |= {key: (x - left, y - high + top) for key, (x, y) in mine.items()}
+        top += max(y for _, y in mine.values()) - high + _APART
+    out = {}
+    for key, place in drawn.items():
+        ways = [way for far, _, _ in legs[key] if (way := _unit(at[far][0] - at[key][0], at[far][1] - at[key][1]))]
+        way = (ways[0] if ways else None) if place.node else _unit(sum(w[0] for w in ways), sum(w[1] for w in ways))
+        out[key] = replace(place, at=at[key], way=way or (1.0, 0.0))
+    return out
+
+
+def _to_scale(h: Mapping[str, Any], layout: Mapping[str, Any]) -> dict[str, _Place]:
+    """The Layout view with To scale on, in its units; mirrors ``board`` in ``formboard.ts``."""
+    known = sorted(b["lengthMm"] for b in h["bundles"] if b.get("lengthMm"))
+    middling = known[len(known) // 2] if known else 100.0
+    unit = 200 / middling
+    return {key: replace(p, at=(p.at[0] * unit, p.at[1] * unit)) for key, p in lay(h, layout, middling).items()}
 
 
 def _half(end: Mapping[str, Any]) -> float:
@@ -271,9 +317,12 @@ def _along(builder: SheetBuilder, a: Point, b: Point, half: float, words: tuple[
                          anchor="middle", rotation=angle, colour=colour)
 
 
-def _notes(h: Mapping[str, Any]) -> list[str]:
+def _notes(h: Mapping[str, Any], scaled: bool) -> list[str]:
     given = h["defaults"]
-    out = ["Not to scale. Lengths are in millimetres."]
+    out = [f"{'Bundles are drawn in proportion to their lengths' if scaled else 'Not to scale'}. Lengths are in millimetres."]
+    unknown = [b["designator"] for b in h["bundles"] if b.get("lengthMm") is None] if scaled else []
+    if unknown:
+        out.append(f"Not in proportion, having no length: {', '.join(unknown)}.")
     if any(b.get("lengthMm") is None for b in h["bundles"]) or any(w.get("cutMm") is None for w in h["wires"]):
         out.append("Some lengths are unknown. Do not cut wire from this drawing until they are given.")
     if given.get("endAllowanceMm"):
@@ -365,11 +414,11 @@ def draw_harness(builder: SheetBuilder, h: Mapping[str, Any], places: Mapping[st
         _write(builder, spot, lines, up=up)
 
 
-def _formboard(h: Mapping[str, Any], layout: Mapping[str, Any]) -> SheetBuilder:
-    places = _places(layout, h)
+def _formboard(h: Mapping[str, Any], layout: Mapping[str, Any], scaled: bool) -> SheetBuilder:
+    places = _to_scale(h, layout) if scaled else _places(layout, h)
     xs, ys = [p.at[0] for p in places.values()] or [0.0], [p.at[1] for p in places.values()] or [0.0]
     span = max(max(xs) - min(xs), 1.0), max(max(ys) - min(ys), 1.0)
-    notes = _notes(h)
+    notes = _notes(h, scaled)
     for size in ("A3", "A2", "A1"):
         body = body_rect(size)
         scale = min((body.width - 2 * _SIDE) / span[0], (body.height - 2 * _ENDS) / span[1], _MOST)
@@ -524,15 +573,15 @@ def _finish(builder: SheetBuilder, index: int, count: int, h: Mapping[str, Any],
     return replace(sheet, elements=(*shell, *sheet.elements))
 
 
-def sheets(h: Mapping[str, Any], layout: Mapping[str, Any], title: Title) -> list[Sheet]:
+def sheets(h: Mapping[str, Any], layout: Mapping[str, Any], title: Title, scaled: bool = False) -> list[Sheet]:
     h = {**h, "designator": h["id"].upper()}
     tables = [*_connector_tables(h), *_inner_table(h), *([_wire_table(h)] if h["wires"] else []), *_cable_table(h), *_bundle_table(h), *_mating_table(h), *_bom_table(h)]
-    drawn = [_formboard(h, layout), *_table_sheets(tables, h["name"])]
+    drawn = [_formboard(h, layout, scaled), *_table_sheets(tables, h["name"])]
     return [_finish(builder, i, len(drawn), h, title) for i, builder in enumerate(drawn, 1)]
 
 
-def pdf(h: Mapping[str, Any], layout: Mapping[str, Any], title: Title) -> bytes:
-    return render_pdf_pages(sheets(h, layout, title))
+def pdf(h: Mapping[str, Any], layout: Mapping[str, Any], title: Title, scaled: bool = False) -> bytes:
+    return render_pdf_pages(sheets(h, layout, title, scaled))
 
 
 __all__ = ["Title", "draw_harness", "pdf", "sheets"]
