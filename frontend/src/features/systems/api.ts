@@ -580,7 +580,7 @@ export function connectionName(id: string): string {
 export type FormboardPaper = "a4" | "a3" | "single";
 export type LabelKind = "connectors" | "bundles" | "wires";
 export interface OutputOptions { paper?: FormboardPaper; label?: LabelKind[]; label_size?: "small" | "large" }
-export type HarnessOutput = "drawing.pdf" | "formboard.pdf" | "labels.pdf" | "labels.csv" | "wires.csv" | "connectors.csv" | "bom.csv" | "matings.csv";
+export type HarnessOutput = "drawing.pdf" | "formboard.pdf" | "labels.pdf" | "labels.csv" | "continuity.pdf" | "continuity.csv" | "wires.csv" | "connectors.csv" | "bom.csv" | "matings.csv";
 
 /** Save a harness's file, or without `harness` the system's: from a revision, or from the working copy as a draft. */
 export async function downloadHarnessOutput(systemId: string, harness: string | null, output: HarnessOutput, revision: number | null, options: OutputOptions = {}): Promise<void> {

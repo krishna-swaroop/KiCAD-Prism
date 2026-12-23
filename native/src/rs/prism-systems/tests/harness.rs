@@ -910,3 +910,84 @@ fn a_wire_between_pins_with_no_net_carries_none() {
     let after = view(&done(&base(), &json!([add("wires", &wire)])));
     assert_eq!(after.harnesses[0].wires[0].signal, None);
 }
+
+/// Each net's points, as `c1 2` or `c1 shell`, and its wires.
+fn checked(doc: &Value) -> Vec<(Vec<String>, String)> {
+    let found = view(doc);
+    let nets = &found.harnesses[0].continuity.nets;
+    nets.iter()
+        .map(|net| {
+            let points = net.points.iter().map(|p| {
+                let place = p.cavity.as_deref().or(p.wire.as_deref());
+                format!("{} {}", p.at, place.unwrap_or("shell"))
+            });
+            (points.collect(), net.wires.join(" "))
+        })
+        .collect()
+}
+
+#[test]
+fn a_tester_finds_each_net_joined_through_splices_and_shells() {
+    let doc = done(
+        &wired(),
+        &json!([
+            add("ends", &json!([{ "kind": "lead" }])),
+            add("nodes", &json!([{ "kind": "splice" }])),
+            { "op": "remove-harness-items", "harness": "h1", "list": "wires", "ids": ["w1", "w2"] },
+            add("cables", &json!([{ "kind": "cable", "shielded": true }])),
+            add("wires", &json!([
+                { "a": { "at": "c2", "land": "backshell" }, "b": { "at": "c1", "land": "backshell" }, "cable": "cb1", "core": "S" },
+                { "a": { "at": "s1" }, "b": cav("c2", "1") },
+                { "a": { "at": "s1" }, "b": cav("c1", "1") },
+                { "a": { "at": "s1" }, "b": { "at": "t1" } },
+                { "a": cav("c1", "2"), "b": { "at": "c2", "land": "open" } }
+            ]))
+        ]),
+    );
+    let net = |points: &[&str], wires: &str| {
+        let points = points.iter().map(|p| (*p).to_owned()).collect();
+        (points, wires.to_owned())
+    };
+    assert_eq!(
+        checked(&doc),
+        [
+            net(&["c1 1", "c2 1", "t1 w8"], "w6 w7 w8"),
+            net(&["c1 2"], "w9"),
+            net(&["c1 3", "c2 3"], "w3"),
+            net(&["c1 4", "c2 4"], "w4"),
+            net(&["c1 shell", "c2 shell"], "w5"),
+        ]
+    );
+}
+
+#[test]
+fn a_tester_reads_a_part_between_the_nets_on_its_sides() {
+    let doc = done(
+        &wired(),
+        &json!([
+            { "op": "remove-harness-items", "harness": "h1", "list": "wires", "ids": ["w1", "w2"] },
+            add("nodes", &json!([{ "kind": "resistor", "value": "120R" }, { "kind": "diode" }])),
+            add("wires", &json!([
+                { "a": cav("c1", "1"), "b": cav("r1", "1") },
+                { "a": cav("r1", "2"), "b": cav("d1", "a") }
+            ]))
+        ]),
+    );
+    let found = view(&doc);
+    let checks = &found.harnesses[0].continuity;
+    assert_eq!(checks.parts[0].id, "r1");
+    // What is between the parts is a net no probe reaches.
+    assert_eq!(checks.parts[0].nets, [Some(0), Some(3)]);
+    assert_eq!(checks.parts[1].nets, [Some(3), None]);
+    assert!(checks.nets[3].points.is_empty());
+}
+
+#[test]
+fn the_halves_of_a_patch_connector_are_apart_until_plugged_in() {
+    let found = view(&patched());
+    for harness in &found.harnesses {
+        for net in &harness.continuity.nets {
+            assert_eq!(net.points.len(), 2, "{:?}", net);
+        }
+    }
+}

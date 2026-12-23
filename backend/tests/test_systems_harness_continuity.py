@@ -1,0 +1,73 @@
+"""The continuity checklist: every reading a tester makes, and what it should be."""
+
+from __future__ import annotations
+
+import unittest
+from unittest.mock import patch
+
+from app.release_studio.documents.layout import Text
+from app.systems import harness_continuity as continuity, harness_drawing as drawing
+from tests.test_systems_harness_outputs import _elements, _end, _pin, _wire, harness
+
+
+def point(at: str, cavity: str | None = None, **rest) -> dict:
+    return {"at": at, "cavity": cavity, "land": None, "wire": None, **rest}
+
+
+def checked(**changes) -> dict:
+    """``harness()``: pin 1 of C1, pin 7 of C2 and C1's shell are one net through the splice."""
+    nets = [{"points": [point("c1", "1"), point("c1", land="backshell"), point("c2", "7")], "wires": ["w1", "w2", "w3"]}]
+    return {**harness(), "continuity": {"nets": nets, "parts": []}, **changes}
+
+
+def parted(*parts: tuple[str, str, str | None]) -> dict:
+    """A 9-pin connector with a net on pins 1 and 2 at each end, and ``parts`` between the two."""
+    pins = [_pin(str(n), wires=[f"w{n}"] if n < 3 else []) for n in range(1, 10)]
+    return checked(ends=[_end("c1", "A J1", pins)], bundles=[], cables=[], bom=[],
+                  nodes=[{"id": i, "designator": i.upper(), "kind": kind, "value": value, "assembly": 1} for i, kind, value in parts],
+                  wires=[_wire("w1", {"at": "c1", "cavity": "1"}, {"at": "r1", "cavity": "1"}, signal="CAN_P"),
+                         _wire("w2", {"at": "c1", "cavity": "2"}, {"at": "r1", "cavity": "2"}, signal="CAN_N")],
+                  continuity={"nets": [{"points": [point("c1", "1")], "wires": ["w1"]}, {"points": [point("c1", "2")], "wires": ["w2"]}],
+                              "parts": [{"id": i, "nets": [0, 1]} for i, *_ in parts]})
+
+
+class ContinuityTests(unittest.TestCase):
+    def test_a_net_is_read_from_one_point_to_each_other(self) -> None:
+        found = [r for r in continuity.rows(checked()) if r["check"] == "Continuity"]
+        self.assertEqual([(r["from"], r["from_pin"], r["to"], r["to_pin"], r["signal"]) for r in found],
+                         [("C1", "1", "C1", "Backshell", "+3V3"), ("C1", "1", "C2", "7", "+3V3")])
+        self.assertEqual(found[0]["wires"], ["W1", "W2", "W3"])
+
+    def test_a_part_says_what_it_reads_and_where_its_nets_are_not_open(self) -> None:
+        found = continuity.rows(parted(("r1", "resistor", "120R")))
+        self.assertEqual([(r["number"], r["check"], r["expect"]) for r in found],
+                         [(1, "Part", "R1: 120R"), (2, "Isolation", "Open, but for R1 120R"), (3, "Isolation", "Open, but for R1 120R"),
+                          (4, "Empty pins", "Open")])
+        self.assertEqual(found[-1]["from_pin"], "3–9")
+
+    def test_parts_side_by_side_name_each_other(self) -> None:
+        first, second, *_ = continuity.rows(parted(("r1", "resistor", None), ("d1", "diode", None)))
+        self.assertEqual(first["expect"], "R1: value not set, with D1 across it")
+        self.assertEqual(second["expect"], "D1: conducts this way only, with R1 across it")
+
+    def test_pins_are_run_together_only_when_they_count_up(self) -> None:
+        self.assertEqual(continuity._runs(["1", "2", "4", "5", "6", "A", "B", "9"]), "1, 2, 4–6, A, B, 9")
+        self.assertEqual(continuity._runs(["A08", "A09", "A10", "B11", "B12", "B13", "B2"]), "A08–A10, B11–B13, B2")
+
+    def test_the_checklist_has_every_check_and_room_to_write(self) -> None:
+        with (patch("app.release_studio.documents.worksheet._drawing_sheet_elements", _elements),
+              patch("app.release_studio.documents.worksheet.prism_kicad_generator_digest", lambda: "")):
+            title = drawing.Title(system="Sat", revision=3, date="2026-12-23", file="x.pdf")
+            words = [e.value for s in continuity.sheets(parted(("r1", "resistor", "120R")), title) for e in s.elements if isinstance(e, Text)]
+        for word in ("SERIAL NUMBER", "READING", "OK", "3–9"):
+            self.assertIn(word, words)
+
+    def test_an_older_revision_says_to_export_again(self) -> None:
+        with self.assertRaises(continuity.NoChecks):
+            continuity.rows(harness())
+        with self.assertRaises(continuity.NothingToCheck):
+            continuity.rows(checked(wires=[]))
+
+
+if __name__ == "__main__":
+    unittest.main()

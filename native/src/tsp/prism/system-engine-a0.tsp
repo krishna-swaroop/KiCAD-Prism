@@ -1765,6 +1765,51 @@ model SystemHarness {
 
   /** What to buy and cut, in order of first use. */
   bom: SystemHarnessBomLine[];
+
+  /** What a continuity tester should find on it by itself. */
+  continuity: SystemHarnessContinuity;
+}
+
+/** A harness as a tester should find it, with nothing plugged in: each net joined, and open to every other but through a part. */
+model SystemHarnessContinuity {
+  /** What its wires join, in the order of its ends; those no probe reaches come last. */
+  nets: SystemNetCheck[];
+
+  /** Its resistors and diodes, in document order. */
+  parts: SystemPartCheck[];
+}
+
+/** Points the harness's own wires join. */
+model SystemNetCheck {
+  /** Where a probe reaches it, in the order of the ends and their pins; empty when it is all inside the harness. */
+  points: SystemTestPoint[];
+
+  /** The ids of its wires, in document order. */
+  wires: string[];
+}
+
+/** Where a probe goes. */
+model SystemTestPoint {
+  /** The id of the harness end. */
+  at: string;
+
+  /** The cavity; null on a terminal, a lead or the backshell. */
+  cavity: string | null;
+
+  /** `backshell` when it is there; null in a cavity, on a terminal or on a lead. */
+  land: SystemHarnessLand | null;
+
+  /** On a lead, the wire to probe; null elsewhere. */
+  wire: string | null;
+}
+
+/** A resistor or diode between two nets. */
+model SystemPartCheck {
+  /** The node's id. */
+  id: string;
+
+  /** Two nets, as their places in `nets`, in the order of its sides: `1` then `2`, or `a` then `k`. Null where no wire is. */
+  nets: (Count | null)[];
 }
 
 /** Why two connectors are suggested as a mate. */

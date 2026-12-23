@@ -3021,6 +3021,7 @@ pub struct SystemFindingsDelta {
 ///    "bom",
 ///    "bundles",
 ///    "cables",
+///    "continuity",
 ///    "defaults",
 ///    "ends",
 ///    "id",
@@ -3051,6 +3052,10 @@ pub struct SystemFindingsDelta {
 ///      "items": {
 ///        "$ref": "#/$defs/SystemCable"
 ///      }
+///    },
+///    "continuity": {
+///      "description": "What a continuity tester should find on it by itself.",
+///      "$ref": "#/$defs/SystemHarnessContinuity"
 ///    },
 ///    "defaults": {
 ///      "description": "What its wires and bundles take unless they say otherwise.",
@@ -3129,6 +3134,8 @@ pub struct SystemHarness {
     pub proposed: ::std::vec::Vec<SystemProposedWire>,
     ///What to buy and cut, in order of first use.
     pub bom: ::std::vec::Vec<SystemHarnessBomLine>,
+    ///What a continuity tester should find on it by itself.
+    pub continuity: SystemHarnessContinuity,
 }
 ///One thing to buy or cut.
 ///
@@ -3401,6 +3408,46 @@ impl ::std::default::Default for SystemHarnessCavity {
             seal: Default::default(),
         }
     }
+}
+///A harness as a tester should find it, with nothing plugged in: each net joined, and open to every other but through a part.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A harness as a tester should find it, with nothing plugged in: each net joined, and open to every other but through a part.",
+///  "type": "object",
+///  "required": [
+///    "nets",
+///    "parts"
+///  ],
+///  "properties": {
+///    "nets": {
+///      "description": "What its wires join, in the order of its ends; those no probe reaches come last.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemNetCheck"
+///      }
+///    },
+///    "parts": {
+///      "description": "Its resistors and diodes, in document order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemPartCheck"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemHarnessContinuity {
+    ///What its wires join, in the order of its ends; those no probe reaches come last.
+    pub nets: ::std::vec::Vec<SystemNetCheck>,
+    ///Its resistors and diodes, in document order.
+    pub parts: ::std::vec::Vec<SystemPartCheck>,
 }
 ///What a wire or bundle that does not say otherwise takes. An absent field is unset.
 ///
@@ -4853,6 +4900,46 @@ pub struct SystemNetAgreement {
     ///Pin pairs with a net on both sides.
     pub compared: i64,
 }
+///Points the harness's own wires join.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Points the harness's own wires join.",
+///  "type": "object",
+///  "required": [
+///    "points",
+///    "wires"
+///  ],
+///  "properties": {
+///    "points": {
+///      "description": "Where a probe reaches it, in the order of the ends and their pins; empty when it is all inside the harness.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemTestPoint"
+///      }
+///    },
+///    "wires": {
+///      "description": "The ids of its wires, in document order.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemNetCheck {
+    ///Where a probe reaches it, in the order of the ends and their pins; empty when it is all inside the harness.
+    pub points: ::std::vec::Vec<SystemTestPoint>,
+    ///The ids of its wires, in document order.
+    pub wires: ::std::vec::Vec<::std::string::String>,
+}
 ///Net counts before and after.
 ///
 /// <details><summary>JSON schema</summary>
@@ -5211,6 +5298,50 @@ pub struct SystemPairData {
     ///Pin map; the keys are A's pins, in the catalog's order. Null when there is none.
     #[serde(rename = "pinMap")]
     pub pin_map: ::std::option::Option<RecordString>,
+}
+///A resistor or diode between two nets.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A resistor or diode between two nets.",
+///  "type": "object",
+///  "required": [
+///    "id",
+///    "nets"
+///  ],
+///  "properties": {
+///    "id": {
+///      "description": "The node's id.",
+///      "type": "string"
+///    },
+///    "nets": {
+///      "description": "Two nets, as their places in `nets`, in the order of its sides: `1` then `2`, or `a` then `k`. Null where no wire is.",
+///      "type": "array",
+///      "items": {
+///        "oneOf": [
+///          {
+///            "$ref": "#/$defs/Count"
+///          },
+///          {
+///            "type": "null"
+///          }
+///        ]
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemPartCheck {
+    ///The node's id.
+    pub id: ::std::string::String,
+    ///Two nets, as their places in `nets`, in the order of its sides: `1` then `2`, or `a` then `k`. Null where no wire is.
+    pub nets: ::std::vec::Vec<::std::option::Option<Count>>,
 }
 ///A catalog part as a connector names it.
 ///
@@ -7151,6 +7282,75 @@ pub struct SystemSubportSuggestion {
     pub nets: ::std::vec::Vec<::std::string::String>,
     ///The op that stores it.
     pub accept: SystemSubportAccept,
+}
+///Where a probe goes.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Where a probe goes.",
+///  "type": "object",
+///  "required": [
+///    "at",
+///    "cavity",
+///    "land",
+///    "wire"
+///  ],
+///  "properties": {
+///    "at": {
+///      "description": "The id of the harness end.",
+///      "type": "string"
+///    },
+///    "cavity": {
+///      "description": "The cavity; null on a terminal, a lead or the backshell.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "land": {
+///      "description": "`backshell` when it is there; null in a cavity, on a terminal or on a lead.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemHarnessLand"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "wire": {
+///      "description": "On a lead, the wire to probe; null elsewhere.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemTestPoint {
+    ///The id of the harness end.
+    pub at: ::std::string::String,
+    ///The cavity; null on a terminal, a lead or the backshell.
+    pub cavity: ::std::option::Option<::std::string::String>,
+    ///`backshell` when it is there; null in a cavity, on a terminal or on a lead.
+    pub land: ::std::option::Option<SystemHarnessLand>,
+    ///On a lead, the wire to probe; null elsewhere.
+    pub wire: ::std::option::Option<::std::string::String>,
 }
 ///A patch connector on a link's way.
 ///

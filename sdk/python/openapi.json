@@ -75005,7 +75005,7 @@
     },
     "/api/v1/systems/{system_id}/harnesses/{harness_id}/{output}": {
       "get": {
-        "description": "The drawing holds the layout and every table, `formboard.pdf` the harness at 1:1, and the CSV files one table each;\n`matings.csv` says what plugs into what. A label carries a QR code: a wire's opens its trace, a connector's or\nbundle's the harness with it selected. A board you cannot see\nkeeps its pins and nets out, as in the view.",
+        "description": "The drawing holds the layout and every table, `formboard.pdf` the harness at 1:1, and the CSV files one table each;\n`matings.csv` says what plugs into what. The continuity files are the checks to make on the harness unplugged at every\nend: what joins, what each resistor or diode reads, and what stays open. A label carries a QR code: a wire's opens its trace, a connector's or\nbundle's the harness with it selected. A board you cannot see keeps its pins and nets out, as in the view.",
         "operationId": "get_harness_output",
         "parameters": [
           {
@@ -75036,6 +75036,8 @@
                 "formboard.pdf",
                 "labels.pdf",
                 "labels.csv",
+                "continuity.pdf",
+                "continuity.csv",
                 "wires.csv",
                 "connectors.csv",
                 "bom.csv",
@@ -75130,7 +75132,7 @@
             "description": "The file."
           },
           "404": {
-            "description": "No such system, revision or harness."
+            "description": "No such system, revision or harness, or a revision with no continuity checks (`system_continuity_not_found`)."
           },
           "409": {
             "description": "A board is still being prepared (`system_pending`). Retry."

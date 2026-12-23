@@ -3,13 +3,14 @@
 
 mod bom;
 mod checks;
+mod continuity;
 mod out;
 mod parts;
 
 pub(crate) use bom::system as system_bom;
 pub use out::{
-    BomItem, BomLine, BomUse, BundleOut, CableOut, EndOut, EndPin, HarnessOut, NodeOut,
-    ProposedWire, SystemBomLine, WireOut,
+    BomItem, BomLine, BomUse, BundleOut, CableOut, Continuity, EndOut, EndPin, HarnessOut,
+    NetCheck, NodeOut, PartCheck, ProposedWire, SystemBomLine, TestPoint, WireOut,
 };
 
 use super::findings::Findings;
@@ -267,6 +268,7 @@ fn one(
     let proposed = checks::links(work, wiring, findings);
     checks::harness(work, &ends, &wires, findings);
     let bom = bom::bom(work, &ends, &wires, shared);
+    let continuity = continuity::continuity(h, &ends);
     HarnessOut {
         id: h.id.clone(),
         name: h.name.clone(),
@@ -287,6 +289,7 @@ fn one(
         wires,
         proposed,
         bom,
+        continuity,
     }
 }
 

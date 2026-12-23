@@ -1,7 +1,7 @@
 //! A harness as the view shows it: what the document stores, and what follows from it.
 //! A stored field that is absent was not set; what the item then takes is beside it.
 
-use crate::harness::{Bundle, Cable, Defaults, HarnessEnd, Node, Wire, WireEnd};
+use crate::harness::{Bundle, Cable, Defaults, HarnessEnd, Land, Node, Wire, WireEnd};
 use crate::out::PartRef;
 use crate::patch::{Saver, Stretch};
 use serde::Serialize;
@@ -21,6 +21,40 @@ pub struct HarnessOut {
     /// Wires that could be added, for the author to accept.
     pub proposed: Vec<ProposedWire>,
     pub bom: Vec<BomLine>,
+    pub continuity: Continuity,
+}
+
+/// What a tester should find while nothing is plugged in: each net joined, and open to every
+/// other but through a part.
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+pub struct Continuity {
+    pub nets: Vec<NetCheck>,
+    pub parts: Vec<PartCheck>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+pub struct NetCheck {
+    /// Where a probe reaches it, in the ends' order.
+    pub points: Vec<TestPoint>,
+    pub wires: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct TestPoint {
+    /// The harness end.
+    pub at: String,
+    pub cavity: Option<String>,
+    pub land: Option<Land>,
+    /// On a lead, whose wires stay apart.
+    pub wire: Option<String>,
+}
+
+/// A resistor or diode, and the net on each side (`1` and `2`, or `a` and `k`), as its place in
+/// `nets`; null where no wire is.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct PartCheck {
+    pub id: String,
+    pub nets: Vec<Option<usize>>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]

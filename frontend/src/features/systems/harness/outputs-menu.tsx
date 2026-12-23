@@ -13,7 +13,8 @@ import { downloadHarnessOutput, type FormboardPaper, type HarnessOutput, type La
 const FILES: { file: HarnessOutput; name: string; kind: string }[] = [
   { file: "drawing.pdf", name: "Drawing", kind: "PDF" }, { file: "wires.csv", name: "Wire list", kind: "CSV" },
   { file: "connectors.csv", name: "Connector tables", kind: "CSV" }, { file: "bom.csv", name: "BOM", kind: "CSV" },
-  { file: "matings.csv", name: "Mating list", kind: "CSV" },
+  { file: "matings.csv", name: "Mating list", kind: "CSV" }, { file: "continuity.pdf", name: "Continuity checklist", kind: "PDF" },
+  { file: "continuity.csv", name: "Continuity checklist", kind: "CSV" },
 ];
 
 export interface OutputSource {

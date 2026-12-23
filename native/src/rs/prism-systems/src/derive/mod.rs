@@ -27,8 +27,8 @@ use crate::text::{connected, prefix, py_str, token};
 use findings::Findings;
 pub(crate) use harness::point;
 pub use harness::{
-    BomItem, BomLine, BomUse, BundleOut, CableOut, EndOut, EndPin, HarnessOut, NodeOut,
-    ProposedWire, SystemBomLine, WireOut,
+    BomItem, BomLine, BomUse, BundleOut, CableOut, Continuity, EndOut, EndPin, HarnessOut,
+    NetCheck, NodeOut, PartCheck, ProposedWire, SystemBomLine, TestPoint, WireOut,
 };
 pub(crate) use place::turned;
 use std::collections::BTreeMap;

@@ -790,14 +790,14 @@ def get_system_bom(
 
 @router.get("/{system_id}/harnesses/{harness_id}/{output}", response_class=Response, summary="Download a harness output",
             responses={200: {"content": {"application/pdf": {}, "text/csv": {}}, "description": "The file."},
-                       404: {"description": "No such system, revision or harness."},
+                       404: {"description": "No such system, revision or harness, or a revision with no continuity checks (`system_continuity_not_found`)."},
                        409: {"description": "A board is still being prepared (`system_pending`). Retry."},
                        422: {"description": "The harness cannot be printed at 1:1, usually because a bundle has no length (`system_formboard_blocked`)."}})
 def get_harness_output(
     system_id: str,
     harness_id: str,
     request: Request,
-    output: Literal["drawing.pdf", "formboard.pdf", "labels.pdf", "labels.csv", "wires.csv", "connectors.csv", "bom.csv", "matings.csv"],
+    output: Literal["drawing.pdf", "formboard.pdf", "labels.pdf", "labels.csv", "continuity.pdf", "continuity.csv", "wires.csv", "connectors.csv", "bom.csv", "matings.csv"],
     revision: int | None = Query(default=None, ge=1, description="An exported revision. Without it, the working copy, marked as a draft."),
     paper: Literal["a4", "a3", "single"] = Query(default="a4", description="What `formboard.pdf` prints on: sheets to join, or a single one as large as the harness."),
     label: list[Literal["connectors", "bundles", "wires"]] = Query(default=["connectors", "bundles"], description="What the labels files hold labels for."),
@@ -805,9 +805,9 @@ def get_harness_output(
     user: AuthenticatedUser = Depends(require_viewer),
 ):
     """The drawing holds the layout and every table, `formboard.pdf` the harness at 1:1, and the CSV files one table each;
-    `matings.csv` says what plugs into what. A label carries a QR code: a wire's opens its trace, a connector's or
-    bundle's the harness with it selected. A board you cannot see
-    keeps its pins and nets out, as in the view."""
+    `matings.csv` says what plugs into what. The continuity files are the checks to make on the harness unplugged at every
+    end: what joins, what each resistor or diode reads, and what stays open. A label carries a QR code: a wire's opens its trace, a connector's or
+    bundle's the harness with it selected. A board you cannot see keeps its pins and nets out, as in the view."""
     system, document, view, partial, note, date = _printable(user.role, system_id, revision)
     try:
         harness = harness_outputs.harness(view, harness_id)
@@ -828,12 +828,19 @@ def get_harness_output(
             body, media = harness_labels.pdf(found, label_size, f"{state} · {harness['name']}"), "application/pdf"
         else:
             body, media = harness_outputs.csv_text(harness_labels.COLUMNS, harness_labels.rows(found, harness["name"], state)), "text/csv; charset=utf-8"
+    elif output == "continuity.csv":
+        from app.systems import harness_continuity
+
+        body, media = harness_outputs.csv_text(harness_continuity.COLUMNS, harness_continuity.rows(harness)), "text/csv; charset=utf-8"
     elif kind == "pdf":
-        from app.systems import harness_drawing, harness_formboard
+        from app.systems import harness_continuity, harness_drawing, harness_formboard
 
         title = harness_drawing.Title(system=system["name"], revision=revision, date=date[:10], file=name, label=note, partial=partial)
         layout = document.get("layout") or {}
-        body = harness_drawing.pdf(harness, layout, title) if output == "drawing.pdf" else harness_formboard.pdf(harness, layout, title, paper)
+        if stem == "continuity":
+            body = harness_continuity.pdf(harness, title)
+        else:
+            body = harness_drawing.pdf(harness, layout, title) if stem == "drawing" else harness_formboard.pdf(harness, layout, title, paper)
         media = "application/pdf"
     else:
         columns, rows = harness_outputs.TABLES[output]

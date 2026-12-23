@@ -1272,6 +1272,10 @@
                         "$ref": "#/$defs/SystemHarnessBomLine"
                     },
                     "description": "What to buy and cut, in order of first use."
+                },
+                "continuity": {
+                    "$ref": "#/$defs/SystemHarnessContinuity",
+                    "description": "What a continuity tester should find on it by itself."
                 }
             },
             "required": [
@@ -1285,7 +1289,8 @@
                 "wires",
                 "cables",
                 "proposed",
-                "bom"
+                "bom",
+                "continuity"
             ],
             "unevaluatedProperties": {
                 "not": {}
@@ -3429,6 +3434,33 @@
             },
             "description": "One thing to buy or cut."
         },
+        "SystemHarnessContinuity": {
+            "type": "object",
+            "properties": {
+                "nets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemNetCheck"
+                    },
+                    "description": "What its wires join, in the order of its ends; those no probe reaches come last."
+                },
+                "parts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemPartCheck"
+                    },
+                    "description": "Its resistors and diodes, in document order."
+                }
+            },
+            "required": [
+                "nets",
+                "parts"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A harness as a tester should find it, with nothing plugged in: each net joined, and open to every other but through a part."
+        },
         "SystemPatchKind": {
             "type": "string",
             "enum": [
@@ -4494,6 +4526,64 @@
             ],
             "description": "Why a wire is proposed."
         },
+        "SystemNetCheck": {
+            "type": "object",
+            "properties": {
+                "points": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemTestPoint"
+                    },
+                    "description": "Where a probe reaches it, in the order of the ends and their pins; empty when it is all inside the harness."
+                },
+                "wires": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The ids of its wires, in document order."
+                }
+            },
+            "required": [
+                "points",
+                "wires"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Points the harness's own wires join."
+        },
+        "SystemPartCheck": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "The node's id."
+                },
+                "nets": {
+                    "type": "array",
+                    "items": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/$defs/Count"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    },
+                    "description": "Two nets, as their places in `nets`, in the order of its sides: `1` then `2`, or `a` then `k`. Null where no wire is."
+                }
+            },
+            "required": [
+                "id",
+                "nets"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A resistor or diode between two nets."
+        },
         "SystemPatchLinkPin": {
             "type": "object",
             "properties": {
@@ -4888,6 +4978,58 @@
                 "open"
             ],
             "description": "How a wire finishes at a connector without a cavity."
+        },
+        "SystemTestPoint": {
+            "type": "object",
+            "properties": {
+                "at": {
+                    "type": "string",
+                    "description": "The id of the harness end."
+                },
+                "cavity": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The cavity; null on a terminal, a lead or the backshell."
+                },
+                "land": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemHarnessLand"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "`backshell` when it is there; null in a cavity, on a terminal or on a lead."
+                },
+                "wire": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "On a lead, the wire to probe; null elsewhere."
+                }
+            },
+            "required": [
+                "at",
+                "cavity",
+                "land",
+                "wire"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Where a probe goes."
         },
         "SystemImportSelection": {
             "type": "object",

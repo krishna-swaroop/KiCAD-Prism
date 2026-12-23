@@ -331,7 +331,21 @@
                 "W1"
               ]
             }
-          ]
+          ],
+          "continuity": {
+            "nets": [
+              {
+                "points": [
+                  { "at": "c1", "cavity": "1", "land": null, "wire": null },
+                  { "at": "c2", "cavity": "1", "land": null, "wire": null }
+                ],
+                "wires": [
+                  "w1"
+                ]
+              }
+            ],
+            "parts": []
+          }
         }
       ],
       "places": [
