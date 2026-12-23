@@ -320,7 +320,7 @@ def _carried(link: dict[str, Any]) -> str:
 
 def _output(client: Any, args: argparse.Namespace) -> int:
     body = client.get_harness_output(args.system, args.harness, args.file, revision=args.revision, paper=args.paper,
-                                     label=args.label, label_size=args.label_size)
+                                     label=args.label, label_size=args.label_size, to_scale=args.to_scale)
     return _save(body, args.output, f"{args.harness}-{args.file}")
 
 
@@ -687,6 +687,7 @@ def register(commands: Any) -> None:
     output.add_argument("--paper", choices=("a4", "a3", "single"), help="what formboard.pdf prints on: sheets to join (a4), or a single one")
     output.add_argument("--label", action="append", choices=("connectors", "bundles", "wires"), help="what to print labels for; repeatable")
     output.add_argument("--label-size", choices=("small", "large"), help="the A4 label sheet: 65 (small) or 21 to a sheet")
+    output.add_argument("--to-scale", action="store_true", help="draw drawing.pdf with each bundle in proportion to its length")
     output.add_argument("-o", "--output", metavar="FILE", help="where to write it, or - for standard output")
     bom = add("bom", "Download the BOM of all a system's harnesses", _bom)
     bom.add_argument("--revision", type=int, metavar="N", help="an exported revision; without it, the working copy as a draft")
