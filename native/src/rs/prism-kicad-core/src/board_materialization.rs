@@ -58,7 +58,9 @@ use prism_kicad_contracts::generated::materialization_document::{
     MaterializationDiagnostic, MaterializationDocumentA1, MaterializationProducer,
     MaterializationScope, MaterializationSource, PathSegment, Shape2d, Stack, SurfaceOperation,
 };
-use prism_kicad_contracts::generated::materialization_request::MaterializationRequestA0;
+use prism_kicad_contracts::generated::materialization_request::{
+    MaterialProduct as RequestedProduct, MaterializationRequestA0,
+};
 use sha2::{Digest, Sha256};
 use std::fmt;
 use std::fmt::Write as _;
@@ -106,6 +108,30 @@ const IMPLEMENTED: [MaterialProduct; 7] = [
     MaterialProduct::Silkscreen,
     MaterialProduct::Components,
 ];
+
+/// The request for all of `products`, on every layer and net, limited only by
+/// what the caller passes. Built as the contract's type, so a new field stops
+/// the build of every caller instead of failing at run time.
+#[must_use]
+pub fn whole_board_request(
+    products: Vec<RequestedProduct>,
+    tile_size_nm: i64,
+    max_source_bytes: u64,
+    max_operations: u32,
+) -> MaterializationRequestA0 {
+    MaterializationRequestA0 {
+        type_: MATERIALIZATION_REQUEST_TYPE.to_owned(),
+        version: "a0".to_owned(),
+        products,
+        tile_size_nm: tile_size_nm.into(),
+        max_source_bytes: max_source_bytes.to_string(),
+        max_operations,
+        max_points: u32::MAX,
+        net_keys: Vec::new(),
+        slice_keys: Vec::new(),
+        region: None,
+    }
+}
 
 /// Identity of the board and project files, recorded in every document
 /// made from them.
