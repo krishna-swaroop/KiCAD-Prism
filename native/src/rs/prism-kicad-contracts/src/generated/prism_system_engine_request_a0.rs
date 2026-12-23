@@ -2469,6 +2469,10 @@ pub struct SystemDeviceError {
 ///    "pin"
 ///  ],
 ///  "properties": {
+///    "joined": {
+///      "description": "The device's pins with the same label, on any connector, are one net inside it; absent when it is joined to none.",
+///      "type": "string"
+///    },
 ///    "name": {
 ///      "description": "The pin name; absent when it has none.",
 ///      "type": "string"
@@ -2501,6 +2505,9 @@ pub struct SystemDevicePin {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub type_: ::std::option::Option<::std::string::String>,
+    ///The device's pins with the same label, on any connector, are one net inside it; absent when it is joined to none.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub joined: ::std::option::Option<::std::string::String>,
 }
 ///One end of a connection, sub-port or export.
 ///
@@ -5569,7 +5576,7 @@ pub struct SystemPart {
 ///  ],
 ///  "properties": {
 ///    "group": {
-///      "description": "On an export: pins with the same group share a net in the exported system. Absent elsewhere.",
+///      "description": "Pins with the same group share a net: on an export in the exported system, on a device inside it. Absent elsewhere.",
 ///      "type": "integer",
 ///      "maximum": 2147483647.0,
 ///      "minimum": 0.0
@@ -5628,7 +5635,7 @@ pub struct SystemPin {
     pub type_: ::std::option::Option<::std::string::String>,
     ///The board net; null for a device pin or an unconnected one.
     pub net: ::std::option::Option<::std::string::String>,
-    ///On an export: pins with the same group share a net in the exported system. Absent elsewhere.
+    ///Pins with the same group share a net: on an export in the exported system, on a device inside it. Absent elsewhere.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub group: ::std::option::Option<i64>,
 }

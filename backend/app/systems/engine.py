@@ -84,7 +84,7 @@ def _device_connector(connector: Mapping[str, Any]) -> dict[str, Any]:
         slim["contacts"] = [str(m) for m in connector["contacts"]]
     if connector.get("backshell"):
         slim["backshell"] = str(connector["backshell"])
-    slim["pins"] = [{"pin": str(p["pin"]), **_present(p, ("name", "type"))} for p in connector.get("pins") or []]
+    slim["pins"] = [{"pin": str(p["pin"]), **_present(p, ("name", "type", "joined"))} for p in connector.get("pins") or []]
     slim["pads"] = [{"pin": str(p["pin"]), "x": p["x"], "y": p["y"]} for p in connector.get("pads") or []]
     return slim
 

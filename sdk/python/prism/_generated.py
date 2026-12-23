@@ -2437,7 +2437,9 @@ class DevicePage(TypedDict, total=True):
 
 
 class DevicePin(TypedDict, total=False):
+    joined: str
     name: str
+    noConnect: bool
     number: str
 
 

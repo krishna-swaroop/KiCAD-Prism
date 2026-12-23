@@ -2674,7 +2674,7 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 2147483647,
-                    "description": "On an export: pins with the same group share a net in the exported system. Absent elsewhere."
+                    "description": "Pins with the same group share a net: on an export in the exported system, on a device inside it. Absent elsewhere."
                 }
             },
             "required": [
@@ -3866,6 +3866,13 @@
                         "$ref": "#/$defs/SystemPinChange"
                     },
                     "description": "Electrical pin types changed, sorted by pin."
+                },
+                "pinJoinsChanged": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemPinChange"
+                    },
+                    "description": "Changes to what a device joins a pin to inside it, sorted by pin."
                 },
                 "mpnChanged": {
                     "anyOf": [

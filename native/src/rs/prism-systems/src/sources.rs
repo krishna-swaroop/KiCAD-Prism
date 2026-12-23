@@ -352,6 +352,9 @@ pub struct DevicePin {
     pub name: Option<String>,
     #[serde(default, rename = "type")]
     pub kind: Option<String>,
+    /// Pins with the same label, on any of the device's connectors, are one net inside it.
+    #[serde(default)]
+    pub joined: Option<String>,
 }
 
 /// One device connector pad, in the connector's frame.
@@ -531,33 +534,32 @@ fn board_bounds(si: &board::SystemInterface) -> Option<Bounds> {
 
 /// A device with no catalog part: the connectors someone typed.
 fn typed_interface(connectors: &[TypedConnector]) -> Interface {
-    let connector = |c: &TypedConnector| {
-        device_connector(&DeviceConnector {
-            name: c.name.clone(),
-            part: c.part.clone(),
-            pins: match &c.pins {
-                Some(pins) => pins
-                    .iter()
-                    .map(|p| DevicePin {
-                        pin: Value::from(p.number.clone()),
-                        name: p.name.clone(),
-                        kind: None,
-                    })
-                    .collect(),
-                None => (1..=c.pin_count)
-                    .map(|n| DevicePin {
-                        pin: Value::from(n.to_string()),
-                        ..DevicePin::default()
-                    })
-                    .collect(),
-            },
-            ..DeviceConnector::default()
-        })
+    let connector = |c: &TypedConnector| DeviceConnector {
+        name: c.name.clone(),
+        part: c.part.clone(),
+        pins: match &c.pins {
+            Some(pins) => pins
+                .iter()
+                .map(|p| DevicePin {
+                    pin: Value::from(p.number.clone()),
+                    name: p.name.clone(),
+                    kind: p.no_connect.then(|| "no_connect".to_owned()),
+                    joined: p.joined.clone(),
+                })
+                .collect(),
+            None => (1..=c.pin_count)
+                .map(|n| DevicePin {
+                    pin: Value::from(n.to_string()),
+                    ..DevicePin::default()
+                })
+                .collect(),
+        },
+        ..DeviceConnector::default()
     };
     Interface {
         status: Status::Ready,
         detail: None,
-        connectors: connectors.iter().map(connector).collect(),
+        connectors: device_connectors(&connectors.iter().map(connector).collect::<Vec<_>>()),
         device_errors: Vec::new(),
         board_diagnostics: Vec::new(),
         bounds: None,
@@ -585,11 +587,28 @@ fn device_interface(occ: &Occurrence, sources: &Sources) -> Interface {
     Interface {
         status: Status::Ready,
         detail: None,
-        connectors: device.connectors.iter().map(device_connector).collect(),
+        connectors: device_connectors(&device.connectors),
         device_errors: device.errors,
         board_diagnostics: Vec::new(),
         bounds: None,
     }
+}
+
+/// A device's connectors; its pins with one label get one group.
+fn device_connectors(connectors: &[DeviceConnector]) -> Vec<Connector> {
+    let mut groups: HashMap<&str, u32> = HashMap::new();
+    connectors
+        .iter()
+        .map(|c| {
+            let mut own = device_connector(c);
+            for (pin, said) in own.pins.iter_mut().zip(&c.pins) {
+                let next = u32::try_from(groups.len()).unwrap_or(u32::MAX);
+                let label = said.joined.as_deref().filter(|l| !l.is_empty());
+                pin.group = label.map(|l| *groups.entry(l).or_insert(next));
+            }
+            own
+        })
+        .collect()
 }
 
 fn device_connector(c: &DeviceConnector) -> Connector {

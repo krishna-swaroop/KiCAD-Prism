@@ -207,7 +207,10 @@ _CONNECTORS = {"type": "array", "maxItems": 200, "description": "All of them; on
             "normal": {**_POINT, "description": "The way it faces."},
             "key": {**_POINT, "description": "Towards pin 1, across `normal`."}}},
         "pins": {"type": "array", "items": {"type": "object", "required": ["number"], "additionalProperties": False,
-                                            "properties": {"number": {"type": "string"}, "name": {"type": "string"}}}}}}}
+                                            "properties": {
+            "number": {"type": "string"}, "name": {"type": "string"},
+            "joined": {"type": "string", "description": "A label; the device's pins that share one are connected inside it."},
+            "noConnect": {"type": "boolean", "description": "The ICD says to leave it open."}}}}}}}
 _DEVICE = {"manufacturer": {"type": "string", "minLength": 1}, "mpn": {"type": "string", "minLength": 1},
            "description": {"type": "string", "minLength": 1}, "name": {"type": "string"},
            "datasheet_url": {"type": "string", "description": "Where its ICD is."}}
@@ -250,8 +253,8 @@ def _device(arguments: dict[str, Any], read: dict[str, Any]) -> Output:
     out.table("connectors", ["name", "part", "matingParts", "contacts", "backshell", "pointMm", "normal", "key"], [
         [c["name"], c.get("part"), " ".join(c.get("matingParts") or []), " ".join(c.get("contacts") or []), c.get("backshell"),
          *(_z_up((c.get("datum") or {}).get(k)) for k in ("origin", "normal", "key"))] for c in connectors])
-    out.table("pins", ["connector", "number", "name"], [
-        [c["name"], p["pin"], p.get("name")] for c in connectors for p in c.get("pins") or []])
+    out.table("pins", ["connector", "number", "name", "joined", "noConnect"], [
+        [c["name"], p["pin"], p.get("name"), p.get("joined"), p.get("type") == "no_connect" or None] for c in connectors for p in c.get("pins") or []])
     return out.table("findings", ["severity", "code", "connector", "message"], [
         [f["severity"], f["code"], f.get("connector"), f["message"]] for f in read.get("findings") or []])
 

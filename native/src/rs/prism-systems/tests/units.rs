@@ -1,7 +1,7 @@
 //! What a bought-in unit calls its pins, from its pin list to wires, patch connectors and traces.
 
 use prism_systems::document::Document;
-use prism_systems::ops::apply;
+use prism_systems::ops::{apply, apply_checked};
 use prism_systems::sources::Sources;
 use prism_systems::trace::{Start, search, trace};
 use serde_json::{Value, json};
@@ -238,4 +238,173 @@ fn a_devices_own_mating_parts_are_offered_to_its_harness() {
     // Another maker's plug takes other contacts.
     let other = radio(&fit(json!({ "part": "SOMETHING-ELSE" })));
     assert_eq!(other["proposedContacts"], json!([]));
+}
+
+/// Two wheels on one bus: in at the first one's pin 1, out at its 2, which it joins, and on to the next.
+fn chained(joined: bool) -> Result<Document, String> {
+    let wheel = |id: &str| {
+        let label = |n: &str| match joined {
+            true => json!({ "number": n, "name": "BUS", "joined": "bus" }),
+            false => json!({ "number": n, "name": "BUS" }),
+        };
+        json!({ "op": "add-occurrence", "id": id, "name": id, "kind": "device", "connectors": [
+            { "name": "J1", "pinCount": 2, "pins": [label("1"), { "number": "3", "name": "Spare", "noConnect": true }] },
+            { "name": "J2", "pinCount": 1, "pins": [label("2")] }] })
+    };
+    let end = |occ, conn| json!({ "occ": occ, "conn": conn });
+    with(
+        &Document::empty(),
+        json!([
+            wheel("w1"), wheel("w2"), unit("hub", pins(&[("9", "CAN_P")])),
+            { "op": "connect", "id": "l1", "kind": "link", "a": end("hub", "J1"), "b": end("w1", "J1") },
+            { "op": "set-mapping", "id": "l1", "mapping": { "9": "1" } },
+            { "op": "connect", "id": "l2", "kind": "link", "a": end("w1", "J2"), "b": end("w2", "J1") },
+            { "op": "set-mapping", "id": "l2", "mapping": { "2": "1" } }
+        ]),
+    )
+}
+
+#[test]
+fn a_bus_goes_on_through_the_pins_a_unit_joins_and_only_those() {
+    let start = Start {
+        at: "hub".into(),
+        conn: Some("J1".into()),
+        pin: Some("9".into()),
+        ..Start::default()
+    };
+    for (joined, units, nets) in [(true, 3, 1), (false, 2, 2)] {
+        let doc = chained(joined).expect("it applies");
+        let none = BTreeMap::new();
+        let way = trace(&doc, &Sources::default(), &none, &start, &[]).unwrap();
+        assert_eq!(way.segments.len(), units, "joined: {joined}");
+        let view = prism_systems::view(&doc, &Sources::default());
+        assert_eq!(view.nets.len(), nets, "joined: {joined}");
+        let found = search(&doc, &Sources::default(), &none, "can_p", 10);
+        assert_eq!(found.nets[0].boards, units, "joined: {joined}");
+    }
+    let way = trace(
+        &chained(true).unwrap(),
+        &Sources::default(),
+        &BTreeMap::new(),
+        &start,
+        &[],
+    )
+    .unwrap();
+    // Both of the first wheel's pins are on the net, and its spare one is not.
+    let on: Vec<String> = way.segments[1]
+        .pins
+        .iter()
+        .map(|p| format!("{}.{}", p.conn, p.number))
+        .collect();
+    assert_eq!(on, ["J1.1", "J2.2"]);
+}
+
+#[test]
+fn a_pin_its_maker_says_to_leave_open_takes_no_wire_without_a_note() {
+    let doc = with(
+        &chained(true).unwrap(),
+        json!([{ "op": "add-harness", "id": "h1", "name": "Bus", "links": [{ "link": "l1" }] }]),
+    )
+    .expect("harness");
+    let view = json!(prism_systems::view(&doc, &Sources::default()));
+    let ends = view["harnesses"][0]["ends"].as_array().unwrap();
+    let at = |occ: &str| ends.iter().find(|e| e["occ"] == occ).unwrap()["id"].clone();
+    let wire = |note: Value| {
+        let mut item = json!({ "a": { "at": at("hub"), "cavity": "9" }, "b": { "at": at("w1"), "cavity": "3" } });
+        if note.is_string() {
+            item["note"] = note;
+        }
+        let ops = [
+            json!({ "op": "add-harness-items", "harness": "h1", "list": "wires", "items": [item] }),
+        ];
+        apply_checked(
+            &doc,
+            &ops,
+            "someone",
+            "2026-01-01T00:00:00Z",
+            None,
+            Some(&Sources::default()),
+        )
+        .map_err(|e| e.detail)
+    };
+    assert!(wire(Value::Null).unwrap_err().contains("do not connect"));
+    let noted = wire(json!("Maker agreed")).expect("a note allows it");
+    let view = json!(prism_systems::view(&noted, &Sources::default()));
+    let findings = view["findings"].as_array().unwrap();
+    assert!(findings.iter().any(|f| f["code"] == "harness.reserved-pin"));
+}
+
+#[test]
+fn a_label_joins_two_pins_or_more_and_none_that_stays_open() {
+    let refused = |second: Value| {
+        let pins = json!([{ "number": "1", "joined": "bus" }, second]);
+        with(&Document::empty(), json!([unit("u", pins)])).unwrap_err()
+    };
+    assert_eq!(
+        refused(json!({ "number": "2" })),
+        "J1.1 is joined to no other pin"
+    );
+    assert_eq!(
+        refused(json!({ "number": "2", "joined": "bus", "noConnect": true })),
+        "J1.2 is joined and do not connect"
+    );
+}
+
+#[test]
+fn a_link_leaves_such_a_pin_out_and_says_so_when_someone_maps_it() {
+    let pins = json!([{ "number": "1", "name": "TX" }, { "number": "2", "name": "Leave", "noConnect": true }]);
+    let end = |occ| json!({ "occ": occ, "conn": "J1" });
+    let doc = |mapping: Value| {
+        with(
+            &Document::empty(),
+            json!([unit("u", pins.clone()), unit("v", pins.clone()),
+                { "op": "connect", "id": "l1", "kind": "link", "a": end("u"), "b": end("v") },
+                { "op": "set-mapping", "id": "l1", "mapping": mapping },
+                { "op": "add-harness", "id": "h1", "name": "H", "links": [{ "link": "l1" }] }]),
+        )
+        .expect("it applies")
+    };
+    let seen = |mapping: Value| {
+        let view = json!(prism_systems::view(&doc(mapping), &Sources::default()));
+        let warned = view["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["code"] == "link.reserved-pin");
+        let rows = view["connections"][0]["pins"].as_array().unwrap().len();
+        (
+            rows,
+            view["harnesses"][0]["proposed"].as_array().unwrap().len(),
+            warned,
+        )
+    };
+    assert_eq!(seen(json!("by-number")), (1, 1, false));
+    assert_eq!(seen(json!({ "1": "1", "2": "2" })), (2, 1, true));
+}
+
+#[test]
+fn a_new_version_that_joins_other_pins_says_so() {
+    let read = |doc: &Document| {
+        prism_systems::sources::interfaces(doc, &Sources::default())["w1"]
+            .connectors
+            .clone()
+    };
+    let (before, after) = (chained(false).unwrap(), chained(true).unwrap());
+    let diff = json!(prism_systems::changes::interface_diff(
+        &read(&before),
+        &read(&after)
+    ));
+    let joins: Vec<&Value> = diff["connectorsChanged"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| &c["pinJoinsChanged"])
+        .collect();
+    assert_eq!(
+        joins,
+        [
+            &json!([{ "pin": "1", "from": null, "to": "J2.2" }]),
+            &json!([{ "pin": "2", "from": null, "to": "J1.1" }])
+        ]
+    );
 }

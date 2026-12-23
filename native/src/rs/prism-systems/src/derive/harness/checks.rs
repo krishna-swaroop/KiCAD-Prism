@@ -112,6 +112,10 @@ pub(super) fn links(
         for (p, q) in &mapping {
             if ca.pin(p).is_none()
                 || cb.pin(q).is_none()
+                || [ca.pin(p), cb.pin(q)]
+                    .into_iter()
+                    .flatten()
+                    .any(is_reserved)
                 || !link.way(work.cx.document, Some(p)).contains(stretch)
             {
                 continue;

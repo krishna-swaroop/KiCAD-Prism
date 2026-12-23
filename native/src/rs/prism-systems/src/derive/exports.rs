@@ -1,7 +1,7 @@
 //! Sub-ports and exports: the pins each exposes and their findings.
 
 use super::findings::Findings;
-use super::nets::{Union, join_packages};
+use super::nets::{Union, join_inside};
 use super::seat::Seats;
 use super::{Context, datum, node};
 use crate::connector::Connector;
@@ -17,7 +17,7 @@ pub(crate) fn exports(
     findings: &mut Findings<'_>,
 ) -> Vec<ExportOut> {
     subports(cx, findings);
-    join_packages(cx, &mut union, true);
+    join_inside(cx, &mut union, true);
     let mut groups = Groups {
         union,
         numbers: HashMap::new(),

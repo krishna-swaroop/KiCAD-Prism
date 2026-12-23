@@ -2,12 +2,14 @@
 import type { SystemDocument, TypedConnector, TypedPin } from "./api";
 
 /** A pin of the list. No connector where the list names none, no number where it only gives names in order. */
-export interface ListedPin { conn: string | null; number: string | null; name: string }
+export interface ListedPin { conn: string | null; number: string | null; name: string; noConnect?: boolean }
 
 const PIN_WORDS = /^(pins?|contacts?|cavity|cav|position|pos|no|#)( ?(no|number|#|id))?$/;
 const CONN_WORDS = /^(conn|connectors?|plug|receptacle|jack|header|ref|reference|refdes)( ?(name|ref|id|no|number))?$/;
 /** The most telling column first. */
 const NAME_WORDS = [/^signals?( ?names?)?$/, /^pin ?(names?|functions?)$/, /^names?$/, /^net( ?names?)?$/, /^functions?$/, /^descriptions?$/];
+/** What a maker writes on a pin to leave open. A pin that is only not connected inside is not one. */
+const LEAVE_OPEN = /^(dnc|dnu|do not (connect|use))\b/i;
 export const MAX_NUMBER = 40;
 export const MAX_NAME = 120;
 
@@ -56,13 +58,47 @@ export function parsePinList(text: string, known: readonly string[] = []): Liste
     const number = at.pin >= 0 ? row[at.pin] ?? "" : null;
     if (number === "") continue;
     const said = at.name >= 0 ? row[at.name] ?? "" : "";
-    pins.push({ conn, number, name: /^[-–—]+$/.test(said) ? "" : said });
+    pins.push({ conn, number, name: /^[-–—]+$/.test(said) ? "" : said, ...(LEAVE_OPEN.test(said) ? { noConnect: true } : {}) });
   }
   return pins;
 }
 
 export const pinsOf = (c: TypedConnector): TypedPin[] => c.pins ?? Array.from({ length: c.pinCount }, (_, i) => ({ number: String(i + 1) }));
-const typed = (number: string, name: string): TypedPin => (name ? { number, name } : { number });
+const typed = (number: string, name: string, noConnect?: boolean): TypedPin => ({ number, ...(name ? { name } : {}), ...(noConnect ? { noConnect } : {}) });
+
+/** Another pin of the unit. */
+export interface PinAt { conn: string; number: string }
+/** The pins `at` is joined to inside the unit. */
+export function joinedTo(connectors: readonly TypedConnector[], at: PinAt): PinAt[] {
+  const label = connectors.find((c) => c.name === at.conn)?.pins?.find((p) => p.number === at.number)?.joined;
+  if (!label) return [];
+  return connectors.flatMap((c) => (c.pins ?? []).filter((p) => p.joined === label && !(c.name === at.conn && p.number === at.number)).map((p) => ({ conn: c.name, number: p.number })));
+}
+
+/** Labels only one pin has join nothing, so they go; so does one on a pin to leave open. */
+export function tidyJoins(connectors: TypedConnector[]): TypedConnector[] {
+  const count = new Map<string, number>();
+  for (const p of connectors.flatMap((c) => c.pins ?? [])) if (p.joined && !p.noConnect) count.set(p.joined, (count.get(p.joined) ?? 0) + 1);
+  const keep = (p: TypedPin): TypedPin => { if (!p.joined || (!p.noConnect && count.get(p.joined)! > 1)) return p; const { joined: _, ...rest } = p; return rest; };
+  return connectors.map((c) => (c.pins ? { ...c, pins: c.pins.map(keep) } : c));
+}
+
+/** The connectors with `a` joined to `b` and to all `b` is joined to, or with `a` joined to nothing. */
+export function join(connectors: TypedConnector[], a: PinAt, b: PinAt | null): TypedConnector[] {
+  const is = (c: TypedConnector, p: TypedPin, at: PinAt | null) => c.name === at?.conn && p.number === at.number;
+  const all = connectors.flatMap((c) => pinsOf(c).map((p) => ({ c, p })));
+  const labelOf = (at: PinAt | null) => all.find(({ c, p }) => is(c, p, at))?.p.joined;
+  const [own, other] = [labelOf(a), labelOf(b)];
+  let n = 1;
+  while (all.some(({ p }) => p.joined === `N${n}`)) n += 1;
+  const label = other ?? own ?? `N${n}`;
+  const next = (c: TypedConnector, p: TypedPin): TypedPin => {
+    if (!b) { if (!is(c, p, a)) return p; const { joined: _, ...rest } = p; return rest; }
+    return is(c, p, a) || is(c, p, b) || (own && p.joined === own) ? { ...p, joined: label } : p;
+  };
+  const touched = (c: TypedConnector) => c.pins || c.name === a.conn || c.name === b?.conn;
+  return tidyJoins(connectors.map((c) => (touched(c) ? { ...c, pins: pinsOf(c).map((p) => next(c, p)) } : c)));
+}
 
 /** `connectors` with the pins of `list`; those it says no connector for are of `current`. A list of pins that are all there
  *  already names them; any other is the connector's new list. Also what could not be taken, and the first connector it is about. */
@@ -81,28 +117,31 @@ export function applyPinList(connectors: TypedConnector[], current: string | nul
     if (name.includes("/") || name.length > MAX_NAME) { problems.push(`${name} is no connector name`); continue; }
     const there = next.findIndex((c) => c.name === name);
     const before = there >= 0 ? pinsOf(next[there]) : [];
-    const said = new Map<string, string>();
+    const said = new Map<string, { name: string; noConnect?: boolean }>();
     pins.forEach((p, i) => {
       const number = p.number ?? before[i]?.number ?? String(i + 1);
       if (number.includes("/") || number.length > MAX_NUMBER) problems.push(`${name}: ${number} is no pin number`);
       else if (said.has(number)) problems.push(`${name} lists pin ${number} twice`);
-      else said.set(number, p.name.slice(0, MAX_NAME));
+      else said.set(number, { name: p.name.slice(0, MAX_NAME), noConnect: p.noConnect });
     });
     if (!said.size) continue;
     const names = before.length > 0 && [...said.keys()].every((n) => before.some((p) => p.number === n));
-    const own = names ? before.map((p) => (said.has(p.number) ? typed(p.number, said.get(p.number)!) : p)) : [...said].map(([number, called]) => typed(number, called));
+    const own = names ? before.map((p) => {
+      const now = said.get(p.number);
+      return now ? { ...typed(p.number, now.name, now.noConnect || p.noConnect), ...(p.joined ? { joined: p.joined } : {}) } : p;
+    }) : [...said].map(([number, now]) => typed(number, now.name, now.noConnect));
     if (there >= 0) next[there] = { ...next[there], pinCount: own.length, pins: own };
     else next.push({ name, pinCount: own.length, pins: own });
   }
-  return { connectors: next, problems, first: [...groups.values()][0]?.name ?? null };
+  return { connectors: tidyJoins(next), problems, first: [...groups.values()][0]?.name ?? null };
 }
 
 /** The connectors with the pin lists of another unit, where the two have a connector of one name. */
 export function takePins(own: TypedConnector[], from: TypedConnector[]): TypedConnector[] {
-  return own.map((c) => {
+  return tidyJoins(own.map((c) => {
     const pins = from.find((f) => f.name === c.name)?.pins;
     return pins ? { ...c, pinCount: pins.length, pins } : c;
-  });
+  }));
 }
 
 /** What keeps the pins of a connector from being stored, or null. */

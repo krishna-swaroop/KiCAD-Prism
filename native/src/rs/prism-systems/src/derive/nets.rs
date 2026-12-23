@@ -42,9 +42,9 @@ impl Union {
     }
 }
 
-/// Join the port pins that share a net inside their package. Without `all`, only the
-/// nodes a connection already uses, so an unconnected port adds no system net.
-pub(crate) fn join_packages(cx: &Context<'_>, union: &mut Union, all: bool) {
+/// Join the port pins that share a net inside their package, and a device's joined pins. Without `all`, only the
+/// nodes a connection already uses, so an unconnected one adds no system net.
+pub(crate) fn join_inside(cx: &Context<'_>, union: &mut Union, all: bool) {
     for occ in &cx.document.occurrences {
         let mut first: HashMap<u32, String> = HashMap::new();
         for conn in cx

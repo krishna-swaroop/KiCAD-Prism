@@ -34,7 +34,7 @@ export interface Source {
 }
 
 /** A pin as its maker lists it. */
-export interface TypedPin { number: string; name?: string }
+export interface TypedPin { number: string; name?: string; /** The unit's pins with the same label, on any connector, are one net inside it. */ joined?: string; /** To be left open. */ noConnect?: boolean }
 /** A connector of a device with no catalog part; its pins are numbered from 1 unless `pins` lists all of them. */
 export interface TypedConnector { name: string; pinCount: number; pins?: TypedPin[]; part?: string; /** Where it is on the device's shape. */ at?: Spot }
 /** A point on a shape and the way it faces, in the thing's own frame. */
@@ -452,6 +452,10 @@ export interface ConnectorChange {
   pinsRemoved: string[];
   pinsRenamed: PinChange[];
   netsChanged: PinChange[];
+  /** Absent when none did. */
+  pinTypesChanged?: PinChange[];
+  /** What a unit joins a pin to inside it; absent when nothing changed. */
+  pinJoinsChanged?: PinChange[];
   mpnChanged: { from: string | null; to: string | null } | null;
   datumMoved: boolean;
 }

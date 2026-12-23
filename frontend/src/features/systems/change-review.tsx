@@ -31,6 +31,9 @@ function arrow(from: string | null, to: string | null): string {
   return `${from ?? "—"} → ${to ?? "—"}`;
 }
 
+/** A pin type as KiCad writes it, or null for none. */
+const typeName = (type: string | null) => (type === "no_connect" ? "Do not connect" : type?.replaceAll("_", " ") || null);
+
 function ConnectorDiff({ change }: { change: ConnectorChange }) {
   return (
     <div className="rounded-md border px-2 py-1.5">
@@ -39,6 +42,8 @@ function ConnectorDiff({ change }: { change: ConnectorChange }) {
       {change.pinsRemoved.length > 0 ? <Row label="Pins removed">{change.pinsRemoved.join(", ")}</Row> : null}
       {change.pinsRenamed.map((p) => <Row key={`r${p.pin}`} label={`Pin ${p.pin}`}>{arrow(p.from, p.to)}</Row>)}
       {change.netsChanged.map((p) => <Row key={`n${p.pin}`} label={`Net · ${p.pin}`}>{arrow(p.from, p.to)}</Row>)}
+      {(change.pinTypesChanged ?? []).map((p) => <Row key={`t${p.pin}`} label={`Type · ${p.pin}`}>{arrow(typeName(p.from), typeName(p.to))}</Row>)}
+      {(change.pinJoinsChanged ?? []).map((p) => <Row key={`j${p.pin}`} label={`Joined · ${p.pin}`}>{arrow(p.from, p.to)}</Row>)}
       {change.mpnChanged ? <Row label="Part">{arrow(change.mpnChanged.from, change.mpnChanged.to)}</Row> : null}
       {change.datumMoved ? <Row label="Datum">moved</Row> : null}
     </div>

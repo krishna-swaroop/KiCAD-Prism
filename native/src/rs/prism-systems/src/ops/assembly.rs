@@ -4,7 +4,7 @@ use super::{Batch, MAX_NAME, Op, Step, name, position, reject, text};
 use crate::assembly::{Assembly, Part};
 use crate::document::{Kind, Section, Spot, TypedConnector, TypedPin};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 /// The most connectors and pins a typed device has.
 const MAX_CONNECTORS: usize = 200;
@@ -155,6 +155,7 @@ pub(super) fn connectors(value: Option<&Value>) -> Step<Vec<TypedConnector>> {
             ));
         }
     }
+    joins(&list)?;
     if list.len() > MAX_CONNECTORS {
         return Err(reject(
             "invalid",
@@ -162,6 +163,26 @@ pub(super) fn connectors(value: Option<&Value>) -> Step<Vec<TypedConnector>> {
         ));
     }
     Ok(list)
+}
+
+/// A label joins two pins or more.
+fn joins(list: &[TypedConnector]) -> Step {
+    let mut pins: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for c in list {
+        for p in c.pins.iter().flatten() {
+            if let Some(label) = p.joined.as_deref() {
+                let on = pins.entry(label).or_default();
+                on.push(format!("{}.{}", c.name, p.number));
+            }
+        }
+    }
+    match pins.values().find(|on| on.len() < 2) {
+        Some(on) => Err(reject(
+            "invalid",
+            format!("{} is joined to no other pin", on[0]),
+        )),
+        None => Ok(()),
+    }
 }
 
 fn check_pins(c: &TypedConnector, pins: &[TypedPin]) -> Step {
@@ -187,6 +208,15 @@ fn check_pins(c: &TypedConnector, pins: &[TypedPin]) -> Step {
         }
         if let Some(name) = &p.name {
             text(Some(&json!(name)), "a pin's name", MAX_NAME)?;
+        }
+        if let Some(label) = &p.joined {
+            text(Some(&json!(label)), "what a pin is joined as", MAX_NAME)?;
+            if p.no_connect {
+                return Err(reject(
+                    "invalid",
+                    format!("{}.{} is joined and do not connect", c.name, p.number),
+                ));
+            }
         }
     }
     Ok(())

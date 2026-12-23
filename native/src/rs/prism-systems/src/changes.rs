@@ -51,6 +51,9 @@ pub struct ConnectorChange {
     pub nets_changed: Vec<PinChange>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pin_types_changed: Vec<PinChange>,
+    /// The pins a device joins a pin to, as `J1.2, J1.3`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pin_joins_changed: Vec<PinChange>,
     pub mpn_changed: Option<MpnChange>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dnp_changed: Option<BoolChange>,
@@ -146,13 +149,41 @@ fn has_connector_change(entry: &ConnectorChange) -> bool {
         && entry.pins_removed.is_empty()
         && entry.pins_renamed.is_empty()
         && entry.nets_changed.is_empty()
-        && entry.pin_types_changed.is_empty())
+        && entry.pin_types_changed.is_empty()
+        && entry.pin_joins_changed.is_empty())
         || entry.mpn_changed.is_some()
         || entry.dnp_changed.is_some()
         || entry.datum_moved
 }
 
-fn connector_change(a: &Connector, b: &Connector) -> Option<ConnectorChange> {
+/// What each joined pin of a device is joined to, by connector and number.
+type Joins = BTreeMap<(String, String), String>;
+
+fn joins(connectors: &[Connector]) -> Joins {
+    let mut on: BTreeMap<u32, Vec<(&str, &str)>> = BTreeMap::new();
+    for c in connectors {
+        for p in c.pins.iter().filter(|p| p.device) {
+            if let Some(group) = p.group {
+                on.entry(group).or_default().push((&c.name, &p.number));
+            }
+        }
+    }
+    let others = |own: &(&str, &str), all: &[(&str, &str)]| {
+        let names = all.iter().filter(|p| *p != own);
+        names
+            .map(|(c, n)| format!("{c}.{n}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    on.values()
+        .flat_map(|all| {
+            all.iter()
+                .map(|p| ((p.0.to_owned(), p.1.to_owned()), others(p, all)))
+        })
+        .collect()
+}
+
+fn connector_change(a: &Connector, b: &Connector, joined: &[Joins; 2]) -> Option<ConnectorChange> {
     let (pins_a, pins_b) = (pins(a), pins(b));
     let common: Vec<&str> = pins_a
         .keys()
@@ -186,6 +217,15 @@ fn connector_change(a: &Connector, b: &Connector) -> Option<ConnectorChange> {
         pins_renamed: changed(|p| &p.name),
         nets_changed: changed(|p| &p.net),
         pin_types_changed: changed(|p| &p.kind),
+        pin_joins_changed: common
+            .iter()
+            .filter_map(|n| {
+                let at = (a.name.clone(), (*n).to_owned());
+                let [from, to] = joined.each_ref().map(|j| j.get(&at).cloned());
+                let pin = (*n).to_owned();
+                (from != to).then_some(PinChange { pin, from, to })
+            })
+            .collect(),
         mpn_changed: (mpn(a) != mpn(b)).then(|| MpnChange {
             from: a.mpn.clone(),
             to: b.mpn.clone(),
@@ -207,13 +247,14 @@ pub fn interface_diff(before: &[Connector], after: &[Connector]) -> InterfaceDif
             .collect::<BTreeSet<String>>()
     };
     let (old, new) = (names(before), names(after));
+    let joined = [joins(before), joins(after)];
     let last = |list: &[Connector], name: &str| list.iter().rev().find(|c| c.name == name).cloned();
     InterfaceDiff {
         connectors_added: new.difference(&old).cloned().collect(),
         connectors_removed: old.difference(&new).cloned().collect(),
         connectors_changed: old
             .intersection(&new)
-            .filter_map(|n| connector_change(&last(before, n)?, &last(after, n)?))
+            .filter_map(|n| connector_change(&last(before, n)?, &last(after, n)?, &joined))
             .collect(),
     }
 }

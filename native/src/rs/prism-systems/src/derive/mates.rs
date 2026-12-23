@@ -3,7 +3,7 @@
 use super::findings::Findings;
 use super::geometry::geometry_map;
 use super::nets::Union;
-use super::{Context, datum, node};
+use super::{Context, datum, is_reserved, listed, node};
 use crate::connector::{Connector, Pin};
 use crate::document::{AuthoredMapping, Connection, End};
 use crate::out::{ConnectionOut, PairOut, PinRow, ProposedPair, Severity, Unpaired};
@@ -100,7 +100,7 @@ fn connection(
         match connection.mapping.as_ref() {
             Some(authored) => {
                 entry.basis = Some("system");
-                let mapping = authored_rows(authored, &ca, &cb);
+                let mapping = authored_rows(authored, &ca, &cb, &connection.kind);
                 missing_pins(cid, (a, &ca), (b, &cb), &mapping, findings);
                 rows((a, &ca), (b, &cb), &mapping, &mut entry, findings, union);
             }
@@ -157,7 +157,10 @@ pub(super) fn intent<'a>(
         Some(slice_connector(cx, end, connector))
     };
     let (a, b) = (side(&link.a)?, side(&link.b)?);
-    let mapping = link.mapping.as_ref().map(|m| authored_rows(m, &a, &b));
+    let mapping = link
+        .mapping
+        .as_ref()
+        .map(|m| authored_rows(m, &a, &b, &link.kind));
     Some((a, b, mapping.unwrap_or_default()))
 }
 
@@ -302,7 +305,7 @@ fn proposed(
         let mut found: HashMap<String, Vec<Pin>> = HashMap::new();
         let mut seen = HashSet::new();
         let free = |p: &&Pin| seen.insert(p.number.clone()) && !mapped.contains(p.number.as_str());
-        for pin in c.pins.iter().filter(free) {
+        for pin in c.pins.iter().filter(free).filter(|p| !is_reserved(p)) {
             if let Some(key) = name_key(pin) {
                 found.entry(key).or_default().push(pin.clone());
             }
@@ -355,7 +358,7 @@ fn decide(
             }
         };
     };
-    let own = authored_rows(authored, ca, cb);
+    let own = authored_rows(authored, ca, cb, &entry.kind);
     entry.basis = Some("system");
     if let Ok((theirs, basis)) = catalog
         && sorted(Some(&theirs)) != sorted(Some(&own))
@@ -374,7 +377,13 @@ fn decide(
 }
 
 /// An authored mapping as rows: by number (every `a` pin whose number `b` also has), or the pin map.
-fn authored_rows(authored: &AuthoredMapping, ca: &Connector, cb: &Connector) -> Mapping {
+/// By number, a link leaves out the pins to leave open: a mate cannot, and a wire need not go there.
+fn authored_rows(
+    authored: &AuthoredMapping,
+    ca: &Connector,
+    cb: &Connector,
+    kind: &str,
+) -> Mapping {
     match authored {
         AuthoredMapping::ByNumber => {
             let on_b = by_number(cb);
@@ -383,6 +392,9 @@ fn authored_rows(authored: &AuthoredMapping, ca: &Connector, cb: &Connector) -> 
                 .iter()
                 .map(|p| p.number.as_str())
                 .filter(|n| seen.insert(*n) && on_b.contains_key(n))
+                .filter(|n| {
+                    kind != "link" || ![ca, cb].iter().any(|c| c.pin(n).is_some_and(is_reserved))
+                })
                 .map(|n| (n.to_owned(), n.to_owned()))
                 .collect()
         }
@@ -572,6 +584,9 @@ fn rows(
     let mapped_a: HashSet<&str> = rows.iter().map(|(pa, _)| pa.number.as_str()).collect();
     offer(ca, cb, (&mapped_a, &mapped_b), entry);
     rows.sort_by(|x, y| natural(&x.0.number, &y.0.number));
+    if entry.kind == "link" {
+        left_open(&cid, (a, b), &rows, findings);
+    }
     let (mut renamed, mut one_sided) = (Vec::new(), Vec::new());
     for (pa, pb) in rows {
         let node_a = node(&a.occ, &a.conn, pa);
@@ -603,6 +618,27 @@ fn rows(
     }
     grouped_finding(&cid, (a, b), &renamed, Grouped::Renamed, findings);
     grouped_finding(&cid, (a, b), &one_sided, Grouped::OneSided, findings);
+}
+
+/// The pins a link takes that their maker says to leave open.
+fn left_open(cid: &str, (a, b): (&End, &End), rows: &[(&Pin, &Pin)], findings: &mut Findings<'_>) {
+    let mut pins = Vec::new();
+    for (pa, pb) in rows {
+        for (end, pin) in [(a, pa), (b, pb)] {
+            if is_reserved(pin) {
+                pins.push(format!("{}-{}", end.conn, pin.number));
+            }
+        }
+    }
+    if !pins.is_empty() {
+        findings.add_grouped(
+            ("link.reserved-pin", Severity::Warning),
+            cid,
+            format!("{cid}: {} marked do not connect", listed(&pins)),
+            [cid],
+            &pins,
+        );
+    }
 }
 
 /// Pin findings raised once per connection, so one acceptance covers every pin.

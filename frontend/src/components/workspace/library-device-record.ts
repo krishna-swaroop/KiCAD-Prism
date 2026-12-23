@@ -11,7 +11,8 @@ export interface DeviceConnector {
   contacts: string[];
   backshell: string;
   at: DevicePlace | null;
-  pins: Array<{ number: string; name: string }>;
+  /** Pins with the same `joined` label are one net inside the device. */
+  pins: Array<{ number: string; name: string; joined?: string; noConnect?: boolean }>;
 }
 
 export const connectorsOf = (component: { interface?: unknown }): DeviceConnector[] =>
@@ -52,7 +53,7 @@ export const DEVICE = "device";
 /** The device as a system of its own, which the pin list and the 3D marks work on. */
 export function asDocument(name: string, connectors: readonly DeviceConnector[]): SystemDocument {
   return { occurrences: [{ id: DEVICE, name, kind: "device", connectors: connectors.map((c): TypedConnector => ({
-    name: c.name, pinCount: c.pins.length, pins: c.pins, ...(c.at ? { at: { pointMm: c.at.pointMm, normal: c.at.normal } } : {}),
+    name: c.name, pinCount: c.pins.length, pins: c.pins.map(({ number, name, joined, noConnect }) => ({ number, ...(name ? { name } : {}), ...(joined ? { joined } : {}), ...(noConnect ? { noConnect } : {}) })), ...(c.at ? { at: { pointMm: c.at.pointMm, normal: c.at.normal } } : {}),
   })) }] } as unknown as SystemDocument;
 }
 
@@ -64,7 +65,7 @@ export function withOps(connectors: readonly DeviceConnector[], ops: readonly Op
     next = (op.connectors as TypedConnector[]).map((typed) => {
       const own = next.find((c) => c.name === typed.name) ?? { ...newConnector([]), name: typed.name };
       const moved = typed.at && JSON.stringify([typed.at.pointMm, typed.at.normal]) !== JSON.stringify([own.at?.pointMm, own.at?.normal]);
-      return { ...own, pins: typed.pins ? typed.pins.map((p) => ({ number: p.number, name: p.name ?? "" })) : own.pins, at: moved ? placed(own.at, typed.at!) : own.at };
+      return { ...own, pins: typed.pins ? typed.pins.map((p) => ({ number: p.number, name: p.name ?? "", ...(p.joined ? { joined: p.joined } : {}), ...(p.noConnect ? { noConnect: true } : {}) })) : own.pins, at: moved ? placed(own.at, typed.at!) : own.at };
     });
   }
   return next;

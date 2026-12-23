@@ -70,6 +70,16 @@ class DevicePin(BaseModel):
 
     number: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40, pattern="^[^/]*$")]
     name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
+    #: The device's pins with the same label, on any connector, are one net inside it.
+    joined: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
+    #: The maker says to leave it open.
+    noConnect: bool = False
+
+    @model_validator(mode="after")
+    def _open_or_joined(self) -> "DevicePin":
+        if self.noConnect and self.joined:
+            raise ValueError(f"pin {self.number} is joined and do not connect")
+        return self
 
 
 class DeviceConnector(BaseModel):
@@ -111,6 +121,18 @@ class DeviceRecord(BaseModel):
         names = [c.name for c in self.connectors]
         if len(set(names)) != len(names):
             raise ValueError(f"{next(n for n in names if names.count(n) > 1)} is there twice")
+        return self
+
+    @model_validator(mode="after")
+    def _joined_to_something(self) -> "DeviceRecord":
+        on: dict[str, list[str]] = {}
+        for connector in self.connectors:
+            for pin in connector.pins:
+                if pin.joined:
+                    on.setdefault(pin.joined, []).append(f"{connector.name}.{pin.number}")
+        alone = next((pins[0] for pins in on.values() if len(pins) < 2), None)
+        if alone:
+            raise ValueError(f"{alone} is joined to no other pin")
         return self
 
 
@@ -163,7 +185,9 @@ def build(document: dict[str, Any], *, has_model: bool) -> di.Parsed:
         out.append({
             "name": name, "part": c["part"], "matingParts": c["matingParts"], "contacts": c["contacts"],
             "backshell": c["backshell"], "datum": _datum(c["at"]),
-            "pins": [{"number": f"{name}-{p['number']}", "pin": p["number"], "name": p["name"], "type": ""} for p in c["pins"]],
+            "pins": [{"number": f"{name}-{p['number']}", "pin": p["number"], "name": p["name"],
+                      "type": "no_connect" if p.get("noConnect") else "", **({"joined": p["joined"]} if p.get("joined") else {})}
+                     for p in c["pins"]],
             "pads": [],
         })
     # The one placement its model has: as the file is.

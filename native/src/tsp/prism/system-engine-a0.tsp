@@ -245,7 +245,7 @@ model SystemPin {
   /** The board net; null for a device pin or an unconnected one. */
   net: string | null;
 
-  /** On an export: pins with the same group share a net in the exported system. Absent elsewhere. */
+  /** Pins with the same group share a net: on an export in the exported system, on a device inside it. Absent elsewhere. */
   @minValue(0)
   group?: int32;
 }
@@ -403,6 +403,9 @@ model SystemDevicePin {
 
   /** The electrical type; absent when it has none. */
   type?: string;
+
+  /** The device's pins with the same label, on any connector, are one net inside it; absent when it is joined to none. */
+  joined?: string;
 }
 
 /** One device connector, from its stored interface. */
@@ -2073,6 +2076,9 @@ model SystemConnectorChange {
 
   /** Electrical pin types changed, sorted by pin. */
   pinTypesChanged?: SystemPinChange[];
+
+  /** Changes to what a device joins a pin to inside it, sorted by pin. */
+  pinJoinsChanged?: SystemPinChange[];
 
   /** The MPN change; null when it is the same. */
   mpnChanged: SystemMpnChange | null;

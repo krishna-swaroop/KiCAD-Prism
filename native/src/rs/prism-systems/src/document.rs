@@ -150,14 +150,20 @@ pub struct TypedConnector {
 }
 
 /// A pin as its maker lists it.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TypedPin {
     /// What the housing calls it, such as `12`, `A3` or `c`.
     pub number: String,
     /// The signal on it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// The device's pins with the same label, on any connector, are one net inside it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joined: Option<String>,
+    /// The maker says to leave it open.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_connect: bool,
 }
 
 /// A point on a shape and the way it faces, in the thing's own frame.

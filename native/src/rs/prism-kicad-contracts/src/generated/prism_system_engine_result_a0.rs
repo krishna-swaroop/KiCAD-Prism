@@ -2241,6 +2241,13 @@ pub struct SystemConnector {
 ///        "$ref": "#/$defs/SystemPinChange"
 ///      }
 ///    },
+///    "pinJoinsChanged": {
+///      "description": "Changes to what a device joins a pin to inside it, sorted by pin.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemPinChange"
+///      }
+///    },
 ///    "pinTypesChanged": {
 ///      "description": "Electrical pin types changed, sorted by pin.",
 ///      "type": "array",
@@ -2298,6 +2305,13 @@ pub struct SystemConnectorChange {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub pin_types_changed: ::std::option::Option<::std::vec::Vec<SystemPinChange>>,
+    ///Changes to what a device joins a pin to inside it, sorted by pin.
+    #[serde(
+        rename = "pinJoinsChanged",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub pin_joins_changed: ::std::option::Option<::std::vec::Vec<SystemPinChange>>,
     ///The MPN change; null when it is the same.
     #[serde(rename = "mpnChanged")]
     pub mpn_changed: ::std::option::Option<SystemMpnChange>,
@@ -5907,7 +5921,7 @@ pub struct SystemPatchPin {
 ///  ],
 ///  "properties": {
 ///    "group": {
-///      "description": "On an export: pins with the same group share a net in the exported system. Absent elsewhere.",
+///      "description": "Pins with the same group share a net: on an export in the exported system, on a device inside it. Absent elsewhere.",
 ///      "type": "integer",
 ///      "maximum": 2147483647.0,
 ///      "minimum": 0.0
@@ -5966,7 +5980,7 @@ pub struct SystemPin {
     pub type_: ::std::option::Option<::std::string::String>,
     ///The board net; null for a device pin or an unconnected one.
     pub net: ::std::option::Option<::std::string::String>,
-    ///On an export: pins with the same group share a net in the exported system. Absent elsewhere.
+    ///Pins with the same group share a net: on an export in the exported system, on a device inside it. Absent elsewhere.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub group: ::std::option::Option<i64>,
 }

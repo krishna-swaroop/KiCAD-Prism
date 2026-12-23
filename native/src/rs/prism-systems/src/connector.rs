@@ -33,7 +33,7 @@ pub struct Pin {
     pub net_ambiguous: bool,
     /// True when the board projection marked this pin's net as driven by a power symbol.
     pub power_net: bool,
-    /// A package port's pins that share a net inside the package have the same group.
+    /// A package port's or a device's pins that share a net inside it have the same group.
     pub group: Option<u32>,
     /// The net's name in the package, when two of the package's nets are named `net`.
     pub net_in_package: Option<String>,

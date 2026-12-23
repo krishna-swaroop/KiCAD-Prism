@@ -12,6 +12,11 @@ describe("a device's connectors", () => {
     expect(connectorsOf({})).toEqual([]);
   });
 
+  it("keeps what is joined and what stays open through the pin list and back", () => {
+    const pins = [{ number: "1", name: "BUS", joined: "N1" }, { number: "2", name: "", joined: "N1" }, { number: "3", name: "Spare", noConnect: true }];
+    const own = asDocument("Wheel", [{ ...J1, pins }]).occurrences![0].connectors!;
+    expect(withOps([{ ...J1, pins }], [{ op: "set-connectors", id: "device", connectors: own }])[0].pins).toEqual(pins);
+  });
   it("keeps everything else when the pin list or a click changes one", () => {
     const [typed] = asDocument("Wheel", [J1]).occurrences![0].connectors!;
     const pins = [{ number: "1", name: "TX" }, { number: "2" }];

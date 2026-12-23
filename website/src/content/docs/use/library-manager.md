@@ -111,7 +111,10 @@ connectors it has, and a system in the System Builder uses that to wire it.
    spot and the way it faces. You can also select **+** and type the position from the
    ICD. Positions are in millimetres in the STEP file's own axes.
 4. Select **Pins** and paste the pin table from a spreadsheet, or choose a CSV file. A
-   table with a connector column fills in every connector at once.
+   table with a connector column fills in every connector at once. Under **Joined to**,
+   pick the pins the device connects inside, so a trace goes on through it. Mark a pin the
+   maker says to leave open with **Do not connect**; pins named `DNC` or `Do not connect`
+   are marked when you paste them. Prism then warns if a link or wire uses one.
 5. Under **On the harness**, enter the mating part, the contacts it takes and its
    backshell. The numbers do not have to be in the catalog.
 6. Select **Save**. All the changes since the last save become one new revision.

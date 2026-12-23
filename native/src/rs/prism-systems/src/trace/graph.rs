@@ -59,6 +59,8 @@ struct LevelPin {
     kind: Option<String>,
     #[serde(default)]
     net: Option<String>,
+    #[serde(default)]
+    group: Option<u32>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -137,6 +139,8 @@ pub(super) struct Pin {
     pub name: Option<String>,
     pub kind: Option<String>,
     pub net: Option<String>,
+    /// A device's pins with the same group are one net inside it.
+    pub group: Option<u32>,
     /// The schematic's net, when the board's copper has the pin on another.
     pub schematic_net: Option<String>,
     pub power: bool,
@@ -526,11 +530,13 @@ impl Graph {
     fn join_nets(&mut self) {
         for (u, unit) in self.units.iter_mut().enumerate() {
             let mut nets: HashMap<String, usize> = HashMap::new();
+            let mut groups: HashMap<u32, usize> = HashMap::new();
             for (p, pin) in unit.pins.iter_mut().enumerate() {
                 let next = self.segments.len();
-                let at = match &pin.net {
-                    Some(net) => *nets.entry(net.clone()).or_insert(next),
-                    None => next,
+                let at = match (&pin.net, pin.group) {
+                    (Some(net), _) => *nets.entry(net.clone()).or_insert(next),
+                    (None, Some(group)) => *groups.entry(group).or_insert(next),
+                    (None, None) => next,
                 };
                 if at == next {
                     self.segments.push(Segment {
@@ -629,6 +635,7 @@ fn add_components(unit: &mut Unit, occ: &LevelOccurrence, board: &BoardSource) {
                     .clone()
                     .filter(|s| copper.as_ref().is_some_and(|c| c != s)),
                 net: copper.or(schematic),
+                group: None,
                 power: pin.power_net,
                 segment: 0,
             });
@@ -658,6 +665,7 @@ fn add_connectors(unit: &mut Unit, occ: &LevelOccurrence) {
                 name: pin.name.clone().filter(|n| !n.is_empty()),
                 kind: pin.kind.clone().filter(|k| !k.is_empty()),
                 net: pin.net.clone().filter(|n| connected(Some(n))),
+                group: pin.group,
                 schematic_net: None,
                 power: false,
                 segment: 0,

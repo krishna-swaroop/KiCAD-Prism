@@ -979,7 +979,7 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 2147483647,
-                    "description": "On an export: pins with the same group share a net in the exported system. Absent elsewhere."
+                    "description": "Pins with the same group share a net: on an export in the exported system, on a device inside it. Absent elsewhere."
                 }
             },
             "required": [
@@ -1389,6 +1389,10 @@
                 "type": {
                     "type": "string",
                     "description": "The electrical type; absent when it has none."
+                },
+                "joined": {
+                    "type": "string",
+                    "description": "The device's pins with the same label, on any connector, are one net inside it; absent when it is joined to none."
                 }
             },
             "required": [

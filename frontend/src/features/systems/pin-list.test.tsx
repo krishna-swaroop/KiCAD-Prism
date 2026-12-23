@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { SystemDocument, TypedConnector } from "./api";
-import { applyPinList, parsePinList } from "./pin-list";
+import { applyPinList, join, joinedTo, parsePinList } from "./pin-list";
 import { PinListDialog } from "./pin-list-dialog";
 
 afterEach(cleanup);
@@ -66,4 +66,32 @@ it("says which used pins a list leaves out, and holds a pin without a number bac
   expect(screen.getByLabelText("Problems").textContent).toContain("Wheel 1 J1: 3 in use");
   fireEvent.change(screen.getByLabelText("Number of pin 1"), { target: { value: "" } });
   expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("joins pins across connectors, and lets a pin or the last of a pair go", () => {
+  const unit: TypedConnector[] = [{ name: "J1", pinCount: 3 }, { name: "J2", pinCount: 1 }];
+  const [p1, p3, far] = [{ conn: "J1", number: "1" }, { conn: "J1", number: "3" }, { conn: "J2", number: "1" }];
+  const both = join(join(unit, p1, p3), far, p1);
+  expect(joinedTo(both, p1)).toEqual([p3, far]);
+  const left = join(join(both, p3, null), far, null);
+  expect(left.flatMap((c) => c.pins!.map((p) => p.joined))).toEqual([undefined, undefined, undefined, undefined]);
+  // Two nets joined to each other are one.
+  const two = join(join([{ name: "J1", pinCount: 4 }], p1, { conn: "J1", number: "2" }), p3, { conn: "J1", number: "4" });
+  expect(joinedTo(join(two, p1, p3), p1)).toHaveLength(3);
+});
+
+it("marks the pins a table says to leave open, and only those", () => {
+  const list = parsePinList("1\tDNC\n2\tDo not connect. Internal use\n3\tNC\n4\tDNCLK");
+  expect(list.map((p) => Boolean(p.noConnect))).toEqual([true, true, false, false]);
+});
+
+it("joins a pin to another from a list, and a pin to leave open is joined to none", () => {
+  const { onApply } = show();
+  fireEvent.click(screen.getByLabelText("Joined to pin 1"));
+  fireEvent.click(screen.getByRole("option", { name: "2" }));
+  expect(screen.getByLabelText("Joined to pin 2").textContent).toBe("1");
+  fireEvent.click(screen.getByLabelText("Do not connect pin 3"));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  const pins = [{ number: "1", joined: "N1" }, { number: "2", joined: "N1" }, { number: "3", noConnect: true }];
+  expect(onApply).toHaveBeenCalledWith([{ op: "set-connectors", id: "u1", connectors: [{ ...J1, pins }] }]);
 });

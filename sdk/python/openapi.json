@@ -13942,11 +13942,22 @@
       "DevicePin": {
         "additionalProperties": false,
         "properties": {
+          "joined": {
+            "default": "",
+            "maxLength": 120,
+            "title": "Joined",
+            "type": "string"
+          },
           "name": {
             "default": "",
             "maxLength": 120,
             "title": "Name",
             "type": "string"
+          },
+          "noConnect": {
+            "default": false,
+            "title": "Noconnect",
+            "type": "boolean"
           },
           "number": {
             "maxLength": 40,

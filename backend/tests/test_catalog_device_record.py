@@ -49,8 +49,25 @@ class RecordTests(unittest.TestCase):
                           ("device.mating-part-missing", "warning"), ("device.not-placed", "warning")})
         self.assertEqual([f["code"] for f in device_record.build({}, has_model=True).findings], ["device.no-connectors"])
 
+    def test_joined_pins_and_those_to_leave_open_reach_a_system(self) -> None:
+        from app.systems import engine
+
+        parsed = device_record.build(device_record.stored(record(
+            connector(pins=[{"number": "1", "joined": "bus"}, {"number": "2", "noConnect": True}]),
+            connector("J2", pins=[{"number": "1", "joined": "bus"}]))), has_model=True)
+        read = engine._device({"found": True, "isDevice": True, "interface": parsed.interface})
+        self.assertEqual([[(p["pin"], p.get("joined"), p.get("type")) for p in c["pins"]] for c in read["connectors"]],
+                         [[("1", "bus", ""), ("2", None, "no_connect")], [("1", "bus", "")]])
+        # A record from before either was kept still reads.
+        old = device_record.stored(record(connector()))
+        for pin in old["connectors"][0]["pins"]:
+            del pin["joined"], pin["noConnect"]
+        self.assertEqual({p["type"] for p in device_record.build(old, has_model=True).interface["connectors"][0]["pins"]}, {""})
+
     def test_what_cannot_be_is_refused(self) -> None:
         for wrong in (connector(pins=[{"number": "1"}, {"number": "1"}]), connector("J/1"), connector(" "),
+                      connector(pins=[{"number": "1", "joined": "bus"}, {"number": "2"}]),
+                      connector(pins=[{"number": "1", "joined": "b", "noConnect": True}, {"number": "2", "joined": "b"}]),
                       connector(at={"pointMm": [0, 0, 0], "normal": [0, 0, 0]}),
                       connector(at={"pointMm": [0, 0, 0], "normal": [0, 0, 1], "key": [0, 0, 1]}),
                       connector(at={"pointMm": [0, 0, float("nan")], "normal": [0, 0, 1]})):

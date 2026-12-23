@@ -1,6 +1,6 @@
 /** The pins of a bought-in unit: pasted from a spreadsheet, read from a CSV file, copied from another unit or typed. */
 import { useMemo, useRef, useState } from "react";
-import { FileUp, Plus, TriangleAlert, X } from "lucide-react";
+import { Ban, FileUp, Plus, TriangleAlert, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -12,11 +12,35 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { cn } from "@/lib/utils";
 
 import type { Op, SystemDocument, TypedConnector, TypedPin } from "./api";
-import { MAX_NAME, MAX_NUMBER, applyPinList, parsePinList, pinProblem, pinsOf, takePins, usedPins } from "./pin-list";
+import { PickList } from "./harness/pick-list";
+import { MAX_NAME, MAX_NUMBER, applyPinList, join, joinedTo, parsePinList, pinProblem, pinsOf, takePins, tidyJoins, usedPins, type PinAt } from "./pin-list";
 
 const MAX_FILE = 2_000_000;
 const counted = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 const listed = (all: string[]) => (all.length > 6 ? `${all.slice(0, 6).join(", ")} +${all.length - 6}` : all.join(", "));
+
+/** What a pin is joined to inside the unit; a click picks another pin of it. */
+function JoinedPick({ connectors, at, disabled, onPick }: { connectors: TypedConnector[]; at: PinAt; disabled: boolean; onPick: (to: PinAt | null) => void }) {
+  const [open, setOpen] = useState(false);
+  const joined = joinedTo(connectors, at);
+  const says = (p: PinAt) => (p.conn === at.conn ? p.number : `${p.conn}.${p.number}`);
+  const text = listed(joined.map(says));
+  const button = (
+    <Button type="button" size="xs" variant="ghost" disabled={disabled} className="w-full justify-start font-mono font-normal" title={joined.map(says).join(", ") || undefined}
+      aria-label={`Joined to pin ${at.number}`} aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <span className={cn("truncate", !text && "text-muted-foreground")}>{text || "—"}</span>
+    </Button>
+  );
+  if (!open) return button;
+  const taken = new Set(joined.map((p) => `${p.conn}/${p.number}`));
+  const options = connectors.flatMap((c) => pinsOf(c).filter((p) => p.number.trim() && !p.noConnect && !(c.name === at.conn && p.number === at.number) && !taken.has(`${c.name}/${p.number}`))
+    .map((p) => ({ value: `${c.name}/${p.number}`, code: p.number, label: p.name ?? "", group: c.name })));
+  return (
+    <PickList modal label={`Joined to pin ${at.number}`} options={options} clear={joined.length ? "Not joined" : undefined} onClose={() => setOpen(false)}
+      onClear={() => { setOpen(false); onPick(null); }}
+      onPick={(key) => { setOpen(false); const cut = key.indexOf("/"); onPick({ conn: key.slice(0, cut), number: key.slice(cut + 1) }); }}>{button}</PickList>
+  );
+}
 
 export function PinListDialog({ id, document, start, onOpenChange, onApply }: {
   id: string; document: SystemDocument; /** The connector to open on. */ start?: string; onOpenChange: (open: boolean) => void; onApply: (ops: Op[]) => void;
@@ -31,7 +55,7 @@ export function PinListDialog({ id, document, start, onOpenChange, onApply }: {
 
   const at = draft.findIndex((c) => c.name === current);
   const pins = at >= 0 ? pinsOf(draft[at]) : [];
-  const put = (next: TypedPin[]) => setDraft(draft.map((c, i) => (i === at ? { ...c, pinCount: next.length, pins: next } : c)));
+  const put = (next: TypedPin[]) => setDraft(tidyJoins(draft.map((c, i) => (i === at ? { ...c, pinCount: next.length, pins: next } : c))));
 
   const take = (text: string) => {
     const list = parsePinList(text, draft.map((c) => c.name));
@@ -69,7 +93,7 @@ export function PinListDialog({ id, document, start, onOpenChange, onApply }: {
   const problem = draft.map(pinProblem).find(Boolean) ?? null;
   const changed = JSON.stringify(draft) !== JSON.stringify(unit.connectors) || also.length > 0;
   const save = () => {
-    const tidy = draft.map((c) => (c.pins ? { ...c, pins: c.pins.map((p) => { const name = p.name?.trim(); return { number: p.number.trim(), ...(name ? { name } : {}) }; }) } : c));
+    const tidy = draft.map((c) => (c.pins ? { ...c, pins: c.pins.map((p) => { const name = p.name?.trim(); return { ...(p.joined ? { joined: p.joined } : {}), ...(p.noConnect ? { noConnect: true } : {}), number: p.number.trim(), ...(name ? { name } : {}) }; }) } : c));
     onApply([id, ...also].map((o) => ({ op: "set-connectors", id: o, connectors: o === id ? tidy : takePins(units.find((u) => u.id === o)!.connectors!, tidy) })));
     onOpenChange(false);
   };
@@ -77,7 +101,7 @@ export function PinListDialog({ id, document, start, onOpenChange, onApply }: {
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent aria-describedby={undefined} className="sm:max-w-xl">
+      <DialogContent aria-describedby={undefined} className="sm:max-w-2xl">
         <DialogHeader><DialogTitle>{unit.name} pins</DialogTitle></DialogHeader>
         <div className="flex flex-wrap items-center gap-2">
           {draft.length ? (
@@ -104,7 +128,7 @@ export function PinListDialog({ id, document, start, onOpenChange, onApply }: {
           <div className="max-h-[50vh] overflow-y-auto rounded-md border">
             <table className="w-full text-sm" aria-label={`Pins of ${current}`}>
               <thead className="sticky top-0 z-10 bg-card text-left text-xs text-muted-foreground">
-                <tr><th className="w-24 px-3 py-1.5 font-medium">Pin</th><th className="px-3 py-1.5 font-medium">Name</th><th className="w-9" /></tr>
+                <tr><th className="w-24 px-3 py-1.5 font-medium">Pin</th><th className="px-3 py-1.5 font-medium">Name</th><th className="w-32 px-2 py-1.5 font-medium">Joined to</th><th className="w-16" /></tr>
               </thead>
               <tbody>
                 {pins.map((pin, i) => {
@@ -113,7 +137,12 @@ export function PinListDialog({ id, document, start, onOpenChange, onApply }: {
                     <tr key={i} className="border-t">
                       <td className="px-1"><Input className="h-7 border-transparent bg-transparent font-mono shadow-none dark:bg-transparent" aria-label={`Number of pin ${i + 1}`} maxLength={MAX_NUMBER} value={pin.number} onChange={(event) => set({ number: event.target.value })} /></td>
                       <td className="px-1"><Input className="h-7 border-transparent bg-transparent shadow-none dark:bg-transparent" aria-label={`Name of pin ${pin.number}`} maxLength={MAX_NAME} value={pin.name ?? ""} onChange={(event) => set({ name: event.target.value })} /></td>
-                      <td><Button size="icon-xs" variant="ghost" title="Remove" aria-label={`Remove pin ${pin.number}`} disabled={pins.length === 1} onClick={() => put(pins.filter((_, j) => j !== i))}><X /></Button></td>
+                      <td><JoinedPick connectors={draft} at={{ conn: current!, number: pin.number }} disabled={!pin.number.trim() || Boolean(pin.noConnect)} onPick={(to) => setDraft(join(draft, { conn: current!, number: pin.number }, to))} /></td>
+                      <td className="whitespace-nowrap">
+                        <Button size="icon-xs" variant="ghost" title="Do not connect" aria-label={`Do not connect pin ${pin.number}`} aria-pressed={Boolean(pin.noConnect)}
+                          className={pin.noConnect ? "text-warning-text" : "text-muted-foreground/50"} onClick={() => set({ noConnect: pin.noConnect ? undefined : true })}><Ban /></Button>
+                        <Button size="icon-xs" variant="ghost" title="Remove" aria-label={`Remove pin ${pin.number}`} disabled={pins.length === 1} onClick={() => put(pins.filter((_, j) => j !== i))}><X /></Button>
+                      </td>
                     </tr>
                   );
                 })}
