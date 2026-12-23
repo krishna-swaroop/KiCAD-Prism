@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useCommittedRef } from "@/hooks/use-committed-ref";
 
@@ -15,19 +15,24 @@ export interface SvgViewportOptions {
   maxFitZoom?: number;
   /** Ignore wheel events inside elements matching this CSS selector. */
   ignoreWheelSelector?: string;
-  /** Scrolling moves the view, and pinching or Ctrl+scroll zooms it; otherwise scrolling zooms. */
-  scrollPans?: boolean;
+  /** The right button pressed and let go in one place; dragging with it moves the view. */
+  onMenu?: (event: MouseEvent) => void;
 }
 
 const ZOOM_SPEED = 0.005;
+/** Pixels a press may wander and still count as a click. */
+const SLOP = 4;
 
 /**
  * A 2D SVG pan/zoom viewport: tracks host size via ResizeObserver, computes a fitted camera, maps client
  * coordinates to world coordinates, and binds a non-passive cursor-centered
  * wheel zoom listener (scaling Firefox line-mode deltas properly).
+ *
+ * The mouse moves the view as in KiCad: the wheel zooms, with Shift it goes up and down, and dragging with the
+ * right or middle button pans. The left button is the drawing's own.
  */
 export function useSvgViewport(bounds: SvgBounds | null, options: SvgViewportOptions) {
-  const { fitRequest, minZoom, maxZoom, fitPadding, maxFitZoom, ignoreWheelSelector, scrollPans = false } = options;
+  const { fitRequest, minZoom, maxZoom, fitPadding, maxFitZoom, ignoreWheelSelector } = options;
   const host = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [moved, setMoved] = useState<{ camera: SvgCamera; fit: number } | null>(null);
@@ -60,6 +65,67 @@ export function useSvgViewport(bounds: SvgBounds | null, options: SvgViewportOpt
     return () => observer.disconnect();
   }, [current]);
 
+  const panned = useRef<(dx: number, dy: number) => void>(() => {});
+  useEffect(() => {
+    panned.current = (dx, dy) => setMoved((prev) => {
+      const { camera: cam, fitRequest: fit } = current.current;
+      const from = prev && prev.fit === fit ? prev.camera : cam;
+      return from ? { camera: { ...from, cx: from.cx - dx / from.zoom, cy: from.cy - dy / from.zoom }, fit } : prev;
+    });
+  }, [current]);
+  /** Moves the view with this pointer until it is let go. */
+  const [panning, setPanning] = useState(false);
+  const pan = useCallback((event: PointerEvent, done?: (moved: boolean, last: PointerEvent) => void) => {
+    const element = host.current;
+    if (!element) return;
+    element.setPointerCapture(event.pointerId);
+    let [x, y, moved] = [event.clientX, event.clientY, false];
+    const move = (next: PointerEvent) => {
+      if (next.pointerId !== event.pointerId || (!moved && Math.hypot(next.clientX - x, next.clientY - y) < SLOP)) return;
+      if (!moved) setPanning(true);
+      moved = true;
+      panned.current(next.clientX - x, next.clientY - y);
+      [x, y] = [next.clientX, next.clientY];
+    };
+    const end = (next: PointerEvent) => {
+      if (next.pointerId !== event.pointerId) return;
+      element.removeEventListener("pointermove", move);
+      element.removeEventListener("pointerup", end);
+      element.removeEventListener("pointercancel", end);
+      setPanning(false);
+      if (next.type === "pointerup") done?.(moved, next);
+    };
+    element.addEventListener("pointermove", move);
+    element.addEventListener("pointerup", end);
+    element.addEventListener("pointercancel", end);
+  }, []);
+
+  const menu = useCommittedRef(options.onMenu);
+  useEffect(() => {
+    const element = host.current;
+    if (!element) return;
+    const over = (event: Event) => !element.contains(event.target as Node) || (event.target as Element).closest("[data-overlay]") !== null;
+    // The browser asks for a menu as the button goes down on a Mac and as it comes up elsewhere.
+    let right = false;
+    const onDown = (event: PointerEvent) => {
+      if (over(event)) return;
+      right = event.button === 2;
+      // After the browser's own menu event, which would open over ours.
+      if (event.button === 1 || right) pan(event, (moved, last) => { if (last.button === 2 && !moved) setTimeout(() => menu.current?.(last)); });
+    };
+    const onContextMenu = (event: MouseEvent) => {
+      if (over(event)) return;
+      event.preventDefault();
+      if (!right) menu.current?.(event);
+    };
+    // Otherwise the middle button starts the browser's own scrolling.
+    const onMouseDown = (event: MouseEvent) => { if (event.button === 1 && !over(event)) event.preventDefault(); };
+    element.addEventListener("pointerdown", onDown);
+    element.addEventListener("mousedown", onMouseDown);
+    element.addEventListener("contextmenu", onContextMenu);
+    return () => { element.removeEventListener("pointerdown", onDown); element.removeEventListener("mousedown", onMouseDown); element.removeEventListener("contextmenu", onContextMenu); };
+  }, [menu, pan]);
+
   const setCamera = (value: SvgCamera) => setMoved({ camera: value, fit: fitRequest });
   const zoomBy = (by: number) => { if (camera) setCamera({ ...camera, zoom: Math.min(maxZoom, Math.max(minZoom, camera.zoom * by)) }); };
 
@@ -72,7 +138,7 @@ export function useSvgViewport(bounds: SvgBounds | null, options: SvgViewportOpt
     };
   };
 
-  const fallback = useCommittedRef({ fitted, fitRequest, minZoom, maxZoom, ignoreWheelSelector, scrollPans });
+  const fallback = useCommittedRef({ fitted, fitRequest, minZoom, maxZoom, ignoreWheelSelector });
   useEffect(() => {
     const element = host.current;
     if (!element) return;
@@ -85,10 +151,10 @@ export function useSvgViewport(bounds: SvgBounds | null, options: SvgViewportOpt
         const cam = prev && prev.fit === cfg.fitRequest ? prev.camera : cfg.fitted;
         if (!cam) return prev;
         const line = event.deltaMode === 1 ? 16 : 1;
-        if (cfg.scrollPans && !event.ctrlKey && !event.metaKey) {
-          const [px, py] = event.shiftKey && !event.deltaX ? [event.deltaY, 0] : [event.deltaX, event.deltaY];
-          return { camera: { ...cam, cx: cam.cx + (px * line) / cam.zoom, cy: cam.cy + (py * line) / cam.zoom }, fit: cfg.fitRequest };
-        }
+        const pinched = event.ctrlKey || event.metaKey;
+        // A Mac turns the wheel sideways while Shift is held.
+        if (event.shiftKey && !pinched) return { camera: { ...cam, cy: cam.cy + ((event.deltaY || event.deltaX) * line) / cam.zoom }, fit: cfg.fitRequest };
+        if (!pinched && Math.abs(event.deltaX) > Math.abs(event.deltaY)) return { camera: { ...cam, cx: cam.cx + (event.deltaX * line) / cam.zoom }, fit: cfg.fitRequest };
         const dy = Math.sign(event.deltaY) * Math.min(24, Math.abs(event.deltaMode === 1 ? event.deltaY * 8 : event.deltaY));
         const zoom = Math.min(cfg.maxZoom, Math.max(cfg.minZoom, cam.zoom * Math.exp(-dy * ZOOM_SPEED)));
         const sx = event.clientX - box.left - box.width / 2;
@@ -104,5 +170,5 @@ export function useSvgViewport(bounds: SvgBounds | null, options: SvgViewportOpt
     ? `${camera.cx - size.w / (2 * camera.zoom)} ${camera.cy - size.h / (2 * camera.zoom)} ${size.w / camera.zoom} ${size.h / camera.zoom}`
     : undefined;
 
-  return { host, size, camera, setCamera, zoomBy, world, viewBox };
+  return { host, size, camera, setCamera, zoomBy, world, viewBox, pan, panning };
 }

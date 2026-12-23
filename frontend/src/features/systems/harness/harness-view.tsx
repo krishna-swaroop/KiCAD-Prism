@@ -16,7 +16,7 @@ import { HarnessBar, WIDE, type HarnessTab } from "./harness-bar";
 import { board } from "./formboard";
 import { LayoutCanvas, type LayoutTool } from "./layout-canvas";
 import { layoutDraft, planned } from "./layout-edit";
-import { places, startOps, unrouted } from "./layout-model";
+import { everything, places, startOps, unrouted } from "./layout-model";
 import { COVERINGS, NODE_NAMES, deleteOps, groupOps, insertOps, items, setItems } from "./model";
 import type { Missing } from "./missing";
 import { OutputsMenu, PrintMenu, type OutputSource } from "./outputs-menu";
@@ -73,7 +73,7 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
   const holding = tool !== "select" && tab === "layout";
   useEffect(() => { onHold(holding); return () => onHold(false); }, [onHold, holding]);
   const wiring = tab === "wiring";
-  useHotkeys([{ combo: "d", handler: () => { if (wiring) setTable((on) => !on); } }, ...(wiring ? [{ combo: "mod+a", handler: () => onSelect(harness.wires.map((w) => w.id)) }] : [])]);
+  useHotkeys([{ combo: "d", handler: () => { if (wiring) setTable((on) => !on); } }, ...(tab === "parts" ? [] : [{ combo: "mod+a", handler: () => onSelect(wiring ? harness.wires.map((w) => w.id) : everything(harness)) }])]);
 
   const place = (id: string, patch: object) => onApply([{ op: "set-layout", items: { [`${harness.id}/${id}`]: { ...document.layout?.[`${harness.id}/${id}`], ...patch } } }]);
   const run = ({ ops, id }: { ops: Op[]; id: string }) => { onApply(ops); onSelect([id]); };

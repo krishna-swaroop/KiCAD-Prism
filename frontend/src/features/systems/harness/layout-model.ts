@@ -20,6 +20,9 @@ export function places(document: SystemDocument, h: ViewHarness): Place[] {
   });
 }
 
+/** All that Layout shows. */
+export const everything = (h: ViewHarness) => [...h.ends, ...h.nodes, ...h.bundles].map((x) => x.id);
+
 /** Which way the harness leaves each place: along its bundles, or towards the middle while it has none. */
 export function facings(all: Place[], bundles: Pick<ViewBundle, "a" | "b">[]): Map<string, Point> {
   const at = new Map(all.map((p) => [p.id, p]));

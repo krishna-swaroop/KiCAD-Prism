@@ -5,10 +5,11 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
 import { connectionName, type DocumentPatch, type Op, type SystemDocument } from "../api";
+import { BoxMark } from "../box-mark";
+import { adds, boxOf } from "../select-box";
 import { useSvgViewport } from "../use-svg-viewport";
 import { ZoomButtons } from "../zoom-buttons";
-import { BoxMark } from "./box-mark";
-import { linksIn, boxOf } from "./box-select";
+import { linksIn } from "./box-select";
 import type { Point } from "./geometry";
 import { WIRE_COLOURS } from "./model";
 import { addPatch, dropOnto, type LinkPins, type Target } from "./route";
@@ -51,9 +52,9 @@ interface LinkDrag {
   /** Bumped when every target has been worked out. */
   known: boolean;
 }
-type Drag = { kind: "pan" } | /** From a point of the drawing to where the pointer is in the canvas. */
-  { kind: "box"; from: Point; x: number; y: number } | { kind: "cards"; from: Map<CardKey, Point>; dx: number; dy: number } | LinkDrag;
-interface Press { x: number; y: number; at: Point; cx: number; cy: number; moved: boolean; start: () => Drag }
+type Drag = /** From a point of the drawing to where the pointer is in the canvas. */
+  { kind: "box"; from: Point; x: number; y: number; add: boolean } | { kind: "cards"; from: Map<CardKey, Point>; dx: number; dy: number } | LinkDrag;
+interface Press { x: number; y: number; at: Point; moved: boolean; /** Null where a drag does nothing. */ start: () => Drag | null }
 
 const targetOf = (key: string): Target => (key === "new" ? "new" : key.startsWith("p:") ? { patch: key.slice(2) } : { harness: key.slice(2) });
 const colourOf = (name: string | undefined) => (name ? WIRE_COLOURS[name.toLowerCase()] ?? name : undefined);
@@ -377,7 +378,7 @@ export function SystemWiring(props: SystemWiringProps) {
   const shown = useMemo(() => (cards ? new Map([...places, ...[...cards.from].map(([key, at]): [CardKey, Point] => [key, { x: at.x + cards.dx, y: at.y + cards.dy }])]) : places), [places, cards]);
   const g = useMemo(() => systemGeometry(model, shown), [model, shown]);
   const settled = useMemo(() => systemGeometry(model, places).bounds, [model, places]);
-  const { host, size, camera, setCamera, zoomBy, world, viewBox } = useSvgViewport(settled, { fitRequest: props.fitRequest, minZoom: 0.08, maxZoom: 5, fitPadding: 0.94, maxFitZoom: 1.25, scrollPans: true });
+  const { host, size, camera, setCamera, zoomBy, world, viewBox, pan, panning } = useSvgViewport(settled, { fitRequest: props.fitRequest, minZoom: 0.08, maxZoom: 5, fitPadding: 0.94, maxFitZoom: 1.25 });
 
   const byHarness = useMemo(() => {
     const out = new Map<string, Run[]>();
@@ -463,19 +464,19 @@ export function SystemWiring(props: SystemWiringProps) {
   const attr = (hits: Element[], name: string) => { for (const e of hits) { const found = e.closest(`[data-${name}]`); if (found) return found.getAttribute(`data-${name}`)!; } return null; };
 
   const down = (event: ReactPointerEvent) => {
-    if ((event.button !== 0 && event.button !== 1) || (event.target as Element).closest("[data-overlay]")) return;
+    if (event.button !== 0 || (event.target as Element).closest("[data-overlay]")) return;
     const at = world(event);
     if (!at || !camera) return;
     host.current?.setPointerCapture(event.pointerId);
     const first = hitAt(event).slice(0, 1);
     const [card, name, key] = [attr(first, "card"), attr(first, "name"), attr(first, "run")];
     const run = model.runs.find((r) => r.key === key);
-    const move = canEdit && event.button === 0 && !patching;
-    const start = (): Drag => {
+    const move = canEdit && !patching;
+    const start = (): Drag | null => {
       const keys = !move ? [] : card ? [card] : name ? [...new Set((byHarness.get(name) ?? []).flatMap((r) => [r.a, r.b]).filter((k) => k.startsWith("c:")))] : [];
       if (keys.length) return { kind: "cards", from: new Map(keys.map((k) => [k, places.get(k)!])), dx: 0, dy: 0 };
-      if (patching || event.button === 1 || event.pointerType === "touch") return { kind: "pan" };
-      if (!move || !run) return { kind: "box", from: at, x: 0, y: 0 };
+      if (patching || event.pointerType === "touch") return null;
+      if (!move || !run) return { kind: "box", from: at, x: 0, y: 0, add: false };
       const many = selected.includes(run.link) ? selected.filter((id) => pins.has(id)) : [];
       const picked = many.length > 1 ? many : [run.link];
       return {
@@ -483,7 +484,8 @@ export function SystemWiring(props: SystemWiringProps) {
         links: picked.map((link) => ({ link, index: link === run.link ? run.index : Math.max(0, model.runs.find((r) => r.link === link && r.harness === run.harness)?.index ?? 0) })),
       };
     };
-    press.current = { x: event.clientX, y: event.clientY, at, cx: camera.cx, cy: camera.cy, moved: false, start };
+    if (event.pointerType === "touch" && !(move && (card || name || run))) pan(event.nativeEvent);
+    press.current = { x: event.clientX, y: event.clientY, at, moved: false, start };
   };
 
   const move = (event: ReactPointerEvent) => {
@@ -497,15 +499,12 @@ export function SystemWiring(props: SystemWiringProps) {
       p.moved = true;
       now = p.start();
       // A view that still fits itself would jump when something lands.
-      setCamera(camera);
+      if (now) setCamera(camera);
     }
     if (!now) return;
-    if (now.kind === "pan") {
-      setCamera({ ...camera, cx: p.cx - dx / camera.zoom, cy: p.cy - dy / camera.zoom });
-      set(now);
-    } else if (now.kind === "box") {
+    if (now.kind === "box") {
       const box = host.current!.getBoundingClientRect();
-      set({ ...now, x: event.clientX - box.left, y: event.clientY - box.top });
+      set({ ...now, x: event.clientX - box.left, y: event.clientY - box.top, add: adds(event) });
     } else if (now.kind === "cards") {
       const to = world(event)!;
       set({ ...now, dx: Math.round((to.x - p.at.x) / 10) * 10, dy: Math.round((to.y - p.at.y) / 10) * 10 });
@@ -525,11 +524,11 @@ export function SystemWiring(props: SystemWiringProps) {
 
   const up = (event: ReactPointerEvent) => {
     const p = press.current;
+    if (!p || event.button !== 0) return;
     press.current = null;
-    if (!p) return;
     const now = live;
     set(null);
-    const many = event.shiftKey || event.metaKey || event.ctrlKey;
+    const many = adds(event);
     const kept = selected.filter((x) => pins.has(x));
     if (p.moved) {
       const at = world(event);
@@ -582,7 +581,7 @@ export function SystemWiring(props: SystemWiringProps) {
   const box = live?.kind === "box" && camera
     ? boxOf(live.from, { x: camera.cx + (live.x - size.w / 2) / camera.zoom, y: camera.cy + (live.y - size.h / 2) / camera.zoom }) : null;
   const taken = new Set(box ? linksIn(model, g.lines, box) : []);
-  const picked = new Set(selected);
+  const picked = new Set(live?.kind === "box" && !live.add ? [] : selected);
   const dark = lit !== null;
   const crossed = (r: Run) => !!r.harness && !!lit?.get(r.harness) && r.strands.some((s) => s.wire && lit.get(r.harness!)!.has(s.wire.id));
   const reached = new Set(dark ? model.runs.filter(crossed).flatMap((r) => [r.a, r.b]) : []);
@@ -606,7 +605,7 @@ export function SystemWiring(props: SystemWiringProps) {
 
   return (
     <div ref={host} role="application" aria-label="Wiring of all harnesses" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { press.current = null; set(null); }}
-      className={cn("relative min-h-0 flex-1 touch-none select-none overflow-hidden bg-background", patching && "cursor-crosshair", live?.kind === "pan" && "cursor-grabbing", links && "cursor-grabbing [&_*]:!cursor-grabbing")}>
+      className={cn("relative min-h-0 flex-1 touch-none select-none overflow-hidden bg-background", patching && "cursor-crosshair", panning && "cursor-grabbing", links && "cursor-grabbing [&_*]:!cursor-grabbing")}>
       {viewBox ? (
         <svg className="absolute inset-0 size-full" viewBox={viewBox}>
           {(document.harnesses ?? []).map((h) => {

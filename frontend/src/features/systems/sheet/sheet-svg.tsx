@@ -283,6 +283,8 @@ export interface SheetSvgProps {
   title: string;
   revision: string;
   selected: string | null;
+  /** Blocks, mates and links selected together. */
+  several?: ReadonlySet<string>;
   trace: SheetTrace | null;
   /** The end under the cursor: `occ/conn` or a sub-port id. */
   hot: string | null;
@@ -297,7 +299,7 @@ export interface SheetSvgProps {
 const NONE: ReadonlySet<string> = new Set();
 
 /** Everything on the sheet, in millimetres; the caller wraps it in the camera's transform. */
-export function SheetSvg({ geometry, title, revision, selected, trace, hot, drawing, targets, picked }: SheetSvgProps) {
+export function SheetSvg({ geometry, title, revision, selected, several = NONE, trace, hot, drawing, targets, picked }: SheetSvgProps) {
   return (
     <g>
       <Worksheet page={geometry.page} title={title} revision={revision} />
@@ -306,7 +308,7 @@ export function SheetSvg({ geometry, title, revision, selected, trace, hot, draw
           <Ghost points={ghost.points} colour={selected === ghost.key ? SELECT : SCH.hidden} selected={selected === ghost.key} />
         </g>
       ))}
-      {geometry.wires.map((wire) => <Wire key={wire.id} wire={wire} selected={selected === wire.id} trace={trace} />)}
+      {geometry.wires.map((wire) => <Wire key={wire.id} wire={wire} selected={selected === wire.id || several.has(wire.id)} trace={trace} />)}
       {geometry.buses.map((bus) => {
         const key = `${bus.occ}/${bus.conn}`;
         return <Bus key={key} bus={bus} picked={picked?.key === key ? picked.pins : NONE} trace={trace} />;
@@ -316,7 +318,7 @@ export function SheetSvg({ geometry, title, revision, selected, trace, hot, draw
       ))}
       {geometry.labels.map((label) => <HierLabel key={label.id} label={label} selected={selected === label.id} trace={trace} />)}
       {geometry.items.map((item) => (
-        <Item key={item.id} item={item} selected={selected === item.id} hotPin={hot} selectedPin={selected} trace={trace} />
+        <Item key={item.id} item={item} selected={selected === item.id || several.has(item.id)} hotPin={hot} selectedPin={selected} trace={trace} />
       ))}
       <g opacity={fade(trace)}>
         {geometry.markers.map((marker) => <Marker key={marker.item} at={marker.at} severity={marker.severity} />)}

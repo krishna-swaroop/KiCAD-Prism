@@ -9,6 +9,8 @@ import { cn } from "@/lib/utils";
 
 import type { HarnessCad, Op, SystemDocument, ViewHarness } from "../api";
 import { fitHarness } from "../use-system";
+import { BoxMark } from "../box-mark";
+import { adds, boxOf, takesBody, takesLine } from "../select-box";
 import { useSvgViewport } from "../use-svg-viewport";
 import { seatLabels } from "./run-labels";
 import { ZoomButtons } from "../zoom-buttons";
@@ -17,7 +19,7 @@ import { cadProblem } from "./cad";
 import type { Point } from "./geometry";
 import { board, hinge, middlingOf, shifted, steady, swung, type Board, type Hinge, type Turns } from "./formboard";
 import { along, landing, planned, type Plan, type Spot } from "./layout-edit";
-import { facings, places, unrouted, type Place } from "./layout-model";
+import { everything, facings, places, unrouted, type Place } from "./layout-model";
 import { Coverings, degrees, Fitted, LayoutDefs, Shape } from "./layout-symbols";
 import { girth, loom, STRAND } from "./loom";
 import { designator, endTitle, mm, WIRE_COLOURS } from "./model";
@@ -33,7 +35,8 @@ const TOOLS = [
 ] as const;
 
 type Drag =
-  | { kind: "pan"; x: number; y: number; cx: number; cy: number; moved: boolean }
+  /** On the empty board. `x` and `y` are where the pointer is in the canvas, so the box follows a view that moves under it. */
+  | { kind: "box"; start: Point; x: number; y: number; add: boolean; moved: boolean }
   /** To scale: `from` is the pointer's angle about the joint when it was taken. */
   | { kind: "swing"; item: string; hinge: Hinge; start: Point; from: number; by: number; moved: boolean }
   | { kind: "item"; ids: string[]; start: Point; by: Point; at: Point; moved: boolean }
@@ -79,7 +82,7 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
   const bounds = settled.length ? {
     x: Math.min(...xs) - 160, y: Math.min(...ys) - 110, w: Math.max(...xs) - Math.min(...xs) + 320, h: Math.max(...ys) - Math.min(...ys) + 200,
   } : null;
-  const { host, size, camera, setCamera, zoomBy, world, viewBox } = useSvgViewport(bounds, { fitRequest, minZoom: flat ? 0.02 : 0.1, maxZoom: 4, fitPadding: 0.92, maxFitZoom: 1.5, scrollPans: true });
+  const { host, size, camera, setCamera, zoomBy, world, viewBox, pan, panning } = useSvgViewport(bounds, { fitRequest, minZoom: flat ? 0.02 : 0.1, maxZoom: 4, fitPadding: 0.92, maxFitZoom: 1.5 });
   // Zero is where the 1:1 print has it: the leftmost and topmost points a length is measured to.
   const grid = flat && camera && xs.length ? { scale: flat.scale, origin: { x: Math.min(...xs), y: Math.min(...ys) }, camera, size } : null;
   const slack = 10 / (camera?.zoom ?? 1);
@@ -152,6 +155,15 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
   const hot: Spot | null = !live && cursor && canEdit && !(flat && tool === "select") ? under(cursor) : null;
   const spotAt = (spot: Spot): Point => ("place" in spot ? settled.find((p) => p.id === spot.place)! : "bundle" in spot ? spot.at : spot.board);
 
+  /** The connectors, branches and bundles a box takes. */
+  const within = (box: ReturnType<typeof boxOf>) => [
+    ...all.filter((p) => { const r = p.end ? 26 : p.node?.kind === "branch" ? girths.get(p.id)! / 2 : 12; return takesBody(box, { x: p.x - r, y: p.y - r, w: 2 * r, h: 2 * r }); }).map((p) => p.id),
+    ...runs.filter((r) => takesLine(box, [r.from, r.to])).map((r) => r.bundle.id),
+  ];
+  const box = live?.kind === "box" && live.moved && tool === "select" && camera
+    ? boxOf(live.start, { x: camera.cx + (live.x - size.w / 2) / camera.zoom, y: camera.cy + (live.y - size.h / 2) / camera.zoom }) : null;
+  const boxed = box ? within(box) : null;
+  const marked = boxed ? [...(live?.kind === "box" && live.add ? selected : []), ...boxed] : selected;
   const itemOf = (event: { clientX: number; clientY: number }) => window.document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-item]")?.getAttribute("data-item") ?? null;
   const finish = (to: Point) => {
     if (live?.kind !== "run") return;
@@ -161,12 +173,16 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
   };
   const down = (event: ReactPointerEvent) => {
     // A menu opened from the toolbar is drawn elsewhere, but its presses still arrive here.
-    if ((event.button !== 0 && event.button !== 1) || !event.currentTarget.contains(event.target as Node) || (event.target as Element).closest("[data-overlay]")) return;
+    if (event.button !== 0 || !event.currentTarget.contains(event.target as Node) || (event.target as Element).closest("[data-overlay]")) return;
     const point = world(event);
     if (!point || !camera) return;
     host.current?.setPointerCapture(event.pointerId);
     setTyping(null);
-    if (event.button === 1 || !canEdit) { set({ kind: "pan", x: event.clientX, y: event.clientY, cx: camera.cx, cy: camera.cy, moved: false }); return; }
+    const onBoard = () => {
+      if (event.pointerType === "touch") pan(event.nativeEvent);
+      set({ kind: "box", start: point, x: 0, y: 0, add: false, moved: false });
+    };
+    if (!canEdit) return onBoard();
     if (live?.kind === "run") { set({ ...live, start: point, at: point, held: true, moved: live.moved || Math.hypot(point.x - live.start.x, point.y - live.start.y) * camera.zoom >= 4 }); return; }
     const dot = (event.target as Element).closest("[data-dot]")?.getAttribute("data-dot");
     const spot = under(point);
@@ -184,21 +200,21 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
       const ids = selected.includes(place) && !event.shiftKey ? selected.filter((id) => at.has(id)) : [place];
       set({ kind: "item", ids, start: point, by: { x: 0, y: 0 }, at: point, moved: false });
     } else if (tool === "select" && "bundle" in spot) run(spot);
-    else set({ kind: "pan", x: event.clientX, y: event.clientY, cx: camera.cx, cy: camera.cy, moved: false });
+    else onBoard();
   };
   const move = (event: ReactPointerEvent) => {
     const point = world(event);
     if (!point || !camera) return;
     if (!live) { if (canEdit) setCursor(point); return; }
-    if (live.kind === "pan") {
-      const [dx, dy] = [event.clientX - live.x, event.clientY - live.y];
-      if (!live.moved && Math.hypot(dx, dy) < 4) return;
-      setCamera({ ...camera, cx: live.cx - dx / camera.zoom, cy: live.cy - dy / camera.zoom });
-      if (!live.moved) set({ ...live, moved: true });
-      return;
-    }
     const [dx, dy] = [point.x - live.start.x, point.y - live.start.y];
     if (!live.moved && Math.hypot(dx, dy) * camera.zoom < 4) return;
+    if (live.kind === "box") {
+      // A finger moves the view instead.
+      if (event.pointerType === "touch") { set(null); return; }
+      const box = event.currentTarget.getBoundingClientRect();
+      set({ ...live, x: event.clientX - box.left, y: event.clientY - box.top, add: adds(event), moved: true });
+      return;
+    }
     // A view that still fits itself would jump when the part lands.
     if (!live.moved) setCamera(camera);
     if (live.kind === "swing") set({ ...live, moved: true, by: about(settled.find((p) => p.id === live.hinge.pivot)!, point) - live.from });
@@ -207,7 +223,7 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
   };
   const up = (event: ReactPointerEvent) => {
     const point = world(event);
-    if (!live || !point || !camera) return;
+    if (!live || !point || !camera || event.button !== 0) return;
     const item = itemOf(event);
     const pick = (id: string | null, more: boolean) => {
       if (!more) onSelect(id ? [id] : []);
@@ -245,8 +261,13 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
       else if (!flat) onMove(Object.fromEntries(live.ids.map((id) => { const p = settled.find((x) => x.id === id)!; return [id, { x: p.x + live.by.x, y: p.y + live.by.y }]; })));
       return;
     }
-    if (live.kind === "pan" && live.moved) return;
-    if (tool === "patch" && canEdit && event.button === 0) {
+    if (live.kind === "box" && live.moved) {
+      if (tool !== "select") return;
+      const had = adds(event) ? selected.filter((id) => at.has(id) || harness.bundles.some((b) => b.id === id)) : [];
+      onSelect([...new Set([...had, ...within(boxOf(live.start, point))])]);
+      return;
+    }
+    if (tool === "patch" && canEdit) {
       const spot = under(point);
       const run = "bundle" in spot ? harness.bundles.find((b) => b.id === spot.bundle) : undefined;
       if (!run || !("at" in spot)) { toast.warning("Click a bundle"); return; }
@@ -254,12 +275,12 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
       if ("error" in made) toast.warning(made.error); else onPlan(made);
       return;
     }
-    if (tool === "branch" && canEdit && event.button === 0) {
+    if (tool === "branch" && canEdit) {
       const made = planned(document, harness, (d) => d.branch(under(point)), flat);
       if ("error" in made) toast.warning(made.error); else onPlan(made);
       return;
     }
-    pick(item, event.shiftKey);
+    pick(item, adds(event));
   };
   const screen = (p: Point, off: number) => ({ left: (p.x - camera!.cx) * camera!.zoom + size.w / 2 + off, top: (p.y - camera!.cy) * camera!.zoom + size.h / 2 + off });
   const ghost = live?.kind === "run" && live.moved && !lands ? [spotAt(live.from), ...live.via, live.at] : null;
@@ -270,7 +291,7 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
   };
 
   return (
-    <div ref={host} role="application" aria-label="Layout" className={cn("relative min-h-0 flex-1 touch-none overflow-hidden bg-background", live?.kind === "pan" && live.moved ? "cursor-grabbing" : tool !== "select" && "cursor-crosshair")}
+    <div ref={host} role="application" aria-label="Layout" className={cn("relative min-h-0 flex-1 touch-none overflow-hidden bg-background", panning ? "cursor-grabbing" : tool !== "select" && "cursor-crosshair")}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => set(null)} onPointerLeave={() => setCursor(null)}
       onDoubleClick={(event) => {
         const id = itemOf(event);
@@ -293,7 +314,7 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
           {runs.map(({ bundle: b, from, to, width }) => (
             <g key={b.id} data-item={b.id} className="cursor-pointer" opacity={dimmed(b.wires)}>
               <path d={line(from, to)} stroke="transparent" strokeWidth={width + 16} />
-              {selected.includes(b.id) ? <path d={line(from, to)} strokeWidth={width + 16} strokeLinecap="round" className="stroke-primary/45" /> : null}
+              {marked.includes(b.id) ? <path d={line(from, to)} strokeWidth={width + 16} strokeLinecap="round" className="stroke-primary/45" /> : null}
               {b.wires.length ? null : <path d={line(from, to)} strokeWidth={width} strokeDasharray="10 6" className="stroke-muted-foreground/60" />}
             </g>
           ))}
@@ -339,7 +360,7 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
             {joins.map((j, i) => (at.get(j.node)?.node?.coverings?.length ? <path key={i} d={j.d} strokeWidth={Math.max(2, j.width * 0.3)} className="stroke-foreground/15" /> : null))}
           </g>
           {all.map((p) => {
-            const on = selected.includes(p.id);
+            const on = marked.includes(p.id);
             const target = !!onto && "place" in onto && onto.place === p.id && !error;
             const way = facing.get(p.id)!;
             const thick = girths.get(p.id)!;
@@ -394,6 +415,7 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
               <path d={`M${hot.at.x - 3} ${hot.at.y}h6M${hot.at.x} ${hot.at.y - 3}v6`} strokeWidth={1.5} className="stroke-primary" />
             </g>
           ) : null}
+          {box && camera ? <BoxMark box={box} zoom={camera.zoom} count={boxed!.length} /> : null}
           {ghost ? (
             <g pointerEvents="none" fill="none">
               <path d={`M${ghost.map((p) => `${p.x} ${p.y}`).join("L")}`} strokeWidth={5} strokeDasharray="10 7" strokeLinejoin="round" className={error && onto && !("board" in onto) ? "stroke-destructive" : "stroke-primary"} />
@@ -413,7 +435,7 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
         </div>
       ) : null}
       {error && live && camera && !(onto && "board" in onto) ? (
-        <div role="status" className="pointer-events-none absolute z-10 rounded-md bg-foreground px-2 py-1 text-xs text-background shadow-md" style={screen(live.kind === "pan" || live.kind === "swing" ? { x: 0, y: 0 } : live.at, 14)}>{error}</div>
+        <div role="status" className="pointer-events-none absolute z-10 rounded-md bg-foreground px-2 py-1 text-xs text-background shadow-md" style={screen(live.kind === "box" || live.kind === "swing" ? { x: 0, y: 0 } : live.at, 14)}>{error}</div>
       ) : null}
       {typed && camera ? (
         <div data-overlay className="absolute z-10 w-28 -translate-x-1/2 -translate-y-1/2" style={screen({ x: (typed.from.x + typed.to.x) / 2, y: (typed.from.y + typed.to.y) / 2 }, 0)}>
@@ -421,7 +443,7 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
             onDone={(value, more) => { if (value !== undefined) onLength(typed.bundle.id, value); setTyping(more ? nextUntyped(typed.bundle.id) : null); }} />
         </div>
       ) : null}
-      <ZoomButtons onZoom={zoomBy} onFit={onFit} />
+      <ZoomButtons onZoom={zoomBy} onFit={onFit} onSelectAll={settled.length ? () => onSelect(everything(harness)) : undefined} />
     </div>
   );
 }

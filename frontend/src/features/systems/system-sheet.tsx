@@ -1,16 +1,19 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { ArrowRightFromLine, Link2, MousePointer2, Plus, Unplug } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 
+import { BoxMark } from "./box-mark";
 import {
   connectorKey, snap, type ConnectionEnd, type ConnectionKind, type SystemDocument, type SystemView,
 } from "./api";
 import { focusSoon } from "./focus";
 import { isCarried } from "./harness/stretches";
 import { PartPicker } from "./part-picker";
+import { adds, boxOf } from "./select-box";
+import { itemsIn } from "./sheet/box-select";
 import {
   annotationAt, contentBounds, itemAt, route, sheetGeometry, sourceAt, type Point, type Port, type SheetGeometry, type Source,
 } from "./sheet/geometry";
@@ -19,7 +22,7 @@ import { SheetSvg } from "./sheet/sheet-svg";
 import { SCH } from "./sheet/theme";
 import type { SheetTrace } from "./trace";
 import { useSubportPick } from "./sheet/use-subport-pick";
-import { useSvgViewport, type SvgCamera } from "./use-svg-viewport";
+import { useSvgViewport } from "./use-svg-viewport";
 import { ZoomButtons } from "./zoom-buttons";
 
 export type SheetTool = "select" | "link" | "mate" | "export";
@@ -42,8 +45,10 @@ const GRAB = 12;
 interface Draft { kind: ConnectionKind; from: ConnectionEnd; port: Port }
 
 type Gesture =
-  | { kind: "pan"; from: Point; camera: SvgCamera; moved: boolean; clear: boolean }
-  | { kind: "move"; id: string; from: Point; origin: Point; moved: boolean }
+  /** On the empty sheet; `selects` with the Select tool. */
+  | { kind: "box"; from: Point; moved: boolean; selects: boolean }
+  /** `alone` is what is selected instead when it was a click after all. */
+  | { kind: "move"; origins: Record<string, Point>; from: Point; moved: boolean; alone: string | null }
   | { kind: "wire"; from: Point; source: Source; moved: boolean };
 
 export interface SystemSheetProps {
@@ -53,6 +58,9 @@ export interface SystemSheetProps {
   document: SystemDocument;
   view: SystemView;
   selected: string | null;
+  /** The blocks, mates and links selected together; empty for one. */
+  several: string[];
+  onSelectSeveral: (ids: string[]) => void;
   /** The net being followed: what is on it is lit, the rest fades. */
   trace: SheetTrace | null;
   onSelect: (id: string | null) => void;
@@ -63,14 +71,14 @@ export interface SystemSheetProps {
   placing: string | null;
   onPlace: (at: Point) => void;
   onAdd: () => void;
-  onMove: (id: string, at: Point) => void;
+  onMove: (to: Record<string, Point>) => void;
   onConnect: (kind: ConnectionKind, a: ConnectionEnd, b: ConnectionEnd) => void;
   onUnfold: (occ: string, conn: string) => void;
   onGroup: (occ: string, conn: string, pins: string[], name: string) => void;
   onSetSubportPins: (id: string, pins: string[]) => void;
   onExport: (end: ConnectionEnd, name: string) => void;
   onOpen: (id: string) => void;
-  onDelete: (id: string) => void;
+  onDelete: (ids: string[]) => void;
   /** Bumped to drop whatever is in progress. */
   cancelled: number;
   /** Bumped to fit everything, or to bring the selection into view. */
@@ -85,10 +93,11 @@ const plainEnd = ({ occ, conn, subport }: ConnectionEnd): ConnectionEnd => ({ oc
 
 /** The system sheet: blocks, mates and links drawn as a KiCad schematic. */
 export function SystemSheet(props: SystemSheetProps) {
-  const { systemId, document: stored, view, selected, onSelect, tool, onTool, canEdit, placing } = props;
+  const { systemId, document: stored, view, selected, several, onSelect, onSelectSeveral, tool, onTool, canEdit, placing } = props;
   const gesture = useRef<Gesture | null>(null);
   const [cursor, setCursor] = useState<Point | null>(null);
-  const [dragged, setDragged] = useState<{ id: string; at: Point } | null>(null);
+  const [dragged, setDragged] = useState<Record<string, Point> | null>(null);
+  const [box, setBox] = useState<{ from: Point; x: number; y: number; add: boolean } | null>(null);
   const [heldDraft, setDraft] = useState<Draft | null>(null);
   const [partsOf, setPartsOf] = useState<{ occ: string; at: Point } | null>(null);
   const [exporting, setExporting] = useState<{ end: ConnectionEnd; name: string } | null>(null);
@@ -102,7 +111,7 @@ export function SystemSheet(props: SystemSheetProps) {
   const picked = tool === "select" ? grouping.picked : null;
 
   const document = useMemo(() => (dragged
-    ? { ...stored, layout: { ...stored.layout, [dragged.id]: { ...stored.layout?.[dragged.id], ...dragged.at } } }
+    ? { ...stored, layout: { ...stored.layout, ...Object.fromEntries(Object.entries(dragged).map(([id, at]) => [id, { ...stored.layout?.[id], ...at }])) } }
     : stored), [stored, dragged]);
   const geometry = useMemo(() => sheetGeometry(document, view), [document, view]);
 
@@ -111,8 +120,8 @@ export function SystemSheet(props: SystemSheetProps) {
   const frameKey = `${props.fitRequest}:${loaded}`;
   const [frame, setFrame] = useState({ key: frameKey, bounds: contentBounds(geometry) });
   if (frame.key !== frameKey) setFrame({ key: frameKey, bounds: contentBounds(geometry) });
-  const { host, size, camera, setCamera, zoomBy, world, viewBox } = useSvgViewport(frame.bounds, {
-    fitRequest: props.fitRequest * 2 + Number(loaded), minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM, fitPadding: 0.92, maxFitZoom: 9,
+  const { host, size, camera, setCamera, zoomBy, world, viewBox, pan, panning } = useSvgViewport(frame.bounds, {
+    fitRequest: props.fitRequest * 2 + Number(loaded), minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM, fitPadding: 0.92, maxFitZoom: 9, onMenu: (event) => openMenu(event),
   });
 
   useEffect(() => { gesture.current = null; }, [props.cancelled]);
@@ -120,6 +129,7 @@ export function SystemSheet(props: SystemSheetProps) {
   if (dropped !== props.cancelled) {
     setDropped(props.cancelled);
     setDragged(null);
+    setBox(null);
     setDraft(null);
     setPartsOf(null);
     setExporting(null);
@@ -129,7 +139,7 @@ export function SystemSheet(props: SystemSheetProps) {
   const [zoomed, setZoomed] = useState(props.zoomRequest);
   if (zoomed !== props.zoomRequest) {
     setZoomed(props.zoomRequest);
-    const box = selectionBox(geometry, selected);
+    const box = selectionBox(geometry, several.length ? several : [selected]);
     if (box && size.w) {
       setCamera({
         cx: box.x + box.w / 2, cy: box.y + box.h / 2,
@@ -193,16 +203,21 @@ export function SystemSheet(props: SystemSheetProps) {
     else setDraft({ kind, from: plainEnd(end), port });
   };
 
+  /** What is selected that can be selected with others. */
+  const together = () => (several.length ? several : selected && [...geometry.items, ...geometry.wires].some((i) => i.id === selected) ? [selected] : []);
+
   const down = (event: ReactPointerEvent<HTMLDivElement>) => {
     const at = world(event);
     if (!at || !camera || (event.target as Element).closest("[data-overlay]")) return;
     setMenu(null);
     setPartsOf(null);
     setExporting(null);
-    event.currentTarget.setPointerCapture(event.pointerId);
-    const screen = { x: event.clientX, y: event.clientY };
-    if (event.button === 1) gesture.current = { kind: "pan", from: screen, camera, moved: true, clear: false };
     if (event.button !== 0) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const onSheet = (selects: boolean) => {
+      if (event.pointerType === "touch") pan(event.nativeEvent);
+      gesture.current = { kind: "box", from: at, moved: false, selects };
+    };
     if (placing) {
       props.onPlace({ x: snap(at.x), y: snap(at.y) });
       return;
@@ -230,16 +245,22 @@ export function SystemSheet(props: SystemSheetProps) {
         return;
       }
       const hit = itemAt(geometry, at);
-      const block = geometry.items.find((i) => i.id === hit);
-      if (hit) onSelect(hit);
-      if (block && canEdit) {
-        gesture.current = { kind: "move", id: block.id, from: at, origin: { x: block.x, y: block.y }, moved: false };
+      if (!hit) {
+        onSheet(true);
         return;
       }
-      gesture.current = { kind: "pan", from: screen, camera, moved: false, clear: hit === null };
+      if (adds(event)) {
+        const had = together();
+        onSelectSeveral(had.includes(hit) ? had.filter((id) => id !== hit) : [...had, hit]);
+        return;
+      }
+      const among = several.includes(hit);
+      if (!among) onSelect(hit);
+      const blocks = geometry.items.filter((i) => (among ? several.includes(i.id) : i.id === hit));
+      gesture.current = { kind: "move", origins: canEdit ? Object.fromEntries(blocks.map((i) => [i.id, { x: i.x, y: i.y }])) : {}, from: at, moved: false, alone: among ? hit : null };
       return;
     }
-    gesture.current = { kind: "pan", from: screen, camera, moved: false, clear: false };
+    onSheet(false);
   };
 
   const move = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -248,20 +269,19 @@ export function SystemSheet(props: SystemSheetProps) {
     if (at && grouping.dragging) grouping.move(geometry, at);
     const g = gesture.current;
     if (!g || !at || !camera) return;
-    if (g.kind === "pan") {
-      const [dx, dy] = [event.clientX - g.from.x, event.clientY - g.from.y];
-      if (!g.moved && Math.hypot(dx, dy) < CLICK_SLOP) return;
-      g.moved = true;
-      setCamera({ ...g.camera, cx: g.camera.cx - dx / g.camera.zoom, cy: g.camera.cy - dy / g.camera.zoom });
-      return;
-    }
     const [dx, dy] = [at.x - g.from.x, at.y - g.from.y];
     if (!g.moved && Math.hypot(dx, dy) * camera.zoom < CLICK_SLOP) return;
-    if (g.kind === "move") {
+    if (g.kind === "box") {
       g.moved = true;
-      const to = { x: snap(g.origin.x + dx), y: snap(g.origin.y + dy) };
-      // The sheet only changes when the block reaches the next grid point.
-      setDragged((was) => (was && was.at.x === to.x && was.at.y === to.y ? was : { id: g.id, at: to }));
+      // A finger moves the view instead.
+      if (!g.selects || event.pointerType === "touch") return;
+      const edge = event.currentTarget.getBoundingClientRect();
+      setBox({ from: g.from, x: event.clientX - edge.left, y: event.clientY - edge.top, add: adds(event) });
+    } else if (g.kind === "move") {
+      g.moved = true;
+      const to = Object.fromEntries(Object.entries(g.origins).map(([id, from]) => [id, { x: snap(from.x + dx), y: snap(from.y + dy) }]));
+      // The sheet only changes when a block reaches the next grid point.
+      setDragged((was) => (was && Object.entries(to).every(([id, p]) => was[id]?.x === p.x && was[id].y === p.y) ? was : to));
     } else if (!g.moved) {
       g.moved = true;
       const why = refusal("link", g.source, null, rules);
@@ -273,13 +293,20 @@ export function SystemSheet(props: SystemSheetProps) {
   };
 
   const up = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
     const at = world(event);
     grouping.release();
     const g = gesture.current;
     gesture.current = null;
-    if (g?.kind === "pan" && g.clear && !g.moved) onSelect(null);
+    if (g?.kind === "box" && g.selects && !g.moved) onSelect(null);
+    if (g?.kind === "box" && box && at) {
+      const had = adds(event) ? together() : [];
+      onSelectSeveral([...new Set([...had, ...itemsIn(geometry, boxOf(box.from, at))])]);
+    }
+    setBox(null);
+    if (g?.kind === "move" && !g.moved && g.alone) onSelect(g.alone);
     if (g?.kind === "move" && dragged) {
-      props.onMove(g.id, dragged.at);
+      if (Object.keys(dragged).length) props.onMove(dragged);
       setDragged(null);
     }
     if (g?.kind === "wire" && g.moved && at) {
@@ -293,22 +320,26 @@ export function SystemSheet(props: SystemSheetProps) {
     }
   };
 
-  const openMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
-    event.preventDefault();
+  const openMenu = (event: MouseEvent) => {
     const at = world(event);
-    const box = host.current?.getBoundingClientRect();
-    if (!at || !box || (event.target as Element).closest("[data-overlay]")) return;
+    const edge = host.current?.getBoundingClientRect();
+    if (!at || !edge) return;
     const source = sourceAt(geometry, at, grab);
     const id = annotationAt(geometry, at) ?? (source ? endKey(source) : itemAt(geometry, at));
     if (!id) return;
-    onSelect(id);
-    setMenu({ x: event.clientX - box.left, y: event.clientY - box.top, id });
+    if (!several.includes(id)) onSelect(id);
+    setMenu({ x: event.clientX - edge.left, y: event.clientY - edge.top, id });
   };
 
   const screenAt = (p: Point) => (camera
     ? { left: (p.x - camera.cx) * camera.zoom + size.w / 2, top: (p.y - camera.cy) * camera.zoom + size.h / 2 }
     : { left: 0, top: 0 });
   const reason = hoverRefusal && draft && cursor ? { text: hoverRefusal, at: cursor } : said;
+
+  const drawn = box && camera
+    ? boxOf(box.from, { x: camera.cx + (box.x - size.w / 2) / camera.zoom, y: camera.cy + (box.y - size.h / 2) / camera.zoom }) : null;
+  const boxed = drawn ? itemsIn(geometry, drawn) : [];
+  const marked = new Set([...(box && !box.add ? [] : several), ...boxed]);
 
   const drawing = draft && cursor ? {
     points: route(draft.port, hover ?? { end: cursor, side: cursor.x >= draft.port.end.x ? "left" : "right" }),
@@ -318,11 +349,11 @@ export function SystemSheet(props: SystemSheetProps) {
   return (
     <div ref={host} role="application" aria-label="Sheet" data-testid="system-sheet"
       className="relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden outline-none"
-      style={{ background: SCH.background, cursor: placing || tool !== "select" ? "crosshair" : hover && canEdit ? "crosshair" : "default" }}
+      style={{ background: SCH.background, cursor: panning ? "grabbing" : placing || tool !== "select" ? "crosshair" : hover && canEdit ? "crosshair" : "default" }}
       // The second press of a double-click would select text beside the sheet.
       onMouseDown={(event) => { if (event.detail > 1 && !(event.target as Element).closest("[data-overlay]")) event.preventDefault(); }}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={() => setCursor(null)}
-      onPointerCancel={() => { gesture.current = null; setDragged(null); setDraft(null); }}
+      onPointerCancel={() => { gesture.current = null; setBox(null); setDragged(null); setDraft(null); }}
       onDoubleClick={(event) => {
         const at = world(event);
         if (!at || tool !== "select" || placing || (event.target as Element).closest("[data-overlay]")) return;
@@ -331,12 +362,12 @@ export function SystemSheet(props: SystemSheetProps) {
         const id = itemAt(geometry, at);
         const carried = isCarried(document, id ?? "");
         if (carried || geometry.items.some((i) => i.id === id)) props.onOpen(id!);
-      }}
-      onContextMenu={openMenu}>
+      }}>
       <svg width="100%" height="100%" viewBox={viewBox} className="block">
-        <SheetSvg geometry={geometry} title={props.name} revision={props.revision} selected={selected} trace={props.trace}
+        <SheetSvg geometry={geometry} title={props.name} revision={props.revision} selected={box && !box.add ? null : selected} several={marked} trace={props.trace}
           hot={hover ? endKey(hover) : draft ? endKey(draft.from) : null} drawing={drawing} targets={targets}
           picked={picked ? { key: connectorKey(picked.occ, picked.conn), pins: new Set(picked.pins) } : null} />
+        {drawn && camera ? <BoxMark box={drawn} zoom={camera.zoom} count={boxed.length} /> : null}
         {placing && ghost ? <PlaceGhost at={ghost} label={placing} /> : null}
       </svg>
 
@@ -349,7 +380,7 @@ export function SystemSheet(props: SystemSheetProps) {
         ))}
         <Button size="sm" variant={placing ? "default" : "ghost"} title="A" disabled={!canEdit} onClick={props.onAdd}><Plus /> Add</Button>
       </div>
-      <ZoomButtons onZoom={zoomBy} onFit={props.onFit} />
+      <ZoomButtons onZoom={zoomBy} onFit={props.onFit} onSelectAll={geometry.items.length ? () => onSelectSeveral([...geometry.items, ...geometry.wires].map((i) => i.id)) : undefined} />
 
       {view.occurrences.length === 0 && canEdit && !placing ? (
         <div data-overlay className="absolute inset-0 m-auto h-fit w-fit">
@@ -397,7 +428,8 @@ export function SystemSheet(props: SystemSheetProps) {
 }
 
 function menuActions(id: string, props: SystemSheetProps, exportEnd: (e: { end: ConnectionEnd; name: string }) => void) {
-  const { document, canEdit } = props;
+  const { document, canEdit, several } = props;
+  if (several.includes(id)) return canEdit ? [{ label: `Delete ${several.length}`, destructive: true, run: () => props.onDelete(several) }] : [];
   const connector = connectorOf(id);
   const subport = document.subports?.find((s) => s.id === id);
   const occurrence = document.occurrences?.find((o) => o.id === id);
@@ -412,7 +444,7 @@ function menuActions(id: string, props: SystemSheetProps, exportEnd: (e: { end: 
   if (end && !document.exports?.some((x) => endKey(x.end) === id)) {
     actions.push({ label: "Export", run: () => exportEnd({ end, name: subport?.name ?? end.conn }) });
   }
-  if (!connector && !id.startsWith("sug:")) actions.push({ label: "Delete", destructive: true, run: () => props.onDelete(id) });
+  if (!connector && !id.startsWith("sug:")) actions.push({ label: "Delete", destructive: true, run: () => props.onDelete([id]) });
   return actions;
 }
 
@@ -424,7 +456,14 @@ function endsOf(geometry: SheetGeometry): Source[] {
   ];
 }
 
-function selectionBox(geometry: SheetGeometry, id: string | null) {
+function selectionBox(geometry: SheetGeometry, ids: (string | null)[]) {
+  const boxes = ids.flatMap((id) => boxAround(geometry, id) ?? []);
+  if (!boxes.length) return null;
+  const [x, y] = [Math.min(...boxes.map((b) => b.x)), Math.min(...boxes.map((b) => b.y))];
+  return { x, y, w: Math.max(...boxes.map((b) => b.x + b.w)) - x, h: Math.max(...boxes.map((b) => b.y + b.h)) - y };
+}
+
+function boxAround(geometry: SheetGeometry, id: string | null) {
   const item = geometry.items.find((i) => i.id === id || i.pins.some((p) => connectorKey(p.occ, p.conn) === id));
   if (item) return item;
   const wire = geometry.wires.find((w) => w.id === id) ?? geometry.ghosts.find((g) => g.key === id);

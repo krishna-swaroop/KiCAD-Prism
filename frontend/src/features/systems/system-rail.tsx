@@ -107,6 +107,22 @@ function SystemPanel({ record, view, canEdit, onSelect, onApply, onOpenHarness, 
   );
 }
 
+/** Blocks, mates and links selected together on the Sheet. */
+export function SheetManyPanel({ document, ids, canEdit, onSelect, onDelete }: { document: SystemDocument; ids: string[]; canEdit: boolean; onSelect: (id: string) => void; onDelete: () => void }) {
+  const blocks = (document.occurrences ?? []).filter((o) => ids.includes(o.id));
+  const wires = (document.connections ?? []).filter((c) => ids.includes(c.id));
+  return (
+    <>
+      <Head name={`${ids.length} selected`} onDelete={canEdit ? onDelete : undefined} />
+      {blocks.length ? <Section title="Blocks">{blocks.map((o) => <Item key={o.id} onClick={() => onSelect(o.id)}>{o.name}</Item>)}</Section> : null}
+      {(["mate", "link"] as const).map((kind) => {
+        const own = wires.filter((c) => c.kind === kind);
+        return own.length ? <Section key={kind} title={kind === "mate" ? "Mates" : "Links"}>{own.map((c) => <Item key={c.id} code={connectionName(c.id)} onClick={() => onSelect(c.id)}>{`${endName(document, c.a)} – ${endName(document, c.b)}`}</Item>)}</Section> : null;
+      })}
+    </>
+  );
+}
+
 /** Where a block's source opens in Prism. */
 export function sourceUrl({ source }: Pick<ViewOccurrence, "source">): string | null {
   if (source.projectId) return `/project/${encodeURIComponent(source.projectId)}`;

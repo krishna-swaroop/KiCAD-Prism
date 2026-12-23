@@ -37,7 +37,7 @@ import { System3d } from "./scene/system-3d";
 import { useScene } from "./scene/use-scene";
 import { clearSpot } from "./sheet/rules";
 import { sheetGeometry, type Point } from "./sheet/geometry";
-import { sourceUrl, SystemRail } from "./system-rail";
+import { SheetManyPanel, sourceUrl, SystemRail } from "./system-rail";
 import { SystemSheet, type SheetTool } from "./system-sheet";
 import { findingTrace, harnessTrace, readTraceParams, sheetTrace, withTrace, type TraceRequest } from "./trace";
 import { TracePanel } from "./trace-panel";
@@ -67,6 +67,18 @@ export function deleteOps(document: SystemDocument, id: string): Op[] {
     ...(document.exports ?? []).filter((x) => uses(x.end)).map((x) => ({ op: "unexport", id: x.id })),
     { op: block ? "remove-occurrence" : "delete-subport", id },
   ];
+}
+
+/** The ops that delete several, each after what the ones before it took along. */
+export function deleteAllOps(document: SystemDocument, ids: string[]): Op[] {
+  const out: Op[] = [];
+  for (const id of ids) {
+    const ops = deleteOps(document, id);
+    if (!ops.length) continue;
+    out.push(...ops);
+    document = preview(document, ops);
+  }
+  return out;
 }
 
 function placeOp(document: SystemDocument, item: SystemAddable): { id: string; op: Op } {
@@ -148,8 +160,12 @@ export function SystemPage({ user }: { user: User | null }) {
 
   useEffect(() => { if (notice) toast.error(notice.message); }, [notice]);
 
-  const remove = (id: string) => {
-    const ops = document ? deleteOps(document, id) : [];
+  // On the Sheet, blocks, mates and links can be selected together.
+  const onSheet = !harness && !inAll && !in3d;
+  const several = onSheet && selected?.includes(",") ? selected.split(",") : [];
+  const single = several.length ? null : selected;
+  const remove = (ids: string[]) => {
+    const ops = document ? deleteAllOps(document, ids) : [];
     if (!canEdit || !document || !ops.length) return;
     const held = holder(document, ops);
     if (held) { toast.warning(`${held} uses this`); return; }
@@ -197,7 +213,7 @@ export function SystemPage({ user }: { user: User | null }) {
     if ("error" in ops) toast.warning(ops.error); else applyInAll(ops);
   };
   const applyInAll = (ops: Op[]) => { if (document && model && ops.length) copy.apply([...ops, ...holdPlaces(document, model, preview(document, ops))]); };
-  const removePicked = () => { if (harness) removeItems(picked); else if (inAll) removeInAll(); else if (selected) remove(selected); };
+  const removePicked = () => { if (harness) removeItems(picked); else if (inAll) removeInAll(); else if (selected) remove(several.length ? several : [selected]); };
   const openAll = (selection: string | null = null, hview: string | null = null) => { change({ harness: null, hview, view: "wiring", select: selection }); };
   const openHarness = (id: string, wires: string[] = []) => { setLast(id); change({ harness: id, view: null, select: wires.length ? `${id}/${wires.join(",")}` : null }); };
   const closeHarness = (selection: string | null = null) => change({ harness: null, hview: null, view: null, select: selection });
@@ -217,6 +233,7 @@ export function SystemPage({ user }: { user: User | null }) {
       { combo: "b", handler: edits(() => pickTool("mate")) },
       { combo: "e", handler: edits(() => pickTool("export")) },
       { combo: "a", handler: edits(() => setAdding(true)) },
+      { combo: "mod+a", handler: () => { if (document) select([...(document.occurrences ?? []), ...(document.connections ?? [])].map((i) => i.id).join(",") || null); } },
     ]),
     { combo: "mod+f", handler: () => setFinding(true) },
     { combo: "f", handler: () => setFit((n) => n + 1) },
@@ -337,9 +354,9 @@ export function SystemPage({ user }: { user: User | null }) {
               pointing={pointing} onPointing={setPointing} fitRequest={fit} onSelect={select} onTrace={(start) => follow(start ? { start, through: [] } : null)} onApply={copy.apply} />
           ) : (
           <SystemSheet key={systemId} systemId={systemId} name={record.name} revision={revision} document={document} view={view}
-            selected={selected} trace={lit} onSelect={select} tool={tool} onTool={setTool} canEdit={canEdit} cancelled={cancelled}
+            selected={single} several={several} onSelectSeveral={(ids) => select(ids.join(",") || null)} trace={lit} onSelect={select} tool={tool} onTool={setTool} canEdit={canEdit} cancelled={cancelled}
             placing={placing?.name ?? null} onPlace={place} onAdd={() => setAdding(true)}
-            onMove={(id, at) => layout(id, at)}
+            onMove={(to) => copy.apply([{ op: "set-layout", items: Object.fromEntries(Object.entries(to).map(([id, at]) => [id, { ...document.layout?.[id], ...at }])) }])}
             onConnect={(kind, a, b) => {
               const id = nextId(kind === "mate" ? "m" : "l", usedIds(document));
               copy.apply([{ op: "connect", id, kind, a, b }]);
@@ -385,12 +402,14 @@ export function SystemPage({ user }: { user: User | null }) {
               <SystemWiringRail document={document} view={view} model={model} pins={pins} selected={pickedAll} canEdit={canEdit} onSelect={(ids) => select(ids.join(",") || null)} onApply={applyInAll}
                 onDelete={removeInAll} onTrace={(start) => follow({ start, through: [] })} onOpen={openHarness} onSheet={(id) => closeHarness(id)} />
             ) : body ? (
-              <BodyPanel body={body} document={document} item={sceneItem} canEdit={canEdit} onApply={copy.apply} onDelete={() => remove(body.id)} />
+              <BodyPanel body={body} document={document} item={sceneItem} canEdit={canEdit} onApply={copy.apply} onDelete={() => remove([body.id])} />
             ) : placedPatch ? (
               <PlacedPatch patch={placedPatch} document={document} canEdit={canEdit} pointing={pointing?.device === placedPatch.id} onPoint={sceneItem?.model ? (on) => setPointing(on ? { device: placedPatch.id, name: placedPatch.name } : null) : undefined} onApply={copy.apply} onOpen={() => openAll(placedPatch.id)} />
+            ) : several.length ? (
+              <SheetManyPanel document={document} ids={several} canEdit={canEdit} onSelect={select} onDelete={() => remove(several)} />
             ) : (
               <SystemRail record={record} view={view} selected={selected} canEdit={canEdit} onSelect={select}
-                onTrace={(start) => follow({ start, through: [] })} onApply={copy.apply} onDelete={remove} onOpenHarness={(id) => openHarness(id)} onNewHarness={newHarness}
+                onTrace={(start) => follow({ start, through: [] })} onApply={copy.apply} onDelete={(id) => remove([id])} onOpenHarness={(id) => openHarness(id)} onNewHarness={newHarness}
                 pointing={pointing && pointing.device === selected ? pointing.name : null} onPoint={in3d && sceneItem?.model ? (name) => setPointing(name === null ? null : { device: selected, name }) : undefined} />
             )}
             {!request && in3d ? (sitsAt ? (

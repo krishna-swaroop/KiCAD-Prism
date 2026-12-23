@@ -1,47 +1,12 @@
-/** Which wires a box drawn over the wiring takes. */
+/** What a box drawn over the wiring takes. */
 import type { ViewHarness } from "../api";
+import { takesLine, type SelectBox } from "../select-box";
 import { CARD, ROW, along, curve, type Point, type WiringGeometry } from "./geometry";
 import { pointKey } from "./model";
 import { sizeOf, type RunLine, type WiringModel } from "./system-wiring-geometry";
 
-/** As in KiCad: drawn to the right it takes what is wholly inside, drawn to the left whatever it touches. */
-export interface SelectBox { x: number; y: number; w: number; h: number; touching: boolean }
-type Curve = [Point, Point, Point, Point];
-
-export const boxOf = (a: Point, b: Point): SelectBox => ({ touching: b.x < a.x, x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
-
-/** Whether any of the line between two points is in the box. */
-function cuts(a: Point, b: Point, box: SelectBox): boolean {
-  let [from, to] = [0, 1];
-  for (const [start, by, low, high] of [[a.x, b.x - a.x, box.x, box.x + box.w], [a.y, b.y - a.y, box.y, box.y + box.h]]) {
-    if (!by) {
-      if (start < low || start > high) return false;
-      continue;
-    }
-    const [p, q] = [(low - start) / by, (high - start) / by];
-    from = Math.max(from, Math.min(p, q));
-    to = Math.min(to, Math.max(p, q));
-  }
-  return from <= to;
-}
-
 const STEPS = 32;
-export function takes(box: SelectBox, line: Curve): boolean {
-  if (!box.touching) {
-    return Array.from({ length: STEPS + 1 }, (_, i) => along(line, i / STEPS)).every((p) => p.x >= box.x && p.x <= box.x + box.w && p.y >= box.y && p.y <= box.y + box.h);
-  }
-  // The curve never leaves the hull of its four points.
-  for (const [k, low, high] of [["x", box.x, box.x + box.w], ["y", box.y, box.y + box.h]] as const) {
-    if (line.every((p) => p[k] < low) || line.every((p) => p[k] > high)) return false;
-  }
-  let last = line[0];
-  for (let i = 1; i <= STEPS; i += 1) {
-    const next = along(line, i / STEPS);
-    if (cuts(last, next, box)) return true;
-    last = next;
-  }
-  return false;
-}
+const takes = (box: SelectBox, line: [Point, Point, Point, Point]) => takesLine(box, Array.from({ length: STEPS + 1 }, (_, i) => along(line, i / STEPS)));
 
 /** The wires the box takes. It touches one by its line or by the row of a pin it is on. */
 export function wiresIn(harness: ViewHarness, g: WiringGeometry, box: SelectBox): string[] {

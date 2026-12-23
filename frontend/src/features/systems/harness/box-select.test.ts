@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
 
 import type { ViewHarness } from "../api";
-import { boxOf, linksIn, takes, wiresIn } from "./box-select";
+import { boxOf, takesLine } from "../select-box";
+import { linksIn, wiresIn } from "./box-select";
 import type { WiringGeometry } from "./geometry";
 import type { RunLine, WiringModel } from "./system-wiring-geometry";
 
@@ -28,10 +29,10 @@ it("takes the wires on the pin rows a box covers, however little of the row", ()
   expect(wiresIn(harness, g, boxOf({ x: 40, y: 160 }, { x: -30, y: 120 }))).toEqual(["w2", "w3"]);
 });
 
-it("follows the curve and not the straight line between its ends", () => {
-  const bent = [{ x: 0, y: 0 }, { x: 200, y: 0 }, { x: 200, y: 400 }, { x: 400, y: 400 }] as Parameters<typeof takes>[1];
+it("takes a line that crosses the box with no point of it inside", () => {
+  const bent = [{ x: 0, y: 0 }, { x: 200, y: 0 }, { x: 200, y: 400 }];
   const at = (x: number, y: number) => boxOf({ x: x + 20, y: y + 20 }, { x, y });
-  expect([takes(at(190, 190), bent), takes(at(60, 60), bent)]).toEqual([true, false]);
+  expect([takesLine(at(190, 190), bent), takesLine(at(60, 60), bent)]).toEqual([true, false]);
 });
 
 it("takes a link once, though two harnesses carry it", () => {

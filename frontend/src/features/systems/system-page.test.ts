@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { SystemDocument } from "./api";
-import { deleteOps } from "./system-page";
+import { deleteAllOps, deleteOps } from "./system-page";
 
 const document = {
   occurrences: [{ id: "a", kind: "board", name: "A", source: {} }, { id: "b", kind: "board", name: "B", source: {} }],
@@ -22,5 +22,10 @@ describe("deleteOps", () => {
     ["a/J1", []],
   ])("deleting %s takes what depends on it first", (id, ops) => {
     expect(deleteOps(document, id).map((o) => `${o.op} ${String(o.id)}`)).toEqual(ops);
+  });
+
+  it("deletes several without deleting twice what two of them share", () => {
+    expect(deleteAllOps(document, ["a", "b", "l1", "m1"]).map((o) => `${o.op} ${String(o.id)}`))
+      .toEqual(["disconnect l1", "disconnect m1", "unexport x1", "remove-occurrence a", "unexport x2", "remove-occurrence b"]);
   });
 });
