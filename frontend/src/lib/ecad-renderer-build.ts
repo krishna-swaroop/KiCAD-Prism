@@ -3,4 +3,4 @@
 // The renderer is a public asset rather than a Vite-processed module, so it
 // carries its own cache key. The digest is the artifact's, matching the
 // manifest, so a changed bundle always gets a new browser identity.
-export const ECAD_RENDERER_URL = "/ecad-renderer.js?v=ebb0a32f61639b694d952436f39f96d47f1f11260dad7dde46214a974c3bdba1";
+export const ECAD_RENDERER_URL = "/ecad-renderer.js?v=b9275b291ccf08ad31acb28ecc53f22475e744f1061d483088799428b8beae4b";
