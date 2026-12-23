@@ -263,7 +263,7 @@ function RevisionDiffView({ diff }: { diff: CatalogRevisionDiff }) {
           <Badge variant="outline">v{diff.before.version}</Badge>
           <ArrowRight className="h-4 w-4 text-muted-foreground" />
           <Badge>v{diff.after.version}</Badge>
-          <span className="text-muted-foreground">{diff.summary.metadataChanges} {diffableAssets.length ? `metadata · ${changedAssetCount} visual CAD changes` : "changes"}</span>
+          <span className="text-muted-foreground">{diff.summary.metadataChanges} {diffableAssets.length ? `metadata · ${changedAssetCount} visual CAD changes` : diff.summary.metadataChanges === 1 ? "change" : "changes"}</span>
         </div>
         <Button size="sm" variant="outline" onClick={() => setShowUnchanged((value) => !value)}>
           {showUnchanged ? "Hide unchanged" : "Show unchanged"}
