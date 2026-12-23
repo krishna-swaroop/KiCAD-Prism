@@ -120,21 +120,32 @@ export function targetCurve(target: ImpedanceTarget, f: number[]): (number | nul
     });
 }
 
+/** The steps of a part on a rail, as a load and as a converter's input, taken as one. */
+function partStep(setup: SimSetup, part: string, rail: string): { amplitude_a: number; rise_time_s: number } | null {
+    const steps = [
+        ...setup.loads.filter((item) => item.rail === rail).map((item) => ({ component: item.component, step: item.step })),
+        ...setup.converters.filter((item) => item.input_rail === rail).map((item) => ({ component: item.component, step: item.input_step })),
+    ].flatMap(({ component, step }) => (step && component?.slice(component.indexOf(":") + 1) === part ? [step] : []));
+    if (!steps.length) return null;
+    return { amplitude_a: steps.reduce((sum, step) => sum + step.amplitude_a, 0), rise_time_s: Math.min(...steps.map((step) => step.rise_time_s)) };
+}
+
 /**
  * What a load is judged against: its own target, else the tree's: the rail's
- * ripple limit over the load's current step, up to 0.35 over its rise time
+ * ripple limit over the current step of the load or converter input, up to 0.35 over its rise time
  * (sim-adr-0023). Null when the tree lacks either fact.
  */
 export function loadTarget(setup: SimSetup, analysis: PiAcAnalysis, loadId: string): ImpedanceTarget | null {
     const own = analysis.loads.find((item) => item.id === loadId)?.target;
     if (own) return setup.targets?.find((item) => item.id === own) ?? null;
-    const load = setup.loads.find((item) => item.id === loadId);
-    const rail = setup.rails.find((item) => item.id === load?.rail);
+    const port = analysis.loads.find((item) => item.id === loadId);
+    const step = port && partStep(setup, port.part, port.rail);
+    const rail = setup.rails.find((item) => item.id === port?.rail);
     const ripple = rail?.limits?.ripple_pct;
-    if (!rail || !load?.step || !ripple) return null;
+    if (!rail || !step || !ripple) return null;
     return {
-        id: `${loadId}-tree`, port: loadId, kind: "flat", z_ohm: (rail.voltage_v * ripple) / 100 / load.step.amplitude_a,
-        band: { f_min_hz: 0, f_max_hz: 0.35 / load.step.rise_time_s },
+        id: `${loadId}-tree`, port: loadId, kind: "flat", z_ohm: (rail.voltage_v * ripple) / 100 / step.amplitude_a,
+        band: { f_min_hz: 0, f_max_hz: 0.35 / step.rise_time_s },
     };
 }
 

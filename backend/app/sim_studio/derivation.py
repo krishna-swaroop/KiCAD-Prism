@@ -1,6 +1,6 @@
 """The analyses a setup's power tree gives rise to, kept in step with it.
 
-Per rail with loads: an impedance check (``pi-ac``, ``z-<rail>``) and, on
+Per rail that something draws from: an impedance check (``pi-ac``, ``z-<rail>``) and, on
 its extraction, capacitor proposals (``decoupling``, ``caps-<rail>``) and the
 droop (``pdn-transient``, ``droop-<rail>``). With a thermal environment: one
 ``thermal`` analysis naming the first ``dc-drop`` analysis.
@@ -103,22 +103,15 @@ def _kept_from(before: Mapping[str, Any], kind: str) -> dict[str, Any]:
 
 
 def _fresh(setup: SimSetup, before: Mapping[str, Mapping[str, Any]], ports: Ports, dc: str | None) -> Iterable[dict[str, Any]]:
-    tree_loads = {load.id for load in setup.loads}
     for rail in setup.rails:
         old = before.get(analysis_id(IMPEDANCE, rail.id), {})
         impedance = _impedance(setup, rail.id, old, ports)
         if impedance is None:
             continue
         yield impedance | _kept_from(old, "pi-ac")
-        # A converter's input has no current step on the tree, so without a
-        # load (or the user's own target or waveform) neither has a question.
-        stepped = any(load["id"] in tree_loads for load in impedance["loads"])
         for prefix, kind in ((DECOUPLING, "decoupling"), (DROOP, "pdn-transient")):
             own = analysis_id(prefix, rail.id)
-            old = before.get(own, {})
-            explicit = old.get("stimuli") if kind == "pdn-transient" else any(load.get("target") for load in impedance["loads"])
-            if stepped or explicit:
-                yield {"id": own, "kind": kind, "impedance": impedance["id"]} | _kept_from(old, kind)
+            yield {"id": own, "kind": kind, "impedance": impedance["id"]} | _kept_from(before.get(own, {}), kind)
     if setup.thermal_environment:
         yield {"id": THERMAL, "kind": "thermal", **({"dc": dc} if dc else {})} | _kept_from(before.get(THERMAL, {}), "thermal")
 

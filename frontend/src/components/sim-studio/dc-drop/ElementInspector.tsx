@@ -192,7 +192,7 @@ function LoadFacts({ element }: { element: TreeElement }) {
             <FactSection title="Current">
                 {/* 0 A is a placeholder until someone says it is so. */}
                 <FactNumber label="Steady" keys={[current]} unit="A" min={0} optional={false} unset={load.current_a === 0 && !setup.provenance?.[current]} />
-                <StepFields load={load} />
+                <StepFields step={load.step} factKey={factKey("load", load.id, "step")} />
                 {component && (
                     <MoreFacts title="Rating" facts={[`part_facts/${component}/max_current_a`]}><CurrentRating component={component} /></MoreFacts>
                 )}
@@ -227,6 +227,7 @@ function ConverterFacts({ element }: { element: TreeElement }) {
                         <FactNumber label="Switching" keys={[key("switching_hz")]} unit="kHz" scale={1e-3} min={0} />
                     </>
                 )}
+                <StepFields step={converter.input_step} factKey={key("input_step")} label="Input step" rise="µs" />
                 {series.map((ref) => <CurrentRating key={ref} component={ref} label={`${ref.slice(ref.indexOf(":") + 1)} rating`} />)}
             </FactSection>
             <OutputImpedance component={converter.component} />

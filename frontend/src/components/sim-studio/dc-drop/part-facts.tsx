@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-import type { Load, LoadStep, ThermalModel } from "../types";
+import type { LoadStep, ThermalModel } from "../types";
 
 import { useFacts } from "./fact-context";
 import { Choice, DraftNumber, FactNumber, FactSection, MoreFacts, NumberInput, Row, SourceTag, useShared } from "./fact-fields";
@@ -14,38 +14,37 @@ import { withFact, withFacts } from "./tree-facts";
 
 /** Facts of a part on the tree: its current step, its heat and temperatures, its rating. */
 
-/** A load's current step; saved once it has both a size and a rise time. */
-export function StepFields({ load }: { load: Load }) {
+/** A current step, of a load or a converter's input; saved once it has both a size and a rise time. */
+export function StepFields({ step, factKey: key, label = "Step", rise = "ns" }: { step?: LoadStep; factKey: string; label?: string; rise?: "ns" | "µs" }) {
     const { canEdit, onSetup, missing } = useFacts();
-    const key = `loads/${load.id}/step`;
-    const [draft, setDraft] = useState<Partial<LoadStep>>(load.step ?? {});
-    const saved = JSON.stringify(load.step);
+    const [draft, setDraft] = useState<Partial<LoadStep>>(step ?? {});
+    const saved = JSON.stringify(step);
     const [seen, setSeen] = useState(saved);
     if (seen !== saved) {
         setSeen(saved);
         // Emptying a field removes the step; what is left of it stays to be completed.
-        if (load.step) setDraft(load.step);
+        if (step) setDraft(step);
     }
     const set = (field: keyof LoadStep, value: number | undefined) => {
         const { [field]: _old, ...rest } = draft;
         const next: Partial<LoadStep> = value === undefined ? rest : { ...rest, [field]: value };
         setDraft(next);
         const complete = next.amplitude_a && next.rise_time_s;
-        if (complete || load.step) onSetup((setup) => withFact(setup, key, complete ? next : undefined));
+        if (complete || step) onSetup((setup) => withFact(setup, key, complete ? next : undefined));
     };
-    const field = (name: keyof LoadStep, label: string, unit: string, scale = 1, min = 0) => (
-        <Row label={label} facts={name === "from_a" ? [`${key}/from_a`] : [key]} missing={name !== "from_a" && draft[name] === undefined && missing.has(key)}>
+    const field = (name: keyof LoadStep, title: string, unit: string, scale = 1, min = 0) => (
+        <Row label={title} facts={name === "from_a" ? [`${key}/from_a`] : [key]} missing={name !== "from_a" && draft[name] === undefined && missing.has(key)}>
             <div className="flex items-center gap-1">
-                <NumberInput label={label} value={draft[name]} scale={scale} min={min} unit={unit} disabled={!canEdit} placeholder="Not set"
+                <NumberInput label={title} value={draft[name]} scale={scale} min={min} unit={unit} disabled={!canEdit} placeholder="Not set"
                     onCommit={(value) => set(name, value)} />
-                <SourceTag keys={[key]} shown={name === "amplitude_a" && !!load.step} />
+                <SourceTag keys={[key]} shown={name === "amplitude_a" && !!step} />
             </div>
         </Row>
     );
     return (
         <>
-            {field("amplitude_a", "Step", "A")}
-            {field("rise_time_s", "Rise time", "ns", 1e9)}
+            {field("amplitude_a", label, "A")}
+            {field("rise_time_s", "Rise time", rise, rise === "ns" ? 1e9 : 1e6)}
             <MoreFacts facts={[`${key}/from_a`]}>{field("from_a", "Before the step", "A")}</MoreFacts>
         </>
     );

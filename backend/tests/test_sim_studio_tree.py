@@ -70,8 +70,9 @@ class DerivationTest(unittest.TestCase):
     def test_the_tree_gives_every_analysis(self) -> None:
         document = derivation.derive({**small_setup(), "thermal_environment": ENVIRONMENT}, small_board())
         by_id = {item["id"]: item for item in document["analyses"]}
-        # Only U5's input draws from 12 V: a converter input has no step, so nothing sizes capacitors or droop there.
-        self.assertEqual(list(by_id), ["dc", "z-12v", "z-3v3", "caps-3v3", "droop-3v3", "thermal"])
+        # Only U5's input draws from 12 V, and a converter's input is a load like any other.
+        self.assertEqual(list(by_id), ["dc", "z-12v", "caps-12v", "droop-12v", "z-3v3", "caps-3v3", "droop-3v3", "thermal"])
+        self.assertEqual([load["part"] for load in by_id["z-12v"]["loads"]], ["U5"])
         self.assertEqual(by_id["z-3v3"]["vrm"], "U5")
         self.assertEqual([load["part"] for load in by_id["z-3v3"]["loads"]], ["U1", "J2"])
         self.assertEqual((by_id["caps-3v3"]["impedance"], by_id["droop-3v3"]["impedance"]), ("z-3v3", "z-3v3"))
@@ -95,7 +96,7 @@ class DerivationTest(unittest.TestCase):
         document["analyses"].append({"id": "mine", "kind": "pdn-transient", "impedance": "z-3v3"})
         document["loads"] = []
         del document["thermal_environment"]
-        self.assertEqual([item["id"] for item in derivation.derive(document, small_board())["analyses"]], ["dc", "mine", "z-12v"])
+        self.assertEqual([item["id"] for item in derivation.derive(document, small_board())["analyses"]], ["dc", "mine", "z-12v", "caps-12v", "droop-12v"])
 
     def test_a_removed_rail_takes_its_analyses(self) -> None:
         document = derivation.derive(small_setup(), small_board())
@@ -103,12 +104,12 @@ class DerivationTest(unittest.TestCase):
         for item in (*document["sources"], *document["loads"]):
             item["rail"] = "vdd" if item["rail"] == "3v3" else item["rail"]
         self.assertEqual([item["id"] for item in derivation.derive(document, small_board())["analyses"]],
-                         ["dc", "z-12v", "z-vdd", "caps-vdd", "droop-vdd"])
+                         ["dc", "z-12v", "caps-12v", "droop-12v", "z-vdd", "caps-vdd", "droop-vdd"])
 
     def test_an_id_the_user_gave_another_kind_is_theirs(self) -> None:
         document = small_setup()
         document["analyses"].append({"id": "z-3v3", "kind": "dc-drop", "rails": ["3v3"]})
-        self.assertEqual([item["id"] for item in derivation.derive(document, small_board())["analyses"]], ["dc", "z-3v3", "z-12v"])
+        self.assertEqual([item["id"] for item in derivation.derive(document, small_board())["analyses"]], ["dc", "z-3v3", "z-12v", "caps-12v", "droop-12v"])
 
 
 class StatedFactsTest(unittest.TestCase):
@@ -305,12 +306,30 @@ class ReadinessTest(unittest.TestCase):
         self.assertEqual(facts["components/main:C1/model"].patch[0].value["model"]["ac"]["capacitance_f"], 1e-5)
         self.assertEqual(set(self.status(report).values()), {"blocked", "partial"})
 
-    def test_a_question_that_does_not_apply_says_why(self) -> None:
-        report = self.read(small_setup(), small_board())
-        decoupling = next(item for item in report.questions if item.question == "decoupling")
-        rail = next(item for item in decoupling.subjects if item.id == "12v")
-        self.assertEqual((rail.status, rail.missing), ("off", []))
-        self.assertIn("converter", rail.reason or "")
+    def test_a_rail_that_only_feeds_converters_asks_for_their_input_steps(self) -> None:
+        document = small_setup()
+
+        def asked() -> readiness.MissingFact | None:
+            missing = self.read(document, small_board()).missing
+            return next((item for item in missing if item.key == "converters/u5/input_step"), None)
+
+        fact = asked()
+        assert fact is not None
+        self.assertEqual({item.question: item.need for item in fact.needed_for},
+                         {"impedance": "verdict", "decoupling": "answer", "droop": "answer", "sign-off": "answer"})
+        self.assertEqual((fact.node, fact.path), ("converter:u5", "/converters/0/input_step"))
+        self.assertNotIn("below", fact.fields[0].meaning)
+        document["loads"][0]["step"] = {"amplitude_a": 0.25, "rise_time_s": 1e-8}
+        for facts, here in (({}, "0.25"), ({"kind": "switching", "efficiency": 0.5}, "0.14"), ({"kind": "switching", "efficiency": None}, None)):
+            document["converters"][0] |= facts
+            fact = asked()
+            assert fact is not None
+            if here:  # a linear regulator passes the step of its loads on
+                self.assertIn(f"step 0.25 A together, which is {here} A here", fact.fields[0].meaning)
+            else:
+                self.assertNotIn("below", fact.fields[0].meaning)
+        document["converters"][0]["input_step"] = {"amplitude_a": 0.14, "rise_time_s": 1e-5}
+        self.assertIsNone(asked())
 
     def test_zero_current_is_an_answer_once_someone_gave_it(self) -> None:
         document = small_setup()

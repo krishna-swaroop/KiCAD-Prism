@@ -31,6 +31,7 @@ export interface ElementValues {
     efficiency?: number;
     quiescent_current_a?: number;
     switching_hz?: number;
+    input_step?: LoadStep;
 }
 
 /** Where each value of an element lives under it, as the end of its fact key. */
@@ -41,7 +42,7 @@ const VALUE_FIELDS: Record<ElementKind, Partial<Record<keyof ElementValues, stri
         min_v: "limits/min_v", max_v: "limits/max_v",
     },
     load: { current_a: "current_a", step: "step" },
-    converter: { converter_kind: "kind", efficiency: "efficiency", quiescent_current_a: "quiescent_current_a", switching_hz: "switching_hz" },
+    converter: { converter_kind: "kind", efficiency: "efficiency", quiescent_current_a: "quiescent_current_a", switching_hz: "switching_hz", input_step: "input_step" },
 };
 
 const COLLECTIONS = { source: "sources", rail: "rails", load: "loads", converter: "converters" } as const;

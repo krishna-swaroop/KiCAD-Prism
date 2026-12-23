@@ -127,6 +127,17 @@ describe("a load's target", () => {
         const own = { id: "mine", port: "u7", kind: "flat" as const, z_ohm: 0.01 };
         expect(loadTarget({ ...next, targets: [own] }, { ...CHECK, loads: [{ ...CHECK.loads[0], target: "mine" }] }, "u7")).toBe(own);
     });
+
+    it("follows from a converter's input step, together with the loads of the same part", () => {
+        let next = withFact(setup(), "rails/3v3/limits/ripple_pct", 2);
+        next = { ...next, converters: [{ id: "u9", component: "main:U9", input_rail: "3v3", input_terminal: "t", output_source: "s", input_step: { amplitude_a: 1, rise_time_s: 1e-5 } }] };
+        const check = { ...CHECK, loads: [{ id: "u9", part: "U9", rail: "3v3" }] };
+        const own = loadTarget(next, check, "u9");
+        expect(own?.kind === "flat" && [own.z_ohm, own.band?.f_max_hz]).toEqual([expect.closeTo(0.066, 9), expect.closeTo(35e3, 3)]);
+        next = { ...next, loads: [...next.loads, { ...next.loads[0], id: "u9-core", component: "main:U9", step: { amplitude_a: 1, rise_time_s: 1e-6 } }] };
+        const both = loadTarget(next, check, "u9");
+        expect(both?.kind === "flat" && [both.z_ohm, both.band?.f_max_hz]).toEqual([expect.closeTo(0.033, 9), expect.closeTo(35e4, 2)]);
+    });
 });
 
 describe("surroundings", () => {

@@ -23,6 +23,7 @@ def full_setup() -> dict[str, Any]:
         rail |= {"tolerance_pct": 5, "limits": {"ripple_pct": 3}}
     document["loads"][0]["step"] = document["loads"][1]["step"] = {"amplitude_a": 0.1, "rise_time_s": 1e-8}
     document["loads"][1]["current_a"] = 0.01
+    document["converters"][0]["input_step"] = {"amplitude_a": 0.1, "rise_time_s": 1e-5}
     model = {"kind": "capacitor", "ac": {"kind": "rlc", "capacitance_f": 1e-7, "esr_ohm": 0.01, "esl_h": 3e-10, "dielectric": "x7r"}}
     document["components"] = {ref: {"source": "override", "model": copy.deepcopy(model)} for ref in ("main:C1", "main:C2", "main:C3")}
     document["components"] |= {ref: {"source": "override", "model": {"kind": "regulator", "ac": {"kind": "vrm", "phases": [
@@ -71,6 +72,15 @@ def finding(kind: str, severity: str, margin: float | None = None, **more: Any) 
 SUMMARIES = {"dc": dc_summary(), "z-3v3": pi_summary(), "caps-3v3": pi_summary("decoupling"), "droop-3v3": droop_summary(), "thermal": thermal_summary()}
 
 
+def on_the_input(summary: dict[str, Any]) -> dict[str, Any]:
+    """A rail summary as the 12 V rail has it, where only the regulator draws."""
+
+    return {**summary, "loads": [{**summary["loads"][0], "id": "u5", "part": "U5", "rail": "12v"}]}
+
+
+SUMMARIES |= {name.replace("3v3", "12v"): on_the_input(item) for name, item in SUMMARIES.items() if name.endswith("3v3")}
+
+
 class Bench(unittest.TestCase):
     """A setup, its board and its runs; ``run`` puts one in front of the others."""
 
@@ -104,6 +114,13 @@ class Bench(unittest.TestCase):
 
 
 class StatesTest(Bench):
+    def test_a_board_whose_every_check_passes_passes(self) -> None:
+        self.run_everything()
+        report = self.report()
+        self.assertEqual({row.node: {check.question: check.state for check in row.checks if check.state not in ("pass", "off")} for row in report.rows},
+                         {row.node: {} for row in report.rows})
+        self.assertEqual(report.state, "pass")
+
     def test_nothing_ran(self) -> None:
         report = self.report()
         self.assertEqual(self.check("rail:3v3", "dc-drop", report).state, "not_run")
@@ -213,7 +230,7 @@ class StatesTest(Bench):
 
 class StalenessTest(Bench):
     def states(self) -> dict[str, str]:
-        return {item.analysis_id: item.state for item in self.report().analyses if item.analysis_id != "z-12v"}
+        return {item.analysis_id: item.state for item in self.report().analyses}
 
     def stale_after(self, change: Any) -> set[str]:
         self.runs = []
@@ -230,8 +247,9 @@ class StalenessTest(Bench):
             "name": (lambda d: d.update(name="Renamed"), set()),
             "provenance": (lambda d: d.update(provenance={"loads/u1/current_a": {"source": "user"}}), set()),
             "voltage rating": (lambda d: d["part_facts"]["main:C1"].update(max_voltage_v=10), set()),
-            "load current": (lambda d: d["loads"][0].update(current_a=0.3), {"dc", "droop-3v3", "thermal"}),
+            "load current": (lambda d: d["loads"][0].update(current_a=0.3), {"dc", "droop-12v", "droop-3v3", "thermal"}),
             "load step": (lambda d: d["loads"][0]["step"].update(amplitude_a=0.2), {"z-3v3", "caps-3v3", "droop-3v3"}),
+            "converter step": (lambda d: d["converters"][0]["input_step"].update(amplitude_a=0.2), {"z-12v", "caps-12v", "droop-12v"}),
             "capacitor model": (lambda d: d["components"]["main:C1"]["model"]["ac"].update(esr_ohm=0.02), {"z-3v3", "caps-3v3", "droop-3v3"}),
             "ripple rating": (lambda d: d["part_facts"]["main:C1"].update(max_ripple_current_a=2), {"droop-3v3"}),
             "case limit": (lambda d: d["part_facts"]["main:U1"].update(max_case_c=70), {"thermal"}),
@@ -336,16 +354,16 @@ class PlanTest(Bench):
         return run_all.plan(signoff.answers(self.document, self.runs, NOW, self.board), self.readiness(), runnable)
 
     def test_impedance_goes_before_what_builds_on_it(self) -> None:
-        self.assertEqual([item.analysis["id"] for item in self.plan().start if item.analysis["id"] != "z-12v"],
-                         ["dc", "z-3v3", "caps-3v3", "droop-3v3", "thermal"])
+        self.assertEqual([item.analysis["id"] for item in self.plan().start],
+                         ["dc", "z-12v", "z-3v3", "caps-12v", "caps-3v3", "droop-12v", "droop-3v3", "thermal"])
 
     def test_what_is_current_or_going_is_left_alone(self) -> None:
         self.run_everything()
         self.run_of("thermal", status="running")
         self.document["loads"][0]["step"]["amplitude_a"] = 0.2
         out = self.plan()
-        self.assertEqual([item.analysis["id"] for item in out.start if item.analysis["id"] != "z-12v"], ["z-3v3", "caps-3v3", "droop-3v3"])
-        self.assertEqual(out.current, ["dc"])
+        self.assertEqual([item.analysis["id"] for item in out.start], ["z-3v3", "caps-3v3", "droop-3v3"])
+        self.assertEqual(out.current, ["dc", "z-12v", "caps-12v", "droop-12v"])
         self.assertIn(("thermal", "Already queued or running."), [(item.analysis_id, item.reason) for item in out.skip])
 
     def test_what_lacks_a_fact_is_skipped_with_it(self) -> None:

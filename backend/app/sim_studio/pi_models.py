@@ -147,6 +147,8 @@ class ThermalRegion(Strict):
     pads: Optional[list[PinRef]] = None
     components: Optional[list[ComponentRef]] = None
     polygon: Optional[Annotated[list[BoardPoint], Field(min_length=3)]] = None
+    #: The face a polygon lies on; absent means bottom.
+    face: Optional[Literal["top", "bottom"]] = None
 
 
 class ThermalMount(Strict):

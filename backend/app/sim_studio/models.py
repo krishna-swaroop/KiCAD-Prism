@@ -38,9 +38,20 @@ class ConductorOverride(Strict):
     source: PropertySource
 
 
+class SliceThermal(Strict):
+    """How a slice conducts and stores heat; what is left out is the engine's default."""
+
+    conductivity_w_per_mk: Optional[PositiveFloat] = None
+    conductivity_z_w_per_mk: Optional[PositiveFloat] = None
+    volumetric_heat_capacity_j_per_m3k: Optional[PositiveFloat] = None
+    emissivity: Optional[Annotated[float, Field(ge=0, le=1)]] = None
+    source: PropertySource
+
+
 class SliceMaterial(Strict):
     material: Optional[Slug] = None
     conductor: Optional[ConductorOverride] = None
+    thermal: Optional[SliceThermal] = None
 
 
 class MaterialLibraryRef(Strict):
@@ -187,7 +198,7 @@ class Source(Strict):
 
 
 class LoadStep(Strict):
-    """The largest fast change of a load's current: its target impedance, droop and worst case."""
+    """The largest fast change of a load's or a converter input's current: its target impedance, droop and worst case."""
 
     amplitude_a: PositiveFloat
     rise_time_s: PositiveFloat
@@ -215,6 +226,8 @@ class Converter(Strict):
     efficiency: Optional[Fraction] = None
     quiescent_current_a: Optional[NonNegativeFloat] = None
     switching_hz: Optional[PositiveFloat] = None
+    # How the input current changes when the output load steps; the control loop sets how fast.
+    input_step: Optional[LoadStep] = None
 
 
 class LibraryPart(Strict):

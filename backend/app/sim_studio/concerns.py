@@ -150,6 +150,9 @@ class _Reader:
             # The engine takes a port's step from the tree's load on the same part and rail.
             if load["rail"] in ids and load.get("component") and split_ref(load["component"])[1] in named:
                 self.take("loads", load, ("step",))
+        for converter in self.document.get("converters") or []:
+            if converter["input_rail"] in ids and split_ref(converter["component"])[1] in named:
+                self.take("converters", converter, ("input_step",))
         if not analysis.get("vrm"):
             for source in self.sources.values():
                 if source["rail"] in ids:
@@ -247,7 +250,7 @@ def rests_on(facts: Facts, key: str) -> bool:
 
 _FIELDS = {
     "voltage_v": "voltage", "tolerance_pct": "tolerance", "limits/ripple_pct": "ripple limit", "limits/dc_drop_pct": "allowed drop",
-    "limits/min_v": "lowest voltage", "limits/max_v": "highest voltage", "current_a": "current", "step": "current step",
+    "limits/min_v": "lowest voltage", "limits/max_v": "highest voltage", "current_a": "current", "step": "current step", "input_step": "input current step",
     "efficiency": "efficiency", "quiescent_current_a": "quiescent current", "switching_hz": "switching frequency",
     "input_rail": "input rail", "output_source": "output", "net": "net", "pins": "pins", "sense": "sense pins", "kind": "type",
     "model": "model", "dc": "resistance", "dissipation_w": "heat", "thermal": "thermal model", "max_junction_c": "junction limit",

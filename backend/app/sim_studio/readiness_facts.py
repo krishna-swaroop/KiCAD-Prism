@@ -263,6 +263,37 @@ class Facts:
             patch=[_add(path, {"amplitude_a": None, "rise_time_s": None}), self._provenance(key)],
         )
 
+    def input_step(self, converter: Converter) -> MissingFact:
+        path, key = f"/converters/{self.index('converters', converter.id)}/input_step", f"converters/{converter.id}/input_step"
+        below = self._step_below(converter)
+        size = "Size of the largest change of its input current"
+        if below:
+            size += f"; the loads below step {below[0]:.3g} A together, which is {below[1]:.2g} A here"
+        rise = "Time the change takes, 10 to 90 %: about 0.35 over the bandwidth of its control loop"
+        return MissingFact(
+            key=key, path=path, node=f"converter:{converter.id}", title="Input current step",
+            message=f"Converter {converter.id} has no input current step.",
+            why="It sets the target impedance and the droop of the rail that feeds it.",
+            fields=[_field("amplitude_a", size, "A"), _field("rise_time_s", rise, "s"), SOURCE],
+            patch=[_add(path, {"amplitude_a": None, "rise_time_s": None}), self._provenance(key)],
+        )
+
+    def _step_below(self, converter: Converter) -> tuple[float, float] | None:
+        """The current steps on the converter's output, taken together, there and as its input sees them; None when the tree lacks a fact."""
+
+        rails = {rail.id: rail.voltage_v for rail in self.setup.rails}
+        out = next((source.rail for source in self.setup.sources if source.id == converter.output_source), None)
+        steps = [load.step for load in self.setup.loads if load.rail == out] + [
+            item.input_step for item in self.setup.converters if item.input_rail == out]
+        amps = sum(step.amplitude_a for step in steps if step)
+        if out not in rails or converter.input_rail not in rails or not amps:
+            return None
+        if converter.kind == "linear":
+            return amps, amps
+        if converter.efficiency is None:
+            return None
+        return amps, amps * rails[out] / (converter.efficiency * rails[converter.input_rail])
+
     def efficiency(self, converter: Converter) -> MissingFact:
         return self._number(f"/converters/{self.index('converters', converter.id)}", f"converters/{converter.id}/efficiency",
                             f"converter:{converter.id}", "Efficiency", None, "Efficiency at this load, from 0 to 1",

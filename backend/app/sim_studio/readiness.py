@@ -18,7 +18,7 @@ from app.sim_studio import derivation, validation
 from app.sim_studio.board_facts import BoardFacts, split_pin_ref, split_ref
 from app.sim_studio.model_base import Strict
 from app.sim_studio.models import Converter, Load, PiAcAnalysis, Rail, SetupIssue, SimSetup
-from app.sim_studio.pi_validation import DEFAULT_REFERENCE, judged, sites
+from app.sim_studio.pi_validation import DEFAULT_REFERENCE, judged, sites, steps
 from app.sim_studio.power_tree import _is_connector, _prefix
 from app.sim_studio.readiness_facts import Facts, MissingFact, Need, NeededFor, PatchOperation, QuestionId
 from app.sim_studio.tree_validation import has_heat_path
@@ -279,30 +279,22 @@ class _Reader:
                 self.ledger.ask(question, ("rail", rail.id), need, fact)
 
     def _steps(self, rail: Rail, analysis: PiAcAnalysis, own_waveforms: bool) -> None:
-        """Target impedance and droop: each load's step and the rail's ripple limit."""
+        """Target impedance and droop: the step of each load and converter input, and the rail's ripple limit."""
 
         key = ("rail", rail.id)
-        tree = {load.id: load for load in self.loads(rail.id)}
+        tree: dict[str, MissingFact] = {converter.id: self.facts.input_step(converter) for converter in self.drawing(rail.id)}
+        tree |= {load.id: self.facts.step(load) for load in self.loads(rail.id)}
         ports = [load for load in analysis.loads if load.rail == rail.id]
-        stepping = [tree[load.id] for load in ports if load.id in tree]
+        stepping = [load for load in ports if load.id in tree]
         any_target = any(judged(self.setup, load) for load in ports)
-        if not stepping and not any(load.target for load in ports):
-            why = "Only converters draw from this rail, and the tree holds no current step for a converter's input."
-            self.ledger.subject("impedance", key, why)
-            for question in ("decoupling", "droop"):
-                if not (question == "droop" and own_waveforms):
-                    self.ledger.subject(question, key, why, off=True)
-            return
         explicit = {load.id for load in ports if load.target}
-        no_step = [load for load in stepping if load.step is None and load.id not in explicit]
-        for load in no_step:
-            fact = self.facts.step(load)
-            self.ledger.ask("impedance", key, "verdict", fact)
-            self.ledger.ask("decoupling", key, "verdict" if any_target else "answer", fact)
-        if not own_waveforms:
-            silent = [load for load in stepping if load.step is None]
-            for load in silent:
-                self.ledger.ask("droop", key, "answer" if len(silent) == len(stepping) else "verdict", self.facts.step(load))
+        silent = [load.id for load in stepping if not steps(self.setup, load)]
+        for ident in silent:
+            if ident not in explicit:
+                self.ledger.ask("impedance", key, "verdict", tree[ident])
+                self.ledger.ask("decoupling", key, "verdict" if any_target else "answer", tree[ident])
+            if not own_waveforms:
+                self.ledger.ask("droop", key, "answer" if len(silent) == len(stepping) else "verdict", tree[ident])
         if not (rail.limits and rail.limits.ripple_pct):
             fact = self.facts.rail_limit(rail, "ripple_pct")
             if set(tree) & {load.id for load in ports} - explicit:

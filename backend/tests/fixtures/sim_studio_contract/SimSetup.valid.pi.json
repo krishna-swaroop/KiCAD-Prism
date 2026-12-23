@@ -15,6 +15,20 @@
           "temperature_coefficient_per_k": 0.00393,
           "source": "assumed"
         }
+      },
+      "main:dielectric.1": {
+        "thermal": {
+          "conductivity_w_per_mk": 0.8,
+          "conductivity_z_w_per_mk": 0.35,
+          "volumetric_heat_capacity_j_per_m3k": 2200000,
+          "source": "datasheet"
+        }
+      },
+      "main:mask.b": {
+        "thermal": {
+          "emissivity": 0.9,
+          "source": "assumed"
+        }
       }
     }
   },
@@ -169,7 +183,11 @@
       "output_source": "vrm",
       "kind": "switching",
       "efficiency": 0.92,
-      "switching_hz": 1000000.0
+      "switching_hz": 1000000.0,
+      "input_step": {
+        "amplitude_a": 0.4,
+        "rise_time_s": 0.00002
+      }
     }
   ],
   "probes": [
@@ -558,6 +576,28 @@
         },
         "temperature_c": 40,
         "resistance_k_per_w": 2.5
+      },
+      {
+        "id": "plate",
+        "region": {
+          "polygon": [
+            {
+              "x_m": 0.01,
+              "y_m": 0.01
+            },
+            {
+              "x_m": 0.02,
+              "y_m": 0.01
+            },
+            {
+              "x_m": 0.02,
+              "y_m": 0.02
+            }
+          ],
+          "face": "bottom"
+        },
+        "temperature_c": 30,
+        "resistance_k_per_w": 0
       }
     ],
     "attachments": [

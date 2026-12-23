@@ -79,6 +79,8 @@ export interface Converter {
     quiescent_current_a?: number;
     /** Switching converters: the frequency the hot loop is judged at. */
     switching_hz?: number;
+    /** How its input current changes when the output load steps. */
+    input_step?: LoadStep;
 }
 
 export type ThermalModel =
@@ -139,7 +141,7 @@ export interface FaceBoundary {
 
 export interface ThermalMount {
     id: string;
-    region: { pads?: string[]; components?: string[]; polygon?: { x_m: number; y_m: number }[] };
+    region: { pads?: string[]; components?: string[]; polygon?: { x_m: number; y_m: number }[]; face?: "top" | "bottom" };
     temperature_c: number;
     resistance_k_per_w: number;
 }

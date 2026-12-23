@@ -244,9 +244,9 @@ class _Reader:
         return rows
 
     def _ports(self, question: QuestionId, rail: str) -> list[Mapping[str, Any]]:
-        """The impedance ports on a rail that something can be judged by: the tree's loads, and those with a target."""
+        """The impedance ports on a rail that something can be judged by: those the tree draws current at, and those with a target."""
 
-        tree = {load["id"] for load in self.document["loads"]}
+        tree = {item["id"] for name in ("loads", "converters") for item in self.document[name]}
         seen: dict[str, Mapping[str, Any]] = {}
         for answer in self.found:
             if answer.question != question or rail not in answer.rails:

@@ -100,9 +100,16 @@ def judged(setup: SimSetup, load: PiAcLoad) -> bool:
 
     if load.target is not None:
         return True
-    in_tree = next((item for item in setup.loads if item.id == load.id), None)
-    rail = next((item for item in setup.rails if in_tree and item.id == in_tree.rail), None)
-    return bool(in_tree and in_tree.step and rail and rail.limits and rail.limits.ripple_pct)
+    rail = next((item for item in setup.rails if item.id == load.rail), None)
+    return bool(steps(setup, load) and rail and rail.limits and rail.limits.ripple_pct)
+
+
+def steps(setup: SimSetup, load: PiAcLoad) -> bool:
+    """Whether the tree gives a load's part a current step on its rail, as a load or as a converter's input."""
+
+    drawn = [(item.component, item.rail, item.step) for item in setup.loads]
+    drawn += [(item.component, item.input_rail, item.input_step) for item in setup.converters]
+    return any(step and component and split_ref(component)[1] == load.part and rail == load.rail for component, rail, step in drawn)
 
 
 def preflight(setup: SimSetup, analysis: PiAcAnalysis, path: str, rail_nets: dict[str, str], facts: BoardFacts,
