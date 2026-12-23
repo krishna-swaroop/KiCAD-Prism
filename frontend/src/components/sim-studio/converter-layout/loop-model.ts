@@ -36,16 +36,9 @@ export function loopRows(summary: LoopInductanceSummary, setup: SimSetup): LoopR
     ];
 }
 
-/** The findings of one loop. They name its converter's part, or only capacitors, which can stand in several loops. */
-export function findingsOf(summary: LoopInductanceSummary, row: LoopRow, setup: SimSetup): Finding[] {
-    const converters = new Set(setup.converters.map((item) => item.component));
-    const own = setup.converters.find((item) => item.id === row.converter)?.component;
-    const capacitors = new Set(row.loop?.capacitors.map((item) => item.component));
-    return (summary.findings ?? []).filter((item) => {
-        const named = item.objects.filter((ref) => converters.has(ref));
-        return named.length ? named.includes(own ?? "") : item.objects.some((ref) => capacitors.has(ref));
-    });
-}
+/** The findings of one loop. */
+export const findingsOf = (summary: LoopInductanceSummary, row: LoopRow): Finding[] =>
+    (summary.findings ?? []).filter((item) => item.loop === row.id);
 
 /** A capacitor's shares above 0 Hz, where a capacitor passes current. */
 export const sharesOf = (capacitor: LoopCapacitor): LoopShare[] => capacitor.shares.filter((share) => share.f_hz > 0);

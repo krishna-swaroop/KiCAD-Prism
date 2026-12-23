@@ -35,6 +35,8 @@ export interface Finding {
     text: string;
     rail?: string;
     load?: string;
+    /** The loop a loop finding is about; its converter's id when no loop was found. */
+    loop?: string;
     value?: number;
     limit?: number;
     unit?: string;

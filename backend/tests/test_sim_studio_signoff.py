@@ -272,7 +272,7 @@ class ConverterLayoutTest(Bench):
     def test_a_loop_that_was_not_solved_counts(self) -> None:
         self.run_everything()
         counts = {**self.report().counts}
-        lost = {**finding("loop-not-found", "warn"), "check": "loop", "objects": ["main:U5"]}
+        lost = {**finding("loop-not-found", "warn"), "check": "loop", "loop": "u5", "objects": ["main:U5"]}
         self.run_of("loops", loop_summary(findings=[lost]))
         report = self.report()
         found = self.check("converter:u5", "converter-layout", report)
@@ -287,13 +287,13 @@ class ConverterLayoutTest(Bench):
         self.assertEqual((self.loop().missing, self.report().counts.get("not_judged", 0) > 0), (["converters/u5/switching_hz"], True))
 
     def test_findings_belong_to_their_converter(self) -> None:
-        idle = {**finding("idle-capacitor", "info"), "check": "loop", "objects": ["main:C4"]}
-        self.run_of("loops", loop_summary("u5", findings=[idle]))
+        # Two loops can share a capacitor; the finding names its loop, here the second phase of U5.
+        idle = {**finding("idle-capacitor", "info"), "check": "loop", "loop": "u5-2", "objects": ["main:C4"]}
+        summary = loop_summary("u6", "u5-2", findings=[idle])
+        summary["converters"][1]["converter"] = "u5"
+        self.run_of("loops", summary)
         (item,) = self.report().findings
         self.assertEqual((item.question, item.load, item.rail), ("converter-layout", "u5", "12v"))
-        # Two loops share the capacitor, and the finding names no converter.
-        self.run_of("loops", loop_summary("u5", "u6", findings=[idle]))
-        self.assertIsNone(self.report().findings[0].load)
 
     def test_only_what_the_loop_reads_puts_it_out_of_date(self) -> None:
         def state(change: Any) -> str:

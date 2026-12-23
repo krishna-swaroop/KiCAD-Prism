@@ -67,7 +67,7 @@ function LoopsResult(props: SuiteViewProps & { row: Row }) {
     return (
         <div className="flex min-h-0 min-w-0 flex-1">
             <NavList label="Converters" selected={shown?.id ?? null} onSelect={setPicked} items={loops.map((item) => {
-                const count = findingsOf(result.summary, item, ran).length;
+                const count = findingsOf(result.summary, item).length;
                 return {
                     id: item.id, title: item.name, state: item.inductanceH === undefined ? "–" : formatHenry(item.inductanceH),
                     detail: [item.loop ? TOPOLOGY[item.loop.topology] : "Not solved", count > 0 && `${count} ${count === 1 ? "finding" : "findings"}`].filter(Boolean).join(", "),
@@ -82,7 +82,7 @@ function LoopsResult(props: SuiteViewProps & { row: Row }) {
                 {row.run?.status === "failed" && <div className="p-2"><RunFailure run={row.run} /></div>}
                 {shown?.loop
                     ? <LoopPane key={shown.id} {...props} result={result} ran={ran} shown={shown} loop={shown.loop} />
-                    : shown && <div className="w-full max-w-xl p-4"><FindingList findings={findingsOf(result.summary, shown, ran)} /></div>}
+                    : shown && <div className="w-full max-w-xl p-4"><FindingList findings={findingsOf(result.summary, shown)} /></div>}
             </div>
         </div>
     );
@@ -134,7 +134,7 @@ function LoopPane({ projectId, commit, canMutate, visible, report, onFact, row, 
     const run = row.shown!;
     const route = useMemo(() => pathOf(result, loop.loop), [loop, result]);
     const vias = useMemo(() => viasOf(result, loop.loop), [loop, result]);
-    const findings = useMemo(() => findingsOf(result.summary, shown, ran), [ran, result, shown]);
+    const findings = useMemo(() => findingsOf(result.summary, shown), [result, shown]);
     const main = mainCapacitor(shown)?.component ?? null;
     const idle = useMemo(() => new Set(findings.filter((item) => item.kind === "idle-capacitor").flatMap((item) => item.objects)), [findings]);
     const [viewer, setViewer] = useState<PrismSemanticViewerElement | null>(null);

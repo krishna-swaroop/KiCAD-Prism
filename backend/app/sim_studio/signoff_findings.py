@@ -72,14 +72,11 @@ def _objects_key(item: Mapping[str, Any]) -> str:
     return "+".join([*named, layer])
 
 
-def _converter_of(summary: Mapping[str, Any], item: Mapping[str, Any], converters: Mapping[str, tuple[str, str]]) -> str | None:
-    """The converter a loop finding is about. It names the converter's part, or only capacitors, which two loops can share."""
+def _converter_of(summary: Mapping[str, Any], item: Mapping[str, Any]) -> str | None:
+    """The converter of the loop a finding names; a loop that was not found goes by its converter's id."""
 
-    named = set(item.get("objects") or [])
-    own = [ident for ident, (component, _rail) in converters.items() if component in named]
-    loops = {loop["converter"] for loop in summary.get("converters") or []
-             if named & {capacitor["component"] for capacitor in loop.get("capacitors") or []}}
-    return own[0] if own else loops.pop() if len(loops) == 1 else None
+    named = item.get("loop")
+    return next((loop["converter"] for loop in summary.get("converters") or [] if loop["loop"] == named), named)
 
 
 def summary_findings(summary: Mapping[str, Any]) -> list[Mapping[str, Any]]:
@@ -113,7 +110,7 @@ def read(summary: Mapping[str, Any], analysis: Mapping[str, Any], run_id: str, r
             # Decoupling states the margin itself as the value, the limit being its guard.
             margin = fields["value"] - fields.get("limit", 0.0)
             fields |= {"margin_db": margin, "margin_pct": share_of_db(margin)}
-        if summary["kind"] == "loop-inductance" and (ident := _converter_of(summary, item, converters or {})) and ident in (converters or {}):
+        if summary["kind"] == "loop-inductance" and (ident := _converter_of(summary, item)) in (converters or {}):
             fields |= {"load": ident, "rail": (converters or {})[ident][1]}
         if not fields.get("rail"):
             rails = analysis.get("rails") or []

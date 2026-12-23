@@ -51,12 +51,11 @@ describe("converter loops", () => {
         expect(shareAt(u3.loop!.capacitors[0], 1)).toBeUndefined();
     });
 
-    it("keep a finding with its converter, and one about capacitors with their loop", () => {
-        const own = finding("far-capacitor", [partOf("u3"), "main:C999"]);
-        const other = finding("no-return-plane", [partOf("u8")]);
-        const idle = finding("idle-capacitor", ["main:C172"]);
-        expect(findingsOf({ ...result.summary, findings: [own, other, idle] }, u3, setup)).toEqual([own, idle]);
-        expect(findingsOf(result.summary, u3, setup)).toEqual([]);
+    it("keep the findings that name them", () => {
+        const own = { ...finding("far-capacitor", ["main:C172"]), loop: "u3" };
+        const other = { ...finding("idle-capacitor", ["main:C172"]), loop: "u8" };
+        expect(findingsOf({ ...result.summary, findings: [own, other] }, u3)).toEqual([own]);
+        expect(findingsOf(result.summary, u3)).toEqual([]);
     });
 
     it("take the loop's own route and current density", () => {
