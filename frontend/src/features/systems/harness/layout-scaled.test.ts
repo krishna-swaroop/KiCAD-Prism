@@ -5,7 +5,8 @@ import type { SystemDocument, ViewHarness } from "../api";
 import { fitHarness } from "../use-system";
 import { preview } from "../working-copy";
 import { board, steady, shifted, type Board } from "./formboard";
-import { atScale, harnessTab } from "./harness-view";
+import { harnessTab } from "./harness-bar";
+import { atScale } from "./harness-view";
 import { planned, type Plan } from "./layout-edit";
 
 const shared = JSON.parse(readFileSync("../backend/tests/fixtures/formboard.json", "utf8")) as { harness: ViewHarness; layout: SystemDocument["layout"] };

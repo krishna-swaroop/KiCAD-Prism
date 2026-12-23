@@ -809,6 +809,20 @@ fn harnesses_that_share_a_connector_buy_its_housing_once() {
         &json!([{ "op": "move-wires", "harness": "h2", "from": cav("c1", "1"), "to": cav("c1", "2") }]),
     );
     assert!(codes(&view(&clash)).contains(&"harness.cavity-overlap"));
+    // A test harness goes on when the flight one is off: it may use the same pins, and has its own housing.
+    let testing = done(
+        &clash,
+        &json!([{ "op": "set-link", "id": "l2", "testOnly": true }]),
+    );
+    let found = view(&testing);
+    assert!(!codes(&found).contains(&"harness.cavity-overlap"));
+    let own = |i: usize| {
+        found.harnesses[i]
+            .bom
+            .iter()
+            .any(|l| l.kind == "housing" && l.mpn.as_deref() == Some("HSG"))
+    };
+    assert!(own(0) && own(1));
 }
 
 #[test]

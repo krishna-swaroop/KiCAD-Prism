@@ -20,6 +20,7 @@ from fontTools.ttLib import TTFont
 from app.release_studio.documents.fonts import (
     FontAsset,
     StrokeTextBatch,
+    character_map,
     is_newstroke,
     newstroke_width,
     ttfont,
@@ -169,7 +170,7 @@ def _glyph_hex(value: str, asset: FontAsset) -> tuple[str, dict[int, int]]:
     """Encode text as glyph IDs and return the used CID→Unicode mapping."""
 
     font = ttfont(asset)
-    cmap = font.getBestCmap() or {}
+    cmap = character_map(asset)
     glyph_ids = font.getReverseGlyphMap()
     encoded = bytearray()
     used: dict[int, int] = {}

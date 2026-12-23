@@ -596,7 +596,7 @@ impl Graph {
 
 /// Every part of the board with its pins. A pin's net is the copper's where the board has one.
 fn add_components(unit: &mut Unit, occ: &LevelOccurrence, board: &BoardSource) {
-    let Some((interface, _)) = board.projections() else {
+    let Some(interface) = board.interface() else {
         return;
     };
     let connectors: HashSet<&str> = occ.connectors.iter().map(|c| c.name.as_str()).collect();

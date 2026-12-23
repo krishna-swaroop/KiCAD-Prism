@@ -18,12 +18,14 @@ from psycopg.types.json import Jsonb
 
 from app.core import errors
 from app.services.design_bundle import cli as bundle_cli
+from app.services.object_store import ReferenceOwner
 from app.systems.models import SystemModels
 
 MAX_BYTES = 1024 * 1024 * 1024
 #: Reading or cutting a file of the largest size takes seconds.
 _SECONDS = 180.0
 _CONVERSIONS = 3
+_KEPT_SECONDS = 24 * 3600
 
 
 class AssemblyNotFound(errors.NotFound):
@@ -72,7 +74,33 @@ class SystemAssemblies:
                 " ON CONFLICT (system_id, key) DO UPDATE SET name = ws_system_assemblies.name RETURNING key, name",
                 (system_id, key, Path(filename).name[:200], Jsonb(tree["placements"]), actor)).fetchone()
             conn.commit()
+        self._drop_old(system_id)
         return dict(row)
+
+    def _drop_old(self, system_id: str) -> None:
+        """Forget the files of this system that newer ones replaced a day ago or more. A design followed from a CAD tool
+        sends its whole file after every change; the ones the system or a revision names stay."""
+        models = self._models
+        with models.connect() as conn:
+            conn.execute(
+                """
+                DELETE FROM ws_system_assemblies a USING ws_systems s
+                WHERE a.system_id = %(id)s AND s.id = a.system_id AND a.created_at < now() - make_interval(secs => %(kept)s)
+                  AND a.created_at < (SELECT max(created_at) FROM ws_system_assemblies WHERE system_id = %(id)s)
+                  AND a.key IS DISTINCT FROM s.document -> 'assembly' ->> 'file'
+                  AND NOT EXISTS (SELECT 1 FROM ws_system_revisions r
+                                  WHERE r.system_id = a.system_id AND r.document -> 'assembly' ->> 'file' = a.key)
+                """, {"id": system_id, "kept": _KEPT_SECONDS})
+            conn.commit()
+        store = models.store()
+        store.collect_unreferenced(grace_seconds=_KEPT_SECONDS, owners=[ReferenceOwner("systems", self._named_files)])
+
+    def _named_files(self) -> list[str]:
+        with self._models.connect() as conn:
+            rows = conn.execute("SELECT key FROM ws_system_assemblies UNION SELECT key FROM ws_system_models"
+                                " UNION SELECT glb_sha256 FROM ws_system_models").fetchall()
+        store = self._models.store()
+        return [str(store.path_for(row["key"])) for row in rows]
 
     def newest(self, system_id: str) -> dict[str, Any] | None:
         with self._models.connect() as conn:

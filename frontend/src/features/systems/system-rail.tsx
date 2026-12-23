@@ -72,7 +72,7 @@ function SystemPanel({ record, view, canEdit, onSelect, onApply, onOpenHarness, 
       {view.occurrences.length > 0 ? (
         <Section title="Blocks">
           {view.occurrences.map((o) => (
-            <Item key={o.id} onClick={() => onSelect(o.id)} detail={o.status === "ready" ? o.connectors.length : <Badge variant="outline">{o.status}</Badge>}>{o.name}</Item>
+            <Item key={o.id} onClick={() => onSelect(o.id)} detail={o.status === "ready" ? `${o.connectors.length} ${o.connectors.length === 1 ? "connector" : "connectors"}` : <Badge variant="outline">{o.status}</Badge>}>{o.name}</Item>
           ))}
         </Section>
       ) : null}

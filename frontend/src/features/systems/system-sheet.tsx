@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { ArrowRightFromLine, Link2, Maximize, Minus, MousePointer2, Plus, Unplug } from "lucide-react";
+import { ArrowRightFromLine, Link2, MousePointer2, Plus, Unplug } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -20,6 +20,7 @@ import { SCH } from "./sheet/theme";
 import type { SheetTrace } from "./trace";
 import { useSubportPick } from "./sheet/use-subport-pick";
 import { useSvgViewport, type SvgCamera } from "./use-svg-viewport";
+import { ZoomButtons } from "./zoom-buttons";
 
 export type SheetTool = "select" | "link" | "mate" | "export";
 
@@ -110,13 +111,15 @@ export function SystemSheet(props: SystemSheetProps) {
   const frameKey = `${props.fitRequest}:${loaded}`;
   const [frame, setFrame] = useState({ key: frameKey, bounds: contentBounds(geometry) });
   if (frame.key !== frameKey) setFrame({ key: frameKey, bounds: contentBounds(geometry) });
-  const { host, size, camera, setCamera, world, viewBox } = useSvgViewport(frame.bounds, {
+  const { host, size, camera, setCamera, zoomBy, world, viewBox } = useSvgViewport(frame.bounds, {
     fitRequest: props.fitRequest * 2 + Number(loaded), minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM, fitPadding: 0.92, maxFitZoom: 9,
   });
 
+  useEffect(() => { gesture.current = null; }, [props.cancelled]);
   const [dropped, setDropped] = useState(props.cancelled);
   if (dropped !== props.cancelled) {
     setDropped(props.cancelled);
+    setDragged(null);
     setDraft(null);
     setPartsOf(null);
     setExporting(null);
@@ -306,9 +309,7 @@ export function SystemSheet(props: SystemSheetProps) {
     ? { left: (p.x - camera.cx) * camera.zoom + size.w / 2, top: (p.y - camera.cy) * camera.zoom + size.h / 2 }
     : { left: 0, top: 0 });
   const reason = hoverRefusal && draft && cursor ? { text: hoverRefusal, at: cursor } : said;
-  const zoomBy = (factor: number) => {
-    if (camera) setCamera({ ...camera, zoom: Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, camera.zoom * factor)) });
-  };
+
   const drawing = draft && cursor ? {
     points: route(draft.port, hover ?? { end: cursor, side: cursor.x >= draft.port.end.x ? "left" : "right" }),
     ok: Boolean(hover && !hoverRefusal),
@@ -348,11 +349,7 @@ export function SystemSheet(props: SystemSheetProps) {
         ))}
         <Button size="sm" variant={placing ? "default" : "ghost"} title="A" disabled={!canEdit} onClick={props.onAdd}><Plus /> Add</Button>
       </div>
-      <div data-overlay className="absolute bottom-3 right-3 flex gap-0.5 rounded-lg border bg-card p-0.5 shadow-sm">
-        <Button variant="ghost" size="icon-sm" title="Zoom in" aria-label="Zoom in" onClick={() => zoomBy(1.25)}><Plus /></Button>
-        <Button variant="ghost" size="icon-sm" title="Zoom out" aria-label="Zoom out" onClick={() => zoomBy(0.8)}><Minus /></Button>
-        <Button variant="ghost" size="icon-sm" title="Fit (F)" aria-label="Fit" onClick={props.onFit}><Maximize /></Button>
-      </div>
+      <ZoomButtons onZoom={zoomBy} onFit={props.onFit} />
 
       {view.occurrences.length === 0 && canEdit && !placing ? (
         <div data-overlay className="absolute inset-0 m-auto h-fit w-fit">

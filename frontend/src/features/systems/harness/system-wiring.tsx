@@ -1,16 +1,17 @@
 import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { Ban, Maximize2, Minus, Plus } from "lucide-react";
+import { Ban } from "lucide-react";
 import { toast } from "sonner";
 
-import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 import { connectionName, type DocumentPatch, type Op, type SystemDocument } from "../api";
 import { useSvgViewport } from "../use-svg-viewport";
+import { ZoomButtons } from "../zoom-buttons";
 import type { Point } from "./geometry";
 import { WIRE_COLOURS } from "./model";
 import { addPatch, dropOnto, type LinkPins, type Target } from "./route";
 import {
+  clearNames, type Box,
   holdPlaces, netRows, offsetOf, placesOf, runBand, runPath, shortened, shortenedApart, sizeOf, systemGeometry, wiringModel, PITCH, type CardKey, type Run, type RunLine, type SystemCard, type SystemWiringGeometry, type WiringModel,
 } from "./system-wiring-geometry";
 
@@ -200,29 +201,33 @@ const Area = memo(function Area({ id, runs, g, selected, state }: { id: string; 
   );
 });
 
-/** A harness's name, how much of it is wired and how many of its links have no pins mapped, above its highest link. Drawn `grow` times as large, to be read from far. */
-const AreaName = memo(function AreaName({ id, name, runs, g, selected, state, unmapped, grow }: {
-  id: string; name: string; runs: Run[]; g: SystemWiringGeometry; selected: boolean; state: DropState; unmapped: number; grow: number;
-}) {
+/** What a harness's name says, and where: above its highest link. */
+interface Named extends Box { id: string; name: string; count: string; whole: boolean; unmapped: number }
+function named(id: string, name: string, runs: Run[], g: SystemWiringGeometry, unmapped: number, grow: number): Named {
   const top = runs.reduce((best, r) => {
     const line = g.lines.get(r.key)!;
     const y = (line.y1 + line.y2) / 2 - sizeOf(r.strands.length) / 2;
     return y < best.y ? { x: (line.x1 + line.x2) / 2, y } : best;
   }, { x: 0, y: Infinity });
   const [done, all] = runs.reduce(([a, b], r) => [a + r.done, b + r.strands.length], [0, 0]);
-  // Links with no pins mapped have nothing to count, so they must not read as done.
-  const known = runs.every((r) => r.strands.length);
   const count = all && !runs.some((r) => r.unread) ? `${done}/${all}` : "";
-  const whole = known && done === all;
-  const w = name.length * 7.4 + count.length * 6.6 + (unmapped || whole ? 20 : 0) + 30;
+  // Links with no pins mapped have nothing to count, so they must not read as done.
+  const whole = runs.every((r) => r.strands.length) && done === all;
+  const [w, h] = [(name.length * 7.4 + count.length * 6.6 + (unmapped || whole ? 20 : 0) + 30) * grow, 24 * grow];
+  return { id, name, count, whole, unmapped, x: top.x - w / 2, y: top.y - 18 - h, w, h };
+}
+
+/** Drawn `grow` times as large, to be read from far. */
+const AreaName = memo(function AreaName({ id, name, count, whole, unmapped, x, y, w: wide, selected, state, grow }: Omit<Named, "h"> & { selected: boolean; state: DropState; grow: number }) {
+  const w = wide / grow;
   return (
-    <g data-area={id} data-name={id} opacity={state === "cannot" ? 0.35 : 1} className="cursor-grab" transform={`translate(${top.x} ${top.y - 18}) scale(${grow})`}>
-      <rect x={-w / 2} y={-24} width={w} height={24} rx={6} strokeWidth={selected || state === "drop" ? 2 : 1.25} className={cn("fill-background", selected || state === "drop" ? "stroke-primary" : "stroke-jacket-edge hover:stroke-foreground/70")} />
-      <text x={-w / 2 + 10} y={-8} fontSize={13} pointerEvents="none" className="select-none fill-foreground font-semibold">
+    <g data-area={id} data-name={id} opacity={state === "cannot" ? 0.35 : 1} className="cursor-grab" transform={`translate(${x} ${y}) scale(${grow})`}>
+      <rect width={w} height={24} rx={6} strokeWidth={selected || state === "drop" ? 2 : 1.25} className={cn("fill-background", selected || state === "drop" ? "stroke-primary" : "stroke-jacket-edge hover:stroke-foreground/70")} />
+      <text x={10} y={16} fontSize={13} pointerEvents="none" className="select-none fill-foreground font-semibold">
         {name}<tspan dx={8} fontSize={12} className="fill-muted-foreground font-normal">{count}</tspan>
         {unmapped ? <tspan dx={8} fontSize={11} className="fill-warning-text">▲</tspan> : null}
       </text>
-      {whole ? <path d={`M${w / 2 - 19} -12l3 3l5.5 -6.5`} fill="none" className="stroke-success" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" /> : null}
+      {whole ? <path d={`M${w - 19} 12l3 3l5.5 -6.5`} fill="none" className="stroke-success" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" /> : null}
       {unmapped ? <title>{`${unmapped} ${unmapped === 1 ? "link" : "links"} not mapped`}</title> : null}
     </g>
   );
@@ -290,7 +295,8 @@ const Face = memo(function Face({ kind, name, board = "", w, h, seats, patch, sa
         {patch!.kind === "feed-through" ? <rect x={mid - 7} y={HEAD_ROOM} width={14} height={tall} rx={2} className="fill-muted-foreground" /> : <path d={`M${mid} ${HEAD_ROOM}v${tall}`} strokeWidth={1.5} className="stroke-muted-foreground" />}
         <Marks seats={seats} w={w} inset={7} long={22} missing={missing} lit={lit} />
         {cap}
-        <text x={mid} y={h + 4 + 11 * grow} fontSize={11 * grow} textAnchor="middle" strokeWidth={4} strokeLinejoin="round" style={{ paintOrder: "stroke" }} className="select-none fill-muted-foreground stroke-background">{`${used}/${patch!.pinCount} pins`}</text>
+        {/* From far there is no room for it between one patch connector and the next. */}
+        {grow >= 1.6 ? null : <text x={mid} y={h + 4 + 11 * grow} fontSize={11 * grow} textAnchor="middle" strokeWidth={4} strokeLinejoin="round" style={{ paintOrder: "stroke" }} className="select-none fill-muted-foreground stroke-background">{`${used}/${patch!.pinCount} pins`}</text>}
       </>
     );
   }
@@ -368,7 +374,7 @@ export function SystemWiring(props: SystemWiringProps) {
   const shown = useMemo(() => (cards ? new Map([...places, ...[...cards.from].map(([key, at]): [CardKey, Point] => [key, { x: at.x + cards.dx, y: at.y + cards.dy }])]) : places), [places, cards]);
   const g = useMemo(() => systemGeometry(model, shown), [model, shown]);
   const settled = useMemo(() => systemGeometry(model, places).bounds, [model, places]);
-  const { host, size, camera, setCamera, world, viewBox } = useSvgViewport(settled, { fitRequest: props.fitRequest, minZoom: 0.08, maxZoom: 5, fitPadding: 0.94, maxFitZoom: 1.25, scrollPans: true });
+  const { host, size, camera, setCamera, zoomBy, world, viewBox } = useSvgViewport(settled, { fitRequest: props.fitRequest, minZoom: 0.08, maxZoom: 5, fitPadding: 0.94, maxFitZoom: 1.25, scrollPans: true });
 
   const byHarness = useMemo(() => {
     const out = new Map<string, Run[]>();
@@ -414,7 +420,7 @@ export function SystemWiring(props: SystemWiringProps) {
       if (event.key.toLowerCase() !== "f" || event.metaKey || event.ctrlKey) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (!event.repeat) setDrag((now) => (now?.value.kind === "link" ? { ...now, value: { ...now.value, turn: now.value.turn + 1 } } : now));
+      if (!event.repeat) setDrag((now) => (now?.value.kind === "link" ? { ...now, value: { ...now.value, turn: now.value.turn + 1, known: false } } : now));
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -551,12 +557,19 @@ export function SystemWiring(props: SystemWiringProps) {
 
   const zoomed = (camera?.zoom ?? 0) >= LABELS_AT;
   const grow = growth(camera?.zoom ?? 1);
+  const names = useMemo(() => {
+    const all = (document.harnesses ?? []).flatMap((h) => {
+      const runs = byHarness.get(h.id);
+      return runs ? [named(h.id, `${h.id.toUpperCase()} ${h.name}`, runs, g, unmappedIn(runs), grow)] : [];
+    });
+    const tops = clearNames(all, [...g.cards.values()]);
+    return all.map((name, i) => ({ ...name, y: tops[i] }));
+  }, [document.harnesses, byHarness, g, grow]);
   const inView = (line: RunLine) => {
     if (!camera) return false;
     const [w, h] = [size.w / camera.zoom / 2 + 200, size.h / camera.zoom / 2 + 200];
     return Math.max(line.x1, line.x2) > camera.cx - w && Math.min(line.x1, line.x2) < camera.cx + w && Math.max(line.y1, line.y2) > camera.cy - h && Math.min(line.y1, line.y2) < camera.cy + h;
   };
-  const zoom = (by: number) => { if (camera) setCamera({ ...camera, zoom: Math.min(5, Math.max(0.08, camera.zoom * by)) }); };
   const picked = new Set(selected);
   const dark = lit !== null;
   const crossed = (r: Run) => !!r.harness && !!lit?.get(r.harness) && r.strands.some((s) => s.wire && lit.get(r.harness!)!.has(s.wire.id));
@@ -598,10 +611,7 @@ export function SystemWiring(props: SystemWiringProps) {
           {[...g.cards.values()].map((card) => (
             <Card key={card.key} card={card} document={document} seats={seatsOf(card)} missing={missing} lit={lit} selected={picked.has(card.key.slice(2))} faded={dark && !reached.has(card.key)} state={card.key.startsWith("c:") ? null : stateOf(card.key)} grow={grow} />
           ))}
-          {(document.harnesses ?? []).map((h) => {
-            const runs = byHarness.get(h.id);
-            return runs ? <AreaName key={h.id} id={h.id} name={`${h.id.toUpperCase()} ${h.name}`} runs={runs} g={g} selected={picked.has(h.id)} state={stateOf(`h:${h.id}`)} unmapped={unmappedIn(runs)} grow={grow} /> : null;
-          })}
+          {names.map(({ h: _, ...name }) => <AreaName key={name.id} {...name} selected={picked.has(name.id)} state={stateOf(`h:${name.id}`)} grow={grow} />)}
           {ghost ? (
             <g pointerEvents="none">
               {ghost.grown.map((c) => <rect key={c.key} x={c.x} y={c.y} width={c.w} height={c.h} rx={5} strokeWidth={2} strokeDasharray="6 4" className="fill-none stroke-primary" />)}
@@ -620,16 +630,12 @@ export function SystemWiring(props: SystemWiringProps) {
       ) : null}
       {links?.over && result ? (
         <div ref={tip} data-overlay role="status" className="pointer-events-none absolute z-10 grid gap-0.5 rounded-md border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-md">
-          {said ? <span className="font-semibold">{said.title}</span> : <span className="flex items-center gap-1.5 font-medium"><Ban aria-hidden className="size-3.5 text-red-600 dark:text-red-400" />{"error" in result ? result.error : ""}</span>}
+          {said ? <span className="font-semibold">{said.title}</span> : <span className="flex items-center gap-1.5 font-medium"><Ban aria-hidden className="size-3.5 text-destructive" />{"error" in result ? result.error : ""}</span>}
           {said?.lines.map((text) => <span key={text} className="text-muted-foreground">{text}</span>)}
           {result.ways > 1 ? <span className="flex items-center gap-1.5"><kbd className="rounded border bg-muted px-1 font-mono">F</kbd> Other way</span> : null}
         </div>
       ) : null}
-      <div data-overlay className="absolute bottom-2 left-2 flex gap-1 rounded-md border bg-card p-0.5">
-        <Button size="icon-xs" variant="ghost" title="Zoom in" aria-label="Zoom in" onClick={() => zoom(1.3)}><Plus /></Button>
-        <Button size="icon-xs" variant="ghost" title="Zoom out" aria-label="Zoom out" onClick={() => zoom(1 / 1.3)}><Minus /></Button>
-        <Button size="icon-xs" variant="ghost" title="Fit (F)" aria-label="Fit" onClick={props.onFit}><Maximize2 /></Button>
-      </div>
+      <ZoomButtons onZoom={zoomBy} onFit={props.onFit} />
     </div>
   );
 }

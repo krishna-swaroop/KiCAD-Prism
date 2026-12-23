@@ -5,6 +5,7 @@ Needs PostgreSQL."""
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from unittest.mock import patch
 
@@ -81,6 +82,39 @@ class SystemAssemblyTests(StoreCase):
         self.assertEqual(client.get(f"{url}/assemblies").json(), {"newest": two})
         client.post(f"{url}/assemblies", params={"name": "a.stp"}, content=b"ISO-10303-21;a")
         self.assertEqual(client.get(f"{url}/assemblies").json(), {"newest": one})
+
+    def test_files_that_newer_ones_replaced_go_after_a_day(self) -> None:
+        client, system = self.client("designer"), self.make()
+        url = f"/api/systems/{system['id']}"
+        def send(n: str) -> str:
+            return client.post(f"{url}/assemblies", params={"name": f"{n}.stp"}, content=b"ISO-10303-21;" + n.encode()).json()["key"]
+        def age() -> None:
+            with self.schema.connection() as conn:
+                conn.execute("UPDATE ws_system_assemblies SET created_at = created_at - interval '2 days'")
+                conn.commit()
+            for path in (self.root / "models").rglob("*"):
+                if path.is_file():
+                    os.utime(path, (0, 0))
+        exported, named = send("exported"), send("named")
+        for file in (exported, named):
+            with self.schema.connection() as conn:
+                conn.execute("UPDATE ws_systems SET document = jsonb_set(document, '{assembly}', %s::jsonb) WHERE id = %s",
+                             (json.dumps({"file": file, "name": "x"}), system["id"]))
+                conn.commit()
+            if file == exported:
+                self.export(system)
+        old = send("old")
+        recent = send("recent")
+        def known() -> set[str]:
+            with self.schema.connection() as conn:
+                return {row["key"] for row in conn.execute("SELECT key FROM ws_system_assemblies").fetchall()}
+        self.assertEqual(known(), {exported, named, old, recent})
+        age()
+        newest = send("newest")
+        self.assertEqual(known(), {exported, named, newest})
+        kept = {p.name for p in (self.root / "models").rglob("*") if p.is_file()}
+        self.assertTrue({exported, named, newest} <= kept)
+        self.assertFalse({old, recent} & kept)
 
     def test_what_is_not_an_assembly_is_refused_and_not_kept(self) -> None:
         client, url = self.client("designer"), f"/api/systems/{self.make()['id']}"

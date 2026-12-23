@@ -20,7 +20,10 @@ project record. They share no memory risk with a 60 MB board, so they must not
 queue behind one: with a single shared limiter four slow large reads made every
 small read wait.
 
-Both limiters are AnyIO limiters passed to ``run_sync``, which uses them
+``run_import`` is for taking in a CAD assembly, which can parse a gigabyte for
+minutes: one at a time, and never in a slot a board on screen waits for.
+
+These limiters are AnyIO limiters passed to ``run_sync``, which uses them
 *instead of* AnyIO's default limiter. They are therefore separate pools, not
 slices of one budget: a read holds a slot in its own limiter and no slot in the
 general pool or the event loop's executor (``app.core.thread_limits``), so the
@@ -58,6 +61,7 @@ DEFAULT_CONCURRENT_SMALL_READS = 4
 
 _LARGE_READS = CapacityLimiter(MAX_CONCURRENT_LARGE_READS)
 _SMALL_READS = CapacityLimiter(DEFAULT_CONCURRENT_SMALL_READS)
+_IMPORTS = CapacityLimiter(1)
 
 
 def fit_to_thread_budget(budget: int) -> int:
@@ -72,6 +76,12 @@ async def run_large_read(func: Callable[..., T], /, *args: object, **kwargs: obj
     """``func(*args, **kwargs)`` in a worker thread, at most four large reads at a time."""
 
     return await run_sync(functools.partial(func, *args, **kwargs), limiter=_LARGE_READS)
+
+
+async def run_import(func: Callable[..., T], /, *args: object, **kwargs: object) -> T:
+    """``func(*args, **kwargs)`` in a worker thread, for a file that takes long to take in."""
+
+    return await run_sync(functools.partial(func, *args, **kwargs), limiter=_IMPORTS)
 
 
 async def run_small_read(func: Callable[..., T], /, *args: object, **kwargs: object) -> T:

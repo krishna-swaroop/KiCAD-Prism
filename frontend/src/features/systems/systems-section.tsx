@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { Boxes, Plus } from "lucide-react";
+import { Boxes, Loader2, Plus } from "lucide-react";
 
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -50,14 +51,15 @@ export function SystemsSection({ folderById, canCreate }: SystemsSectionProps) {
           </Button>
         )}
       </WorkspaceSectionHeading>
-      {error && !data ? <p className="text-sm text-destructive">{error.message}</p> : null}
+      {error && !data ? <Alert variant="destructive"><AlertDescription>{error.message}</AlertDescription></Alert> : null}
       <div className="overflow-hidden rounded-xl border">
-        <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_8rem] gap-x-3 border-b bg-muted/30 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        <div className="grid grid-cols-[minmax(0,1fr)_8rem] lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_8rem] gap-x-3 border-b bg-muted/30 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           <div>Name</div>
           <div>Revision</div>
-          <div>Changed by</div>
-          <div>Changed</div>
+          <div className="max-lg:hidden">Changed by</div>
+          <div className="max-lg:hidden">Changed</div>
         </div>
+        {!data && !error ? <div className="flex justify-center p-10 text-muted-foreground"><Loader2 className="size-5 animate-spin" aria-label="Loading" /></div> : null}
         {data && systems.length === 0 ? (
           <div className="p-10 text-center text-sm text-muted-foreground">No systems</div>
         ) : null}
@@ -69,7 +71,7 @@ export function SystemsSection({ folderById, canCreate }: SystemsSectionProps) {
                 key={system.id}
                 type="button"
                 onClick={() => navigate(`/system/${encodeURIComponent(system.id)}`)}
-                className="grid w-full grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_8rem] items-center gap-x-3 border-b px-4 py-2.5 text-left text-sm last:border-b-0 hover:bg-muted/40"
+                className="grid w-full grid-cols-[minmax(0,1fr)_8rem] lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_8rem] items-center gap-x-3 border-b px-4 py-2.5 text-left text-sm last:border-b-0 hover:bg-muted/40"
               >
                 <span className="truncate font-medium">{system.name}</span>
                 <span className="flex min-w-0 items-center gap-2">
@@ -78,8 +80,8 @@ export function SystemsSection({ folderById, canCreate }: SystemsSectionProps) {
                   </span>
                   {system.unexportedChanges ? <Badge variant="outline">Edited</Badge> : null}
                 </span>
-                <span className="truncate text-muted-foreground">{system.updatedBy}</span>
-                <span className="text-muted-foreground">{formatDate(system.updatedAt)}</span>
+                <span className="truncate text-muted-foreground max-lg:hidden">{system.updatedBy}</span>
+                <span className="text-muted-foreground max-lg:hidden">{formatDate(system.updatedAt)}</span>
               </button>
             ))}
           </div>

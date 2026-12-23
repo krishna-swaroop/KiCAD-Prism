@@ -3,6 +3,7 @@ import { ArrowLeft, GitPullRequestArrow, Loader2, Redo2, Search, Undo2 } from "l
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ResizablePanel } from "@/components/ui/resizable-panel";
 import { StudioTabsList, StudioTabsTrigger } from "@/components/ui/studio-tabs";
@@ -13,16 +14,17 @@ import { shortcutKeys } from "@/lib/shortcuts";
 import type { User } from "@/types/auth";
 
 import { AddPalette } from "./add-palette";
-import { blockId, freeName, nextId, usedIds, type Op, type Stretch, type SystemAddable, type SystemDocument } from "./api";
+import { blockId, freeName, nextId, usedIds, type Op, type Stretch, type SystemAddable, type SystemDocument, type WireEnd } from "./api";
 import { ChangeReview } from "./change-review";
 import { ExportDialog } from "./export-dialog";
 import { useHarnessCad } from "./harness/cad";
 import { HarnessRail } from "./harness/harness-rail";
-import { atScale, harnessTab, HarnessView, type HarnessTab } from "./harness/harness-view";
+import { harnessTab, type HarnessTab } from "./harness/harness-bar";
+import { atScale, HarnessView } from "./harness/harness-view";
 import { deleteOps as deleteItems, pointKey, selectedItems } from "./harness/model";
 import { NewHarnessDialog } from "./harness/new-harness-dialog";
 import { joinOps } from "./harness/patch";
-import { linkPins, unreadLinks, type LinkPin } from "./harness/route";
+import { harnessName, linkPins, unreadLinks, type LinkPin } from "./harness/route";
 import { missingIn } from "./harness/missing";
 import { holdPlaces, wiringModel } from "./harness/system-wiring-geometry";
 import { SystemWiringRail, takeOutAll } from "./harness/system-wiring-rail";
@@ -73,6 +75,14 @@ function placeOp(document: SystemDocument, item: SystemAddable): { id: string; o
   return { id, op: { op: "add-occurrence", id, kind: item.kind, name, source: item.source } };
 }
 
+/** A press on a drawing keeps what was being typed: the field would otherwise go with the selection before it is left. */
+function leaveField(pressed: Element) {
+  const field = window.document.activeElement;
+  if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+    if (pressed.closest("[role=application]") && !pressed.closest("[data-overlay]")) field.blur();
+  }
+}
+
 /** A system: its sheet, what is selected, and what is wrong. */
 export function SystemPage({ user }: { user: User | null }) {
   const { systemId = "" } = useParams();
@@ -85,7 +95,7 @@ export function SystemPage({ user }: { user: User | null }) {
     return next;
   }, { replace }), [setParams]);
   const select = useCallback((id: string | null) => change({ select: id }, true), [change]);
-  const { copy, record, view, saving, failure, notice, canUndo, canRedo, error, changes } = useSystem(systemId);
+  const { copy, record, view, saving, failure, notice, canUndo, canRedo, error, changes, reread } = useSystem(systemId);
   const request = useMemo(() => readTraceParams(params), [params]);
   const follow = useCallback((next: TraceRequest | null) => setParams((now) => withTrace(now, next)), [setParams]);
   const { trace, error: untraced } = useTrace(systemId, record?.etag ?? null, request);
@@ -102,7 +112,9 @@ export function SystemPage({ user }: { user: User | null }) {
   const [creating, setCreating] = useState(false);
   // The last harness looked at, for going back to the tab.
   const [last, setLast] = useState<string | null>(null);
-  const [pin, setPin] = useState<string | null>(null);
+  // A pin of the selected connector; it goes when anything else is selected, by Back and Forward too.
+  const [pinned, setPinned] = useState<{ selected: string; pin: string } | null>(null);
+  const pin = pinned && pinned.selected === selected ? pinned.pin : null;
   const [pointing, setPointing] = useState<Pointing | null>(null);
   const canEdit = canManageProjects(user?.role);
   const document = record?.document;
@@ -127,6 +139,13 @@ export function SystemPage({ user }: { user: User | null }) {
   const holding = useRef(false);
   const onHold = useCallback((held: boolean) => { holding.current = held; }, []);
 
+  useEffect(() => {
+    const release = () => { pressed.current = false; };
+    window.addEventListener("pointerup", release, true);
+    window.addEventListener("pointercancel", release, true);
+    return () => { window.removeEventListener("pointerup", release, true); window.removeEventListener("pointercancel", release, true); };
+  }, []);
+
   useEffect(() => { if (notice) toast.error(notice.message); }, [notice]);
 
   const remove = (id: string) => {
@@ -137,7 +156,13 @@ export function SystemPage({ user }: { user: User | null }) {
     copy.apply(ops);
     select(null);
   };
-  const pickItems = (ids: string[]) => { setPin(null); select(harness && ids.length ? `${harness.id}/${ids.join(",")}` : null); };
+  const pickItems = (ids: string[]) => { select(harness && ids.length ? `${harness.id}/${ids.join(",")}` : null); };
+  const pickPin = (point: WireEnd | null) => {
+    if (!harness || !point) { select(null); return; }
+    const id = `${harness.id}/${point.at}`;
+    setPinned({ selected: id, pin: pointKey(point) });
+    select(id);
+  };
   const removeItems = (ids: string[]) => {
     if (!canEdit || !document || !harness || !ids.length) return;
     const patch = ids.length === 1 ? harness.ends.find((e) => e.id === ids[0])?.patch : undefined;
@@ -173,8 +198,8 @@ export function SystemPage({ user }: { user: User | null }) {
   };
   const applyInAll = (ops: Op[]) => { if (document && model && ops.length) copy.apply([...ops, ...holdPlaces(document, model, preview(document, ops))]); };
   const removePicked = () => { if (harness) removeItems(picked); else if (inAll) removeInAll(); else if (selected) remove(selected); };
-  const openAll = (selection: string | null = null, hview: string | null = null) => { setPin(null); change({ harness: null, hview, view: "wiring", select: selection }); };
-  const openHarness = (id: string, wires: string[] = []) => { setLast(id); setPin(null); change({ harness: id, view: null, select: wires.length ? `${id}/${wires.join(",")}` : null }); };
+  const openAll = (selection: string | null = null, hview: string | null = null) => { change({ harness: null, hview, view: "wiring", select: selection }); };
+  const openHarness = (id: string, wires: string[] = []) => { setLast(id); change({ harness: id, view: null, select: wires.length ? `${id}/${wires.join(",")}` : null }); };
   const closeHarness = (selection: string | null = null) => change({ harness: null, hview: null, view: null, select: selection });
   const createHarness = (name: string, links: Stretch[], ops: Op[] = []) => {
     if (!document) return;
@@ -206,7 +231,7 @@ export function SystemPage({ user }: { user: User | null }) {
       if (placing || tool !== "select") pickTool("select");
       // The trace is what the panel shows, over any selection.
       else if (request) follow(null);
-      else if (selected) { setPin(null); select(null); }
+      else if (selected) select(null);
       else if (harness) openAll(null, harnessTab(params.get("hview")) === "parts" ? "parts" : null);
     } },
   ]);
@@ -214,7 +239,7 @@ export function SystemPage({ user }: { user: User | null }) {
   if (!record || !document || !view) {
     return (
       <div className="flex h-app-viewport items-center justify-center text-sm text-muted-foreground">
-        {error ? <span className="text-destructive">{error.message}</span> : <Loader2 className="size-5 animate-spin" aria-label="Loading" />}
+        {error ? <Alert variant="destructive" className="w-fit"><AlertDescription>{error.message}</AlertDescription></Alert> : <Loader2 className="size-5 animate-spin" aria-label="Loading" />}
       </div>
     );
   }
@@ -240,12 +265,10 @@ export function SystemPage({ user }: { user: User | null }) {
       return;
     }
     setLast(first);
-    setPin(null);
     const laid = item && (view.harnesses.find((h) => h.id === first)?.bundles.some((b) => b.id === item) || item.startsWith("bp"));
     change({ harness: first, view: null, select: item ? id : null, ...(laid ? { hview: "layout" } : harnessTab(params.get("hview")) === "parts" ? { hview: null } : {}) });
   };
-  const harnessName = (n: number) => freeName(`Harness ${n}`, (document.harnesses ?? []).map((h) => h.name));
-  const newHarness = (links: Stretch[] | null) => { if (links) createHarness(harnessName((document.harnesses?.length ?? 0) + 1), links); else setCreating(true); };
+  const newHarness = (links: Stretch[] | null) => { if (links) createHarness(harnessName(document), links); else setCreating(true); };
   const body = document.bodies?.find((b) => b.id === selected);
   const placedPatch = in3d ? document.patches?.find((p) => p.id === selected) : undefined;
   const sceneItem = scene.scene?.items.find((i) => i.path === selected);
@@ -253,13 +276,12 @@ export function SystemPage({ user }: { user: User | null }) {
   const revision = record.latestRevision ? `Revision ${record.latestRevision.number}${record.unexportedChanges ? " · edited" : ""}` : "Not exported";
 
   return (
-    <div className="flex h-app-viewport flex-col bg-background text-foreground" onPointerDownCapture={() => { pressed.current = true; }} onPointerUpCapture={() => { pressed.current = false; }}
-      onPointerCancelCapture={() => { pressed.current = false; }}>
+    <div className="flex h-app-viewport flex-col bg-background text-foreground" onPointerDownCapture={(event) => { pressed.current = true; leaveField(event.target as Element); }}>
       <header className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
         <Button variant="ghost" size="icon-sm" title="Systems" aria-label="Systems" onClick={() => navigate("/?section=systems")}><ArrowLeft /></Button>
-        <h1 className="truncate text-sm font-semibold">{record.name}</h1>
-        <span className="shrink-0 text-xs text-muted-foreground">{revision}</span>
-        <Tabs className="ml-3" value={harness || inAll ? "harness" : in3d ? "3d" : "sheet"} onValueChange={(tab) => {
+        <h1 className="min-w-20 truncate text-sm font-semibold" title={record.name}>{record.name}</h1>
+        <span className="shrink-0 text-xs text-muted-foreground max-[1000px]:hidden">{revision}</span>
+        <Tabs className="ml-3 shrink-0" value={harness || inAll ? "harness" : in3d ? "3d" : "sheet"} onValueChange={(tab) => {
           if (tab === "harness") openAll(selected && pins.has(selected) ? selected : null);
           else if (tab === "3d") change({ harness: null, hview: null, view: "3d", ...(harness ? { select: null } : {}) });
           else closeHarness(harness || (inAll && !pins.has(selected ?? "")) ? null : selected);
@@ -270,9 +292,14 @@ export function SystemPage({ user }: { user: User | null }) {
             <StudioTabsTrigger value="3d">3D</StudioTabsTrigger>
           </StudioTabsList>
         </Tabs>
-        <div className="ml-auto flex items-center gap-1.5">
-          <Button variant="outline" size="sm" title={FIND_KEYS} onClick={() => setFinding(true)}><Search /> Find</Button>
-          {view.status === "pending" ? <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" /> Reading boards</span> : null}
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          <Button variant="outline" size="sm" title={FIND_KEYS} onClick={() => setFinding(true)}><Search /> <span className="max-[1000px]:sr-only">Find</span></Button>
+          {error ? (
+            <span role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
+              <span className="max-w-96 truncate" title={error.message}>{error.message}</span>
+              <Button size="xs" variant="outline" onClick={() => void reread()}>Retry</Button>
+            </span>
+          ) : view.status === "pending" ? <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" /> Reading boards</span> : null}
           {failure ? (
             <span role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
               <span className="max-w-96 truncate" title={failure.message}>{`Not saved: ${failure.message}`}</span>
@@ -295,15 +322,15 @@ export function SystemPage({ user }: { user: User | null }) {
               onTab={(tab: HarnessTab) => change({ hview: tab === "wiring" ? null : tab, scale: atScale(params) ? "1" : null }, true)}
               toScale={atScale(params)} onToScale={(on) => change({ hview: "layout", scale: on ? "1" : null }, true)} selected={picked} pin={pin} lit={wiresLit} canEdit={canEdit}
               cad={cad} source={source}
-              fitRequest={fit} cancelled={cancelled} onSelect={pickItems} onPin={(point) => { select(point ? `${harness.id}/${point.at}` : null); setPin(point && pointKey(point)); }}
+              fitRequest={fit} cancelled={cancelled} onSelect={pickItems} onPin={pickPin}
               onApply={copy.apply} onFit={() => setFit((n) => n + 1)} onOpen={openHarness} onAll={() => openAll(null, inParts ? "parts" : null)} onHold={onHold} onNew={() => setCreating(true)} occurrences={view.occurrences} />
           ) : inAll && model ? (
             <SystemWiringView tab={inParts ? "parts" : "wiring"} bom={view.bom} reading={view.status === "pending"} source={source} document={document} model={model} pins={pins} harnesses={view.harnesses} selected={pickedAll} lit={allLit} canEdit={canEdit} fitRequest={fit} cancelled={cancelled}
-              onSelect={(ids) => select(ids.join(",") || null)} onOpen={openHarness} onNew={() => setCreating(true)} onApply={copy.apply} onFit={() => setFit((n) => n + 1)}
+              onSelect={(ids) => select(ids.join(",") || null)} onOpen={openHarness} onNew={() => setCreating(true)} onApply={copy.apply} onFit={() => setFit((n) => n + 1)} onHold={onHold}
               onTab={(tab) => {
                 if (tab !== "layout") { change({ hview: tab === "parts" ? tab : null, select: null }, true); return; }
                 const to = document.harnesses?.find((h) => h.id === selected) ?? document.harnesses?.find((h) => h.id === last) ?? document.harnesses?.[0];
-                if (to) { setLast(to.id); setPin(null); change({ harness: to.id, view: null, select: null, hview: tab }); }
+                if (to) { setLast(to.id); change({ harness: to.id, view: null, select: null, hview: tab }); }
               }} />
           ) : in3d ? (
             <System3d key={systemId} systemId={systemId} document={document} state={scene} below={() => Math.max(0, ...sheetGeometry(document, view).items.map((i) => i.y + i.h)) + 20.32} selected={selected} trace={request ? trace : undefined} canEdit={canEdit}
@@ -351,7 +378,7 @@ export function SystemPage({ user }: { user: User | null }) {
               <TracePanel request={request} patches={document.patches} trace={trace} error={untraced} onSelect={show} onTrace={follow} onClose={() => follow(null)} />
             ) : harness ? (
               <HarnessRail document={document} view={view} model={model!} pins={pins} harness={harness} missing={missing} cad={cad} layout={harnessTab(params.get("hview")) === "layout"} selected={picked} pin={pin} canEdit={canEdit} onSelect={pickItems}
-                onPin={(point) => { select(point ? `${harness.id}/${point.at}` : null); setPin(point && pointKey(point)); }} onApply={copy.apply}
+                onPin={pickPin} onApply={copy.apply}
                 onTrace={(start) => follow({ start, through: [] })} onDelete={removeItems} onOpenLink={(id) => openAll(id)} onOpenHarness={openHarness}
                 onDeleteHarness={() => { copy.apply([{ op: "remove-harness", id: harness.id }]); openAll(); }} />
             ) : inAll && model ? (

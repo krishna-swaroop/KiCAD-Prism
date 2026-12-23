@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 import { connectionName, connectorKey, type SystemDocument, type SystemTrace, type TracePin, type TraceSegment, type TraceStop } from "./api";
 import { boardUrl, itemName, traceTree, type TraceRequest } from "./trace";
@@ -47,7 +48,9 @@ function Few<T>({ items, children }: { items: T[]; children: (item: T) => React.
 
 const few = (all: string[]) => (all.length > SHOWN ? [...all.slice(0, SHOWN), `+${all.length - SHOWN}`] : all);
 
-function SegmentView({ segment, depth, request, onSelect, onTrace }: {
+function SegmentView({ segment, known, depth, request, onSelect, onTrace }: {
+  /** The name at the top of the panel; a board that calls the net so does not say it again. */
+  known: string | undefined;
   segment: TraceSegment; depth: number; request: TraceRequest; onSelect: (id: string) => void; onTrace: (request: TraceRequest) => void;
 }) {
   const [own, ...inner] = segment.at.split("/");
@@ -63,28 +66,29 @@ function SegmentView({ segment, depth, request, onSelect, onTrace }: {
   ].join(" · ") || null;
   const [sch, pcb] = [boardUrl(segment, "sch", landing), boardUrl(segment, "pcb", landing)];
   const differs = segment.pins.filter((p) => p.schematicNet);
+  const net = segment.net ?? ([...new Set(segment.pins.flatMap((p) => (p.name && p.name !== p.number ? [p.name] : [])))].join(", ") || (segment.source.projectId ? "No net" : "No name"));
   return (
     <li className="border-b py-2 pr-3 text-xs" style={{ paddingLeft: 12 + Math.min(depth, 6) * 12 }}>
       {from ? (
-        <div className="mb-0.5 text-muted-foreground">
+        <div className="mb-1 text-muted-foreground">
           {from.connection ? (
             <button type="button" disabled={!outer} className="font-medium enabled:hover:underline" onClick={() => onSelect(from.connection!.id)}>
               {connectionName(from.connection.id)}
             </button>
           ) : <span className="font-medium">{from.part}</span>}
           {carried ? <span className="text-foreground">{` · ${carried}`}</span> : null}
-          <span className="block font-mono">{`${from.a.conn}.${from.a.number} → ${from.b.conn}.${from.b.number}`}{from.pins > 1 ? ` · ${from.pins} pins` : null}</span>
+          <span className={cn("font-mono", carried ? "block" : "ml-2")}>{`${from.a.conn}.${from.a.number} → ${from.b.conn}.${from.b.number}`}{from.pins > 1 ? ` · ${from.pins} pins` : null}</span>
         </div>
       ) : null}
-      <div className="flex items-start gap-1">
-        <button type="button" className="min-w-0 flex-1 text-left font-semibold [overflow-wrap:anywhere] hover:underline" onClick={() => onSelect(own)}>
+      <div className="flex min-h-6 items-center gap-1">
+        <button type="button" className="min-w-0 flex-1 text-left text-[13px] font-semibold [overflow-wrap:anywhere] hover:underline" onClick={() => onSelect(own)}>
           {[...segment.within.map((w) => (w.revision === null ? w.name : `${w.name} (rev ${w.revision})`)), segment.name].join(" › ")}
         </button>
         {sch ? <Button asChild variant="ghost" size="icon-xs"><Link to={sch} title="Schematic" aria-label={`Open ${segment.name} schematic`}><FileText /></Link></Button> : null}
         {pcb ? <Button asChild variant="ghost" size="icon-xs"><Link to={pcb} title="PCB" aria-label={`Open ${segment.name} PCB`}><CircuitBoard /></Link></Button> : null}
       </div>
-      <div className="font-mono [overflow-wrap:anywhere]">{segment.net ?? ([...new Set(segment.pins.flatMap((p) => (p.name && p.name !== p.number ? [p.name] : [])))].join(", ") || (segment.source.projectId ? "No net" : "No name"))}</div>
-      <ul className="mt-1 space-y-0.5" aria-label={`${segment.name} pins`}>
+      {net.slice(net.lastIndexOf("/") + 1) === known ? null : <div className="font-mono [overflow-wrap:anywhere]">{net}</div>}
+      <ul className="space-y-0.5" aria-label={`${segment.name} pins`}>
         {pinLines(segment.pins).map((line) => (
           <li key={`${line.conn}${line.pins[0]}`} className="flex items-baseline justify-between gap-2">
             <button type="button" className="min-w-0 truncate text-left font-mono enabled:hover:underline" title={`${line.conn} ${line.pins.join(", ")}`}
@@ -170,7 +174,7 @@ export function TracePanel({ request, patches, trace, error, onSelect, onTrace, 
       <ol aria-label="Boards">
         {traceTree(trace?.segments ?? []).map(({ segment, index, depth }) => (
           <Fragment key={index}>
-            <SegmentView segment={segment} depth={depth} request={request} onSelect={onSelect} onTrace={onTrace} />
+            <SegmentView segment={segment} known={names[0]} depth={depth} request={request} onSelect={onSelect} onTrace={onTrace} />
           </Fragment>
         ))}
       </ol>

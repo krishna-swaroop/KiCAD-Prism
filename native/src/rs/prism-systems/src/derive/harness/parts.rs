@@ -131,7 +131,7 @@ pub(super) fn end_out(
         }
     }
     let place = end.place();
-    let owns = place.is_none_or(|p| shared.owner.get(&p) == Some(&work.harness.id.as_str()));
+    let owns = place.is_none_or(|p| shared.owns(p, &work.harness.id));
     let pins = numbers
         .into_iter()
         .map(|number| {

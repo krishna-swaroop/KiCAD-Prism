@@ -15,8 +15,6 @@ from app.core import policy
 from app.core.roles import Role
 from app.services.workspace_connection import connect as workspace_connection
 
-KINDS = ("board", "device", "package")
-
 
 def _like(query: str) -> str:
     escaped = query.strip().lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -93,4 +91,4 @@ def search(role: Role, query: str = "", *, system: Optional[str] = None, limit: 
     return items
 
 
-__all__ = ["KINDS", "search"]
+__all__ = ["search"]

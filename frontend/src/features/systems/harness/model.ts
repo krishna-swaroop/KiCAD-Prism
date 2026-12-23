@@ -104,11 +104,6 @@ export const setItems = (h: ViewHarness, list: HarnessList, ids: string[], set: 
   { op: "set-harness-items", harness: h.id, list, ids, set });
 export const removeItems = (h: ViewHarness, list: HarnessList, ids: string[]): Op => ({ op: "remove-harness-items", harness: h.id, list, ids });
 
-/** Which list an item is in. */
-export function listOf(h: ViewHarness, id: string): HarnessList | null {
-  return (["ends", "nodes", "bundles", "wires", "cables"] as const).find((list) => h[list].some((x) => x.id === id)) ?? null;
-}
-
 /** A splice or part put into `wire`, which is cut there and goes on as a new one. Without a wire, it stands alone. */
 export function insertOps(document: SystemDocument, h: ViewHarness, what: "splice" | "resistor" | "diode", wires: ViewWire[]): { ops: Op[]; id: string } {
   const next = numberer(document, h.id);

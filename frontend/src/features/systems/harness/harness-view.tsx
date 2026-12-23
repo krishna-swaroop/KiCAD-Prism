@@ -3,10 +3,8 @@ import { Cable as CableIcon, ChevronDown, Layers, Merge, Plug, Plus, Spline, Spl
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { StudioTabsList, StudioTabsTrigger } from "@/components/ui/studio-tabs";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";
-import { Tabs } from "@/components/ui/tabs";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 
 import type { HarnessCad, Op, SystemDocument, ViewHarness, ViewOccurrence, WireEnd } from "../api";
@@ -14,11 +12,12 @@ import { AutowireDialog } from "./autowire-dialog";
 import { CadStatus, takeShape } from "./cad";
 import { AddConnectorDialog } from "./connector-pick";
 import { numberer } from "./edits";
+import { HarnessBar, WIDE, type HarnessTab } from "./harness-bar";
 import { board } from "./formboard";
 import { LayoutCanvas, type LayoutTool } from "./layout-canvas";
 import { layoutDraft, planned } from "./layout-edit";
 import { places, startOps, unrouted } from "./layout-model";
-import { COVERINGS, NODE_NAMES, deleteOps, designator, groupOps, insertOps, items, setItems } from "./model";
+import { COVERINGS, NODE_NAMES, deleteOps, groupOps, insertOps, items, setItems } from "./model";
 import type { Missing } from "./missing";
 import { OutputsMenu, PrintMenu, type OutputSource } from "./outputs-menu";
 import { patchWires } from "./patch";
@@ -26,10 +25,6 @@ import { ownParts, PartsTable } from "./parts-table";
 import { WireTable } from "./wire-table";
 import { WiringCanvas } from "./wiring-canvas";
 
-export type HarnessTab = "wiring" | "layout" | "parts";
-/** For a button's label that a narrow window has no room for; its icon and title stay. */
-export const WIDE = "max-[1400px]:sr-only";
-export const harnessTab = (value: string | null): HarnessTab => (value === "formboard" ? "layout" : value === "layout" || value === "parts" ? value : "wiring");
 /** Links from when the layout to scale was a tab of its own still open it. */
 export const atScale = (params: URLSearchParams) => params.get("scale") === "1" || params.get("hview") === "formboard";
 
@@ -139,30 +134,14 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
   };
 
   const canvas = (
-    <WiringCanvas key={harness.id} document={document} harness={harness} missing={missing} selected={selected} pin={pin} lit={lit} canEdit={canEdit} fitRequest={fitRequest} cancelled={cancelled}
+    <WiringCanvas key={harness.id} document={document} harness={harness} missing={missing} selected={selected} pin={pin} lit={lit} canEdit={canEdit} fitRequest={fitRequest} cancelled={cancelled} onHold={onHold}
       onSelect={onSelect} onPin={onPin} onWire={addWire} onMoveWires={moveWires}
       onRetarget={(id, side, to, extra) => { onApply([setItems(harness, "wires", [id], { [side]: to, ...extra })]); onSelect([id]); }}
       onRemove={(ids) => { const gone = deleteOps(harness, ids); if ("error" in gone) toast.warning(gone.error); else onApply(gone.ops); }} onPlace={(id, at) => place(id, at)} onFit={onFit} />
   );
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-11 shrink-0 items-center gap-1.5 border-b px-3">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild><Button variant="ghost" size="sm" className="font-semibold"><span className="font-mono font-normal text-muted-foreground">{designator(harness.id)}</span><span className="max-w-48 truncate">{harness.name}</span><ChevronDown /></Button></DropdownMenuTrigger>
-          <DropdownMenuContent align="start">
-            <DropdownMenuItem onSelect={onAll}>All harnesses</DropdownMenuItem>
-            <DropdownMenuSeparator />
-            {harnesses.map((h) => <DropdownMenuItem key={h.id} onSelect={() => onOpen(h.id)}><span className="font-mono text-muted-foreground">{designator(h.id)}</span> {h.name}</DropdownMenuItem>)}
-          </DropdownMenuContent>
-        </DropdownMenu>
-        {canEdit ? <Button size="sm" variant="outline" className="mr-2" onClick={onNew}><Plus /> New harness</Button> : null}
-        <Tabs value={tab} onValueChange={(v) => onTab(harnessTab(v))}>
-          <StudioTabsList aria-label="Harness view">
-            <StudioTabsTrigger value="wiring">Wiring</StudioTabsTrigger>
-            <StudioTabsTrigger value="layout">Layout</StudioTabsTrigger>
-            <StudioTabsTrigger value="parts">Parts</StudioTabsTrigger>
-          </StudioTabsList>
-        </Tabs>
+      <HarnessBar harness={harness} harnesses={harnesses} tab={tab} canEdit={canEdit} onOpen={onOpen} onAll={onAll} onNew={onNew} onTab={onTab}>
         <div className="ml-auto flex items-center gap-1.5">
           {wiring && canEdit ? (
             <>
@@ -201,7 +180,7 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
           ) : null}
           <OutputsMenu harness={harness.id} source={source} />
         </div>
-      </div>
+      </HarnessBar>
       {wiring ? canvas : tab === "layout" ? (
         <LayoutCanvas cad={cad} proposal={shaped} reviewing={reviewing} key={`${harness.id} ${toScale}`} toScale={toScale} document={document} harness={harness} selected={selected} lit={lit} canEdit={canEdit} fitRequest={fitRequest} cancelled={cancelled}
           tool={tool} onTool={setTool} onSelect={onSelect} onPlan={run} onFit={onFit}

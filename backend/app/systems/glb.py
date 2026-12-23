@@ -79,15 +79,18 @@ class Model:
         """Every mesh's world matrices."""
         nodes, found = self._json.get("nodes") or [], {}
         scenes = self._json.get("scenes") or [{"nodes": list(range(len(nodes)))}]
-        waiting = [(n, np.eye(4), 0) for n in scenes[self._json.get("scene", 0)].get("nodes") or []]
+        waiting = [(n, np.eye(4)) for n in scenes[self._json.get("scene", 0)].get("nodes") or []]
+        seen: set[int] = set()
         while waiting:
-            index, parent, depth = waiting.pop()
-            if depth > 64:
-                raise UnreadableModel("This GLB nests its parts too deeply")
+            index, parent = waiting.pop()
+            # glTF nodes make a tree. One held twice could stand for more parts than there is time to place.
+            if index in seen:
+                raise UnreadableModel("This GLB holds a part inside two others")
+            seen.add(index)
             world = parent @ _local(nodes[index])
             if "mesh" in nodes[index]:
                 found.setdefault(nodes[index]["mesh"], []).append(world)
-            waiting += [(child, world, depth + 1) for child in nodes[index].get("children") or []]
+            waiting += [(child, world) for child in nodes[index].get("children") or []]
         return found
 
     def triangles(self, to: Sequence[float]) -> Iterator[tuple[tuple[float, ...], np.ndarray, np.ndarray]]:

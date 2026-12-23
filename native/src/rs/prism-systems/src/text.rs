@@ -6,6 +6,9 @@ use unicode_casefold::UnicodeCaseFold;
 
 /// Unicode full case folding, as Python's `str.casefold`.
 pub fn casefold(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
     text.chars().case_fold().collect()
 }
 
@@ -34,7 +37,14 @@ pub fn short(net: &str) -> &str {
 
 /// A pin is connected when it has a net that is not one of KiCad's `unconnected-…` nets.
 pub fn connected(net: Option<&str>) -> bool {
-    net.is_some_and(|n| !n.is_empty() && !casefold(n).starts_with("unconnected-"))
+    const NONE: &[u8] = b"unconnected-";
+    net.is_some_and(|n| {
+        !n.is_empty()
+            && !n
+                .as_bytes()
+                .get(..NONE.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(NONE))
+    })
 }
 
 /// The first `count` characters, as Python's `text[:count]`.

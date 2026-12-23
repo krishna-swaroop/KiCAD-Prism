@@ -99,18 +99,19 @@ pub(crate) fn nets(union: &Union, connections: &mut [ConnectionOut]) -> Vec<Net>
             row.net = ids[&root].clone();
         }
     }
-    nets.sort_by(|a, b| {
-        casefold(&a.label)
-            .cmp(&casefold(&b.label))
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    nets.sort_by_cached_key(|n| (casefold(&n.label), n.id.clone()));
     nets
+}
+
+/// A node's occurrence and its net there; a pin with no net has none, whatever its name holds.
+fn local_net(node: &str) -> Option<(&str, &str)> {
+    node.split_once('#').filter(|(occ, _)| !occ.contains('/'))
 }
 
 fn net(id: String, nodes: &[String]) -> Net {
     let local: Vec<LocalNet> = nodes
         .iter()
-        .filter_map(|n| n.split_once('#'))
+        .filter_map(|n| local_net(n))
         .map(|(occ, net)| LocalNet {
             occ: occ.to_owned(),
             net: net.to_owned(),
@@ -130,7 +131,11 @@ fn net(id: String, nodes: &[String]) -> Net {
         name,
         label,
         nets: local,
-        pins: nodes.iter().filter(|n| !n.contains('#')).cloned().collect(),
+        pins: nodes
+            .iter()
+            .filter(|n| local_net(n).is_none())
+            .cloned()
+            .collect(),
     }
 }
 

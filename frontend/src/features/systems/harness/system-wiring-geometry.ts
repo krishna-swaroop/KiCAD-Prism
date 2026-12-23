@@ -214,6 +214,26 @@ export function systemGeometry(model: WiringModel, places: ReadonlyMap<CardKey, 
 }
 
 /** The path of a run, or of one wire in it, `off` from its middle. */
+export interface Box { x: number; y: number; w: number; h: number }
+const meets = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/** Where names go that would cover each other or a card: up, to the first free place. One that would end far from its
+ *  own place stays on the cards and only clears the other names. */
+export function clearNames(names: readonly Box[], cards: readonly Box[]): number[] {
+  const put: Box[] = [];
+  const rise = (name: Box, around: readonly Box[]) => {
+    let at = name;
+    for (let hit = around.find((b) => meets(at, b)); hit; hit = around.find((b) => meets(at, b))) at = { ...at, y: hit.y - at.h - 4 };
+    return at;
+  };
+  return names.map((name) => {
+    const free = rise(name, [...cards, ...put]);
+    const at = name.y - free.y > name.h * 5 ? rise(name, put) : free;
+    put.push(at);
+    return at.y;
+  });
+}
+
 export function runPath({ x1, y1, x2, y2, d }: RunLine, off = 0): string {
   const reach = Math.max(50, Math.abs(x2 - x1) / 2) * d;
   return `M${x1} ${y1 + off}C${x1 + reach} ${y1 + off} ${x2 - reach} ${y2 + off} ${x2} ${y2 + off}`;

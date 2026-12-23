@@ -151,10 +151,7 @@ fn handle_put_board(
         (Ok(system_interface), Ok(occurrences)) => {
             let mpns = cache.put(
                 key.clone(),
-                CachedBoard {
-                    system_interface,
-                    occurrences,
-                },
+                CachedBoard::new(system_interface, &occurrences),
             );
             json!({ "ok": true, "key": key, "mpns": mpns })
         }

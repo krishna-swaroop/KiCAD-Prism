@@ -82,9 +82,9 @@ impl<'a> Parts<'a> {
                 names.extend(own);
             }
             let board = sources.boards.get(&board_key(&occ.source));
-            let Some((interface, _)) = board
+            let Some(interface) = board
                 .filter(|b| b.status == Status::Ready && cx.ready(&occ.id))
-                .and_then(|b| b.projections())
+                .and_then(|b| b.interface())
             else {
                 continue;
             };

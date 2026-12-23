@@ -236,12 +236,14 @@ def search(conn: Any, query: str, *, limit: int) -> list[dict[str, Any]]:
         """
         SELECT c.id, c.released_revision_id, r.name, r.mpn, r.manufacturer
         FROM components c JOIN component_revisions r ON r.id = c.released_revision_id
+        LEFT JOIN catalog_device_interfaces d ON d.revision_id = r.id AND d.parser_version = %s
         WHERE c.is_active = 1 AND c.released_revision_id <> '' AND r.release_status = 'released'
+          AND (d.revision_id IS NULL OR d.is_device)
           AND (lower(r.name) LIKE %s OR lower(r.mpn) LIKE %s OR lower(r.manufacturer) LIKE %s
                OR lower(coalesce(r.description, '')) LIKE %s)
         ORDER BY lower(r.name), c.id
         """,
-        (text, text, text, text),
+        (di.PARSER_VERSION, text, text, text, text),
     ).fetchall()
     stored = ensure(conn, [str(r["released_revision_id"]) for r in rows])
     items = []

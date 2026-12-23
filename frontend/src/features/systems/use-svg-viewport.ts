@@ -61,6 +61,7 @@ export function useSvgViewport(bounds: SvgBounds | null, options: SvgViewportOpt
   }, [current]);
 
   const setCamera = (value: SvgCamera) => setMoved({ camera: value, fit: fitRequest });
+  const zoomBy = (by: number) => { if (camera) setCamera({ ...camera, zoom: Math.min(maxZoom, Math.max(minZoom, camera.zoom * by)) }); };
 
   const world = (event: { clientX: number; clientY: number }, cam = camera): { x: number; y: number } | null => {
     const box = host.current?.getBoundingClientRect();
@@ -103,5 +104,5 @@ export function useSvgViewport(bounds: SvgBounds | null, options: SvgViewportOpt
     ? `${camera.cx - size.w / (2 * camera.zoom)} ${camera.cy - size.h / (2 * camera.zoom)} ${size.w / camera.zoom} ${size.h / camera.zoom}`
     : undefined;
 
-  return { host, size, camera, setCamera, world, viewBox };
+  return { host, size, camera, setCamera, zoomBy, world, viewBox };
 }

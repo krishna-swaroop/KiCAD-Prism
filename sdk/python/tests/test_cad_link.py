@@ -199,13 +199,6 @@ class DrawingTests(unittest.TestCase):
         self.assertEqual(self.drawing.draw(now, layout), ["sized B1"])
         self.assertEqual((self.cad.wires, self.cad.parameters["h1_b1_od"], sorted(self.cad.tubes.values())), (before, "8.0 mm", ["B1", "B3"]))
 
-    def test_a_design_noted_by_an_older_link_is_still_known(self) -> None:
-        self.drawing.draw(view(("b1", "c1", "c2")), {})
-        curve = next(iter(self.cad.wires))
-        self.cad.notes[KEY]["sys_1/h1"] = {"sketch": self.cad.sketch, "name": "Main", "bundles": {"b1": {"curve": curve, "a": "c1", "b": "c2", "mm": 6.0}}}
-        self.assertEqual(self.drawing.draw(view(("b1", "c1", "c2", 6.0)), {}), [])
-        self.assertEqual(self.drawing.sketch()["drawn"], [{"bundle": "b1", "a": "c1", "b": "c2", "curves": [curve]}])
-
 
 def placed(harness, at):
     """The view with parts ``at`` places, each end 10 mm above its part and facing up."""

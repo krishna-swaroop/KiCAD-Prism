@@ -16,8 +16,9 @@ pub use wires::HarnessRef;
 
 use crate::derive::derive;
 use crate::document::{Document, Source};
+use crate::names::{self, Rail};
 use crate::sources::{self, Sources};
-use crate::text::{casefold, natural, short};
+use crate::text::{natural, short};
 use graph::Graph;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -352,15 +353,37 @@ fn series(graph: &Graph, unit: usize, pin: usize) -> Option<(String, usize)> {
         return None;
     }
     let other = *part.pins.iter().find(|p| **p != pin)?;
-    let supply = |p: usize| {
-        let pin = &at.pins[p];
-        pin.power || casefold(short(pin.net.as_deref().unwrap_or(""))).contains("gnd")
-    };
+    let rail = |p: usize| names::rail(short(at.pins[p].net.as_deref().unwrap_or("")));
+    let supply = |p: usize| at.pins[p].power || rail(p) == Some(Rail::Ground);
+    // From a supply to anything else, a resistor or capacitor is a pull-up or a filter. What carries the supply on,
+    // as a fuse, a ferrite or a shunt does, is a way on.
+    let pulled = rail(pin).is_some() != rail(other).is_some()
+        && match letters(&part.reference) {
+            "R" => !part.value.as_deref().is_some_and(carries),
+            "C" => true,
+            _ => false,
+        };
     let apart = at.pins[other].net.is_some()
         && at.pins[pin].net.is_some()
         && at.pins[other].segment != at.pins[pin].segment;
-    (apart && !supply(pin) && !supply(other))
+    (apart && !pulled && !supply(pin) && !supply(other))
         .then(|| (format!("{}/{}", at.id, part.reference), other))
+}
+
+/// Whether a resistor of this value is a link or a shunt: `0R`, `0`, `30m`, `0R01`, `0.05`.
+fn carries(value: &str) -> bool {
+    let value = value.trim();
+    let end = value
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(value.len());
+    let Ok(ohms) = value[..end].parse::<f64>() else {
+        return false;
+    };
+    match value[end..].chars().next() {
+        Some('m') => true,
+        Some('k' | 'K' | 'M') => ohms == 0.0,
+        _ => ohms < 1.0,
+    }
 }
 
 fn shown(

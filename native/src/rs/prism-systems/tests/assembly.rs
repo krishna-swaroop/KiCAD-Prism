@@ -196,6 +196,12 @@ fn a_device_without_a_catalog_part_has_the_connectors_someone_typed() {
         .as_ref();
     assert_eq!(spot.unwrap().point_mm, [1.5, 0.0, 2.0]);
     assert_eq!(reason(&doc, placed(json!([0.0, 0.0, 0.0]))), "invalid");
+    let renamed = json!({ "op": "set-connectors", "id": "d1", "connectors": [{ "name": "J2", "pinCount": 3 }] });
+    let saved = with(
+        &doc,
+        json!([{ "op": "set-savers", "items": { "d1/J1": {} } }]),
+    );
+    assert_eq!(reason(&saved, renamed), "in-use");
     let doc = with(
         &doc,
         json!([{ "op": "add-subport", "id": "p1", "occ": "d1", "conn": "J1", "name": "Power", "pins": ["1"] }]),

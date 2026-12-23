@@ -89,10 +89,12 @@ fn matches(graph: &Graph, segment: usize, query: &str, asked: &str) -> Option<Ma
             pin: Some(pin.number.clone()),
             item: None,
         };
-        let place = words(&format!("{} {}", part.reference, pin.number));
-        let full = format!("{} {place}", words(&unit.name));
+        let is_asked = || {
+            let place = words(&format!("{} {}", part.reference, pin.number));
+            place == asked || format!("{} {place}", words(&unit.name)) == asked
+        };
         // A pin is only meant when its number is given: a bare reference would list them all.
-        if asked.contains(' ') && (place == asked || full == asked) {
+        if asked.contains(' ') && is_asked() {
             offer(0, format!("{} {}", part.reference, pin.number), start());
         }
         if part.connector

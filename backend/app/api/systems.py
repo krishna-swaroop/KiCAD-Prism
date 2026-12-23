@@ -14,7 +14,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Header, Path as PathParam, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core import errors, policy, preconditions
@@ -311,7 +311,9 @@ def get_system_view(
     view = _engine_service().view(system["document"], role=user.role, filter={
         "occurrence": occurrence, "connection": connection, "harness": harness, "net": net, "severity": severity})
     _retry(response, view)
-    return {"systemId": system_id, "etag": system["etag"], **view}
+    # Sent as it is: a stack's view is a megabyte, and copying it through the model takes longer than deriving it.
+    return JSONResponse({"systemId": system_id, "etag": system["etag"], **view}, status_code=response.status_code or 200,
+                        headers=dict(response.headers))
 
 
 @router.get("/{system_id}/nets", response_model=SystemNets, summary="Search a system's nets", responses=_PENDING)

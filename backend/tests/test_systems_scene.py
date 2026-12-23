@@ -153,6 +153,18 @@ class GlbTests(unittest.TestCase):
         tree = json.loads(merged[20:20 + int.from_bytes(merged[12:16], "little")])
         self.assertEqual((len(tree["nodes"]), len(tree["meshes"][0]["primitives"])), (1, 1))
 
+    def test_a_part_held_twice_is_refused(self) -> None:
+        data = make_glb((1, 1, 1))
+        size = int.from_bytes(data[12:16], "little")
+        tree = json.loads(data[20:20 + size])
+        # Each node holds the next one twice: thirty of them would stand for a thousand million parts.
+        tree["nodes"] = [{"children": [i + 1, i + 1]} for i in range(30)] + [{"mesh": 0}]
+        tree["scenes"] = [{"nodes": [0]}]
+        text = json.dumps(tree).encode()
+        text += b" " * (-len(text) % 4)
+        with self.assertRaises(errors.DomainError):
+            glb.bounds_mm(data[:12] + len(text).to_bytes(4, "little") + data[16:20] + text + data[20 + size:], glb.IDENTITY)
+
     def test_a_broken_file_is_refused(self) -> None:
         for data in (b"", b"glTF", make_glb((1, 1, 1))[:-8]):
             with self.assertRaises(errors.DomainError):

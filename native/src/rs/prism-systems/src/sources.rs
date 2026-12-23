@@ -5,7 +5,7 @@
 //! The pool is keyed by source, not by occurrence, so one request can carry both
 //! a pinned source and the newer one a change review derives against.
 
-use crate::board::{self, Occurrences, SystemInterface};
+use crate::board::{self, Detected, Occurrences, SystemInterface};
 use crate::connector::{Connector, Datum, Owner, Pad, Pin};
 use crate::derive::turned;
 use crate::document::{Document, Kind, Occurrence, Source, TypedConnector};
@@ -14,6 +14,7 @@ use crate::pose::{Pose, Vec3};
 use crate::text::py_str;
 use serde::Deserialize;
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -63,8 +64,22 @@ impl Status {
 /// engine calls reuse them without re-reading or cloning multi-megabyte JSON.
 #[derive(Clone, Debug)]
 pub struct CachedBoard {
-    pub system_interface: SystemInterface,
-    pub occurrences: Occurrences,
+    system_interface: SystemInterface,
+    detected: Vec<Detected>,
+}
+
+impl CachedBoard {
+    pub fn new(system_interface: SystemInterface, occurrences: &Occurrences) -> Self {
+        let detected = board::detected(&system_interface, occurrences);
+        Self {
+            system_interface,
+            detected,
+        }
+    }
+
+    pub fn system_interface(&self) -> &SystemInterface {
+        &self.system_interface
+    }
 }
 
 /// A board at one commit: its two projections when ready.
@@ -87,12 +102,24 @@ pub struct BoardSource {
 }
 
 impl BoardSource {
-    /// Ready projections, preferring the worker's zero-clone cached board.
-    pub fn projections(&self) -> Option<(&SystemInterface, &Occurrences)> {
-        if let Some(cached) = self.cached_data.as_deref() {
-            return Some((&cached.system_interface, &cached.occurrences));
+    /// The board's parts, preferring the worker's kept board.
+    pub fn interface(&self) -> Option<&SystemInterface> {
+        match self.cached_data.as_deref() {
+            Some(cached) => Some(&cached.system_interface),
+            None => self
+                .occurrences
+                .as_ref()
+                .and(self.system_interface.as_ref()),
         }
-        Some((self.system_interface.as_ref()?, self.occurrences.as_ref()?))
+    }
+
+    /// Which of [`Self::interface`]'s components the board says are connectors.
+    fn detected(&self) -> Cow<'_, [Detected]> {
+        match (&self.cached_data, &self.system_interface, &self.occurrences) {
+            (Some(cached), ..) => Cow::Borrowed(&cached.detected),
+            (None, Some(si), Some(occurrences)) => Cow::Owned(board::detected(si, occurrences)),
+            _ => Cow::Borrowed(&[]),
+        }
     }
 }
 
@@ -493,7 +520,7 @@ fn board_interface(
     let Some(board) = sources.boards.get(&board_key(&occ.source)) else {
         return Interface::failed("not read");
     };
-    let (Status::Ready, Some((si, occurrences))) = (board.status, board.projections()) else {
+    let (Status::Ready, Some(si)) = (board.status, board.interface()) else {
         if board.status == Status::Restricted {
             return Interface::restricted(
                 board
@@ -513,7 +540,7 @@ fn board_interface(
         interface.detail = detail;
         return interface;
     };
-    let connectors = board::connectors(si, occurrences, connector_mpns, named);
+    let connectors = board::connectors(si, &board.detected(), connector_mpns, named);
     Interface {
         status: Status::Ready,
         detail: None,

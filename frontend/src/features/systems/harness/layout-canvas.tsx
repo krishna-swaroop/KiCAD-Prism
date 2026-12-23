@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { GitFork, Unplug, Maximize, Minus, MousePointer2, Plus, Spline } from "lucide-react";
+import { GitFork, Unplug, MousePointer2, Spline } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,8 @@ import { cn } from "@/lib/utils";
 import type { HarnessCad, Op, SystemDocument, ViewHarness } from "../api";
 import { fitHarness } from "../use-system";
 import { useSvgViewport } from "../use-svg-viewport";
+import { seatLabels } from "./run-labels";
+import { ZoomButtons } from "../zoom-buttons";
 import { preview } from "../working-copy";
 import { cadProblem } from "./cad";
 import type { Point } from "./geometry";
@@ -77,7 +79,7 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
   const bounds = settled.length ? {
     x: Math.min(...xs) - 160, y: Math.min(...ys) - 110, w: Math.max(...xs) - Math.min(...xs) + 320, h: Math.max(...ys) - Math.min(...ys) + 200,
   } : null;
-  const { host, size, camera, setCamera, world, viewBox } = useSvgViewport(bounds, { fitRequest, minZoom: flat ? 0.02 : 0.1, maxZoom: 4, fitPadding: 0.92, maxFitZoom: 1.5, scrollPans: true });
+  const { host, size, camera, setCamera, zoomBy, world, viewBox } = useSvgViewport(bounds, { fitRequest, minZoom: flat ? 0.02 : 0.1, maxZoom: 4, fitPadding: 0.92, maxFitZoom: 1.5, scrollPans: true });
   // Zero is where the 1:1 print has it: the leftmost and topmost points a length is measured to.
   const grid = flat && camera && xs.length ? { scale: flat.scale, origin: { x: Math.min(...xs), y: Math.min(...ys) }, camera, size } : null;
   const slack = 10 / (camera?.zoom ?? 1);
@@ -126,6 +128,20 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
   const facing = facings(all, shown.harness.bundles);
   const girths = new Map(all.map((p) => [p.id, Math.max(10, ...shown.harness.bundles.filter((b) => b.a === p.id || b.b === p.id).map(girth))]));
   const { runs, joins, strands } = loom(all, shown.harness);
+  const notes = runs.map(({ bundle: b, from, to, way, width }) => {
+    // A short run says less, so that its label keeps clear of what is at its ends.
+    const own = b.lengthMm === undefined ? "No length" : `${mm(b.lengthMm)} mm`;
+    const inCad = cad?.bundles.find((c) => c.bundle === b.id);
+    const routed = inCad?.state === "changed" ? inCad.lengthMm : null;
+    const problem = inCad && (inCad.state === "broken" || inCad.state === "ambiguous") ? cadProblem(inCad) : null;
+    const length = problem ? `${own} · ${problem}` : routed === null ? own : b.lengthMm === undefined ? `${mm(routed)} mm` : `${mm(b.lengthMm)} → ${mm(routed)} mm`;
+    const room = Math.hypot(to.x - from.x, to.y - from.y) - 70;
+    const rest = [`  ${b.designator} · ${b.wires.length} ${b.wires.length === 1 ? "wire" : "wires"}`, `  ${b.designator}`].find((t) => (length.length + t.length) * 6.2 <= room) ?? "";
+    return { bundle: b, from, to, way, clear: width / 2 + 9 + (b.coverings?.length ? 2 + b.coverings.length * 2 : 0), length, rest, routed, problem };
+  });
+  // Off each other, the housings and the branches' names.
+  const seats = seatLabels(notes.map((n) => ({ from: n.from, to: n.to, clear: n.clear, length: (n.length.length + n.rest.length) * 6.2 })),
+    all.map((p) => (p.end ? { x: p.x, y: p.y, r: 40 } : { x: p.x, y: p.y + Math.max(p.node?.kind === "branch" ? 0 : 12, girths.get(p.id)! / 2) + 16, r: 14 })));
   const loose = unrouted(shown.harness);
   const wires = harness.wires.filter((w) => selected.includes(w.id));
   const followed = new Set(wires.map((w) => w.id));
@@ -246,10 +262,12 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
     pick(item, event.shiftKey);
   };
   const screen = (p: Point, off: number) => ({ left: (p.x - camera!.cx) * camera!.zoom + size.w / 2 + off, top: (p.y - camera!.cy) * camera!.zoom + size.h / 2 + off });
-  const zoomBy = (by: number) => { if (camera) setCamera({ ...camera, zoom: Math.min(4, Math.max(flat ? 0.02 : 0.1, camera.zoom * by)) }); };
   const ghost = live?.kind === "run" && live.moved && !lands ? [spotAt(live.from), ...live.via, live.at] : null;
   const typed = typing ? runs.find((r) => r.bundle.id === typing) : undefined;
-  const nextUntyped = (from: string) => { const ids = harness.bundles.filter((b) => b.lengthMm === undefined && b.id !== from).map((b) => b.id); return ids[0] ?? null; };
+  const nextUntyped = (from: string) => {
+    const at = harness.bundles.findIndex((b) => b.id === from);
+    return [...harness.bundles.slice(at + 1), ...harness.bundles.slice(0, at)].find((b) => b.lengthMm === undefined)?.id ?? null;
+  };
 
   return (
     <div ref={host} role="application" aria-label="Layout" className={cn("relative min-h-0 flex-1 touch-none overflow-hidden bg-background", live?.kind === "pan" && live.moved ? "cursor-grabbing" : tool !== "select" && "cursor-crosshair")}
@@ -352,20 +370,12 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
               </g>
             );
           })}
-          {runs.map(({ bundle: b, from, to, way, width }) => {
+          {notes.map(({ bundle: b, way, clear, length, rest, routed, problem }, i) => {
             // Along the run, and never upside down.
             const angle = degrees(way.x < 0 ? { x: -way.x, y: -way.y } : way);
-            const clear = width / 2 + 9 + (b.coverings?.length ? 2 + b.coverings.length * 2 : 0);
-            // A short run says less, so that its label keeps clear of what is at its ends.
-            const own = b.lengthMm === undefined ? "No length" : `${mm(b.lengthMm)} mm`;
-            const inCad = cad?.bundles.find((c) => c.bundle === b.id);
-            const routed = inCad?.state === "changed" ? inCad.lengthMm : null;
-            const problem = inCad && (inCad.state === "broken" || inCad.state === "ambiguous") ? cadProblem(inCad) : null;
-            const length = problem ? `${own} · ${problem}` : routed === null ? own : b.lengthMm === undefined ? `${mm(routed)} mm` : `${mm(b.lengthMm)} → ${mm(routed)} mm`;
-            const room = Math.hypot(to.x - from.x, to.y - from.y) - 70;
-            const rest = [`  ${b.designator} · ${b.wires.length} ${b.wires.length === 1 ? "wire" : "wires"}`, `  ${b.designator}`].find((t) => (length.length + t.length) * 6.2 <= room) ?? "";
+            const at = seats[i];
             return (
-              <text key={b.id} data-item={b.id} transform={`translate(${(from.x + to.x) / 2} ${(from.y + to.y) / 2}) rotate(${angle})`} y={-clear} fontSize={12} textAnchor="middle" style={HALO}
+              <text key={b.id} data-item={b.id} transform={`translate(${at.x} ${at.y}) rotate(${angle})`} y={at.below ? clear + 10 : -clear} fontSize={12} textAnchor="middle" style={HALO}
                 opacity={dimmed(b.wires)} className="cursor-pointer select-none stroke-background tabular-nums">
                 <tspan className={cn("font-medium", routed !== null ? "fill-primary" : problem || b.lengthMm === undefined ? "fill-warning-text" : "fill-foreground")}>{length}</tspan>
                 <tspan className="fill-muted-foreground">{rest}</tspan>
@@ -394,7 +404,7 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
       ) : null}
       {grid ? <ScaleRulers {...grid} /> : null}
       {canEdit ? (
-        <div data-overlay role="toolbar" aria-label="Tools" className={cn("absolute flex", grid ? "left-8 top-8" : "left-3 top-3", "items-center gap-1 rounded-lg border bg-card p-1 shadow-sm")}>
+        <div data-overlay role="toolbar" aria-label="Tools" className={cn("absolute flex max-w-[calc(100%-2.75rem)] overflow-x-auto [scrollbar-width:none] [&>*]:shrink-0", grid ? "left-8 top-8" : "left-3 top-3", "items-center gap-1 rounded-lg border bg-card p-1 shadow-sm")}>
           {TOOLS.map(({ tool: t, label, key, icon: Icon }) => (
             <Button key={t} size="sm" variant={tool === t ? "default" : "ghost"} title={key} aria-pressed={tool === t} onClick={() => { set(null); onTool(t); }}><Icon /> {label}</Button>
           ))}
@@ -411,11 +421,7 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
             onDone={(value, more) => { if (value !== undefined) onLength(typed.bundle.id, value); setTyping(more ? nextUntyped(typed.bundle.id) : null); }} />
         </div>
       ) : null}
-      <div data-overlay className="absolute bottom-3 right-3 flex gap-0.5 rounded-lg border bg-card p-0.5 shadow-sm">
-        <Button variant="ghost" size="icon-sm" title="Zoom in" aria-label="Zoom in" onClick={() => zoomBy(1.25)}><Plus /></Button>
-        <Button variant="ghost" size="icon-sm" title="Zoom out" aria-label="Zoom out" onClick={() => zoomBy(0.8)}><Minus /></Button>
-        <Button variant="ghost" size="icon-sm" title="Fit (F)" aria-label="Fit" onClick={onFit}><Maximize /></Button>
-      </div>
+      <ZoomButtons onZoom={zoomBy} onFit={onFit} />
     </div>
   );
 }

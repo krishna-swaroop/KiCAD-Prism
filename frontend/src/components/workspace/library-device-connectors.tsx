@@ -100,6 +100,8 @@ export function DeviceConnectors({ component, canMutate, draft, onDraft, onSaved
             <div className="flex h-full flex-col items-center justify-center gap-2">
               <EmptyState icon={Box} title="Its 3D model is not a STEP file" />
             </div>
+          ) : model && !model.glb && !canMutate ? (
+            <div className="flex h-full items-center justify-center"><EmptyState icon={Box} title="Its 3D model is not converted yet" /></div>
           ) : (
             <Suspense fallback={null}>
               {model ? (

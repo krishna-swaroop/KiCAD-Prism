@@ -280,7 +280,12 @@ fn touched_wires(document: &Document, occ: &str, diff: &InterfaceDiff) -> Vec<St
             .iter()
             .filter(|c| c.name == conn)
             .any(|c| {
-                let changed = [&c.pins_renamed, &c.nets_changed, &c.pin_types_changed];
+                let changed = [
+                    &c.pins_renamed,
+                    &c.nets_changed,
+                    &c.pin_types_changed,
+                    &c.pin_joins_changed,
+                ];
                 c.pins_removed.iter().any(|p| p == cavity)
                     || changed.into_iter().flatten().any(|p| p.pin == cavity)
             })

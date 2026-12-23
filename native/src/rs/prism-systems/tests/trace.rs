@@ -281,6 +281,7 @@ fn a_series_part_is_offered_and_never_crossed_unasked() {
                     ("R5", &[("1", "/SIG_R"), ("2", "/SIG")]),
                     ("J1", &[("1", "/SIG")]),
                     ("R6", &[("1", "/SIG"), ("2", "+3V3")]),
+                    ("R7", &[("1", "/SIG"), ("2", "3V3")]),
                 ]),
             ),
             ("b", board(&[("J1", &[("1", "/IN")])])),
@@ -303,6 +304,29 @@ fn a_series_part_is_offered_and_never_crossed_unasked() {
     );
     // The pull-up is not a way on.
     assert_eq!(on.segments[1].series.len(), 1);
+}
+
+#[test]
+fn a_supply_goes_on_through_what_carries_it_and_not_through_a_pull_up() {
+    let mut a = board(&[
+        ("J1", &[("1", "5V_IN")]),
+        ("F1", &[("1", "5V_IN"), ("2", "Net-(F1-Pad2)")]),
+        ("FB1", &[("1", "5V_IN"), ("2", "/PLL")]),
+        ("R1", &[("1", "5V_IN"), ("2", "/OUT")]),
+        ("R2", &[("1", "5V_IN"), ("2", "/LOAD")]),
+        ("R3", &[("1", "5V_IN"), ("2", "/PG")]),
+        ("C1", &[("1", "5V_IN"), ("2", "/SS")]),
+    ]);
+    for (at, value) in [(3, "30m_0.5W"), (4, "0R"), (5, "10K_0603")] {
+        a["systemInterface"]["components"][at]["value"] = json!(value);
+    }
+    let found = system(&[place("a")], &[], &[("a", a)]).net("a", "5V_IN", &[]);
+    let on: Vec<&str> = found.segments[0]
+        .series
+        .iter()
+        .map(|s| s.reference.as_str())
+        .collect();
+    assert_eq!(on, ["F1", "FB1", "R1", "R2"]);
 }
 
 #[test]

@@ -163,19 +163,43 @@ pub(super) fn join(cx: &Context<'_>, union: &mut Union) {
 /// Which harness ends share a connector or a patch half, and which of them brings its housing.
 /// Both are named as [`HarnessEnd::place`] does.
 pub(super) struct Shared<'a> {
-    /// `(occ, conn, cavity)` → the harnesses with a wire on it, in document order.
+    /// `(occ, conn, cavity)` → the harnesses with a wire on it, in document order. A harness only for
+    /// testing is not one: it is unplugged before the others go on.
     pub cavities: BTreeMap<(&'a str, &'a str, &'a str), Vec<&'a str>>,
     /// `(occ, conn)` → the harness that brings the housing, its fittings and its plugs.
-    pub owner: HashMap<(&'a str, &'a str), &'a str>,
+    owner: HashMap<(&'a str, &'a str), &'a str>,
+    /// The harnesses only for testing. Each brings its own housings.
+    testing: HashSet<&'a str>,
+}
+
+impl Shared<'_> {
+    /// Whether `harness` brings the housing at `place`, with its fittings and its plugs.
+    pub fn owns(&self, place: (&str, &str), harness: &str) -> bool {
+        self.testing.contains(harness) || self.owner.get(&place) == Some(&harness)
+    }
+}
+
+/// Whether every link the harness carries is only for testing.
+fn for_testing(cx: &Context<'_>, harness: &Harness) -> bool {
+    let testing = |id: &str| {
+        let mut links = cx.document.connections.iter();
+        links.any(|c| c.id == id && c.test_only)
+    };
+    !harness.links.is_empty() && harness.links.iter().all(|s| testing(&s.link))
 }
 
 fn shared<'a>(cx: &Context<'a>) -> Shared<'a> {
     let mut found = Shared {
         cavities: BTreeMap::new(),
         owner: HashMap::new(),
+        testing: HashSet::new(),
     };
     let mut with_part: HashSet<(&str, &str)> = HashSet::new();
     for harness in &cx.document.harnesses {
+        if for_testing(cx, harness) {
+            found.testing.insert(&harness.id);
+            continue;
+        }
         for end in &harness.ends {
             let Some((occ, conn)) = end.place() else {
                 continue;

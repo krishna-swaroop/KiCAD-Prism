@@ -12,8 +12,7 @@ import { numberer } from "./edits";
 import { designator, items, leaf, pinTitle, removeItems, unconnected } from "./model";
 import { endsOf, linkOf, otherHalf, sameStretch, stopKey, stopsOf, stretch, stretchKey } from "./stretches";
 
-/** One wire a link asks for: the pin at each end, and its net. */
-/** `ends` is what each board calls the net, empty where its pin has none. */
+/** One wire a link asks for: the pin at each end, and its net. `ends` is what each board calls it, empty where its pin has none. */
 export interface LinkPin { a: string; b: string; net: string; ends?: [string, string] }
 export type LinkPins = ReadonlyMap<string, LinkPin[]>;
 /** A wire a stretch of a link asks for. `wire` is absent when a splice or part joins the pins, or nothing does. */

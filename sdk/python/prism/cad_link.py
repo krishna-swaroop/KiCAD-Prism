@@ -50,7 +50,7 @@ class Drawing:
         """The design's notes, this harness's note, and the curves still in its sketch."""
         state = self._state(sketches=True)
         notes = dict(state.get("metadata", {}).get(KEY) or {})
-        own = _note(notes.get(self._owner))
+        own = notes.get(self._owner)
         sketch = next((s for s in state.get("sketches") or [] if own and s["id"] == own["sketch"]), None)
         return notes, own if sketch else None, {w["id"]: w for w in sketch["wires"]} if sketch else {}
 
@@ -381,20 +381,6 @@ class Drawing:
             self.cad.command("document.metadata.set", self.document, key=KEY, value=notes)
             said.append(f"sized {_names(sized)}")
         return said
-
-
-def _note(own: Mapping[str, Any] | None) -> dict[str, Any] | None:
-    """A harness's note, one from before bundles could run along several curves brought up to date."""
-    if own is None or "ends" in own:
-        return dict(own) if own else None
-    note = {**own, "bundles": {}, "ends": {}, "first": {}}
-    for bundle, old in own["bundles"].items():
-        note["bundles"][bundle] = {**{k: v for k, v in old.items() if k not in ("curve", "first")}, "curves": [old["curve"]]}
-        if old.get("first"):
-            note["first"][old["curve"]] = old["first"]
-        note["ends"].setdefault(old["a"], []).append([old["curve"], "start"])
-        note["ends"].setdefault(old["b"], []).append([old["curve"], "end"])
-    return note
 
 
 def _parts(pieces: list[dict[str, Any]]) -> int:

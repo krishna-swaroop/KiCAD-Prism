@@ -134,13 +134,28 @@ const CONNECTOR_FIELD: &str = "prismconnector";
 const YES: [&str; 3] = ["yes", "true", "1"];
 const NO: [&str; 3] = ["no", "false", "0"];
 
-/// Why a component is, or is not, a connector.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Reason {
-    Field,
-    Library,
-    Catalog,
-    None,
+/// Whether a component is a system connector, as far as its own board says.
+///
+/// In order: `Prism.Connector` yes or no; a test point is never one; a lib id or
+/// footprint library with a `Connector…` token (e.g. `Connector_Generic`,
+/// `Acme_Connectors`); an MPN the catalog files as a connector. The reference
+/// designator plays no part.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Detected {
+    Yes,
+    No,
+    /// When the catalog files this MPN, casefolded, as a connector.
+    IfCataloged(String),
+}
+
+impl Detected {
+    fn holds(&self, connector_mpns: &[String]) -> bool {
+        match self {
+            Self::Yes => true,
+            Self::No => false,
+            Self::IfCataloged(mpn) => connector_mpns.contains(mpn),
+        }
+    }
 }
 
 fn fold(name: &str) -> String {
@@ -189,40 +204,30 @@ pub fn connector_field(fields: &Map<String, Value>) -> Option<String> {
         .map(|(_, value)| py_str(value))
 }
 
-/// Whether a component is a system connector, and why.
-///
-/// In order: `Prism.Connector` yes or no; a test point is never one; a lib id or
-/// footprint library with a `Connector…` token (e.g. `Connector_Generic`,
-/// `Acme_Connectors`); an MPN the catalog files as a connector
-/// (`connector_mpns`, casefolded). The reference designator plays no part.
-pub fn classify(
+fn detect(
     lib_id: &str,
     footprint: &str,
-    fields: &Map<String, Value>,
+    fields: Option<&Map<String, Value>>,
     mpn: Option<&str>,
-    connector_mpns: &[String],
-) -> (bool, Reason) {
-    let explicit = casefold(connector_field(fields).unwrap_or_default().trim());
+) -> Detected {
+    let explicit = casefold(fields.and_then(connector_field).unwrap_or_default().trim());
     if YES.contains(&explicit.as_str()) {
-        return (true, Reason::Field);
+        return Detected::Yes;
     }
-    if NO.contains(&explicit.as_str()) {
-        return (false, Reason::Field);
-    }
-    if casefold(lib_id.rsplit(':').next().unwrap_or(lib_id)).starts_with("testpoint") {
-        return (false, Reason::None);
+    if NO.contains(&explicit.as_str())
+        || casefold(lib_id.rsplit(':').next().unwrap_or(lib_id)).starts_with("testpoint")
+    {
+        return Detected::No;
     }
     if [lib_id, footprint]
         .iter()
         .any(|id| is_connector_library(library(id)))
     {
-        return (true, Reason::Library);
+        return Detected::Yes;
     }
-    let folded = mpn.map(|m| casefold(m.trim())).filter(|m| !m.is_empty());
-    if folded.is_some_and(|m| connector_mpns.contains(&m)) {
-        return (true, Reason::Catalog);
-    }
-    (false, Reason::None)
+    mpn.map(|m| casefold(m.trim()))
+        .filter(|m| !m.is_empty())
+        .map_or(Detected::No, Detected::IfCataloged)
 }
 
 /// A board-frame pad position in its footprint's library frame (KiCad's Y down, front side).
@@ -263,15 +268,30 @@ fn fields_by_key(occurrences: &Occurrences) -> HashMap<&str, &Map<String, Value>
 }
 
 /// The component's symbol fields: its port unit's, else the first unit found.
-fn fields_for(
+fn fields_for<'a>(
     component: &Component,
-    by_key: &HashMap<&str, &Map<String, Value>>,
-) -> Map<String, Value> {
+    by_key: &HashMap<&str, &'a Map<String, Value>>,
+) -> Option<&'a Map<String, Value>> {
     std::iter::once(&component.port_key)
         .chain(&component.member_keys)
-        .find_map(|key| by_key.get(key.as_str()))
-        .map(|fields| (*fields).clone())
-        .unwrap_or_default()
+        .find_map(|key| by_key.get(key.as_str()).copied())
+}
+
+/// What the board says of each of its components, in order. It depends on the board alone, so a
+/// board that is kept keeps this with it.
+pub fn detected(si: &SystemInterface, occurrences: &Occurrences) -> Vec<Detected> {
+    let by_key = fields_by_key(occurrences);
+    si.components
+        .iter()
+        .map(|component| {
+            detect(
+                &component.lib_id,
+                component.footprint.as_deref().unwrap_or(""),
+                fields_for(component, &by_key),
+                component.mpn.as_deref(),
+            )
+        })
+        .collect()
 }
 
 fn pin(pin: &ComponentPin) -> Pin {
@@ -324,23 +344,15 @@ fn on_board(g: &Geometry) -> OnBoard {
 /// component in `named`, in component order. `connector_mpns` are casefolded.
 pub fn connectors(
     si: &SystemInterface,
-    occurrences: &Occurrences,
+    detected: &[Detected],
     connector_mpns: &[String],
     named: &[String],
 ) -> Vec<Connector> {
-    let by_key = fields_by_key(occurrences);
     let mut found: Vec<Connector> = Vec::new();
-    for component in &si.components {
+    for (component, detected) in si.components.iter().zip(detected) {
         let reference = py_str(&component.reference);
-        let fields = fields_for(component, &by_key);
         let footprint = component.footprint.as_deref().unwrap_or("");
-        let (is_connector, _) = classify(
-            &component.lib_id,
-            footprint,
-            &fields,
-            component.mpn.as_deref(),
-            connector_mpns,
-        );
+        let is_connector = detected.holds(connector_mpns);
         if !is_connector && !named.contains(&reference) {
             continue;
         }
@@ -367,22 +379,19 @@ pub fn connectors(
     found
 }
 
-/// Every component MPN, for the catalog lookup of rule 4.
-pub fn mpns(si: &SystemInterface) -> Vec<String> {
-    let mut found: Vec<String> = si
-        .components
-        .iter()
-        .filter_map(|c| c.mpn.clone())
-        .filter(|m| !m.is_empty())
-        .collect();
-    found.sort();
-    found.dedup();
-    found
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn found(
+        lib_id: &str,
+        footprint: &str,
+        fields: &Map<String, Value>,
+        mpn: Option<&str>,
+        connector_mpns: &[String],
+    ) -> bool {
+        detect(lib_id, footprint, Some(fields), mpn).holds(connector_mpns)
+    }
 
     #[test]
     fn the_back_side_negates_library_y() {
@@ -403,75 +412,57 @@ mod tests {
     #[test]
     fn the_field_wins_and_test_points_never_connect() {
         let mut fields = Map::new();
-        assert_eq!(
-            classify("Connector:X", "", &fields, None, &[]),
-            (true, Reason::Library)
-        );
-        assert_eq!(
-            classify("TestPoint:TestPoint", "Connector:x", &fields, None, &[]),
-            (false, Reason::None)
-        );
-        assert_eq!(
-            classify("Lib:X", "", &fields, Some(" ADM6-30 "), &["adm6-30".into()]),
-            (true, Reason::Catalog)
-        );
+        assert!(found("Connector:X", "", &fields, None, &[]));
+        assert!(!found(
+            "TestPoint:TestPoint",
+            "Connector:x",
+            &fields,
+            None,
+            &[]
+        ));
+        assert!(found(
+            "Lib:X",
+            "",
+            &fields,
+            Some(" ADM6-30 "),
+            &["adm6-30".into()]
+        ));
         fields.insert("Prism Connector".into(), Value::from(" No "));
-        assert_eq!(
-            classify("Connector:X", "", &fields, None, &[]),
-            (false, Reason::Field)
-        );
+        assert!(!found("Connector:X", "", &fields, None, &[]));
     }
 
     #[test]
     fn company_prefixed_connector_libraries_classify_without_false_positives() {
         let fields = Map::new();
-        assert_eq!(
-            classify(
-                "Acme_Connectors:ADM6-30-X-X-4-0-A-X",
-                "",
-                &fields,
-                None,
-                &[]
-            ),
-            (true, Reason::Library)
-        );
-        assert_eq!(
-            classify(
-                "Acme_SOMs:SOM_J15",
-                "Acme_Connectors:ADF6-30-03.5-L-4-0-A-TR",
-                &fields,
-                None,
-                &[]
-            ),
-            (true, Reason::Library)
-        );
-        assert_eq!(
-            classify("Acme-Connector-2mm:HDR", "", &fields, None, &[]),
-            (true, Reason::Library)
-        );
-        assert_eq!(
-            classify("AcmeConnectors:J15", "", &fields, None, &[]),
-            (true, Reason::Library)
-        );
-        assert_eq!(
-            classify(
-                "TestPoint:TestPoint",
-                "Acme_Connectors:TP1",
-                &fields,
-                None,
-                &[]
-            ),
-            (false, Reason::None)
-        );
-        assert_eq!(
-            classify(
-                "Disconnector:SW1",
-                "Jumper:SolderJumper_2_Open",
-                &fields,
-                None,
-                &[]
-            ),
-            (false, Reason::None)
-        );
+        assert!(found(
+            "Acme_Connectors:ADM6-30-X-X-4-0-A-X",
+            "",
+            &fields,
+            None,
+            &[]
+        ));
+        assert!(found(
+            "Acme_SOMs:SOM_J15",
+            "Acme_Connectors:ADF6-30-03.5-L-4-0-A-TR",
+            &fields,
+            None,
+            &[]
+        ));
+        assert!(found("Acme-Connector-2mm:HDR", "", &fields, None, &[]));
+        assert!(found("AcmeConnectors:J15", "", &fields, None, &[]));
+        assert!(!found(
+            "TestPoint:TestPoint",
+            "Acme_Connectors:TP1",
+            &fields,
+            None,
+            &[]
+        ));
+        assert!(!found(
+            "Disconnector:SW1",
+            "Jumper:SolderJumper_2_Open",
+            &fields,
+            None,
+            &[]
+        ));
     }
 }

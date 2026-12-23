@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { useServerState } from "@/lib/server-state";
 
@@ -165,6 +165,7 @@ export function useSystem(id: string) {
     copy, ...state, view,
     error: record ? derived.error : read.error,
     changes: changes.data?.changes ?? [],
-    reload: useCallback(() => read.refresh(), [read]),
+    /** Asks the engine again, after it could not say. */
+    reread: derived.refresh,
   };
 }

@@ -95,8 +95,16 @@ export function routeAll(pairs: [Port, Port][], walls: Box[]): (Routed | null)[]
     return true;
   };
 
-  const dist = new Int32Array(W * H * 4);
+  const FAR = 0x7fffffff;
+  const dist = new Int32Array(W * H * 4).fill(FAR);
   const prev = new Int32Array(W * H * 4);
+  /** The states a search reached: only these are put back for the next one, not the whole sheet. */
+  const reached: number[] = [];
+  const reach = (k: number, cost: number, from: number) => {
+    if (dist[k] === FAR) reached.push(k);
+    dist[k] = cost;
+    prev[k] = from;
+  };
 
   /** Cells from `start` to `goal` as `cell * 4 + direction`, cheapest first by A*; null when there is no way. */
   const search = (n: number, through: boolean): number[] | null => {
@@ -105,13 +113,16 @@ export function routeAll(pairs: [Port, Port][], walls: Box[]): (Routed | null)[]
     const own = (c: number) => owner[c] === mine || owner[c] === theirs;
     const [out, into] = [ports[n].side === "right" ? 0 : 2, ports[n + 1].side === "right" ? 2 : 0];
     const [gi, gj] = [goal % W, Math.floor(goal / W)];
-    const rest = (c: number) => Math.abs((c % W) - gi) + Math.abs(Math.floor(c / W) - gj);
-    dist.fill(0x7fffffff);
-    prev.fill(-1);
+    const rest = (c: number) => {
+      const j = (c / W) | 0;
+      return Math.abs(c - j * W - gi) + Math.abs(j - gj);
+    };
+    for (const k of reached) dist[k] = FAR;
+    reached.length = 0;
     // Costs are small whole numbers, so states wait in one bucket per cost.
     const buckets: number[][] = [];
     const push = (f: number, k: number) => { (buckets[f] ??= []).push(k); };
-    dist[start * 4 + out] = 0;
+    reach(start * 4 + out, 0, -1);
     push(rest(start), start * 4 + out);
     let best = Infinity;
     let found = -1;
@@ -135,11 +146,11 @@ export function routeAll(pairs: [Port, Port][], walls: Box[]): (Routed | null)[]
           if (owner[next] && !shared) continue;
           if (!shared && used[next] & (nd & 1 ? 2 : 1)) continue;
           const cost = dist[k] + 1 + (nd === d ? 0 : BEND) + (used[next] ? CROSS : 0)
-            + (!shared && step.some((s) => used[next + s] && !own(next + s)) ? NEAR : 0);
+            + (!shared && ((used[next + 1] && !own(next + 1)) || (used[next + W] && !own(next + W))
+              || (used[next - 1] && !own(next - 1)) || (used[next - W] && !own(next - W))) ? NEAR : 0);
           const nk = next * 4 + nd;
           if (cost < dist[nk]) {
-            dist[nk] = cost;
-            prev[nk] = k;
+            reach(nk, cost, k);
             push(cost + rest(next), nk);
           }
         }

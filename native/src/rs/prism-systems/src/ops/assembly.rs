@@ -230,7 +230,13 @@ pub(super) fn set_connectors(b: &mut Batch<'_>, op: &Op) -> Step {
         return Err(reject("not-typed", "its connectors come from its source"));
     }
     let list = connectors(op.get("connectors"))?;
-    let named = b.doc.named_ends(&occ.id);
+    let mut named = b.doc.named_ends(&occ.id);
+    let savers = b.doc.savers.keys().filter_map(|key| key.split_once('/'));
+    named.extend(
+        savers
+            .filter(|(on, _)| *on == occ.id)
+            .map(|(_, conn)| conn.to_owned()),
+    );
     if let Some(lost) = named.iter().find(|n| !list.iter().any(|c| c.name == **n)) {
         return Err(reject("in-use", format!("{lost} is in use")));
     }

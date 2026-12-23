@@ -30,6 +30,8 @@ OCCURRENCES = "projections/occurrences.json"
 CONSUMER = "SYSTEMS"
 #: Boards whose extracted projections are remembered; a full commit's never change.
 BOARD_CACHE_SIZE = 128
+#: Exported revisions kept read; the database lets nobody change one.
+REVISION_CACHE_SIZE = 8
 _FULL_COMMIT = 40
 
 BoardPaths = tuple[Path, Path]
@@ -170,7 +172,16 @@ class _Gathering:
             return {"status": "failed", "detail": str(failure.detail)}
         except errors.DomainError as failure:
             return {"status": "failed", "detail": str(failure)}
-        self.mpns.update(self._engine.worker.ensure_board_paths(key, *paths))
+        except LookupError:
+            return {"status": "failed", "detail": "its project no longer exists"}
+        try:
+            self.mpns.update(self._engine.worker.ensure_board_paths(key, *paths))
+        except bundle_cli.CliUnavailable as failure:
+            raise EngineUnavailable() from failure
+        except bundle_cli.CliFailure as failure:
+            if failure.retryable:
+                raise EngineUnavailable("The system engine stopped; try again") from failure
+            return {"status": "failed", "detail": "its design data cannot be read"}
         self.paths[key] = paths
         return {"status": "ready", "cached": True}
 
@@ -241,6 +252,8 @@ class Engine:
         self._read_catalog = read_catalog
         self._read_board_tip = read_board_tip
         self._connect = connect
+        self._kept_revisions: OrderedDict[tuple[str, int], dict[str, Any]] = OrderedDict()
+        self._revisions_lock = threading.Lock()
 
     def reader(self, role: Role) -> Reader:
         return Reader(role, self._connect)
@@ -248,6 +261,21 @@ class Engine:
     # -- stored revisions
 
     def read_revision(self, system_id: str, number: int) -> dict[str, Any] | None:
+        """An exported revision, shared between callers: read it, never change it."""
+        key = (system_id, number)
+        with self._revisions_lock:
+            if key in self._kept_revisions:
+                self._kept_revisions.move_to_end(key)
+                return self._kept_revisions[key]
+        found = self._load_revision(system_id, number)
+        if found is not None:
+            with self._revisions_lock:
+                self._kept_revisions[key] = found
+                while len(self._kept_revisions) > REVISION_CACHE_SIZE:
+                    self._kept_revisions.popitem(last=False)
+        return found
+
+    def _load_revision(self, system_id: str, number: int) -> dict[str, Any] | None:
         with self._connect() as conn:
             row = conn.execute("SELECT view, contains, document -> 'bodies' AS bodies,"
                                " document -> 'assemblyParts' AS parts FROM ws_system_revisions WHERE system_id = %s AND number = %s",
@@ -264,11 +292,13 @@ class Engine:
     # -- sources
 
     def _gather(self, occurrences: list[dict[str, Any]], role: Role, *,
-                harness: set[str] | None = None, candidates: bool = False) -> tuple[dict[str, Any], _Gathering]:
-        """Everything the engine reads for ``occurrences``. With ``candidates``, also each newer source: a
-        followed board's tip, a device's latest released revision, a package's latest revision. ``harness`` is ``harness_parts``."""
+                harness: set[str] | None = None, candidates: bool = False, newer: bool = False) -> tuple[dict[str, Any], _Gathering]:
+        """Everything the engine reads for ``occurrences``. With ``newer``, also which followed boards have a newer
+        commit, and with ``candidates`` each newer source: a followed board's tip, a device's latest released
+        revision, a package's latest revision. ``harness`` is ``harness_parts``."""
         gathering = _Gathering(self, role)
         tips: dict[str, str] = {}
+        branch_tips: dict[str, str | None] = {}
         revisions: dict[str, dict[str, Any]] = {}
         latest: dict[str, int] = {}
         for occ in occurrences:
@@ -276,8 +306,10 @@ class Engine:
             if occ["kind"] == "board":
                 project_id = source["projectId"]
                 gathering.board(project_id, source["commit"])
-                if source.get("follow") and gathering.reader.board(project_id):
-                    tip = self._read_board_tip(project_id)
+                if (newer or candidates) and source.get("follow") and gathering.reader.board(project_id):
+                    if project_id not in branch_tips:
+                        branch_tips[project_id] = self._read_board_tip(project_id)
+                    tip = branch_tips[project_id]
                     if tip:
                         tips[project_id] = tip
                         if candidates:
@@ -369,7 +401,7 @@ class Engine:
         """The derived view. With ``baseline``, its ``delta`` says what changed from that document."""
         occurrences = [*(document.get("occurrences") or []), *((baseline or {}).get("occurrences") or [])]
         named = [parts for parts in (harness_parts(document), harness_parts(baseline or {})) if parts is not None]
-        sources, gathering = self._gather(occurrences, role, harness=set().union(*named) if named else None)
+        sources, gathering = self._gather(occurrences, role, harness=set().union(*named) if named else None, newer=True)
         operation: dict[str, Any] = {"kind": "view", "document": _text(document), "sources": sources}
         if baseline is not None:
             operation["baseline"] = _text(baseline)

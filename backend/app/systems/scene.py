@@ -44,6 +44,8 @@ def board_bundle(project_id: str, commit: str, *, requested_by: str) -> dict[str
         found = viewer_3d_bundle.status(project_id, commit, requested_by=requested_by)
     except errors.DomainError as failure:
         return {"status": "failed", "bundleUrl": None, "detail": str(failure)}
+    except (LookupError, ValueError):  # no such project, or no such commit in it
+        return {"status": "failed", "bundleUrl": None, "detail": "This board's revision cannot be found"}
     if found.get("available"):
         return {"status": "ready", "bundleUrl": found.get("bundle_url")}
     return {"status": "failed" if found["status"] == "failed" else "building", "bundleUrl": None}
@@ -160,7 +162,10 @@ def board_file(project_id: str, commit: str, file: str) -> bytes:
     from app.services.design_bundle import reader as bundles
     from app.systems import glb
 
-    opened = bundles.open_revision(project_id, commit, queue=False)
+    try:
+        opened = bundles.open_revision(project_id, commit, queue=False)
+    except (LookupError, ValueError) as failure:
+        raise errors.NotFound("This board's revision cannot be found", code="system_board_file_missing") from failure
     names = [] if opened.archive is None else list(opened.archive.entries)
     if file == "board.kicad_pcb":
         name = next((n for n in names if n.startswith("sources/") and n.endswith(".kicad_pcb")), None)

@@ -327,8 +327,15 @@ export class WorkingCopy {
   load(record: SystemRecord) {
     // An export changes the record but not the document's etag.
     if (this.busy || (this.server && same(this.server, record))) return;
-    this.server = record;
+    if (this.server && this.server.etag !== record.etag) this.moveOnto(record); else this.server = record;
     this.publish();
+  }
+
+  /** Someone else has saved: the edits still waiting go on top of theirs. */
+  private moveOnto(record: SystemRecord) {
+    this.server = record;
+    const next = rebase(this.queue.flatMap((e) => (e.ops ? [e.ops] : [])), record.document);
+    this.queue = this.queue.map((e) => (e.ops ? { ops: next.shift()! } : e));
   }
 
   apply = (ops: Op[]) => this.push({ ops });
@@ -396,10 +403,7 @@ export class WorkingCopy {
       const status = error instanceof ApiHttpError ? error.status : 0;
       if (status === 412) {
         try {
-          this.server = await this.api.read(this.id);
-          const waiting = this.queue.flatMap((e) => (e.ops ? [e.ops] : []));
-          const next = rebase(waiting, this.server.document);
-          this.queue = this.queue.map((e) => (e.ops ? { ops: next.shift()! } : e));
+          this.moveOnto(await this.api.read(this.id));
           this.publish();
           return;
         } catch (caught) {

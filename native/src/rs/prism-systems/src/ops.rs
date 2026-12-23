@@ -919,13 +919,15 @@ fn accept_suggestions(b: &mut Batch<'_>, op: &Op) -> Step {
         }
     };
     for (i, key) in keys.iter().enumerate() {
-        // Each accepted mate frees no connector and may take a rival's, so ask again.
-        let offered = if i == 0 {
-            offered.clone()
+        let first = offered.iter().find(|s| s.key == *key).cloned();
+        // An earlier one may have taken a rival's connector; one with no rival still stands.
+        let s = if i == 0 || first.as_ref().is_some_and(|s| !s.ambiguous) {
+            first
         } else {
-            crate::view(&b.doc, sources).suggestions
+            let now = crate::view(&b.doc, sources).suggestions;
+            now.into_iter().find(|s| s.key == *key)
         };
-        let Some(s) = offered.iter().find(|s| s.key == *key) else {
+        let Some(s) = s else {
             return Err(reject(
                 "not-found",
                 format!("{key} is not a current suggestion"),
@@ -1014,7 +1016,15 @@ fn set_layout(b: &mut Batch<'_>, op: &Op) -> Step {
             Value::Null => {
                 b.doc.layout.shift_remove(id);
             }
-            Value::Object(_) => {
+            Value::Object(place) => {
+                let numbers = ["x", "y", "lx", "ly", "turn"];
+                if let Some(key) = numbers
+                    .iter()
+                    .find(|key| place.get(**key).is_some_and(|v| !v.is_number()))
+                {
+                    let message = format!("layout of {id}: {key} must be a number");
+                    return Err(reject("invalid", message));
+                }
                 b.doc.layout.insert(id.clone(), value.clone());
             }
             _ => {

@@ -1,5 +1,5 @@
-import { memo, useMemo, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { ChevronDown, ChevronRight, Maximize2 } from "lucide-react";
+import { useEffect, memo, useMemo, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import type { SystemDocument, ViewHarness, ViewWire, WireEnd } from "../api";
 import { focusSoon } from "../focus";
 import { useSvgViewport } from "../use-svg-viewport";
+import { ZoomButtons } from "../zoom-buttons";
 import { destinations, pinOptions, pinsOf, placeCode, placeName, placeOptions } from "./destinations";
 import { CARD, HEAD, PART, ROW, TABLE, curve, groupMarks, path, wiringGeometry, type Card, type Part, type Point, type Port, type WiringGeometry } from "./geometry";
 import {
@@ -31,6 +32,8 @@ interface WiringCanvasProps {
   fitRequest: number;
   /** Bumped by Escape. */
   cancelled: number;
+  /** Whether Escape has something here to put away first. */
+  onHold: (held: boolean) => void;
   onSelect: (ids: string[]) => void;
   onPin: (point: WireEnd) => void;
   onWire: (a: WireEnd, b: WireEnd, extra?: { shared?: true; note?: string }) => void;
@@ -224,7 +227,7 @@ interface Pending { from: WireEnd; at: string }
 
 /** The harness pin by pin, each connector a table of where its wires go. Pick a connector and a pin there, or drag from a free pin to draw a wire, from a wired one to move its wires. */
 export function WiringCanvas(props: WiringCanvasProps) {
-  const { document, harness, missing, selected, pin, lit, canEdit, cancelled } = props;
+  const { document, harness, missing, selected, pin, lit, canEdit, cancelled, onHold } = props;
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [drag, setDrag] = useState<{ value: Drag; epoch: number } | null>(null);
   const [refused, setRefused] = useState<{ apply: (extra: { shared?: true; note?: string }) => void; why: Refusal; left: number; top: number; epoch: number } | null>(null);
@@ -233,6 +236,8 @@ export function WiringCanvas(props: WiringCanvasProps) {
   const [note, setNote] = useState("");
   const live = drag?.epoch === cancelled ? drag.value : null;
   const blocked = refused?.epoch === cancelled ? refused : null;
+  const holding = blocked !== null;
+  useEffect(() => { onHold(holding); return () => onHold(false); }, [onHold, holding]);
 
   const placed = useMemo(() => {
     if (live?.kind !== "item" || !live.moved) return document;
@@ -240,7 +245,7 @@ export function WiringCanvas(props: WiringCanvasProps) {
   }, [document, harness.id, live]);
   const g = useMemo(() => wiringGeometry(placed, harness, open, missing), [placed, harness, open, missing]);
   const settled = useMemo(() => wiringGeometry(document, harness, open, missing).bounds, [document, harness, open, missing]);
-  const { host, size, camera, setCamera, world, viewBox } = useSvgViewport(settled, {
+  const { host, size, camera, setCamera, zoomBy, world, viewBox } = useSvgViewport(settled, {
     scrollPans: true,
     fitRequest: props.fitRequest, minZoom: 0.1, maxZoom: 4, fitPadding: 0.95, maxFitZoom: 1.2, ignoreWheelSelector: "[data-overlay]",
   });
@@ -401,11 +406,11 @@ export function WiringCanvas(props: WiringCanvasProps) {
           <Drawing missing={missing} harness={harness} g={g} selected={selected} pin={pin} lit={lit} from={still.from} moving={still.moving} canEdit={canEdit} pending={pending} />
           {ghost ? anchors.map((a, i) => (
             <path key={i} d={path(curve(a, ends || { ...ghost.at, dir: 0 }))} fill="none" pointerEvents="none" strokeWidth={3} strokeDasharray="8 5"
-              className={why ? "stroke-red-600 dark:stroke-red-400" : differs ? "stroke-warning" : "stroke-primary"} />
+              className={why ? "stroke-destructive" : differs ? "stroke-warning" : "stroke-primary"} />
           )) : null}
           {ghost && camera ? (
             <text x={ghost.at.x + 14 / camera.zoom} y={ghost.at.y - 12 / camera.zoom} fontSize={12 / camera.zoom} pointerEvents="none"
-              className={cn("font-medium", why ? "fill-red-600 dark:fill-red-400" : differs ? "fill-warning-text" : "fill-foreground")}>{label}</text>
+              className={cn("font-medium", why ? "fill-destructive" : differs ? "fill-warning-text" : "fill-foreground")}>{label}</text>
           ) : null}
         </svg>
       ) : null}
@@ -434,7 +439,7 @@ export function WiringCanvas(props: WiringCanvasProps) {
       {blocked ? (
         <div data-overlay role="alert" className="absolute z-10 flex items-center gap-2 rounded-md border bg-popover px-2.5 py-1.5 text-xs shadow-md"
           style={{ left: Math.max(8, Math.min(blocked.left + 10, (host.current?.clientWidth ?? 600) - 360)), top: blocked.top + 10 }}>
-          <span className="text-red-600 dark:text-red-400">{blocked.why.message}</span>
+          <span className="text-destructive">{blocked.why.message}</span>
           {blocked.why.fix === "share" ? <Button size="xs" variant="outline" onClick={() => override({ shared: true })}>Share pin</Button> : null}
           {blocked.why.fix === "note" ? (
             <Input ref={focusSoon} className="h-6 w-44" aria-label="Reason" placeholder="Reason" value={note} maxLength={500} onChange={(event) => setNote(event.target.value)}
@@ -445,14 +450,14 @@ export function WiringCanvas(props: WiringCanvasProps) {
           ) : null}
         </div>
       ) : null}
-      <div data-overlay className="absolute bottom-2 left-2 flex gap-1 rounded-md border bg-card p-0.5">
-        <Button size="icon-xs" variant="ghost" title="Fit (F)" aria-label="Fit" onClick={props.onFit}><Maximize2 /></Button>
-        {g.cards.some((c) => c.hidden) ? (
-          <Button size="xs" variant="ghost" onClick={() => setOpen(open.size ? new Set() : new Set(harness.ends.map((e) => e.id)))}>
+      {g.cards.some((c) => c.hidden) ? (
+        <div data-overlay className="absolute bottom-3 left-3 rounded-lg border bg-card p-0.5 shadow-sm">
+          <Button size="sm" variant="ghost" onClick={() => setOpen(open.size ? new Set() : new Set(harness.ends.map((e) => e.id)))}>
             {open.size ? <ChevronDown /> : <ChevronRight />} Unused pins
           </Button>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
+      <ZoomButtons onZoom={zoomBy} onFit={props.onFit} />
     </div>
   );
 }

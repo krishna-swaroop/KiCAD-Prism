@@ -10,6 +10,7 @@ use crate::derive::{Context, listed};
 use crate::harness::{
     CableKind, EndKind, Harness, HarnessEnd, NodeKind, Wire, WireEnd, designator,
 };
+use crate::names;
 use crate::out::{Action, EditAction, Severity};
 use crate::patch::{Stop, Stretch};
 use crate::text::{connected, short, token};
@@ -625,25 +626,16 @@ fn names(work: &Work<'_>, findings: &mut Findings<'_>) {
     }
 }
 
-/// `CAN_H` → (`CAN_`, true); the two halves of a differential pair share the first.
-fn polarity(signal: &str) -> Option<(String, bool)> {
-    let upper = signal.to_uppercase();
-    [("_P", "_N"), ("+", "-"), ("_H", "_L"), ("_DP", "_DN")]
-        .iter()
-        .find_map(|(plus, minus)| {
-            let stem = |s: &str| upper.strip_suffix(s).map(|t| format!("{t}{plus}"));
-            stem(plus)
-                .map(|t| (t, true))
-                .or_else(|| stem(minus).map(|t| (t, false)))
-        })
-}
-
 fn pairs(work: &Work<'_>, wires: &[WireOut], findings: &mut Findings<'_>) {
-    let mut halves: BTreeMap<(String, [&str; 2]), [Option<&WireOut>; 2]> = BTreeMap::new();
+    let mut halves: BTreeMap<(&str, [&str; 2]), [Option<&WireOut>; 2]> = BTreeMap::new();
+    let signals: HashSet<&str> = wires.iter().filter_map(|w| w.signal.as_deref()).collect();
     for wire in wires {
-        let Some((stem, plus)) = wire.signal.as_deref().and_then(polarity) else {
+        let signal = wire.signal.as_deref();
+        let Some((signal, plus)) = signal.and_then(|s| Some((s, names::leg(s, &signals)?))) else {
             continue;
         };
+        // The two legs differ in their last character, a plain one.
+        let stem = &signal[..signal.len() - 1];
         let mut run = [wire.item.a.at.as_str(), wire.item.b.at.as_str()];
         run.sort_unstable();
         halves.entry((stem, run)).or_default()[usize::from(plus)].get_or_insert(wire);

@@ -63,7 +63,7 @@ export function BundleLengths({ harness, bundles, from, canEdit, onSelect, onApp
 }) {
   return (
     <div data-fields>
-      {bundles.map((b) => (
+      {[...bundles].sort((p, q) => p.designator.localeCompare(q.designator, undefined, { numeric: true })).map((b) => (
         <NumberField key={b.id} label={`${b.designator} length`} unit="mm" missing="No length" value={b.lengthMm} disabled={!canEdit}
           name={<button type="button" className="flex gap-2 hover:underline" onClick={() => onSelect(b.id)}><span className="min-w-6 font-mono font-medium text-foreground">{b.designator}</span>{from ? designator(b.a === from ? b.b : b.a) : `${designator(b.a)} – ${designator(b.b)}`}</button>}
           onSave={(lengthMm) => onApply([setItems(harness, "bundles", [b.id], { lengthMm })])} />

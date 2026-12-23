@@ -57,19 +57,25 @@ impl BoardCache {
     /// Store a parsed board under `key` and return its sorted unique non-empty MPNs.
     pub fn put(&mut self, key: String, board: CachedBoard) -> Vec<String> {
         let mut mpns: BTreeSet<String> = BTreeSet::new();
-        for component in &board.system_interface.components {
+        for component in &board.system_interface().components {
             if let Some(mpn) = component.mpn.as_deref().filter(|m| !m.is_empty()) {
                 mpns.insert(mpn.to_owned());
             }
         }
         self.touch(&key);
         self.entries.insert(key, Arc::new(board));
-        while self.entries.len() > self.capacity {
-            if let Some(oldest) = self.order.pop_front() {
-                self.entries.remove(&oldest);
-            }
-        }
         mpns.into_iter().collect()
+    }
+
+    /// Drop the boards used longest ago. Only once a request is done: it may name more than there
+    /// is room for, and needs them all at once.
+    fn trim(&mut self) {
+        while self.entries.len() > self.capacity {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
     }
 
     /// Look up a cached board, promoting it to most-recently-used.
@@ -228,6 +234,7 @@ pub fn run_with_cache(request: Value, cache: &mut BoardCache) -> Result<Value, R
         message: e.to_string(),
     })?;
     hydrate_operation(&mut request.operation, cache).map_err(RunError::CacheMiss)?;
+    cache.trim();
     Ok(execute(request.operation)?)
 }
 

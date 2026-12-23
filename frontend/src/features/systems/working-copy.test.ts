@@ -92,6 +92,23 @@ describe("WorkingCopy", () => {
     expect(mine).toMatchObject({ id: "l2", a: { conn: "J1" }, mapping: { kind: "by-number" } });
   });
 
+  it("puts edits still waiting on top of what a read brings, once each", async () => {
+    const { at, api, fail, other, copy } = server();
+    fail.push(new Error("offline"));
+    copy.apply([connect("l1", "J1")]);
+    copy.apply([connect("l2", "J2")]);
+    await settled(copy);
+    // The first was stored though its answer never came, and someone else took the id of the second.
+    other([connect("l1", "J1")]);
+    other([connect("l2", "J9")]);
+    copy.load(record(at.document, at.version));
+    expect(ids(copy)).toEqual(["l1", "l2", "l3"]);
+    copy.retry();
+    await settled(copy);
+    expect(at.document.connections!.map((c) => [c.id, c.a.conn])).toEqual([["l1", "J1"], ["l2", "J9"], ["l3", "J2"]]);
+    expect(api.read).not.toHaveBeenCalled();
+  });
+
   it("undoes and redoes a removal under the same id", async () => {
     const { api, copy } = server();
     copy.apply([connect("l1")]);

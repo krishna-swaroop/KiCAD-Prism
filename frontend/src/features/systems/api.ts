@@ -501,10 +501,6 @@ export function readSystem(id: string, signal?: AbortSignal): Promise<SystemReco
   return fetchJson(at(id), { signal }, "Could not load the system");
 }
 
-export async function deleteSystem(id: string, etag: string): Promise<void> {
-  await fetchChecked(at(id), send("DELETE", undefined, etag), "Could not delete the system");
-}
-
 export function applyOps(id: string, etag: string, ops: Op[]): Promise<SystemRecord> {
   return fetchJson(at(id, "/ops"), send("POST", { ops }, etag), "Could not save");
 }

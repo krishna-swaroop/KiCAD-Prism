@@ -15,7 +15,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from app.api import systems
-from app.api._blocking import run_large_read
+from app.api._blocking import run_import
 from app.core import errors
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
 from app.systems import assembly as system_assembly, models as system_models
@@ -108,7 +108,7 @@ async def add_system_assembly(system_id: str, request: Request,
                 raise errors.BadRequest(f"The file is over {system_assembly.MAX_BYTES // 2**20} MiB", status_code=413)
             await run_in_threadpool(held.write, chunk)
         await run_in_threadpool(held.flush)
-        return await run_large_read(lambda: kept.add(system_id, name, Path(held.name), actor=user.email))
+        return await run_import(lambda: kept.add(system_id, name, Path(held.name), actor=user.email))
 
 
 class NewestAssembly(BaseModel):

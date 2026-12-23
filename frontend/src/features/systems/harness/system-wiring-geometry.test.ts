@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 
 import { harnessState, linkState } from "./harness-panel";
-import { netRows, shortened, type Run } from "./system-wiring-geometry";
+import { clearNames, netRows, shortened, type Run } from "./system-wiring-geometry";
 
 it("lists the nets of a connector in pin order, a pair on one row", () => {
   expect(netRows(["GND", "CAN0_P", "CAN0_N", "GND", "PPS_N_CONN", "PPS_P_CONN", "LONE_P", ""])).toMatchObject([
@@ -20,4 +20,12 @@ it("never calls a link or harness done while pins are unmapped or still being re
   expect([linkState([run([true, true])]), linkState([run([true, false]), run([false, false])]), linkState([run([])]), linkState([run([], { unread: true })])]).toEqual([undefined, "2 not wired", "Not mapped", null]);
   expect([harnessState(harness, [run([true])]), harnessState(harness, [run([true]), run([])]), harnessState(harness, [run([true, false])]), harnessState(harness, [])]).toEqual([undefined, "Not mapped", "1 not wired", "No links"]);
   expect(harnessState({ ends: [{ kind: "connector" }], bundles: [] } as never, [run([true])])).toBe("No housing");
+});
+
+it("lifts names off each other and off the cards, and never far from their harness", () => {
+  const name = (x: number, y: number) => ({ x, y, w: 100, h: 20 });
+  const cards = [{ x: 0, y: 60, w: 50, h: 100 }];
+  expect(clearNames([name(200, 100), name(250, 105), name(20, 70)], cards)).toEqual([100, 76, 36]);
+  const tall = Array.from({ length: 9 }, (_, i) => ({ x: 0, y: i * 60, w: 50, h: 58 }));
+  expect(clearNames([name(20, 500)], tall)).toEqual([500]);
 });

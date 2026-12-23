@@ -60,7 +60,8 @@ class SystemWorker:
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            bufsize=0,
+            # Buffered: on an unbuffered pipe ``readline`` makes a system call for every byte of a reply.
+            bufsize=1 << 16,
         )
         self._binary_sig = sig
         self._uploaded.clear()
@@ -125,7 +126,8 @@ class SystemWorker:
                 ) from exc
             finally:
                 timer.cancel()
-            if not raw:
+            # A worker that dies while it answers leaves half a line.
+            if not raw.endswith(b"\n"):
                 code = proc.poll()
                 self._stop_locked()
                 if timed_out.is_set():

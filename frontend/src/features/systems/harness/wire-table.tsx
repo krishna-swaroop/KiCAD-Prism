@@ -44,8 +44,10 @@ export function WireTable({ harness, selected, canEdit, onSelect, onApply }: {
     onApply([{ op: "set-harness-items", harness: harness.id, list: "wires", ids: [wire.id], set: parsed.set }]);
     return true;
   };
+  // Escape leaves a cell too, before what was typed in it is forgotten.
+  const dropped = useRef(false);
   const leave = (wire: ViewWire, column: Column) => {
-    if (draft?.row !== wire.id || draft.column !== column) return;
+    if (dropped.current || draft?.row !== wire.id || draft.column !== column) return;
     if (commit(wire, column, draft.text)) { setDraft(null); setError(null); }
   };
   const add = (): boolean => {
@@ -63,7 +65,7 @@ export function WireTable({ harness, selected, canEdit, onSelect, onApply }: {
   const keys = (event: KeyboardEvent<HTMLInputElement>, row: number, column: Column) => {
     const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     if (step) { event.preventDefault(); focus(row + step, column); }
-    if (event.key === "Escape") { event.stopPropagation(); setDraft(null); setError(null); event.currentTarget.blur(); }
+    if (event.key === "Escape") { event.stopPropagation(); setDraft(null); setError(null); dropped.current = true; event.currentTarget.blur(); dropped.current = false; }
     if (event.key !== "Enter") return;
     event.preventDefault();
     if (row === wires.length) { if (add()) requestAnimationFrame(() => focus(row + 1, "from")); } else focus(row + 1, column);

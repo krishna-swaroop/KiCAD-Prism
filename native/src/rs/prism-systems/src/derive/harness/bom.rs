@@ -74,7 +74,7 @@ impl Bom<'_> {
             let (id, item) = (end.item.id.as_str(), &end.item);
             let place = item.place();
             // Harnesses that share a connector share its housing: it is bought once.
-            let owns = place.is_none_or(|p| shared.owner.get(&p) == Some(&h.id.as_str()));
+            let owns = place.is_none_or(|p| shared.owns(p, &h.id));
             let what = match item.kind {
                 EndKind::Connector | EndKind::Patch => Some("housing"),
                 EndKind::Terminal => Some("terminal"),
