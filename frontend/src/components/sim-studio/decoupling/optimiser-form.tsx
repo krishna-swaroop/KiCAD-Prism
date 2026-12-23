@@ -12,6 +12,8 @@ import type { MissingFact, SimSetup } from "../types";
 
 type Term = NonNullable<DecouplingOptimiser["priority"]>[number];
 
+const whole = (value: number | undefined) => (value === undefined ? undefined : Math.max(0, Math.round(value)));
+
 /** The search for a better set of capacitors: what it aims at, what it may touch and which parts it may use. */
 export function OptimiserForm({ setup, settings, canEdit, busy, libraryGaps, onFact, onRun }: {
     setup: SimSetup;
@@ -32,18 +34,16 @@ export function OptimiserForm({ setup, settings, canEdit, busy, libraryGaps, onF
         const next = library.map((item) => item.id).filter((item) => (item === id ? on : allowed.has(item)));
         set({ parts: next.length === library.length ? undefined : next });
     };
-    const whole = (value: number | undefined) => (value === undefined ? undefined : Math.max(0, Math.round(value)));
     const incomplete = (objective === "min-violation" && draft.count === undefined) || (library.length > 0 && allowed.size === 0);
     const submit = () => {
         const { count, priority, ...rest } = { ...draft, objective };
         const optimiser = objective === "min-cost" ? { ...rest, ...(priority ? { priority } : {}) } : { ...rest, count };
-        // an unset field is left to the engine
-        onRun(JSON.parse(JSON.stringify({ ...settings, guard_db: guard, optimiser })) as DecouplingSettings);
+        onRun({ ...settings, guard_db: guard, optimiser });
     };
     return (
         <form className="space-y-2.5" onSubmit={(event) => { event.preventDefault(); submit(); }}>
             <Line label="Aim"><Choice label="Aim" value={objective} disabled={!canEdit} onChange={(value) => set({ objective: value })}
-                options={[["min-cost", "Meet the target with the least"], ["min-violation", "Best margin with a set count"]]} /></Line>
+                options={[["min-cost", "Meet the target"], ["min-violation", "Best margin"]]} /></Line>
             {objective === "min-cost" ? (
                 <Line label="Least"><Choice label="Least" value={draft.priority?.[0] ?? "count"} disabled={!canEdit}
                     onChange={(value: Term) => set({ priority: value === "count" ? undefined : [value, "count"] })}

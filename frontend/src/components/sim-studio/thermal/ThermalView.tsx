@@ -158,6 +158,10 @@ function BoardResult({ projectId, revision, commit, canMutate, visible, report, 
 /** What a part's verdict lacks: facts on its own references, not the board's. */
 const partGaps = (report: SetupReadiness | null, part: PartRow) => gapsFor(report, "thermal", [], [part.component]);
 
+const cell = (value?: number, limit?: number) => (value === undefined ? "–" : (
+    <span className={cn(limit !== undefined && value > limit && "text-destructive")}>{celsius(value)}{limit !== undefined && <span className="text-muted-foreground"> / {limit}</span>}</span>
+));
+
 function PartTable({ parts, report, selected, onSelect, onFact }: {
     parts: PartRow[];
     report: SetupReadiness | null;
@@ -165,9 +169,6 @@ function PartTable({ parts, report, selected, onSelect, onFact }: {
     onSelect: (component: string) => void;
     onFact: (fact: MissingFact) => void;
 }) {
-    const cell = (value?: number, limit?: number) => (value === undefined ? "–" : (
-        <span className={cn(limit !== undefined && value > limit && "text-destructive")}>{celsius(value)}{limit !== undefined && <span className="text-muted-foreground"> / {limit}</span>}</span>
-    ));
     return (
         <table className="w-full text-xs tabular-nums">
             <thead className="sticky top-0 z-10 bg-background text-muted-foreground">

@@ -9,6 +9,12 @@ import { cut, valueAt, voltageRange, type TimeWindow, type Waveform } from "./dr
 
 const SYNC = "prism-sim-droop";
 
+/** The time under the pointer. */
+const at = (state: { activeLabel?: string | number } | null) => {
+    const t = Number(state?.activeLabel);
+    return state?.activeLabel !== undefined && Number.isFinite(t) ? t : null;
+};
+
 /** One quantity against time over a window. Dragging picks a narrower window; the crosshair is shared with the chart beside it. */
 export function WaveChart({ wave, name, color, window, format, limits, showTime, onWindow }: {
     wave: Waveform;
@@ -23,10 +29,6 @@ export function WaveChart({ wave, name, color, window, format, limits, showTime,
     const data = useMemo(() => cut(wave, window), [wave, window]);
     const { range: domain, limitsShown } = useMemo(() => voltageRange(data.map((p) => p.v), limits ?? null), [data, limits]);
     const [drag, setDrag] = useState<{ a: number; b: number } | null>(null);
-    const at = (state: { activeLabel?: string | number } | null) => {
-        const t = Number(state?.activeLabel);
-        return state?.activeLabel !== undefined && Number.isFinite(t) ? t : null;
-    };
     const finish = () => {
         if (drag && Math.abs(drag.b - drag.a) > (window.to - window.from) / 100) onWindow({ from: Math.min(drag.a, drag.b), to: Math.max(drag.a, drag.b) });
         setDrag(null);

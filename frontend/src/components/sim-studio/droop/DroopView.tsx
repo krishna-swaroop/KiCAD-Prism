@@ -25,6 +25,9 @@ import { WaveChart } from "./wave-chart";
 
 type Case = "step" | "worst";
 
+const cells = (extreme: DroopExtreme | undefined) => [volts(extreme?.droop_v), volts(extreme?.overshoot_v), volts(extreme?.margin_v).replace("-", "\u2212")];
+const fine = (value: number) => `${value.toFixed(3)} V`;
+
 /** What a rail's voltage does when its loads step: the dip at each load against its limit, the waveforms, and the resonances behind it. */
 export function DroopView(props: SuiteViewProps) {
     const { projectId, setupId, setup, runs, revision, canMutate, running, rail, onRail, onRun, onRefresh, report, onFact, onImpedance } = props;
@@ -97,7 +100,6 @@ function LoadTable({ loads, selected, onSelect, missing }: {
     onSelect: (id: string) => void;
     missing: (load: DroopLoad) => React.ReactNode;
 }) {
-    const cells = (extreme: DroopExtreme | undefined) => [volts(extreme?.droop_v), volts(extreme?.overshoot_v), volts(extreme?.margin_v).replace("-", "\u2212")];
     return (
         <div className="max-h-44 shrink-0 overflow-auto border-b">
             <table className="w-full text-xs tabular-nums">
@@ -148,7 +150,6 @@ function Waveforms({ projectId, result, load, run }: SuiteViewProps & { result: 
     const window = useMemo(() => zoom ?? (voltage ? windowOf(view, voltage, current) : { from: 0, to: 1 }), [current, view, voltage, zoom]);
     const limits = useMemo(() => limitsOf(frozen, load), [frozen, load]);
     const color = mode === "worst" ? SERIES.other : SERIES.board;
-    const fine = (value: number) => `${value.toFixed(3)} V`;
     return (
         <>
             <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 pt-2 text-xs">

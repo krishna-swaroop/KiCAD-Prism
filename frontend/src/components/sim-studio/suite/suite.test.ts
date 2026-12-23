@@ -68,7 +68,7 @@ describe("numbers", () => {
         expect([formatTime(0), formatTime(2e-9), formatTime(4.73e-6)]).toEqual(["0 s", "2 ns", "4.73 µs"]);
         expect([formatFarad(1e-7), formatHenry(1.34e-9)]).toEqual(["100 nF", "1.34 nH"]);
         expect(formatUnit(47, "A/mm²")).toBe("47 A/mm²");
-        expect(celsius(undefined)).toBe("—");
+        expect(celsius(undefined)).toBe("–");
     });
 });
 

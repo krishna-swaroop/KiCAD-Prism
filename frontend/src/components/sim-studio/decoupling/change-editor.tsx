@@ -51,7 +51,7 @@ export function ChangeEditor({ setup, sites, changes, busy, canRun, onChanges, o
 }
 
 /** Changes grouped by what they do; with `onDrop` each site can be taken out. */
-export function ChangeList({ changes, setup, onDrop }: { changes: SiteChange[]; setup: SimSetup; onDrop?: (site: string) => void }) {
+function ChangeList({ changes, setup, onDrop }: { changes: SiteChange[]; setup: SimSetup; onDrop?: (site: string) => void }) {
     return (
         <dl className="space-y-1.5">
             {groupChanges(changes, setup).map((group) => (

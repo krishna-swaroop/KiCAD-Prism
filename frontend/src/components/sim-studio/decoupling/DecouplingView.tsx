@@ -28,7 +28,7 @@ import type { DecouplingAnalysis } from "../types";
 
 import { CapacitorTable } from "./capacitor-table";
 import { ChangeEditor, ScoreTable, StepList } from "./change-editor";
-import { knownScore, sameChanges, settingsOf, whatIf, withSettings, type DecouplingResult } from "./decoupling-model";
+import { knownScore, settingsOf, whatIf, withSettings, type DecouplingResult } from "./decoupling-model";
 import { FrontChart } from "./front-chart";
 import { OptimiserForm } from "./optimiser-form";
 
@@ -102,14 +102,14 @@ function RailResult({ projectId, setup, revision, commit, canMutate, visible, re
     };
     const markers = useMemo<BoardMarker[]>(() => {
         const changed = new Map(draft.map((item) => [item.site, item]));
-        return summary.capacitors.map((item) => {
+        return summary.capacitors.map((item): BoardMarker => {
             const reference = item.component.split(":").pop()!;
             const change = changed.get(item.site ?? reference) ?? changed.get(reference);
             return {
                 id: item.component, reference, tone: item.idle ? "quiet" : "plain", text: change ? (change.part || change.like ? "↻" : "−") : undefined,
                 title: `${reference}: removing it costs ${item.effectiveness_db.toFixed(1)} dB${item.idle ? ", idle" : ""}${change ? (change.part || change.like ? ", changed in the what-if" : ", removed in the what-if") : ""}`,
             };
-        });
+        }).sort((a, b) => Number(!!a.text) - Number(!!b.text)); // changed ones on top
     }, [draft, summary.capacitors]);
     const sites = useMemo(() => {
         const names = summary.capacitors.map((item) => item.site ?? item.component.split(":").pop()!);
@@ -132,9 +132,9 @@ function RailResult({ projectId, setup, revision, commit, canMutate, visible, re
     const picked = knownScore(summary, draft);
     const columns = [
         { name: "As fitted", score: summary.score },
-        ...(picked && !sameChanges(draft, optimisation?.changes ?? []) ? [{ name: "Picked", score: picked }] : []),
+        ...(picked ? [{ name: "Picked", score: picked }] : []),
         ...(triedResult ? [{ name: "What-if", score: triedResult.summary.score }] : []),
-        ...(optimisation ? [{ name: "Proposed", score: optimisation.score }] : []),
+        ...(optimisation && !picked ? [{ name: "Proposed", score: optimisation.score }] : []),
     ];
     const busy = running || isBusy(row.run);
     const guard = settingsOf(frozen.analyses.find((item): item is DecouplingAnalysis => item.id === row.analysis.id && item.kind === "decoupling")).guard_db ?? 0;
@@ -202,7 +202,7 @@ function RailResult({ projectId, setup, revision, commit, canMutate, visible, re
                                     <h3 className="font-semibold">{optimisation.met ? "Set found" : "No set meets the target"}</h3>
                                     {optimisation.changes.length > 0 && <Button variant="outline" size="xs" className="ml-auto h-6" onClick={() => use(optimisation.changes)}>Use</Button>}
                                 </div>
-                                <ScoreTable columns={[columns[0], columns[columns.length - 1]]} />
+                                <ScoreTable columns={[columns[0], { name: "Proposed", score: optimisation.score }]} />
                                 {optimisation.steps.length > 0 && (
                                     <Collapsible>
                                         <CollapsibleTrigger className="group flex items-center gap-1 text-muted-foreground hover:text-foreground">
