@@ -1,8 +1,8 @@
 //! Where a connector is in 3D, and the way its mating part comes off it.
 //!
 //! In order: its catalog datum, the spot someone marked on its shape, then, for a board's
-//! connector, the middle of its pads. Pads do not say which way a connector faces, so that one
-//! faces out of its side of the board. Anything else has no seat: a guess would give wire lengths
+//! connector, its footprint: a body that lies to one side of its contacts opens that way, and any
+//! other opens out of its side of the board, over the middle of its pads. Anything else has no seat: a guess would give wire lengths
 //! nobody could tell from real ones.
 
 use super::{Context, datum};
@@ -63,10 +63,17 @@ impl<'a> Seats<'a> {
                 source: SeatSource::Catalog,
             });
         }
+        let side = if board.bottom { -1.0 } else { 1.0 };
+        if let Some(face) = board.side_face() {
+            return Some(Seat {
+                point_mm: [face.at[0], face.at[1], side * (half + face.height)],
+                normal: [face.out[0], face.out[1], 0.0],
+                source: SeatSource::Body,
+            });
+        }
         let n = board.pads.len() as f64;
         let mean =
             |of: fn(&crate::connector::Pad) -> f64| board.pads.iter().map(of).sum::<f64>() / n;
-        let side = if board.bottom { -1.0 } else { 1.0 };
         (n > 0.0).then(|| Seat {
             point_mm: [mean(|p| p.x), mean(|p| p.y), side * half],
             normal: [0.0, 0.0, side],

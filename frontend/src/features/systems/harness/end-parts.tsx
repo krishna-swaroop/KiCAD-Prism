@@ -5,7 +5,7 @@ import { AddMenu, Fact, Row, Section } from "../rail-parts";
 import { FittingRows, Offered, PartField, PartList, Removable, fittingChoices, useAdded } from "./fields";
 import { setItems } from "./model";
 
-const SEATS = { catalog: "From the catalog", marked: "Marked", pads: "From its pads" };
+const SEATS = { catalog: "From the catalog", marked: "Marked", body: "From its footprint", pads: "From its pads" };
 const ACCESSORIES = ["backshell", "boot", "strain relief", "label"];
 
 export const boardPart = (view: SystemView, occ: string | undefined, conn: string | undefined): string | null => (

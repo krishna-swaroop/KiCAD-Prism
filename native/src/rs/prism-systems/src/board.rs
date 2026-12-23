@@ -103,6 +103,16 @@ pub struct Geometry {
     pub side: String,
     #[serde(default)]
     pub pads: Vec<GeometryPad>,
+    #[serde(default)]
+    pub courtyard: Option<Courtyard>,
+}
+
+/// The extent of a footprint's courtyard in its own frame as the board stores it, with +y up.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Courtyard {
+    pub min_mm: [f64; 2],
+    pub max_mm: [f64; 2],
 }
 
 /// One footprint pad in the board frame.
@@ -337,6 +347,7 @@ fn on_board(g: &Geometry) -> OnBoard {
         pads: pads.collect(),
         at: g.position_mm,
         turn_deg: g.rotation_deg,
+        courtyard: g.courtyard.map(|c| [c.min_mm, c.max_mm]),
     }
 }
 

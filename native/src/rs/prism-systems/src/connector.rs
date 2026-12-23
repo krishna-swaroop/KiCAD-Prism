@@ -69,9 +69,66 @@ pub struct OnBoard {
     /// The footprint's anchor.
     pub at: [f64; 2],
     pub turn_deg: f64,
+    /// The least and greatest corner of its courtyard, turned back to 0°, Y up.
+    pub courtyard: Option<[[f64; 2]; 2]>,
+}
+
+/// How much farther a right-angled connector's body reaches past its contacts on its open side
+/// than on the opposite one, mm. An upright one's shroud is off centre by less.
+const LIES_OVER_MM: f64 = 3.5;
+
+/// The mating face of a connector that lies on its board, in the board's frame, mm.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SideFace {
+    pub at: [f64; 2],
+    /// Its middle above the board's surface.
+    pub height: f64,
+    pub out: [f64; 2],
 }
 
 impl OnBoard {
+    /// Where a right-angled connector opens. None when its body stands over its contacts, so it
+    /// opens away from the board, or when the footprint has no courtyard to tell.
+    pub fn side_face(&self) -> Option<SideFace> {
+        let [min, max] = self.courtyard?;
+        let (s, c) = self.turn_deg.to_radians().sin_cos();
+        let contacts: Vec<[f64; 2]> = self
+            .pads
+            .iter()
+            .filter(|p| takes_cavity(&p.pin))
+            .map(|p| {
+                let (x, y) = (p.x - self.at[0], p.y - self.at[1]);
+                [x * c + y * s, y * c - x * s]
+            })
+            .collect();
+        let first = *contacts.first()?;
+        let least = |i: usize| contacts.iter().map(|p| p[i]).fold(first[i], f64::min);
+        let most = |i: usize| contacts.iter().map(|p| p[i]).fold(first[i], f64::max);
+        let lean = [0, 1].map(|i| (max[i] - most(i)) - (least(i) - min[i]));
+        let axis = usize::from(lean[1].abs() > lean[0].abs());
+        if lean[axis].abs() < LIES_OVER_MM {
+            return None;
+        }
+        let across = 1 - axis;
+        let mut at = [0.0; 2];
+        at[axis] = if lean[axis] > 0.0 {
+            max[axis]
+        } else {
+            min[axis]
+        };
+        at[across] = f64::midpoint(least(across), most(across));
+        let mut out = [0.0; 2];
+        out[axis] = lean[axis].signum();
+        let turned = |[x, y]: [f64; 2]| [x * c - y * s, x * s + y * c];
+        let [x, y] = turned(at);
+        Some(SideFace {
+            at: [self.at[0] + x, self.at[1] + y],
+            // Its contacts bend down to the board, so rows as deep as this stand as high.
+            height: (most(axis) - least(axis)) / 2.0 + pitch(&contacts),
+            out: turned(out),
+        })
+    }
+
     /// A direction in the footprint's library frame (Y down, Z up), in the board's.
     pub fn vector(&self, [x, y, z]: [f64; 3]) -> [f64; 3] {
         let (s, c) = self.turn_deg.to_radians().sin_cos();
@@ -114,16 +171,28 @@ pub struct Connector {
     pub path: Vec<String>,
 }
 
+/// The least distance between two contacts, or 0 for a single one.
+fn pitch(contacts: &[[f64; 2]]) -> f64 {
+    let gaps = contacts.iter().enumerate().flat_map(|(i, p)| {
+        let rest = &contacts[i + 1..];
+        rest.iter().map(|q| (p[0] - q[0]).hypot(p[1] - q[1]))
+    });
+    let least = gaps.filter(|g| *g > 1e-3).fold(f64::INFINITY, f64::min);
+    if least.is_finite() { least } else { 0.0 }
+}
+
 /// Pad numbers KiCad's libraries give mounting and shield pads (KLC): they take no cavity.
 const NO_CAVITY: [&str; 2] = ["MP", "SH"];
+
+/// Whether a pad is a contact: not a mounting, alignment or shield pad.
+fn takes_cavity(number: &str) -> bool {
+    !number.is_empty() && !NO_CAVITY.iter().any(|n| number.eq_ignore_ascii_case(n))
+}
 
 impl Connector {
     /// Pins a cable housing needs a cavity for: all but the mounting and shield pads.
     pub fn cavity_pins(&self) -> usize {
-        self.pins
-            .iter()
-            .filter(|p| !NO_CAVITY.iter().any(|n| p.number.eq_ignore_ascii_case(n)))
-            .count()
+        self.pins.iter().filter(|p| takes_cavity(&p.number)).count()
     }
 
     /// A device connector with no part and no mating part: wires leave the device with no

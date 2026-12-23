@@ -224,6 +224,8 @@ pub enum SeatSource {
     Catalog,
     /// Someone marked it on its shape.
     Marked,
+    /// Its footprint: the side its body opens to.
+    Body,
     /// The middle of its pads.
     Pads,
 }

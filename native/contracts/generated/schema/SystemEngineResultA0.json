@@ -2376,7 +2376,8 @@
             "enum": [
                 "geometry",
                 "pin-map",
-                "system"
+                "system",
+                "wires"
             ],
             "description": "Where a connection's mapping came from."
         },
@@ -5052,6 +5053,7 @@
             "enum": [
                 "catalog",
                 "marked",
+                "body",
                 "pads"
             ],
             "description": "What says where a connector is."

@@ -338,6 +338,75 @@ fn a_harness_end_is_on_its_connector_and_goes_where_that_goes() {
 }
 
 #[test]
+fn a_connector_whose_body_lies_to_one_side_opens_that_way() {
+    // Stored as KiCad places it, so a turned or flipped footprint keeps its courtyard's frame.
+    let seat = |side: &str, turn: f64, courtyard: Value| {
+        let mut on = board([10.0, 20.0], side, false);
+        let geometry = &mut on["systemInterface"]["components"][0]["geometry"];
+        let (s, c) = turn.to_radians().sin_cos();
+        for pad in geometry["pads"].as_array_mut().expect("pads") {
+            let at: Vec<f64> = pad["positionMm"]
+                .as_array()
+                .expect("a pair")
+                .iter()
+                .filter_map(Value::as_f64)
+                .collect();
+            let (x, y) = (at[0] - 10.0, at[1] - 20.0);
+            pad["positionMm"] = json!([10.0 + x * c - y * s, 20.0 + x * s + y * c]);
+        }
+        // A mounting pad out at the front does not hide how far the body reaches.
+        geometry["pads"]
+            .as_array_mut()
+            .expect("pads")
+            .push(json!({ "pad": "MP", "positionMm": [10.0 + 7.0 * s, 20.0 - 7.0 * c] }));
+        geometry["rotationDeg"] = json!(turn);
+        geometry["courtyard"] = courtyard;
+        let (doc, sources) = system(&[("a", on), ("b", board([50.0, 30.0], "top", false))], &[]);
+        let link = json!({ "a": { "occ": "a", "conn": "J1" }, "b": { "occ": "b", "conn": "J1" } });
+        seats(&doc, &sources, &link)[0].clone()
+    };
+    let lying = json!({ "minMm": [-2.0, -8.0], "maxMm": [4.0, 6.0] });
+    let pads = seat("top", 0.0, Value::Null);
+    assert_eq!(pads["source"], "pads");
+    // Its pads reach from 0 to 5: 8 mm of body below them and 1 above.
+    for (side, turn, out) in [
+        ("top", 0.0, [0.0, -1.0]),
+        ("top", 90.0, [1.0, 0.0]),
+        ("bottom", 180.0, [0.0, 1.0]),
+    ] {
+        let found = seat(side, turn, lying.clone());
+        assert_eq!(found["source"], "body");
+        near(&found["normal"], &[out[0], out[1], 0.0]);
+        let at: Vec<f64> = found["pointMm"]
+            .as_array()
+            .expect("a point")
+            .iter()
+            .filter_map(Value::as_f64)
+            .collect();
+        let ahead = (at[0] - 10.0) * out[0] + (at[1] - 20.0) * out[1];
+        assert!(
+            (ahead - 8.0).abs() < 1e-3,
+            "{at:?} is not the front of the body"
+        );
+        assert!(
+            if side == "top" {
+                at[2] > 0.8
+            } else {
+                at[2] < -0.8
+            },
+            "{at:?} is inside the board"
+        );
+    }
+    // A shroud a little off centre still stands up.
+    let upright = seat(
+        "top",
+        0.0,
+        json!({ "minMm": [-2.0, -3.0], "maxMm": [4.0, 6.0] }),
+    );
+    assert_eq!(upright["source"], "pads");
+}
+
+#[test]
 fn a_catalog_datum_says_which_way_a_right_angle_connector_faces() {
     for (side, turn, point, normal) in [
         ("top", 0.0, [10.0, 14.0, 2.8], [0.0, -1.0, 0.0]),

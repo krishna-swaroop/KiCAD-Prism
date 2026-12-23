@@ -94,6 +94,9 @@ enum SystemMappingBasis {
 
   /** The mapping the system's author set (`set-mapping`). */
   system,
+
+  /** The wires of the harness that carries a link nobody gave a mapping. */
+  wires,
 }
 
 /** How an authored mapping joins pins. */
@@ -1050,6 +1053,9 @@ enum SystemSeatSource {
 
   /** Someone marked it on its shape. */
   marked,
+
+  /** Its footprint: the body lies to one side of its contacts, and opens that way along the board. */
+  body,
 
   /** The middle of its pads; it is taken to face out of its side of the board. */
   pads,
