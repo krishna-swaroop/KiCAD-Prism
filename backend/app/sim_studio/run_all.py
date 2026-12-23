@@ -28,6 +28,8 @@ class Plan:
 def _blocked(answer: Answer, readiness: SetupReadiness) -> tuple[list[str], bool]:
     """The missing facts without which the analysis cannot answer, and whether any subject of it is blocked."""
 
+    if answer.question == "converter-layout":
+        return [], False  # it names only the converters whose loop can be solved
     asked = next((item for item in readiness.questions if item.question == answer.question), None)
     needed = {fact.key for fact in readiness.missing
               if any(need.question == answer.question and need.need == "answer" for need in fact.needed_for)}

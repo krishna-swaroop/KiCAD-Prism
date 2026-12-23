@@ -3,7 +3,8 @@
 Per rail with loads: an impedance check (``pi-ac``, ``z-<rail>``) and, on
 its extraction, capacitor proposals (``decoupling``, ``caps-<rail>``) and the
 droop (``pdn-transient``, ``droop-<rail>``). With a thermal environment: one
-``thermal`` analysis naming the first ``dc-drop`` analysis.
+``thermal`` analysis naming the first ``dc-drop`` analysis. With switching
+converters: one ``loop-inductance`` analysis naming those whose loop can close.
 
 The tree's loads and converter inputs on a rail are that rail's impedance
 loads, when the board has their part's pads on the rail and the reference (a
@@ -19,10 +20,10 @@ from __future__ import annotations
 from typing import Any, Iterable, Mapping
 
 from app.sim_studio.board_facts import BoardFacts, split_pin_ref, split_ref
-from app.sim_studio.models import SimSetup
+from app.sim_studio.models import Converter, SimSetup
 from app.sim_studio.pi_validation import DEFAULT_REFERENCE, part_nets
 
-IMPEDANCE, DECOUPLING, DROOP, THERMAL = "z-", "caps-", "droop-", "thermal"
+IMPEDANCE, DECOUPLING, DROOP, THERMAL, LOOPS = "z-", "caps-", "droop-", "thermal", "loops"
 
 #: What a user may set on each derived kind, kept when it is derived again.
 _KEPT = {
@@ -30,6 +31,7 @@ _KEPT = {
     "decoupling": ("settings",),
     "pdn-transient": ("stimuli", "settings"),
     "thermal": ("heat_sources", "settings"),
+    "loop-inductance": ("region", "frequencies", "settings"),
 }
 
 
@@ -98,6 +100,14 @@ def _impedance(setup: SimSetup, rail_id: str, before: Mapping[str, Any], ports: 
     }
 
 
+def loop_closes(setup: SimSetup, converter: Converter, facts: BoardFacts | None) -> bool:
+    """Whether a converter's input says where its current returns: pins on one net. Without that the engine refuses the whole run."""
+
+    pins = next((terminal.reference for terminal in setup.terminals if terminal.id == converter.input_terminal), [])
+    nets = {facts.pad_nets.get(pin.partition(":")[2]) for pin in pins} if facts else set()
+    return bool(pins) and len(nets) <= 1
+
+
 def _kept_from(before: Mapping[str, Any], kind: str) -> dict[str, Any]:
     return {key: before[key] for key in _KEPT[kind] if before.get(key)}
 
@@ -121,16 +131,19 @@ def _fresh(setup: SimSetup, before: Mapping[str, Mapping[str, Any]], ports: Port
                 yield {"id": own, "kind": kind, "impedance": impedance["id"]} | _kept_from(old, kind)
     if setup.thermal_environment:
         yield {"id": THERMAL, "kind": "thermal", **({"dc": dc} if dc else {})} | _kept_from(before.get(THERMAL, {}), "thermal")
+    looped = [converter.id for converter in setup.converters if converter.kind != "linear" and loop_closes(setup, converter, ports.facts)]
+    if looped:
+        yield {"id": LOOPS, "kind": "loop-inductance", "converters": looped} | _kept_from(before.get(LOOPS, {}), "loop-inductance")
 
 
 def derived_ids(setup: SimSetup) -> dict[str, str]:
-    """Id -> kind of every analysis the tree's rails could give rise to."""
+    """Id -> kind of every analysis the tree could give rise to."""
 
     return {
         analysis_id(prefix, rail.id): kind
         for rail in setup.rails
         for prefix, kind in ((IMPEDANCE, "pi-ac"), (DECOUPLING, "decoupling"), (DROOP, "pdn-transient"))
-    } | {THERMAL: "thermal"}
+    } | {THERMAL: "thermal", LOOPS: "loop-inductance"}
 
 
 def _stale(item: Mapping[str, Any], rails: set[str]) -> bool:

@@ -18,6 +18,8 @@ Summary = Mapping[str, Any]
 #: The engines' word for a verdict nobody could give.
 _VERDICTS: dict[Any, Verdict] = {"pass": "pass", "fail": "fail"}
 
+#: Not a gap anybody can fill: nothing on the tree, or in a datasheet, says how large a loop may be.
+NO_LIMIT = "Solved. A loop's inductance has no limit to be judged by."
 OLD_RESULT = "This run was made before Prism judged DC drop. Run it again."
 
 
@@ -33,6 +35,8 @@ class Subject:
     loads: tuple[str, ...] = ()
     #: The part's component reference.
     component: Optional[str] = None
+    #: The id of the converter whose loops are asked about.
+    converter: Optional[str] = None
 
 
 @dataclass
@@ -237,6 +241,13 @@ def _thermal(summary: Summary, document: Mapping[str, Any], subject: Subject) ->
     return tally.judgement()
 
 
+def _converter_layout(summary: Summary, subject: Subject) -> Judgement:
+    """Never a verdict: whether the converter's loop was solved, or why nothing is known of it."""
+
+    solved = any(item.get("converter") == subject.converter for item in summary.get("converters") or [])
+    return Judgement(reason=NO_LIMIT if solved else "The run did not solve this converter's loop.")
+
+
 def judge(summary: Summary, analysis: Mapping[str, Any], document: Mapping[str, Any], subject: Subject) -> Judgement:
     """The verdict of one succeeded result; ``document`` is the setup it ran."""
 
@@ -249,5 +260,7 @@ def judge(summary: Summary, analysis: Mapping[str, Any], document: Mapping[str, 
         return _decoupling(summary, analysis, subject)
     if kind == "pdn-transient":
         return _droop(summary, analysis, subject)
+    if kind == "loop-inductance":
+        return _converter_layout(summary, subject)
     return _thermal(summary, document, subject)
 

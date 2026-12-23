@@ -155,15 +155,7 @@ class _Reader:
                 if source["rail"] in ids:
                     self.put(f"sources/{source['id']}/pins", self.pins(source["terminal"]))
                     self.take("sources", source, ("component",))
-        here = self.parts_on({split_ref(rail["net"])[1] for rail in rails}, named)
-        for ref, item in (self.document.get("components") or {}).items():
-            if not here(ref):
-                continue
-            model = item.get("model") or {}
-            kept = {name: model[name] for name in ("ac", "derating", "file_sha256") if model.get(name)}
-            if item.get("source") == "ignored":
-                kept["ignored"] = True
-            self.put(f"components/{ref}/model", kept or None)
+        self._models(self.parts_on({split_ref(rail["net"])[1] for rail in rails}, named))
 
     def _impedance_named(self, analysis: Mapping[str, Any]) -> list[str]:
         """The facts of the impedance check an analysis works on; the rails it covers."""
@@ -214,9 +206,47 @@ class _Reader:
                 self.put(f"part_facts/{ref}/{name}", item.get(name))
 
 
+    def loops(self, analysis: Mapping[str, Any]) -> None:
+        """Each converter's loop: its part and nets, how fast it switches, and the capacitors that can carry it."""
+
+        self.common(analysis)
+        own = f"analyses/{analysis['id']}"
+        for name in ("region", "frequencies", "switching_frequency_hz"):
+            self.put(f"{own}/{name}", analysis.get(name))
+        named = set(analysis.get("converters") or [])
+        self.put(f"{own}/converters", sorted(named))
+        nets: set[str] = set()
+        parts: set[str] = set()
+        for converter in self.document.get("converters") or []:
+            if converter["id"] not in named:
+                continue
+            self.take("converters", converter, ("component", "kind", "input_rail", "output_source", "switching_hz"))
+            self.put(f"converters/{converter['id']}/pins", self.pins(converter["input_terminal"]))
+            parts.add(split_ref(converter["component"])[1])
+            source = self.sources.get(converter["output_source"]) or {}
+            if source:
+                self.put(f"sources/{source['id']}/pins", self.pins(source["terminal"]))
+            for ident in (converter["input_rail"], source.get("rail")):
+                if ident in self.rails:
+                    # The voltage is the bias on the loop's capacitors.
+                    self.take("rails", self.rails[ident], ("net", "voltage_v"))
+                    nets.add(split_ref(self.rails[ident]["net"])[1])
+        self._models(self.parts_on(nets, parts))
+
+    def _models(self, here: Callable[[str], bool]) -> None:
+        for ref, item in (self.document.get("components") or {}).items():
+            if not here(ref):
+                continue
+            model = item.get("model") or {}
+            kept = {name: model[name] for name in ("ac", "derating", "file_sha256") if model.get(name)}
+            if item.get("source") == "ignored":
+                kept["ignored"] = True
+            self.put(f"components/{ref}/model", kept or None)
+
+
 _KINDS: dict[str, Callable[[_Reader, Mapping[str, Any]], None]] = {
     "dc-drop": _Reader.dc_drop, "pi-ac": _Reader.impedance, "decoupling": _Reader.decoupling,
-    "pdn-transient": _Reader.droop, "thermal": _Reader.thermal,
+    "pdn-transient": _Reader.droop, "thermal": _Reader.thermal, "loop-inductance": _Reader.loops,
 }
 
 
@@ -253,7 +283,7 @@ _FIELDS = {
     "model": "model", "dc": "resistance", "dissipation_w": "heat", "thermal": "thermal model", "max_junction_c": "junction limit",
     "max_case_c": "case limit", "max_ripple_current_a": "ripple current rating", "max_voltage_v": "voltage rating",
     "max_current_a": "current rating", "settings": "settings",
-    "vrm": "regulator", "vrm_terminal": "regulator pins", "component": "part",
+    "vrm": "regulator", "vrm_terminal": "regulator pins", "converters": "converters", "frequencies": "frequencies", "component": "part",
 }
 _OWNERS = {
     "rails": "Rail", "loads": "Load", "sources": "Source", "converters": "Converter", "components": "", "part_facts": "",

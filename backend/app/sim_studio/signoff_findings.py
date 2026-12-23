@@ -61,7 +61,7 @@ def _impedance_text(item: Mapping[str, Any], names: Mapping[str, str]) -> str:
 
 
 #: Findings about a set of parts: the same problem when the set grows by one.
-_ABOUT_SETS = frozenset({"idle-capacitors", "parts-without-model", "no-set-found"})
+_ABOUT_SETS = frozenset({"idle-capacitor", "idle-capacitors", "parts-without-model", "no-set-found"})
 
 
 def _objects_key(item: Mapping[str, Any]) -> str:
@@ -72,6 +72,16 @@ def _objects_key(item: Mapping[str, Any]) -> str:
     return "+".join([*named, layer])
 
 
+def _converter_of(summary: Mapping[str, Any], item: Mapping[str, Any], converters: Mapping[str, tuple[str, str]]) -> str | None:
+    """The converter a loop finding is about. It names the converter's part, or only capacitors, which two loops can share."""
+
+    named = set(item.get("objects") or [])
+    own = [ident for ident, (component, _rail) in converters.items() if component in named]
+    loops = {loop["converter"] for loop in summary.get("converters") or []
+             if named & {capacitor["component"] for capacitor in loop.get("capacitors") or []}}
+    return own[0] if own else loops.pop() if len(loops) == 1 else None
+
+
 def summary_findings(summary: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     if summary.get("kind") == "dc-drop":
         return list((summary.get("checks") or {}).get("findings") or [])
@@ -79,9 +89,10 @@ def summary_findings(summary: Mapping[str, Any]) -> list[Mapping[str, Any]]:
 
 
 def read(summary: Mapping[str, Any], analysis: Mapping[str, Any], run_id: str, rail_nets: Mapping[str, str], load_parts: Mapping[str, str],
-         stale: bool) -> list[SignoffFinding]:
+         stale: bool, converters: Mapping[str, tuple[str, str]] | None = None) -> list[SignoffFinding]:
     """One result's findings; ``rail_nets`` is rail id to net reference, for findings that only name copper;
-    ``load_parts`` is load id to component, because another revision's tree may choose other ids."""
+    ``load_parts`` is load id to component, because another revision's tree may choose other ids;
+    ``converters`` is converter id to its component and input rail."""
 
     question = QUESTION_OF[str(summary["kind"])]
     parts = {**load_parts, **{load["id"]: load["part"] for load in summary.get("loads") or [] if load.get("id") and load.get("part")}}
@@ -102,13 +113,15 @@ def read(summary: Mapping[str, Any], analysis: Mapping[str, Any], run_id: str, r
             # Decoupling states the margin itself as the value, the limit being its guard.
             margin = fields["value"] - fields.get("limit", 0.0)
             fields |= {"margin_db": margin, "margin_pct": share_of_db(margin)}
+        if summary["kind"] == "loop-inductance" and (ident := _converter_of(summary, item, converters or {})) and ident in (converters or {}):
+            fields |= {"load": ident, "rail": (converters or {})[ident][1]}
         if not fields.get("rail"):
             rails = analysis.get("rails") or []
             named = [rail_of_net[name] for name in item.get("objects") or [] if name in rail_of_net]
             fields["rail"] = load_rails.get(item.get("load")) or (named[0] if named else rails[0] if len(rails) == 1 and summary["kind"] != "dc-drop" else None)
         severity = str(item.get("severity"))
         base = "|".join((question, str(item.get("kind")), str(rail_nets.get(fields["rail"] or "", fields["rail"] or "")),
-                         str(parts.get(item.get("load") or "", item.get("load") or "")), _objects_key(item)))
+                         str(parts.get(fields.get("load") or "", fields.get("load") or "")), _objects_key(item)))
         seen[base] += 1
         out.append(SignoffFinding(
             id=f"{run_id}:{position}", key=base if seen[base] == 1 else f"{base}#{seen[base]}", question=question,
