@@ -3,6 +3,7 @@ import { fetchJson } from "@/lib/api";
 import type { PrismAnalyticOverlay, PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 import { packGrid, packNets, packOf, packRange, packValues, type PackGrid, type QuantityPack } from "./quantity-pack";
+import type { DcChecks } from "./suite/summaries";
 import type { SimRun, SimSetup } from "./types";
 
 export const runBase = (projectId: string, runId: string) =>
@@ -84,7 +85,8 @@ export function packOverlay(pack: QuantityPack, net: string | null): LoadedOverl
             quantity, units, range, count: pack.header.items?.count ?? 0,
         };
     }
-    const range = quantity === "voltage_v" ? loaded.range : clippedRange(loaded.grid.slices);
+    // A level is read against its own span; a magnitude from zero.
+    const range = quantity === "voltage_v" || quantity === "temperature_c" ? loaded.range : clippedRange(loaded.grid.slices);
     return {
         overlay: { kind: "field_grid", quantity, units, grid: loaded.grid, range, ...(values ? { values } : {}) },
         quantity, units, range, count: loaded.count,
@@ -151,6 +153,8 @@ export interface RunResult {
         max_current_density_a_per_m2?: number;
         probes: { probe: string; voltage_v: number }[];
         nets?: { net: string; copper_loss_w: number; max_current_density_a_per_m2: number }[];
+        /** Verdicts against the tree's limits; absent from older engines' results. */
+        checks?: DcChecks;
     };
     realization?: RunRealization;
     artifacts: ResultArtifact[];

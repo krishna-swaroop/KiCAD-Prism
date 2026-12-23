@@ -8,7 +8,9 @@ export interface PiLoadSummary {
     target?: string;
     worst_margin_db?: number;
     worst_f_hz?: number;
-    verdict?: "pass" | "fail";
+    verdict?: "pass" | "fail" | "unjudged";
+    /** The target the power tree gave it, when that is what it was judged against. */
+    tree_target?: { z_ohm: number; f_max_hz: number };
 }
 
 export interface PiPartSummary {
@@ -48,6 +50,7 @@ export interface PiFinding {
     limit_ohm?: number;
     margin_db?: number;
     objects: string[];
+    fixes?: { kind: string; site: string; predicted_margin_db?: number }[];
 }
 
 export interface PiAcSummary {
@@ -63,7 +66,7 @@ export interface PiAcSummary {
     field?: { ports: { port: string; v_re: number; v_im: number; i_re: number; i_im: number }[] };
 }
 
-interface SeriesField {
+export interface SeriesField {
     id: string;
     refs?: string[];
     axes: { name: string; values: number[] }[];
@@ -82,10 +85,17 @@ export interface Curve {
     z: number[];
 }
 
-/** The load's curve: `""` with parts, `"bare"` the board alone, `"nominal"` without derating. */
-export function loadCurve(result: PiResult, load: string, kind: "" | "bare" | "nominal" = ""): Curve | null {
+/** What the target of a load judged by the power tree was in the run itself. */
+export function runTarget(load: PiLoadSummary | undefined): ImpedanceTarget | null {
+    if (!load?.tree_target) return null;
+    const { z_ohm, f_max_hz } = load.tree_target;
+    return { id: `${load.id}-tree`, port: load.id, kind: "flat", z_ohm, band: { f_min_hz: 0, f_max_hz } };
+}
+
+/** The load's curve: `""` with parts, `"bare"` the board alone, `"nominal"` without derating, `"proposed"` with an optimiser's parts. */
+export function loadCurve(result: { fields?: { id: string }[] }, load: string, kind: "" | "bare" | "nominal" | "proposed" = ""): Curve | null {
     const id = kind ? `z-${load}-${kind}` : `z-${load}`;
-    const field = result.fields?.find((item) => item.id === id);
+    const field = result.fields?.find((item) => item.id === id) as SeriesField | undefined;
     if (!field) return null;
     const f = field.axes[0]?.values ?? [];
     const z = field.values.type === "complex"

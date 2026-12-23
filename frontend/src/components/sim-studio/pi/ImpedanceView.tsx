@@ -1,16 +1,5 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Loader2, Play, RefreshCw } from "lucide-react";
-import {
-    CartesianGrid,
-    Line,
-    LineChart,
-    ReferenceDot,
-    ReferenceLine,
-    ResponsiveContainer,
-    Tooltip,
-    XAxis,
-    YAxis,
-} from "recharts";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -18,17 +7,23 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { StudioTabsList, StudioTabsTrigger } from "@/components/ui/studio-tabs";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
-import { cn } from "@/lib/utils";
 
-import type { ImpedanceTarget, SimRun, SimSetup } from "../types";
+import { SERIES } from "../suite/chart-parts";
+import { FindingList } from "../suite/finding-list";
+import { factsBehind, gapsFor, loadNodes } from "../suite/gaps";
+import { ImpedanceChart, type ImpedanceSeries } from "../suite/impedance-chart";
+import { describePi } from "../suite/quantities";
+import { useAnalysisRows } from "../suite/use-analysis";
+import { MissingLinks, VerdictBadge } from "../suite/verdict";
+import type { ImpedanceTarget, MissingFact, PiAcAnalysis, SetupReadiness, SimRun, SimSetup } from "../types";
 
 import { FieldBoard } from "./field-board";
 import { PartsPanel } from "./parts-panel";
 import {
-    formatDb, formatHz, formatOhm, latestRun, loadCurve, loadTarget, piAnalyses, targetCurve, type PiFinding, type PiResult,
+    formatHz, formatOhm, loadCurve, loadTarget, piAnalyses, runTarget, type PiResult,
 } from "./pi-result";
 import { RailList, railName, type RailRow } from "./rail-list";
-import { useFieldRuns, usePiResults } from "./use-pi-run";
+import { useFieldRuns } from "./use-pi-run";
 
 export type PiViewProps = {
     projectId: string;
@@ -47,32 +42,33 @@ export type PiViewProps = {
     /** The rail (its pi-ac analysis id) both views show; null is the first. */
     rail: string | null;
     onRail: (analysisId: string) => void;
+    /** The frequency picked on the chart; other views open this one at theirs. */
+    frequency: number | null;
+    onFrequency: (hz: number | null) => void;
+    report: SetupReadiness | null;
+    onFact: (fact: MissingFact) => void;
 };
 
 type Curves = { parts: boolean; nominal: boolean; bare: boolean; target: boolean };
 
 /** Rows of the rail list: each pi-ac analysis, its newest run and that run's result. */
 export function useRailRows(projectId: string, setupId: string, setup: SimSetup, runs: SimRun[]): RailRow[] {
-    const analyses = piAnalyses(setup);
-    const latest = analyses.map((analysis) => latestRun(runs, setupId, analysis.id));
-    const shown = latest.map((run) => (run?.status === "succeeded" ? run : runs.find((item) =>
-        item.setup_id === setupId && item.analysis_id === run?.analysis_id && !item.parent_run_id && item.status === "succeeded") ?? null));
-    const results = usePiResults(projectId, shown);
-    return analyses.map((analysis, k) => ({ analysis, run: latest[k], result: shown[k] ? results[shown[k]!.run_id] ?? null : null }));
+    return useAnalysisRows<PiAcAnalysis, PiResult>(projectId, setupId, piAnalyses(setup), runs);
 }
 
 /** Each rail's impedance at its loads against their targets, the parts behind it, and the board at one frequency. */
 export function ImpedanceView(props: PiViewProps) {
-    const { projectId, setupId, setup, runs, commit, canMutate, visible, onRefresh, onRun, running, onElement, rail, onRail } = props;
+    const { projectId, setupId, setup, runs, commit, canMutate, visible, onRefresh, onRun, running, onElement, rail, onRail, frequency, onFrequency: setFrequency, report, onFact } = props;
     const rows = useRailRows(projectId, setupId, setup, runs);
     const row = rows.find((item) => item.analysis.id === rail) ?? rows[0] ?? null;
     const [loadId, setLoadId] = useState<string | null>(null);
     const load = row?.analysis.loads.find((item) => item.id === loadId) ?? row?.analysis.loads[0] ?? null;
     const [curves, setCurves] = useState<Curves>({ parts: true, nominal: true, bare: false, target: true });
-    const [frequency, setFrequency] = useState<number | null>(null);
-    const parent = row?.result ? runs.find((run) => run.run_id === shownRunId(row, runs)) ?? null : null;
+    const parent = row?.result ? row.shown : null;
     const { fields, field } = useFieldRuns(projectId, parent, visible);
-    const target = row && load ? loadTarget(setup, row.analysis, load.id) : null;
+    const judged = row?.result?.summary.loads.find((item) => item.id === load?.id);
+    // what the run was judged against, else what the tree gives now
+    const target = row && load ? runTarget(judged) ?? loadTarget(setup, row.analysis, load.id) : null;
 
     if (!rows.length) {
         return (
@@ -89,7 +85,7 @@ export function ImpedanceView(props: PiViewProps) {
     const boardHz = frequency ?? worst?.at_hz ?? null;
     return (
         <div className="flex min-h-0 flex-1">
-            <RailList setup={setup} rows={rows} selected={row?.analysis.id ?? null} onSelect={(id) => { onRail(id); setLoadId(null); setFrequency(null); }} show="margin" />
+            <RailList setup={setup} rows={rows} selected={row?.analysis.id ?? null} onSelect={(id) => { onRail(id); setLoadId(null); }} show="margin" />
             <div className="flex min-w-0 flex-1 flex-col">
                 <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-1 text-xs">
                     <span className="font-semibold">{row ? railName(setup, row.analysis) : ""}</span>
@@ -108,6 +104,8 @@ export function ImpedanceView(props: PiViewProps) {
                             {label}
                         </Label>
                     ))}
+                    {judged && <VerdictBadge verdict={judged.verdict ?? "unjudged"} />}
+                    {judged && row && !judged.verdict?.match(/pass|fail/) && <MissingLinks onFact={onFact} facts={gapsFor(report, "impedance", loadNodes(setup, judged))} />}
                     <span className="ml-auto" />
                     <Button variant="ghost" size="icon" className="size-7" disabled={!canMutate} onClick={() => void onRefresh()}
                         title="Impedance checks from the tree" aria-label="Impedance checks from the tree">
@@ -126,11 +124,13 @@ export function ImpedanceView(props: PiViewProps) {
                 </div>
                 <div className="min-h-0 flex-[3]">
                     {result && load ? (
-                        <ImpedanceChart result={result} load={load.id} target={target} curves={curves} frequency={frequency}
-                            findings={result.summary.findings.filter((item) => item.load === load.id)} onFrequency={setFrequency} />
+                        <ImpedanceChart series={curvesOf(result, load.id, curves)} target={curves.target ? target : null} frequency={frequency}
+                            pins={result.summary.findings.flatMap((item) => (item.load === load.id && item.at_hz && item.value_ohm
+                                ? [{ hz: item.at_hz, ohm: item.value_ohm, tone: item.severity === "fail" ? "fail" as const : "warn" as const, label: describePi(item).text }] : []))}
+                            onFrequency={setFrequency} />
                     ) : (
                         <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-                            {row?.run?.status === "failed" ? row.run.message ?? "Failed" : row?.run ? <Loader2 className="size-5 animate-spin" /> : "Not run"}
+                            {row?.run?.status === "failed" ? row.run.message ?? "Failed" : row?.run && row.run.status !== "cancelled" ? <Loader2 className="size-5 animate-spin" /> : "Not run"}
                         </div>
                     )}
                 </div>
@@ -144,18 +144,21 @@ export function ImpedanceView(props: PiViewProps) {
                 </div>
             </div>
             <aside className="flex w-80 shrink-0 flex-col border-l">
-                <Tabs defaultValue="parts" className="flex min-h-0 flex-1 flex-col">
+                <Tabs defaultValue="findings" className="flex min-h-0 flex-1 flex-col">
                     <StudioTabsList className="m-2">
-                        <StudioTabsTrigger value="parts">Parts</StudioTabsTrigger>
                         <StudioTabsTrigger value="findings">Findings{result ? ` ${result.summary.findings.length}` : ""}</StudioTabsTrigger>
+                        <StudioTabsTrigger value="parts">Parts</StudioTabsTrigger>
                         <StudioTabsTrigger value="target">Target</StudioTabsTrigger>
                     </StudioTabsList>
                     <TabsContent value="parts" className="min-h-0 flex-1 overflow-y-auto px-2">
                         {row && <PartsPanel projectId={projectId} setupId={setupId} setup={setup} analysisId={row.analysis.id}
                             load={load?.id ?? null} result={result} onEdit={() => onElement(`rail:${row.analysis.rails[0]}`)} />}
                     </TabsContent>
-                    <TabsContent value="findings" className="min-h-0 flex-1 overflow-y-auto px-2">
-                        {result ? <FindingList findings={result.summary.findings} onFrequency={setFrequency} /> : null}
+                    <TabsContent value="findings" className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+                        {result ? (
+                            <FindingList findings={result.summary.findings.map(describePi)} onFrequency={setFrequency} onFact={onFact}
+                                factsOf={(finding) => factsBehind(report, "impedance", finding)} />
+                        ) : null}
                     </TabsContent>
                     <TabsContent value="target" className="px-3">
                         {load && <TargetSummary target={target} own={!!load.target} onEdit={() => onElement(`load:${load.id}`)}
@@ -167,133 +170,17 @@ export function ImpedanceView(props: PiViewProps) {
     );
 }
 
-/** The run whose result a rail row shows. */
-function shownRunId(row: RailRow, runs: SimRun[]): string | null {
-    if (row.run?.status === "succeeded") return row.run.run_id;
-    return runs.find((run) => run.analysis_id === row.analysis.id && !run.parent_run_id && run.status === "succeeded")?.run_id ?? null;
-}
-
-function ImpedanceChart({ result, load, target, curves, frequency, findings, onFrequency }: {
-    result: PiResult;
-    load: string;
-    target: ImpedanceTarget | null;
-    curves: Curves;
-    frequency: number | null;
-    findings: PiFinding[];
-    onFrequency: (hz: number) => void;
-}) {
-    const chartData = useMemo(() => {
-        const withParts = loadCurve(result, load);
-        const nominal = loadCurve(result, load, "nominal");
-        const bare = loadCurve(result, load, "bare");
-        const primary = withParts ?? nominal ?? bare;
-        if (!primary) return [];
-        const limit = target && withParts ? targetCurve(target, withParts.f) : null;
-        return primary.f.map((hz, idx) => ({
-            hz,
-            parts: withParts?.z[idx] ?? null,
-            nominal: nominal?.z[idx] ?? null,
-            bare: bare?.z[idx] ?? null,
-            target: limit?.[idx] ?? null,
-        }));
-    }, [load, result, target]);
-    const pins = useMemo(
-        () => findings.filter((item) => item.at_hz && item.value_ohm),
-        [findings],
-    );
-    return (
-        <ResponsiveContainer width="100%" height="100%">
-            <LineChart
-                data={chartData}
-                margin={{ top: 16, right: 24, bottom: 24, left: 16 }}
-                onClick={(state) => {
-                    const label = state?.activeLabel;
-                    if (typeof label === "number" && Number.isFinite(label)) {
-                        onFrequency(label);
-                    }
-                }}
-            >
-                <CartesianGrid stroke="hsl(var(--border))" strokeOpacity={0.5} />
-                <XAxis
-                    dataKey="hz"
-                    type="number"
-                    scale="log"
-                    domain={["auto", "auto"]}
-                    tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }}
-                    tickFormatter={(v: number) => formatHz(v)}
-                />
-                <YAxis
-                    scale="log"
-                    domain={["auto", "auto"]}
-                    tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }}
-                    tickFormatter={(v: number) => formatOhm(v)}
-                />
-                <Tooltip
-                    contentStyle={{
-                        backgroundColor: "hsl(var(--card))",
-                        border: "1px solid hsl(var(--border))",
-                        borderRadius: "6px",
-                        color: "hsl(var(--foreground))",
-                        fontSize: "12px",
-                    }}
-                    labelFormatter={(hz) => formatHz(Number(hz))}
-                    formatter={(value) => (typeof value === "number" ? formatOhm(value) : "")}
-                />
-                {curves.bare ? (
-                    <Line type="monotone" dataKey="bare" name="Bare board" stroke="hsl(var(--warning))" strokeWidth={2} strokeDasharray="4 4" dot={false} isAnimationActive={false} />
-                ) : null}
-                {curves.nominal ? (
-                    <Line type="monotone" dataKey="nominal" name="Without derating" stroke="hsl(var(--success))" strokeWidth={2} dot={false} isAnimationActive={false} />
-                ) : null}
-                {curves.parts ? (
-                    <Line type="monotone" dataKey="parts" name="With parts" stroke="hsl(var(--primary))" strokeWidth={2} dot={false} isAnimationActive={false} />
-                ) : null}
-                {curves.target && target ? (
-                    <Line type="monotone" dataKey="target" name="Target" stroke="hsl(var(--destructive))" strokeWidth={1.5} strokeDasharray="4 4" dot={false} isAnimationActive={false} />
-                ) : null}
-                {frequency !== null ? (
-                    <ReferenceLine
-                        x={frequency}
-                        stroke="hsl(var(--muted-foreground))"
-                        label={{ value: formatHz(frequency), position: "insideTopRight", fill: "hsl(var(--muted-foreground))", fontSize: 11 }}
-                    />
-                ) : null}
-                {pins.map((item, k) => (
-                    <ReferenceDot
-                        key={`${item.kind}:${item.at_hz}:${k}`}
-                        x={item.at_hz!}
-                        y={item.value_ohm!}
-                        r={5}
-                        fill={item.severity === "fail" ? "hsl(var(--destructive))" : "hsl(var(--warning))"}
-                        stroke="hsl(var(--background))"
-                        onClick={() => item.at_hz && onFrequency(item.at_hz)}
-                    />
-                ))}
-            </LineChart>
-        </ResponsiveContainer>
-    );
-}
-
-function FindingList({ findings, onFrequency }: { findings: PiFinding[]; onFrequency: (hz: number) => void }) {
-    return (
-        <ol className="space-y-1 text-xs">
-            {findings.map((item, k) => (
-                <li key={`${item.kind}:${item.at_hz}:${item.objects.join(",")}`}>
-                    <button type="button" className="flex w-full gap-2 rounded px-2 py-1.5 text-left hover:bg-muted" disabled={!item.at_hz}
-                        onClick={() => item.at_hz && onFrequency(item.at_hz)}>
-                        <span className={cn("tabular-nums", item.severity === "fail" ? "text-destructive" : "text-warning")}>{k + 1}</span>
-                        <span className="min-w-0 flex-1">
-                            <span className="font-medium">{item.kind.replace(/_/g, " ")}</span>{" "}
-                            <span className="font-mono text-muted-foreground">{item.objects.join(", ")}</span>
-                        </span>
-                        <span className="shrink-0 tabular-nums text-muted-foreground">
-                            {item.at_hz ? formatHz(item.at_hz) : ""}{item.margin_db !== undefined ? ` · ${formatDb(item.margin_db)}` : ""}
-                        </span>
-                    </button>
-                </li>
-            ))}
-        </ol>
-    );
+/** The load's curves that are switched on and that the run wrote. */
+function curvesOf(result: PiResult, load: string, shown: Curves): ImpedanceSeries[] {
+    const all: [keyof Curves, "" | "nominal" | "bare", Omit<ImpedanceSeries, "curve">][] = [
+        ["parts", "", { key: "parts", name: "With parts", color: SERIES.board }],
+        ["nominal", "nominal", { key: "nominal", name: "Without derating", color: SERIES.other }],
+        ["bare", "bare", { key: "bare", name: "Bare board", color: SERIES.quiet, dash: "2 3" }],
+    ];
+    return all.flatMap(([key, kind, look]) => {
+        const curve = shown[key] ? loadCurve(result, load, kind) : null;
+        return curve ? [{ ...look, curve }] : [];
+    });
 }
 
 /** The limit a load is judged against, and where it is set. */

@@ -129,6 +129,8 @@ export interface PrismInsetView {
 export interface PrismSemanticViewerCommon {
     /** Where a world point (metres, the viewer's frame) appears on screen in client px; null off screen. */
     projectPoint(point: [number, number, number], occurrenceKey?: string): { x: number; y: number } | null;
+    /** The screen point (client px) of a part, by its reference; null off screen. */
+    projectComponent?(reference: string): { x: number; y: number } | null;
     /** Safe before ready and after reloads: the last selection is replayed on the next board mount. */
     setSelection(selection: PrismRendererSelection | null): void;
     resize(): void;

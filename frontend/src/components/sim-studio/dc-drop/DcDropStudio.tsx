@@ -29,6 +29,9 @@ import { addElement, autoArrange, mergeInferred, nodeId, treeOf, type TreeState 
 import { NO_CANDIDATES, type Candidates } from "./candidates";
 import { boardIndex, candidatesFor, semanticIndexFor, createSetup, loadTree, saveTree, type StudioTab, type TreeRecord } from "./power-tree-session";
 import { ResultsView } from "./results/ResultsView";
+import { DecouplingView } from "../decoupling/DecouplingView";
+import { DroopView } from "../droop/DroopView";
+import { ThermalView } from "../thermal/ThermalView";
 import { ImpedanceView } from "../pi/ImpedanceView";
 import { NoiseView } from "../pi/NoiseView";
 import { FactProvider, type FactEditing, type FactFocus } from "./fact-context";
@@ -68,6 +71,7 @@ export type StudioProps = {
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const ignorePollError = () => undefined;
 const EMPTY_BOARD = new BoardIndex(null);
+const SUITE_VIEWS = { decoupling: DecouplingView, droop: DroopView, thermal: ThermalView };
 const SETTLED: Promise<unknown> = Promise.resolve();
 
 type Checked = { report: SetupReport; revision: number };
@@ -354,7 +358,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
         }
     };
 
-    const readiness = useReadiness(projectId, record?.setup_id ?? null, record?.revision, boardCommit, active && tab === "setup");
+    const readiness = useReadiness(projectId, record?.setup_id ?? null, record?.revision, boardCommit, active);
     const { report } = readiness;
     const gaps = useMemo(() => gapsByNode(report), [report]);
     const missing = useMemo(() => missingKeys(report), [report]);
@@ -396,6 +400,8 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
     }, [projectId]);
     const [submitting, setSubmitting] = useState(false);
     const [piRail, setPiRail] = useState<string | null>(null);
+    const [piHz, setPiHz] = useState<number | null>(null);
+    const showRail = (analysisId: string) => { setPiRail(analysisId); setPiHz(null); };
     const runAnalysis = useCallback(async (analysisId: string) => {
         setSubmitting(true);
         try {
@@ -422,7 +428,8 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
     const shownRun = setupRuns.find((run) => run.run_id === viewedRun) ?? null;
 
     return (
-        <div className="flex h-full min-h-0 flex-col">
+        // the dark theme's red is a fill, too dark for the text, icons and marks of a failed check
+        <div className="flex h-full min-h-0 flex-col dark:[--destructive:0_84%_60%]">
             <header className="flex h-11 shrink-0 items-center gap-1.5 overflow-hidden border-b px-2">
                 <Button variant="ghost" size="icon" className="size-8 shrink-0" onClick={onBack} title="All simulations" aria-label="All simulations">
                     <ArrowLeft className="size-4" aria-hidden />
@@ -440,8 +447,9 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                         </StudioTabsTrigger>
                         <StudioTabsTrigger value="impedance">Impedance</StudioTabsTrigger>
                         <StudioTabsTrigger value="noise">Plane noise</StudioTabsTrigger>
-                        <StudioTabsTrigger value="droop" disabled title="Needs load steps">Droop</StudioTabsTrigger>
-                        <StudioTabsTrigger value="thermal" disabled title="Needs heat sources">Thermal</StudioTabsTrigger>
+                        <StudioTabsTrigger value="decoupling">Decoupling</StudioTabsTrigger>
+                        <StudioTabsTrigger value="droop">Droop</StudioTabsTrigger>
+                        <StudioTabsTrigger value="thermal">Thermal</StudioTabsTrigger>
                     </StudioTabsList>
                 </Tabs>
                 {tab === "results" && <RunSwitcher runs={setupRuns} current={shownRun} onPick={setViewedRun} />}
@@ -508,7 +516,16 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                     return (
                         <View projectId={projectId} setupId={record.setup_id} setup={record.setup} runs={allSetupRuns} commit={boardCommit}
                             canMutate={canMutate} visible={active} onRefresh={refreshImpedance} onRun={runAnalysis}
-                            running={submitting} rail={piRail} onRail={setPiRail} onElement={(node) => { onTabChange("setup"); selectNodes([node]); }} />
+                            running={submitting} rail={piRail} onRail={showRail} frequency={piHz} onFrequency={setPiHz} report={report} onFact={openFact} onElement={(node) => { onTabChange("setup"); selectNodes([node]); }} />
+                    );
+                })()}
+                {(tab === "decoupling" || tab === "droop" || tab === "thermal") && record && (() => {
+                    const View = SUITE_VIEWS[tab];
+                    return (
+                        <View projectId={projectId} setupId={record.setup_id} setup={record.setup} revision={record.revision} runs={allSetupRuns} commit={boardCommit}
+                            canMutate={canMutate} visible={active} report={report} onFact={openFact} onSetup={editSetup} onRefresh={refreshImpedance}
+                            onRun={runAnalysis} running={submitting} rail={piRail} onRail={showRail}
+                            onImpedance={(analysisId, hz) => { setPiRail(analysisId); setPiHz(hz); onTabChange("impedance"); }} />
                     );
                 })()}
                 {/* Results stay mounted once opened (hidden on Setup), so switching tabs keeps the
@@ -517,7 +534,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                     <div className={cn("flex min-h-0 flex-1 flex-col", tab !== "results" && "hidden")}>
                         {shownRun?.status === "succeeded"
                             ? <ResultsView key={shownRun.run_id} projectId={projectId} run={shownRun} canMutate={canMutate} onViewer={setResultsViewer}
-                                visible={tab === "results"} />
+                                visible={tab === "results"} report={report} onFact={openFact} />
                             : shownRun?.status === "failed" || shownRun?.status === "cancelled"
                                 ? <FailedRun run={shownRun} onSetup={() => onTabChange("setup")} />
                                 : <NoResult runs={setupRuns} />}

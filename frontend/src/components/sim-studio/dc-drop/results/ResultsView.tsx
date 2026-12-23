@@ -6,10 +6,13 @@ import { fetchJson } from "@/lib/api";
 import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 import { runBase, useRunOverlay, type RunResult } from "../../run-overlay";
-import type { SimRun, SimSetup } from "../../types";
+import type { ShownFinding } from "../../suite/quantities";
+import type { MissingFact, SetupReadiness, SimRun, SimSetup } from "../../types";
 import { useViewerBoard, useViewerReady } from "../../viewer-board";
 
 import { BoardPane, type BoardState, type ProfilePoint } from "./board-pane";
+import { checkMarkers, leaf, markOf, spotId, viaId } from "./checks-model";
+import { ChecksPanel } from "./checks-panel";
 import { Drawer, type DrawerTab } from "./drawer";
 import { buildResultsModel } from "./results-model";
 import { SidePanel, type Focus } from "./side-panel";
@@ -41,13 +44,16 @@ type Props = {
     onViewer?: (viewer: PrismSemanticViewerElement | null) => void;
     /** False while kept mounted behind another tab: no keys or probes. */
     visible?: boolean;
+    /** What the tree lacks, for the loads nothing judged, and how to open such a fact. */
+    report: SetupReadiness | null;
+    onFact: (fact: MissingFact) => void;
 };
 
 /**
  * One run's results: the board under its toolbar, a side panel
  * that suits the setup's shape, and an analysis drawer below.
  */
-export function ResultsView({ projectId, run, canMutate, onViewer, visible = true }: Props) {
+export function ResultsView({ projectId, run, canMutate, onViewer, visible = true, report, onFact }: Props) {
     const [data, setData] = useState<{ result: RunResult; setup: SimSetup } | null>(null);
     const [failed, setFailed] = useState<string | null>(null);
     useEffect(() => {
@@ -92,6 +98,26 @@ export function ResultsView({ projectId, run, canMutate, onViewer, visible = tru
         if (target.component) viewer?.setSelection?.({ reference: target.component });
     }, [changeBoard, overlay, viewer]);
 
+    const [mark, setMark] = useState<string | null>(null);
+    const checks = model?.checks ?? null;
+    const markers = useMemo(() => (checks ? checkMarkers(checks, mark) : []), [checks, mark]);
+    const showMark = useCallback((id: string) => {
+        setMark(id);
+        const spot = checks?.hot_spots.find((_, k) => spotId(k) === id);
+        const via = checks?.vias.find((item) => viaId(item.operation_index) === id);
+        if (spot) changeBoard({ net: leaf(spot.net), quantity: "current_density_a_per_m2" });
+        else if (via) changeBoard({ net: leaf(via.net) });
+    }, [changeBoard, checks]);
+    const showFinding = useCallback((finding: ShownFinding) => {
+        const id = checks && markOf(checks, finding);
+        if (id) showMark(id);
+        else if (finding.objects[0]) {
+            const name = leaf(finding.objects[0]);
+            const nets = overlay.phase === "ready" ? overlay.fieldNets : [];
+            focus(nets.includes(name) ? { net: name } : { component: name.split(".")[0] });
+        }
+    }, [checks, focus, overlay, showMark]);
+
     const [height, setHeight] = useState(storedHeight);
     const drag = useRef<{ y: number; h: number } | null>(null);
     const onDrag = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -125,11 +151,16 @@ export function ResultsView({ projectId, run, canMutate, onViewer, visible = tru
                         attachViewer={registerViewer}
                         pack={pack}
                         overlay={overlay}
+                        markers={markers}
+                        mark={mark}
+                        onMark={showMark}
                     />
                 </div>
                 <ResizablePanel side="left" storageKey="prism.sim.dc.results-side" defaultWidth={380} minWidth={280} maxWidth={720}
                     aria-label="Result summary" className="border-l">
-                    <SidePanel model={model} onFocus={focus} />
+                    <SidePanel model={model} onFocus={focus} checks={checks && (
+                        <ChecksPanel checks={checks} setup={data.setup} report={report} onFact={onFact} onFocus={focus} onShow={showFinding} />
+                    )} />
                 </ResizablePanel>
             </div>
             {open ? (
@@ -159,6 +190,9 @@ export function ResultsView({ projectId, run, canMutate, onViewer, visible = tru
                     quantity={board.quantity}
                     profilePoints={points}
                     onFocus={focus}
+                    setup={data.setup}
+                    mark={mark}
+                    onMark={showMark}
                 />
             </div>
         </div>

@@ -1,4 +1,5 @@
 import type { RunResult } from "../../run-overlay";
+import type { DcChecks, Verdict } from "../../suite/summaries";
 import type { SimSetup } from "../../types";
 
 import { dcAnalysis } from "../settings";
@@ -30,13 +31,17 @@ export interface LoadRow {
     budgetV?: number;
     /** Drop over budget; above 1 fails. */
     share?: number;
+    /** From the run's own checks, when it has them. */
+    verdict?: Verdict;
+    worstPin?: string;
 }
 
 export interface RailRow {
     id: string;
     net: string;
     voltageV: number;
-    budgetV: number;
+    /** Unknown when the run judged by the tree and the rail has no limit there. */
+    budgetV?: number;
     budgetFromTolerance: boolean;
     currentA: number;
     copperLossW?: number;
@@ -86,6 +91,8 @@ export interface ResultsModel {
     worst?: LoadRow;
     /** Return nets (GND) the run solved, with their loss. */
     returns: { net: string; copperLossW: number; maxJ: number }[];
+    /** Verdicts, budgets and findings; absent from results of older engines. */
+    checks: DcChecks | null;
 }
 
 type Summary = NonNullable<RunResult["summary"]>;
@@ -95,6 +102,7 @@ const refOf = (ref?: string) => (ref ? ref.slice(ref.indexOf(":") + 1) : undefin
 
 export function buildResultsModel(result: RunResult, setup: SimSetup, analysisId: string): ResultsModel {
     const summary: Summary = result.summary ?? { loads: [], sources: [], probes: [] };
+    const checks = summary.checks ?? null;
     const analysis = setup.analyses.find((item) => item.id === analysisId) ?? dcAnalysis(setup);
     const solved = new Set(analysis && "rails" in analysis ? (analysis.rails as string[]) : []);
     const nets = new Map(((summary as { nets?: NetResult[] }).nets ?? []).map((item) => [item.net, item]));
@@ -114,7 +122,10 @@ export function buildResultsModel(result: RunResult, setup: SimSetup, analysisId
         const load = setup.loads.find((entry) => entry.id === item.load);
         const railId = item.rail ?? load?.rail;
         const rail = railId ? railById.get(railId) : undefined;
-        const { budgetV } = budgetOf(railId);
+        const check = checks?.loads.find((entry) => entry.load === item.load);
+        // A run with checks judges by the tree's limits alone; one without has a default budget.
+        const budgetV = checks ? check?.limit_drop_v : budgetOf(railId).budgetV;
+        const dropV = check?.drop_v ?? item.max_drop_v;
         return {
             id: item.load,
             component: refOf(load?.component),
@@ -122,11 +133,12 @@ export function buildResultsModel(result: RunResult, setup: SimSetup, analysisId
             railNet: rail ? netLeaf(refOf(rail.net) ?? rail.net) : undefined,
             nominalV: rail?.voltage_v,
             currentA: load?.current_a,
-            dropV: item.max_drop_v,
-            supplyV: item.supply_drop_v,
-            returnV: item.return_drop_v,
+            dropV,
+            supplyV: check?.supply_drop_v ?? item.supply_drop_v,
+            returnV: check?.return_drop_v ?? item.return_drop_v,
             budgetV,
-            share: budgetV ? item.max_drop_v / budgetV : undefined,
+            share: budgetV ? dropV / budgetV : undefined,
+            ...(checks ? { verdict: check?.verdict ?? "unjudged", worstPin: refOf(check?.worst_pin) } : {}),
         };
     }).sort((a, b) => (b.share ?? 0) - (a.share ?? 0) || b.dropV - a.dropV);
 
@@ -140,7 +152,7 @@ export function buildResultsModel(result: RunResult, setup: SimSetup, analysisId
             id: rail.id,
             net: netLeaf(net),
             voltageV: rail.voltage_v,
-            budgetV: budgetV ?? rail.voltage_v * DEFAULT_BUDGET_SHARE,
+            budgetV: checks ? own[0]?.budgetV : budgetV,
             budgetFromTolerance: fromTolerance,
             currentA: setup.sources.filter((source) => source.rail === rail.id)
                 .reduce((sum, source) => sum + (sourceCurrent.get(source.id) ?? 0), 0),
@@ -206,6 +218,7 @@ export function buildResultsModel(result: RunResult, setup: SimSetup, analysisId
         peakJ: peakValue !== undefined ? { value: peakValue, net: peak?.net } : undefined,
         worst: loads[0],
         returns,
+        checks,
     };
 }
 

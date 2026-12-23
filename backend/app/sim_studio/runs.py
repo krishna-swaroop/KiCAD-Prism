@@ -157,11 +157,15 @@ def submit(
     return public({**created, "job_id": str(job["job_id"])})
 
 
+#: Analyses that answer a changed setup from the parent's stored extraction.
+WHAT_IF_KINDS = ("pi-ac", "decoupling")
+
+
 def submit_child(
     project: Any, parent_run_id: str, variant: dict[str, Any], actor: str, facts_loader: Any,
     runs: RunStore | None = None,
 ) -> dict[str, Any]:
-    """Queue a child of a succeeded pi-ac run: a field view or a what-if.
+    """Queue a child of a succeeded run: a pi-ac field view, or a pi-ac or decoupling what-if.
 
     The child runs the parent's frozen setup on the parent's board, so it hits
     the parent's extraction. A what-if applies its JSON Patch to that frozen
@@ -175,8 +179,11 @@ def submit_child(
     if parent["status"] != "succeeded" or parent.get("parent_run_id"):
         raise errors.Conflict("Only a succeeded run that is not itself a child can have children.",
                               code="sim_run_not_parent")
-    if _analysis_kind(parent["setup_document"], str(parent["analysis_id"])) != "pi-ac":
-        raise errors.Invalid("Field views and what-ifs are for pi-ac runs.", code="sim_run_not_pi_ac")
+    kind = _analysis_kind(parent["setup_document"], str(parent["analysis_id"]))
+    if "field" in variant and kind != "pi-ac":
+        raise errors.Invalid("Field views are for pi-ac runs.", code="sim_run_not_pi_ac")
+    if kind not in WHAT_IF_KINDS:
+        raise errors.Invalid("What-ifs are for pi-ac and decoupling runs.", code="sim_run_not_pi_ac")
     document = parent["setup_document"]
     if "what_if" in variant:
         document = apply_patch(document, variant["what_if"])
