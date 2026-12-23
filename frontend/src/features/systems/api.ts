@@ -71,6 +71,8 @@ export interface DocumentPatch {
   name: string;
   kind?: PatchKind;
   mounting?: Mounting;
+  /** Where half `a`'s harness plugs in, on its shape. */
+  at?: Spot;
   pinCount: number;
   /** A feed-through's; the halves of a plug and socket belong to the harnesses. */
   part?: string;
@@ -253,7 +255,9 @@ export interface EndPin {
   seal: string | null;
   plug: string | null;
 }
-export interface ViewEnd extends HarnessEnd { designator: string; name: string | null; assembly: number; pins: EndPin[]; proposedParts: ViewPart[] }
+/** Where a connector is in 3D, and what says so. */
+export interface Seat { pointMm: [number, number, number]; normal: [number, number, number]; source: "catalog" | "marked" | "pads" }
+export interface ViewEnd extends HarnessEnd { /** Null while nothing says where it is. */ at?: Seat | null; designator: string; name: string | null; assembly: number; pins: EndPin[]; proposedParts: ViewPart[] }
 export interface ViewNode extends HarnessNode { designator: string; assembly: number }
 export interface ViewBundle extends Bundle { designator: string; wires: string[]; diameterMm: number | null; minBendMm: number | null }
 export interface ViewWire extends Wire {

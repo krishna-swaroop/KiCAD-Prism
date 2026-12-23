@@ -94,6 +94,10 @@ class Placement:
                                    "pose": pose_of(occurrence["transform"])}
         return found
 
+    def poses(self) -> dict[str, Pose]:
+        """Where the design has each part Prism put there, by its id in the system."""
+        return {item: placed["pose"] for item, placed in self._placed(self._components()).items()}
+
     def _tag(self, component: int, ids: Mapping[str, str], source: str | None, inside: Iterable[int] = ()) -> None:
         tags = {SYSTEM: self.system, ITEMS: json.dumps(ids),
                 **({SOURCE: source, INSIDE: json.dumps([*inside])} if source is not None else {})}

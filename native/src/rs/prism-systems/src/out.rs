@@ -203,6 +203,28 @@ pub struct Exported {
     pub mount: Option<String>,
     pub datum: Option<Datum>,
     pub pads: Vec<Pad>,
+    /// Where it is in the system; null when that is not known.
+    pub at: Option<Seat>,
+}
+
+/// Where a connector is, and the way its mating part comes off it.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Seat {
+    pub point_mm: Vec3,
+    /// Unit length.
+    pub normal: Vec3,
+    pub source: SeatSource,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SeatSource {
+    Catalog,
+    /// Someone marked it on its shape.
+    Marked,
+    /// The middle of its pads.
+    Pads,
 }
 
 /// An export with the pins it exposes.

@@ -246,7 +246,12 @@
             "mpn": "USB4056-03-A",
             "mount": "board",
             "datum": null,
-            "pads": []
+            "pads": [],
+            "at": {
+              "pointMm": [12.5, -4, 0.8],
+              "normal": [0, 0, 1],
+              "source": "pads"
+            }
           },
           "path": [
             "POWER"
@@ -274,6 +279,7 @@
               "label": "Chassis",
               "name": null,
               "assembly": 1,
+              "at": null,
               "pins": [],
               "proposedParts": [],
               "saver": null
@@ -284,6 +290,7 @@
               "kind": "lead",
               "name": null,
               "assembly": 1,
+              "at": null,
               "pins": [],
               "proposedParts": [],
               "saver": {

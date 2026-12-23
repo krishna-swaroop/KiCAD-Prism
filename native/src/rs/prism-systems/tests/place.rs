@@ -286,3 +286,139 @@ fn a_saved_pose_reads_back_from_text() {
     assert_eq!(again.poses["a"].pose.translation_mm, [1.5, -2.25, 1e-3]);
     assert!(again.poses["a"].measured.is_some());
 }
+
+/// A harness on `link`'s two ends, taken from what the view says of it.
+fn seats(doc: &Document, sources: &Sources, link: &Value) -> Vec<Value> {
+    let batch = json!([
+        { "op": "connect", "id": "l1", "kind": "link", "a": link["a"], "b": link["b"] },
+        { "op": "add-harness", "id": "h1", "name": "Main", "links": ["l1"] },
+    ]);
+    let made = apply(doc, &batch).expect("a harness");
+    let view = prism_systems::view(&made, sources);
+    let ends = view.harnesses[0].ends.iter();
+    ends.map(|e| json!(e.at)).collect()
+}
+
+fn near(got: &Value, want: &[f64]) {
+    let got: Vec<f64> = got
+        .as_array()
+        .expect("a list")
+        .iter()
+        .filter_map(Value::as_f64)
+        .collect();
+    let off = got.iter().zip(want).any(|(g, w)| (g - w).abs() > 1e-3);
+    assert!(got.len() == want.len() && !off, "{got:?} is not {want:?}");
+}
+
+#[test]
+fn a_harness_end_is_on_its_connector_and_goes_where_that_goes() {
+    let (doc, sources) = system(
+        &[
+            ("a", board([10.0, 20.0], "top", false)),
+            ("b", board([50.0, 30.0], "bottom", false)),
+        ],
+        &[],
+    );
+    // `a` stands on its edge, turned a quarter about X.
+    let q = std::f64::consts::FRAC_1_SQRT_2;
+    let doc = apply(
+        &doc,
+        &json!([{ "op": "set-poses", "items": {
+            "a": { "translationMm": [100.0, 0.0, 0.0], "rotation": [q, 0.0, 0.0, q] },
+            "b": { "translationMm": [0.0, 0.0, 50.0], "rotation": [0.0, 0.0, 0.0, 1.0] } } }]),
+    )
+    .expect("placed");
+    let link = json!({ "a": { "occ": "a", "conn": "J1" }, "b": { "occ": "b", "conn": "J1" } });
+    let found = seats(&doc, &sources, &link);
+    near(&found[0]["pointMm"], &[111.0, -0.8, 22.5]);
+    near(&found[0]["normal"], &[0.0, -1.0, 0.0]);
+    near(&found[1]["pointMm"], &[51.0, 32.5, 49.2]);
+    near(&found[1]["normal"], &[0.0, 0.0, -1.0]);
+    assert_eq!(found[0]["source"], "pads");
+}
+
+#[test]
+fn a_catalog_datum_says_which_way_a_right_angle_connector_faces() {
+    for (side, turn, point, normal) in [
+        ("top", 0.0, [10.0, 14.0, 2.8], [0.0, -1.0, 0.0]),
+        ("top", 90.0, [16.0, 20.0, 2.8], [1.0, 0.0, 0.0]),
+        ("bottom", 0.0, [10.0, 26.0, -2.8], [0.0, 1.0, 0.0]),
+    ] {
+        let mut a = board([10.0, 20.0], side, false);
+        a["systemInterface"]["components"][0]["mpn"] = json!("RA-4");
+        a["systemInterface"]["components"][0]["geometry"]["rotationDeg"] = json!(turn);
+        let (doc, _) = system(&[("a", a.clone()), ("b", a.clone())], &[]);
+        let sources: Sources = serde_json::from_value(json!({
+            "boards": { "a@abcdef1": a.clone(), "b@abcdef1": a },
+            "catalog": { "parts": { "ra-4": { "componentId": "c1", "mpn": "RA-4", "connector": true,
+                "datum": { "origin": [0.0, 6.0, 2.0], "normal": [0.0, 1.0, 0.0], "key": [1.0, 0.0, 0.0] } } } }
+        }))
+        .expect("sources");
+        let doc = apply(
+            &doc,
+            &json!([{ "op": "set-poses", "items": {
+            "a": { "translationMm": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0] } } }]),
+        )
+        .expect("placed");
+        let link = json!({ "a": { "occ": "a", "conn": "J1" }, "b": { "occ": "b", "conn": "J1" } });
+        let found = seats(&doc, &sources, &link);
+        near(&found[0]["pointMm"], &point);
+        near(&found[0]["normal"], &normal);
+        assert_eq!(found[0]["source"], "catalog");
+    }
+}
+
+#[test]
+fn a_unit_without_a_marked_connector_has_no_seat() {
+    let (doc, sources) = system(&[("a", board([10.0, 20.0], "top", false))], &[]);
+    let at = json!({ "pointMm": [5.0, 0.0, 9.0], "normal": [0.0, 0.0, 1.0] });
+    let doc = apply(
+        &doc,
+        &json!([
+            { "op": "add-occurrence", "id": "u", "kind": "device", "name": "Unit",
+              "connectors": [{ "name": "J1", "pinCount": 4 }, { "name": "J2", "pinCount": 4, "at": at }] },
+            { "op": "set-poses", "items": { "u": { "translationMm": [0.0, 200.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0] } } },
+        ]),
+    )
+    .expect("a unit");
+    let to = |conn: &str| json!({ "a": { "occ": "a", "conn": "J1" }, "b": { "occ": "u", "conn": conn } });
+    assert_eq!(seats(&doc, &sources, &to("J1"))[1], Value::Null);
+    let marked = &seats(&doc, &sources, &to("J2"))[1];
+    near(&marked["pointMm"], &[5.0, 200.0, 9.0]);
+    assert_eq!(marked["source"], "marked");
+}
+
+#[test]
+fn a_package_port_is_where_its_revision_left_it() {
+    let (mut inner, inner_sources) = system(&[("a", board([10.0, 20.0], "top", false))], &[]);
+    inner = apply(
+        &inner,
+        &json!([
+            { "op": "set-poses", "items": { "a": { "translationMm": [0.0, 0.0, 7.0], "rotation": [0.0, 0.0, 0.0, 1.0] } } },
+            { "op": "export", "id": "x1", "name": "P1", "end": { "occ": "a", "conn": "J1" } },
+        ]),
+    )
+    .expect("a port");
+    let frozen = json!(prism_systems::view(&inner, &inner_sources))["exports"].clone();
+    let (doc, _) = system(&[], &[]);
+    let sources: Sources = serde_json::from_value(
+        json!({ "revisions": { "sys_in@1": { "exports": frozen, "contains": [] } } }),
+    )
+    .expect("sources");
+    let doc = apply(
+        &doc,
+        &json!([
+            { "op": "add-occurrence", "id": "p", "kind": "package", "name": "Box", "source": { "systemId": "sys_in", "revision": 1 } },
+            { "op": "add-occurrence", "id": "q", "kind": "package", "name": "Box 2", "source": { "systemId": "sys_in", "revision": 1 } },
+            { "op": "set-poses", "items": {
+                "p": { "translationMm": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0] },
+                "q": { "translationMm": [500.0, 0.0, 0.0], "rotation": [1.0, 0.0, 0.0, 0.0] } } },
+        ]),
+    )
+    .expect("two boxes");
+    let link = json!({ "a": { "occ": "p", "conn": "P1" }, "b": { "occ": "q", "conn": "P1" } });
+    let found = seats(&doc, &sources, &link);
+    near(&found[0]["pointMm"], &[11.0, 22.5, 7.8]);
+    near(&found[1]["pointMm"], &[511.0, -22.5, -7.8]);
+    near(&found[1]["normal"], &[0.0, 0.0, -1.0]);
+}

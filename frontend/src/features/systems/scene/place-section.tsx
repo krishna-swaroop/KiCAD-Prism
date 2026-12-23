@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import type { DocumentPatch, Op, Pose, SceneItem, SystemDocument } from "../api";
 import { NumberField } from "../harness/fields";
 import { Fact, Head, Item, Row, Section, Title } from "../rail-parts";
-import { AssemblyFact, SectionField } from "../section-rail";
+import { AssemblyFact, PlaceRow, SectionField } from "../section-rail";
 import { quarterTurn } from "./scene";
 
 const AXES = ["X", "Y", "Z"] as const;
@@ -51,13 +51,14 @@ export function BodyPanel({ body, document, item, canEdit, onApply, onDelete }: 
 }
 
 /** A patch connector as the 3D tab has it: its pins and parts are set in Wiring. */
-export function PlacedPatch({ patch, document, canEdit, onApply, onOpen }: { patch: DocumentPatch; document: SystemDocument; canEdit: boolean; onApply: (ops: Op[]) => void; onOpen: () => void }) {
+export function PlacedPatch({ patch, document, canEdit, pointing, onPoint, onApply, onOpen }: { patch: DocumentPatch; document: SystemDocument; canEdit: boolean; pointing: boolean; /** Absent without a shape to point at. */ onPoint?: (on: boolean) => void; onApply: (ops: Op[]) => void; onOpen: () => void }) {
   return (
     <>
       <Head kind="Patch connector" name={<Title label="Name" name={patch.name} canEdit={canEdit} onRename={(name) => onApply([{ op: "set-patch", id: patch.id, set: { name } }])} />}
         action={<Button size="sm" variant="ghost" onClick={onOpen}>Wiring</Button>} />
       <Section>
         <Fact label="Pins">{patch.pinCount}</Fact>
+        {onPoint && canEdit ? <PlaceRow label="Connector" placed={!!patch.at} pointing={pointing} onPoint={onPoint} /> : null}
         <SectionField id={patch.id} document={document} canEdit={canEdit} onApply={onApply} />
         <AssemblyFact id={patch.id} document={document} />
       </Section>

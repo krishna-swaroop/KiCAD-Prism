@@ -1,5 +1,6 @@
 //! One connector in the shape every source gives it, whatever its owner.
 
+use crate::out::Seat;
 use serde::{Deserialize, Serialize};
 
 /// Where a connector comes from.
@@ -65,6 +66,19 @@ pub struct Pad {
 pub struct OnBoard {
     pub bottom: bool,
     pub pads: Vec<Pad>,
+    /// The footprint's anchor.
+    pub at: [f64; 2],
+    pub turn_deg: f64,
+}
+
+impl OnBoard {
+    /// A direction in the footprint's library frame (Y down, Z up), in the board's.
+    pub fn vector(&self, [x, y, z]: [f64; 3]) -> [f64; 3] {
+        let (s, c) = self.turn_deg.to_radians().sin_cos();
+        // A footprint on the back is stored mirrored, and what stood up hangs down.
+        let (y, z) = if self.bottom { (-y, -z) } else { (y, z) };
+        [x * c + y * s, x * s - y * c, z]
+    }
 }
 
 /// A connector of an occurrence. `datum` is a device's or a package port's own;
@@ -89,6 +103,8 @@ pub struct Connector {
     pub pads: Vec<Pad>,
     /// Where the footprint's pads are on its own board; None for devices and package ports.
     pub board: Option<OnBoard>,
+    /// Where a package port is in the package, as its revision froze it; None for the others.
+    pub seat: Option<Seat>,
     /// A package port's inner occurrence names, outermost first, as its revision froze
     /// them: where the port comes from inside the package. Empty for boards and
     /// devices, and for a port of a revision that did not record it.
@@ -159,6 +175,7 @@ mod tests {
                 .collect(),
             pads: Vec::new(),
             board: None,
+            seat: None,
             path: Vec::new(),
         }
     }

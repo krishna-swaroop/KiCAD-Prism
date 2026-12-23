@@ -17,6 +17,7 @@ pub mod nets;
 mod parts;
 mod patches;
 mod place;
+mod seat;
 mod subports;
 pub mod suggestions;
 
@@ -152,12 +153,16 @@ pub fn derive(
     nets::join_packages(&cx, &mut union, false);
     let nets = nets::nets(&union, &mut connections);
     let mut wiring = harness::wiring(&cx);
-    let harnesses = harness::harnesses(&cx, &mut union, &mut wiring, &nets, &mut findings);
+    let mut harnesses = harness::harnesses(&cx, &mut union, &mut wiring, &nets, &mut findings);
     patches::progress(&cx, &mut wiring, &mut connections);
     let patches = patches::patches(&cx, &mut findings);
     let bom = harness::system_bom(&harnesses, patches::parts(&cx, &mut findings));
     let places = place::places(&cx, &connections);
-    let exports = exports::exports(&cx, union, &mut findings);
+    let seats = seat::Seats::new(&cx, &places);
+    for end in harnesses.iter_mut().flat_map(|h| &mut h.ends) {
+        end.at = seats.end(&end.item);
+    }
+    let exports = exports::exports(&cx, union, &seats, &mut findings);
     board_safety_findings(&cx, &mut findings);
     electrical::check(&cx, sources, &nets, &harnesses, &mut findings);
     parts::unresolved(&cx, &mut findings);

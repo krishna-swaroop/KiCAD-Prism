@@ -3,7 +3,7 @@
 //! A patch connector is the system's, not a harness's, because two harnesses share it. It has
 //! one pinout: which pin of which link is on each of its pins, the same on both halves.
 
-use crate::document::{Connection, Document};
+use crate::document::{Connection, Document, Spot};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -66,6 +66,9 @@ pub struct Patch {
     /// The feed-through's own MPN; the halves' are on the harnesses' ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
+    /// Where half `a`'s harness plugs in, on the patch connector's shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Spot>,
     /// Pin → what is on it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub pins: BTreeMap<String, Vec<PatchPin>>,

@@ -115,5 +115,8 @@ it("puts a connector only on a device whose connectors are typed", () => {
   expect(placeConnector(system, { device: null, name: null }, "w", at)).toMatchObject({ name: "J2", op: { connectors: [{ name: "J1", pinCount: 4 }, { name: "J2", pinCount: 1, at }] } });
   expect(placeConnector(system, { device: "w", name: "J1" }, "w", at)).toMatchObject({ op: { connectors: [{ name: "J1", pinCount: 4, at }] } });
   expect(placeConnector(system, { device: "w", name: "J1" }, "b", at)).toEqual({ error: "Click Wheel" });
+  const patched = { ...system, patches: [{ id: "pc1", name: "PC1", pinCount: 9 }] } as SystemDocument;
+  expect(placeConnector(patched, { device: "pc1", name: "PC1" }, "pc1", at)).toMatchObject({ op: { op: "set-patch", id: "pc1", set: { at } } });
+  expect(placeConnector(patched, { device: "pc1", name: "PC1" }, "w", at)).toEqual({ error: "Click PC1" });
   expect(placeConnector(system, { device: null, name: null }, "b", at)).toEqual({ error: "Main has the connectors of its part" });
 });

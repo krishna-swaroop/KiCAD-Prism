@@ -2653,6 +2653,17 @@ pub struct SystemExport {
 ///    "pads"
 ///  ],
 ///  "properties": {
+///    "at": {
+///      "description": "Where it is in the system; null when nothing says so, absent when the revision was made before it was kept.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemSeat"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
 ///    "datum": {
 ///      "description": "Its datum in the inner connector's own library frame (KiCad's, Y down); null when none is known.",
 ///      "oneOf": [
@@ -2709,6 +2720,13 @@ pub struct SystemExported {
     pub datum: ::std::option::Option<SystemDatum>,
     ///The exported pins' pads, in the connector's order.
     pub pads: ::std::vec::Vec<SystemPad>,
+    ///Where it is in the system; null when nothing says so, absent when the revision was made before it was kept.
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_present_nullable",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub at: ::std::option::Option<::std::option::Option<SystemSeat>>,
 }
 ///A part's datum for one footprint.
 ///
@@ -5883,6 +5901,136 @@ pub struct SystemRevisionOperation {
     ///The system's id, to find a package that contains it.
     #[serde(rename = "systemId")]
     pub system_id: ::std::string::String,
+}
+///Where a connector is, and the way its mating part comes off it.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Where a connector is, and the way its mating part comes off it.",
+///  "type": "object",
+///  "required": [
+///    "normal",
+///    "pointMm",
+///    "source"
+///  ],
+///  "properties": {
+///    "normal": {
+///      "description": "The unit direction out of its mating face. Order: x, y, z.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      },
+///      "maxItems": 3,
+///      "minItems": 3
+///    },
+///    "pointMm": {
+///      "description": "The middle of its mating face, mm, in the frame of the system. Order: x, y, z.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      },
+///      "maxItems": 3,
+///      "minItems": 3
+///    },
+///    "source": {
+///      "description": "What says so.",
+///      "$ref": "#/$defs/SystemSeatSource"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemSeat {
+    ///The middle of its mating face, mm, in the frame of the system. Order: x, y, z.
+    #[serde(rename = "pointMm")]
+    pub point_mm: [f64; 3usize],
+    ///The unit direction out of its mating face. Order: x, y, z.
+    pub normal: [f64; 3usize],
+    ///What says so.
+    pub source: SystemSeatSource,
+}
+///What says where a connector is.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "What says where a connector is.",
+///  "type": "string",
+///  "enum": [
+///    "catalog",
+///    "marked",
+///    "pads"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemSeatSource {
+    #[serde(rename = "catalog")]
+    Catalog,
+    #[serde(rename = "marked")]
+    Marked,
+    #[serde(rename = "pads")]
+    Pads,
+}
+impl ::std::fmt::Display for SystemSeatSource {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Catalog => f.write_str("catalog"),
+            Self::Marked => f.write_str("marked"),
+            Self::Pads => f.write_str("pads"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemSeatSource {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "catalog" => Ok(Self::Catalog),
+            "marked" => Ok(Self::Marked),
+            "pads" => Ok(Self::Pads),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemSeatSource {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemSeatSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemSeatSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 ///A finding's severity.
 ///

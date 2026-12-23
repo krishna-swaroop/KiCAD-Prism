@@ -1034,6 +1034,34 @@ model SystemNet {
   pins: string[];
 }
 
+/** What says where a connector is. */
+enum SystemSeatSource {
+  /** Its catalog datum. */
+  catalog,
+
+  /** Someone marked it on its shape. */
+  marked,
+
+  /** The middle of its pads; it is taken to face out of its side of the board. */
+  pads,
+}
+
+/** Where a connector is, and the way its mating part comes off it. */
+model SystemSeat {
+  /** The middle of its mating face, mm, in the frame of the system. Order: x, y, z. */
+  @minItems(3)
+  @maxItems(3)
+  pointMm: float64[];
+
+  /** The unit direction out of its mating face. Order: x, y, z. */
+  @minItems(3)
+  @maxItems(3)
+  normal: float64[];
+
+  /** What says so. */
+  source: SystemSeatSource;
+}
+
 /** What a revision freezes for a package port. */
 model SystemExported {
   /** The connector's MPN; null when it has none. */
@@ -1047,6 +1075,9 @@ model SystemExported {
 
   /** The exported pins' pads, in the connector's order. */
   pads: SystemPad[];
+
+  /** Where it is in the system; null when nothing says so, absent when the revision was made before it was kept. */
+  at?: SystemSeat | null;
 }
 
 /** An export with the pins it exposes. */
@@ -1357,6 +1388,9 @@ model SystemHarnessEnd {
 
   /** The connector saver on what it mates; null without one. */
   saver: SystemSaver | null;
+
+  /** Where it is in 3D; null when nothing says so, and for a terminal or lead. */
+  at: SystemSeat | null;
 
   /** Which of the harness's parts it is in, from 1. A finished harness has one. */
   @minValue(1)

@@ -2730,6 +2730,17 @@
                         "$ref": "#/$defs/SystemPad"
                     },
                     "description": "The exported pins' pads, in the connector's order."
+                },
+                "at": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemSeat"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Where it is in the system; null when nothing says so, absent when the revision was made before it was kept."
                 }
             },
             "required": [
@@ -2888,6 +2899,17 @@
                     ],
                     "description": "The connector saver on what it mates; null without one."
                 },
+                "at": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemSeat"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Where it is in 3D; null when nothing says so, and for a terminal or lead."
+                },
                 "assembly": {
                     "type": "integer",
                     "minimum": 1,
@@ -2915,6 +2937,7 @@
                 "kind",
                 "name",
                 "saver",
+                "at",
                 "assembly",
                 "pins",
                 "proposedParts"
@@ -4324,6 +4347,42 @@
             },
             "description": "A pad in its connector's frame, mm."
         },
+        "SystemSeat": {
+            "type": "object",
+            "properties": {
+                "pointMm": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "description": "The middle of its mating face, mm, in the frame of the system. Order: x, y, z."
+                },
+                "normal": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "description": "The unit direction out of its mating face. Order: x, y, z."
+                },
+                "source": {
+                    "$ref": "#/$defs/SystemSeatSource",
+                    "description": "What says so."
+                }
+            },
+            "required": [
+                "pointMm",
+                "normal",
+                "source"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Where a connector is, and the way its mating part comes off it."
+        },
         "SystemHarnessEndKind": {
             "type": "string",
             "enum": [
@@ -4953,6 +5012,15 @@
                 "not": {}
             },
             "description": "A pin of an active part."
+        },
+        "SystemSeatSource": {
+            "type": "string",
+            "enum": [
+                "catalog",
+                "marked",
+                "pads"
+            ],
+            "description": "What says where a connector is."
         },
         "SystemHarnessCavity": {
             "type": "object",

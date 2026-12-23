@@ -64,6 +64,17 @@ export function newConnector(names: ReadonlySet<string>): string {
   return `J${n}`;
 }
 
+/** Whether a connector has been put on its shape; pressing it makes the next click in 3D do so. */
+export function PlaceRow({ label = "Place", placed, pointing, onPoint }: { label?: string; placed: boolean; pointing: boolean; onPoint: (on: boolean) => void }) {
+  return (
+    <Row label={label}>
+      <Button size="xs" variant={pointing ? "secondary" : "outline"} aria-pressed={pointing} className={cn("h-7 font-normal", !placed && "text-warning-text")} onClick={() => onPoint(!pointing)}>
+        <Crosshair /> {pointing ? "Placing" : placed ? "Placed" : "Not placed"}
+      </Button>
+    </Row>
+  );
+}
+
 /** The connectors of a device that has no catalog part, as someone types them. */
 export function TypedConnectors({ id, document, connectors, canEdit, pointing, onPoint, onApply }: {
   id: string; document: SystemDocument; connectors: TypedConnector[]; canEdit: boolean; onApply: (ops: Op[]) => void;
@@ -106,11 +117,7 @@ export function TypedConnectors({ id, document, connectors, canEdit, pointing, o
             ) : <NumberField label={`Pins of ${c.name}`} name="Pins" whole min={1} max={2000} value={c.pinCount} disabled={!canEdit} onSave={(n) => { if (n) put(i, { pinCount: n }); }} />}
             <PartField label={`Part of ${c.name}`} name="Part" missing="No part" value={c.part || undefined} disabled={!canEdit} onSave={(part) => put(i, { part: part ?? undefined })} />
             {onPoint && canEdit ? (
-              <Row label="Place">
-                <Button size="xs" variant={pointing === c.name ? "secondary" : "outline"} aria-pressed={pointing === c.name} className={cn("h-7 font-normal", !c.at && "text-warning-text")} onClick={() => onPoint(pointing === c.name ? null : c.name)}>
-                  <Crosshair /> {pointing === c.name ? "Placing" : c.at ? "Placed" : "Not placed"}
-                </Button>
-              </Row>
+              <PlaceRow placed={!!c.at} pointing={pointing === c.name} onPoint={(on) => onPoint(on ? c.name : null)} />
             ) : null}
           </Removable>
         ))}

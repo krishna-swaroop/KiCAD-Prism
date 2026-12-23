@@ -173,6 +173,7 @@ pub(super) fn end_out(
             };
             own.cloned()
         }),
+        at: None,
         assembly,
         pins,
         proposed_parts: proposed,

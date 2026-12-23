@@ -2,9 +2,10 @@
 
 use super::findings::Findings;
 use super::nets::{Union, join_packages};
+use super::seat::Seats;
 use super::{Context, datum, node};
 use crate::connector::Connector;
-use crate::out::{ExportOut, Exported, PinOut, Severity};
+use crate::out::{ExportOut, Exported, PinOut, Seat, Severity};
 use crate::sources::Part;
 use crate::text::{casefold, token};
 use std::collections::{HashMap, HashSet};
@@ -12,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 pub(crate) fn exports(
     cx: &Context<'_>,
     mut union: Union,
+    seats: &Seats<'_>,
     findings: &mut Findings<'_>,
 ) -> Vec<ExportOut> {
     subports(cx, findings);
@@ -28,7 +30,7 @@ pub(crate) fn exports(
             Some((_, ids)) => ids.push(&export.id),
             None => names.push((folded, vec![&export.id])),
         }
-        found.push(one(cx, export, &mut groups, findings));
+        found.push(one(cx, export, &mut groups, seats, findings));
     }
     for (folded, ids) in names.into_iter().filter(|(_, ids)| ids.len() > 1) {
         let name = cx
@@ -91,6 +93,7 @@ fn one(
     cx: &Context<'_>,
     export: &crate::document::Export,
     groups: &mut Groups,
+    seats: &Seats<'_>,
     findings: &mut Findings<'_>,
 ) -> ExportOut {
     let end = &export.end;
@@ -116,7 +119,7 @@ fn one(
         id: export.id.clone(),
         name: export.name.clone(),
         end: end.clone(),
-        connector: conn.map(|c| frozen(c, cx.part(c), &pins)),
+        connector: conn.map(|c| frozen(c, cx.part(c), &pins, seats.connector(&end.occ, &end.conn))),
         path: std::iter::once(cx.name(&end.occ))
             .chain(conn.map(|c| c.path.clone()).unwrap_or_default())
             .collect(),
@@ -155,7 +158,7 @@ fn exposed(
 }
 
 /// What a revision freezes for a package port: the connector's part, mount, datum and pads.
-fn frozen(conn: &Connector, part: Option<&Part>, pins: &[PinOut]) -> Exported {
+fn frozen(conn: &Connector, part: Option<&Part>, pins: &[PinOut], seat: Option<Seat>) -> Exported {
     let numbers: HashSet<&str> = pins.iter().map(|p| p.number.as_str()).collect();
     Exported {
         mpn: conn.mpn.clone().filter(|m| !m.is_empty()),
@@ -171,5 +174,6 @@ fn frozen(conn: &Connector, part: Option<&Part>, pins: &[PinOut]) -> Exported {
             .filter(|p| numbers.contains(p.pin.as_str()))
             .cloned()
             .collect(),
+        at: seat,
     }
 }

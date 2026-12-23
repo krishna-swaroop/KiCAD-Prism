@@ -9,7 +9,7 @@ use crate::board::{self, Occurrences, SystemInterface};
 use crate::connector::{Connector, Datum, Owner, Pad, Pin};
 use crate::derive::turned;
 use crate::document::{Document, Kind, Occurrence, Source, TypedConnector};
-use crate::out::Bounds;
+use crate::out::{Bounds, Seat};
 use crate::pose::{Pose, Vec3};
 use crate::text::py_str;
 use serde::Deserialize;
@@ -182,6 +182,9 @@ pub struct Frozen {
     pub datum: Option<Datum>,
     #[serde(default)]
     pub pads: Vec<Pad>,
+    /// Where it is in the package; None in a revision made before that was kept.
+    #[serde(default)]
+    pub at: Option<Seat>,
 }
 
 /// The catalog facts a view needs (`catalog.system_parts.gather`).
@@ -621,6 +624,7 @@ fn device_connector(c: &DeviceConnector) -> Connector {
             })
             .collect(),
         board: None,
+        seat: None,
         path: Vec::new(),
     }
 }
@@ -685,6 +689,7 @@ fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
                 })
                 .collect(),
             board: None,
+            seat: frozen.as_ref().and_then(|f| f.at.clone()),
             path: export.path.clone(),
             pads: frozen.map(|f| f.pads).unwrap_or_default(),
         };

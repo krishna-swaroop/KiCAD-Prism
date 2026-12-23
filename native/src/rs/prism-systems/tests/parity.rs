@@ -77,7 +77,7 @@ fn is_post_parity_finding(value: &Value) -> bool {
 /// Whether a member stays: not a null `action`/`mapping`, not `unpaired` (P1-08) or
 /// `proposed` (free pins offered on a mate too, V5) or
 /// `subportSuggestions` (P1-15) or `suggestions` (P1-14) or an export's `path` (F20) or its
-/// pins' `group` (V5) or what harnesses added (V5), and, when regrouped, not counts.
+/// pins' `group` (V5) or its place in 3D (V5) or what harnesses added (V5), and, when regrouped, not counts.
 fn kept_member(key: &str, value: &Value, regrouped: bool) -> bool {
     let new_null = (["action", "mapping"].contains(&key) && value.is_null())
         || [
@@ -101,9 +101,10 @@ fn kept_member(key: &str, value: &Value, regrouped: bool) -> bool {
             "bom",
         ]
         .contains(&key);
+    let seat = key == "at" && (value.is_null() || value.get("pointMm").is_some());
     let counts =
         key == "counts" || (["before", "after"].contains(&key) && value.get("info").is_some());
-    !new_null && !(regrouped && counts)
+    !new_null && !seat && !(regrouped && counts)
 }
 
 /// Whether an item stays: when regrouped, not a regrouped finding or key; never a post-parity finding.

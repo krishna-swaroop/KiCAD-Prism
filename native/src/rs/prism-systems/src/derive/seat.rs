@@ -1,0 +1,111 @@
+//! Where a connector is in 3D, and the way its mating part comes off it.
+//!
+//! In order: its catalog datum, the spot someone marked on its shape, then, for a board's
+//! connector, the middle of its pads. Pads do not say which way a connector faces, so that one
+//! faces out of its side of the board. Anything else has no seat: a guess would give wire lengths
+//! nobody could tell from real ones.
+
+use super::{Context, datum};
+use crate::connector::{Connector, Datum, Owner};
+use crate::harness::HarnessEnd;
+use crate::out::{BodyPose, Seat, SeatSource};
+use crate::patch::Half;
+use crate::pose::{Pose, Vec3};
+use std::collections::HashMap;
+
+/// Seats in the system's frame.
+pub(super) struct Seats<'a> {
+    cx: &'a Context<'a>,
+    poses: HashMap<&'a str, Pose>,
+}
+
+impl<'a> Seats<'a> {
+    pub fn new(cx: &'a Context<'a>, places: &'a [BodyPose]) -> Self {
+        let poses = places.iter().map(|p| (p.id.as_str(), p.pose)).collect();
+        Self { cx, poses }
+    }
+
+    pub fn end(&self, end: &HarnessEnd) -> Option<Seat> {
+        if let Some(id) = end.patch.as_deref() {
+            let at = self.cx.document.patch(id)?.at.as_ref()?;
+            // The marked face is half `a`'s; the other faces away from it.
+            let way = if end.half == Some(Half::B) { -1.0 } else { 1.0 };
+            let own = Seat {
+                point_mm: at.point_mm,
+                normal: at.normal.map(|v| v * way),
+                source: SeatSource::Marked,
+            };
+            return Some(moved(own, self.poses.get(id)?));
+        }
+        self.connector(end.occ.as_deref()?, end.conn.as_deref()?)
+    }
+
+    pub fn connector(&self, occ: &str, name: &str) -> Option<Seat> {
+        let conn = self.cx.connector(occ, name)?;
+        let own = match conn.owner {
+            Owner::Board => self.on_board(occ, conn)?,
+            Owner::Device => self.on_device(occ, conn)?,
+            Owner::Package => conn.seat.clone()?,
+        };
+        Some(moved(own, self.poses.get(occ)?))
+    }
+
+    fn on_board(&self, occ: &str, conn: &Connector) -> Option<Seat> {
+        let board = conn.board.as_ref()?;
+        let box_ = self.cx.interface(occ)?.bounds?;
+        let half = (box_.max_mm[2] - box_.min_mm[2]) / 2.0;
+        if let Some(d) = datum(conn, self.cx.part(conn)) {
+            let [x, y, z] = board.vector(d.origin);
+            let face = if board.bottom { -half } else { half };
+            return Some(Seat {
+                point_mm: [board.at[0] + x, board.at[1] + y, face + z],
+                normal: board.vector(d.normal),
+                source: SeatSource::Catalog,
+            });
+        }
+        let n = board.pads.len() as f64;
+        let mean =
+            |of: fn(&crate::connector::Pad) -> f64| board.pads.iter().map(of).sum::<f64>() / n;
+        let side = if board.bottom { -1.0 } else { 1.0 };
+        (n > 0.0).then(|| Seat {
+            point_mm: [mean(|p| p.x), mean(|p| p.y), side * half],
+            normal: [0.0, 0.0, side],
+            source: SeatSource::Pads,
+        })
+    }
+
+    fn on_device(&self, occ: &str, conn: &Connector) -> Option<Seat> {
+        // A spot is on the shape as it is drawn here, so it says more than the catalog.
+        let typed = self.cx.document.occurrence(occ)?.connectors.as_deref();
+        let spot = typed
+            .unwrap_or_default()
+            .iter()
+            .find(|c| c.name == conn.name)
+            .and_then(|c| c.at.as_ref());
+        if let Some(at) = spot {
+            return Some(Seat {
+                point_mm: at.point_mm,
+                normal: at.normal,
+                source: SeatSource::Marked,
+            });
+        }
+        let Datum { origin, normal, .. } = datum(conn, self.cx.part(conn))?;
+        // Written in KiCad's frame, where Y runs down.
+        let up = |[x, y, z]: Vec3| [x, -y, z];
+        Some(Seat {
+            point_mm: up(*origin),
+            normal: up(*normal),
+            source: SeatSource::Catalog,
+        })
+    }
+}
+
+fn moved(own: Seat, pose: &Pose) -> Seat {
+    // −0 and the last digits of a turn are noise to whoever compares two views.
+    let tidy = |v: Vec3, by: f64| v.map(|c| (c * by).round() / by + 0.0);
+    Seat {
+        point_mm: tidy(pose.point(own.point_mm), 1e4),
+        normal: tidy(pose.vector(own.normal), 1e6),
+        source: own.source,
+    }
+}

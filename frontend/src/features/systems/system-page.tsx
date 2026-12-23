@@ -360,7 +360,7 @@ export function SystemPage({ user }: { user: User | null }) {
             ) : body ? (
               <BodyPanel body={body} document={document} item={sceneItem} canEdit={canEdit} onApply={copy.apply} onDelete={() => remove(body.id)} />
             ) : placedPatch ? (
-              <PlacedPatch patch={placedPatch} document={document} canEdit={canEdit} onApply={copy.apply} onOpen={() => openAll(placedPatch.id)} />
+              <PlacedPatch patch={placedPatch} document={document} canEdit={canEdit} pointing={pointing?.device === placedPatch.id} onPoint={sceneItem?.model ? (on) => setPointing(on ? { device: placedPatch.id, name: placedPatch.name } : null) : undefined} onApply={copy.apply} onOpen={() => openAll(placedPatch.id)} />
             ) : (
               <SystemRail record={record} view={view} selected={selected} canEdit={canEdit} onSelect={select}
                 onTrace={(start) => follow({ start, through: [] })} onApply={copy.apply} onDelete={remove} onOpenHarness={(id) => openHarness(id)} onNewHarness={newHarness}

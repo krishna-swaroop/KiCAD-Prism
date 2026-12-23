@@ -12,14 +12,16 @@ import { spotIn, viewerPoint } from "./scene";
 /** A press that moved further turns the view. */
 const CLICK_PX = 4;
 
-/** What the next click on a shape places: one connector, or a new one. */
+/** What the next click on a shape places: one connector of `device`, a patch connector, or a new connector. */
 export interface Pointing { device: string | null; name: string | null }
 
 /** The op that puts a connector at `spot`, or why it cannot go there. */
 export function placeConnector(document: SystemDocument, pointing: Pointing, path: string, spot: Spot): { op: Op; name: string } | { error: string } {
   const thing = document.occurrences?.find((o) => o.id === path);
-  if (pointing.device && pointing.device !== path) return { error: `Click ${document.occurrences?.find((o) => o.id === pointing.device)?.name ?? "the device"}` };
-  if (!thing?.connectors) return { error: thing ? `${thing.name} has the connectors of its part` : "Only a device has connectors" };
+  const patch = document.patches?.find((p) => p.id === path);
+  if (pointing.device && pointing.device !== path) return { error: `Click ${[...(document.occurrences ?? []), ...(document.patches ?? [])].find((o) => o.id === pointing.device)?.name ?? "the device"}` };
+  if (patch) return { op: { op: "set-patch", id: path, set: { at: spot } }, name: patch.name };
+  if (!thing?.connectors) return { error: thing ? `${thing.name} has the connectors of its part` : "Click a device or patch connector" };
   const name = pointing.name ?? newConnector(new Set(thing.connectors.map((c) => c.name)));
   const connectors = thing.connectors.some((c) => c.name === name)
     ? thing.connectors.map((c) => (c.name === name ? { ...c, at: spot } : c)) : [...thing.connectors, { name, pinCount: 1, at: spot }];
@@ -33,10 +35,13 @@ export function ConnectorMarks({ viewer, host, document, poses, models, selected
   selected: string | null; pointing: Pointing | null;
   onPlaced: (op: Op, device: string) => void; onStop: () => void; onSelect: (id: string) => void;
 }) {
-  const marks = useMemo(() => (document.occurrences ?? []).flatMap((o) => (o.connectors ?? []).flatMap((c) => {
-    const model = models.get(o.id);
-    return c.at && model ? [{ key: `${o.id}/${c.name}`, id: o.id, name: c.name, point: viewerPoint(c.at.pointMm, model.up) }] : [];
-  })), [document.occurrences, models]);
+  const marks = useMemo(() => [
+    ...(document.occurrences ?? []).flatMap((o) => (o.connectors ?? []).map((c) => ({ id: o.id, of: o.name, name: c.name, at: c.at }))),
+    ...(document.patches ?? []).map((p) => ({ id: p.id, of: p.name, name: p.name, at: p.at })),
+  ].flatMap(({ at, ...mark }) => {
+    const model = models.get(mark.id);
+    return at && model ? [{ ...mark, key: `${mark.id}/${mark.name}`, point: viewerPoint(at.pointMm, model.up) }] : [];
+  }), [document.occurrences, document.patches, models]);
   const dots = useRef(new Map<string, HTMLButtonElement>());
   const hover = useRef<HTMLSpanElement>(null);
   const latest = useCommittedRef({ document, poses, pointing, onPlaced, onStop });
@@ -101,7 +106,7 @@ export function ConnectorMarks({ viewer, host, document, poses, models, selected
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden">
       {marks.map((m) => (
-        <button key={m.key} type="button" ref={(e) => { if (e) dots.current.set(m.key, e); else dots.current.delete(m.key); }} aria-label={`${m.name} of ${document.occurrences?.find((o) => o.id === m.id)?.name}`}
+        <button key={m.key} type="button" ref={(e) => { if (e) dots.current.set(m.key, e); else dots.current.delete(m.key); }} aria-label={m.of === m.name ? m.name : `${m.name} of ${m.of}`}
           className={cn("invisible absolute left-0 top-0 size-0", !on && "pointer-events-auto")} onClick={() => onSelect(m.id)}>
           <span className={cn("absolute -left-1.5 -top-1.5 size-3 rounded-full border-2 border-background", selected === m.id ? "bg-primary" : "bg-muted-foreground")} />
           {selected === m.id || on ? <span className="absolute left-2.5 top-[-9px] rounded bg-background/90 px-1 font-mono text-xs text-foreground">{m.name}</span> : null}

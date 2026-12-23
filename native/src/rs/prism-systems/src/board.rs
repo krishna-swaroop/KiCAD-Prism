@@ -315,6 +315,8 @@ fn on_board(g: &Geometry) -> OnBoard {
     OnBoard {
         bottom: g.side == "bottom",
         pads: pads.collect(),
+        at: g.position_mm,
+        turn_deg: g.rotation_deg,
     }
 }
 
@@ -355,6 +357,7 @@ pub fn connectors(
             pins: component.pins.iter().map(pin).collect(),
             pads: pads(component.geometry.as_ref()),
             board: component.geometry.as_ref().map(on_board),
+            seat: None,
             path: Vec::new(),
         };
         crate::connector::put(&mut found, connector);

@@ -25,7 +25,7 @@ fn sane(patch: &Patch) -> Step {
             format!("pinCount must be 1 to {MAX_PINS}"),
         ));
     }
-    Ok(())
+    super::assembly::on_shape(&patch.name, patch.at.as_ref())
 }
 
 pub(super) fn add_patch(b: &mut Batch<'_>, op: &Op) -> Step {
@@ -41,7 +41,7 @@ pub(super) fn add_patch(b: &mut Batch<'_>, op: &Op) -> Step {
     Ok(())
 }
 
-/// Change its name, kind, mounting, part or number of pins.
+/// Change its name, kind, mounting, part, place on its shape or number of pins.
 pub(super) fn set_patch(b: &mut Batch<'_>, op: &Op) -> Step {
     let at = position(&b.doc.patches, op.get("id"), "patch connector")?;
     let set = op.get("set").and_then(Value::as_object);

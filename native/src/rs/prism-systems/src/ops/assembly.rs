@@ -2,7 +2,7 @@
 
 use super::{Batch, MAX_NAME, Op, Step, name, position, reject, text};
 use crate::assembly::{Assembly, Part};
-use crate::document::{Kind, Section, TypedConnector, TypedPin};
+use crate::document::{Kind, Section, Spot, TypedConnector, TypedPin};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -117,6 +117,20 @@ pub(super) fn set_assembly_parts(b: &mut Batch<'_>, op: &Op) -> Step {
     Ok(())
 }
 
+pub(super) fn on_shape(name: &str, at: Option<&Spot>) -> Step {
+    let sane = |at: &Spot| {
+        let long = at.normal.iter().map(|v| v * v).sum::<f64>().sqrt();
+        (long - 1.0).abs() <= 1e-3 && at.point_mm.iter().all(|v| v.abs() <= 1e6)
+    };
+    if at.is_some_and(|at| !sane(at)) {
+        return Err(reject(
+            "invalid",
+            format!("{name} is at no point of a shape"),
+        ));
+    }
+    Ok(())
+}
+
 /// A typed device's connectors, checked.
 pub(super) fn connectors(value: Option<&Value>) -> Step<Vec<TypedConnector>> {
     let list: Vec<TypedConnector> = serde_json::from_value(value.cloned().unwrap_or(json!([])))
@@ -133,15 +147,7 @@ pub(super) fn connectors(value: Option<&Value>) -> Step<Vec<TypedConnector>> {
         if let Some(pins) = &c.pins {
             check_pins(c, pins)?;
         }
-        if let Some(at) = &c.at {
-            let long = at.normal.iter().map(|v| v * v).sum::<f64>().sqrt();
-            if (long - 1.0).abs() > 1e-3 || at.point_mm.iter().any(|v| v.abs() > 1e6) {
-                return Err(reject(
-                    "invalid",
-                    format!("{} is at no point of a shape", c.name),
-                ));
-            }
-        }
+        on_shape(&c.name, c.at.as_ref())?;
         if c.name.contains('/') || c.name.trim() != c.name || !names.insert(&c.name) {
             return Err(reject(
                 "invalid",

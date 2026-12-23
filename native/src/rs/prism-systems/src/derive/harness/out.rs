@@ -2,7 +2,7 @@
 //! A stored field that is absent was not set; what the item then takes is beside it.
 
 use crate::harness::{Bundle, Cable, Defaults, HarnessEnd, Land, Node, Wire, WireEnd};
-use crate::out::PartRef;
+use crate::out::{PartRef, Seat};
 use crate::patch::{Saver, Stretch};
 use serde::Serialize;
 
@@ -67,6 +67,8 @@ pub struct EndOut {
     pub name: Option<String>,
     /// The connector saver on what it mates; null without one.
     pub saver: Option<Saver>,
+    /// Where it is in 3D; null when nobody has said, and for a terminal or lead.
+    pub at: Option<Seat>,
     /// Which of the harness's parts it is in, from 1; one harness should be one.
     pub assembly: usize,
     /// Its cavities, in the connector's order.

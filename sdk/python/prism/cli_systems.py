@@ -364,7 +364,7 @@ def _link(client: Any, args: argparse.Namespace) -> int:
     cad = drawing = None
     # After the first connection only the same design will do, whichever tab is in front.
     wanted = (args.design,) if args.design else ()
-    said, body, revision, sent, etag = "", None, None, 0.0, None
+    said, body, revision, sent, etag, view = "", None, None, 0.0, None, None
     redraw = args.redraw
 
     def say(text: str) -> None:
@@ -385,6 +385,7 @@ def _link(client: Any, args: argparse.Namespace) -> int:
                     design = _design(cad, wanted)
                     wanted = tuple(filter(None, (design.get("path"), design["document_id"])))
                     drawing, revision, etag = Drawing(cad, design, args.system, args.harness, cache=cache), None, None
+                    view = None
                 # Said again every few seconds, so that Prism knows the design is still open.
                 due = time.monotonic() - sent >= 3 or not sent
                 if due and not args.read_only:
@@ -397,15 +398,22 @@ def _link(client: Any, args: argparse.Namespace) -> int:
                             body, revision = read(), None
                             shape = client.put_harness_cad(args.system, args.harness, body=body).get("shape") or {}
                             drawing.adopt(shape)
-                            view = client.get_system_view(args.system, harness=args.harness)
+                            view, layout = client.get_system_view(args.system, harness=args.harness), system["document"].get("layout") or {}
+                            unplaced = [e["name"] for e in view["harnesses"][0]["ends"] if e.get("name") and not e.get("at")]
+                            if unplaced:
+                                say(f"Not placed in 3D: {', '.join(unplaced)}")
                             try:
-                                for line in drawing.draw(view, system["document"].get("layout") or {}, redraw=redraw, reshaped=shape.get("state") in ("proposed", "held")):
+                                for line in drawing.draw(view, layout, redraw=redraw, reshaped=shape.get("state") in ("proposed", "held")):
                                     say(f"{drawing.design['name']}: {line}")
                             except SolidCraftError as failure:
                                 say(f"Not drawn: {failure}")
                             redraw = False
                 now = cad.revision(drawing.document)
                 if now != revision:
+                    if view is not None and not args.read_only and not drawing.busy():
+                        for line in drawing.follow(view, layout):
+                            say(f"{drawing.design['name']}: {line}")
+                        now = cad.revision(drawing.document)
                     body = read()
                     revision, due = now, True
                 if due:

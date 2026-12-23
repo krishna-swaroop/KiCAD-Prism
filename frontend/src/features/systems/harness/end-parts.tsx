@@ -5,6 +5,7 @@ import { AddMenu, Fact, Section } from "../rail-parts";
 import { FittingRows, PartField, PartList, Removable, fittingChoices, useAdded } from "./fields";
 import { setItems } from "./model";
 
+const SEATS = { catalog: "From the catalog", marked: "Marked", pads: "From its pads" };
 const ACCESSORIES = ["backshell", "boot", "strain relief", "label"];
 
 export const boardPart = (view: SystemView, occ: string | undefined, conn: string | undefined): string | null => (
@@ -47,6 +48,7 @@ export function EndParts({ document, view, harness, end, title = "Parts", saver 
     ) : null}>
       <div data-fields>
         {end.kind === "connector" ? <Fact label="Mates with"><span className="font-mono" title={board ?? undefined}>{board ?? "—"}</span></Fact> : null}
+        {cavities ? <Fact label="In 3D">{end.at ? SEATS[end.at.source] : "Not placed"}</Fact> : null}
         {end.kind === "lead" ? null : <PartField label={cavities ? "Housing" : "Terminal"} missing={cavities ? "No housing" : "No terminal"} value={end.part} offered={end.proposedParts} disabled={!canEdit} onSave={(part) => set({ part })} />}
         {cavities ? <PartList label="Contacts" missing={end.pins.some((p) => p.wires.length && !p.contact) ? "No contacts" : undefined} values={end.contacts ?? []} disabled={!canEdit} onSave={(contacts) => set({ contacts: contacts.length ? contacts : null })} /> : null}
         {seals ? <PartList label="Seals" values={end.seals ?? []} disabled={!canEdit} onSave={(all) => set({ seals: all.length ? all : null })} /> : null}

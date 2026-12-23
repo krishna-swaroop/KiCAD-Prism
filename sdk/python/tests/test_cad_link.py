@@ -24,6 +24,8 @@ class Design:
         self.tubes: dict = {}
         self.bent: dict = {}
         self.sketch = self.editing = None
+        self.points: dict = {}
+        self.parts: dict = {}
         self.active, self.refuse, self.count, self.calls = True, None, 0, []
 
     def designs(self):
@@ -42,6 +44,9 @@ class Design:
     def paths(self, document, sketch, folder):
         return self.bent
 
+    def _ends(self, curve):
+        self.wires[curve] = {"id": curve, "start": self.points[curve][0], "end": self.points[curve][-1]}
+
     def command(self, name, document, /, **p):
         self.calls.append(name)
         if name == self.refuse:
@@ -52,8 +57,27 @@ class Design:
             return {"sketch": self.sketch}
         if name == "sketch.spline3d":
             curve = f"w{self.count}"
-            self.wires[curve] = {"id": curve, "start": p["points"][0], "end": p["points"][-1]}
+            self.points[curve] = [[*q] for q in p["points"]]
+            self._ends(curve)
             return {"curves": [curve]}
+        if name == "sketch.move3d":
+            points = self.points[p["wire"]]
+            if p["index"] >= len(points):
+                raise SolidCraftError("no drawn point")
+            was = points[p["index"]]
+            now = [*p["to"]] if "to" in p else [a + b for a, b in zip(was, p["by"])]
+            # Points joined to it move too.
+            for curve, others in self.points.items():
+                self.points[curve] = [[*now] if q == was else q for q in others]
+                if curve in self.wires:
+                    self._ends(curve)
+        if name == "component.list":
+            return {"components": [{"id": 0, "name": "Sat", "bodies": [], "occurrences": []}, *(
+                {"id": n, "name": item, "bodies": [], "occurrences": [{"id": n, "parent": 0, "name": item, "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [*at, 1]]}]}
+                for n, (item, at) in enumerate(self.parts.items(), 1))]}
+        if name == "component.metadata":
+            item = [*self.parts][p["component"] - 1]
+            return {"properties": {"prism.system": "sys_1", "prism.source": "x", "prism.items": f'{{"{p["component"]}": "{item}"}}'}}
         if name == "sketch.delete":
             for curve in p["entities"]:
                 del self.wires[curve]
@@ -181,6 +205,85 @@ class DrawingTests(unittest.TestCase):
         self.cad.notes[KEY]["sys_1/h1"] = {"sketch": self.cad.sketch, "name": "Main", "bundles": {"b1": {"curve": curve, "a": "c1", "b": "c2", "mm": 6.0}}}
         self.assertEqual(self.drawing.draw(view(("b1", "c1", "c2", 6.0)), {}), [])
         self.assertEqual(self.drawing.sketch()["drawn"], [{"bundle": "b1", "a": "c1", "b": "c2", "curves": [curve]}])
+
+
+def placed(harness, at):
+    """The view with parts ``at`` places, each end 10 mm above its part and facing up."""
+    for end in harness["harnesses"][0]["ends"]:
+        if end["id"] in at:
+            x, y, z = at[end["id"]]
+            end.update(name=f"{end['id']} J1", occ=f"o-{end['id']}", at={"pointMm": [x, y, z + 10], "normal": [0, 0, 1]})
+        else:
+            end.setdefault("name", None)
+    nodes = [e for e in harness["harnesses"][0]["ends"] if e["id"].startswith("n")]
+    harness["harnesses"][0].update(ends=[e for e in harness["harnesses"][0]["ends"] if e not in nodes], nodes=nodes)
+    return {**harness, "places": [{"id": f"o-{e}", "translationMm": [*p], "rotation": [0, 0, 0, 1]} for e, p in at.items()]}
+
+
+class SeatTests(unittest.TestCase):
+    AT = {"c1": [0, 0, 0], "c2": [300, 0, 0], "c3": [0, 300, 0]}
+
+    def setUp(self) -> None:
+        self.cad = Design()
+        self.drawing = Drawing(self.cad, {"document_id": "d1", "name": "Sat"}, "sys_1", "h1", cache=Path("."))
+
+    def see(self, at=None):
+        return placed(view(("b1", "c1", "n1"), ("b2", "n1", "c2"), ("b3", "n1", "c3", 5.0)), at or self.AT)
+
+    def test_bundles_leave_their_connectors_straight_and_meet_between_them(self) -> None:
+        self.drawing.draw(self.see(), {})
+        first, second, _ = self.cad.points.values()
+        self.assertEqual((first[0], first[1], first[-1]), ([0, 0, 10], [0, 0, 30], [100, 100, 10]))
+        self.assertEqual((second[0], second[3], second[4]), (first[-1], [300, 0, 30], [300, 0, 10]))
+        self.assertEqual(self.drawing.routes(), [])
+
+    def test_an_untouched_drawing_goes_with_its_parts(self) -> None:
+        self.drawing.draw(self.see(), {})
+        said = self.drawing.draw(self.see({**self.AT, "c1": [30, 0, 60]}), {})
+        self.assertEqual(said, ["moved the ends of Main at c1 J1"])
+        first, second, _ = self.cad.points.values()
+        self.assertEqual((first[0], first[1], first[-1], second[0]), ([30, 0, 70], [30, 0, 90], [110, 100, 30], [110, 100, 30]))
+        self.assertEqual(self.drawing.routes(), [])
+        self.assertEqual(self.drawing.draw(self.see({**self.AT, "c1": [30, 0, 60]}), {}), [])
+
+    def test_a_shaped_bundle_keeps_its_shape_but_for_the_end(self) -> None:
+        self.drawing.draw(self.see(), {})
+        w1, _, w3 = self.cad.wires
+        self.cad.command("sketch.move3d", "d1", wire=w1, index=2, to=[7, 8, 9])
+        self.cad.command("sketch.move3d", "d1", wire=w1, index=4, to=[90, 90, 90])
+        self.drawing.draw(self.see({**self.AT, "c1": [0, 0, 5], "c3": [0, 400, 0]}), {})
+        self.assertEqual(self.cad.points[w1], [[0, 0, 15], [0, 0, 35], [7, 8, 9], self.cad.points[w1][3], [90, 90, 90]])
+        self.assertEqual((self.cad.points[w3][0], self.cad.points[w3][4]), ([90, 90, 90], [0, 400, 10]))
+        self.assertEqual([r["name"] for r in self.drawing.routes()], ["h1/b1", "h1/b2", "h1/b3"])
+
+    def test_a_part_moved_in_the_design_takes_its_end_along(self) -> None:
+        self.drawing.draw(self.see(), {})
+        self.cad.parts = {"o-c2": [300, 50, 0]}
+        self.assertEqual(self.drawing.follow(self.see(), {}), ["moved the ends of Main at c2 J1"])
+        self.assertEqual(list(self.cad.points.values())[1][-1], [300, 50, 10])
+        # Prism takes the move: nothing is left to do.
+        self.assertEqual(self.drawing.draw(self.see({**self.AT, "c2": [300, 50, 0]}), {}), [])
+
+    def test_an_end_taken_off_its_connector_stays_where_it_was_put(self) -> None:
+        self.drawing.draw(self.see(), {})
+        w2 = [*self.cad.wires][1]
+        self.cad.command("sketch.move3d", "d1", wire=w2, index=4, to=[250, 0, 0])
+        self.drawing.draw(self.see({**self.AT, "c2": [300, 50, 0]}), {})
+        self.assertEqual(self.cad.points[w2][4], [250, 0, 0])
+
+    def test_a_drawing_from_the_flat_layout_goes_to_its_connectors_until_someone_shapes_it(self) -> None:
+        self.drawing.draw(placed(view(("b1", "c1", "c2")), {}), {})
+        self.drawing.draw(placed(view(("b1", "c1", "c2")), self.AT), {})
+        points, = self.cad.points.values()
+        self.assertEqual((points[0], points[1], points[4]), ([0, 0, 10], [0, 0, 30], [300, 0, 10]))
+
+    def test_a_move_that_is_refused_is_taken_back(self) -> None:
+        self.drawing.draw(self.see(), {})
+        noted = copy.deepcopy(self.cad.notes)
+        self.cad.refuse = "sketch.move3d"
+        with self.assertRaises(SolidCraftError):
+            self.drawing.follow(self.see({**self.AT, "c1": [0, 0, 5]}), {})
+        self.assertEqual((self.cad.calls[-1], self.cad.notes), ("sketch.cancel", noted))
 
 
 if __name__ == "__main__":
