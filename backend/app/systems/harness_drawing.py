@@ -157,6 +157,13 @@ def _to_scale(h: Mapping[str, Any], layout: Mapping[str, Any]) -> dict[str, _Pla
     return {key: replace(p, at=(p.at[0] * unit, p.at[1] * unit)) for key, p in lay(h, layout, middling).items()}
 
 
+def _from_line(p: Point, a: Point, b: Point) -> float:
+    """How far ``p`` is from the line between ``a`` and ``b``."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    t = min(1.0, max(0.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / ((dx * dx + dy * dy) or 1.0)))
+    return math.dist(p, (a[0] + dx * t, a[1] + dy * t))
+
+
 def _half(end: Mapping[str, Any]) -> float:
     """Half a housing's height, by its cavities."""
     return min(42.0, max(13.0, math.ceil(len(end["pins"]) / 2) * 2.6 + 4))
@@ -401,7 +408,13 @@ def draw_harness(builder: SheetBuilder, h: Mapping[str, Any], places: Mapping[st
             tall = abs(place.way[1]) > 0.7
             out = _half(place.end) * abs(place.way[0]) + (46 if tall else 24) * abs(place.way[1]) + (4 if tall else 3)
             lines = [(item["designator"], 3.4, True, INK), (names[key], 2.6, False, INK), (part, 2.1, False, MUTED)]
-            spot = (x if tall else x - place.way[0] * 21 * symbol, y + (0 if tall else -place.way[1] * 21 * symbol) + (-out if up else out) * symbol)
+            x, y = (x, y) if tall else (x - place.way[0] * 21 * symbol, y - place.way[1] * 21 * symbol)
+            if not tall:
+                # The side a bundle of another connector passes is the worse one.
+                others = [(at[b["a"]], at[b["b"]]) for b in h["bundles"] if key not in (b["a"], b["b"])]
+                above, under = (min((_from_line((x, y + side * (out * symbol + 6)), *line) for line in others), default=math.inf) for side in (-1, 1))
+                up = above >= 14 or above >= under
+            spot = (x, y + (-out if up else out) * symbol)
         else:
             # Above, unless a bundle runs up from here and none runs down.
             runs = [_unit(at[far][0] - x, at[far][1] - y) or (1.0, 0.0) for b in h["bundles"] if key in (b["a"], b["b"])
@@ -421,11 +434,12 @@ def _formboard(h: Mapping[str, Any], layout: Mapping[str, Any], scaled: bool) ->
     notes = _notes(h, scaled)
     for size in ("A3", "A2", "A1"):
         body = body_rect(size)
-        scale = min((body.width - 2 * _SIDE) / span[0], (body.height - 2 * _ENDS) / span[1], _MOST)
+        # To scale, short bundles need the whole sheet for their words; symbols keep their size.
+        scale = min((body.width - 2 * _SIDE) / span[0], (body.height - 2 * _ENDS) / span[1], math.inf if scaled else _MOST)
         if scale >= _LEAST:
             break
     builder = SheetBuilder("formboard", h["name"], size, sheet_style=PRISM_STYLE)
-    symbol = max(scale, _LEAST)
+    symbol = min(max(scale, _LEAST), _MOST)
     origin = (body.x + body.width / 2 - (min(xs) + max(xs)) / 2 * scale, body.y + body.height / 2 - (min(ys) + max(ys)) / 2 * scale)
     at = {k: (origin[0] + p.at[0] * scale, origin[1] + p.at[1] * scale) for k, p in places.items()}
 

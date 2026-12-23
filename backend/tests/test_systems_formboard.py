@@ -7,11 +7,12 @@ import json
 import math
 import re
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from pypdf import PdfReader
 
-from app.release_studio.documents.layout import Line, Text
+from app.release_studio.documents.layout import Line, SheetBuilder, Text
 from app.systems import document, harness_drawing as drawing, harness_formboard as formboard
 from tests.test_systems_harness_outputs import harness as sample
 
@@ -51,6 +52,34 @@ class FormboardTests(unittest.TestCase):
         del h["bundles"][1]["lengthMm"]
         self.assertIn("Not in proportion, having no length: B2.", drawing._notes(h, True))
         self.assertTrue(drawing._formboard(h, {}, True).build().elements)
+
+    def test_a_to_scale_drawing_fills_its_sheet_and_shows_every_length(self) -> None:
+        h = harness(b1=50.0, b2=200.0, b3=50.0)
+        for scaled in (True, False):
+            sheet = drawing._formboard(h, {}, scaled).build()
+            words = " ".join(e.value for e in sheet.elements if isinstance(e, Text))
+            for length in ("50 mm", "200 mm"):
+                self.assertIn(length, words)
+        sheet = drawing._formboard(h, {}, True).build()
+        xs = [e.x1 for e in sheet.elements if isinstance(e, Line)] + [e.x2 for e in sheet.elements if isinstance(e, Line)]
+        self.assertGreater(max(xs) - min(xs), 0.6 * sheet.width)
+
+    def test_a_connectors_name_goes_to_the_side_no_other_bundle_passes(self) -> None:
+        h = harness()
+        first = h["bundles"][0]
+        end = next(e for e in h["ends"] if e["id"] in (first["a"], first["b"]))
+        own = [b for b in h["bundles"] if end["id"] in (b["a"], b["b"])]
+        other = next(b for b in h["bundles"] if b not in own)
+        places = {k: replace(p, way=(-1.0, 0.0)) for k, p in drawing._places({}, h).items()}
+
+        def name_at(passing: float) -> float:
+            at = {k: (20.0, 250.0) for k in places} | {end["id"]: (200.0, 100.0), other["a"]: (100.0, passing), other["b"]: (300.0, passing)}
+            sheet = SheetBuilder("formboard", "x", "A3", sheet_style=drawing.PRISM_STYLE)
+            drawing.draw_harness(sheet, h, places, at, 0.3)
+            return next(e.y for e in sheet.build().elements if isinstance(e, Text) and e.value == end["designator"])
+
+        self.assertGreater(name_at(88.0), 100)
+        self.assertLess(name_at(112.0), 100)
 
     def test_one_sheet_holds_every_length_at_size(self) -> None:
         (sheet,) = formboard.sheets(harness(), {}, TITLE, "single")
