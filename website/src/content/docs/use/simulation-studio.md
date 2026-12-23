@@ -51,16 +51,33 @@ The **Overview** tab shows the power tree as a canvas.
 
 - **Add elements** adds a **Source**, **Converter**, **Rail** or **Load**.
   Pick the part or net it belongs to from the board.
-- Select an element to edit it in the inspector: for example a source's
-  **Voltage**, a converter's **Input rail**, **Output rail** and type
-  (**Switching (efficiency)** or **Linear (passes its current)**), or a load's
-  **Current**.
+- Select an element to edit it in the inspector. Every fact about the board's
+  power is entered there, on the element it belongs to:
+  - a rail: its voltage, tolerance, ripple limit and allowed drop, and the
+    models and ratings of its **Capacitors**;
+  - a load: its **Steady** current, its fastest current step and rise time, its
+    heat and its highest temperatures;
+  - a converter: its rails, type (**Switching (efficiency)** or **Linear
+    (passes its current)**), efficiency, switching frequency, output impedance
+    and heat;
+  - a source: its output impedance and current rating.
+- The word beside a value says where it came from: **User**, **Datasheet**,
+  **Measured**, **Project** or **Assumed**. Select it to change the source or
+  add a note, such as the datasheet page.
 - **Infer** fills an empty canvas from the netlist (`Shift+I`). On a canvas
   that already has elements, choose **Add missing** to keep your elements and
   values, or **Replace tree**, which discards the currents and efficiencies
   you set.
 - **Inference notes** lists what the inference could not work out on its own.
 - **Arrange** lays the tree out again (`A`).
+- **Missing** lists each question (DC drop, impedance, decoupling, droop,
+  thermal and sign-off), whether the tree can answer it, and the facts it still
+  needs. Select a question to see only its facts, and a fact to open its field.
+  **Accept** takes a value the netlist proposes. A number on an element of the
+  canvas counts the facts it lacks.
+- **Board** holds the limits of the whole board, the capacitors a decoupling
+  proposal may use, and how the board loses heat: air or vacuum, the ambient
+  temperature, the cooling of each face and its mounts.
 - **Settings** holds the solver settings, such as **Accuracy** (**Draft · 5
   %**, **Standard · 3 %** or **Fine · 1 %**) and the rails to solve. Settings
   you change from the default are marked.
@@ -118,7 +135,8 @@ running. With more than one run, pick the one to show from the run list.
 
 The **Impedance** tab checks each rail with loads. The first time, select
 **Impedance checks from the tree**; afterwards the refresh button rebuilds
-the checks when the tree changes, keeping the targets you set.
+them. Prism also keeps the checks in step with the tree at every save, and
+keeps the targets you set.
 
 Prism solves the bare board once per rail, with a port at each load, at the
 regulator and at every two-pin footprint between the rail and ground, fitted
@@ -139,27 +157,31 @@ part reruns in seconds.
 - **Parts** lists every two-pin part between the rail and ground, with its
   value and model, and after a run, how much the margin drops if each is
   removed. **Findings** lists what the check found, such as a load over its
-  target or an anti-resonance between two parts. **Target** sets a load's
-  target impedance and, optionally, the frequency it applies up to.
+  target or an anti-resonance between two parts. **Target** shows what the load
+  is judged against: the rail's ripple limit divided by the load's current
+  step, up to the frequency its rise time reaches. To judge a load against
+  another impedance, set its **Own impedance target** on the power tree.
 
 ### Give parts a model
 
 A part without a model is **open**: the check leaves its footprint empty.
-Select a part in **Parts** to give it a capacitance, ESR and ESL, and
-optionally its dielectric. The capacitance starts from the part's value
-when the value states one; ESR and ESL come from the part's datasheet and
-are never filled in for you. **All** applies the model to every part with
-the same value and symbol on the rail. A model whose capacitance is more
-than a factor of two from the part's value is marked.
+Select the rail on the **Overview** tab and open the part under **Capacitors**
+to give it a capacitance, ESR and ESL, and optionally its dielectric and how
+its capacitance falls with voltage and temperature. The capacitance starts
+from the part's value when the value states one; ESR and ESL come from the part's datasheet and
+are never filled in for you. Parts with the same value and footprint are
+listed together and share a model; **Applies to** picks one of them. In
+**Parts**, a model whose capacitance is more than a factor of two from the
+part's value is marked.
 
 The rail's regulator is listed above the parts; a rail fed straight from the
 board's input lists the part where the supply enters as its **source**. A
 switching regulator whose output reaches the rail through its inductor has
 its port at the inductor's output, against the regulator's ground pins.
 Without a model its port is left open, so nothing holds the impedance down
-at low frequency. Give it a
-**Network** model (R0, L out, R flat and L skew, from its output impedance)
-or an **AVP** model (the droop resistance inside the control loop's band,
+at low frequency. Under **Output impedance** on the converter or source, give
+it a **Network** model (R0, L out, R flat and L skew, from its output
+impedance) or an **AVP** model (the droop resistance inside the control loop's band,
 and the loop's band) from its datasheet or a measurement.
 
 A part can also take its model from the vendor's file: in its editor choose
@@ -188,6 +210,14 @@ await prismSimStudio.updateElement(s.setup_id, "load:u1-0v9", { values: { curren
 await prismSimStudio.validate(s.setup_id);
 await prismSimStudio.preflight(s.setup_id);
 await prismSimStudio.submit(s.setup_id);
+```
+
+`readiness(setupId)` returns what the tree still lacks, each fact with its key
+and why it is needed. `setFact(setupId, key, value, provenance)` enters one:
+
+```js
+await prismSimStudio.setFact(s.setup_id, "loads/u1-0v9/step", { amplitude_a: 2, rise_time_s: 1e-8 });
+await prismSimStudio.setFact(s.setup_id, "part_facts/main:U1/max_junction_c", 105, { source: "datasheet" });
 ```
 
 For the impedance checks, `prismSimStudio.refreshImpedance(setupId)` builds
