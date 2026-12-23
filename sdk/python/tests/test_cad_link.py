@@ -24,6 +24,7 @@ class Design:
         self.tubes: dict = {}
         self.bent: dict = {}
         self.sketch = self.editing = None
+        self.refused = 0
         self.points: dict = {}
         self.parts: dict = {}
         self.active, self.refuse, self.count, self.calls = True, None, 0, []
@@ -45,7 +46,8 @@ class Design:
         return self.bent
 
     def _ends(self, curve):
-        self.wires[curve] = {"id": curve, "start": self.points[curve][0], "end": self.points[curve][-1]}
+        self.wires[curve] = {"id": curve, "start": self.points[curve][0], "end": self.points[curve][-1],
+                             "points": 24 * (len(self.points[curve]) - 1) + 1}
 
     def command(self, name, document, /, **p):
         self.calls.append(name)
@@ -63,6 +65,7 @@ class Design:
         if name == "sketch.move3d":
             points = self.points[p["wire"]]
             if p["index"] >= len(points):
+                self.refused += 1
                 raise SolidCraftError("no drawn point")
             was = points[p["index"]]
             now = [*p["to"]] if "to" in p else [a + b for a, b in zip(was, p["by"])]
@@ -248,6 +251,8 @@ class SeatTests(unittest.TestCase):
         self.assertEqual(self.cad.points[w1], [[0, 0, 15], [0, 0, 35], [7, 8, 9], self.cad.points[w1][3], [90, 90, 90]])
         self.assertEqual((self.cad.points[w3][0], self.cad.points[w3][4]), ([90, 90, 90], [0, 400, 10]))
         self.assertEqual([r["name"] for r in self.drawing.routes()], ["h1/b1", "h1/b2", "h1/b3"])
+        # A refusal shows as an error in SolidCraft's window.
+        self.assertEqual(self.cad.refused, 0)
 
     def test_a_part_moved_in_the_design_takes_its_end_along(self) -> None:
         self.drawing.draw(self.see(), {})

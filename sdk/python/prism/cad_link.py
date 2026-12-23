@@ -29,6 +29,8 @@ from .solidcraft import SolidCraft, SolidCraftError
 KEY = "io.prism.link"
 #: Ends closer than this are one point.
 MEET_MM = 0.05
+#: The samples SolidCraft 0.70 takes from one drawn point of a 3D spline to the next; a straight one has only its ends.
+_SAMPLES = 24
 _MOST_POINTS = 500
 
 
@@ -304,7 +306,7 @@ class Drawing:
                 if c not in measured or len(sides) < 2:
                     continue
                 a, b = sides["start"], sides["end"]
-                size = self._size(c) if c in fresh or {a, b} & set(moved) else 0
+                size = self._size(c, curves[c].get("points")) if c in fresh or {a, b} & set(moved) else 0
                 if c in fresh and size == 5:
                     for index, to in enumerate(curve(places[a], places[b], seats.get(a), seats.get(b))):
                         run("sketch.move3d", self.document, wire=c, index=index, to=to)
@@ -332,8 +334,15 @@ class Drawing:
         else:
             run("sketch.move3d", self.document, wire=wire, index=inner, to=exit_of(seat, other))
 
-    def _size(self, wire: str) -> int:
-        """How many points a curve goes through, which SolidCraft only tells by refusing the one after."""
+    def _size(self, wire: str, sampled: int | None) -> int:
+        """How many points a curve goes through, from how many it is ``sampled`` at.
+
+        If that does not divide, ask for one point after another until SolidCraft refuses, which shows as an error in its window.
+        """
+        if sampled == 2:
+            return 2
+        if sampled and sampled > _SAMPLES and (sampled - 1) % _SAMPLES == 0:
+            return (sampled - 1) // _SAMPLES + 1
         size = 0
         while size < _MOST_POINTS:
             try:
