@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.sim_studio.board_facts import BoardFacts
+from app.sim_studio.board_facts import BoardFacts, split_ref
 from app.sim_studio.models import CatalogEntry
 
 CATALOG: tuple[CatalogEntry, ...] = (
@@ -101,6 +101,11 @@ def draft(kind: str, name: str, facts: BoardFacts) -> dict[str, Any]:
 
     if kind != "dc-drop":
         raise ValueError(f"No setup flow for {kind!r} yet")
+    from app.sim_studio.power_tree import infer
+
+    rails = inferred_rails(facts)
+    # What the project states about its parts holds whatever tree the user builds.
+    inferred = infer(facts)
     return {
         "schema": "prism.sim.setup",
         "version": "a0",
@@ -108,11 +113,15 @@ def draft(kind: str, name: str, facts: BoardFacts) -> dict[str, Any]:
         "bundle": {"board_id": facts.board_id},
         "materials": {"slices": {}},
         "components": {},
-        "rails": inferred_rails(facts),
+        "rails": rails,
         "terminals": [],
         "sources": [],
         "loads": [],
         "converters": [],
         "probes": [],
+        "part_facts": inferred.part_facts,
+        "provenance": {
+            f"rails/{rail['id']}/voltage_v": {"source": "project", "note": f"Net name {split_ref(rail['net'])[1]}"} for rail in rails
+        } | {key: value for key, value in inferred.provenance.items() if key.startswith("part_facts/")},
         "analyses": [{"id": "dc", "kind": "dc-drop", "rails": []}],
     }

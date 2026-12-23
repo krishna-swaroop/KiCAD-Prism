@@ -1,8 +1,9 @@
 """Infer a board's power tree from its netlist: rails, sources, converters, loads.
 
 Everything here is a proposal for the setup canvas. It reads names and the
-schematic symbols' pin electrical types, never datasheets, so currents and
-efficiencies stay unset for the user to fill in (validation flags them).
+schematic symbols' pin electrical types, values and fields, never datasheets,
+so currents, steps and efficiencies stay unset for the user to fill in
+(``readiness`` lists them). ``provenance`` says where each value came from.
 
 - Rails: nets whose name states a voltage (``drafting.rail_voltage``).
 - Converters: a part whose output pin (``power_out``, or named SW/LX/PHASE/
@@ -16,6 +17,8 @@ efficiencies stay unset for the user to fill in (validation flags them).
   A rail filtered through a ferrite or inductor into a sub-net is lumped as
   one load on the parent rail at the filter's pad until series elements are
   modelled.
+- Part facts: ratings and heat the symbols state (``stated_facts``), and no
+  heat for a connector that feeds something off the board.
 """
 
 from __future__ import annotations
@@ -25,7 +28,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
-from app.sim_studio.board_facts import BoardFacts
+from app.sim_studio.board_facts import BoardFacts, split_ref
+from app.sim_studio import stated_facts
 from app.sim_studio.drafting import _CONTROL, _GROUND, _SIGNAL, _slug, rail_voltage
 
 _PREFIX = re.compile(r"^[A-Za-z]+")
@@ -42,6 +46,7 @@ _INPUT_PIN = re.compile(r"^(?:P?VIN\w*|AVIN|IN[_\d]*|\w*_IN|VCC_?IN|VSUP\w*|VBAT
 _ZERO_OHM = re.compile(r"^0(?:R|E|Ω|\s*ohms?)?(?:$|[_\s@])", re.IGNORECASE)
 _REGULATOR = re.compile(r"regulator|buck|boost|step[- ]?(?:down|up)|ldo|dc[- ]?dc|converter|pmic", re.IGNORECASE)
 _BATTERY = frozenset({"BT", "BAT"})
+_LINEAR = re.compile(r"\bLDO\b|low[- ]drop(?:-?out)?|linear", re.IGNORECASE)
 _CLAMP = re.compile(r"zener|tvs|esd|clamp", re.IGNORECASE)
 
 
@@ -56,6 +61,8 @@ class Draft:
     sources: list[dict[str, Any]] = field(default_factory=list)
     loads: list[dict[str, Any]] = field(default_factory=list)
     converters: list[dict[str, Any]] = field(default_factory=list)
+    part_facts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    provenance: dict[str, dict[str, str]] = field(default_factory=dict)
     analysis_rails: list[str] = field(default_factory=list)
     notes: list[dict[str, Any]] = field(default_factory=list)
 
@@ -63,6 +70,7 @@ class Draft:
         return {
             "rails": self.rails, "terminals": self.terminals, "sources": self.sources,
             "loads": self.loads, "converters": self.converters,
+            "part_facts": self.part_facts, "provenance": self.provenance,
             "analysis_rails": self.analysis_rails, "notes": self.notes,
         }
 
@@ -326,7 +334,67 @@ def infer(facts: BoardFacts) -> Draft:
     seen: set[tuple[str, ...]] = set()
     draft.notes = [n for n in draft.notes if not ((key := (n["code"], *n["refs"])) in seen or seen.add(key))]
     draft.analysis_rails = [rail_id[net] for net in sorted(named, key=lambda n: (-named[n], n)) if net in sourced]
+    _record_sources(board, draft)
+    _part_facts(board, draft)
     return draft
+
+
+def _record_sources(board: _Board, draft: Draft) -> None:
+    """Where each proposed value was read."""
+
+    nets = {rail["id"]: split_ref(rail["net"])[1] for rail in draft.rails}
+
+    def note(key: str, text: str, source: str = "project") -> None:
+        draft.provenance[key] = {"source": source, "note": text}
+
+    for rail in draft.rails:
+        note(f"rails/{rail['id']}/voltage_v", f"Net name {nets[rail['id']]}")
+    for source in draft.sources:
+        note(f"sources/{source['id']}/terminal", f"{split_ref(source['component'])[1]} on {nets[source['rail']]}")
+    for load in draft.loads:
+        note(f"loads/{load['id']}/terminal", f"{split_ref(load['component'])[1]} on {nets[load['rail']]}")
+    for converter in draft.converters:
+        ref = split_ref(converter["component"])[1]
+        if converter["kind"] == "switching":
+            note(f"converters/{converter['id']}/kind", f"{ref} reaches the rail through an inductor")
+            continue
+        # A module with its inductor inside also has its output pin on the rail.
+        stated = _LINEAR.search(" ".join(board.facts.parts.get(ref, {}).get(key, "") for key in ("description", "library_ref")))
+        if stated:
+            note(f"converters/{converter['id']}/kind", f"{ref}'s symbol says {stated[0]!r}")
+        else:
+            note(f"converters/{converter['id']}/kind", f"{ref}'s output pin is on the rail with no inductor", "assumed")
+        note(f"converters/{converter['id']}/quiescent_current_a", "Not stated by the project", "assumed")
+
+
+def _part_facts(board: _Board, draft: Draft) -> None:
+    """Ratings and heat the project states for the tree's parts and the parts on its rails."""
+
+    facts = board.facts
+    rails = {split_ref(rail["net"])[1] for rail in draft.rails}
+    connectors = {split_ref(load["component"])[1] for load in draft.loads
+                  if _is_connector(ref := split_ref(load["component"])[1], facts.parts.get(ref, {}))}
+    in_tree = {split_ref(item["component"])[1] for item in (*draft.sources, *draft.loads, *draft.converters)}
+    for ref in sorted(in_tree | {ref for net in rails for ref in board.components_on(net)}):
+        fields = facts.fields.get(ref, {})
+        kind = _prefix(ref)
+        if ref in connectors:
+            stated = [
+                *stated_facts.carrier(fields),
+                stated_facts.Stated("dissipation_w", 0.0, "project", f"{ref} is a connector: what it feeds is off the board"),
+            ]
+        elif kind == "C":
+            stated = stated_facts.capacitor(facts.parts.get(ref, {}).get("value", ""), fields)
+        elif kind in _SERIES or _is_connector(ref, facts.parts.get(ref, {})):
+            stated = stated_facts.carrier(fields)
+        elif ref in in_tree:
+            stated = stated_facts.heat(fields)
+        else:
+            continue
+        for item in stated:
+            component = f"{facts.board_id}:{ref}"
+            draft.part_facts.setdefault(component, {})[item.name] = item.value
+            draft.provenance[f"part_facts/{component}/{item.name}"] = {"source": item.source, "note": item.note}
 
 
 def _named_rails(board: _Board) -> dict[str, float]:
