@@ -133,6 +133,9 @@
     "move_catalog_component": {
       "bytes": 12450
     },
+    "pi_finding": {
+      "bytes": 1250
+    },
     "pi_findings": {
       "bytes": 3700
     },
@@ -143,13 +146,25 @@
       "bytes": 2900
     },
     "pi_power_tree": {
-      "bytes": 1700
+      "bytes": 1750
+    },
+    "pi_readiness": {
+      "bytes": 1100
     },
     "pi_results": {
-      "bytes": 4300
+      "bytes": 4350
     },
     "pi_run": {
-      "bytes": 550
+      "bytes": 1550
+    },
+    "pi_set_fact": {
+      "bytes": 250
+    },
+    "pi_signoff": {
+      "bytes": 8600
+    },
+    "pi_try_capacitors": {
+      "bytes": 900
     },
     "pi_update_power_tree": {
       "bytes": 200
@@ -235,16 +250,16 @@
   },
   "tools_list": {
     "admin": {
-      "bytes": 51800
+      "bytes": 56650
     },
     "admin_ops": {
-      "bytes": 59300
+      "bytes": 64150
     },
     "oauth_viewer": {
-      "bytes": 30900
+      "bytes": 33100
     },
     "pat": {
-      "bytes": 27800
+      "bytes": 30050
     }
   }
 }

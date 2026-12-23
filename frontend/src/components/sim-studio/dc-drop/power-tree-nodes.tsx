@@ -5,6 +5,9 @@ import { Cable, ChevronsRight, Cpu, Plug, Waypoints, Zap, type LucideIcon } from
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
+import { CheckChip } from "../signoff/check-state";
+import type { SignoffCheck } from "../signoff/signoff-model";
+
 import { netLeaf } from "./board-index";
 import { NEED_LABELS, NODE_WIDTH, type ElementKind, type TreeElement } from "./power-tree-model";
 
@@ -19,6 +22,9 @@ export interface ElementNodeData extends Record<string, unknown> {
     railLabel: (id?: string) => string;
     /** Facts it lacks that stop a question or leave it unjudged. */
     gaps: number;
+    /** The sign-off state per question. */
+    checks: SignoffCheck[];
+    onCheck: (check: SignoffCheck, element: TreeElement) => void;
 }
 
 interface KindStyle {
@@ -48,9 +54,8 @@ function amps(value?: number): string {
     return value < 1 ? `${+(value * 1000).toPrecision(3)} mA` : `${+value.toPrecision(3)} A`;
 }
 
-function Block({ element, gaps, selected, icon, title, subtitle, rows, inputs, outputs, mono }: {
-    element: TreeElement;
-    gaps: number;
+function Block({ data: { element, gaps, checks, onCheck }, selected, icon, title, subtitle, rows, inputs, outputs, mono }: {
+    data: ElementNodeData;
     selected: boolean;
     icon?: LucideIcon;
     title: string;
@@ -105,21 +110,26 @@ function Block({ element, gaps, selected, icon, title, subtitle, rows, inputs, o
                     </Badge>
                 </div>
             )}
+            {checks.length > 0 && (
+                <div className="absolute -bottom-4 left-1.5 flex gap-0.5" role="group" aria-label="Checks">
+                    {checks.map((check) => <CheckChip key={check.question} check={check} onOpen={() => onCheck(check, element)} />)}
+                </div>
+            )}
             {outputs && <Handle type="source" position={Position.Right} className={HANDLE_CLASS} />}
         </div>
     );
 }
 
 export const SourceNode = memo(function SourceNode({ data, selected }: NodeProps) {
-    const { element, gaps, railLabel } = data as ElementNodeData;
+    const { element, railLabel } = data as ElementNodeData;
     return (
-        <Block element={element} gaps={gaps} selected={selected} title={element.component ?? "Unassigned"}
+        <Block data={data as ElementNodeData} selected={selected} title={element.component ?? "Unassigned"}
             subtitle={element.rail ? `feeds ${railLabel(element.rail)}` : "input supply"} inputs={false} outputs />
     );
 });
 
 export const ConverterNode = memo(function ConverterNode({ data, selected }: NodeProps) {
-    const { element, gaps, railLabel } = data as ElementNodeData;
+    const { element, railLabel } = data as ElementNodeData;
     const linear = element.values.converter_kind === "linear";
     const rows: [string, ReactNode][] = [
         ["In → out", `${railLabel(element.input_rail)} → ${railLabel(element.output_rail)}`],
@@ -128,16 +138,16 @@ export const ConverterNode = memo(function ConverterNode({ data, selected }: Nod
             : ["Efficiency", element.values.efficiency !== undefined ? `${Math.round(element.values.efficiency * 1000) / 10} %` : "—"],
     ];
     return (
-        <Block element={element} gaps={gaps} selected={selected} icon={linear ? ChevronsRight : Zap} title={element.component ?? "Unassigned"}
+        <Block data={data as ElementNodeData} selected={selected} icon={linear ? ChevronsRight : Zap} title={element.component ?? "Unassigned"}
             subtitle={linear ? "linear" : "switching"} rows={rows} inputs outputs />
     );
 });
 
 export const LoadNode = memo(function LoadNode({ data, selected }: NodeProps) {
-    const { element, gaps } = data as ElementNodeData;
+    const { element } = data as ElementNodeData;
     const connector = /^(?:J|P|CN)\d/i.test(element.component ?? "");
     return (
-        <Block element={element} gaps={gaps} selected={selected} icon={connector ? Cable : Cpu} title={element.component ?? "Unassigned"}
+        <Block data={data as ElementNodeData} selected={selected} icon={connector ? Cable : Cpu} title={element.component ?? "Unassigned"}
             subtitle={element.pins.length ? `${element.pins.length} pad${element.pins.length === 1 ? "" : "s"}` : "no pads yet"}
             rows={[["Current", [
                 element.needs.includes("current") ? "—" : amps(element.values.current_a),
@@ -147,10 +157,10 @@ export const LoadNode = memo(function LoadNode({ data, selected }: NodeProps) {
 });
 
 export const RailNode = memo(function RailNode({ data, selected }: NodeProps) {
-    const { element, gaps } = data as ElementNodeData;
+    const { element } = data as ElementNodeData;
     const volts = element.values.voltage_v ? `${element.values.voltage_v} V` : "? V";
     return (
-        <Block element={element} gaps={gaps} selected={selected} mono title={element.net ? netLeaf(element.net) : "Unassigned net"}
+        <Block data={data as ElementNodeData} selected={selected} mono title={element.net ? netLeaf(element.net) : "Unassigned net"}
             subtitle={element.pending ? volts : element.solved === false ? `${volts} · not solved` : volts} inputs outputs />
     );
 });

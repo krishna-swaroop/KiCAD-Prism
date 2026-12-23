@@ -7,7 +7,7 @@ import json
 import threading
 import weakref
 from collections import OrderedDict
-from typing import Any, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from pydantic import ValidationError
 
@@ -20,6 +20,9 @@ from app.sim_studio.models import DraftSetupRequest, SimSetup
 from app.sim_studio.readiness import SetupReadiness
 from app.sim_studio.run_store import RunStore, public as public_run
 from app.sim_studio.store import ETAG_KIND, LayoutStore, SetupStore
+
+if TYPE_CHECKING:
+    from app.sim_studio.signoff_service import SignoffService
 
 
 class InvalidSetup(errors.Invalid):
@@ -214,6 +217,9 @@ class SimStudioService:
         self.layouts = layouts or LayoutStore()
         self._facts = facts
 
+    def facts(self, project: Any, commit: Optional[str]) -> BoardFacts:
+        return self._facts(project, commit)
+
     def catalog(self) -> dict[str, Any]:
         return {
             "schema": "prism.sim.catalog",
@@ -262,6 +268,11 @@ class SimStudioService:
 
     def replace(self, project: Any, setup_id: str, expected_revision: Optional[int], document: Any) -> dict[str, Any]:
         return self._save(project, setup_id, expected_revision, lambda _old: document)
+
+    def resave(self, project: Any, setup_id: str, expected_revision: Optional[int]) -> dict[str, Any]:
+        """The setup with its derived analyses in step with its tree; writes nothing when they already are."""
+
+        return self._save(project, setup_id, expected_revision, lambda document: document)
 
     def patch(self, project: Any, setup_id: str, expected_revision: Optional[int], operations: Any) -> dict[str, Any]:
         def change(current: dict[str, Any]) -> dict[str, Any]:
@@ -350,6 +361,14 @@ class SimStudioService:
             row["document"], self._facts(project, commit), self.power_tree(project, commit), setup_id=setup_id,
             revision=int(row["revision"]), etag=preconditions.etag(ETAG_KIND, setup_id, row["revision"]),
         )
+
+    @property
+    def signoff(self) -> "SignoffService":
+        """The verdict per rail, part and question, and what follows from it (``signoff_service``)."""
+
+        from app.sim_studio.signoff_service import SignoffService
+
+        return SignoffService(self)
 
     def pi_sites(self, project: Any, setup_id: str) -> list[dict[str, Any]]:
         """Each impedance check's decoupling sites with their board values and models."""

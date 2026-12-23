@@ -10,6 +10,8 @@ import { boardIndex, candidatesFor, createSetup, loadTree, saveTree, type Studio
 import { withSetting } from "./dc-drop/settings";
 import { withFact } from "./dc-drop/tree-facts";
 import type { BoardIndex } from "./dc-drop/board-index";
+import { readSignoff, runAll } from "./signoff/signoff-api";
+import type { RunAllResult, SignoffReport } from "./signoff/signoff-model";
 import type { PiAcSummary, PiFinding, PiResult } from "./pi/pi-result";
 import { CHILD_RUN_EVENT } from "./pi/use-pi-run";
 import type {
@@ -42,6 +44,8 @@ import type {
  *   const { missing } = await prismSimStudio.readiness(s.setup_id);   // every fact the questions still need
  *   await prismSimStudio.setFact(s.setup_id, "loads/u1-0v9/step", { amplitude_a: 2, rise_time_s: 1e-8 });
  *   await prismSimStudio.setFact(s.setup_id, "part_facts/main:U1/max_junction_c", 105, { source: "datasheet", note: "p. 7" });
+ *   await prismSimStudio.runAll(s.setup_id);                         // everything ready without a current result
+ *   const { state, rows, findings } = await prismSimStudio.signoff(s.setup_id);
  *   await prismSimStudio.validate(s.setup_id);
  *   await prismSimStudio.preflight(s.setup_id);
  *   await prismSimStudio.submit(s.setup_id);
@@ -70,6 +74,10 @@ export interface SimStudioScriptApi {
      * and each missing fact: what it is, why, and the JSON Patch that enters it once its nulls are filled in.
      */
     readiness(setupId: string): Promise<SetupReadiness>;
+    /** Per rail, part and question whether it passes, from the latest run of each analysis, with every finding and assumed value. */
+    signoff(setupId: string): Promise<SignoffReport>;
+    /** Queue every analysis that is ready and has no current result; `skipped` says what blocks the others. */
+    runAll(setupId: string): Promise<RunAllResult>;
     /**
      * Set one fact by its key, with where it came from (`user` when left out): `rails/3v3/limits/ripple_pct`,
      * `loads/u7/step`, `part_facts/main:U5/dissipation_w`, `limits/board_c`, `thermal_environment`, `library`.
@@ -218,6 +226,13 @@ export function createSimStudioScriptApi(projectId: string, hooks: Hooks): SimSt
         validate: (setupId) => api.checkSetup(projectId, setupId, "validate"),
         preflight: (setupId) => api.checkSetup(projectId, setupId, "preflight"),
         readiness: (setupId) => api.readReadiness(projectId, setupId),
+        signoff: (setupId) => readSignoff(projectId, setupId),
+        runAll: async (setupId) => {
+            const current = await api.readSetup(projectId, setupId);
+            const result = await runAll(projectId, setupId, current.etag);
+            hooks.onChange(setupId);
+            return result;
+        },
         setFact: async (setupId, key, value, provenance) => {
             if (key.startsWith("components/")) throw new Error("A part's model is set with patch() on /components.");
             const current = await api.readSetup(projectId, setupId);

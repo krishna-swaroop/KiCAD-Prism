@@ -80,6 +80,8 @@ The **Overview** tab shows the power tree as a canvas.
   you set.
 - **Inference notes** lists what the inference could not work out on its own.
 - **Arrange** lays the tree out again (`A`).
+- **Sign-off** shows whether the board passes; see
+  [Sign off the board](#sign-off-the-board).
 - **Missing** lists each question (DC drop, impedance, decoupling, droop,
   thermal and sign-off), whether the tree can answer it, and the facts it still
   needs. Select a question to see only its facts, and a fact to open its field.
@@ -115,6 +117,49 @@ to jump to the element it concerns.
 
 If the revision's design data is still being prepared, the run fails with a
 message asking you to run again when it is ready.
+
+## Sign off the board
+
+**Overview** also shows where the board stands. Each rail and part carries a
+mark for every question that applies to it: **DC** (DC drop), **Z**
+(impedance), **Caps** (decoupling), **Droop** and **Heat** (thermal). Hover a
+mark for its worst margin and the reason. Select it to open that question's tab
+at the rail.
+
+| State | Meaning |
+|---|---|
+| Pass | The latest run meets every limit, and no limit or fact is missing |
+| Fail | The latest run breaks a limit |
+| Not judged | A limit or fact is missing, or the run gave no verdict |
+| Not run | There is no run yet |
+| Out of date | Something this check reads has changed since the run |
+| Running | A run is queued or in progress |
+| Run failed | The latest run did not finish |
+
+A result goes out of date only when a value it reads changes, or when the
+board's copper does. Renaming the setup, or editing a capacitor of another
+rail, leaves it standing. A change to the copper puts every result out of date.
+
+The **Sign-off** panel holds the rest:
+
+- The overall state and the number of checks in each state. The board passes
+  only when every check does.
+- **Findings** from all the runs, the worst first. Select one to open it.
+  Findings of a run that is out of date say so.
+- **Assumed values**: every value the results use whose source is
+  **Assumed**. Select one to open its field.
+- **Run all** starts each analysis that is ready and has no current result.
+  **Skipped** then lists the ones it left out, and why. Designers and admins
+  can use it.
+- **Compare** sets these results against another revision of the board or
+  another setup: the change in margin per rail and part, and the findings that
+  are new or resolved. A row on one side only says **Added** or **Removed**.
+- **Report** opens the sign-off report. Select **Print** to print it or save
+  it as a PDF.
+
+Sign-off also compares each part's voltage rating with the highest voltage of
+its rail. It does not compare current ratings yet, and it does not check fault
+currents, fabrication tolerances or assembly variants. The report says so.
 
 ## Read the results
 
@@ -296,6 +341,9 @@ and why it is needed. `setFact(setupId, key, value, provenance)` enters one:
 await prismSimStudio.setFact(s.setup_id, "loads/u1-0v9/step", { amplitude_a: 2, rise_time_s: 1e-8 });
 await prismSimStudio.setFact(s.setup_id, "part_facts/main:U1/max_junction_c", 105, { source: "datasheet" });
 ```
+
+`runAll(setupId)` starts every analysis that is ready and has no current
+result, and `signoff(setupId)` returns the sign-off report.
 
 For the impedance checks, `prismSimStudio.refreshImpedance(setupId)` builds
 one check per rail (`z-<rail>`), `submit(setupId, "z-3v3")` runs one,

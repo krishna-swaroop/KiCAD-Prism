@@ -19,13 +19,16 @@ import { cn } from "@/lib/utils";
 import type { PrismSemanticIndex } from "@/types/prism-selection";
 import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
+import { runAll } from "../signoff/signoff-api";
+import { checksByNode, elementOfFact, elementOfPart, runAllText, targetOf, type RunAllResult, type SignoffAssumption, type SignoffCheck, type SignoffFinding } from "../signoff/signoff-model";
+import { useSignoff } from "../signoff/use-signoff";
 import { useLatest } from "../use-latest";
 import * as api from "../api";
 import type { MissingFact, SetupIssue, SetupRecordSummary, SetupReport, SimRun, SimSetup } from "../types";
 
 import { BoardIndex } from "./board-index";
 import { PowerTreeCanvas, type TreeEdit } from "./PowerTreeCanvas";
-import { addElement, autoArrange, mergeInferred, nodeId, treeOf, type TreeState } from "./power-tree-model";
+import { addElement, autoArrange, mergeInferred, nodeId, parseNode, treeOf, type TreeState } from "./power-tree-model";
 import { NO_CANDIDATES, type Candidates } from "./candidates";
 import { boardIndex, candidatesFor, semanticIndexFor, createSetup, loadTree, saveTree, type StudioTab, type TreeRecord } from "./power-tree-session";
 import { ResultsView } from "./results/ResultsView";
@@ -103,7 +106,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
     const [reloadKey, setReloadKey] = useState(0);
     const [runs, setRuns] = useState<SimRun[]>([]);
     const [viewedRun, setViewedRun] = useState<string | null>(null);
-    const [panel, setPanel] = useState<SetupPanelTab>("missing");
+    const [panel, setPanel] = useState<SetupPanelTab>("signoff");
     const [factFocus, setFactFocus] = useState<FactFocus | null>(null);
     const [resultsViewer, setResultsViewer] = useState<PrismSemanticViewerElement | null>(null);
 
@@ -363,6 +366,9 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
     const gaps = useMemo(() => gapsByNode(report), [report]);
     const missing = useMemo(() => missingKeys(report), [report]);
 
+    const signoff = useSignoff(projectId, record?.setup_id ?? null, record?.revision, boardCommit, allSetupRuns, active && tab === "setup");
+    const signoffChecks = useMemo(() => checksByNode(signoff.report), [signoff.report]);
+
     /** Open the field that holds a missing fact, or put the element it needs on the canvas. */
     const openFact = (fact: MissingFact) => {
         onTabChange("setup");
@@ -415,6 +421,42 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
             setSubmitting(false);
         }
     }, [projectId]);
+    const [ranAll, setRanAll] = useState<RunAllResult | null>(null);
+    const startAll = async () => {
+        setSubmitting(true);
+        try {
+            await queue.current;
+            const current = treeRef.current!.record;
+            const result = await runAll(projectId, current.setup_id, current.etag);
+            setRanAll(result);
+            setReloadKey((key) => key + 1);
+            toast.info(runAllText(result));
+        } catch (error) {
+            toast.error(message(error));
+        } finally {
+            setSubmitting(false);
+        }
+    };
+    /** Open a check's tab at its rail and, for DC drop, the run that judged it. */
+    const openCheck = (check: Pick<SignoffCheck, "question" | "analysis_id" | "run_id">, rail?: string | null) => {
+        if (!record) return;
+        const target = targetOf(record.setup, check, rail);
+        if (target.rail) showRail(target.rail);
+        if (target.run) setViewedRun(target.run);
+        onTabChange(target.tab);
+    };
+    const openFinding = (finding: SignoffFinding) => {
+        if (finding.question !== "sign-off") return openCheck(finding, finding.rail);
+        const part = record && finding.objects.map((ref) => elementOfPart(record.setup, ref)).find(Boolean);
+        selectNodes(part ? [part] : finding.rail ? [nodeId("rail", finding.rail)] : []);
+    };
+    const openAssumption = (item: SignoffAssumption) => {
+        const node = record && elementOfFact(record.setup, item.key);
+        if (!node) return;
+        if (node === "board") setPanel("board");
+        else selectNodes([node]);
+        setFactFocus((current) => ({ key: item.key, seq: (current?.seq ?? 0) + 1 }));
+    };
     useImperativeHandle(controls, () => ({
         setupId,
         open: onSetupChange,
@@ -500,13 +542,20 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                             inferring={inferring}
                             focus={focus}
                             gaps={gaps}
+                            checks={signoffChecks}
+                            onCheck={(item, element) => openCheck(item, element.kind === "rail" ? parseNode(element.node).id : element.rail ?? element.output_rail)}
                         />
                     </div>
                     <ResizablePanel side="right" storageKey="prism.sim.dc.settings-width" defaultWidth={380} minWidth={300} maxWidth={720}
                         aria-label="Power tree facts and settings">
                         <SetupPanel tab={panel} onTab={(next) => { setPanel(next); setFactFocus(null); }} setup={state.setup} canEdit={canMutate}
                             readiness={readiness} stale={report?.revision !== record?.revision} onOpen={openFact} onAccept={acceptFact} onIssue={selectIssue}
-                            onChange={(setup) => editSetup(() => setup)} />
+                            onChange={(setup) => editSetup(() => setup)}
+                            signoff={{
+                                projectId, signoff, canRun: canMutate, starting: submitting,
+                                skipped: ranAll && ranAll.setup_id === record?.setup_id && ranAll.revision === record.revision ? ranAll.skipped : [],
+                                onRunAll: () => void startAll(), onCheck: openCheck, onFinding: openFinding, onAssumption: openAssumption,
+                            }} />
                     </ResizablePanel>
                 </div>
                 </FactProvider>

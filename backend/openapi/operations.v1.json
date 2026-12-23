@@ -264,6 +264,11 @@
     "path": "/api/v1/catalog/components/{component_id}/revisions/compare",
     "typed": true
   },
+  "compare_signoff": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/signoff/compare",
+    "typed": true
+  },
   "complete_folder_snapshot": {
     "method": "POST",
     "path": "/api/v1/catalog/import-snapshots/folders/{snapshot_id}/complete",
@@ -1619,6 +1624,11 @@
     "path": "/api/v1/projects/{project_id}/sim/a0/setups",
     "typed": true
   },
+  "list_signoff_revisions": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/signoff/revisions",
+    "typed": true
+  },
   "list_supply_connectors": {
     "method": "GET",
     "path": "/api/v1/supply/connectors",
@@ -2039,6 +2049,11 @@
     "path": "/api/v1/supply/bom/sheet",
     "typed": true
   },
+  "read_signoff": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/signoff",
+    "typed": true
+  },
   "ready": {
     "method": "GET",
     "path": "/api/v1/health/ready",
@@ -2277,6 +2292,11 @@
   "rotate_webhook_secret": {
     "method": "POST",
     "path": "/api/v1/settings/webhooks/{webhook_id}/rotate-secret",
+    "typed": true
+  },
+  "run_all_analyses": {
+    "method": "POST",
+    "path": "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/run-all",
     "typed": true
   },
   "run_artifact_maintenance": {
