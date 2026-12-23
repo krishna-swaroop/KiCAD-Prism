@@ -101,7 +101,6 @@ class BoundsStimulus(Strict):
     i_min_a: float
     i_max_a: float
     slew_a_per_s: Optional[PositiveFloat] = None
-    min_dwell_s: Optional[PositiveFloat] = None
 
 
 Stimulus = Annotated[Union[StepStimulus, PwlStimulus, BoundsStimulus], Field(discriminator="kind")]

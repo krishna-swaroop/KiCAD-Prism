@@ -321,7 +321,7 @@ async def submit_field(
 async def submit_what_if(
     project_id: str, run_id: str, body: WhatIfRequest, user: AuthenticatedUser = Depends(require_designer),
 ) -> dict[str, Any]:
-    """Queue a pi-ac run's frozen setup with a JSON Patch applied; the saved setup is not changed."""
+    """Queue a pi-ac or decoupling run's frozen setup with a JSON Patch applied; the saved setup is not changed."""
 
     operations = [op.model_dump(mode="json", by_alias=True, exclude_none=True) for op in body.operations]
     variant = {"what_if": operations}
