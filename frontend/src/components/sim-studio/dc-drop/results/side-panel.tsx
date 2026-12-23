@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
     Bar,
     BarChart,
@@ -31,12 +31,18 @@ type Props = {
  * for a power tree, rails against their budgets for several rails, and loads
  * against the budget for one rail.
  */
-const TITLES = { flow: "Power flow", rails: "Rails", loads: "Loads" } as const;
+const TITLES = { checks: "Checks", flow: "Power flow", rails: "Rails", loads: "Loads" } as const;
 
-export function SidePanel({ model, onFocus }: Props) {
-    const views = model.shape === "tree" ? (["flow", "rails"] as const) : model.shape === "multi" ? (["rails"] as const) : (["loads"] as const);
-    const [view, setView] = useState<(typeof views)[number]>(views[0]);
-    const shown = (views as readonly string[]).includes(view) ? view : views[0];
+type View = keyof typeof TITLES;
+
+export function SidePanel({ model, onFocus, checks }: Props & {
+    /** Verdicts and findings, shown first when the run has them. */
+    checks?: ReactNode;
+}) {
+    const charts: View[] = model.shape === "tree" ? ["flow", "rails"] : model.shape === "multi" ? ["rails"] : ["loads"];
+    const views: View[] = checks ? ["checks", ...charts] : charts;
+    const [view, setView] = useState<View>(views[0]);
+    const shown = views.includes(view) ? view : views[0];
     return (
         <div className="flex h-full min-h-0 flex-col">
             <div className="flex items-center border-b px-3 py-1.5">
@@ -50,6 +56,7 @@ export function SidePanel({ model, onFocus }: Props) {
                 </div>
             </div>
             <div className="min-h-0 flex-1 p-2">
+                {shown === "checks" && checks}
                 {shown === "flow" && (model.rails.length ? <PowerFlow model={model} onFocus={onFocus} /> : <Empty label="No rails" />)}
                 {shown === "rails" && (model.rails.length ? <RailBars model={model} onFocus={onFocus} /> : <Empty label="No rails" />)}
                 {shown === "loads" && (model.loads.length ? <BudgetBars model={model} onFocus={onFocus} /> : <Empty label="No loads" />)}
@@ -297,7 +304,7 @@ function RailBars({ model, onFocus }: Props) {
                             <div style={TOOLTIP_STYLE} className="px-2.5 py-1.5">
                                 <div>{row.net} · {row.voltageV} V</div>
                                 <div>Worst {row.worstComponent}: <b>{volts(row.dropV)}</b></div>
-                                <div>Budget {volts(row.budgetV)}</div>
+                                <div>{row.budgetV === undefined ? "No limit on the tree" : `Limit ${volts(row.budgetV)}`}</div>
                             </div>
                         );
                     }}
@@ -366,7 +373,7 @@ function BudgetBars({ model, onFocus }: Props) {
                         return (
                             <div style={TOOLTIP_STYLE} className="px-2.5 py-1.5">
                                 <div>{row.label} on {row.railLabel}</div>
-                                <div><b>{volts(row.dropV)}</b> · {percent(row.share)} of {volts(row.budgetV)}</div>
+                                <div><b>{volts(row.dropV)}</b> {row.budgetV !== undefined && ` · ${percent(row.share)} of ${volts(row.budgetV)}`}</div>
                             </div>
                         );
                     }}

@@ -10,10 +10,10 @@ import { asLayout, autoArrange, emptyLayout, mergeInferred, type CanvasLayout, t
 import { editDcAnalysis, withSetting } from "./settings";
 import { withoutFacts } from "./tree-facts";
 
-/** The workspace's views: the tree (Overview), DC drop results, Impedance and Plane noise. */
-export type StudioTab = "setup" | "results" | "impedance" | "noise";
+/** The workspace's views: the tree (Overview), and what each analysis of it answers. */
+export const STUDIO_TABS = ["setup", "results", "impedance", "noise", "decoupling", "droop", "thermal"] as const;
 
-export const STUDIO_TABS: readonly StudioTab[] = ["setup", "results", "impedance", "noise"];
+export type StudioTab = (typeof STUDIO_TABS)[number];
 
 /**
  * Reads and writes one setup's power tree: the setup document (guarded by its
