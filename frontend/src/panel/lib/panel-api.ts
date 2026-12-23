@@ -96,6 +96,8 @@ export interface PanelDistributorOffer {
   provider?: string;
   sku: string;
   stock: number;
+  /** Expected additional incoming batches from the distributor: [quantity, YYYY-MM-DD | null]. */
+  incoming?: Array<[number, string | null]>;
   marketplace: boolean;
   unit_price: string | null;
   currency: string;
