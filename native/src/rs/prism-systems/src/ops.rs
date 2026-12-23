@@ -971,14 +971,17 @@ fn accept_finding(b: &mut Batch<'_>, op: &Op) -> Step {
         None | Some(Value::Null) => None,
         Some(v) => Some(text(Some(v), "fingerprint", 64)?),
     };
-    let fingerprint = explicit_fp.or_else(|| {
-        let sources = b.sources?;
-        crate::view(&b.doc, sources)
-            .findings
-            .into_iter()
-            .find(|f| f.key == key)
-            .and_then(|f| f.fingerprint)
-    });
+    // Kept with what it accepts, so that it opens again when that changes.
+    let fingerprint = match (explicit_fp, b.sources) {
+        (None, Some(sources)) => {
+            let now = crate::view(&b.doc, sources).findings;
+            let found = now.into_iter().find(|f| f.key == key);
+            found
+                .ok_or_else(|| reject("not-found", format!("there is no problem {key}")))?
+                .fingerprint
+        }
+        (given, _) => given,
+    };
     b.doc.accepted_findings.retain(|f| f.key != key);
     b.doc.accepted_findings.push(AcceptedFinding {
         key,

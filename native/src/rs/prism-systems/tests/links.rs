@@ -131,3 +131,45 @@ fn names_propose_only_when_they_agree_exactly() {
     // GND_3 is not GND, two VIN pins against one is the author's call, and TX does not go to TX.
     assert_eq!(pairs, [("1", "7")]);
 }
+
+#[test]
+fn a_connector_cannot_be_mated_and_linked_at_once() {
+    let (doc, sources, _) = case("aligned");
+    let mut doc = doc;
+    let (a, mut c) = (
+        doc["connections"][0]["a"].clone(),
+        doc["connections"][0]["b"].clone(),
+    );
+    let mut third = doc["occurrences"][1].clone();
+    third["id"] = json!("third");
+    c["occ"] = json!("third");
+    doc["occurrences"].as_array_mut().unwrap().push(third);
+    let batch = json!([{ "op": "connect", "id": "l1", "kind": "link", "a": a, "b": c }]);
+    let mut doc = apply(&doc, &sources, &batch).expect("the link applies");
+    let said = |doc: &Value| -> Vec<String> {
+        let found = view(doc, &sources).findings.into_iter();
+        found
+            .filter(|f| f.code == "link.conn-mated")
+            .map(|f| f.message)
+            .collect()
+    };
+    let found = said(&doc);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].ends_with("is mated by M1 and linked by L1"));
+    // A test harness plugs in while the boards are apart.
+    doc["connections"][1]["testOnly"] = json!(true);
+    assert_eq!(said(&doc), Vec::<String>::new());
+}
+
+#[test]
+fn a_mate_with_no_mapping_and_no_catalog_parts_says_it_joins_nothing() {
+    let (mut doc, sources, _) = case("unknown-mpn");
+    doc["connections"][0]["mapping"] = Value::Null;
+    let view = view(&doc, &sources);
+    assert!(view.connections[0].pins.is_empty());
+    let found = view
+        .findings
+        .iter()
+        .find(|f| f.code == "mate.unmapped-pins");
+    assert_eq!(found.unwrap().message, "m1: no pins are joined");
+}

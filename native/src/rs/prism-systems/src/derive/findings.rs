@@ -41,17 +41,6 @@ impl<'a> Findings<'a> {
         }
     }
 
-    /// Whether someone accepted the finding with this key (and matching payload when fingerprinted).
-    pub(crate) fn is_accepted_payload(&self, key: &str, payload: &[String]) -> bool {
-        let Some(entry) = self.accepted.get(key) else {
-            return false;
-        };
-        entry
-            .fingerprint
-            .as_deref()
-            .is_none_or(|fp| fp == digest(key, &[], payload))
-    }
-
     /// Add a finding unless one with the same key is already there.
     pub(crate) fn add<I, S>(
         &mut self,

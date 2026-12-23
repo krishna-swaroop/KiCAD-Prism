@@ -6,6 +6,8 @@ use super::nets::Union;
 use super::{Context, datum, is_reserved, listed, node};
 use crate::connector::{Connector, Pin};
 use crate::document::{AuthoredMapping, Connection, End};
+use crate::harness::designator;
+use crate::names::{Called, same_name};
 use crate::out::{ConnectionOut, PairOut, PinRow, ProposedPair, Severity, Unpaired};
 use crate::sources::Part;
 use crate::text::{connected, natural, py_str, short, token};
@@ -44,6 +46,29 @@ fn reused(cx: &Context<'_>, findings: &mut Findings<'_>) {
                 Some((_, ids)) => ids.push(&connection.id),
                 None => usage.push((key, vec![&connection.id])),
             }
+        }
+    }
+    for link in &cx.document.connections {
+        for end in [&link.a, &link.b] {
+            let at = (end.occ.as_str(), end.conn.as_str());
+            let mated = usage.iter().find(|(k, _)| *k == at);
+            // A test link plugs in when the mate is apart.
+            let (Some((_, mates)), "link", false) = (mated, link.kind.as_str(), link.test_only)
+            else {
+                continue;
+            };
+            let name = format!("{} {}", cx.name(at.0), at.1);
+            findings.add(
+                "link.conn-mated",
+                Severity::Warning,
+                &format!("{}:{}/{}", link.id, at.0, token(at.1)),
+                format!(
+                    "{name} is mated by {} and linked by {}",
+                    designator(mates[0]),
+                    designator(&link.id)
+                ),
+                [at.0, mates[0], &link.id],
+            );
         }
     }
     for ((occ, conn), ids) in usage.into_iter().filter(|(_, ids)| ids.len() > 1) {
@@ -351,9 +376,10 @@ fn decide(
                 Some(mapping)
             }
             Err(problem) => {
-                if let Some((code, message)) = problem {
-                    findings.add(code, Severity::Warning, &cid, message, [cid.as_str()]);
-                }
+                let (code, message) = problem.unwrap_or_else(|| {
+                    ("mate.unmapped-pins", format!("{cid}: no pins are joined"))
+                });
+                findings.add(code, Severity::Warning, &cid, message, [cid.as_str()]);
                 None
             }
         };
@@ -601,21 +627,13 @@ fn rows(
             net: node_a,
         });
         match pin_findings(&cid, (a, pa), (b, pb), findings) {
-            // A renamed pin someone accepted on its own leaves the grouped finding.
-            Some(Grouped::Renamed)
-                if findings.is_accepted_payload(
-                    &pin_renamed_key(&cid, &a.conn, &pa.number),
-                    &[format!(
-                        "{}:{}",
-                        pa.net.as_deref().unwrap_or(""),
-                        pb.net.as_deref().unwrap_or("")
-                    )],
-                ) => {}
             Some(Grouped::Renamed) => renamed.push((pa, pb)),
             Some(Grouped::OneSided) => one_sided.push((pa, pb)),
-            None => {}
+            Some(Grouped::Crossed) | None => {}
         }
     }
+    let (crossed, renamed) = crossed(renamed, ca, cb);
+    grouped_finding(&cid, (a, b), &crossed, Grouped::Crossed, findings);
     grouped_finding(&cid, (a, b), &renamed, Grouped::Renamed, findings);
     grouped_finding(&cid, (a, b), &one_sided, Grouped::OneSided, findings);
 }
@@ -646,13 +664,38 @@ fn left_open(cid: &str, (a, b): (&End, &End), rows: &[(&Pin, &Pin)], findings: &
 enum Grouped {
     /// Both pins have nets, with different names.
     Renamed,
+    /// Each pin's name is on another pin of the other side.
+    Crossed,
     /// One pin has a net and the other has none.
     OneSided,
 }
 
-/// The key that accepts one renamed pin of a connection, by its A side's pin.
-pub fn pin_renamed_key(cid: &str, conn: &str, number: &str) -> String {
-    format!("mate.pin-renamed:{cid}/{conn}/{number}")
+type Joined<'a> = (&'a Pin, &'a Pin);
+
+/// Of pins joined under different names, those where each side's name belongs to another pin of
+/// the other side. A different name alone says little: a module's pins keep their own names.
+fn crossed<'a>(
+    renamed: Vec<Joined<'a>>,
+    ca: &Connector,
+    cb: &Connector,
+) -> (Vec<Joined<'a>>, Vec<Joined<'a>>) {
+    let called = |pin: &Pin| {
+        let net = pin.net.as_deref().filter(|n| connected(Some(n)))?;
+        Some((net.to_owned(), Called::new(short(net))?))
+    };
+    let named = |c: &Connector| c.pins.iter().filter_map(called).collect::<Vec<_>>();
+    if renamed.is_empty() {
+        return (Vec::new(), renamed);
+    }
+    let (on_a, on_b) = (named(ca), named(cb));
+    renamed.into_iter().partition(|(pa, pb)| {
+        let (Some((net_a, a)), Some((net_b, b))) = (called(pa), called(pb)) else {
+            return false;
+        };
+        !a.mirrors(&b)
+            && on_b.iter().any(|(net, x)| *net != net_b && x.agrees(&a))
+            && on_a.iter().any(|(net, x)| *net != net_a && x.agrees(&b))
+    })
 }
 
 /// Pins shown in a grouped finding's message before the rest are counted.
@@ -692,11 +735,20 @@ fn grouped_finding(
     let (code, severity, what) = match group {
         Grouped::Renamed => (
             "mate.net-name-differs",
-            Severity::Warning,
+            Severity::Info,
             if one {
                 "pin joins nets with different names"
             } else {
                 "pins join nets with different names"
+            },
+        ),
+        Grouped::Crossed => (
+            "mate.names-crossed",
+            Severity::Warning,
+            if one {
+                "pin joins a net named like another pin's"
+            } else {
+                "pins join nets named like other pins'"
             },
         ),
         Grouped::OneSided => (
@@ -759,7 +811,7 @@ fn pin_findings(
     }
     let (net_a, net_b) = (pa.net.as_deref(), pb.net.as_deref());
     let (on_a, on_b) = (connected(net_a), connected(net_b));
-    if on_a && on_b && short(net_a.unwrap_or("")) != short(net_b.unwrap_or("")) {
+    if on_a && on_b && !same_name(net_a.unwrap_or(""), net_b.unwrap_or("")) {
         return Some(Grouped::Renamed);
     }
     (on_a != on_b && !(pa.device || pb.device)).then_some(Grouped::OneSided)

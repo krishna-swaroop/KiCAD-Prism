@@ -9,11 +9,14 @@ use super::findings::Findings;
 use super::{Context, node, pin_key};
 use crate::board::{Component, ComponentPin};
 use crate::harness::NodeKind;
-use crate::names::{Rail, active_low, control, leg, rail};
+use crate::names::{Rail, about, active_low, control, leg, rail};
 use crate::out::{Net, Severity};
 use crate::sources::{Sources, Status, board_key};
 use crate::text::{connected, py_str, short};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+/// The highest supply a logic input is commonly tied to.
+const LOGIC_VOLTS: f64 = 5.5;
 
 /// A component pin on a net, on the board `occ`.
 struct On<'a> {
@@ -178,6 +181,7 @@ pub(super) fn check<'a>(
         };
         let names = names(cx, net);
         check.levels(&names, findings);
+        check.supplied(&names, findings);
         check.active(&names, findings);
         check.legs(&names, findings);
         check.drivers(&names, findings);
@@ -282,6 +286,81 @@ impl Check<'_, '_> {
         }
     }
 
+    /// A stated supply joined to a board's net that is at a signal pin and is not called a supply.
+    fn supplied(&self, names: &[Named<'_>], findings: &mut Findings<'_>) {
+        let mut supply: Vec<&Named<'_>> = Vec::new();
+        let mut volts = 0.0_f64;
+        for named in names {
+            match rail(named.name) {
+                Some(Rail::Ground) => return,
+                Some(Rail::Volts(v)) => {
+                    volts = volts.max(v.abs());
+                    supply.push(named);
+                }
+                None => {}
+            }
+        }
+        if supply.is_empty() {
+            return;
+        }
+        let on = self.net.nets.iter().filter_map(|l| {
+            let at = (l.occ.as_str(), l.net.as_str());
+            rail(short(at.1))
+                .is_none()
+                .then(|| self.parts.on.get(&at))?
+        });
+        let signals: Vec<&On<'_>> = on
+            .flatten()
+            .filter(|p| !self.is_connector(p))
+            // An input is often tied to a logic supply on purpose.
+            .filter(|p| match p.kind {
+                "output" | "bidirectional" | "tri_state" => true,
+                "input" => volts > LOGIC_VOLTS,
+                _ => false,
+            })
+            .collect();
+        if signals.is_empty() {
+            self.shorted(names, &supply, volts, findings);
+        } else {
+            let (labels, text) = self.listing(&signals);
+            let text = format!("Supply on a signal: {}; {text}", spoken(self.cx, &supply));
+            self.raise("electrical.supply-on-signal", text, &labels, findings);
+        }
+    }
+
+    /// A board's own supply joined, through another board, to another of its nets that has a name.
+    fn shorted(
+        &self,
+        names: &[Named<'_>],
+        supply: &[&Named<'_>],
+        volts: f64,
+        findings: &mut Findings<'_>,
+    ) {
+        // Boards strap each other's pins to a logic supply on purpose.
+        if volts <= LOGIC_VOLTS {
+            return;
+        }
+        let powered = |occ: &str, name: &str| {
+            let nets = self.net.nets.iter().filter(|l| l.occ == occ);
+            nets.filter(|l| short(&l.net) == name)
+                .filter_map(|l| self.parts.on.get(&(l.occ.as_str(), l.net.as_str())))
+                .flatten()
+                .any(|p| p.kind.starts_with("power"))
+        };
+        let other: Vec<&Named<'_>> = names
+            .iter()
+            .filter(|n| supply.iter().any(|s| s.occ == n.occ))
+            // A sense line goes to the supply it is about.
+            .filter(|n| rail(n.name).is_none() && !about(n.name) && !powered(n.occ, n.name))
+            .collect();
+        if !other.is_empty() {
+            let (supply, other) = (spoken(self.cx, supply), spoken(self.cx, &other));
+            let text = format!("Supply on a signal: {supply}; {other}");
+            let payload = [text.clone()];
+            self.raise("electrical.supply-on-signal", text, &payload, findings);
+        }
+    }
+
     /// The same control, active-low by name on one board and not on another.
     fn active(&self, names: &[Named<'_>], findings: &mut Findings<'_>) {
         let empty = HashSet::new();
@@ -379,7 +458,10 @@ impl Check<'_, '_> {
             self.raise("electrical.no-pull-up", text, &labels, findings);
         }
         let inputs = of(&["input"]);
-        let held = on.iter().any(|p| resistor(p) && shunt(p));
+        let supplied = names
+            .iter()
+            .any(|n| matches!(rail(n.name), Some(Rail::Volts(_))));
+        let held = supplied || on.iter().any(|p| resistor(p) && shunt(p));
         if of(&["open_collector", "open_emitter"]).is_empty() && !inputs.is_empty() && !held {
             let (labels, text) = self.listing(&inputs);
             let text = format!("{}: nothing drives {text}", self.net.label);

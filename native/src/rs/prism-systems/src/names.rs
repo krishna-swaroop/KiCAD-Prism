@@ -1,5 +1,6 @@
 //! What a net's name says about it, for names that say it plainly.
 
+use crate::text::short;
 use std::collections::HashSet;
 
 /// A net that supplies: ground, or a stated voltage.
@@ -88,10 +89,82 @@ pub fn leg(name: &str, around: &HashSet<&str>) -> Option<bool> {
     (!stem.is_empty() && around.contains(sibling.as_str())).then_some(plus)
 }
 
+/// A net's name as its words, for telling whether two boards mean the same signal.
+pub struct Called(Vec<String>);
+
+impl Called {
+    /// None for a net with no name of its own: KiCad makes up `Net-(J8-Pad3)`.
+    pub fn new(name: &str) -> Option<Self> {
+        if name.starts_with("Net-(") {
+            return None;
+        }
+        let mut all: Vec<String> = words(name).collect();
+        match name.chars().next_back() {
+            Some('+') => all.push("P".to_owned()),
+            Some('-') => all.push("N".to_owned()),
+            _ => {}
+        }
+        (!all.is_empty()).then_some(Self(all))
+    }
+
+    /// One is the other with a board's prefix: `IN1_JTAG_TMS` and `JTAG_TMS`.
+    pub fn agrees(&self, other: &Self) -> bool {
+        self.0.ends_with(&other.0) || other.0.ends_with(&self.0)
+    }
+
+    /// The same but for direction or polarity: each board may name `TX` from its own side, and a
+    /// swapped pair is a finding of its own.
+    pub fn mirrors(&self, other: &Self) -> bool {
+        let turned = |way: &dyn Fn(&str) -> Option<String>, last: bool| {
+            let from = if last { self.0.len() - 1 } else { 0 };
+            let mut all = self.0.clone();
+            for word in &mut all[from..] {
+                if let Some(new) = way(word) {
+                    *word = new;
+                }
+            }
+            Self(all)
+        };
+        let direction = |w: &str| match w.split_at_checked(2)? {
+            ("TX", rest) => Some(format!("RX{rest}")),
+            ("RX", rest) => Some(format!("TX{rest}")),
+            _ => None,
+        };
+        let polarity = |w: &str| {
+            let last = w.chars().next_back()?;
+            let new = match last {
+                'P' => 'N',
+                'N' => 'P',
+                'H' => 'L',
+                'L' => 'H',
+                _ => return None,
+            };
+            Some(format!("{}{new}", &w[..w.len() - 1]))
+        };
+        turned(&direction, false).agrees(other) || turned(&polarity, true).agrees(other)
+    }
+}
+
+/// Whether two boards' names for one net say the same: the name but for a prefix, or both ground.
+/// A net KiCad named says nothing either way.
+pub fn same_name(a: &str, b: &str) -> bool {
+    let (a, b) = (short(a), short(b));
+    let ground = |n: &str| rail(n) == Some(Rail::Ground);
+    match (Called::new(a), Called::new(b)) {
+        (Some(x), Some(y)) => a == b || x.agrees(&y) || (ground(a) && ground(b)),
+        _ => true,
+    }
+}
+
+/// Whether a name is about something else's level: `12V_SENSE`, `VBUS_MON`.
+pub fn about(name: &str) -> bool {
+    words(name).any(|w| ABOUT.contains(&w.as_str()))
+}
+
 /// The supply a name states: `GND`, `+5V`, `VDD_1V8`, `3.3V`, `-12V`. A name about a supply
 /// (`12V_EN`, `5V_MON`) is none.
 pub fn rail(name: &str) -> Option<Rail> {
-    if control(name).is_some() || words(name).any(|w| ABOUT.contains(&w.as_str())) {
+    if control(name).is_some() || about(name) {
         return None;
     }
     let ground = |w: &str| {

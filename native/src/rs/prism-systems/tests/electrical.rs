@@ -194,3 +194,71 @@ fn a_finding_names_its_net_and_reopens_when_the_names_change() {
     assert_eq!(finding(&two)["key"], first["key"]);
     assert_ne!(finding(&two)["fingerprint"], first["fingerprint"]);
 }
+
+#[test]
+fn a_supply_does_not_go_to_a_signal_pin() {
+    let on = |supply: &str, net: &str, kind: &str| {
+        found(
+            &[("J1", &[("1", supply, "passive")])],
+            &[
+                ("J1", &[("1", net, "passive")]),
+                ("U3", &[("5", net, kind)]),
+            ],
+        )
+    };
+    assert_eq!(
+        on("+12V", "HTR_EN", "input"),
+        ["supply-on-signal: Supply on a signal: +12V on A; B U3.5"]
+    );
+    assert_eq!(on("+3V3", "USB_D", "bidirectional").len(), 1);
+    // The board has the supply too, on the pin next to it.
+    let both = found(
+        &[("J1", &[("1", "+12V", "passive"), ("2", "+12V", "passive")])],
+        &[
+            (
+                "J1",
+                &[("1", "VIN_12V", "passive"), ("2", "SEL", "passive")],
+            ),
+            ("U3", &[("5", "SEL", "input")]),
+        ],
+    );
+    assert_eq!(
+        both,
+        ["supply-on-signal: Supply on a signal: +12V on A, VIN_12V on B; B U3.5"]
+    );
+    // Behind a resistor there: the board's own supply comes back on another of its nets.
+    let returned = |supply: &str, net: &str| {
+        found(
+            &[("J1", &[("1", supply, "passive"), ("2", net, "passive")])],
+            &[("J1", &[("1", "IN", "passive"), ("2", "IN", "passive")])],
+        )
+    };
+    assert_eq!(
+        returned("+12V", "SEL"),
+        ["supply-on-signal: Supply on a signal: +12V on A; SEL on A"]
+    );
+    for (supply, net) in [
+        ("+3V3", "SLOT_ID0"),
+        ("+12V", "V_SENSE"),
+        ("+12V", "12V_SW"),
+    ] {
+        assert_eq!(
+            returned(supply, net),
+            Vec::<String>::new(),
+            "{supply} {net}"
+        );
+    }
+    // Tied high on purpose; a supply by another name; one that only says it is about a supply.
+    for (supply, net, kind) in [
+        ("+3V3", "HTR_EN", "input"),
+        ("+12V", "VIN", "power_in"),
+        ("+12V", "SENSE", "passive"),
+        ("12V_MON", "ADC1", "input"),
+    ] {
+        let said = on(supply, net, kind);
+        assert!(
+            !said.iter().any(|f| f.starts_with("supply-on-signal")),
+            "{supply} {net}: {said:?}"
+        );
+    }
+}

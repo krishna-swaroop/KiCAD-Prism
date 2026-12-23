@@ -244,6 +244,28 @@ class SystemStoreTests(StoreCase):
             self.assertEqual(client.get(f"{whole}?revision=9").status_code, 404)
 
     @unittest.skipUnless(REAL, "needs the real engine")
+    def test_a_problem_accepted_without_a_fingerprint_opens_again_when_it_changes(self) -> None:
+        system = self.make(ops=[
+            board("u1", "open"), board("u2", "open"),
+            {"op": "connect", "id": "l1", "kind": "link", "a": {"occ": "u1", "conn": "J1"}, "b": {"occ": "u2", "conn": "J1"}},
+            {"op": "add-harness", "id": "h1", "name": "Main", "links": ["l1"]},
+            {"op": "add-harness-items", "harness": "h1", "list": "wires", "items": [{"a": {"at": "c1", "cavity": "1"}, "b": {"at": "c2", "cavity": "1"}}]}])
+
+        def said(document: dict) -> dict:
+            found = self.engine.view(document, role="admin")["findings"]
+            return next(f for f in found if f["key"] == "harness.no-gauge:h1")
+
+        accept = {"op": "accept-finding", "key": "harness.no-gauge:h1", "note": "Chosen later"}
+        done = self.apply(system, accept)["document"]
+        self.assertEqual(done["acceptedFindings"][0]["fingerprint"], said(done)["fingerprint"])
+        self.assertEqual(said(done)["accepted"]["note"], "Chosen later")
+        more = self.apply(system, {"op": "add-harness-items", "harness": "h1", "list": "wires", "items": [{"a": {"at": "c1", "cavity": "2"}, "b": {"at": "c2", "cavity": "2"}}]})
+        self.assertIsNone(said(more["document"])["accepted"])
+        with self.assertRaises(OpRefused) as refused:
+            self.apply(system, {**accept, "key": "harness.no-gauge:h9"})
+        self.assertEqual(refused.exception.refusal["reason"], "not-found")
+
+    @unittest.skipUnless(REAL, "needs the real engine")
     def test_a_cad_design_is_compared_and_never_changes_the_system(self) -> None:
         system = self.make(ops=[
             board("u1", "open"), board("u2", "open"),

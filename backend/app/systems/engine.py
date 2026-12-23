@@ -405,7 +405,7 @@ class Engine:
                                      "now": now, "nesting": dict(nesting)}
         paths = None
         if connecting is not None:
-            operation["sources"], gathering = self._gather(connecting["occurrences"], role)
+            operation["sources"], gathering = self._gather(connecting["occurrences"], role, harness=connecting["harness"], newer=connecting["newer"])
             paths = gathering.paths
         result = self._ask(operation, paths)
         if result["kind"] == "refused":

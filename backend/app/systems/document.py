@@ -60,10 +60,15 @@ def harness_parts(document: Mapping[str, Any]) -> set[str] | None:
     return found if holders else None
 
 
+def _accepts(op: Any) -> bool:
+    """Whether the op accepts a problem as it is now, which the engine has to find first."""
+    return isinstance(op, dict) and op.get("op") == "accept-finding" and op.get("fingerprint") is None
+
+
 def _reads(op: Any) -> bool:
     if not isinstance(op, dict):
         return False
-    if op.get("op") in _READING:
+    if op.get("op") in _READING or _accepts(op):
         return True
     if op.get("list") != "wires":
         return False
@@ -84,13 +89,16 @@ def _readable(op: Any) -> bool:
 
 
 def placed(document: Mapping[str, Any], ops: Iterable[Any]) -> dict[str, Any] | None:
-    """The occurrences a batch's connecting ops may name: the document's and each one the batch adds.
-    None when the batch connects nothing, so no source is read."""
+    """What the engine reads for a batch: the occurrences its connecting ops may name, the document's and each one it
+    adds; and, when it accepts a problem, all the view reads, for the problem to be the one the view tells.
+    None when the batch needs nothing read."""
     batch = list(ops)
     if not any(_reads(op) for op in batch):
         return None
     added = [{"id": op["id"], "kind": op["kind"], "source": op["source"]} for op in batch if _readable(op)]
-    return {"occurrences": [*(document.get("occurrences") or []), *added]}
+    accepts = any(_accepts(op) for op in batch)
+    return {"occurrences": [*(document.get("occurrences") or []), *added], "newer": accepts,
+            "harness": harness_parts(document) if accepts else None}
 
 
 __all__ = ["PRESENTATION", "SCHEMA", "VERSION", "design", "empty", "harness_parts", "placed"]

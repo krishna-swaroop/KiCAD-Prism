@@ -16,7 +16,7 @@ const GROUPS: { severity: Severity; one: string; many: string; variant: "destruc
 ];
 
 /** Wrong on the board, not only in the drawing: these come first. */
-const electrical = (f: ViewFinding) => f.code.startsWith("electrical.");
+const electrical = (f: ViewFinding) => f.code.startsWith("electrical.") || f.code === "mate.names-crossed";
 
 /** The engine names connections by id; people read M3, L12. */
 const readable = (f: ViewFinding) => f.message.replace(/^([ml]\d+)(?=:)/, connectionName);

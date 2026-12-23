@@ -46,11 +46,16 @@ fn diff(path: &str, actual: &Value, expected: &Value) -> Option<String> {
 /// `mate.net-name-differs` and `mate.one-side-unconnected` per mate (`tests/net_names.rs`). The new fields are dropped when
 /// null; where either side has a regrouped finding, those findings and the counts they feed
 /// are left out of both sides. Everything else must still match the record.
-const REGROUPED: [&str; 3] = [
+const REGROUPED: [&str; 5] = [
     "conn.part-unresolved",
     "mate.net-name-differs",
     "mate.one-side-unconnected",
+    // V5: names that are crossed, not only different, and a mate that joins nothing.
+    "mate.names-crossed",
+    JOINS_NOTHING,
 ];
+
+const JOINS_NOTHING: &str = "no pins are joined";
 
 /// Findings introduced after the Python parity snapshot was frozen (e.g. board safety checks
 /// that flag synthetic test fixtures where schematic `nets` were edited without `pcbNets`).
@@ -67,6 +72,10 @@ fn is_regrouped(text: &str) -> bool {
 }
 
 fn is_post_parity_finding(value: &Value) -> bool {
+    let message = value.get("message").and_then(Value::as_str);
+    if message.is_some_and(|m| m.ends_with(JOINS_NOTHING)) {
+        return true;
+    }
     value
         .get("code")
         .and_then(Value::as_str)
@@ -177,7 +186,8 @@ fn run_view(case: &Value, boards: &Map<String, Value>, failures: &mut Vec<String
     }
     let filter: Filter = serde_json::from_value(case.get("filter").cloned().unwrap_or(Value::Null))
         .unwrap_or_default();
-    let unfiltered = has_regrouped(&json!(after));
+    // The recorded counts are of everything, which had warnings the page now shows as notes.
+    let unfiltered = has_regrouped(&json!(after)) || !case["filter"].is_null();
     check_with(
         name,
         &(json!(view::filtered(after, &filter))),

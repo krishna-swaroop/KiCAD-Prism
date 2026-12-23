@@ -607,7 +607,7 @@ fn names(work: &Work<'_>, findings: &mut Findings<'_>) {
         };
         let mut key = [a, b];
         key.sort();
-        if net_a != net_b && !meant.contains(&key) {
+        if !names::same_name(&net_a, &net_b) && !meant.contains(&key) {
             found.push(format!("{} {net_a} ↔ {net_b}", designator(&wire.id)));
         }
     }
