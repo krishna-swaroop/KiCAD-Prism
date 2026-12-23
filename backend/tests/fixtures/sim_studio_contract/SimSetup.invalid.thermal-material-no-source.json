@@ -203,8 +203,6 @@
           "max_element_um": 250,
           "refine_near_vias": true,
           "accuracy_level": 2,
-          "budget_mode": "trial",
-          "representative_point": "cell-blend",
           "adaptive": false
         },
         "vias": {

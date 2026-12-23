@@ -268,8 +268,6 @@ class OutputSettings(Strict):
 
 class DcMeshSettings(Strict):
     accuracy_level: Optional[Annotated[int, Field(ge=0, le=16)]] = None
-    budget_mode: Optional[Literal["single", "trial"]] = None
-    representative_point: Optional[Literal["fragment-centroid", "cell-blend"]] = None
     max_element_um: Optional[PositiveFloat] = None
     min_element_um: Optional[PositiveFloat] = None
     min_angle_deg: Optional[Annotated[float, Field(gt=0, lt=60)]] = None

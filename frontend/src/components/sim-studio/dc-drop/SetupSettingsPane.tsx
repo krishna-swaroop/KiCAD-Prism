@@ -61,8 +61,6 @@ export const SETTING_GROUPS: Group[] = [
             { section: "mesh", key: "refine_near_terminals", kind: "bool", fallback: true, label: "Refine around pads", when: adaptiveOn },
             { section: "mesh", key: "accuracy_level", kind: "number", fallback: 1, min: 0, max: 16, step: 1, label: "Accuracy level",
                 help: "Sets the cell budget: each level about doubles the unknowns." },
-            { section: "mesh", key: "representative_point", kind: "choice", fallback: "fragment-centroid", label: "Cell node",
-                options: [{ value: "fragment-centroid", label: "Copper centroid" }, { value: "cell-blend", label: "Cell blend" }] },
         ],
     },
     {

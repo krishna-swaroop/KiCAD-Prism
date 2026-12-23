@@ -166,7 +166,6 @@ export interface RunRealization {
     grids?: { dx_m: number; dy_m: number }[];
     mesh?: {
         unknowns: number;
-        budget_mode: string;
         adaptive?: {
             passes: { unknowns: number; max_level: number; relative_estimate: number }[];
             stop: string;
