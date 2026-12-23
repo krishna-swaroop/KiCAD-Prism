@@ -73,7 +73,7 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
   const holding = tool !== "select" && tab === "layout";
   useEffect(() => { onHold(holding); return () => onHold(false); }, [onHold, holding]);
   const wiring = tab === "wiring";
-  useHotkeys([{ combo: "d", handler: () => { if (wiring) setTable((on) => !on); } }]);
+  useHotkeys([{ combo: "d", handler: () => { if (wiring) setTable((on) => !on); } }, ...(wiring ? [{ combo: "mod+a", handler: () => onSelect(harness.wires.map((w) => w.id)) }] : [])]);
 
   const place = (id: string, patch: object) => onApply([{ op: "set-layout", items: { [`${harness.id}/${id}`]: { ...document.layout?.[`${harness.id}/${id}`], ...patch } } }]);
   const run = ({ ops, id }: { ops: Op[]; id: string }) => { onApply(ops); onSelect([id]); };

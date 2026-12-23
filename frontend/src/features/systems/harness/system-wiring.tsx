@@ -7,6 +7,8 @@ import { cn } from "@/lib/utils";
 import { connectionName, type DocumentPatch, type Op, type SystemDocument } from "../api";
 import { useSvgViewport } from "../use-svg-viewport";
 import { ZoomButtons } from "../zoom-buttons";
+import { BoxMark } from "./box-mark";
+import { linksIn, boxOf } from "./box-select";
 import type { Point } from "./geometry";
 import { WIRE_COLOURS } from "./model";
 import { addPatch, dropOnto, type LinkPins, type Target } from "./route";
@@ -49,7 +51,8 @@ interface LinkDrag {
   /** Bumped when every target has been worked out. */
   known: boolean;
 }
-type Drag = { kind: "pan" } | { kind: "cards"; from: Map<CardKey, Point>; dx: number; dy: number } | LinkDrag;
+type Drag = { kind: "pan" } | /** From a point of the drawing to where the pointer is in the canvas. */
+  { kind: "box"; from: Point; x: number; y: number } | { kind: "cards"; from: Map<CardKey, Point>; dx: number; dy: number } | LinkDrag;
 interface Press { x: number; y: number; at: Point; cx: number; cy: number; moved: boolean; start: () => Drag }
 
 const targetOf = (key: string): Target => (key === "new" ? "new" : key.startsWith("p:") ? { patch: key.slice(2) } : { harness: key.slice(2) });
@@ -471,7 +474,8 @@ export function SystemWiring(props: SystemWiringProps) {
     const start = (): Drag => {
       const keys = !move ? [] : card ? [card] : name ? [...new Set((byHarness.get(name) ?? []).flatMap((r) => [r.a, r.b]).filter((k) => k.startsWith("c:")))] : [];
       if (keys.length) return { kind: "cards", from: new Map(keys.map((k) => [k, places.get(k)!])), dx: 0, dy: 0 };
-      if (!move || !run) return { kind: "pan" };
+      if (patching || event.button === 1 || event.pointerType === "touch") return { kind: "pan" };
+      if (!move || !run) return { kind: "box", from: at, x: 0, y: 0 };
       const many = selected.includes(run.link) ? selected.filter((id) => pins.has(id)) : [];
       const picked = many.length > 1 ? many : [run.link];
       return {
@@ -499,6 +503,9 @@ export function SystemWiring(props: SystemWiringProps) {
     if (now.kind === "pan") {
       setCamera({ ...camera, cx: p.cx - dx / camera.zoom, cy: p.cy - dy / camera.zoom });
       set(now);
+    } else if (now.kind === "box") {
+      const box = host.current!.getBoundingClientRect();
+      set({ ...now, x: event.clientX - box.left, y: event.clientY - box.top });
     } else if (now.kind === "cards") {
       const to = world(event)!;
       set({ ...now, dx: Math.round((to.x - p.at.x) / 10) * 10, dy: Math.round((to.y - p.at.y) / 10) * 10 });
@@ -522,7 +529,11 @@ export function SystemWiring(props: SystemWiringProps) {
     if (!p) return;
     const now = live;
     set(null);
+    const many = event.shiftKey || event.metaKey || event.ctrlKey;
+    const kept = selected.filter((x) => pins.has(x));
     if (p.moved) {
+      const at = world(event);
+      if (now?.kind === "box" && at) props.onSelect([...new Set([...(many ? kept : []), ...linksIn(model, g.lines, boxOf(now.from, at))])]);
       if (now?.kind === "cards" && (now.dx || now.dy)) props.onApply(settle(document, [...now.from].map(([key, at]) => [key, { x: at.x + now.dx, y: at.y + now.dy }])));
       if (now?.kind === "link" && now.over) {
         const made = outcome(now, now.over);
@@ -550,8 +561,6 @@ export function SystemWiring(props: SystemWiringProps) {
     const harness = run ? run.harness : card && !card.startsWith("h:") ? null : area;
     if (twice && harness) { props.onOpen(harness); return; }
     if (!id) { props.onSelect([]); return; }
-    const many = event.shiftKey || event.metaKey || event.ctrlKey;
-    const kept = selected.filter((x) => pins.has(x));
     props.onSelect(!many || !run ? [id] : kept.includes(id) ? kept.filter((x) => x !== id) : [...kept, id]);
   };
 
@@ -570,6 +579,9 @@ export function SystemWiring(props: SystemWiringProps) {
     const [w, h] = [size.w / camera.zoom / 2 + 200, size.h / camera.zoom / 2 + 200];
     return Math.max(line.x1, line.x2) > camera.cx - w && Math.min(line.x1, line.x2) < camera.cx + w && Math.max(line.y1, line.y2) > camera.cy - h && Math.min(line.y1, line.y2) < camera.cy + h;
   };
+  const box = live?.kind === "box" && camera
+    ? boxOf(live.from, { x: camera.cx + (live.x - size.w / 2) / camera.zoom, y: camera.cy + (live.y - size.h / 2) / camera.zoom }) : null;
+  const taken = new Set(box ? linksIn(model, g.lines, box) : []);
   const picked = new Set(selected);
   const dark = lit !== null;
   const crossed = (r: Run) => !!r.harness && !!lit?.get(r.harness) && r.strands.some((s) => s.wire && lit.get(r.harness!)!.has(s.wire.id));
@@ -604,7 +616,7 @@ export function SystemWiring(props: SystemWiringProps) {
           {model.runs.map((run) => {
             const line = g.lines.get(run.key)!;
             return (
-              <Ribbon key={run.key} run={run} line={line} selected={picked.has(run.link)} lit={dark ? lit.get(run.harness ?? "") ?? EMPTY : null}
+              <Ribbon key={run.key} run={run} line={line} selected={picked.has(run.link) || taken.has(run.link)} lit={dark ? lit.get(run.harness ?? "") ?? EMPTY : null}
                 missing={missing} moving={links?.links.some((l) => l.link === run.link) ?? false} labels={zoomed && inView(line)} grow={grow} />
             );
           })}
@@ -612,6 +624,7 @@ export function SystemWiring(props: SystemWiringProps) {
             <Card key={card.key} card={card} document={document} seats={seatsOf(card)} missing={missing} lit={lit} selected={picked.has(card.key.slice(2))} faded={dark && !reached.has(card.key)} state={card.key.startsWith("c:") ? null : stateOf(card.key)} grow={grow} />
           ))}
           {names.map(({ h: _, ...name }) => <AreaName key={name.id} {...name} selected={picked.has(name.id)} state={stateOf(`h:${name.id}`)} grow={grow} />)}
+          {box && camera ? <BoxMark box={box} zoom={camera.zoom} count={taken.size} one="link" /> : null}
           {ghost ? (
             <g pointerEvents="none">
               {ghost.grown.map((c) => <rect key={c.key} x={c.x} y={c.y} width={c.w} height={c.h} rx={5} strokeWidth={2} strokeDasharray="6 4" className="fill-none stroke-primary" />)}
@@ -635,7 +648,7 @@ export function SystemWiring(props: SystemWiringProps) {
           {result.ways > 1 ? <span className="flex items-center gap-1.5"><kbd className="rounded border bg-muted px-1 font-mono">F</kbd> Other way</span> : null}
         </div>
       ) : null}
-      <ZoomButtons onZoom={zoomBy} onFit={props.onFit} />
+      <ZoomButtons onZoom={zoomBy} onFit={props.onFit} onSelectAll={model.runs.length ? () => props.onSelect([...new Set(model.runs.map((r) => r.link))]) : undefined} />
     </div>
   );
 }

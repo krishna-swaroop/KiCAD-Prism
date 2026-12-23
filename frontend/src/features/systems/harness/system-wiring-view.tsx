@@ -25,7 +25,7 @@ export function SystemWiringView({ tab, bom, reading, source, document, model, p
   const [held, setHeld] = useState<number | null>(null);
   const patching = held === cancelled;
   useEffect(() => { onHold(patching); return () => onHold(false); }, [onHold, patching]);
-  useHotkeys([{ combo: "p", handler: () => { if (canEdit && tab === "wiring") setHeld(patching ? null : cancelled); } }]);
+  useHotkeys([{ combo: "p", handler: () => { if (canEdit && tab === "wiring") setHeld(patching ? null : cancelled); } }, ...(tab === "wiring" ? [{ combo: "mod+a", handler: () => onSelect([...new Set(model.runs.map((r) => r.link))]) }] : [])]);
   let [done, all] = [0, 0];
   const free = new Set<string>();
   const unmapped = new Set<string>();

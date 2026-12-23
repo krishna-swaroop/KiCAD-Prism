@@ -9,6 +9,8 @@ import type { SystemDocument, ViewHarness, ViewWire, WireEnd } from "../api";
 import { focusSoon } from "../focus";
 import { useSvgViewport } from "../use-svg-viewport";
 import { ZoomButtons } from "../zoom-buttons";
+import { BoxMark } from "./box-mark";
+import { boxOf, wiresIn } from "./box-select";
 import { destinations, pinOptions, pinsOf, placeCode, placeName, placeOptions } from "./destinations";
 import { CARD, HEAD, PART, ROW, TABLE, curve, groupMarks, path, wiringGeometry, type Card, type Part, type Point, type Port, type WiringGeometry } from "./geometry";
 import {
@@ -48,6 +50,8 @@ interface WiringCanvasProps {
 
 type Drag =
   | { kind: "pan"; x: number; y: number; cx: number; cy: number; moved: boolean }
+  /** `x` and `y` are where the pointer is in the canvas, so the box follows a view that scrolls under it. */
+  | { kind: "box"; from: Point; x: number; y: number; px: number; py: number; moved: boolean }
   | { kind: "item"; id: string; from: Point; at: Point; start: Point; moved: boolean }
   | { kind: "wire"; from: WireEnd; moving: string[]; at: Point; over: WireEnd | null; moved: boolean };
 
@@ -226,7 +230,7 @@ function pointOf(key: string): WireEnd {
 /** A connector picked for a pin that has no pin of it yet. */
 interface Pending { from: WireEnd; at: string }
 
-/** The harness pin by pin, each connector a table of where its wires go. Pick a connector and a pin there, or drag from a free pin to draw a wire, from a wired one to move its wires. */
+/** The harness pin by pin, each connector a table of where its wires go. Pick a connector and a pin there, or drag from a free pin to draw a wire, from a wired one to move its wires, or from anywhere empty to select with a box. */
 export function WiringCanvas(props: WiringCanvasProps) {
   const { document, harness, missing, selected, pin, lit, canEdit, cancelled, onHold } = props;
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
@@ -278,7 +282,8 @@ export function WiringCanvas(props: WiringCanvasProps) {
     } else if (event.button === 0 && item && hit?.closest("[data-handle]") && canEdit) {
       const card = g.cards.find((c) => c.end.id === item) ?? g.parts.find((p) => p.node.id === item);
       if (card) set({ kind: "item", id: item, from: { x: card.x, y: card.y }, at: { x: card.x, y: card.y }, start: at, moved: false });
-    } else set({ kind: "pan", x: event.clientX, y: event.clientY, cx: camera.cx, cy: camera.cy, moved: false });
+    } else if (event.button === 1 || event.pointerType === "touch") set({ kind: "pan", x: event.clientX, y: event.clientY, cx: camera.cx, cy: camera.cy, moved: false });
+    else set({ kind: "box", from: at, x: 0, y: 0, px: event.clientX, py: event.clientY, moved: false });
   };
 
   /** A card that lists every pin, none being wired, goes on doing so once one is. */
@@ -296,6 +301,10 @@ export function WiringCanvas(props: WiringCanvasProps) {
       if (!live.moved && Math.hypot(dx, dy) < 4) return;
       setCamera({ ...camera, cx: live.cx - dx / camera.zoom, cy: live.cy - dy / camera.zoom });
       if (!live.moved) set({ ...live, moved: true });
+    } else if (live.kind === "box") {
+      if (!live.moved && Math.hypot(event.clientX - live.px, event.clientY - live.py) < 4) return;
+      const box = event.currentTarget.getBoundingClientRect();
+      set({ ...live, x: event.clientX - box.left, y: event.clientY - box.top, moved: true });
     } else if (live.kind === "item") {
       const [dx, dy] = [at.x - live.start.x, at.y - live.start.y];
       if (!live.moved && Math.hypot(dx, dy) * camera.zoom < 4) return;
@@ -331,13 +340,19 @@ export function WiringCanvas(props: WiringCanvasProps) {
       return;
     }
     if (live.kind === "pan" && live.moved) return;
+    const many = event.shiftKey || event.metaKey || event.ctrlKey;
+    if (live.kind === "box" && live.moved) {
+      const [at, had] = [world(event), new Set(many ? selected : [])];
+      if (!at) return;
+      const touched = new Set(wiresIn(harness, g, boxOf(live.from, at)));
+      return props.onSelect(harness.wires.map((w) => w.id).filter((id) => had.has(id) || touched.has(id)));
+    }
     const more = hit?.closest("[data-more]")?.getAttribute("data-more");
     if (more) return setOpen(new Set(open.has(more) ? [...open].filter((x) => x !== more) : [...open, more]));
     const item = hit?.closest("[data-item]")?.getAttribute("data-item");
     if (point && !(item && harness.nodes.some((n) => n.id === item))) return props.onPin(point);
     const id = item ?? point?.at;
     if (!id) return props.onSelect([]);
-    const many = event.shiftKey || event.metaKey || event.ctrlKey;
     props.onSelect(!many ? [id] : selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
   };
 
@@ -380,6 +395,9 @@ export function WiringCanvas(props: WiringCanvasProps) {
     } else if (!kept) apply();
   };
 
+  const box = live?.kind === "box" && live.moved && camera
+    ? boxOf(live.from, { x: camera.cx + (live.x - size.w / 2) / camera.zoom, y: camera.cy + (live.y - size.h / 2) / camera.zoom }) : null;
+  const taken = new Set(box ? wiresIn(harness, g, box) : []);
   const ghost = live?.kind === "wire" && live.moved ? live : null;
   const start = ghost && (g.ports.get(pointKey(ghost.from)) ?? null);
   const ends = ghost?.over && g.ports.get(pointKey(ghost.over));
@@ -405,6 +423,13 @@ export function WiringCanvas(props: WiringCanvasProps) {
       {viewBox ? (
         <svg className="absolute inset-0 size-full" viewBox={viewBox}>
           <Drawing missing={missing} harness={harness} g={g} selected={selected} pin={pin} lit={lit} from={still.from} moving={still.moving} canEdit={canEdit} pending={pending} />
+          {box && camera ? (
+            <g pointerEvents="none">
+              <path fill="none" strokeWidth={11} strokeLinecap="round" className="stroke-primary/40"
+                d={harness.wires.flatMap((w) => { const [a, b] = [g.ports.get(pointKey(w.a)), g.ports.get(pointKey(w.b))]; return taken.has(w.id) && a && b ? [path(curve(a, b))] : []; }).join("")} />
+              <BoxMark box={box} zoom={camera.zoom} count={taken.size} one="wire" />
+            </g>
+          ) : null}
           {ghost ? anchors.map((a, i) => (
             <path key={i} d={path(curve(a, ends || { ...ghost.at, dir: 0 }))} fill="none" pointerEvents="none" strokeWidth={3} strokeDasharray="8 5"
               className={why ? "stroke-destructive" : differs ? "stroke-warning" : "stroke-primary"} />
@@ -458,7 +483,7 @@ export function WiringCanvas(props: WiringCanvasProps) {
           </Button>
         </div>
       ) : null}
-      <ZoomButtons onZoom={zoomBy} onFit={props.onFit} />
+      <ZoomButtons onZoom={zoomBy} onFit={props.onFit} onSelectAll={harness.wires.length ? () => props.onSelect(harness.wires.map((w) => w.id)) : undefined} />
     </div>
   );
 }
