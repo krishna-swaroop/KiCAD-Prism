@@ -164,3 +164,23 @@ fn a_negative_row_height_has_no_separator_at_its_far_edge() {
     assert!(!at_far_edge, "no separator at the negative row's far edge");
     assert!(lines.is_empty() || lines.iter().all(|p| p.1 != far_edge));
 }
+
+/// One KiCad 7 `(at X Y unlocked)` used to drop every text of the board.
+#[test]
+fn an_unlocked_footprint_text_keeps_the_text_of_the_board() {
+    let document = materialize(
+        r#"(gr_text "1" (at 10 10) (layer "F.Cu") (uuid "copper-text")
+             (effects (font (size 1 1) (thickness 0.15))))
+           (footprint "T:T" (layer "F.Cu") (uuid "part") (at 40 40)
+             (fp_text user "A" (at 0 0.9 unlocked) (layer "F.SilkS") (uuid "silk-text")
+               (effects (font (size 1 1) (thickness 0.15)))))"#,
+        &["copper", "silkscreen"],
+    );
+    assert!(!strokes(&document, "copper-text", 150_000).is_empty());
+    assert!(!strokes(&document, "silk-text", 150_000).is_empty());
+    assert!(
+        !document["diagnostics"]
+            .to_string()
+            .contains("text_not_plotted")
+    );
+}

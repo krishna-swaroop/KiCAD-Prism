@@ -1,6 +1,6 @@
 # Licences in native/ (WP-F0)
 
-Everything imported here is MIT (`LICENSE`, Copyright (c) 2026 Wavenumber LLC) except the material below. The crates Prism adds (`src/rs/prism-projections`, `src/rs/prism-bundle`, `src/rs/prism-kicad-cli`) are Apache-2.0, like the rest of Prism (the repository's `LICENSE`). The sign-off and how each item was checked are in `docs/architecture/native-provenance.md`. The repository's root `NOTICE` carries the required credits.
+Everything imported here is MIT (`LICENSE`, Copyright (c) 2026 Wavenumber LLC) except the material below. The crates Prism adds (`src/rs/prism-projections`, `src/rs/prism-bundle`, `src/rs/prism-kicad-cli`, `src/rs/kicad-prism-geometry`) are Apache-2.0, like the rest of Prism (the repository's `LICENSE`). The sign-off and how each item was checked are in `docs/architecture/native-provenance.md`. The repository's root `NOTICE` carries the required credits.
 
 | Path | Material | Licence |
 |---|---|---|

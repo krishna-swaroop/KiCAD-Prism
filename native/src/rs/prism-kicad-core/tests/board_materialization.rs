@@ -1,5 +1,6 @@
 mod board_materialization_barcodes;
 mod board_materialization_design_facts;
+mod board_materialization_formats;
 mod board_materialization_legacy_uuids;
 mod board_materialization_pack;
 mod board_materialization_pad_offset;
