@@ -14,19 +14,18 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { StudioTabsList, StudioTabsTrigger } from "@/components/ui/studio-tabs";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 
-import type { ImpedanceTarget, PiAcAnalysis, SimRun, SimSetup } from "../types";
+import type { ImpedanceTarget, SimRun, SimSetup } from "../types";
 
 import { FieldBoard } from "./field-board";
 import { PartsPanel } from "./parts-panel";
 import {
-    formatDb, formatHz, formatOhm, latestRun, loadCurve, piAnalyses, targetCurve, type PiFinding, type PiResult,
+    formatDb, formatHz, formatOhm, latestRun, loadCurve, loadTarget, piAnalyses, targetCurve, type PiFinding, type PiResult,
 } from "./pi-result";
 import { RailList, railName, type RailRow } from "./rail-list";
 import { useFieldRuns, usePiResults } from "./use-pi-run";
@@ -39,12 +38,12 @@ export type PiViewProps = {
     commit: string | undefined;
     canMutate: boolean;
     visible: boolean;
-    /** Change the saved setup through the studio's save queue. */
-    onSetup: (change: (setup: SimSetup) => SimSetup) => Promise<void>;
     /** Rebuild the impedance analyses from the power tree. */
     onRefresh: () => Promise<void>;
     onRun: (analysisId: string) => Promise<void>;
     running: boolean;
+    /** Open an element of the power tree (`rail:3v3`), where every fact is set. */
+    onElement: (node: string) => void;
     /** The rail (its pi-ac analysis id) both views show; null is the first. */
     rail: string | null;
     onRail: (analysisId: string) => void;
@@ -64,7 +63,7 @@ export function useRailRows(projectId: string, setupId: string, setup: SimSetup,
 
 /** Each rail's impedance at its loads against their targets, the parts behind it, and the board at one frequency. */
 export function ImpedanceView(props: PiViewProps) {
-    const { projectId, setupId, setup, runs, commit, canMutate, visible, onRefresh, onRun, running, rail, onRail } = props;
+    const { projectId, setupId, setup, runs, commit, canMutate, visible, onRefresh, onRun, running, onElement, rail, onRail } = props;
     const rows = useRailRows(projectId, setupId, setup, runs);
     const row = rows.find((item) => item.analysis.id === rail) ?? rows[0] ?? null;
     const [loadId, setLoadId] = useState<string | null>(null);
@@ -73,7 +72,7 @@ export function ImpedanceView(props: PiViewProps) {
     const [frequency, setFrequency] = useState<number | null>(null);
     const parent = row?.result ? runs.find((run) => run.run_id === shownRunId(row, runs)) ?? null : null;
     const { fields, field } = useFieldRuns(projectId, parent, visible);
-    const target = setup.targets?.find((item) => item.id === load?.target) ?? null;
+    const target = row && load ? loadTarget(setup, row.analysis, load.id) : null;
 
     if (!rows.length) {
         return (
@@ -153,14 +152,14 @@ export function ImpedanceView(props: PiViewProps) {
                     </StudioTabsList>
                     <TabsContent value="parts" className="min-h-0 flex-1 overflow-y-auto px-2">
                         {row && <PartsPanel projectId={projectId} setupId={setupId} setup={setup} analysisId={row.analysis.id}
-                            load={load?.id ?? null} result={result} canEdit={canMutate} onSetup={props.onSetup} />}
+                            load={load?.id ?? null} result={result} onEdit={() => onElement(`rail:${row.analysis.rails[0]}`)} />}
                     </TabsContent>
                     <TabsContent value="findings" className="min-h-0 flex-1 overflow-y-auto px-2">
                         {result ? <FindingList findings={result.summary.findings} onFrequency={setFrequency} /> : null}
                     </TabsContent>
                     <TabsContent value="target" className="px-3">
-                        {row && load && <TargetEditor key={`${row.analysis.id}:${load.id}`} analysis={row.analysis} loadId={load.id} target={target}
-                            canEdit={canMutate} onSetup={props.onSetup} />}
+                        {load && <TargetSummary target={target} own={!!load.target} onEdit={() => onElement(`load:${load.id}`)}
+                            canEdit={setup.loads.some((item) => item.id === load.id)} />}
                     </TabsContent>
                 </Tabs>
             </aside>
@@ -297,54 +296,28 @@ function FindingList({ findings, onFrequency }: { findings: PiFinding[]; onFrequ
     );
 }
 
-/** A flat target for one load: impedance and, optionally, the band's top. */
-function TargetEditor({ analysis, loadId, target, canEdit, onSetup }: {
-    analysis: PiAcAnalysis;
-    loadId: string;
+/** The limit a load is judged against, and where it is set. */
+function TargetSummary({ target, own, canEdit, onEdit }: {
     target: ImpedanceTarget | null;
+    /** The load has a target of its own; otherwise it follows from the tree. */
+    own: boolean;
     canEdit: boolean;
-    onSetup: PiViewProps["onSetup"];
+    onEdit: () => void;
 }) {
     const flat = target?.kind === "flat" ? target : null;
-    const [milliohm, setMilliohm] = useState(flat ? String(flat.z_ohm * 1e3) : "");
-    const [topMhz, setTopMhz] = useState(flat?.band ? String(flat.band.f_max_hz / 1e6) : "");
-    const [fromMhz, setFromMhz] = useState(flat?.band ? String(flat.band.f_min_hz / 1e6) : "");
-    const save = () => onSetup((setup) => {
-        const z = Number(milliohm) / 1e3;
-        const sweep = analysis.settings ?? {};
-        const top = topMhz ? Number(topMhz) * 1e6 : ((sweep.f_max_hz as number | undefined) ?? 2e9);
-        const from = fromMhz ? Number(fromMhz) * 1e6 : ((sweep.f_min_hz as number | undefined) ?? 3e4);
-        const id = target?.id ?? `${loadId}-z`.slice(0, 80);
-        const next: ImpedanceTarget = { id, port: loadId, kind: "flat", z_ohm: z,
-            ...(topMhz || fromMhz ? { band: { f_min_hz: from, f_max_hz: top } } : {}) };
-        return {
-            ...setup,
-            targets: [...(setup.targets ?? []).filter((item) => item.id !== id), next],
-            analyses: setup.analyses.map((item) => item.kind !== "pi-ac" || item.id !== analysis.id ? item : {
-                ...item, loads: item.loads.map((entry) => (entry.id === loadId ? { ...entry, target: id } : entry)),
-            }),
-        };
-    });
-    const valid = Number(milliohm) > 0 && (!topMhz || Number(topMhz) > 0) && (!fromMhz || Number(fromMhz) > 0)
-        && (!topMhz || !fromMhz || Number(fromMhz) < Number(topMhz));
+    const rows = flat ? [["Impedance", formatOhm(flat.z_ohm)], ...(flat.band ? [["Up to", formatHz(flat.band.f_max_hz)]] : [])] : [];
     return (
-        <form className="space-y-3 text-xs" onSubmit={(event) => { event.preventDefault(); if (valid) void save(); }}>
-            <Label className="flex items-center justify-between gap-2 font-normal">
-                Impedance, mΩ
-                <Input className="h-7 w-24 text-right text-xs" inputMode="decimal" value={milliohm} disabled={!canEdit}
-                    onChange={(event) => setMilliohm(event.target.value)} />
-            </Label>
-            <Label className="flex items-center justify-between gap-2 font-normal">
-                From, MHz
-                <Input className="h-7 w-24 text-right text-xs" inputMode="decimal" value={fromMhz} disabled={!canEdit}
-                    placeholder="all" onChange={(event) => setFromMhz(event.target.value)} />
-            </Label>
-            <Label className="flex items-center justify-between gap-2 font-normal">
-                Up to, MHz
-                <Input className="h-7 w-24 text-right text-xs" inputMode="decimal" value={topMhz} disabled={!canEdit}
-                    placeholder="all" onChange={(event) => setTopMhz(event.target.value)} />
-            </Label>
-            <Button type="submit" size="xs" disabled={!canEdit || !valid}>Save</Button>
-        </form>
+        <div className="space-y-2 text-xs">
+            {target ? (
+                <dl className="space-y-1">
+                    {rows.map(([label, value]) => (
+                        <div key={label} className="flex justify-between"><dt className="text-muted-foreground">{label}</dt><dd className="tabular-nums">{value}</dd></div>
+                    ))}
+                    <div className="flex justify-between"><dt className="text-muted-foreground">From</dt>
+                        <dd>{own ? (flat ? "The load's own target" : "The load's own mask") : "Ripple limit and current step"}</dd></div>
+                </dl>
+            ) : <p className="text-muted-foreground">No target yet</p>}
+            {canEdit && <Button variant="outline" size="xs" onClick={onEdit}>Edit on the tree</Button>}
+        </div>
     );
 }

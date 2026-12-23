@@ -21,20 +21,21 @@ import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 import { useLatest } from "../use-latest";
 import * as api from "../api";
-import type { SetupIssue, SetupRecordSummary, SetupReport, SimRun, SimSetup } from "../types";
-
-/** The setup's DC drop analysis (the tree's own; pi-ac analyses sit beside it). */
-const dcAnalysis = (setup: SimSetup | undefined) => setup?.analyses.find((item) => item.kind === "dc-drop")?.id ?? "dc";
+import type { MissingFact, SetupIssue, SetupRecordSummary, SetupReport, SimRun, SimSetup } from "../types";
 
 import { BoardIndex } from "./board-index";
 import { PowerTreeCanvas, type TreeEdit } from "./PowerTreeCanvas";
-import { autoArrange, mergeInferred, nodeId, treeOf, type TreeState } from "./power-tree-model";
+import { addElement, autoArrange, mergeInferred, nodeId, treeOf, type TreeState } from "./power-tree-model";
 import { NO_CANDIDATES, type Candidates } from "./candidates";
 import { boardIndex, candidatesFor, semanticIndexFor, createSetup, loadTree, saveTree, type StudioTab, type TreeRecord } from "./power-tree-session";
 import { ResultsView } from "./results/ResultsView";
 import { ImpedanceView } from "../pi/ImpedanceView";
 import { NoiseView } from "../pi/NoiseView";
-import { SetupSettingsPane } from "./SetupSettingsPane";
+import { FactProvider, type FactEditing, type FactFocus } from "./fact-context";
+import { acceptProposal, elementFor, gapsByNode, missingKeys } from "./readiness";
+import { SetupPanel, type SetupPanelTab } from "./SetupPanel";
+import { dcAnalysis } from "./settings";
+import { useReadiness } from "./use-readiness";
 import { StudioTabsList, StudioTabsTrigger } from "@/components/ui/studio-tabs";
 
 export type { StudioTab } from "./power-tree-session";
@@ -98,6 +99,8 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
     const [reloadKey, setReloadKey] = useState(0);
     const [runs, setRuns] = useState<SimRun[]>([]);
     const [viewedRun, setViewedRun] = useState<string | null>(null);
+    const [panel, setPanel] = useState<SetupPanelTab>("missing");
+    const [factFocus, setFactFocus] = useState<FactFocus | null>(null);
     const [resultsViewer, setResultsViewer] = useState<PrismSemanticViewerElement | null>(null);
 
     const commit = tree?.record.source.commit;
@@ -197,7 +200,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
     });
 
     const allSetupRuns = useMemo(() => runs.filter((run) => run.setup_id === setupId), [runs, setupId]);
-    const dcId = dcAnalysis(tree?.record.setup);
+    const dcId = (tree && dcAnalysis(tree.record.setup)?.id) ?? "dc";
     // DC results and the run switcher are the DC drop analysis's runs only.
     const setupRuns = useMemo(() => allSetupRuns.filter((run) => run.analysis_id === dcId && !run.parent_run_id), [allSetupRuns, dcId]);
     useEffect(() => {
@@ -294,7 +297,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
         try {
             await queue.current;
             const current = treeRef.current!.record;
-            const run = await api.submitSetup(projectId, current.setup_id, current.etag, dcAnalysis(current.setup));
+            const run = await api.submitSetup(projectId, current.setup_id, current.etag, dcAnalysis(current.setup)?.id ?? "dc");
             setViewedRun(run.run_id);
             setReloadKey((key) => key + 1);
             onTabChange("results");
@@ -351,11 +354,35 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
         }
     };
 
+    const readiness = useReadiness(projectId, record?.setup_id ?? null, record?.revision, boardCommit, active && tab === "setup");
+    const { report } = readiness;
+    const gaps = useMemo(() => gapsByNode(report), [report]);
+    const missing = useMemo(() => missingKeys(report), [report]);
+
+    /** Open the field that holds a missing fact, or put the element it needs on the canvas. */
+    const openFact = (fact: MissingFact) => {
+        onTabChange("setup");
+        const element = elementFor(fact);
+        if (element) {
+            if (!canMutate) return;
+            const { kind, ...init } = element;
+            void edit((state, current) => addElement(state, current, kind, init)).catch(() => undefined);
+            return;
+        }
+        if (fact.node === "board") setPanel("board");
+        else selectNodes([fact.node]);
+        setFactFocus((current) => ({ key: fact.key, seq: (current?.seq ?? 0) + 1 }));
+    };
+    // Its paths count positions in the lists of the revision it was read from.
+    const acceptFact = (fact: MissingFact) => void edit((state) => (
+        report && treeRef.current?.record.revision === report.revision ? { ...state, setup: acceptProposal(state.setup, report, fact) } : state
+    )).catch(() => undefined);
+
     const reload = useCallback(() => setReloadKey((key) => key + 1), []);
 
-    /** The impedance views change the setup through the same save queue as the canvas. */
+    /** Fact fields change the setup through the same save queue as the canvas. */
     const editSetup = useCallback((change: (setup: SimSetup) => SimSetup) =>
-        edit((state) => ({ ...state, setup: change(state.setup) })), [edit]);
+        void edit((state) => ({ ...state, setup: change(state.setup) })).catch(() => undefined), [edit]);
     const refreshImpedance = useCallback(async () => {
         try {
             await queue.current;
@@ -449,6 +476,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
             ) : (
                 <>
                 {tab === "setup" && (
+                <FactProvider value={{ projectId, setup: state.setup, board, canEdit: canMutate, onSetup: editSetup, focus: factFocus, missing } satisfies FactEditing}>
                 <div className="flex min-h-0 flex-1">
                     <div className="min-w-0 flex-1">
                         <PowerTreeCanvas
@@ -458,26 +486,29 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                             canEdit={canMutate}
                             active={active && tab === "setup" && !creating}
                             selected={selected}
-                            onSelect={setSelected}
+                            onSelect={(node) => { setSelected(node); setFactFocus(null); }}
                             onEdit={edit}
                             onInfer={(mode) => void infer(mode)}
                             inferring={inferring}
                             focus={focus}
+                            gaps={gaps}
                         />
                     </div>
                     <ResizablePanel side="right" storageKey="prism.sim.dc.settings-width" defaultWidth={380} minWidth={300} maxWidth={720}
-                        aria-label="Simulation settings">
-                        <SetupSettingsPane setup={state.setup} canEdit={canMutate}
-                            onChange={(setup) => void edit((current) => ({ ...current, setup })).catch(() => undefined)} />
+                        aria-label="Power tree facts and settings">
+                        <SetupPanel tab={panel} onTab={(next) => { setPanel(next); setFactFocus(null); }} setup={state.setup} canEdit={canMutate}
+                            readiness={readiness} stale={report?.revision !== record?.revision} onOpen={openFact} onAccept={acceptFact} onIssue={selectIssue}
+                            onChange={(setup) => editSetup(() => setup)} />
                     </ResizablePanel>
                 </div>
+                </FactProvider>
                 )}
                 {(tab === "impedance" || tab === "noise") && record && (() => {
                     const View = tab === "impedance" ? ImpedanceView : NoiseView;
                     return (
                         <View projectId={projectId} setupId={record.setup_id} setup={record.setup} runs={allSetupRuns} commit={boardCommit}
-                            canMutate={canMutate} visible={active} onSetup={editSetup} onRefresh={refreshImpedance} onRun={runAnalysis}
-                            running={submitting} rail={piRail} onRail={setPiRail} />
+                            canMutate={canMutate} visible={active} onRefresh={refreshImpedance} onRun={runAnalysis}
+                            running={submitting} rail={piRail} onRail={setPiRail} onElement={(node) => { onTabChange("setup"); selectNodes([node]); }} />
                     );
                 })()}
                 {/* Results stay mounted once opened (hidden on Setup), so switching tabs keeps the

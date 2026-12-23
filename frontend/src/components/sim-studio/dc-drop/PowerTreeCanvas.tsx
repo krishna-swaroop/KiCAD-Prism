@@ -45,6 +45,8 @@ type Props = {
     inferring: boolean;
     /** Nodes to bring into view (search); `seq` re-triggers the same set. */
     focus: { nodes: string[]; seq: number } | null;
+    /** Per element, how many facts it lacks. */
+    gaps: Map<string, number>;
 };
 
 const ADD: { kind: ElementKind; key: string; title: string }[] = [
@@ -71,7 +73,7 @@ interface PaletteState {
     from?: string;
 }
 
-function Canvas({ state, board, candidates, canEdit, active, selected, onSelect, onEdit, onInfer, inferring, focus }: Props) {
+function Canvas({ state, board, candidates, canEdit, active, selected, onSelect, onEdit, onInfer, inferring, focus, gaps }: Props) {
     const flow = useReactFlow();
     const wrapper = useRef<HTMLDivElement>(null);
     const { elements, edges } = useMemo(() => treeOf(state), [state]);
@@ -90,11 +92,11 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
         id: element.node,
         type: element.kind,
         position: dragging[element.node] ?? state.layout.positions[element.node] ?? fallback[element.node] ?? { x: 0, y: 0 },
-        data: { element, railLabel } satisfies ElementNodeData,
+        data: { element, railLabel, gaps: gaps.get(element.node) ?? 0 } satisfies ElementNodeData,
         selected: element.node === selected,
         draggable: canEdit,
         ...(measured[element.node] ? { measured: measured[element.node] } : {}),
-    })), [elements, dragging, state.layout.positions, fallback, railLabel, selected, canEdit, measured]);
+    })), [elements, dragging, state.layout.positions, fallback, railLabel, gaps, selected, canEdit, measured]);
 
     const flowEdges: Edge[] = useMemo(() => edges.map((edge) => {
         const lit = selected !== null && (edge.source === selected || edge.target === selected);
@@ -258,8 +260,10 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
                     </FloatingToolbar>
                 </Panel>
                 {element && (
-                    <Panel position="top-right">
+                    // Short of the toolbar at the bottom.
+                    <Panel position="top-right" className="flex max-h-[calc(100%-5.5rem)] flex-col">
                         <ElementInspector
+                            key={element.node}
                             element={element}
                             setup={state.setup}
                             board={board}

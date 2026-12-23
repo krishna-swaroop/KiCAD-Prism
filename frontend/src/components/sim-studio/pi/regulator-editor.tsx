@@ -52,7 +52,7 @@ export function RegulatorEditor({ part, ac, boardId, canEdit, onSave }: {
     ac: Record<string, unknown> | undefined;
     boardId: string;
     canEdit: boolean;
-    onSave: (change: (setup: SimSetup) => SimSetup) => Promise<void>;
+    onSave: (change: (setup: SimSetup) => SimSetup) => void;
 }) {
     const start = initial(ac);
     const [kind, setKind] = useState<Kind>(start.kind);
@@ -77,7 +77,7 @@ export function RegulatorEditor({ part, ac, boardId, canEdit, onSave }: {
         return { ...setup, components };
     });
     return (
-        <form className="space-y-2 rounded-md border bg-background p-2" onSubmit={(event) => { event.preventDefault(); if (valid) void save(); }}>
+        <form className="space-y-2 rounded-md border bg-background p-2" onSubmit={(event) => { event.preventDefault(); if (valid) save(); }}>
             <Tabs value={kind} onValueChange={(v) => setKind(v as Kind)}>
                 <StudioTabsList>
                     <StudioTabsTrigger value="network" disabled={!canEdit}>Network</StudioTabsTrigger>
@@ -86,7 +86,7 @@ export function RegulatorEditor({ part, ac, boardId, canEdit, onSave }: {
             </Tabs>
             <div className="grid grid-cols-2 gap-x-3 gap-y-2">
                 {fields.map((field) => (
-                    <Label key={`${kind}:${field.key}`} className="flex flex-col gap-1 font-normal">{field.label}
+                    <Label key={`${kind}:${field.key}`} className="flex-col items-start gap-1 text-xs font-normal">{field.label}
                         <Input className="h-7 text-xs" inputMode="decimal" value={values[field.key] ?? ""} disabled={!canEdit}
                             onChange={(e) => setValues((current) => ({ ...current, [field.key]: e.target.value }))} />
                     </Label>
@@ -94,7 +94,7 @@ export function RegulatorEditor({ part, ac, boardId, canEdit, onSave }: {
             </div>
             <div className="flex gap-2">
                 <Button type="submit" size="xs" disabled={!canEdit || !valid}>Save</Button>
-                {ac && <Button type="button" variant="ghost" size="xs" disabled={!canEdit} onClick={() => void clear()}>Remove model</Button>}
+                {ac && <Button type="button" variant="ghost" size="xs" disabled={!canEdit} onClick={() => clear()}>Remove model</Button>}
             </div>
         </form>
     );

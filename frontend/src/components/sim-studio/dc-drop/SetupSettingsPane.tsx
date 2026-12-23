@@ -18,7 +18,7 @@ import { cn } from "@/lib/utils";
 import type { SimSetup } from "../types";
 
 import { netLeaf } from "./board-index";
-import { settingsOf, withSetting, type Settings } from "./settings";
+import { dcAnalysis, editDcAnalysis, settingsOf, withSetting, type Settings } from "./settings";
 import { StudioTabsList, StudioTabsTrigger } from "@/components/ui/studio-tabs";
 
 /**
@@ -153,12 +153,12 @@ type Props = {
 
 export function SetupSettingsPane({ setup, canEdit, onChange }: Props) {
     const settings = settingsOf(setup);
-    const solved = new Set(setup.analyses[0]?.rails ?? []);
+    const solved = new Set(dcAnalysis(setup)?.rails ?? []);
     const changed = Object.values(settings).reduce((count, section) => count + Object.keys(section ?? {}).length, 0);
     const set = (section: string, key: string, value: unknown) => onChange(withSetting(setup, section, key, value));
     const setRails = (rails: string[]) => {
         const next = structuredClone(setup);
-        next.analyses[0].rails = rails;
+        editDcAnalysis(next).rails = rails;
         onChange(next);
     };
     const toggleRail = (id: string) =>
@@ -172,23 +172,19 @@ export function SetupSettingsPane({ setup, canEdit, onChange }: Props) {
     };
     const resetAll = () => {
         const next = structuredClone(setup);
-        next.analyses[0].settings = {};
+        editDcAnalysis(next).settings = {};
         onChange(next);
     };
     const preset = presetOf(settings);
 
     return (
         <div className="flex h-full min-h-0 flex-col bg-background" aria-label="Simulation settings">
-            <header className="flex h-11 shrink-0 items-center gap-2 px-4">
-                <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">Settings</h2>
-                {changed > 0 && <Badge variant="info">{changed} changed</Badge>}
-                {changed > 0 && canEdit && (
-                    <Button variant="ghost" size="sm" onClick={resetAll}>
-                        <RotateCcw aria-hidden /> Reset
-                    </Button>
-                )}
-            </header>
-            <Separator />
+            {changed > 0 && (
+                <div className="flex shrink-0 items-center justify-between gap-2 px-4 pt-3">
+                    <Badge variant="info">{changed} changed</Badge>
+                    {canEdit && <Button variant="ghost" size="sm" onClick={resetAll}><RotateCcw aria-hidden /> Reset</Button>}
+                </div>
+            )}
 
             <ScrollArea className="themed-scrollbar min-h-0 flex-1 [scrollbar-gutter:stable]">
                 <Section
