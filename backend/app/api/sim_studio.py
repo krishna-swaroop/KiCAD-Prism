@@ -22,6 +22,7 @@ from app.sim_studio.models import DraftSetupRequest, FieldRunRequest, SubmitSetu
 from app.sim_studio import model_files, runs
 from app.sim_studio.readiness import SetupReadiness
 from app.sim_studio.service import cached_engine_descriptors, sim_studio
+from app.sim_studio.signoff_models import RunAllResult, SignoffComparison, SignoffReport, SignoffRevision
 from app.sim_studio.store import ETAG_KIND
 
 T = TypeVar("T")
@@ -217,6 +218,67 @@ async def read_readiness(
 
     with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
         return await _run(_read)
+
+
+@router.get(SETUP + "/signoff", response_model=SignoffReport, summary="Whether every rail and part passes every check")
+async def read_signoff(
+    project_id: str, setup_id: str, user: AuthenticatedUser = Depends(require_viewer),
+) -> SignoffReport:
+    """The verdict of each question per rail and part from the latest runs, all findings ranked, and the assumptions."""
+
+    def _read() -> SignoffReport:
+        project = get_project_for_role_or_404(project_id, user.role)
+        return sim_studio.signoff.report(project, setup_id)
+
+    with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
+        return await _run(_read)
+
+
+@router.get(SETUP + "/signoff/revisions", response_model=list[SignoffRevision], summary="Results the sign-off can be compared with")
+async def list_signoff_revisions(
+    project_id: str, setup_id: str, user: AuthenticatedUser = Depends(require_viewer),
+) -> list[SignoffRevision]:
+    """The project's setups and the commits they have results for, newest first."""
+
+    def _read() -> list[SignoffRevision]:
+        get_project_for_role_or_404(project_id, user.role)
+        return sim_studio.signoff.revisions(project_id, setup_id)
+
+    return await _run(_read)
+
+
+@router.get(SETUP + "/signoff/compare", response_model=SignoffComparison, summary="Margins and findings against another revision")
+async def compare_signoff(
+    project_id: str, setup_id: str,
+    base_setup: str | None = Query(default=None, description="Another setup of the same board; its latest results."),
+    base_commit: str | None = Query(default=None, pattern=r"^[0-9a-f]{40}$", description="The base's results at this commit."),
+    base_run: str | None = Query(default=None, description="One run as the base."),
+    head_run: str | None = Query(default=None, description="One run instead of this setup's latest results."),
+    user: AuthenticatedUser = Depends(require_viewer),
+) -> SignoffComparison:
+    """Margin changes per rail, part and question, and the findings that are new or resolved since the base."""
+
+    def _compare() -> SignoffComparison:
+        project = get_project_for_role_or_404(project_id, user.role)
+        return sim_studio.signoff.compare(project, setup_id, base_setup=base_setup, base_commit=base_commit, base_run=base_run, head_run=head_run)
+
+    with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
+        return await _run(_compare)
+
+
+@router.post(SETUP + "/run-all", response_model=RunAllResult, status_code=202, summary="Run every analysis that is ready and not up to date")
+async def run_all_analyses(
+    project_id: str, setup_id: str, request: Request, user: AuthenticatedUser = Depends(require_designer),
+) -> RunAllResult:
+    """Queue what has no current result (If-Match), impedance before what builds on it; what lacks a fact is skipped with its reason."""
+
+    def _start() -> RunAllResult:
+        project = get_project_for_role_or_404(project_id, user.role)
+        expected = _expected(request, setup_id)
+        return sim_studio.signoff.run_all(project, setup_id, expected, user.email)
+
+    with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
+        return await _run(_start)
 
 
 @router.post(SETUP + "/submit", status_code=202)

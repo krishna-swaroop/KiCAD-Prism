@@ -95,7 +95,7 @@ def _analysis_kind(setup: Mapping[str, Any], analysis_id: str) -> str:
 # Submit
 
 
-def _require_board(project_id: str, commit: Optional[str], actor: str) -> None:
+def require_board(project_id: str, commit: Optional[str], actor: str) -> None:
     """Refuse a run the engine could not start: no board yet, or schematic and board disagree."""
 
     state = board_source.board_state(project_id, commit, requested_by=actor)
@@ -133,7 +133,7 @@ def submit(
     report = validation.report("preflight", canonical_sha256(row["document"]), issues)
     if not report["ok"]:
         raise SetupNotReady("Preflight found errors; fix them before running.", report=report)
-    _require_board(str(project.id), row.get("source_commit"), actor)
+    require_board(str(project.id), row.get("source_commit"), actor)
     run_id = runs.new_id()
     # The run exists before its job can be claimed: the handler's first act is
     # reading it. Its job id is filled in once the job is queued.
