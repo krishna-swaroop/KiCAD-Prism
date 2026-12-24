@@ -20,6 +20,15 @@ export function noteComponentFailure(failures, now) {
   };
 }
 
+/**
+ * Whether components may load ahead of need: with room below the budget for
+ * what they took when last evicted (`bytes`), or they would load and be
+ * evicted in turn.
+ */
+export function componentPrefetchFits(totalBytes, budgetBytes, bytes) {
+  return totalBytes + (bytes || 0) < budgetBytes * 0.9;
+}
+
 /** A failed tier becomes eligible again only below the cap, once its backoff elapsed. */
 export function componentRetryDue(now, failures, retryAt) {
   const count = Math.max(0, Math.floor(Number(failures) || 0));

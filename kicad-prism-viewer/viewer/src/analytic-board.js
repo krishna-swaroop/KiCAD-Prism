@@ -176,6 +176,7 @@ export async function attachAnalyticPack({
   const analytic = new AnalyticRenderer(renderer);
   analytic.deferBindGroups = true;
   analytic.deferWalls = deferWalls;
+  analytic.planned = planned;
   analytic.hasInnerSlices = tier1Planned.length > 0;
   analytic.innerLoaded = tier1Planned.length === 0;
   analytic.outerLayerIds = new Set(tier0Planned.filter((slice) => slice.role === undefined || slice.role === "copper").map((slice) => slice.layerId));
@@ -588,7 +589,8 @@ export function applyAnalyticVectors(state, vectors) {
     return null;
   }
   const style = state.analytic.style;
-  const arrows = planArrows(state.analytic.slices, gridFieldRasters(vectors.x), gridFieldRasters(vectors.y),
+  // On every planned slice: inner copper may still be loading.
+  const arrows = planArrows(state.analytic.planned || state.analytic.slices, gridFieldRasters(vectors.x), gridFieldRasters(vectors.y),
     { density: style.arrowDensity, width: style.arrowWidth, minLength: style.arrowMinLength });
   state.analytic.setArrows(arrows);
   state.vectorInput = vectors;

@@ -1,10 +1,11 @@
 // IS-14: a failed components GLB is retried with bounded backoff, never every
 // tier check, and stays failed after the cap.
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 
 import {
     COMPONENT_MAX_FAILURES,
+    componentPrefetchFits,
     componentRetryDelayMs,
     componentRetryDue,
     noteComponentFailure,
@@ -53,5 +54,42 @@ describe("componentRetryDue", () => {
 
     it("contains no retry before the first failure is recorded", () => {
         assert.equal(componentRetryDue(1000, 0, 0), true);
+    });
+});
+
+describe("componentPrefetchFits", () => {
+    it("settles: components evicted over budget are not loaded again into the room they left", () => {
+        const budget = 1000;
+        const others = 700;
+        const parts = 400;
+        assert.equal(componentPrefetchFits(others, budget, 0), true);
+        // Loaded they were over budget; evicted, their room alone must not bring them back.
+        assert.ok(others + parts > budget);
+        assert.equal(componentPrefetchFits(others, budget, parts), false);
+        assert.equal(componentPrefetchFits(400, budget, parts), true);
+    });
+});
+
+describe("the GLTF decode pool", () => {
+    it("drops a worker that timed out, so the retry gets another", async () => {
+        const workers = [];
+        globalThis.Worker = class {
+            constructor() { workers.push(this); }
+            postMessage(message) { if (this !== workers[0]) this.onmessage({ data: { id: message.id, draws: "ok" } }); }
+            terminate() { this.terminated = true; }
+        };
+        mock.timers.enable({ apis: ["setTimeout"] });
+        try {
+            const { decodeComponentGlbBytes, terminateGltfDecodeWorker } = await import("./gltf-decode-client.js");
+            const hung = decodeComponentGlbBytes(new Uint8Array(4));
+            mock.timers.tick(60_000);
+            await assert.rejects(hung, /timed out/);
+            assert.equal(workers[0].terminated, true);
+            assert.equal((await decodeComponentGlbBytes(new Uint8Array(4))).draws, "ok");
+            terminateGltfDecodeWorker();
+        } finally {
+            mock.timers.reset();
+            delete globalThis.Worker;
+        }
     });
 });

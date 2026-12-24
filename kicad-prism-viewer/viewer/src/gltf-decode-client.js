@@ -50,6 +50,19 @@ export function terminateGltfDecodeWorker() {
   }
 }
 
+/** Stop `member`, take it out of the pool and fail what it still held. */
+function dropMember(member, reason) {
+  member.alive = false;
+  try {
+    member.worker.terminate();
+  } catch {
+    // ignore
+  }
+  const idx = pool.indexOf(member);
+  if (idx >= 0) pool.splice(idx, 1);
+  rejectMemberPending(member, reason);
+}
+
 function spawnMember(url) {
   const worker = new Worker(url, { type: "module", name: `prism-gltf-decode-${pool.length}` });
   const member = { worker, pending: new Map(), alive: true };
@@ -62,16 +75,8 @@ function spawnMember(url) {
     else entry.resolve(data);
   };
   const failWorker = (reason) => {
-    member.alive = false;
-    try {
-      worker.terminate();
-    } catch {
-      // ignore
-    }
-    const idx = pool.indexOf(member);
-    if (idx >= 0) pool.splice(idx, 1);
+    dropMember(member, reason);
     if (!pool.length) workerFailed = true;
-    rejectMemberPending(member, reason);
   };
   worker.onerror = () => failWorker(new Error("GLTF decode worker failed"));
   worker.onmessageerror = () => failWorker(new Error("GLTF decode worker message error"));
@@ -105,8 +110,8 @@ function dispatch(member, payload, transfer) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       if (!member.pending.has(id)) return;
-      member.pending.delete(id);
-      reject(new Error("GLTF decode worker timed out"));
+      // Still busy or hung: out of the pool, or it would be given the next decode too.
+      dropMember(member, new Error("GLTF decode worker timed out"));
     }, DECODE_TIMEOUT_MS);
     member.pending.set(id, { resolve, reject, timer });
     member.worker.postMessage({ ...payload, id }, transfer);

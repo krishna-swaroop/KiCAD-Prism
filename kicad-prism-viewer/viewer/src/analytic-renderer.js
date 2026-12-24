@@ -595,6 +595,9 @@ export class AnalyticRenderer {
     this.innerPending = false;
     this.lastInnerUseAt = 0;
     this.outerLayerIds = new Set();
+    // Every slice of the board as planned, loaded or not (attachAnalyticPack).
+    this.planned = null;
+    this.rasters = null;
     this.onRequestInnerSlices = null;
     this.deferBindGroups = false;
     this.uniformScratch = new ArrayBuffer(SLICE_UNIFORM_BYTES);
@@ -1434,7 +1437,7 @@ export class AnalyticRenderer {
       uniform: this.device.createBuffer({ label: `analytic-slice-${slice.key}`, size: SLICE_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
       shapeCount: lowered.shapes.length / SHAPE_WORDS,
       subtractShapes: lowered.subtractShapes,
-      field: null,
+      field: this.fieldOf(slice.key),
     };
     gpu.bindGroup = this.deferBindGroups ? null : this.bindGroup(gpu);
     return gpu;
@@ -1715,22 +1718,29 @@ export class AnalyticRenderer {
     this.clearOverlay(false);
     // Per-operation values still colour what the rasters cannot: the barrels.
     if (values) this.valuesBuffer = this.buffer(withSentinels(values), GPUBufferUsage.STORAGE, "analytic-values");
-    for (const slice of this.slices) {
-      const raster = rasters.get(slice.key);
-      if (!raster) continue;
-      // A slab's two faces share one texture; a raster shown lately keeps its own.
-      const texture = this.fieldCache.texture(raster, () => this.fieldTexture(raster.width, raster.height, withSentinels(raster.values)));
-      slice.field = { ...raster, texture };
-    }
+    this.rasters = rasters;
+    for (const slice of this.slices) slice.field = this.fieldOf(slice.key);
     this.fieldCache.trim();
     this.overlay = { mode: OVERLAY_FIELD, range };
     this.rebind();
+    // Inner copper takes its field as it arrives (uploadSlice); probes and reliefs read it whether or not it is drawn.
+    if ([...rasters.keys()].some((key) => !this.slices.some((slice) => slice.key === key))) this.ensureInnerSlices();
+  }
+
+  /** The overlay's field on slice `key`, or null. */
+  fieldOf(key) {
+    const raster = this.rasters?.get(key);
+    if (!raster) return null;
+    // A slab's two faces share one texture; a raster shown lately keeps its own.
+    const texture = this.fieldCache.texture(raster, () => this.fieldTexture(raster.width, raster.height, withSentinels(raster.values)));
+    return { ...raster, texture };
   }
 
   clearOverlay(rebind = true) {
     if (this.valuesBuffer !== this.emptyValues) this.valuesBuffer.destroy();
     this.valuesBuffer = this.emptyValues;
     // The field textures stay in the cache (they are its to drop).
+    this.rasters = null;
     for (const slice of this.slices) slice.field = null;
     this.overlay = { mode: OVERLAY_NONE, range: [0, 1] };
     if (rebind) this.rebind();
@@ -2609,6 +2619,8 @@ export class AnalyticRenderer {
       stepReady = this.ensureMaskStep(mask, footEntry);
       if (stepReady) pass.setBindGroup(0, foot.bindGroup);
     }
+    // In use while large enough to load, or it would be evicted and loaded again.
+    if (stepReady && footMaxPx >= minNeeded * 0.95) this.lastWallUseAt = performance.now();
     if (stepReady && foot.regionEdges && Number.isFinite(regionMin)) {
       step("regionStep");
       this.drawWallTiles(pass, 6, foot.regionTiles, 0, foot.regionEdges, footZ0, footZ1, foot.regionTiles ? regionMin : 0);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { analyticOperationFeature, describeAnalyticHit, fieldAlongRay, operationSliceKey, planArrows, sampleFieldRaster, viaOperations } from "./analytic-board.js";
+import { analyticOperationFeature, applyAnalyticVectors, describeAnalyticHit, fieldAlongRay, operationSliceKey, planArrows, sampleFieldRaster, viaOperations } from "./analytic-board.js";
 import { ANALYTIC_OPERATION_FEATURES } from "./analytic-scene.js";
 
 // A 4 x 2 raster of v = x (mm) on a 1 mm pitch, origin at (0, 0); one hole.
@@ -189,4 +189,15 @@ test("vias are told from plated pads by their bindings; an unreadable one is lef
   const kinds = { 3: "via", 4: "pad", 5: "via" };
   const pack = { binding: async (op) => { if (op === 5) throw new Error("gone"); return { source_kind: kinds[op] }; } };
   assert.deepEqual([...await viaOperations({ pack, barrelOperations: new Set([3, 4, 5]) })], [3]);
+});
+
+test("arrows are laid on inner copper that is still loading", () => {
+  const face = (key, layerId) => ({ key, role: "copper", face: "top", bottom: false, z: 0, layerId, bounds: [0, 0, 4, 4] });
+  const [front, inner] = [face("copper.front", 1), face("copper.in1", 2)];
+  const grid = (value) => ({ origin_x_m: 0, origin_y_m: 0, dx_m: 0.001, dy_m: 0.001, slices: [front, inner].map(({ key }) => ({ slice_key: key, ix0: 0, iy0: 0, nx: 4, ny: 4, values: new Float32Array(16).fill(value) })) });
+  let drawn = null;
+  const analytic = { planned: [front, inner], slices: [front], style: { arrowDensity: 4, arrowWidth: 0.07, arrowMinLength: 0.3 }, setArrows: (arrows) => { drawn = arrows; } };
+  applyAnalyticVectors({ analytic }, { quantity: "j", units: "A/m^2", x: grid(1), y: grid(0) });
+  const words = new Uint32Array(drawn.data);
+  assert.deepEqual(new Set(Array.from({ length: drawn.count }, (_, k) => words[k * 12 + 8])), new Set([1, 2]));
 });

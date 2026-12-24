@@ -678,9 +678,9 @@ export class MeshOverlay {
     this.renderer.invalidate?.();
   }
 
-  /** Where each slice draws, from the attached analytic board; recomputed when it changes. */
+  /** Where each slice draws, from the attached analytic board (its inner copper loaded or not); recomputed when it changes. */
   slicePlacements() {
-    const slices = this.renderer.analytic?.slices || null;
+    const slices = this.renderer.analytic?.planned || this.renderer.analytic?.slices || null;
     if (this.placementsFor !== slices) {
       this.placements = meshSlicePlacements(this.slices, slices);
       this.placementsFor = slices;

@@ -2491,7 +2491,11 @@ export class Renderer {
     const layers = [];
     for (const layerId of options.visibleLayers || []) {
       const z = this.analytic.layerZ(Number(layerId));
-      if (z === null) continue;
+      if (z === null) {
+        // Inner copper not loaded, or evicted: with no other layer shown, nothing else would ask for it.
+        this.analytic.ensureInnerSlices?.();
+        continue;
+      }
       layers.push({ layerId: Number(layerId), offset: options.compareOffsets?.get(layerId) || options.compareOffsets?.get(Number(layerId)) || [0, 0, 0], z });
     }
     return layers;

@@ -1044,3 +1044,78 @@ test("a net's layers are unknown until the inner copper is in, never only the ou
   renderer.innerLoaded = false;
   assert.deepEqual([...renderer.netLayers(7)], [3]);
 });
+
+/** A renderer with its outer copper resident; `arrive()` delivers the inner copper it asked for. */
+function lazyBoard() {
+  globalThis.GPUBufferUsage ??= { STORAGE: 128, UNIFORM: 64, COPY_DST: 8, VERTEX: 32 };
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  const buffer = (size = 4) => ({ size, destroy() {} });
+  const lowered = () => ({ shapes: new Uint32Array(0), subtractShapes: 0, fanVertices: new Float32Array(0), covers: new Uint32Array(6), batches: new Uint32Array(0) });
+  const slice = (key, layerId, outer) => ({ key, role: "copper", outer, layerId, z: 0, bounds: [0, 0, 1, 1], lowered: lowered() });
+  const board = { renderer, asked: 0, arrive: null };
+  Object.assign(renderer, {
+    device: { createBuffer: (d) => buffer(d.size) }, renderer: { invalidate() {}, innerCopperMode: "none" },
+    buffer: (data) => buffer(data.byteLength), hold: (key, make) => make(), geometry: { release() {} }, held: new Set(), detailWalls: new Map(),
+    emptyEdges: buffer(), emptyCuts: buffer(), emptyValues: buffer(), deferWalls: true,
+    // The field a slice's bind group reads is the one it had when the group was made.
+    bindGroup: (item) => ({ field: item.field }),
+    rebind() { for (const item of this.slices) item.bindGroup = this.bindGroup(item); },
+    fieldCache: new FieldTextureCache(1e6), fieldTexture: () => buffer(), refreshPairedSlabs() {},
+    hasInnerSlices: true, innerLoaded: false, innerPending: false, outerLayerIds: new Set([1]),
+    onRequestInnerSlices: () => { board.asked += 1; return new Promise((resolve) => { board.arrive = async () => { resolve([slice("in1", 2, false)]); await null; await null; }; }); },
+  });
+  renderer.valuesBuffer = renderer.emptyValues;
+  renderer.slices = [renderer.uploadSlice(slice("front", 1, true))];
+  board.fields = () => renderer.slices.map((item) => [item.key, item.field?.values[0] ?? null, item.bindGroup.field === item.field]);
+  return board;
+}
+const rasterOf = (value) => ({ originMm: [0, 0], pitchMm: 1, width: 1, height: 1, values: new Float32Array([value]) });
+const rastersOf = (value) => new Map([["front", rasterOf(value)], ["in1", rasterOf(value + 1)]]);
+
+test("a field colours inner copper that arrives after it, and again after an eviction", async () => {
+  const board = lazyBoard();
+  board.renderer.setFieldRasters(rastersOf(1), [0, 5]);
+  assert.equal(board.asked, 1, "a field on inner copper asks for it");
+  // Another quantity before the copper is in: the later one shows.
+  board.renderer.setFieldRasters(rastersOf(3), [0, 5]);
+  await board.arrive();
+  assert.deepEqual(board.fields(), [["front", 3, true], ["in1", 4, true]]);
+  board.renderer.evictInnerSlices();
+  board.renderer.ensureInnerSlices();
+  await board.arrive();
+  assert.deepEqual(board.fields(), [["front", 3, true], ["in1", 4, true]]);
+});
+
+test("a field set after the inner copper colours it, and a cleared one does not come back", async () => {
+  const board = lazyBoard();
+  board.renderer.ensureInnerSlices();
+  await board.arrive();
+  board.renderer.setFieldRasters(rastersOf(1), [0, 5]);
+  assert.deepEqual(board.fields(), [["front", 1, true], ["in1", 2, true]]);
+  // A field without the inner layer leaves it plain.
+  board.renderer.setFieldRasters(new Map([["front", rasterOf(7)]]), [0, 5]);
+  assert.deepEqual(board.fields(), [["front", 7, true], ["in1", null, true]]);
+  board.renderer.clearOverlay();
+  board.renderer.evictInnerSlices();
+  board.renderer.ensureInnerSlices();
+  await board.arrive();
+  assert.deepEqual(board.fields(), [["front", null, true], ["in1", null, true]]);
+});
+
+test("a mask step in view counts as used, so a still view keeps it; one too small to draw does not", () => {
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  const slice = { shapeCount: 0, subtractShapes: 0, batches: [], regionEdges: 0, skirtEdges: 0, zTop: 1, zBottom: 0 };
+  const [mask, low, foot] = [{ ...slice }, { ...slice }, { ...slice }];
+  let pixels = 10;
+  Object.assign(renderer, {
+    context: {}, twins: new Map([[mask, { foot, stepLoaded: true }]]), activeSet: () => ({ color: {} }),
+    writeSlice() {}, wallMinPixels: () => 1, wallPixels: () => pixels, lastWallUseAt: 0,
+  });
+  const pass = { setPipeline() {}, setStencilReference() {}, setBindGroup() {}, draw() {} };
+  renderer.encodeConformalIn(pass, mask, { low, foot }, [], null, () => null);
+  assert.ok(renderer.lastWallUseAt > 0);
+  renderer.lastWallUseAt = 0;
+  pixels = 0.1;
+  renderer.encodeConformalIn(pass, mask, { low, foot }, [], null, () => null);
+  assert.equal(renderer.lastWallUseAt, 0);
+});

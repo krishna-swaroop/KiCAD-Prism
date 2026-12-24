@@ -25,7 +25,7 @@ import {
   planComponentVisibility,
   planXrayVisibility,
 } from "./component-visibility.js";
-import { componentRetryDue, noteComponentFailure } from "./component-retry.js";
+import { componentPrefetchFits, componentRetryDue, noteComponentFailure } from "./component-retry.js";
 import {
   applyIsolationPrefs,
   applyNetProbePrefs,
@@ -324,6 +324,7 @@ function initialScene() {
     componentEntries: [],
     componentsWantedAt: 0,
     componentEvictions: 0,
+    componentEvictedBytes: 0,
     runtimeBounds: null,
     layerZOffsets: new Float32Array(256),
     layerZOffsetSignature: "",
@@ -3735,7 +3736,8 @@ function manageSystemTiers(now) {
     if (!b.renderer || now - (b.tiersCheckedAt || 0) < 250) continue;
     b.tiersCheckedAt = now;
     const counts = b.renderer.cullCounts;
-    const prefetch = counts.board + counts.body > 0 && totalGpu < budget * 0.9;
+    const prefetch = counts.board + counts.body > 0
+      && componentPrefetchFits(totalGpu, budget, b.scene.componentTier === "idle" ? b.scene.componentEvictedBytes : 0);
     const wanted = (b.renderer.identityOnly && !b.deferComponents) || (!b.renderer.identityOnly && (counts.full > 0 || prefetch));
     if (counts.full > 0 || (prefetch && totalGpu < budget)) b.scene.componentsWantedAt = now;
     if (
@@ -3803,8 +3805,11 @@ function manageSystemTiers(now) {
   for (const b of [...boards].sort((a, c) => (a.renderer.cullCounts.full - c.renderer.cullCounts.full) || (a.scene.componentsWantedAt - c.scene.componentsWantedAt))) {
     if (totalGpu <= budget) break;
     if (evictComponentTier(b, now)) {
+      const before = totalGpu;
       b.gpuBytes = b.renderer.gpuMemoryBytes();
       totalGpu = system.scene.gpuMemoryBytes();
+      // A copy sharing its parts with another frees nothing: keep the most they ever took.
+      b.scene.componentEvictedBytes = Math.max(b.scene.componentEvictedBytes, before - totalGpu);
     }
   }
 }
@@ -4987,6 +4992,8 @@ function innerCopperArrived(b) {
   const asked = b.netLayersFor;
   b.netLayersFor = null;
   if (asked && b === board && asked === state.activeNetId) showNetLayers();
+  // The relief may belong on a layer that has only now its field.
+  if (b === board && b.reliefOptions) applyRelief(false);
 }
 
 /** The selection is gone: undo Net layers, unless the user changed the layers since. */
