@@ -55,6 +55,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
        fi \
     && cp target/release/prism-kicad /tmp/prism-kicad
 
+# Only the binary, so CI can cache this stage as one small layer: the builder
+# stage above reruns only when native/ or its toolchain changes.
+FROM --platform=${KICAD_BASE_PLATFORM} scratch AS prism-kicad-bin
+COPY --from=prism-kicad-builder /tmp/prism-kicad /prism-kicad
+
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv-bin
 
 FROM --platform=${KICAD_BASE_PLATFORM} ${KICAD_BASE_IMAGE} AS prism-runtime
@@ -180,7 +185,7 @@ COPY native/contracts/generated/schema /app/native/contracts/generated/schema
 # `prism-kicad artwork --config` reads the native configurations, so Release
 # Studio's bundle path ships them at the path app.release_studio resolves.
 COPY native/src/rs/prism-artwork/configs /app/native/src/rs/prism-artwork/configs
-COPY --from=prism-kicad-builder /tmp/prism-kicad /usr/local/bin/prism-kicad
+COPY --from=prism-kicad-bin /prism-kicad /usr/local/bin/prism-kicad
 COPY --from=remote-provider-panel /panel/dist/remote_provider/ /app/app/static/remote_provider/
 # scripts/ holds the operator CLIs run inside the container (catalog imports,
 # benchmark sessions); nothing at runtime reads it. No file name is shared
