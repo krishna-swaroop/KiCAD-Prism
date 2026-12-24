@@ -17,6 +17,9 @@ so currents, steps and efficiencies stay unset for the user to fill in
   A rail filtered through a ferrite or inductor into a sub-net is lumped as
   one load on the parent rail at the filter's pad until series elements are
   modelled.
+- Links: a fuse, current shunt, 0 ohm resistor or net tie between two named
+  rails passes the current of the far one on, as a linear converter that
+  drops nothing. So does a ferrite that feeds a converter.
 - Sense points: the rail and ground ends of the divider on a converter's
   feedback pin, else its own feedback or sense pad on the rail.
 - Part facts: ratings and heat the symbols state (``stated_facts``), and no
@@ -33,22 +36,32 @@ from typing import Any, Iterable
 from app.services.supply.bom_fields import identity_of as part_identity
 from app.sim_studio.board_facts import BoardFacts, split_pin_ref, split_ref
 from app.sim_studio import stated_facts
-from app.sim_studio.drafting import _CONTROL, _GROUND, _SIGNAL, _slug, rail_voltage
+from app.sim_studio.drafting import _BAR, _BELOW, _CONTROL, _GROUND, _SIGNAL, _slug, rail_voltage
 
 _PREFIX = re.compile(r"^[A-Za-z]+")
 _PASSIVE = frozenset({"R", "C", "L", "FB", "D", "LED", "TP", "H", "MH", "FID", "JP", "F", "Y", "NT", "SW", "RN", "RV"})
 _CONNECTOR = frozenset({"J", "P", "CN", "CON", "X"})
 _SERIES = frozenset({"L", "FB"})
 _OUTPUT_PIN = re.compile(
-    r"^(?:P?SW\d*|SW_\w+|LX\d*|LX_\w+|PH\d*|PHASE\w*|V?OUT[_\d]*|VO|VO_\w+|REG_?OUT|.*_SW|.*_RG|VREG\w*|(?:HV)?LDO\d*)$",
+    r"^(?:P?SW\d*|SW_\w+|LX\d*|LX_\w+|PH\d*|PHASE\w*|V?OUT[_\d]*|VDD_?OUT|VO|VO_\w+|REG_?OUT|.*_SW|.*_RG|VREG\w*|(?:HV)?LDO\d*)$",
     re.IGNORECASE,
 )
 # Logic outputs are named OUT too; a name alone makes one a supply output only on a regulator.
 _SIGNAL_PIN_TYPES = frozenset({"INPUT", "OUTPUT", "BIDIRECTIONAL", "TRI_STATE", "OPEN_COLLECTOR", "OPEN_EMITTER"})
-_INPUT_PIN = re.compile(r"^(?:P?VIN\w*|AVIN|IN[_\d]*|\w*_IN|VCC_?IN|VSUP\w*|VBAT|VS)$", re.IGNORECASE)
-_FEEDBACK_PIN = re.compile(r"^(?:V?FB\d*|V?(?:SNS|SENSE)\+?|VOS|V?OUT_?(?:S|SNS|SENSE))$", re.IGNORECASE)
-_ZERO_OHM = re.compile(r"^0(?:R|E|Ω|\s*ohms?)?(?:$|[_\s@])", re.IGNORECASE)
-_REGULATOR = re.compile(r"regulator|buck|boost|step[- ]?(?:down|up)|ldo|dc[- ]?dc|converter|pmic", re.IGNORECASE)
+_INPUT_PIN = re.compile(r"^(?:P?VIN\w*|AVIN|IN[_\d]*|\w*_IN|V(?:CC|DD)_?IN|VSUP\w*|VBAT|VS)$", re.IGNORECASE)
+# Where a regulator reads its output, one per channel when it has several: FB, FB1, FB_C, BUCK2_FB, VOSNS, SENSE+, ADJ.
+_FEEDBACK_PIN = re.compile(
+    r"^(?:(?:(?:BUCK|BOOST|LDO|PRE|REG|CH|DCDC|SW)\d*_)?V?FB(?:_*[A-Z]?\d?)|V?(?:SNS|SENSE)\d*\+?|VOS\d*|V?O(?:UT)?\d*_?(?:S|SNS|SENSE)\d*\+?|V?ADJ\d*)$",
+    re.IGNORECASE,
+)
+# A pin only a switching regulator has.
+_SWITCH_PIN = re.compile(r"^(?:P?SW\d*|SW_\w+|LX\d*|LX_\w+|PH\d*|PHASE\w*|C?BOOT\w*|BST\w*|CB\d*)$", re.IGNORECASE)
+_LDO_PIN = re.compile(r"LDO|VREG", re.IGNORECASE)
+# Low enough to carry a rail: "0R", "0", "R_0R_22.4A_0603", "0.01", "R_0R001_0805", "10m_1W_2512", "5mΩ".
+_LOW_OHM = re.compile(
+    r"^(?:R_)?(?:0+(?:[.,R]0*)?|0[.,R](?:0\d+|10*)|R0\d+|\d{1,2}(?:\.\d+)?\s*m)(?:R|E|Ω|\s*ohms?)?(?:$|[_\s@])", re.IGNORECASE)
+_FERRITE = re.compile(r"\d\s*(?:R|Ω|ohms?)?\s*@\s*\d+\s*MHz", re.IGNORECASE)
+_REGULATOR = re.compile(r"regulator|buck|boost|step[- ]?(?:down|up)|ldo|dc[- ]?dc|converter|pmic|(?:load|power|high[- ]side)[- ]switch|e-?fuse", re.IGNORECASE)
 _BATTERY = frozenset({"BT", "BAT"})
 _LINEAR = re.compile(r"\bLDO\b|low[- ]drop(?:-?out)?|linear", re.IGNORECASE)
 _CLAMP = re.compile(r"zener|tvs|esd|clamp", re.IGNORECASE)
@@ -121,7 +134,7 @@ class _Board:
         for key, net in sorted(facts.pad_nets.items()):
             ref, _, pad = key.partition(".")
             name, kind = facts.pins.get(key, ("", ""))
-            self.pins.setdefault(ref, []).append(_Pin(pad, name, kind, net))
+            self.pins.setdefault(ref, []).append(_Pin(pad, _BELOW.sub(r"\1", _BAR.sub(r"\1", name)), kind, net))
         self.grounds = {net for net in facts.nets if _GROUND.search(net.rsplit("/", 1)[-1])}
         #: The board's main return: the ground with the most pads.
         self.main_ground = max(sorted(self.grounds), key=lambda n: len(facts.net_pads.get(n, ())), default=None)
@@ -146,32 +159,60 @@ class _Board:
     def components_on(self, net: str) -> list[str]:
         return sorted({key.partition(".")[0] for key in self.facts.net_pads.get(net, ())})
 
+    def filters(self, ref: str) -> bool:
+        """An inductor or a ferrite, which some libraries number as a resistor."""
+
+        return _prefix(ref) in _SERIES or (_prefix(ref) == "R" and bool(_FERRITE.search(self.facts.parts.get(ref, {}).get("value", ""))))
+
+    def links(self, ref: str) -> bool:
+        """A part that joins two nets for direct current: a fuse, a net tie, a 0 ohm resistor or a current shunt."""
+
+        return _prefix(ref) in ("F", "NT") or (
+            _prefix(ref) == "R" and not self.filters(ref) and bool(_LOW_OHM.match(self.facts.parts.get(ref, {}).get("value", ""))))
+
     def series_across(self, net: str, links: bool = False) -> list[tuple[str, str, str]]:
         """Two-pad inductors and ferrites touching ``net``: (ref, pad on net, other net).
 
-        With ``links``, 0 ohm resistors count too.
+        With ``links``, the parts that only join two nets count too.
         """
 
         found = []
         for ref in self.components_on(net):
+            if ref in self.facts.unpopulated:
+                continue
             pins = self.pins.get(ref, [])
-            series = _prefix(ref) in _SERIES or (
-                links and _prefix(ref) == "R" and _ZERO_OHM.match(self.facts.parts.get(ref, {}).get("value", ""))
-            )
-            if series and len(pins) == 2 and pins[0].net != pins[1].net:
+            if (self.filters(ref) or (links and self.links(ref))) and len(pins) == 2 and pins[0].net != pins[1].net:
                 here, there = (pins[0], pins[1]) if pins[0].net == net else (pins[1], pins[0])
                 found.append((ref, here.pad, there.net))
         return found
 
-    def divider(self, net: str, rail: str) -> tuple[list[str], list[str]]:
-        """The resistors from a feedback net to ``rail`` and to ground."""
+    def divider(self, net: str, rail: str, through: tuple[str, ...] = ()) -> tuple[list[str], list[str]]:
+        """The resistors that end a feedback net's divider: those on ``rail`` and those on ground.
 
-        sides: tuple[list[str], list[str]] = ([], [])
+        A side may be several resistors in a row, such as the small one a loop is measured across.
+        """
+
+        above: list[str] = []
+        below: list[str] = []
         for ref in self.components_on(net):
             others = {pin.net for pin in self.pins.get(ref, ())} - {net}
-            if _prefix(ref) == "R" and len(self.pins[ref]) == 2 and (others == {rail} or others <= self.grounds):
-                sides[others != {rail}].append(ref)
-        return sides
+            if _prefix(ref) not in ("R", "JP", "FB", "NT") or len(others) != 1 or ref in self.facts.unpopulated or ref in through:
+                continue
+            (other,) = others
+            if other == rail:
+                above.append(ref)
+            elif other in self.grounds:
+                below.append(ref)
+            elif len(through) < 2 and not self.active_on(other):
+                more = self.divider(other, rail, (*through, ref))
+                above += more[0]
+                below += more[1]
+        return above, below
+
+    def active_on(self, net: str) -> list[str]:
+        """Parts on ``net`` that are neither passive nor a connector or test point."""
+
+        return [ref for ref in self.components_on(net) if not _is_passive(ref) and not _is_connector(ref, self.facts.parts.get(ref, {}))]
 
     def reach(self, net: str, ref: str, depth: int = 3) -> list[str]:
         """Nets reached through series part ``ref`` from ``net``, on through unnamed passive-only nets (pi filters)."""
@@ -226,8 +267,10 @@ def infer(facts: BoardFacts) -> Draft:
     named = _named_rails(board)
 
     converters, orphans = _converters(board, named, draft)
+    filtered, passed = _behind(board, named, {conv["output_net"] for conv in converters} | set(orphans), {conv["input_net"] for conv in converters})
+    converters += passed
+    joins = {ref for conv in passed for ref in conv["joins"]}
     fed = {conv["output_net"] for conv in converters}
-    filtered = _filtered_rails(board, named, fed | set(orphans))
     # Ids are unique within each collection, as the setup contract requires.
     taken_rails: set[str] = set()
     taken_sources: set[str] = set()
@@ -247,11 +290,12 @@ def infer(facts: BoardFacts) -> Draft:
         draft.rails.append({"id": rail_id[net], "net": facts.net_ref(net), "voltage_v": named[net], "inferred": True})
 
     sourced: set[str] = set()
+    made: set[str] = set()  # by a module fed from off the tree
     for net in sorted(named, key=lambda n: (-named[n], n)):
         if net in fed or net in filtered:
             continue
         connectors = [ref for ref in board.components_on(net) if _is_connector(ref, facts.parts.get(ref, {}))]
-        if not connectors and net in orphans:
+        if net in orphans and (not connectors or _regulator(facts.parts.get(orphans[net][0], {}))):
             # A module fed off-rail (PoE, isolated): its output is where the rail starts.
             ref, (pad_ref, pads) = orphans[net]
             tid = terminal(f"{ref}-{rail_id[net]}-out", [facts.pin_ref(pad_ref, pad) for pad in pads], board.ground_pads(ref))
@@ -260,6 +304,7 @@ def infer(facts: BoardFacts) -> Draft:
             draft.notes.append(_note("converter-as-source", f"{ref} feeds {net} from no rail on the board; it is the rail's source.",
                                      [facts.net_ref(net), f"{facts.board_id}:{ref}"]))
             sourced.add(net)
+            made.add(net)
             continue
         diodes = [] if connectors else board.diode_feeds(net)
         if diodes:
@@ -283,15 +328,19 @@ def infer(facts: BoardFacts) -> Draft:
         sourced.add(net)
 
     by_component: dict[str, list[dict[str, Any]]] = {}
+    feeding: dict[str, set[str]] = {}
     for conv in converters:
+        feeding.setdefault(conv["output_net"], set()).add(conv["output_pads"][0])
         ref, out_net, in_net = conv["ref"], conv["output_net"], conv["input_net"]
         out_rail, in_rail = rail_id[out_net], rail_id[in_net]
         cid = _slug(f"{ref}-{out_rail}", taken_converters)
         out_ref, out_pads = conv["output_pads"]
-        out_tid = terminal(f"{cid}-out", [facts.pin_ref(out_ref, pad) for pad in out_pads], board.ground_pads(ref))
+        across = conv.get("joins", ())
+        out_tid = terminal(f"{cid}-out", [pad for part in across for pad in board.on(part, out_net)]
+                           or [facts.pin_ref(out_ref, pad) for pad in out_pads], board.ground_pads(ref))
         source_id = _slug(f"{cid}-out", taken_sources)
         draft.sources.append({"id": source_id, "rail": out_rail, "terminal": out_tid, "component": f"{facts.board_id}:{ref}"})
-        in_tid = terminal(f"{cid}-in", board.on(ref, in_net), board.ground_pads(ref))
+        in_tid = terminal(f"{cid}-in", [pad for part in across or (ref,) for pad in board.on(part, in_net)], board.ground_pads(ref))
         entry = {"id": cid, "component": f"{facts.board_id}:{ref}", "input_rail": in_rail,
                  "input_terminal": in_tid, "output_source": source_id, "kind": conv["kind"]}
         if conv["kind"] == "linear":
@@ -304,6 +353,8 @@ def infer(facts: BoardFacts) -> Draft:
         if net not in sourced:
             continue
         for ref in board.components_on(net):
+            if ref in joins or ref in facts.unpopulated:
+                continue
             part = facts.parts.get(ref, {})
             mine = by_component.get(ref, [])
             if mine and _regulator(part):
@@ -315,10 +366,11 @@ def infer(facts: BoardFacts) -> Draft:
                 if not pins:
                     continue
             connector = _is_connector(ref, part)
-            if net not in fed and connector:
+            if connector and net not in fed and net not in made:
                 continue
-            if _prefix(ref) in _SERIES or (_prefix(ref) == "R" and _ZERO_OHM.match(part.get("value", ""))):
-                _filtered_branch(board, draft, net, ref, rail_id[net], taken_loads, terminal)
+            if board.filters(ref) or board.links(ref):
+                if ref not in feeding.get(net, ()):
+                    _filtered_branch(board, draft, net, ref, rail_id[net], taken_loads, terminal, set(named) - filtered)
                 continue
             if _is_passive(ref) or not (connector or any(p.type == "POWER_IN" for p in pins)):
                 continue
@@ -357,6 +409,8 @@ def _record_sources(board: _Board, draft: Draft) -> None:
     """Where each proposed value was read."""
 
     nets = {rail["id"]: split_ref(rail["net"])[1] for rail in draft.rails}
+    pads = {terminal["id"]: terminal["positive"] for terminal in draft.terminals}
+    outputs = {source["id"]: pads[source["terminal"]] for source in draft.sources}
 
     def note(key: str, text: str, source: str = "project") -> None:
         draft.provenance[key] = {"source": source, "note": text}
@@ -369,8 +423,15 @@ def _record_sources(board: _Board, draft: Draft) -> None:
         note(f"loads/{load['id']}/terminal", f"{split_ref(load['component'])[1]} on {nets[load['rail']]}")
     for converter in draft.converters:
         ref = split_ref(converter["component"])[1]
+        if _is_passive(ref):
+            note(f"converters/{converter['id']}/kind", f"{ref} only joins the two rails")
+            note(f"converters/{converter['id']}/quiescent_current_a", f"{ref} has no supply of its own")
+            continue
         if converter["kind"] == "switching":
-            note(f"converters/{converter['id']}/kind", f"{ref} reaches the rail through an inductor")
+            own = next((pin.name for pin in board.pins[ref] if _SWITCH_PIN.match(pin.name)), "")
+            inductor = any(_prefix(split_pin_ref(pin)[1]) == "L" for pin in outputs[converter["output_source"]])
+            note(f"converters/{converter['id']}/kind",
+                 f"{ref} reaches the rail through an inductor" if inductor or not own else f"{ref}'s {own} pin is a switching regulator's")
             continue
         # A module with its inductor inside also has its output pin on the rail.
         stated = _LINEAR.search(" ".join(board.facts.parts.get(ref, {}).get(key, "") for key in ("description", "library_ref")))
@@ -389,6 +450,7 @@ def _part_facts(board: _Board, draft: Draft) -> None:
     connectors = {split_ref(load["component"])[1] for load in draft.loads
                   if _is_connector(ref := split_ref(load["component"])[1], facts.parts.get(ref, {}))}
     in_tree = {split_ref(item["component"])[1] for item in (*draft.sources, *draft.loads, *draft.converters)}
+    joining = {ref for item in draft.converters if _is_passive(ref := split_ref(item["component"])[1])}
     for ref in sorted(in_tree | {ref for net in rails for ref in board.components_on(net)}):
         fields = facts.fields.get(ref, {})
         kind = _prefix(ref)
@@ -396,6 +458,11 @@ def _part_facts(board: _Board, draft: Draft) -> None:
             stated = [
                 *stated_facts.carrier(fields),
                 stated_facts.Stated("dissipation_w", 0.0, "project", f"{ref} is a connector: what it feeds is off the board"),
+            ]
+        elif ref in joining:
+            stated = [
+                *stated_facts.carrier(fields),
+                stated_facts.Stated("dissipation_w", 0.0, "assumed", f"{ref} only joins two rails; enter its heat if it drops a voltage worth counting"),
             ]
         elif kind == "C":
             stated = stated_facts.capacitor(facts.parts.get(ref, {}).get("value", ""), fields)
@@ -420,6 +487,20 @@ def _part_facts(board: _Board, draft: Draft) -> None:
     _sense_points(board, draft)
 
 
+def _feedback_pins(board: _Board, ref: str) -> list[_Pin]:
+    if _is_passive(ref) or _is_connector(ref, board.facts.parts.get(ref, {})):
+        return []
+    return [pin for pin in board.pins.get(ref, ()) if _FEEDBACK_PIN.match(pin.name)]
+
+
+def _reads(board: _Board, ref: str, rail: str) -> tuple[_Pin, list[str], list[str]] | None:
+    """The feedback pin of ``ref`` that reads ``rail``, the parts it reads it at, and the bottom of its divider."""
+
+    pins = _feedback_pins(board, ref)
+    dividers = [(pin, *board.divider(pin.net, rail)) for pin in pins if pin.net != rail and pin.net not in board.grounds]
+    return next((item for item in dividers if item[1]), None) or next(((pin, [ref], []) for pin in pins if pin.net == rail), None)
+
+
 def _sense_points(board: _Board, draft: Draft) -> None:
     """Where each converter regulates its rail: the ends of its feedback divider, else its own sense pad there."""
 
@@ -429,9 +510,12 @@ def _sense_points(board: _Board, draft: Draft) -> None:
     for converter in draft.converters:
         source, ref = sources[converter["output_source"]], split_ref(converter["component"])[1]
         rail = nets.get(source["rail"])
-        pins = [pin for pin in board.pins.get(ref, ()) if _FEEDBACK_PIN.match(pin.name)]
-        dividers = [(pin, *board.divider(pin.net, rail)) for pin in pins if rail and pin.net != rail and pin.net not in board.grounds]
-        found = next((item for item in dividers if item[1]), None) or next(((pin, [ref], []) for pin in pins if pin.net == rail), None)
+        found = _reads(board, ref, rail) if rail else None
+        if found is None and rail and converter["kind"] == "switching" and not _feedback_pins(board, ref):
+            # A power stage: the controller that drives it reads the rail.
+            others = [other for other in sorted(board.pins) if other != ref and _feedback_pins(board, other) and _reads(board, other, rail)]
+            ref = others[0] if len(others) == 1 else ref
+            found = _reads(board, ref, rail) if len(others) == 1 else None
         if rail is None or found is None:
             continue
         pin, above, below = found
@@ -469,30 +553,66 @@ def _named_rails(board: _Board) -> dict[str, float]:
     return {
         net: volts for net in facts.nets
         if (volts := rail_voltage(net)) is not None and len(facts.net_pads.get(net, ())) >= 2 and not board.signal_only(net)
+        and not _internal(board, net) and not _switch_node(board, net)
     }
 
 
-def _filtered_rails(board: _Board, named: dict[str, float], fed: set[str]) -> set[str]:
-    """Named nets fed only through a ferrite or inductor from a rail with another feed."""
+def _internal(board: _Board, net: str) -> bool:
+    """One part's own pin with its capacitor or resistor: nothing feeds it and nothing else draws from it."""
 
-    def feedable(net: str) -> bool:
-        return net in fed or any(_is_connector(r, board.facts.parts.get(r, {})) for r in board.components_on(net))
+    active = board.active_on(net)
+    if len(active) != 1 or len(board.components_on(net)) > len(active) + sum(_is_passive(ref) for ref in board.components_on(net)):
+        return False
+    pins = [pin for pin in board.pins[active[0]] if pin.net == net]
+    return not board.series_across(net, links=True) and not any(pin.type == "POWER_OUT" or _OUTPUT_PIN.match(pin.name) or _INPUT_PIN.match(pin.name) for pin in pins)
 
-    parents = {net for net in named if feedable(net)}
+
+def _switch_node(board: _Board, net: str) -> bool:
+    """A switching pin and its inductor, however the net is named."""
+
+    return any(_prefix(ref) == "L" for ref, _, _ in board.series_across(net)) and any(
+        _SWITCH_PIN.match(pin.name) for ref in board.active_on(net) for pin in board.pins[ref] if pin.net == net)
+
+
+def _behind(board: _Board, named: dict[str, float], fed: set[str], drawn: set[str]) -> tuple[set[str], list[dict[str, Any]]]:
+    """Named nets that nothing feeds but another rail does, through a part between them.
+
+    Those behind a ferrite or inductor alone are filtered: one load on the parent rail. Those behind a
+    link, and those a converter draws from, stay rails of their own that pass their current on.
+    """
+
+    known = {net for net in named if net in fed or board.diode_feeds(net)
+             or any(_is_connector(ref, board.facts.parts.get(ref, {})) for ref in board.components_on(net))}
     filtered: set[str] = set()
-    changed = True
-    while changed:
-        changed = False
-        for net in sorted(set(named) - parents - filtered):
-            reached = {other for ref, _, _ in board.series_across(net, links=True) for other in board.reach(net, ref)}
-            if reached & (parents | filtered):
-                filtered.add(net)
-                changed = True
-    return filtered
+    passed: list[dict[str, Any]] = []
+    while True:
+        waiting = sorted(set(named) - known - filtered)
+        joined = next((found for net in waiting if (found := _joined(board, net, known, net in drawn))), None)
+        if joined:
+            passed.append(joined)
+            known.add(joined["output_net"])
+            continue
+        behind = {net for net in waiting for ref, _, _ in board.series_across(net, links=True)
+                  if net not in drawn and set(board.reach(net, ref)) & (known | filtered)}
+        if not behind:
+            return filtered, passed
+        filtered |= behind
 
 
-def _filtered_branch(board: _Board, draft: Draft, net: str, ref: str, rail: str, taken: set[str], terminal) -> None:
-    reached = board.reach(net, ref)
+def _joined(board: _Board, net: str, known: set[str], through_filters: bool) -> dict[str, Any] | None:
+    """The parts that join ``net`` to a rail with a feed, as a converter that only passes the current on."""
+
+    joins = [(other, ref) for ref, _, other in board.series_across(net, links=True)
+             if other in known and (through_filters or board.links(ref))]
+    if not joins:
+        return None
+    parent = joins[0][0]
+    refs = [ref for other, ref in joins if other == parent]
+    return {"ref": refs[0], "output_net": net, "input_net": parent, "kind": "linear", "output_pads": (refs[0], []), "joins": refs}
+
+
+def _filtered_branch(board: _Board, draft: Draft, net: str, ref: str, rail: str, taken: set[str], terminal, rails: set[str]) -> None:
+    reached = [other for other in board.reach(net, ref) if other not in rails]
     if not reached:
         return
     other = next((n for n in reached if board.consumers(n)), reached[0])
@@ -510,8 +630,10 @@ def _filtered_branch(board: _Board, draft: Draft, net: str, ref: str, rail: str,
     ))
 
 
-def _supply_output(pin: _Pin, regulator: bool) -> bool:
-    if pin.type == "POWER_OUT":
+def _supply_output(pin: _Pin, regulator: bool, typed: bool = True) -> bool:
+    """Whether ``pin`` gives a supply. ``typed`` is false for a symbol whose power pin types contradict each other."""
+
+    if pin.type == "POWER_OUT" and typed:
         return True
     return bool(_OUTPUT_PIN.match(pin.name)) and (regulator or pin.type not in _SIGNAL_PIN_TYPES)
 
@@ -525,21 +647,26 @@ def _converters(
     orphans: dict[str, tuple[str, tuple[str, list[str]]]] = {}
     for ref in sorted(board.pins):
         part = board.facts.parts.get(ref, {})
-        if _is_passive(ref) or _is_connector(ref, part):
+        if _is_passive(ref) or _is_connector(ref, part) or ref in board.facts.unpopulated:
             continue
         pins = board.pins[ref]
         regulator = _regulator(part)
+        # Its inductor may be inside it, or on its input or between two of its own pins.
+        switching = any(_SWITCH_PIN.match(pin.name) for pin in pins)
+        # A memory symbol with VDD pins of both kinds says nothing about which way its supply goes.
+        typed = regulator or not ({pin.name for pin in pins if pin.type == "POWER_IN"} & {pin.name for pin in pins if pin.type == "POWER_OUT"})
         outputs: dict[str, tuple[str, tuple[str, list[str]]]] = {}
         for pin in pins:
-            if pin.net in board.grounds or not _supply_output(pin, regulator):
+            if pin.net in board.grounds or not _supply_output(pin, regulator, typed):
                 continue
             if pin.net in named:
-                outputs.setdefault(pin.net, ("linear", (ref, [p.pad for p in pins if p.net == pin.net])))
+                kind = "switching" if switching and not _LDO_PIN.search(pin.name) else "linear"
+                outputs.setdefault(pin.net, (kind, (ref, [p.pad for p in pins if p.net == pin.net and (regulator or p.type != "POWER_IN" or p.name == pin.name)])))
                 continue
-            for series, _, beyond in board.series_across(pin.net):
+            for series, _, beyond in board.series_across(pin.net, links=True):
                 if beyond in named:
                     pad = next(p.pad for p in board.pins[series] if p.net == beyond)
-                    outputs.setdefault(beyond, ("switching", (series, [pad])))
+                    outputs.setdefault(beyond, ("switching" if switching or _prefix(series) == "L" else "linear", (series, [pad])))
         for out_net, (kind, output_pads) in outputs.items():
             input_net = _input_rail(pins, out_net, named, board.grounds)
             if input_net is None:

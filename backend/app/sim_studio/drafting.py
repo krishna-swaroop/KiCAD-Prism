@@ -45,23 +45,30 @@ _GROUND = re.compile(r"^(?:A|D|P|S)?GND|^VSS|^0V$", re.IGNORECASE)
 # Regulator control and switching nodes name the rail they serve but carry no
 # load current: switch nodes, power-good, enables, feedback, sense, bootstrap.
 _CONTROL = re.compile(r"^(?:LX|SW|PG|PGOOD|EN|FB|SENSE|SNS|BST|BOOT|SS|COMP|ILIM|VSEL)(?:[_\-]|$)", re.IGNORECASE)
-# Signals that carry a rail's name: "P3V3_EN", "/power/P1V8_PG", "LED_DIN_5V".
+# Signals that carry a rail's name: "P3V3_EN", "/power/P1V8_PG", "LED_DIN_5V", "12V_~{FLT}", "/DCDC/5V_BOOT".
 _SIGNAL = re.compile(
-    r"(?:^|[_\-])(?:EN|ENABLE|PG|PGOOD|PWRGD|POK|FB|SENSE|SNS|DIN|DOUT|DATA|SDA|SCL|RST|RESET|ALERT|IRQ|INT|CTRL)(?:[_\-]|$)",
+    r"(?:^|[_\-])(?:EN|ENABLE|PEN|PG|PGOOD|PWRGD|POK|FB|SENSE|SNS|DIN|DOUT|DATA|SDA|SCL|RST|RESET|REBOOT|ALERT|IRQ|(?<!V_)(?<!V\d_)INT|CTRL"
+    r"|FLT_?N?|FAULT|IMON|ILIM|ISET|OVP|UVLO|SHDN|BOOT|BST|PHASE|SW\d?$|MODE\d*|VDRV|PWM|TACH|PPS|GPIO\d*)(?:[_\-]|$)",
     re.IGNORECASE,
 )
+#: KiCad's markup in a name: "~{FLT}" is FLT with a bar, "V_{OUT}" is VOUT with OUT below the line.
+_BAR = re.compile(r"~\{([^{}]*)\}")
+_BELOW = re.compile(r"_\{([^{}]*)\}")
 
 
 def rail_voltage(net: str) -> float | None:
     """Supply voltage a net's name states, if it states exactly one."""
 
-    leaf = net.rsplit("/", 1)[-1]
+    leaf = _BAR.sub(r"\1", net.rsplit("/", 1)[-1]).replace("#", "")
+    # "Net-(J7-VDD_3V3-PadA09)" is named for a pin, not by a person for what it carries.
+    if leaf.startswith("Net-("):
+        return None
     if _GROUND.search(leaf) or _CONTROL.search(leaf) or _SIGNAL.search(leaf):
         return None
     # The P form wins: in "3P3V" the plain form also reads a stray "3V".
     found = {float(f"{whole}.{fraction}") for whole, fraction in _VOLTS_P.findall(leaf)} or {
         float(f"{whole}.{fraction or decimal or 0}")
-        for whole, fraction, decimal in _VOLTS.findall(net)
+        for whole, fraction, decimal in _VOLTS.findall(leaf)
     }
     if len(found) != 1:
         return None

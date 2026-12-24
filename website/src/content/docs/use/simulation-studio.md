@@ -68,8 +68,9 @@ The **Overview** tab shows the power tree as a canvas.
   - a rail: its voltage, tolerance, ripple limit and allowed drop, and the
     models and ratings of its **Capacitors**;
   - a load: its **Steady** current, its fastest current step and rise time, its
-    heat and its highest temperatures. A load with a steady current of 0 A and
-    no step is left out of the droop check;
+    heat and its highest temperatures. Enter a step of 0 A for a load that
+    draws steadily. A load with a steady current of 0 A and no step is left out
+    of the droop check;
   - a converter: its rails, type (**Switching (efficiency)** or **Linear
     (passes its current)**), efficiency (see
     [Enter an efficiency curve](#enter-an-efficiency-curve)), current rating, heat, and under
@@ -92,7 +93,8 @@ The **Overview** tab shows the power tree as a canvas.
   thermal, converter layout and sign-off), whether the tree can answer it, and
   the facts it still needs. Select a question to see only its facts, and a fact to open its field.
   **Accept** takes a value the netlist proposes. A number on an element of the
-  canvas counts the facts it lacks.
+  canvas counts the facts it lacks. A warning names each regulator or connector
+  whose loads already draw more than its rating.
 - **Board** holds the limits of the whole board, the capacitors a decoupling
   proposal may use, and how the board loses heat: air or vacuum, the ambient
   temperature, the cooling of each face, the screws and other mounts that hold
@@ -136,8 +138,12 @@ impedance and droop answers include how fast it reacts. It needs:
   **Assumed**. It decides how deep a slow droop goes, so take it from the
   datasheet or your compensation network when you can.
 - **Senses at**, the pads where the converter measures its output. Prism
-  proposes the feedback divider it finds in the netlist. The converter holds the
-  voltage right there, so copper before that point costs the load nothing.
+  reads them from the netlist: it follows the converter's feedback pin through
+  its divider to the rail, or takes the pin's own pad when it sits on the rail.
+  A converter without a feedback pin has no proposal, and its output pads are
+  used. Check the proposal and change it when the board differs. The converter
+  holds the voltage right there, so copper before that point costs the load
+  nothing.
 
 The model leaves out output ripple, light-load modes, phase shedding, the current
 limit, and converters that cannot take current back from the rail. If you
