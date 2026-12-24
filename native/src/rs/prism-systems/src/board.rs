@@ -148,8 +148,8 @@ const NO: [&str; 3] = ["no", "false", "0"];
 ///
 /// In order: `Prism.Connector` yes or no; a test point is never one; a lib id or
 /// footprint library with a `Connector…` token (e.g. `Connector_Generic`,
-/// `Acme_Connectors`); an MPN the catalog files as a connector. The reference
-/// designator plays no part.
+/// `Acme_Connectors`), or either named as a connector itself (`acme:Conn_01x04`); an MPN the
+/// catalog files as a connector. The reference designator plays no part.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Detected {
     Yes,
@@ -206,6 +206,17 @@ fn is_connector_library(lib: &str) -> bool {
     casefold(&lib[start..]).starts_with("connector")
 }
 
+/// Whether a symbol or footprint is itself named as one, as KiCad names its own (`Conn_01x04`,
+/// `Connector_Samtec_…`): an in-house library is often named after its owner.
+fn is_connector_name(identifier: &str) -> bool {
+    let name = casefold(identifier.rsplit(':').next().unwrap_or(identifier));
+    let ends = |rest: &str| !rest.starts_with(|c: char| c.is_ascii_lowercase());
+    name.strip_prefix("connector").is_some_and(ends)
+        || name
+            .strip_prefix("conn")
+            .is_some_and(|rest| rest.starts_with('_'))
+}
+
 /// The raw `Prism.Connector` value, or None when the symbol has no such field.
 pub fn connector_field(fields: &Map<String, Value>) -> Option<String> {
     fields
@@ -231,7 +242,7 @@ fn detect(
     }
     if [lib_id, footprint]
         .iter()
-        .any(|id| is_connector_library(library(id)))
+        .any(|id| is_connector_library(library(id)) || is_connector_name(id))
     {
         return Detected::Yes;
     }
@@ -512,5 +523,27 @@ mod tests {
             None,
             &[]
         ));
+    }
+
+    #[test]
+    fn a_part_named_as_a_connector_is_one_whatever_its_library() {
+        for name in [
+            "acme:Connector_02x60_Odd_Even",
+            "acme:Conn_01x04",
+            "acme:Connector",
+            "Connector_Samtec_QTH",
+        ] {
+            assert!(super::is_connector_name(name), "{name}");
+        }
+        for name in [
+            "Connector:TestPoint",
+            "acme:Connection_Mark",
+            "acme:Connectorless",
+            "acme:Controller",
+            "acme:USB_C",
+            "",
+        ] {
+            assert!(!super::is_connector_name(name), "{name}");
+        }
     }
 }
