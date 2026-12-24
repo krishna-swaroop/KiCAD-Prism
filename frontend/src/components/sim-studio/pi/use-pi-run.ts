@@ -15,14 +15,14 @@ const ignorePollError = () => undefined;
 const busy = (run: SimRun) => run.status === "queued" || run.status === "running";
 
 /** Results of succeeded runs by id, fetched once each. */
-export function usePiResults(projectId: string, runs: (SimRun | null)[]): Record<string, PiResult> {
-    const [results, setResults] = useState<Record<string, PiResult>>({});
+export function usePiResults<R = PiResult>(projectId: string, runs: (SimRun | null)[]): Record<string, R> {
+    const [results, setResults] = useState<Record<string, R>>({});
     const wanted = runs.filter((run): run is SimRun => run?.status === "succeeded").map((run) => run.run_id).join(",");
     useEffect(() => {
         let cancelled = false;
         for (const runId of wanted ? wanted.split(",") : []) {
             if (results[runId]) continue;
-            api.readResult<PiResult>(projectId, runId)
+            api.readResult<R>(projectId, runId)
                 .then((result) => { if (!cancelled) setResults((current) => ({ ...current, [runId]: result })); })
                 .catch((error) => toast.error(message(error)));
         }
@@ -32,11 +32,11 @@ export function usePiResults(projectId: string, runs: (SimRun | null)[]): Record
 }
 
 /**
- * A run's field children, newest first, polled while one is going and the view
- * is active and visible, and `field` to queue another (the one shown follows
- * the newest).
+ * A run's children of one kind (field views or what-ifs), newest first, polled
+ * while one is going and the view is active and visible, and `reload` after
+ * queueing another.
  */
-export function useFieldRuns(projectId: string, parent: SimRun | null, active = true) {
+export function useChildRuns(projectId: string, parent: SimRun | null, kind: "field" | "what_if", active = true) {
     // Kept with the parent they were listed for, so another parent never shows them.
     const [listed, setListed] = useState<{ parentId: string; runs: SimRun[] } | null>(null);
     const [tick, setTick] = useState(0);
@@ -48,12 +48,12 @@ export function useFieldRuns(projectId: string, parent: SimRun | null, active = 
         try {
             const value = await api.listChildren(projectId, parentId, signal);
             if (!signal?.aborted) {
-                setListed({ parentId, runs: value.filter((run) => run.variant && "field" in run.variant) });
+                setListed({ parentId, runs: value.filter((run) => run.variant && kind in run.variant) });
             }
         } catch {
             // Transient poll errors are retried on the next tick.
         }
-    }, [parentId, projectId]);
+    }, [kind, parentId, projectId]);
     useEffect(() => {
         if (!parentId) return;
         const controller = new AbortController();
@@ -73,14 +73,25 @@ export function useFieldRuns(projectId: string, parent: SimRun | null, active = 
         whileVisible: true,
         onError: ignorePollError,
     });
-    const field = useCallback(async (fHz: number, drive: string) => {
-        if (!parentId) return;
+    const submit = useCallback(async (queue: (runId: string) => Promise<SimRun>): Promise<SimRun | null> => {
+        if (!parentId) return null;
         try {
-            await api.submitField(projectId, parentId, fHz, drive);
+            const run = await queue(parentId);
             setTick((value) => value + 1);
+            return run;
         } catch (error) {
             toast.error(message(error));
+            return null;
         }
-    }, [parentId, projectId]);
+    }, [parentId]);
+    return { children, submit };
+}
+
+/** A run's field views, and `field` to queue another (the one shown follows the newest). */
+export function useFieldRuns(projectId: string, parent: SimRun | null, active = true) {
+    const { children, submit } = useChildRuns(projectId, parent, "field", active);
+    const field = useCallback(async (fHz: number, drive: string) => {
+        await submit((runId) => api.submitField(projectId, runId, fHz, drive));
+    }, [projectId, submit]);
     return { fields: children, field };
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { fetchApi, fetchJson } from "@/lib/api";
@@ -122,4 +122,22 @@ export function useViewerBoard(viewer: PrismSemanticViewerElement | null, viewer
         return () => window.clearTimeout(timer);
     }, [viewer, viewerReady]);
     return state;
+}
+
+/** While `on`, only the copper shows, from above at first: the solder mask and the parts would cover a result's colours. */
+export function useCopperOnly(viewer: PrismSemanticViewerElement | null, on: boolean) {
+    const turned = useRef<PrismSemanticViewerElement | null>(null);
+    useEffect(() => {
+        if (!viewer || !on) return;
+        viewer.setShowBoard?.(false);
+        viewer.setShowComponents?.(false);
+        const camera = turned.current === viewer ? null : viewer.cameraState?.();
+        turned.current = viewer;
+        // react-doctor-disable-next-line no-pass-live-state-to-parent - `viewer` is the element adapter, not a parent callback
+        if (camera) viewer.setCameraState?.({ ...camera, azimuth: 0, polar: 0 });
+        return () => {
+            viewer.setShowBoard?.(true);
+            viewer.setShowComponents?.(true);
+        };
+    }, [on, viewer]);
 }

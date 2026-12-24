@@ -129,6 +129,8 @@ export interface PrismInsetView {
 export interface PrismSemanticViewerCommon {
     /** Where a world point (metres, the viewer's frame) appears on screen in client px; null off screen. */
     projectPoint(point: [number, number, number], occurrenceKey?: string): { x: number; y: number } | null;
+    /** The screen point (client px) of a part, by its reference; null off screen. */
+    projectComponent?(reference: string): { x: number; y: number } | null;
     /** Safe before ready and after reloads: the last selection is replayed on the next board mount. */
     setSelection(selection: PrismRendererSelection | null): void;
     resize(): void;
@@ -224,6 +226,8 @@ export interface PrismSemanticBoardMode {
     /** Change how the mesh looks; returns the style in force. */
     setMeshStyle?(style: Partial<PrismMeshStyle>): PrismMeshStyle;
     meshPacks?(): PrismMeshPackSummary[];
+    /** The shown mesh under a client point: its place, slice and the fields on the copper there. */
+    meshElementAt?(clientX: number, clientY: number): PrismMeshHit | null;
     cameraState?(): { focus: [number, number, number]; azimuth: number; polar: number; distance: number; orthoScale?: number };
     setCameraState?(state: { focus: [number, number, number]; azimuth: number; polar: number; distance: number; orthoScale?: number }): void;
     unloadMeshPack?(key: string): void;
@@ -315,6 +319,12 @@ export interface PrismAnalyticRelief {
     slices: { key: string; layerId: number; cells: number }[];
 }
 
+/** What `meshElementAt` finds. */
+export interface PrismMeshHit {
+    pointMm: [number, number];
+    sliceKey?: string;
+    copper: { netKey: string; fields?: Record<string, number | null> }[];
+}
 /** An overlay value read on the copper (what `analyticProbe` returns). */
 export interface PrismAnalyticReading {
     value?: number;

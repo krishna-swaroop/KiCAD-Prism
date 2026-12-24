@@ -7,17 +7,26 @@ import json
 import threading
 import weakref
 from collections import OrderedDict
-from typing import Any, Callable, Optional
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from pydantic import ValidationError
 
 from app.core import errors, preconditions
-from app.sim_studio import drafting, power_tree, validation
+from app.services.design_bundle.errors import DesignDataFailed, DesignDataPending
+from app.sim_studio import derivation, drafting, fact_edit, part_bodies, power_tree, readiness, tree_edit, validation
 from app.sim_studio.board_facts import BoardFacts, from_semantic_index
 from app.sim_studio.json_patch import PatchError, apply_patch
 from app.sim_studio.models import DraftSetupRequest, SimSetup
+from app.sim_studio.fact_edit import FactEntry
+from app.sim_studio.readiness import SetupReadiness, TreeUpdate
 from app.sim_studio.run_store import RunStore, public as public_run
 from app.sim_studio.store import ETAG_KIND, LayoutStore, SetupStore
+from app.sim_studio.tree_edit import TreeChange
+
+if TYPE_CHECKING:
+    from app.services.design_bundle.reader import OpenedRevision
+    from app.sim_studio.signoff_service import SignoffService
 
 
 class InvalidSetup(errors.Invalid):
@@ -115,6 +124,13 @@ def _cached(key: tuple[str, ...], load: Callable[[], BoardFacts]) -> BoardFacts:
                 _FACTS_KEY_LOCKS.pop(key, None)
 
 
+def _bundle_facts(opened: OpenedRevision) -> BoardFacts:
+    from app.services import semantic_index_bundle
+
+    facts = from_semantic_index(opened.read_json(semantic_index_bundle.MEMBER))
+    return replace(facts, bodies=part_bodies.of_archive(opened.archive)) if opened.archive is not None else facts
+
+
 def semantic_index_facts(project: Any, commit: Optional[str]) -> BoardFacts:
     """The board facts of one revision, derived once per index.
 
@@ -135,9 +151,10 @@ def semantic_index_facts(project: Any, commit: Optional[str]) -> BoardFacts:
     except LookupError:
         state = "unavailable"
     if state == "ready" and opened.bundle_key:
-        member = semantic_index_bundle.MEMBER
-        return _cached(("bundle", str(project.id), opened.bundle_key),
-                       lambda: from_semantic_index(opened.read_json(member)))
+        # The models stage ends after the index is there, so what it wrote is part of the key.
+        models = opened.archive.member(part_bodies.MODELS) if opened.archive is not None else None
+        return _cached(("bundle", str(project.id), opened.bundle_key, str(models["sha256"]) if models else ""),
+                       lambda: _bundle_facts(opened))
     path, _key = semantic_index_service.artifact_file(project, commit)[:2]
     stat = path.stat()
     return _cached(("file", str(path), str(stat.st_mtime_ns)), lambda: from_semantic_index(json.loads(path.read_bytes())))
@@ -152,6 +169,21 @@ def _pointer(location: tuple[Any, ...]) -> str:
     return "".join("/" + str(part).replace("~", "~0").replace("/", "~1") for part in location)
 
 
+def _named(pointer: str, document: Any) -> str:
+    """A pointer with the ids of the elements it passes, not their positions: ``loads/u7-3v3/step``."""
+
+    names, node = [], document
+    for token in pointer.split("/")[1:]:
+        token = token.replace("~1", "/").replace("~0", "~")
+        if isinstance(node, list) and token.isdigit() and int(token) < len(node):
+            node = node[int(token)]
+            token = str(node.get("id") or token) if isinstance(node, dict) else token
+        else:
+            node = node.get(token) if isinstance(node, dict) else None
+        names.append(token)
+    return "/".join(names)
+
+
 def parse_setup(document: Any) -> SimSetup:
     """The document as a ``SimSetup``, or 422 naming every field that does not fit the contract."""
 
@@ -163,7 +195,7 @@ def parse_setup(document: Any) -> SimSetup:
              "message": error["msg"]}
             for error in exc.errors()
         ]
-        summary = "; ".join(f"{item['path'] or '/'}: {item['message']}" for item in problems[:5])
+        summary = "; ".join(f"{_named(item['path'], document) or '/'}: {item['message']}" for item in problems[:5])
         raise InvalidSetup(f"The setup does not match prism.sim.setup a0: {summary}", problems=problems) from exc
 
 
@@ -212,6 +244,9 @@ class SimStudioService:
         self.layouts = layouts or LayoutStore()
         self._facts = facts
 
+    def facts(self, project: Any, commit: Optional[str]) -> BoardFacts:
+        return self._facts(project, commit)
+
     def catalog(self) -> dict[str, Any]:
         return {
             "schema": "prism.sim.catalog",
@@ -229,27 +264,114 @@ class SimStudioService:
         if request.kind not in drafting.AVAILABLE_KINDS:
             raise errors.Invalid(f"{request.kind!r} cannot be set up yet.", code="sim_kind_unavailable")
         facts = self._facts(project, request.commit)
-        document = parse_setup(drafting.draft(request.kind, request.name, facts)).document()
+        drafted = drafting.draft(request.kind, request.name, facts, request.seed)
+        if request.seed == "inferred":
+            drafted = derivation.derive(drafted, facts)
+        document = parse_setup(drafted).document()
         row = self.store.create(
             project_id=str(project.id), kind=request.kind, name=request.name, source_commit=request.commit,
             project_path=project_path, document=document, created_by=actor,
         )
+        if request.seed == "inferred" and (notes := self.power_tree(project, request.commit)["notes"]):
+            # What the netlist could not settle: the canvas shows it, whoever made the setup.
+            self.layouts.write(row["setup_id"], {"version": 1, "positions": {}, "pending": [], "notes": notes})
         return record(row)
 
-    def replace(self, project_id: str, setup_id: str, expected_revision: Optional[int], document: Any) -> dict[str, Any]:
-        setup = parse_setup(document).document()
-        row = self.store.update(project_id, setup_id, expected_revision=expected_revision, change=lambda _old: setup)
-        return record(row)
+    def _board(self, project: Any, setup_id: str) -> BoardFacts | None:
+        """The setup's board, or ``None`` when its revision cannot be read now: an edit is still saved then."""
 
-    def patch(self, project_id: str, setup_id: str, expected_revision: Optional[int], operations: Any) -> dict[str, Any]:
+        commit = self.store.read(str(project.id), setup_id).get("source_commit")
+        try:
+            return self._facts(project, commit)
+        except (LookupError, OSError, RuntimeError, ValueError, DesignDataPending, DesignDataFailed):
+            return None
+
+    def _save(self, project: Any, setup_id: str, expected_revision: Optional[int],
+              change: Callable[[dict[str, Any]], Any]) -> dict[str, Any]:
+        """Store ``change`` of the setup with its derived analyses in step with the new tree."""
+
+        # Read before the row is locked: the board may have to be loaded.
+        board = self._board(project, setup_id)
+
+        def derived(current: dict[str, Any]) -> dict[str, Any]:
+            document = parse_setup(fact_edit.forget_replaced_models(current, change(current))).document()
+            return document if board is None else parse_setup(derivation.derive(document, board)).document()
+
+        return record(self.store.update(str(project.id), setup_id, expected_revision=expected_revision, change=derived))
+
+    def replace(self, project: Any, setup_id: str, expected_revision: Optional[int], document: Any) -> dict[str, Any]:
+        return self._save(project, setup_id, expected_revision, lambda _old: document)
+
+    def resave(self, project: Any, setup_id: str, expected_revision: Optional[int]) -> dict[str, Any]:
+        """The setup with its derived analyses in step with its tree; writes nothing when they already are."""
+
+        return self._save(project, setup_id, expected_revision, lambda document: document)
+
+    def patch(self, project: Any, setup_id: str, expected_revision: Optional[int], operations: Any) -> dict[str, Any]:
         def change(current: dict[str, Any]) -> dict[str, Any]:
             try:
-                patched = apply_patch(current, operations)
+                return apply_patch(current, operations)
             except PatchError as exc:
                 raise InvalidSetup(f"The patch does not apply: {exc}", code="sim_setup_patch_failed") from exc
-            return parse_setup(patched).document()
 
-        return record(self.store.update(project_id, setup_id, expected_revision=expected_revision, change=change))
+        return self._save(project, setup_id, expected_revision, change)
+
+    def edit_tree(self, project: Any, setup_id: str, expected_revision: Optional[int], changes: list[TreeChange]) -> TreeUpdate:
+        """Add, change and remove elements by part and net; all of the changes or none."""
+
+        board = self._facts(project, self.store.read(str(project.id), setup_id).get("source_commit"))
+        touched: list[str] = []
+
+        def change(current: dict[str, Any]) -> dict[str, Any]:
+            document, touched[:] = tree_edit.apply(current, changes, board)
+            return document
+
+        self._save(project, setup_id, expected_revision, change)
+        return self._updated(project, setup_id, touched)
+
+    def enter_facts(self, project: Any, setup_id: str, expected_revision: Optional[int], entries: list[FactEntry]) -> TreeUpdate:
+        """Enter facts by key with where they came from. One that does not fit is refused by name; the others are entered."""
+
+        commit = self.store.read(str(project.id), setup_id).get("source_commit")
+        board, inferred = self._facts(project, commit), self.power_tree(project, commit)
+        written: list[str] = []
+        refused: dict[str, str] = {}
+
+        def entered(current: dict[str, Any], some: list[FactEntry]) -> tuple[dict[str, Any], list[str]]:
+            document, keys = fact_edit.apply(current, some, readiness.read(current, board, inferred), board)
+            return parse_setup(document).document(), keys
+
+        def change(current: dict[str, Any]) -> dict[str, Any]:
+            written[:], document = [], current
+            refused.clear()
+            try:
+                document, written[:] = entered(current, entries)
+                return document
+            except (fact_edit.FactError, InvalidSetup):
+                pass
+            for entry in entries:
+                try:
+                    document, keys = entered(document, [entry])
+                    written.extend(keys)
+                except (fact_edit.FactError, InvalidSetup) as exc:
+                    refused[entry.key] = str(exc).removeprefix(f"{entry.key}: ")
+            if not written:
+                raise fact_edit.FactError("; ".join(f"{key[:200]}: {why}" for key, why in list(refused.items())[:20]))
+            return document
+
+        self._save(project, setup_id, expected_revision, change)
+        return self._updated(project, setup_id, written).model_copy(update={"refused": refused})
+
+    def _updated(self, project: Any, setup_id: str, changed: list[str]) -> TreeUpdate:
+        """What an edit left: the questions it opened, and what is wrong with the tree now."""
+
+        report = self.readiness(project, setup_id)
+        problems = {item.message: None for question in report.questions for item in question.problems}
+        return TreeUpdate(
+            setup_id=setup_id, revision=report.revision, etag=report.etag, changed=changed,
+            questions={item.question: item.status for item in report.questions}, missing=report.lacking(), problems=list(problems),
+            overloads=[item.message for item in report.overloads],
+        )
 
     def power_tree(self, project: Any, commit: Optional[str]) -> dict[str, Any]:
         """The power tree Prism infers from the netlist, as setup fragments plus notes,
@@ -302,20 +424,53 @@ class SimStudioService:
 
         return runs.submit_child(project, run_id, variant, actor, self._facts, runs=self.runs)
 
+    def submit_what_if(self, project: Any, run_id: str, operations: list[dict[str, Any]], entries: list[FactEntry], actor: str) -> dict[str, Any]:
+        """The run again with ``operations``, then ``entries``, on the setup it froze."""
+
+        if entries:
+            row = self.runs.read(run_id, str(project.id))
+            commit = row.get("source_commit")
+            board, frozen = self._facts(project, commit), row["setup_document"]
+            patched = apply_patch(frozen, operations)
+            changed, _ = fact_edit.apply(patched, entries, readiness.read(patched, board, self.power_tree(project, commit)), board)
+            operations = fact_edit.patch_between(frozen, parse_setup(changed).document())
+        return self.submit_child(project, run_id, {"what_if": operations}, actor)
+
     def list_children(self, project_id: str, run_id: str) -> list[dict[str, Any]]:
         self.runs.read(run_id, project_id)
         return [public_run(row) for row in self.runs.children(run_id)]
 
-    def refresh_impedance(self, project: Any, setup_id: str, expected_revision: Optional[int]) -> dict[str, Any]:
-        """Rebuild the setup's per-rail pi-ac analyses from its power tree and the board."""
-
-        from app.sim_studio import pi_drafting
+    def refresh_analyses(self, project: Any, setup_id: str, expected_revision: Optional[int]) -> dict[str, Any]:
+        """Rebuild the setup's derived analyses from its power tree and the board (``derivation``)."""
 
         project_id = str(project.id)
-        facts = self._facts(project, self.store.read(project_id, setup_id).get("source_commit"))
-        row = self.store.update(project_id, setup_id, expected_revision=expected_revision,
-                                change=lambda old: parse_setup(pi_drafting.refresh(old, facts)).document())
-        return record(row)
+        board = self._facts(project, self.store.read(project_id, setup_id).get("source_commit"))
+
+        def derived(current: dict[str, Any]) -> dict[str, Any]:
+            document = parse_setup(derivation.derive(current, board)).document()
+            if not any(item["kind"] == "pi-ac" for item in document["analyses"]):
+                raise ValueError("The power tree has no rail with loads, so there is nothing to check.")
+            return document
+
+        return record(self.store.update(project_id, setup_id, expected_revision=expected_revision, change=derived))
+
+    def readiness(self, project: Any, setup_id: str) -> SetupReadiness:
+        """What the setup's power tree can answer, and what it lacks (``readiness``)."""
+
+        row = self.store.read(str(project.id), setup_id)
+        commit = row.get("source_commit")
+        return readiness.read(
+            row["document"], self._facts(project, commit), self.power_tree(project, commit), setup_id=setup_id,
+            revision=int(row["revision"]), etag=preconditions.etag(ETAG_KIND, setup_id, row["revision"]),
+        )
+
+    @property
+    def signoff(self) -> "SignoffService":
+        """The verdict per rail, part and question, and what follows from it (``signoff_service``)."""
+
+        from app.sim_studio.signoff_service import SignoffService
+
+        return SignoffService(self)
 
     def pi_sites(self, project: Any, setup_id: str) -> list[dict[str, Any]]:
         """Each impedance check's decoupling sites with their board values and models."""

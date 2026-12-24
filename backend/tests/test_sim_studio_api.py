@@ -61,9 +61,7 @@ class RoutingTest(unittest.TestCase):
         with mock.patch.object(settings, "PRISM_SIM_STUDIO_ENABLED", True):
             response = _request(_app(), "GET", "/api/sim/a0/catalog", user="viewer")
         self.assertEqual(response.status, 200)
-        kinds = {entry["kind"]: entry["status"] for entry in response.json["entries"]}
-        self.assertEqual(kinds["dc-drop"], "available")
-        self.assertEqual(kinds["decoupling"], "planned")
+        self.assertEqual([(entry["kind"], entry["status"]) for entry in response.json["entries"]], [("dc-drop", "available")])
 
 
 @requires_scratch_postgres("Simulation Studio API tests")
@@ -134,7 +132,7 @@ class SetupApiTest(unittest.TestCase):
         bad = self.call("PATCH", path, body=[{"op": "replace", "path": "/loads/0/current_a", "value": -1}],
                         headers={"If-Match": patched.json["etag"]})
         self.assertEqual((bad.status, bad.json["code"]), (422, "sim_setup_invalid"))
-        self.assertIn("/loads/0/current_a", bad.json["detail"])
+        self.assertIn("loads/mcu/current_a", bad.json["detail"])
         broken = self.call("PATCH", path, body=[{"op": "remove", "path": "/nope"}], headers={"If-Match": patched.json["etag"]})
         self.assertEqual((broken.status, broken.json["code"]), (422, "sim_setup_patch_failed"))
         self.assertEqual(self.call("GET", path).json["revision"], 2)
@@ -191,7 +189,8 @@ class SetupApiTest(unittest.TestCase):
     def test_power_tree_and_layout(self) -> None:
         tree = self.call("GET", PROJECT_PATH + "/sim/a0/power-tree", user="viewer")
         self.assertEqual(tree.status, 200, tree.text)
-        self.assertEqual(set(tree.json), {"rails", "terminals", "sources", "loads", "converters", "analysis_rails", "notes", "candidates"})
+        self.assertEqual(set(tree.json), {"rails", "terminals", "sources", "loads", "converters", "analysis_rails", "notes",
+                                          "candidates", "part_facts", "provenance"})
         self.assertEqual(set(tree.json["candidates"]), {"rails", "converters", "sources", "loads"})
         self.assertEqual(self.call("GET", PROJECT_PATH + "/sim/a0/power-tree?commit=nope", user="viewer").status, 422)
         record = self.draft()
@@ -203,6 +202,34 @@ class SetupApiTest(unittest.TestCase):
         self.assertEqual(self.call("GET", path, user="viewer").json, layout)
         self.assertEqual(self.call("GET", f"{SETUPS}/{record['setup_id']}", user="viewer").json["revision"], 1)
         self.assertEqual(self.call("GET", f"{SETUPS}/nope/layout", user="viewer").status, 404)
+
+    def test_readiness_names_what_an_edit_then_fills(self) -> None:
+        record = self.draft()
+        path = f"{SETUPS}/{record['setup_id']}"
+        report = self.call("GET", path + "/readiness", user="viewer")
+        self.assertEqual(report.status, 200, report.text)
+        self.assertEqual((report.json["etag"], report.json["revision"]), (record["etag"], 1))
+        fact = next(item for item in report.json["missing"] if item["key"] == "rails/3v3/tolerance_pct")
+        self.assertEqual((fact["node"], fact["path"]), ("rail:3v3", "/rails/1/tolerance_pct"))
+        value, source = fact["patch"]
+        value["value"], source["value"]["source"] = 5, "datasheet"
+        saved = self.call("PATCH", path, body=[*report.json["prepare"], value, source], headers={"If-Match": record["etag"]})
+        self.assertEqual(saved.status, 200, saved.text)
+        self.assertEqual(saved.json["setup"]["rails"][1]["tolerance_pct"], 5)
+        after = self.call("GET", path + "/readiness", user="viewer").json
+        self.assertNotIn(fact["key"], [item["key"] for item in after["missing"]])
+
+    def test_an_edit_keeps_the_derived_analyses_in_step(self) -> None:
+        record = self.draft()
+        path = f"{SETUPS}/{record['setup_id']}"
+        saved = self.call("PATCH", path, headers={"If-Match": record["etag"]}, body=[
+            {"op": "add", "path": "/terminals/-", "value": {"id": "mcu", "positive": ["main:U1.12"], "reference": ["main:U1.13"]}},
+            {"op": "add", "path": "/loads/-", "value": {"id": "mcu", "rail": "3v3", "terminal": "mcu", "current_a": 0.5,
+                                                          "distribution": "uniform", "component": "main:U1"}},
+        ]).json
+        self.assertEqual([item["id"] for item in saved["setup"]["analyses"]], ["dc", "z-3v3", "caps-3v3", "droop-3v3"])
+        removed = self.call("PATCH", path, body=[{"op": "remove", "path": "/loads/0"}], headers={"If-Match": saved["etag"]}).json
+        self.assertEqual([item["id"] for item in removed["setup"]["analyses"]], ["dc"])
 
     def test_unavailable_kind_is_refused(self) -> None:
         response = self.call("POST", SETUPS, body={"kind": "decoupling", "name": "x"})

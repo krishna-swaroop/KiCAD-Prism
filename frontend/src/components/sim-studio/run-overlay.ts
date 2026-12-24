@@ -3,6 +3,7 @@ import { fetchJson } from "@/lib/api";
 import type { PrismAnalyticOverlay, PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 import { packGrid, packNets, packOf, packRange, packValues, type PackGrid, type QuantityPack } from "./quantity-pack";
+import type { DcChecks, ResultWarning } from "./suite/summaries";
 import type { SimRun, SimSetup } from "./types";
 
 export const runBase = (projectId: string, runId: string) =>
@@ -47,8 +48,8 @@ export async function loadPacks(base: string, artifacts: ResultArtifact[]): Prom
 const finite = (grid: PackGrid) => grid.slices.reduce((sum, slice) => sum + slice.values.filter(Number.isFinite).length, 0);
 
 /** A field's rasters on `net` (the pack's first net when null), with its range. */
-export function gridOf(pack: QuantityPack, net: string | null): LoadedGrid | null {
-    const grid = packGrid(pack, net);
+export function gridOf(pack: QuantityPack, net: string | null, plane = 0): LoadedGrid | null {
+    const grid = packGrid(pack, net, plane);
     if (!grid) return null;
     const range = packRange(pack, grid.net) ?? [0, 1];
     return { grid, quantity: pack.header.quantity.name, units: pack.header.quantity.unit, range, count: finite(grid) };
@@ -67,15 +68,17 @@ export function clippedRange(slices: { values: Float32Array }[], share = 0.995):
     return [0, top > 0 ? top : values[values.length - 1] || 1];
 }
 
+const LEVELS = new Set(["voltage_v", "temperature_c", "temperature_over_time_c"]);
+
 /**
  * A pack as the viewer's overlay: `net`'s rasters on their slices, with the
  * per-operation values colouring what no raster covers (the via barrels);
- * a pack without rasters is per-operation values alone.
+ * a pack without rasters is per-operation values alone. `plane` picks a value of its axis.
  */
-export function packOverlay(pack: QuantityPack, net: string | null): LoadedOverlay {
+export function packOverlay(pack: QuantityPack, net: string | null, plane = 0): LoadedOverlay {
     const { name: quantity, unit: units } = pack.header.quantity;
-    const values = packValues(pack);
-    const loaded = gridOf(pack, net);
+    const values = packValues(pack, plane);
+    const loaded = gridOf(pack, net, plane);
     if (!loaded) {
         const items = pack.header.items?.value_range;
         const range: [number, number] = items ? [items.min, items.max] : [0, 1];
@@ -84,7 +87,8 @@ export function packOverlay(pack: QuantityPack, net: string | null): LoadedOverl
             quantity, units, range, count: pack.header.items?.count ?? 0,
         };
     }
-    const range = quantity === "voltage_v" ? loaded.range : clippedRange(loaded.grid.slices);
+    // A level is read against its own span; a magnitude from zero.
+    const range = LEVELS.has(quantity) ? loaded.range : clippedRange(loaded.grid.slices);
     return {
         overlay: { kind: "field_grid", quantity, units, grid: loaded.grid, range, ...(values ? { values } : {}) },
         quantity, units, range, count: loaded.count,
@@ -141,6 +145,7 @@ export interface LoadResult {
 }
 
 export interface RunResult {
+    warnings?: ResultWarning[];
     status: string;
     engine: { id: string; engine_version: string };
     summary?: {
@@ -151,6 +156,8 @@ export interface RunResult {
         max_current_density_a_per_m2?: number;
         probes: { probe: string; voltage_v: number }[];
         nets?: { net: string; copper_loss_w: number; max_current_density_a_per_m2: number }[];
+        /** Verdicts against the tree's limits. */
+        checks?: DcChecks;
     };
     realization?: RunRealization;
     artifacts: ResultArtifact[];
@@ -161,7 +168,6 @@ export interface RunRealization {
     grids?: { dx_m: number; dy_m: number }[];
     mesh?: {
         unknowns: number;
-        budget_mode: string;
         adaptive?: {
             passes: { unknowns: number; max_level: number; relative_estimate: number }[];
             stop: string;
@@ -195,7 +201,7 @@ export type RunOverlayState =
 /** Net names of the rails the run's analysis solved, from its frozen setup. */
 export function solvedNets(setup: SimSetup, analysisId: string): string[] {
     const analysis = setup.analyses.find((item) => item.id === analysisId);
-    const rails = new Set(analysis?.rails ?? []);
+    const rails = new Set(analysis && "rails" in analysis ? (analysis.rails as string[]) : []);
     return setup.rails.flatMap((rail) => (rails.has(rail.id) ? [rail.net.slice(rail.net.indexOf(":") + 1)] : []));
 }
 

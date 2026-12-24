@@ -9,7 +9,7 @@
       "status": "available"
     },
     {
-      "kind": "ac-pdn",
+      "kind": "pi-ac",
       "display_name": "PDN impedance",
       "summary": "Impedance of each rail seen from its loads, against a target.",
       "status": "planned"

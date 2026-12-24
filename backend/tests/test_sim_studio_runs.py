@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from app.api import sim_studio as sim_api
+from app.core import errors
 from app.core.config import settings
 from app.services.workspace_schema_migrations import WORKSPACE_LEDGER
 from app.sim_studio import board_source, runs as runs_module
@@ -150,6 +151,38 @@ class RunPipelineTest(unittest.TestCase):
         pack = _request(_app(), "GET", base + "/materialization", user="viewer")
         self.assertEqual((pack.status, pack.text), (200, "PACK"))
 
+    def _succeeded(self, document: dict, analysis: str) -> str:
+        run_id = self.runs.new_id()
+        self.runs.create({
+            "run_id": run_id, "project_id": PROJECT.id, "setup_id": self._setup(document)["setup_id"], "setup_revision": 1,
+            "setup_sha256": "0" * 64, "setup_document": document, "analysis_id": analysis, "source_commit": "c0ffee",
+            "project_path": "board.kicad_pro", "job_id": "job-0", "created_by": "d@example.com",
+        })
+        self.runs.update(run_id, status="succeeded")
+        return run_id
+
+    def test_a_decoupling_what_if_changes_only_the_childs_setup(self) -> None:
+        document = single_net_setup()
+        document["analyses"] += [
+            {"id": "z-3v3", "kind": "pi-ac", "rails": [document["rails"][0]["id"]], "loads": [{"id": "u1", "part": "U1", "rail": document["rails"][0]["id"]}]},
+            {"id": "caps-3v3", "kind": "decoupling", "impedance": "z-3v3"},
+        ]
+        at = next(k for k, item in enumerate(document["analyses"]) if item["id"] == "caps-3v3")
+        parent = self._succeeded(document, "caps-3v3")
+        change = {"what_if": [{"op": "add", "path": f"/analyses/{at}/settings", "value": {"changes": [{"site": "C4"}]}}]}
+        with mock.patch.object(runs_module.validation, "validate", return_value=[]):
+            child = self.service.submit_child(PROJECT, parent, change, "d@example.com")
+        self.assertEqual(child["parent_run_id"], parent)
+        self.assertEqual(self.runs.read(child["run_id"])["setup_document"]["analyses"][at]["settings"], {"changes": [{"site": "C4"}]})
+        self.assertNotIn("settings", self.runs.read(parent)["setup_document"]["analyses"][at])
+
+    def test_a_decoupling_run_has_no_field_view_and_a_dc_run_no_what_if(self) -> None:
+        document = single_net_setup()
+        document["analyses"].append({"id": "caps-3v3", "kind": "decoupling", "impedance": "z-3v3"})
+        for analysis, variant in (("caps-3v3", {"field": {"f_hz": 1e6, "drive": "U1"}}), ("dc", {"what_if": []})):
+            with self.subTest(analysis=analysis), self.assertRaises(errors.Invalid):
+                self.service.submit_child(PROJECT, self._succeeded(document, analysis), variant, "d@example.com")
+
     def test_submit_refuses_a_board_that_is_not_ready_or_disagrees_with_its_schematic(self) -> None:
         row = self._setup(single_net_setup())
         submit = lambda: _request(_app(), "POST", f"{SETUPS}/{row['setup_id']}/submit", body={"analysis_id": "dc"},  # noqa: E731
@@ -229,6 +262,19 @@ class RunPipelineTest(unittest.TestCase):
         self.assertEqual(stored["status"], "failed")
         self.assertIn("ran past 1 s", stored["message"])
 
+    def test_an_engine_that_dies_is_not_explained_by_its_progress(self) -> None:
+        _script(Path(settings.PRISM_SIM_BIN_DIR) / "sim-worker",
+                "\n".join(FAKE_WORKER.split("\n")[:2])
+                + "\necho '{\"event\":\"progress\",\"fraction\":0.5,\"message\":\"sweep\"}'\nkill -9 $$\n")
+        row = self._setup(single_net_setup())
+        run = self.service.submit(PROJECT, row["setup_id"], 1, "dc", "d@example.com")
+        with self.assertRaises(RuntimeError):
+            runs_module.run_sim_job(FakeContext({"run_id": run["run_id"]}), runs=self.runs)
+        stored = self.runs.read(run["run_id"])
+        self.assertEqual(stored["status"], "failed")
+        self.assertIn("stopped before it finished (exit status -9)", stored["message"])
+        self.assertIn("ran out of memory", stored["message"])
+
     def test_engines_come_from_the_installed_worker(self) -> None:
         self.assertEqual(runs_module.engine_descriptors()[0]["id"], "dc-drop-synthetic")
         with mock.patch.object(settings, "PRISM_SIM_BIN_DIR", str(self.tmp / "missing")):
@@ -296,10 +342,10 @@ class BoardSourceTest(unittest.TestCase):
         self.assertEqual((state.state, state.cross_check, state.first_error), ("ready", "failed", "net-mismatch: R1.1"))
 
     def test_the_engine_is_the_one_that_runs_the_analysis_kind(self) -> None:
-        engines = [{"id": "ac-pdn-peec", "analyses": ["ac-pdn"]}, {"id": "dc-drop-synthetic", "analyses": ["dc-drop"]},
+        engines = [{"id": "ac-cell", "analyses": ["pi-ac"]}, {"id": "dc-drop-synthetic", "analyses": ["dc-drop"]},
                    {"id": "dc-drop-grid", "analyses": ["dc-drop"]}]
         self.assertEqual(runs_module.engine_for("dc-drop", engines), "dc-drop-grid")  # the preferred one
-        self.assertEqual(runs_module.engine_for("ac-pdn", engines), "ac-pdn-peec")
+        self.assertEqual(runs_module.engine_for("pi-ac", engines), "ac-cell")
         with mock.patch.object(settings, "PRISM_SIM_ENGINE", "missing"):
             self.assertEqual(runs_module.engine_for("dc-drop", engines), "dc-drop-synthetic")
         with self.assertRaises(RuntimeError):
@@ -475,7 +521,7 @@ class BoardFactsSourceTest(unittest.TestCase):
         index = {"terminals": [], "components": [], "nets": [{"name": "GND"}]}
         member = semantic_index_bundle.MEMBER
         opened = SimpleNamespace(
-            bundle_key="bk-facts", readiness=lambda paths: {member: Readiness(member, "ready", "parse")},
+            bundle_key="bk-facts", archive=None, readiness=lambda paths: {member: Readiness(member, "ready", "parse")},
             read_json=mock.MagicMock(return_value=index),
         )
         with mock.patch("app.services.design_bundle.reader.open_revision", return_value=opened), \

@@ -3740,7 +3740,8 @@ function frame(now, token = activeViewerToken) {
     visibleTileIds: state.mode === "3d" ? board.visibleTileIds : null,
     // The highlight pass: outlines, halo and the one-time ping (highlight-pass.js).
     xray,
-    highlight: state.mode === "3d" && (xray || Boolean(state.selectedFeatureId)),
+    // Result colours read on their own: no outline rims the copper that shows them.
+    highlight: state.mode === "3d" && (xray ? !board.analytic.overlay : Boolean(state.selectedFeatureId)),
     selectionOutline: state.mode === "3d",
     // The selected part's world box (from its placed models), for the highlight's screen box.
     selectedBox: state.selectedFeatureId ? board.scene.features.get(Number(state.selectedFeatureId))?.bounds || null : null,

@@ -708,7 +708,6 @@ These are read by the Compose files, not by Prism itself.
 | `CATALOG_WORKER_DATABASE_POOL_MAX_SIZE` | `4` | Database pool of the catalog worker. |
 | `KICAD_BASE_IMAGE` | a pinned `kicad/kicad` digest | Source build only. KiCad base image. Pass it together with `KICAD_BASE_PLATFORM`. |
 | `KICAD_BASE_PLATFORM`, `DOCKER_PLATFORM` | `linux/amd64` | Source build only. Image platform. |
-| `PRISM_SIM_RELEASE_TOKEN` | empty | Source build only. GitHub token that can download the Simulation Studio engines while the image builds. Empty builds without them. |
 
 The CPU and memory values are ceilings, not reservations. Keep their sum within
 what the host can give alongside PostgreSQL and the file cache.

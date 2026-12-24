@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from "react";
-import { ArrowUpRight, Loader2, Ruler } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
+import { ArrowUpRight, ChartLine, Loader2 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,13 +10,14 @@ import { cn } from "@/lib/utils";
 import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 import { LookPanel, gradientOf, useResultLook } from "../../result-look";
-import { FIELD_QUANTITIES, type FieldQuantity, type RunOverlayState } from "../../run-overlay";
-import { useBoardBundle, type ViewerBoardState } from "../../viewer-board";
+import { FIELD_QUANTITIES, gridOf, type FieldQuantity, type RunOverlayState } from "../../run-overlay";
+import { useBoardBundle, useCopperOnly, type ViewerBoardState } from "../../viewer-board";
+import { BoardCursors, gridField, type Spot } from "../../suite/board-cursors";
+import { BoardMarkers, type BoardMarker } from "../../suite/board-markers";
+import type { Cursors } from "../../suite/cursors";
 import type { SimRun } from "../../types";
 
-import { CursorProbe } from "./cursor-probe";
-import { displayUnit, formatValue } from "./format";
-import { ProfileTool } from "./profile-tool";
+import { displayUnit, formatChange, formatValue } from "./format";
 import { StudioTabsList, StudioTabsTrigger } from "@/components/ui/studio-tabs";
 
 /** Toolbar labels; the full names are the buttons' titles. */
@@ -43,16 +44,19 @@ type Props = {
     canMutate: boolean;
     board: BoardState;
     onBoard: (change: Partial<BoardState>) => void;
-    /** Profile tool: a line between two clicks on the copper. */
-    profiling: boolean;
-    onProfiling: (on: boolean) => void;
-    onProfile: (points: [ProfilePoint, ProfilePoint] | null) => void;
+    /** The two cursors on the copper, and the way to the plot of the line between them. */
+    cursors: Cursors<Spot>;
+    onProfile: () => void;
     /** The viewer element, and the ref that gives it to the results. */
     viewer: PrismSemanticViewerElement | null;
     attachViewer: (viewer: PrismSemanticViewerElement | null) => void;
     /** The board the viewer shows, and the run's result over it. */
     pack: ViewerBoardState;
     overlay: RunOverlayState;
+    /** Marks on the board: hot spots and vias over their limit. */
+    markers: BoardMarker[];
+    mark: string | null;
+    onMark: (id: string) => void;
     /** False while the results are kept mounted behind another tab. */
     visible?: boolean;
 };
@@ -61,14 +65,22 @@ type Props = {
  * The run on the board: Prism's WebGPU viewer with the result over the
  * copper, under one docked toolbar of the view's controls.
  */
-export function BoardPane({ projectId, run, canMutate, board, onBoard, profiling, onProfiling, onProfile, viewer, attachViewer, pack, overlay, visible = true }: Props) {
+export function BoardPane({ projectId, run, canMutate, board, onBoard, cursors, onProfile, viewer, attachViewer, pack, overlay, markers, mark, onMark, visible = true }: Props) {
     const { bundleUrl, pending, build } = useBoardBundle(projectId, run.commit, visible);
 
     const live = overlay.phase === "ready";
+    useCopperOnly(viewer, live);
     const [host, setHost] = useState<HTMLDivElement | null>(null);
     const look = useResultLook(viewer, live);
-    const catalog = viewer?.analyticColormaps?.()?.colormaps ?? null;
 
+    const { a, b } = cursors;
+    const field = useMemo(() => {
+        const pack = overlay.phase === "ready" ? overlay.packs.get(overlay.quantity) : undefined;
+        const grid = pack && overlay.phase === "ready" ? gridOf(pack, overlay.net)?.grid : undefined;
+        if (!viewer || !grid || overlay.phase !== "ready") return null;
+        const { quantity, units } = overlay;
+        return gridField(viewer, grid, { name: FIELD_QUANTITIES[quantity as FieldQuantity] ?? quantity, format: (v) => formatValue(v, units), change: (v) => formatChange(v, units) });
+    }, [overlay, viewer]);
     const unit = displayUnit(live ? overlay.units : undefined);
     return (
         <div className="flex h-full min-h-0 flex-col">
@@ -93,10 +105,8 @@ export function BoardPane({ projectId, run, canMutate, board, onBoard, profiling
                             <ArrowUpRight aria-hidden /> Arrows
                         </Toggle>
                     )}
-                    <Toggle on={profiling} title="Draw a line on the copper and plot the field along it" onClick={() => onProfiling(!profiling)}>
-                        <Ruler aria-hidden /> Profile
-                    </Toggle>
-                    <div className="ml-auto"><LookPanel look={look} catalog={catalog} /></div>
+                    {a && b && <Button variant="ghost" size="xs" title="Plot along the line from A to B" onClick={onProfile} className="text-muted-foreground"><ChartLine aria-hidden /> Plot A to B</Button>}
+                    <div className="ml-auto"><LookPanel look={look} arrows={board.arrows} /></div>
                 </div>
             )}
             <div ref={setHost} className="relative min-h-0 flex-1 overflow-hidden bg-muted/40">
@@ -127,9 +137,8 @@ export function BoardPane({ projectId, run, canMutate, board, onBoard, profiling
                         {pack.phase === "failed" ? pack.error : overlay.phase === "failed" ? overlay.error : ""}
                     </Badge>
                 )}
-                <CursorProbe viewer={viewer} host={host} active={visible && live && !profiling} />
-                <ProfileTool viewer={viewer} host={host} active={visible && live && profiling} units={live ? overlay.units : undefined}
-                    onLine={(line) => onProfile(line && [{ mm: line[0].mm, sliceKey: line[0].sliceKey }, { mm: line[1].mm, sliceKey: line[1].sliceKey }])} />
+                {live && <BoardMarkers viewer={viewer} host={host} markers={markers} selected={mark} onSelect={onMark} />}
+                <BoardCursors viewer={viewer} host={host} active={visible && live} field={field} cursors={cursors} />
                 {/* Bottom right: the viewer keeps its axis gizmo in the bottom-left corner. */}
                 {live && (
                     <div className="absolute bottom-3 right-3 z-10 rounded-md border bg-background/95 px-3 py-2 text-xs shadow-sm backdrop-blur">
