@@ -352,6 +352,17 @@ class Facts:
             refs=[ref],
         )
 
+    def body(self, ref: str, node: str) -> MissingFact:
+        key = f"part_facts/{ref}/body"
+        path = f"{self._parent('part_facts', ref)}/body"
+        return MissingFact(
+            key=key, path=path, node=node, title="Case size", message=f"{split_ref(ref)[1]} has no 3D model to take its case size from.",
+            why="Air cools a small case far better per area than a board.",
+            fields=[_field("x_mm", "Case length", "mm"), _field("y_mm", "Case width", "mm"), _field("height_mm", "Height above the board", "mm"), SOURCE],
+            patch=[_add(path, {"x_mm": None, "y_mm": None, "height_mm": None}), self._provenance(key)],
+            refs=[ref],
+        )
+
     def _model(self, ref: str, kind: str, ac: Mapping[str, Any]) -> PatchOperation:
         before = (self.document["components"].get(ref) or {}).get("model") or {}
         return _add(f"/components/{escape(ref)}", {"source": None, "model": {"kind": kind, **before, "ac": dict(ac)}})

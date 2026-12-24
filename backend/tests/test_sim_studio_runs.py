@@ -508,7 +508,7 @@ class BoardFactsSourceTest(unittest.TestCase):
         index = {"terminals": [], "components": [], "nets": [{"name": "GND"}]}
         member = semantic_index_bundle.MEMBER
         opened = SimpleNamespace(
-            bundle_key="bk-facts", readiness=lambda paths: {member: Readiness(member, "ready", "parse")},
+            bundle_key="bk-facts", archive=None, readiness=lambda paths: {member: Readiness(member, "ready", "parse")},
             read_json=mock.MagicMock(return_value=index),
         )
         with mock.patch("app.services.design_bundle.reader.open_revision", return_value=opened), \

@@ -7,13 +7,14 @@ import json
 import threading
 import weakref
 from collections import OrderedDict
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from pydantic import ValidationError
 
 from app.core import errors, preconditions
 from app.services.design_bundle.errors import DesignDataFailed, DesignDataPending
-from app.sim_studio import derivation, drafting, power_tree, readiness, validation
+from app.sim_studio import derivation, drafting, part_bodies, power_tree, readiness, validation
 from app.sim_studio.board_facts import BoardFacts, from_semantic_index
 from app.sim_studio.json_patch import PatchError, apply_patch
 from app.sim_studio.models import DraftSetupRequest, SimSetup
@@ -22,6 +23,7 @@ from app.sim_studio.run_store import RunStore, public as public_run
 from app.sim_studio.store import ETAG_KIND, LayoutStore, SetupStore
 
 if TYPE_CHECKING:
+    from app.services.design_bundle.reader import OpenedRevision
     from app.sim_studio.signoff_service import SignoffService
 
 
@@ -120,6 +122,13 @@ def _cached(key: tuple[str, ...], load: Callable[[], BoardFacts]) -> BoardFacts:
                 _FACTS_KEY_LOCKS.pop(key, None)
 
 
+def _bundle_facts(opened: OpenedRevision) -> BoardFacts:
+    from app.services import semantic_index_bundle
+
+    facts = from_semantic_index(opened.read_json(semantic_index_bundle.MEMBER))
+    return replace(facts, bodies=part_bodies.of_archive(opened.archive)) if opened.archive is not None else facts
+
+
 def semantic_index_facts(project: Any, commit: Optional[str]) -> BoardFacts:
     """The board facts of one revision, derived once per index.
 
@@ -140,9 +149,10 @@ def semantic_index_facts(project: Any, commit: Optional[str]) -> BoardFacts:
     except LookupError:
         state = "unavailable"
     if state == "ready" and opened.bundle_key:
-        member = semantic_index_bundle.MEMBER
-        return _cached(("bundle", str(project.id), opened.bundle_key),
-                       lambda: from_semantic_index(opened.read_json(member)))
+        # The models stage ends after the index is there, so what it wrote is part of the key.
+        models = opened.archive.member(part_bodies.MODELS) if opened.archive is not None else None
+        return _cached(("bundle", str(project.id), opened.bundle_key, str(models["sha256"]) if models else ""),
+                       lambda: _bundle_facts(opened))
     path, _key = semantic_index_service.artifact_file(project, commit)[:2]
     stat = path.stat()
     return _cached(("file", str(path), str(stat.st_mtime_ns)), lambda: from_semantic_index(json.loads(path.read_bytes())))

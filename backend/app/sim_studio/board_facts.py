@@ -8,7 +8,9 @@ board, ``main``.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Mapping
+
+from app.sim_studio.part_bodies import Body
 
 BOARD_ID = "main"
 
@@ -30,6 +32,8 @@ class BoardFacts:
     fields: dict[str, dict[str, str]] = field(default_factory=dict)
     #: Parts marked "do not populate"
     unpopulated: frozenset[str] = frozenset()
+    #: refdes -> the size of its case, from its 3D model (``part_bodies``)
+    bodies: Mapping[str, Body] = field(default_factory=dict)
 
     def pin_ref(self, refdes: str, pad: str) -> str:
         return f"{self.board_id}:{refdes}.{pad}"

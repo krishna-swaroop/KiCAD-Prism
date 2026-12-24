@@ -380,6 +380,12 @@ class _Reader:
             ledger.ask("thermal", key, "verdict", facts.part([ref], "max_junction_c", node))
         if self.part_fact(ref, "thermal") is None:
             ledger.ask("thermal", key, "accuracy" if junction is None else "verdict", facts.thermal_model(ref, node))
+        elif self.part_fact(ref, "body") is None and self._has_case(ref):
+            ledger.ask("thermal", key, "accuracy", facts.body(ref, node))
+
+    def _has_case(self, ref: str) -> bool:
+        model = self.part_fact(ref, "thermal")
+        return model.kind == "two-resistor" or model.theta_jc_k_per_w is not None
 
     def converter_layout(self) -> None:
         """The hot loop of each switching converter: where its current returns, how fast it switches, what its capacitors are."""

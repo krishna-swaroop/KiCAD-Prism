@@ -12,7 +12,8 @@ pull-up the DC tree draws current through is not one); its source's part is
 the regulator. Deriving again keeps what the user set on a derived analysis
 (targets of loads that remain, probes, reference, stimuli, heat sources,
 settings) and drops one whose facts are gone. Analyses with other ids are the
-user's and stay first, as they are. Deriving twice changes nothing.
+user's and stay first, as they are. Parts that give off heat get the case size
+of their 3D model unless one is given. Deriving twice changes nothing.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from app.sim_studio.pi_validation import DEFAULT_REFERENCE, part_nets
 
 IMPEDANCE, DECOUPLING, DROOP, THERMAL, LOOPS = "z-", "caps-", "droop-", "thermal", "loops"
 
+_FROM_MODEL = {"source": "project", "note": "3D model"}
 #: What a user may set on each derived kind, kept when it is derived again.
 _KEPT = {
     "pi-ac": ("reference", "probes", "settings"),
@@ -151,6 +153,24 @@ def _stale(item: Mapping[str, Any], rails: set[str]) -> bool:
     return item["id"] == analysis_id(prefix, rail) and rail not in rails
 
 
+def _with_bodies(document: dict[str, Any], setup: SimSetup, facts: BoardFacts | None) -> dict[str, Any]:
+    """``document`` with the case size of each part that can give off heat, from its 3D model, unless one is given."""
+
+    if not facts or not facts.bodies or not setup.thermal_environment:
+        return document
+    parts, provenance = dict(document.get("part_facts") or {}), dict(document.get("provenance") or {})
+    heated = {item.component for item in (*setup.loads, *setup.converters) if item.component}
+    heated |= {ref for ref, fact in (setup.part_facts or {}).items() if fact.dissipation_w}
+    for ref in sorted(heated):
+        body, key = facts.bodies.get(ref.partition(":")[2]), f"part_facts/{ref}/body"
+        ours = provenance.get(key) == _FROM_MODEL
+        if body is None or parts.get(ref, {}).get("dissipation_w") == 0 or ("body" in parts.get(ref, {}) and not ours):
+            continue
+        parts[ref] = {**parts.get(ref, {}), "body": body._asdict()}
+        provenance[key] = dict(_FROM_MODEL)
+    return {**document, "part_facts": parts, "provenance": provenance} if parts else document
+
+
 def derive(document: dict[str, Any], facts: BoardFacts | None = None) -> dict[str, Any]:
     """``document`` with its derived analyses rebuilt from its tree."""
 
@@ -165,5 +185,5 @@ def derive(document: dict[str, Any], facts: BoardFacts | None = None) -> dict[st
     # A derived id the user gave another kind: what would work on it is not derived either.
     checks = {item["id"] for item in (*mine, *fresh) if item["kind"] == "pi-ac"}
     fresh = [item for item in fresh if "impedance" not in item or item["impedance"] in checks]
-    return {**document, "analyses": (mine + fresh) or [{"id": "dc", "kind": "dc-drop", "rails": []}]}
+    return {**_with_bodies(document, setup, facts), "analyses": (mine + fresh) or [{"id": "dc", "kind": "dc-drop", "rails": []}]}
 
