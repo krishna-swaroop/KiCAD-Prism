@@ -342,17 +342,6 @@ pub fn run(request: Value) -> Result<Value, InputError> {
     execute(request.operation)
 }
 
-/// Run one request against a persistent [`BoardCache`], hydrating any `cached: true` boards.
-pub fn run_with_cache(request: Value, cache: &mut BoardCache) -> Result<Value, RunError> {
-    let mut request: Request = serde_json::from_value(request).map_err(|e| InputError {
-        field: "operation",
-        message: e.to_string(),
-    })?;
-    hydrate_operation(&mut request.operation, cache).map_err(RunError::CacheMiss)?;
-    cache.trim();
-    Ok(execute(request.operation)?)
-}
-
 /// Run one raw JSON request directly against a shared [`BoardCache`], holding the write lock
 /// only while hydrating board `Arc`s and trimming the cache so requests execute in parallel.
 /// Parses via [`Value`] first because `Operation` uses `#[serde(tag = "kind")]` and the

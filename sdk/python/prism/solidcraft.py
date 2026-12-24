@@ -192,12 +192,8 @@ class SolidCraft:
         )
         return [res["items"][0] for res in results]
 
-    def curve(self, document: str, sketch: int, wire: dict[str, Any]) -> dict[str, Any]:
-        """A sketch's 3D curve as Prism takes it. SolidCraft measures it, so a spline's length is exact."""
-        return self.curves(document, sketch, [wire])[wire["id"]]
-
     def curves(self, document: str, sketch: int, wires: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-        """Measure all given 3D curves of a sketch in one batched MCP call."""
+        """A sketch's 3D curves as Prism takes them, in one call. SolidCraft measures them, so a spline's length is exact."""
         if not wires:
             return {}
         items = [{"type": "sketch_curve", "sketch": sketch, "id": w["id"]} for w in wires]

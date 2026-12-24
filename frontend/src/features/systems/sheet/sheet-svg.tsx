@@ -278,7 +278,7 @@ function Worksheet({ page, title, revision }: { page: { w: number; h: number }; 
   );
 }
 
-export interface SheetSvgProps {
+interface SheetSvgProps {
   geometry: SheetGeometry;
   title: string;
   revision: string;

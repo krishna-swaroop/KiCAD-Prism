@@ -9,7 +9,7 @@ import { connectionName, type ConnectorChange, type Source, type SystemChange } 
 const SEVERITY_VARIANT = { error: "destructive", warning: "warning", info: "info" } as const;
 
 /** A source's version, short: a commit's first 7, a package's or device's revision. */
-export function shortSource(source: Source): string {
+function shortSource(source: Source): string {
   if (source.commit) return source.commit.slice(0, 7);
   return source.revision === undefined ? (source.revisionId ?? "—").slice(0, 8) : `revision ${source.revision}`;
 }

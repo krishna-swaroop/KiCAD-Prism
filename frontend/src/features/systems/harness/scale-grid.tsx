@@ -3,7 +3,7 @@ import type { SvgCamera } from "../use-svg-viewport";
 import type { Point } from "./geometry";
 import { gridSteps, ticks } from "./formboard";
 
-export const RULER = 20;
+const RULER = 20;
 
 interface GridProps { /** Drawing units per millimetre. */ scale: number; /** Where both rulers read 0. */ origin: Point; camera: SvgCamera; size: { w: number; h: number } }
 

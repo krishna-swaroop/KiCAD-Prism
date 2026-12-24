@@ -306,7 +306,7 @@ export function rebase(edits: Op[][], document: SystemDocument): Op[][] {
 
 type Edit = { ops: Op[]; step?: undefined } | { step: "undo" | "redo"; ops?: undefined };
 
-export interface WorkingCopyState {
+interface WorkingCopyState {
   /** What to show: the server's record with unsaved edits on top. */
   record: SystemRecord | null;
   /** Etag advancing only on non-layout changes (so 2D Sheet/Layout drags skip /view, /changes, /scene, /trace refetches). */

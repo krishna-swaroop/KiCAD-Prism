@@ -1,4 +1,4 @@
-//! Connectors the catalog does not know (P1-16, D35): named ends are connectors,
+//! Connectors the catalog does not know: named ends are connectors,
 //! an authored mapping decides a mate the catalog cannot, and each missing part is
 //! one finding per MPN with the catalog import that files it.
 

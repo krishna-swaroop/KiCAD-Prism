@@ -33,7 +33,6 @@ NORMAL = "connector_datum_normal"
 KEY = "connector_datum_key"
 MOUNT = "connector_mount"
 MOUNTS = ("board", "panel", "cable")
-RIGID_MOUNTS = frozenset({"board", "panel"})
 
 #: (field key, label, unit) seeded by catalog migration 26.
 DATUM_FIELDS: tuple[tuple[str, str, str], ...] = (

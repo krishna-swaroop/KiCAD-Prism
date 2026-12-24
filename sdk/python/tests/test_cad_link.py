@@ -37,13 +37,22 @@ class Design:
         drawn = [{"id": self.sketch, "name": "Main", "wires": copy.deepcopy(list(self.wires.values()))}] if self.sketch else []
         return {"metadata": copy.deepcopy(self.notes), "sketches": drawn if sketches else [], "active_sketch": self.editing}
 
-    def routes(self, document, *, skip=None):
+    def routes(self, document, *, skip=None, state=None):
         return [] if skip else [{"name": "Main"}]
 
-    def curve(self, document, sketch, wire):
-        return {"from": wire["start"], "to": wire["end"], "lengthMm": math.dist(wire["start"], wire["end"])}
+    def curves(self, document, sketch, wires):
+        return {w["id"]: {"from": w["start"], "to": w["end"], "lengthMm": math.dist(w["start"], w["end"])} for w in wires}
 
-    def paths(self, document, sketch, folder):
+    def batch(self, commands, document=None, *, coalesce_parameters=False):
+        """All or nothing, as SolidCraft's is."""
+        before = copy.deepcopy(self.parameters)
+        try:
+            return [self.command(c["id"], document, **c["params"]) for c in commands]
+        except SolidCraftError:
+            self.parameters = before
+            raise
+
+    def paths(self, document, sketch, folder, *, wires=None):
         return self.bent
 
     def _ends(self, curve):
@@ -215,7 +224,7 @@ class DrawingTests(unittest.TestCase):
         start, curve["end"] = curve["start"], [90, 0, 0]
         self.cad.bent = {curve["id"]: [start, [30, 20, 0], [60, 20, 0], [90, 0, 0]]}
         reads, paths = [], self.cad.paths
-        self.cad.paths = lambda *a: reads.append(1) or paths(*a)
+        self.cad.paths = lambda *a, **_: reads.append(1) or paths(*a)
         first = self.drawing.sketch()["pieces"]
         self.assertEqual(first[0]["points"], [start, [30, 20, 0], [60, 20, 0], [90, 0, 0]])
         self.assertEqual((self.drawing.sketch()["pieces"], len(reads)), (first, 1))

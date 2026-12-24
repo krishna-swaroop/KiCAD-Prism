@@ -113,7 +113,7 @@ export function ChoiceField<T extends string>({ label, value, choices, disabled,
 }
 
 /** Finds a part in the Component Database. */
-export function PartSearch({ id, suggest, onPick }: { id: string; suggest?: string; onPick: (mpn: string) => void }) {
+function PartSearch({ id, suggest, onPick }: { id: string; suggest?: string; onPick: (mpn: string) => void }) {
   const [open, setOpen] = useState(false);
   return (
     <AsyncSearchPicker id={id} open={open} onOpenChange={setOpen}

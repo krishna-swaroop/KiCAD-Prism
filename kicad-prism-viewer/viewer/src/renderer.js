@@ -1225,7 +1225,8 @@ export class Renderer {
       if (!entry.innerCopper) continue;
       entry.drawClass = drawClassOf(entry, atFull);
       this.setSlot(entry.slot, entry.indexCount, entry.drawClass);
-    }    this.cullStale = true;
+    }
+    this.cullStale = true;
     this.invalidate();
   }
 

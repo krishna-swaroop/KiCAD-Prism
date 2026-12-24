@@ -10,7 +10,7 @@ export type Marks = Record<string, AssemblyUse>;
 export type Targets = Record<string, string>;
 
 /** All parts of one name. Those inside another of the same name are that part again. */
-export interface NameRow { name: string; parts: AssemblyPlacement[]; /** The outermost assemblies they are in. */ within: string[]; /** Every one is inside a part that is taken whole. */ covered: boolean }
+interface NameRow { name: string; parts: AssemblyPlacement[]; /** The outermost assemblies they are in. */ within: string[]; /** Every one is inside a part that is taken whole. */ covered: boolean }
 
 export interface Tree { list: AssemblyPlacement[]; rows: Omit<NameRow, "covered">[] }
 

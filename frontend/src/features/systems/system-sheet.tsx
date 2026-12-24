@@ -57,7 +57,7 @@ type Gesture =
 /** What moved, by id: a block to a place, or a line through others. */
 type Moved = Record<string, Partial<ItemLayout>>;
 
-export interface SystemSheetProps {
+interface SystemSheetProps {
   systemId: string;
   name: string;
   revision: string;

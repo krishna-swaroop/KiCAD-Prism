@@ -2,7 +2,7 @@
 import type { SystemDocument, TypedConnector, TypedPin } from "./api";
 
 /** A pin of the list. No connector where the list names none, no number where it only gives names in order. */
-export interface ListedPin { conn: string | null; number: string | null; name: string; noConnect?: boolean }
+interface ListedPin { conn: string | null; number: string | null; name: string; noConnect?: boolean }
 
 const PIN_WORDS = /^(pins?|contacts?|cavity|cav|position|pos|no|#)( ?(no|number|#|id))?$/;
 const CONN_WORDS = /^(conn|connectors?|plug|receptacle|jack|header|ref|reference|refdes)( ?(name|ref|id|no|number))?$/;

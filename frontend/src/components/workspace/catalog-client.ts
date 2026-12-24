@@ -82,7 +82,7 @@ export function writeDevice(componentId: string, connectors: DeviceConnector[], 
   return fetchJson<CatalogComponent>(`${CATALOG}/devices/${id(componentId)}`, guarded(componentId, revisionId, { method: "PUT", body: JSON.stringify({ connectors }) }), "Could not save the connectors");
 }
 
-export interface DeviceFinding { code: string; severity: "error" | "warning"; message: string; connector: string | null }
+interface DeviceFinding { code: string; severity: "error" | "warning"; message: string; connector: string | null }
 export function getDeviceInterface(componentId: string, revisionId: string, signal?: AbortSignal) {
   return fetchJson<{ findings: DeviceFinding[] }>(`${component(componentId)}/device-interface?revisionId=${id(revisionId)}`, withSignal(signal), "Could not check the device");
 }

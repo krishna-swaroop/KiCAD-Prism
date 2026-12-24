@@ -6,7 +6,7 @@ import gzip
 import hashlib
 import io
 from itertools import chain
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response, StreamingResponse

@@ -13,7 +13,7 @@ export const WIRE_COLOURS: Record<string, string> = {
 
 export const COVERINGS = ["braid", "heat-shrink", "sleeve", "tape", "boot"];
 export const NODE_NAMES: Record<NodeKind, string> = { branch: "Branch", splice: "Splice", resistor: "Resistor", diode: "Diode" };
-export const END_NAMES: Record<EndKind, string> = { connector: "Connector", patch: "Patch connector", terminal: "Terminal", lead: "Flying lead" };
+const END_NAMES: Record<EndKind, string> = { connector: "Connector", patch: "Patch connector", terminal: "Terminal", lead: "Flying lead" };
 /** The sides a wire can take on a two-ended part. */
 export const SIDES: Partial<Record<NodeKind, [string, string]>> = { resistor: ["1", "2"], diode: ["a", "k"] };
 

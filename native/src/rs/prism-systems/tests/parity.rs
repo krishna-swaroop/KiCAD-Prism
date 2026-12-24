@@ -1,8 +1,8 @@
-//! The Rust engine against the Python engine it replaces (P1-17).
+//! The Rust engine against the Python engine it replaces.
 //!
 //! `tests/parity/python-engine.json.zz` holds every case the Python engine's
 //! tests ran (views, filters, deltas, traces, change reviews and op batches),
-//! with what Python answered; `tests/parity/capture.py` made it. Each case must
+//! with what Python answered. Each case must
 //! give the same JSON, numbers equal within 1e-9.
 
 mod common;
@@ -41,9 +41,8 @@ fn diff(path: &str, actual: &Value, expected: &Value) -> Option<String> {
     }
 }
 
-/// The record predates P1-16 (D35), which added `mapping` to connections and `action` to
-/// findings, and regrouped `conn.part-unresolved` per MPN, and P1-18, which regrouped
-/// `mate.net-name-differs` and `mate.one-side-unconnected` per mate (`tests/net_names.rs`). The new fields are dropped when
+/// Since the record, connections have a `mapping` and findings an `action`;
+/// `conn.part-unresolved` is grouped per MPN, and `mate.net-name-differs` and `mate.one-side-unconnected` per mate (`tests/net_names.rs`). The new fields are dropped when
 /// null; where either side has a regrouped finding, those findings and the counts they feed
 /// are left out of both sides. Everything else must still match the record.
 const REGROUPED: [&str; 5] = [
@@ -83,10 +82,10 @@ fn is_post_parity_finding(value: &Value) -> bool {
         .is_some_and(|code| POST_PARITY_FINDINGS.iter().any(|p| code.starts_with(p)))
 }
 
-/// Whether a member stays: not a null `action`/`mapping`, not `unpaired` (P1-08) or
-/// `proposed` (free pins offered on a mate too, V5) or
-/// `subportSuggestions` (P1-15) or `suggestions` (P1-14) or an export's `path` (F20) or its
-/// pins' `group` (V5) or its place in 3D (V5) or what harnesses added (V5), and, when regrouped, not counts.
+/// Whether a member stays: not a null `action`/`mapping`, not `unpaired` or
+/// `proposed` (free pins offered on a mate too) or
+/// `subportSuggestions` or `suggestions` or an export's `path` or its
+/// pins' `group` or its place in 3D or what harnesses added, and, when regrouped, not counts.
 fn kept_member(key: &str, value: &Value, regrouped: bool) -> bool {
     let new_null = (["action", "mapping"].contains(&key) && value.is_null())
         || [
@@ -226,12 +225,12 @@ fn run_apply(case: &Value, failures: &mut Vec<String>) {
     check(&name, &actual, &case["expected"], failures);
 }
 
-/// Cases whose recorded answer a later work package changed on purpose. `not-a-connector`
-/// (P1-16, `tests/uncatalogued.rs`): a mate names a component that is not detected as a
-/// connector; D35 makes a named end a connector, so `mate.end-missing` is gone. `ops-47`
-/// (P1-14, `tests/suggestions.rs`): `accept-suggestions` was refused until P1-14. `ops-48`
-/// (P1-15, `tests/subports.rs`): `accept-subport-suggestion` was refused until P1-15.
-/// `ops-54` (HB-1, `tests/harness_ports.rs`): `connect` kind `harness` is gone (D-H2), so
+/// Cases whose recorded answer was later changed on purpose. `not-a-connector`
+/// (`tests/uncatalogued.rs`): a mate names a component that is not detected as a
+/// connector; a named end now is one, so `mate.end-missing` is gone. `ops-47`
+/// (`tests/suggestions.rs`): `accept-suggestions` was refused then. `ops-48`
+/// (`tests/subports.rs`): `accept-subport-suggestion` was refused then.
+/// `ops-54` (`tests/harness_ports.rs`): `connect` kind `harness` is gone, so
 /// its refusal names the harness block instead.
 const SUPERSEDED: [&str; 4] = ["not-a-connector", "ops-47", "ops-48", "ops-54"];
 

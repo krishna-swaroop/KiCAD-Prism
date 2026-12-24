@@ -266,8 +266,6 @@ def _device_saved(arguments: dict[str, Any], component: dict[str, Any]) -> Outpu
                  "connectors": len((component.get("interface") or {}).get("connectors") or [])})
     return out
 
-_STAMPS = frozenset({"createdAt", "createdBy", "updatedAt", "updatedBy", "folderId", "schema", "version"})
-
 
 def _end(end: dict[str, Any] | None) -> str:
     return f"{end['occ']}/{end['conn']}" if end else ""

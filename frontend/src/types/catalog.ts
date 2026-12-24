@@ -95,7 +95,7 @@ export interface CatalogValidationFinding {
 }
 
 /** A KiCad library part, or a bought-out unit described by its maker's ICD. */
-export type CatalogItemKind = "part" | "device";
+type CatalogItemKind = "part" | "device";
 
 export interface CatalogComponentValidationEvidence {
   summary: CatalogValidationSummary;

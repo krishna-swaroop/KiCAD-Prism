@@ -6,8 +6,8 @@ import { Input } from "@/components/ui/input";
 import { useCommittedRef } from "@/hooks/use-committed-ref";
 import { cn } from "@/lib/utils";
 
-export interface PaletteRow<T> { key: string; name: ReactNode; detail: ReactNode; value: T; disabled?: boolean }
-export interface PaletteGroup<T> { key: string; title?: string; icon: LucideIcon; rows: PaletteRow<T>[] }
+interface PaletteRow<T> { key: string; name: ReactNode; detail: ReactNode; value: T; disabled?: boolean }
+interface PaletteGroup<T> { key: string; title?: string; icon: LucideIcon; rows: PaletteRow<T>[] }
 
 interface SearchPaletteProps<T> {
   title: string;

@@ -20,7 +20,6 @@ class MountTests(unittest.TestCase):
         for value in (None, "", "flex"):
             with self.subTest(value=value):
                 self.assertIsNone(cd.part_mount({cd.MOUNT: value}))
-        self.assertEqual(cd.RIGID_MOUNTS, {"board", "panel"})
 
 
 class GrammarTests(unittest.TestCase):

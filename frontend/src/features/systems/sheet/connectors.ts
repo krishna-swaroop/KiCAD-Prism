@@ -15,7 +15,7 @@ const GRID = 1.27;
 const CHAR = 0.8;
 
 /** Sub-port colours in connector order: readable on the white sheet, distinct from KiCad's wire and bus. */
-export const SUBPORT_COLOURS = ["#2563eb", "#d97706", "#16a34a", "#c026d3", "#0891b2", "#dc2626"];
+const SUBPORT_COLOURS = ["#2563eb", "#d97706", "#16a34a", "#c026d3", "#0891b2", "#dc2626"];
 
 /** One pin's entry: the 45° entry off the trunk, its wire, and the net label. */
 export interface SheetEntry {

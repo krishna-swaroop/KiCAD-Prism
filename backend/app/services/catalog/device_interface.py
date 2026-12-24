@@ -30,7 +30,6 @@ PARSER_VERSION = 2
 ERROR = "error"
 WARNING = "warning"
 
-FIELDS = ("Part", "MatingPart", "Origin", "Normal", "Key")
 PART_FIELDS = ("Part", "MatingPart")
 DATUM_FIELDS = ("Origin", "Normal", "Key")
 _FIELD = re.compile(r"^Prism\.([A-Za-z][A-Za-z0-9]*)\.(Part|MatingPart|Origin|Normal|Key)$")

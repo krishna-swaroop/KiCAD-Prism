@@ -1,4 +1,4 @@
-//! Where every body sits in 3D (R-40).
+//! Where every body sits in 3D.
 //!
 //! A pose someone set, by hand or from CAD, always wins, and moves only what hangs from it. Otherwise a mate lines its two
 //! boards up: the pads of its joined pins, fitted in the plane, give the offset, the turn

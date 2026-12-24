@@ -1,4 +1,4 @@
-//! Mate suggestions (P1-14, D28) and `accept-suggestions`.
+//! Mate suggestions and `accept-suggestions`.
 
 mod common;
 

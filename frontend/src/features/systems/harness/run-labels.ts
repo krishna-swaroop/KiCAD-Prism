@@ -1,9 +1,9 @@
 import type { Point } from "../sheet/geometry";
 
 /** A label written along a run: how long it is, and how far from the middle of the run it is clear of it. */
-export interface RunLabel { from: Point; to: Point; length: number; clear: number }
+interface RunLabel { from: Point; to: Point; length: number; clear: number }
 /** Where it goes: the middle of its baseline from the run's own middle line, `below` it or above. */
-export interface LabelSpot extends Point { below: boolean }
+interface LabelSpot extends Point { below: boolean }
 
 const HEIGHT = 12;
 const ALONG = [0.5, 0.36, 0.64, 0.24, 0.76];

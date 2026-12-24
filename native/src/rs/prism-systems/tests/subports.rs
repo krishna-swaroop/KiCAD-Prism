@@ -1,4 +1,4 @@
-//! Sub-port suggestions (P1-15, D33) and the typed B2B rule (D32).
+//! Sub-port suggestions and the typed B2B rule.
 
 mod common;
 

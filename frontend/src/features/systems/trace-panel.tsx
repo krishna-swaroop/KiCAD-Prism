@@ -25,7 +25,7 @@ function groupBy<T>(items: T[], key: (item: T) => string): [string, T[]][] {
 /** A connector's pins on the net, one line per outcome. */
 interface PinLine { conn: string; pins: string[]; stop: TraceStop | null; to: string[] }
 
-export function pinLines(pins: TracePin[]): PinLine[] {
+function pinLines(pins: TracePin[]): PinLine[] {
   return groupBy(pins, (p) => `${p.conn}\n${p.stop ? `${p.stop.reason}\n${p.stop.at ?? ""}` : p.to.map((t) => t.connection.path + t.connection.id).join()}`)
     .map(([, group]) => ({
       conn: group[0].conn, pins: group.map((p) => p.number), stop: group[0].stop,

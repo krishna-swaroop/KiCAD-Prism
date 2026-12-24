@@ -1,6 +1,6 @@
 [package]
 name = "prism-systems"
-description = "System Builder's engine: the system document's ops, board interfaces, the derived view and change review (PHASE1-DESIGN D21)"
+description = "System Builder's engine: the system document's ops, board interfaces, the derived view and change review"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true

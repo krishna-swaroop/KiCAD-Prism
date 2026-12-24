@@ -14,7 +14,7 @@ export interface HarnessChange { list: "harnesses" | `harness:${string}/${Harnes
 const text = (value: unknown) => JSON.stringify(value);
 
 /** The letters the ids of an item take; the engine numbers them the same way. */
-export function lettersOf(list: HarnessList, kind?: unknown): string {
+function lettersOf(list: HarnessList, kind?: unknown): string {
   if (list === "ends") return kind === "patch" || kind === "connector" ? "c" : "t";
   if (list === "nodes") return { branch: "bp", splice: "s", resistor: "r", diode: "d" }[String(kind)] ?? "s";
   if (list === "cables") return kind === "twist" ? "tw" : "cb";

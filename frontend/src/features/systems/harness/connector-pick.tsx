@@ -17,7 +17,7 @@ const keyOf = (e: ConnectionEnd) => `${e.occ}/${e.conn}`;
 const endFrom = (key: string): ConnectionEnd => { const at = key.indexOf("/"); return { occ: key.slice(0, at), conn: key.slice(at + 1) }; };
 
 /** Every connector of the system by board; one that is mated says so. */
-export function connectorOptions(document: SystemDocument, occurrences: ViewOccurrence[], without: string[]): Option[] {
+function connectorOptions(document: SystemDocument, occurrences: ViewOccurrence[], without: string[]): Option[] {
   const all = occurrences.flatMap((o) => o.connectors.map((c): Option => {
     const end = { occ: o.id, conn: c.name };
     const mated = refusal("link", end, null, { document, occurrences });

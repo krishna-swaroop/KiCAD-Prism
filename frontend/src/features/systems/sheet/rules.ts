@@ -1,7 +1,7 @@
 /** What the sheet lets a wire join, and the short reason when it does not. The engine has the last word. */
 import { connectionName, type ConnectionEnd, type ConnectionKind, type SystemDocument, type ViewOccurrence } from "../api";
 
-export interface RuleContext {
+interface RuleContext {
   document: SystemDocument;
   occurrences: ViewOccurrence[];
 }

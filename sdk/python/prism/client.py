@@ -187,12 +187,10 @@ class Client(GeneratedClient):
         query: Mapping[str, Any] | None = None,
         body: Any = None,
         if_match: str | None = None,
-        if_none_match: str | None = None,
     ) -> Any:
         """Send one request; generated methods call this and return its JSON.
 
         ``if_match`` is the ETag a guarded write was read at; a stale one is refused (412).
-        ``if_none_match`` returns ``None`` on HTTP 304.
         """
 
         url = self.base_url + path
@@ -218,8 +216,6 @@ class Client(GeneratedClient):
 
         if if_match:
             headers["If-Match"] = if_match
-        if if_none_match:
-            headers["If-None-Match"] = if_none_match
 
         payload: bytes | None = None
         if body is not None:
@@ -235,8 +231,6 @@ class Client(GeneratedClient):
         status, _response_headers, response_body = self._transport(
             method.upper(), url, headers, payload
         )
-        if status == 304 and if_none_match:
-            return None
         decoded = _decode(response_body)
         if status >= 400:
             detail, code = _error_parts(decoded, status)
@@ -244,7 +238,7 @@ class Client(GeneratedClient):
         return decoded
 
     def get_system_if_changed(self, system_id: str, etag: str | None) -> dict[str, Any] | None:
-        """Return the system document when its ``etag`` differs from ``etag``, else ``None``."""
+        """The system's document, or ``None`` while it still has this ``etag``."""
         system = self.get_system(system_id)
         if etag and system.get("etag") == etag:
             return None

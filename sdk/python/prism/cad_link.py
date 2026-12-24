@@ -63,9 +63,7 @@ class Drawing:
     def _measure_curves(self, sketch: int, curves: Mapping[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
         if not curves:
             return {}
-        if hasattr(self.cad, "curves"):
-            return self.cad.curves(self.document, sketch, list(curves.values()))
-        return {c: self.cad.curve(self.document, sketch, wire) for c, wire in curves.items()}
+        return self.cad.curves(self.document, sketch, list(curves.values()))
 
     def _all_skip(self, notes: Mapping[str, Any], own: Mapping[str, Any] | None) -> set[int] | int | None:
         sketches = {n["sketch"] for n in notes.values() if isinstance(n, Mapping) and isinstance(n.get("sketch"), int)}
@@ -94,13 +92,7 @@ class Drawing:
     def _routes(self, notes: Mapping[str, Any], own: dict[str, Any] | None, curves: Mapping[str, Any],
                 measured: Mapping[str, dict[str, Any]], state: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         skip = self._all_skip(notes, own)
-        try:
-            found = self.cad.routes(self.document, skip=skip, state=state)
-        except TypeError:
-            try:
-                found = self.cad.routes(self.document, skip=skip)
-            except TypeError:
-                found = self.cad.routes(self.document, skip=own["sketch"] if own else None)
+        found = self.cad.routes(self.document, skip=skip, state=state)
         if own:
             users = Counter(c for note in own["bundles"].values() for c in note["curves"])
             for bundle, note in own["bundles"].items():
@@ -129,11 +121,7 @@ class Drawing:
         # Reading the points takes a copy of the whole design.
         if self._read[0] != pieces:
             try:
-                try:
-                    traced = self.cad.paths(self.document, sketch, self._cache, wires=wires)
-                except TypeError:
-                    traced = self.cad.paths(self.document, sketch, self._cache)
-                self._read = (pieces, traced)
+                self._read = (pieces, self.cad.paths(self.document, sketch, self._cache, wires=wires))
             except (SolidCraftError, OSError, ValueError):
                 return pieces
         paths = self._read[1]
@@ -143,8 +131,8 @@ class Drawing:
             path = paths.get(piece["curve"], [])
             whole = sum(math.dist(p, q) for p, q in zip(path, path[1:]))
             stops = {}
-            for curve, end in ends:
-                if curve == piece["curve"] or min(math.dist(end, piece["from"]), math.dist(end, piece["to"])) < MEET_MM:
+            for other, end in ends:
+                if other == piece["curve"] or min(math.dist(end, piece["from"]), math.dist(end, piece["to"])) < MEET_MM:
                     continue
                 along = _along(path, end)
                 if along is not None:
@@ -435,13 +423,11 @@ class Drawing:
             if not diameter or note.get("mm") == diameter:
                 continue
             parameter = self._parameter(bundle)
-            if "mm" in note and hasattr(self.cad, "batch"):
+            if "mm" in note:
                 param_batch.append((bundle, note, diameter))
                 continue
             try:
-                if "mm" in note:
-                    self.cad.command("parameters.change", self.document, name=parameter, expression=f"{diameter} mm")
-                elif (left := self._left(parameter, note["curves"])) is not None:
+                if (left := self._left(parameter, note["curves"])) is not None:
                     self.cad.command("parameters.change", self.document, name=parameter, expression=f"{diameter} mm")
                     note["tube"] = left
                 else:

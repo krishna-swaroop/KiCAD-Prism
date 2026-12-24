@@ -1,4 +1,4 @@
-//! Where boards and model-only parts sit in 3D (R-40).
+//! Where boards and model-only parts sit in 3D.
 
 use prism_systems::document::Document;
 use prism_systems::ops;

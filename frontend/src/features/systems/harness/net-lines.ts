@@ -1,8 +1,8 @@
 /** Pins that belong together, as few lines as say everything: one block a net, one line a run of pins that count up on every side. */
-export interface PinStop { /** What the pin is on, when that has to be said. */ place?: string; /** Null where nothing is wired. */ pin: string | null }
+interface PinStop { /** What the pin is on, when that has to be said. */ place?: string; /** Null where nothing is wired. */ pin: string | null }
 export interface NetLine { id: string; net: string; stops: PinStop[]; /** Lines that differ in this are never drawn as one. */ look: string }
-export interface NetRun<L extends NetLine> { lines: L[]; stops: { place?: string; text: string | null }[] }
-export interface NetBlock<L extends NetLine> { net: string; count: number; runs: NetRun<L>[] }
+interface NetRun<L extends NetLine> { lines: L[]; stops: { place?: string; text: string | null }[] }
+interface NetBlock<L extends NetLine> { net: string; count: number; runs: NetRun<L>[] }
 
 const split = (pin: string) => { const at = pin.search(/\d+$/); return at < 0 ? null : { head: pin.slice(0, at), n: Number(pin.slice(at)), wide: pin.length - at }; };
 /** Whether `q` is the pin after `p`. */

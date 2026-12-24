@@ -51,7 +51,7 @@ export function ConnectorMarks({ viewer, host, document, poses, models, selected
   useEffect(() => {
     const area = host.current;
     if (!viewer || !marks.length || !shown || !area) return undefined;
-    let rect: DOMRect | null = area.getBoundingClientRect();
+    let rect = area.getBoundingClientRect();
     let frame = 0;
     let stopped = false;
     const lastPos = new Map<string, string>();
@@ -62,31 +62,28 @@ export function ConnectorMarks({ viewer, host, document, poses, models, selected
     const draw = () => {
       frame = 0;
       if (stopped) return;
-      if (typeof globalThis.document !== "undefined" && globalThis.document.hidden) return;
-      const box = rect ?? (rect = area.getBoundingClientRect());
+      if (globalThis.document.hidden) return;
       if (typeof viewer.projectPoint === "function") {
         for (const mark of marks) {
           const dot = dots.current.get(mark.key);
           if (!dot) continue;
           const at = viewer.projectPoint(mark.point, mark.id);
-          const key = at ? `${(at.x - box.left).toFixed(1)},${(at.y - box.top).toFixed(1)}` : "hidden";
+          const key = at ? `${(at.x - rect.left).toFixed(1)},${(at.y - rect.top).toFixed(1)}` : "hidden";
           if (lastPos.get(mark.key) === key) continue;
           lastPos.set(mark.key, key);
           dot.style.visibility = at ? "visible" : "hidden";
-          if (at) dot.style.transform = `translate(${at.x - box.left}px, ${at.y - box.top}px)`;
+          if (at) dot.style.transform = `translate(${at.x - rect.left}px, ${at.y - rect.top}px)`;
         }
       }
       frame = requestAnimationFrame(draw);
     };
     const onVisibility = () => {
-      if (typeof globalThis.document !== "undefined" && !globalThis.document.hidden && !stopped && !frame) {
-        frame = requestAnimationFrame(draw);
-      }
+      if (!globalThis.document.hidden && !stopped && !frame) frame = requestAnimationFrame(draw);
     };
     const ro = typeof ResizeObserver === "function" ? new ResizeObserver(invalidateRect) : null;
     ro?.observe(area);
     window.addEventListener("resize", invalidateRect, { passive: true });
-    if (typeof globalThis.document !== "undefined") globalThis.document.addEventListener("visibilitychange", onVisibility);
+    globalThis.document.addEventListener("visibilitychange", onVisibility);
     draw();
     const drawn = dots.current;
     return () => {
@@ -94,7 +91,7 @@ export function ConnectorMarks({ viewer, host, document, poses, models, selected
       if (frame) cancelAnimationFrame(frame);
       ro?.disconnect();
       window.removeEventListener("resize", invalidateRect);
-      if (typeof globalThis.document !== "undefined") globalThis.document.removeEventListener("visibilitychange", onVisibility);
+      globalThis.document.removeEventListener("visibilitychange", onVisibility);
       // Each says for itself whether it shows, so it would show through a hidden view.
       for (const dot of drawn.values()) dot.style.visibility = "hidden";
     };

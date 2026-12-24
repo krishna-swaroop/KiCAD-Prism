@@ -4,7 +4,7 @@ import type { Point } from "./geometry";
 import { legsOf, strandsOf, type LinkPins, type Strand } from "./route";
 import { stretchKey } from "./stretches";
 
-export const WIDTH = { connector: 172, patch: 88, harness: 200 };
+const WIDTH = { connector: 172, patch: 88, harness: 200 };
 export const HEADER = 30;
 export const PITCH = 6;
 const GAP = 9;
@@ -20,7 +20,7 @@ export interface SystemCard { key: CardKey; x: number; y: number; w: number; h: 
 export interface RunLine { x1: number; y1: number; x2: number; y2: number; d: 1 | -1 }
 export interface SystemWiringGeometry { cards: Map<CardKey, SystemCard>; lines: Map<string, RunLine>; bounds: { x: number; y: number; w: number; h: number } }
 
-export const connectorCard = (occ: string, conn: string): CardKey => `c:${occ}/${conn}`;
+const connectorCard = (occ: string, conn: string): CardKey => `c:${occ}/${conn}`;
 export const sizeOf = (count: number) => Math.max(16, count * PITCH);
 
 /** Every link of the Sheet as the stretches it goes in, whoever carries them. */
@@ -57,7 +57,7 @@ function loads(model: WiringModel) {
 const heightOf = (links: Map<string, number>) => (links.size ? HEADER + [...links.values()].reduce((sum, n) => sum + sizeOf(n) + GAP, 0) : 56);
 
 /** Where someone put a card. */
-export function storedPlace(document: SystemDocument, key: CardKey): Point | null {
+function storedPlace(document: SystemDocument, key: CardKey): Point | null {
   const id = key.slice(2);
   const slash = id.indexOf("/");
   const at = key.startsWith("c:") ? document.layout?.[id.slice(0, slash)]?.wiring?.[id.slice(slash + 1)] : document.layout?.[id];
@@ -247,7 +247,7 @@ export function runBand({ x1, y1, x2, y2, d }: RunLine, count: number, grow: num
 /** How far wire `i` of `n` is from the middle of its run. */
 export const offsetOf = (i: number, n: number) => (i + 0.5) * PITCH - (n * PITCH) / 2;
 
-export interface NetRow { name: string; count: number; /** The nets it stands for. */ nets: string[] }
+interface NetRow { name: string; count: number; /** The nets it stands for. */ nets: string[] }
 /** The other net of a pair, `X_P` and `X_N`, whatever follows the letter. */
 const partner = (net: string): string | null => {
   const at = [...net.matchAll(/_([PN])(?=$|_)/gi)].at(-1);

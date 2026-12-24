@@ -18,7 +18,7 @@ from app.core import errors
 from app.release_studio.documents.layout import Line, Polyline, Sheet, SheetBuilder, Text, text_width
 from app.release_studio.documents.pdf import render_pdf_pages
 from app.release_studio.documents.style import INK, MUTED
-from app.systems.harness_drawing import Point, Title, _text, draw_harness, lay
+from app.systems.harness_drawing import Title, _text, draw_harness, lay
 
 #: Paper as width and height, upright. ``None`` is one sheet as large as the harness, for a plotter.
 PAPERS: dict[str, tuple[float, float] | None] = {"a4": (210.0, 297.0), "a3": (297.0, 420.0), "single": None}

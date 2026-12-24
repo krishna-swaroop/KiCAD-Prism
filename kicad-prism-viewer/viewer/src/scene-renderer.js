@@ -355,48 +355,6 @@ export function farthestFirst(renderers, matrix) {
   return renderers.map((renderer) => [depth(renderer), renderer]).sort((a, b) => b[0] - a[0]).map(([, renderer]) => renderer);
 }
 
-/**
- * Conservative screen-space AABB check for pick pre-filtering so clicks skip
- * boards/models completely away from `(pixelX, pixelY)` (cutting `2N+1` passes to 1-3).
- */
-export function rendererMayCoverPixel(renderer, panel, canvas, pixelX, pixelY, options = null) {
-  const b = renderer?.boardBounds;
-  const matrices = renderer?.occurrenceMatrices;
-  const vp = panel?.matrix;
-  if (!b || b.length !== 6 || !matrices?.length || !vp || matrices.length > 8) return true;
-  if (options?.layerOffsets) {
-    for (let i = 0; i < options.layerOffsets.length; i += 1) {
-      if (Math.abs(options.layerOffsets[i] || 0) > 1e-6) return true;
-    }
-  }
-  const v = panel.viewport || { x: 0, y: 0, width: canvas.width, height: canvas.height };
-  const pad = 4;
-  for (let mIdx = 0; mIdx < matrices.length; mIdx += 1) {
-    const m = matrices[mIdx];
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (let c = 0; c < 8; c += 1) {
-      const lx = (c & 1) ? b[3] : b[0];
-      const ly = (c & 2) ? b[4] : b[1];
-      const lz = (c & 4) ? b[5] : b[2];
-      const wx = m[0] * lx + m[4] * ly + m[8] * lz + m[12];
-      const wy = m[1] * lx + m[5] * ly + m[9] * lz + m[13];
-      const wz = m[2] * lx + m[6] * ly + m[10] * lz + m[14];
-      const ww = m[3] * lx + m[7] * ly + m[11] * lz + m[15] || 1;
-      const x = wx / ww, y = wy / ww, z = wz / ww;
-      const cw = vp[3] * x + vp[7] * y + vp[11] * z + vp[15];
-      if (!(cw > 1e-6)) return true;
-      const sx = v.x + ((vp[0] * x + vp[4] * y + vp[8] * z + vp[12]) / cw * 0.5 + 0.5) * v.width;
-      const sy = v.y + (0.5 - (vp[1] * x + vp[5] * y + vp[9] * z + vp[13]) / cw * 0.5) * v.height;
-      if (sx < minX) minX = sx;
-      if (sx > maxX) maxX = sx;
-      if (sy < minY) minY = sy;
-      if (sy > maxY) maxY = sy;
-    }
-    if (pixelX >= minX - pad && pixelX <= maxX + pad && pixelY >= minY - pad && pixelY <= maxY + pad) return true;
-  }
-  return false;
-}
-
 function writeLayerOffsets(renderer, options) {
   if (typeof renderer.uploadLayerOffsetsIfChanged === "function") {
     renderer.uploadLayerOffsetsIfChanged(options?.layerOffsets);

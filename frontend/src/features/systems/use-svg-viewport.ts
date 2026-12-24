@@ -3,9 +3,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useCommittedRef } from "@/hooks/use-committed-ref";
 
 export interface SvgCamera { cx: number; cy: number; zoom: number }
-export interface SvgBounds { x: number; y: number; w: number; h: number }
+interface SvgBounds { x: number; y: number; w: number; h: number }
 
-export interface SvgViewportOptions {
+interface SvgViewportOptions {
   fitRequest: number;
   minZoom: number;
   maxZoom: number;

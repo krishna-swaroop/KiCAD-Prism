@@ -1,4 +1,4 @@
-//! Links: the electrical connections a harness will carry (R-06). Only a stored mapping
+//! Links: the electrical connections a harness will carry. Only a stored mapping
 //! joins their pins; names only propose.
 
 mod common;

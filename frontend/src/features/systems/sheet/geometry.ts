@@ -73,14 +73,14 @@ export interface SheetWire {
 }
 
 /** A suggested mate, drawn as a ghosted wire until accepted or dismissed. */
-export interface SheetGhost {
+interface SheetGhost {
   key: string;
   points: Point[];
   mark: Point;
   ambiguous: boolean;
 }
 
-export interface SheetMarker {
+interface SheetMarker {
   item: string;
   at: Point;
   severity: "error" | "warning";
@@ -446,7 +446,7 @@ export function sourceAt(geometry: SheetGeometry, at: Point, radius?: number): S
 }
 
 /** The pin whose end is within `radius` of `at`, if any. */
-export function pinAt(geometry: SheetGeometry, at: Point, radius = GRID): SheetPin | null {
+function pinAt(geometry: SheetGeometry, at: Point, radius = GRID): SheetPin | null {
   let best: SheetPin | null = null;
   let distance = radius;
   for (const item of geometry.items) {

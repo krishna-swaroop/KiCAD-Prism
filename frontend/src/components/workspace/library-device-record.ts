@@ -3,7 +3,7 @@ import type { Op, SystemDocument, TypedConnector } from "@/features/systems/api"
 
 export type Vector = [number, number, number];
 /** In the 3D model's own frame, mm, Z up. `key` is the way pin 1 is, across `normal`. */
-export interface DevicePlace { pointMm: Vector; normal: Vector; key?: Vector | null }
+interface DevicePlace { pointMm: Vector; normal: Vector; key?: Vector | null }
 export interface DeviceConnector {
   name: string;
   part: string;

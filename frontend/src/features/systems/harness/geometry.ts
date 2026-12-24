@@ -15,7 +15,7 @@ const COLUMN = 360;
 
 export interface Point { x: number; y: number }
 export interface Port extends Point { /** Which way a wire leaves: 1 right, -1 left, 0 toward its other end. */ dir: number }
-export interface CardRow { point: WireEnd; y: number }
+interface CardRow { point: WireEnd; y: number }
 export interface Card { end: ViewEnd; x: number; y: number; h: number; side: 1 | -1; rows: CardRow[]; /** Pins left out. */ hidden: number; open: boolean }
 export interface Part { node: ViewNode; x: number; y: number }
 export interface WiringGeometry { cards: Card[]; parts: Part[]; ports: Map<string, Port>; bounds: { x: number; y: number; w: number; h: number } }

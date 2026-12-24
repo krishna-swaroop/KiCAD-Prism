@@ -7,7 +7,7 @@ export type ConnectionKind = "mate" | "link";
 /** One edit to a system's document, as `POST /systems/{id}/ops` takes it. */
 export type Op = { op: string } & Record<string, unknown>;
 
-export interface LatestRevision { number: number; label: string; exportedAt: string }
+interface LatestRevision { number: number; label: string; exportedAt: string }
 
 export interface SystemSummary {
   id: string;
@@ -39,7 +39,7 @@ export interface TypedPin { number: string; name?: string; /** The unit's pins w
 export interface TypedConnector { name: string; pinCount: number; pins?: TypedPin[]; part?: string; /** Where it is on the device's shape. */ at?: Spot }
 /** A point on a shape and the way it faces, in the thing's own frame. */
 export interface Spot { pointMm: [number, number, number]; normal: [number, number, number] }
-export interface DocumentOccurrence { id: string; name: string; kind: OccurrenceKind; source: Source; /** A device's own, when it has no catalog part. */ connectors?: TypedConnector[] }
+interface DocumentOccurrence { id: string; name: string; kind: OccurrenceKind; source: Source; /** A device's own, when it has no catalog part. */ connectors?: TypedConnector[] }
 
 /** One end of a connection: a connector, or a named group of its pins. */
 export interface ConnectionEnd { occ: string; conn: string; subport?: string | null }
@@ -63,7 +63,7 @@ export type Half = "a" | "b";
 export interface Through { patch: string; half: Half }
 /** A link, or the part of it between two patch connectors; without `from` or `to`, from or to the link's own end. */
 export interface Stretch { link: string; from?: string; to?: string }
-export type PatchKind = "plug-socket" | "feed-through";
+type PatchKind = "plug-socket" | "feed-through";
 export type Mounting = "loose" | "panel";
 /** Where harnesses plug into each other. Each pin holds the link pins it carries, by their number at the link's `a`. */
 export interface DocumentPatch {
@@ -79,11 +79,11 @@ export interface DocumentPatch {
   pins?: Record<string, { link: string; pin: string }[]>;
 }
 /** A feed-through that takes the wear of a connector it sits on. */
-export interface Saver { part?: string }
+interface Saver { part?: string }
 
 export interface DocumentSubport { id: string; occ: string; conn: string; name: string; pins: string[] }
-export interface DocumentExport { id: string; name: string; end: ConnectionEnd }
-export interface AcceptedFinding { key: string; note: string; by: string; at: string; fingerprint?: string }
+interface DocumentExport { id: string; name: string; end: ConnectionEnd }
+interface AcceptedFinding { key: string; note: string; by: string; at: string; fingerprint?: string }
 
 /** A place on the sheet a line runs through, and which way it goes there. */
 export interface Via { x: number; y: number; along: "x" | "y" }
@@ -105,7 +105,7 @@ export interface ItemLayout {
 
 export type HarnessList = "ends" | "nodes" | "bundles" | "wires" | "cables";
 export interface Fitting { kind: string; part?: string; lengthMm?: number }
-export interface HarnessDefaults { awg?: number; part?: string; odMm?: number; endAllowanceMm?: number; bendRatio?: number }
+interface HarnessDefaults { awg?: number; part?: string; odMm?: number; endAllowanceMm?: number; bendRatio?: number }
 export type EndKind = "connector" | "patch" | "terminal" | "lead";
 export type NodeKind = "branch" | "splice" | "resistor" | "diode";
 
@@ -227,7 +227,7 @@ export interface ViewConnector {
 
 export interface ViewOccurrence extends Omit<DocumentOccurrence, "connectors"> { status: string; connectors: ViewConnector[] }
 
-export interface PairData {
+interface PairData {
   matedGapMm: number | null;
   matedGapTolMm: number | null;
   keyRelation: string | null;
@@ -268,7 +268,7 @@ export interface Seat { pointMm: Point3; normal: Point3; source: "catalog" | "ma
 export interface Housing { atMm: Point3; key: Point3; sizeMm: Point3 }
 export type Point3 = [number, number, number];
 /** A bundle in 3D: points from its `a` end, and what runs in it by its cross section. */
-export interface BundleRun { points: Point3[]; source: "cad" | "estimated"; diameterMm: number; section: { id: string; x: number; y: number; d: number }[] }
+interface BundleRun { points: Point3[]; source: "cad" | "estimated"; diameterMm: number; section: { id: string; x: number; y: number; d: number }[] }
 export interface ViewEnd extends HarnessEnd { /** Null while nothing says where it is. */ at: Seat | null; designator: string; name: string | null; assembly: number; pins: EndPin[]; proposedParts: ViewPart[]; /** What a device's maker lists for its mating part, while none is chosen. */ proposedContacts: ViewPart[]; proposedBackshell: ViewPart | null }
 export interface ViewNode extends HarnessNode { designator: string; assembly: number }
 export interface ViewBundle extends Bundle { designator: string; wires: string[]; diameterMm: number | null; minBendMm: number | null; /** Null while an end has no place. */ run: BundleRun | null }
@@ -310,7 +310,7 @@ export interface BomUse {
 /** One thing to buy or cut for the whole system. */
 export interface SystemBomLine extends Omit<BomLine, "items"> { uses: BomUse[] }
 
-export interface ViewPatchPin { number: string; on: { link: string; pin: string }[]; net: string | null; a: string[]; b: string[] }
+interface ViewPatchPin { number: string; on: { link: string; pin: string }[]; net: string | null; a: string[]; b: string[] }
 export interface ViewPatch extends Omit<DocumentPatch, "pins" | "part"> {
   kind: PatchKind;
   mounting: Mounting;
@@ -347,7 +347,7 @@ export interface ViewFinding {
   action?: { kind: string; label?: string; ops?: Op[] } | null;
 }
 
-export interface MateSuggestion {
+interface MateSuggestion {
   key: string;
   a: ConnectionEnd;
   b: ConnectionEnd;
@@ -356,7 +356,7 @@ export interface MateSuggestion {
   nets: { agree: number; compared: number };
 }
 
-export interface SubportSuggestion {
+interface SubportSuggestion {
   key: string;
   occ: string;
   conn: string;
@@ -384,18 +384,18 @@ export interface SystemView {
   counts: Record<string, number>;
 }
 
-export interface SystemPart { reference: string; value: string; mpn: string | null; pins: number }
+interface SystemPart { reference: string; value: string; mpn: string | null; pins: number }
 export interface SystemAddable { kind: OccurrenceKind; name: string; detail: string | null; source: Source | null }
-export interface SystemRevision { number: number; label: string; exportedBy: string; exportedAt: string }
+interface SystemRevision { number: number; label: string; exportedBy: string; exportedAt: string }
 
 /** Where a trace starts: a board's net, or a connector and pin. `at` is occurrence ids joined by `/`. */
 /** `item` is a wire or patch connector pin instead (`h1/w7`, `pc1/12`), in the package `at` when it is in one. */
 export interface TraceStart { at: string; net?: string | null; conn?: string | null; pin?: string | null; item?: string | null }
 
-export interface NetHit { start: TraceStart; label: string; board: string[]; names: string[]; boards: number; pins: number }
+interface NetHit { start: TraceStart; label: string; board: string[]; names: string[]; boards: number; pins: number }
 
 /** `path` is the package a connection is drawn in; empty on this sheet. */
-export interface TraceConnection {
+interface TraceConnection {
   id: string;
   kind: ConnectionKind | "harness";
   path: string;
@@ -421,9 +421,9 @@ export interface TracePin {
   stop: TraceStop | null;
 }
 
-export interface TracePart { ref: string; value: string | null; mpn: string | null; dnp: boolean; pins: { number: string; name: string | null }[] }
+interface TracePart { ref: string; value: string | null; mpn: string | null; dnp: boolean; pins: { number: string; name: string | null }[] }
 /** A two-pin part a trace can go on through, on the board or in a `harness`; `segment` once it has. */
-export interface TraceSeries {
+interface TraceSeries {
   id: string;
   ref: string;
   value: string | null;
@@ -457,7 +457,7 @@ interface Derived { status: "ready" | "pending"; retryAfterSeconds: number | nul
 export interface SystemTrace extends Derived { names: string[]; segments: TraceSegment[] }
 export interface SystemPlacement { systemId: string; system: string; at: string; path: string[] }
 
-export interface PinChange { pin: string; from: string | null; to: string | null }
+interface PinChange { pin: string; from: string | null; to: string | null }
 
 export interface ConnectorChange {
   name: string;
@@ -597,7 +597,7 @@ export function connectionName(id: string): string {
 /** Sheets to join, or one as large as the harness. */
 export type FormboardPaper = "a4" | "a3" | "single";
 export type LabelKind = "connectors" | "bundles" | "wires";
-export interface OutputOptions { paper?: FormboardPaper; label?: LabelKind[]; label_size?: "small" | "large"; to_scale?: boolean }
+interface OutputOptions { paper?: FormboardPaper; label?: LabelKind[]; label_size?: "small" | "large"; to_scale?: boolean }
 export type HarnessOutput = "drawing.pdf" | "formboard.pdf" | "labels.pdf" | "labels.csv" | "continuity.pdf" | "continuity.csv" | "wires.csv" | "connectors.csv" | "bom.csv" | "matings.csv";
 
 /** Save a harness's file, or without `harness` the system's: from a revision, or from the working copy as a draft. */
@@ -623,7 +623,7 @@ export interface CadBundle {
   reason: string | null;
 }
 
-export interface CadLinkInfo { tool: string; design: string; live: boolean; seenAt: string; linkedBy: string }
+interface CadLinkInfo { tool: string; design: string; live: boolean; seenAt: string; linkedBy: string }
 
 /** A bundle as it is drawn in CAD; `from` says how much of which bundles it is made of. */
 export interface CadShaped {
@@ -639,7 +639,7 @@ export interface CadShaped {
 }
 
 /** How the harness branches in CAD. New branches are `new1`, `new2`, … */
-export interface CadShape {
+interface CadShape {
   state: "same" | "proposed" | "behind" | "held";
   reason: string | null;
   point: string | null;
@@ -687,7 +687,7 @@ export interface SceneItem extends Pose {
   /** A package whose contents are listed too. */
   opened: boolean;
 }
-export interface SceneAsset { id: string; status: "ready" | "building" | "failed"; bundleUrl: string | null }
+interface SceneAsset { id: string; status: "ready" | "building" | "failed"; bundleUrl: string | null }
 /** A harness inside an opened package, whose contacts are places and not names. */
 export interface SceneHarness {
   /** The package: occurrence ids joined by `/`. */

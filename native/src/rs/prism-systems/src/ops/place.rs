@@ -1,4 +1,4 @@
-//! Where things sit in 3D, and the parts that are only a model (R-32, R-40, R-44).
+//! Where things sit in 3D, and the parts that are only a model.
 
 use super::{Batch, Op, Step, name, position, reject, text};
 use crate::document::{Body, Placed};
