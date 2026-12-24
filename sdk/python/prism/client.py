@@ -244,11 +244,11 @@ class Client(GeneratedClient):
         return decoded
 
     def get_system_if_changed(self, system_id: str, etag: str | None) -> dict[str, Any] | None:
-        """Return the system document when it changed since ``etag``, else ``None`` (HTTP 304)."""
-        if not etag:
-            return self.get_system(system_id)
-        return self._request("GET", "/api/systems/{system_id}", path_params={"system_id": system_id},
-                             if_none_match=etag)
+        """Return the system document when its ``etag`` differs from ``etag``, else ``None``."""
+        system = self.get_system(system_id)
+        if etag and system.get("etag") == etag:
+            return None
+        return system
 
     # -- helpers ---------------------------------------------------------
 

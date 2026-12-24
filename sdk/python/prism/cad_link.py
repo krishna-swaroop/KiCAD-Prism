@@ -346,29 +346,56 @@ class Drawing:
         for point, at in own["ends"].items():
             for c, side in at:
                 on.setdefault(c, {})[side] = point
-        steps: list[dict[str, Any]] = [{"id": "sketch.edit", "params": {"sketch": own["sketch"]}}]
-        has_batch = hasattr(self.cad, "batch")
-        for c, sides in on.items():
-            if c not in measured or len(sides) < 2:
-                continue
-            a, b = sides["start"], sides["end"]
-            size = self._size(c, curves[c].get("points")) if c in fresh or {a, b} & set(moved) else 0
-            if c in fresh and size == 5:
-                for index, to in enumerate(curve(places[a], places[b], seats.get(a), seats.get(b))):
-                    steps.append({"id": "sketch.move3d", "params": {"wire": c, "index": index, "to": to}})
-                continue
-            for end, other, index, inner in ((a, b, 0, 1), (b, a, size - 1, size - 2)):
-                if end in moved:
-                    steps.extend(self._shift_steps(c, index, inner if size > 3 else None, before.get(end), seats[end], places[other]))
-        steps.append({"id": "sketch.finish", "params": {}})
-        if has_batch and len(steps) > 2:
-            self.cad.batch(steps, self.document)
+        def known_size(sampled: int | None) -> int | None:
+            if sampled == 2:
+                return 2
+            if sampled and sampled > _SAMPLES and (sampled - 1) % _SAMPLES == 0:
+                return (sampled - 1) // _SAMPLES + 1
+            return None
+
+        moved_set = set(moved)
+        has_batch = hasattr(self.cad, "batch") and not any(
+            c in measured and len(sides) >= 2
+            and (c in fresh or {sides["start"], sides["end"]} & moved_set)
+            and known_size(curves[c].get("points")) is None
+            for c, sides in on.items()
+        )
+        if has_batch:
+            steps: list[dict[str, Any]] = [{"id": "sketch.edit", "params": {"sketch": own["sketch"]}}]
+            for c, sides in on.items():
+                if c not in measured or len(sides) < 2:
+                    continue
+                a, b = sides["start"], sides["end"]
+                size = known_size(curves[c].get("points")) if c in fresh or {a, b} & moved_set else 0
+                if size is None:
+                    continue
+                if c in fresh and size == 5:
+                    for index, to in enumerate(curve(places[a], places[b], seats.get(a), seats.get(b))):
+                        steps.append({"id": "sketch.move3d", "params": {"wire": c, "index": index, "to": to}})
+                    continue
+                for end, other, index, inner in ((a, b, 0, 1), (b, a, size - 1, size - 2)):
+                    if end in moved:
+                        steps.extend(self._shift_steps(c, index, inner if size > 3 else None, before.get(end), seats[end], places[other]))
+            steps.append({"id": "sketch.finish", "params": {}})
+            if len(steps) > 2:
+                self.cad.batch(steps, self.document)
         else:
             run = self.cad.command
             run("sketch.edit", self.document, sketch=own["sketch"])
             try:
-                for step in steps[1:-1]:
-                    run(step["id"], self.document, **step["params"])
+                for c, sides in on.items():
+                    if c not in measured or len(sides) < 2:
+                        continue
+                    a, b = sides["start"], sides["end"]
+                    size = self._size(c, curves[c].get("points")) if c in fresh or {a, b} & moved_set else 0
+                    if c in fresh and size == 5:
+                        for index, to in enumerate(curve(places[a], places[b], seats.get(a), seats.get(b))):
+                            run("sketch.move3d", self.document, wire=c, index=index, to=to)
+                        continue
+                    for end, other, index, inner in ((a, b, 0, 1), (b, a, size - 1, size - 2)):
+                        if end in moved:
+                            for step in self._shift_steps(c, index, inner if size > 3 else None, before.get(end), seats[end], places[other]):
+                                run(step["id"], self.document, **step["params"])
             except BaseException:
                 run("sketch.cancel", self.document)
                 raise

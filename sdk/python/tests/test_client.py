@@ -212,12 +212,15 @@ class PerfTransportTests(unittest.TestCase):
         client._request("PUT", "/api/systems/sys_1/harnesses/h1/cad", body={"routes": []})
         self.assertNotIn("Idempotency-Key", transport.call["headers"])
 
-    def test_if_none_match_returns_none_on_304(self) -> None:
-        transport = FakeTransport((304, {"ETag": '"system:sys_1:2"'}, b""))
+    def test_get_system_if_changed_compares_etag_without_stale_304(self) -> None:
+        same = response({"id": "sys_1", "etag": '"system:sys_1:2"', "unexportedChanges": False})
+        changed = response({"id": "sys_1", "etag": '"system:sys_1:3"', "unexportedChanges": True})
+        transport = FakeTransport(same, changed)
         client = Client("https://prism.example", transport=transport)
         self.assertIsNone(client.get_system_if_changed("sys_1", '"system:sys_1:2"'))
-        self.assertEqual(transport.call["headers"]["If-None-Match"], '"system:sys_1:2"')
-        self.assertEqual(transport.call["headers"]["Accept-Encoding"], "gzip")
+        self.assertNotIn("If-None-Match", transport.calls[0]["headers"])
+        self.assertEqual(transport.calls[0]["headers"]["Accept-Encoding"], "gzip")
+        self.assertEqual(client.get_system_if_changed("sys_1", '"system:sys_1:2"')["etag"], '"system:sys_1:3"')
 
 
 if __name__ == "__main__":

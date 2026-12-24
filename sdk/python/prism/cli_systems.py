@@ -354,13 +354,11 @@ _HELD = {"not-joined": "a connector is not joined", "loose-end": "a curve ends o
 
 
 #: Seconds between looks at the design, which cost a millisecond, and at Prism.
-_LOOK_S, _ASK_S, _DRAG_DEBOUNCE_S, _IDLE_RESET_S = 0.05, 0.1, 0.12, 0.2
+_LOOK_S, _ASK_S, _DRAG_DEBOUNCE_S, _IDLE_RESET_S = 0.03, 0.1, 0.12, 0.2
 
 
 def _link(client: Any, args: argparse.Namespace) -> int:
     """Keep a harness and a design in step until interrupted. A lost connection on either side is tried again."""
-    if getattr(args, "all_harnesses", False):
-        return _link_all_harnesses(client, args)
     if args.harness is None:
         return _link_places(client, args)
     from .cad_link import Drawing
@@ -423,6 +421,10 @@ def _link(client: Any, args: argparse.Namespace) -> int:
                             except SolidCraftError as failure:
                                 say(f"Not drawn: {failure}")
                             redraw = False
+                            drawn_rev = cad.revision(drawing.document)
+                            if drawn_rev != revision:
+                                body = read()
+                                revision, due, pending_follow = drawn_rev, True, False
                 now = cad.revision(drawing.document)
                 now_t = time.monotonic()
                 if now != revision:
@@ -471,112 +473,6 @@ def _link(client: Any, args: argparse.Namespace) -> int:
             except OSError as failure:
                 # No answer, or a slow one: Prism may be restarting, or the machine busy.
                 if args.once:
-                    raise
-                say(f"Prism: {failure}")
-                sent = 0.0
-                time.sleep(3)
-            if args.once:
-                return 0
-            time.sleep(_LOOK_S)
-    except KeyboardInterrupt:
-        return 0
-    finally:
-        if cad is not None:
-            cad.close()
-
-
-def _link_all_harnesses(client: Any, args: argparse.Namespace) -> int:
-    """Keep every harness of a system in step with one SolidCraft design over a single MCP session."""
-    from .cad_link import Drawing
-    from .client import PrismError
-    from .solidcraft import SolidCraft, SolidCraftError, find
-
-    client.keep_connection()
-    cache = Path.home() / ".cache" / "prism" / "cad"
-    cache.mkdir(parents=True, exist_ok=True)
-    cad = design = None
-    drawings: dict[str, Drawing] = {}
-    wanted = (args.design,) if args.design else ()
-    said, revision, sent, asked, etag, view, layout = "", None, 0.0, 0.0, None, None, {}
-    last_change, pending_follow = 0.0, False
-
-    def say(text: str) -> None:
-        nonlocal said
-        if text != said:
-            print(text, file=sys.stderr, flush=True)
-            said = text
-
-    def sync_all(*, follow: bool) -> None:
-        assert cad is not None and design is not None
-        state = cad.inspect(design["document_id"], sketches=True)
-        if follow and view is not None and not args.read_only:
-            if not any(d.busy() for d in drawings.values()):
-                for hid, drawing in drawings.items():
-                    for line in drawing.follow(view, layout, state=state):
-                        say(f"{design['name']}: {line}")
-                state = cad.inspect(design["document_id"], sketches=True)
-        for hid, drawing in drawings.items():
-            body = {"tool": "solidcraft", "design": {"id": design.get("path") or design["document_id"], "name": design["name"]},
-                    **drawing.read(state=state)}
-            client.put_harness_cad(args.system, hid, body=body)
-
-    try:
-        while True:
-            try:
-                if cad is None:
-                    cad = SolidCraft([find(), "mcp", "--compact", "--allow-path", str(cache)])
-                    design = _design(cad, wanted)
-                    wanted = tuple(filter(None, (design.get("path"), design["document_id"])))
-                    drawings, revision, etag, view, pending_follow = {}, None, None, None, False
-                due = time.monotonic() - sent >= 3 or not sent
-                if (due or time.monotonic() - asked >= _ASK_S):
-                    asked = time.monotonic()
-                    system = client.get_system_if_changed(args.system, etag)
-                    if system is not None:
-                        etag = system["etag"]
-                        layout = system["document"].get("layout") or {}
-                        view = client.get_system_view(args.system)
-                        hids = [h["id"] for h in view.get("harnesses") or []]
-                        drawings = {hid: drawings.get(hid) or Drawing(cad, design, args.system, hid, cache=cache) for hid in hids}
-                        if not args.read_only:
-                            state = cad.inspect(design["document_id"], sketches=True)
-                            for hid, drawing in drawings.items():
-                                if drawing.busy():
-                                    say(f"Waiting to draw: finish the sketch or component, or bring {design['name']} to the front")
-                                    continue
-                                body = {"tool": "solidcraft", "design": {"id": design.get("path") or design["document_id"], "name": design["name"]},
-                                        **drawing.read(state=state)}
-                                shape = client.put_harness_cad(args.system, hid, body=body).get("shape") or {}
-                                drawing.adopt(shape)
-                                for line in drawing.draw(view, layout, redraw=args.redraw, reshaped=shape.get("state") in ("proposed", "held")):
-                                    say(f"{design['name']}: {line}")
-                        sent = time.monotonic()
-                now = cad.revision(design["document_id"])
-                now_t = time.monotonic()
-                if now != revision:
-                    quiet_before = now_t - last_change >= _IDLE_RESET_S
-                    last_change = now_t
-                    if args.once or quiet_before:
-                        sync_all(follow=True)
-                        revision, sent, pending_follow = cad.revision(design["document_id"]), time.monotonic(), False
-                    else:
-                        pending_follow = True
-                elif pending_follow and now_t - last_change >= _DRAG_DEBOUNCE_S:
-                    sync_all(follow=True)
-                    revision, sent, pending_follow = cad.revision(design["document_id"]), time.monotonic(), False
-                elif due and drawings:
-                    sync_all(follow=False)
-                    sent = time.monotonic()
-            except SolidCraftError as failure:
-                if args.once:
-                    raise SystemExit(str(failure)) from failure
-                say(str(failure))
-                if cad is not None:
-                    cad.close()
-                cad = None
-                time.sleep(3)
-            except (PrismError, OSError) as failure:
-                if args.once or (isinstance(failure, PrismError) and failure.status in (401, 403, 404, 409, 422)):
                     raise
                 say(f"Prism: {failure}")
                 sent = 0.0
@@ -848,7 +744,6 @@ def register(commands: Any) -> None:
     link.add_argument("--read-only", action="store_true", help="only read the design; change nothing in SolidCraft")
     link.add_argument("--redraw", action="store_true", help="replace drawn bundles whose ends have changed in Prism")
     link.add_argument("--once", action="store_true", help="do it once and stop")
-    link.add_argument("--all-harnesses", action="store_true", help="sync all harnesses in one SolidCraft session")
     link.add_argument("--unlink", action="store_true", help="forget the linked design")
     add("delete", "Delete a system", _delete, write=True)
     add("mates", "List the parts a connector mates with", _mates, system=False).add_argument("component")
