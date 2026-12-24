@@ -91,15 +91,19 @@ export function Head({ type, name, of, mark, note, action, onDelete, deleteLabel
 
 /** A finding beside what it is about, which need not be named again. */
 export function shortly({ code, message }: Pick<ViewFinding, "code" | "message">): string {
-  if (code === "conn.part-unresolved") return message.replace(/( is not in the catalog): .*$/, "$1");
+  if (code === "conn.part-unresolved" || code === "harness.part-unresolved") return message.replace(/( is not in the catalog): .*$/, "$1");
   const text = code.startsWith("harness.") ? message.slice(message.indexOf(": ") + 1).trim() : message;
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/** Wrong because of what is joined to what, so said on the join too. Their keys end in the net. */
+const JOINING = ["electrical.ground", "electrical.voltage", "electrical.supply-on-signal", "electrical.outputs-joined", "electrical.pair-swapped"];
+const joins = ({ code, key }: ViewFinding, nets: ReadonlySet<string | null>) => JOINING.includes(code) && nets.has(`net:${key.slice(code.length + 1)}`);
+
 /** What is wrong with what is shown, the worst first. Notes stay in the list at the bottom of the page. */
-export function Issues({ findings, about, skip = [] }: { findings: readonly ViewFinding[]; /** Whether a finding's item is what the panel shows. */ about: (item: string) => boolean; /** Codes the panel says in another way. */ skip?: string[] }) {
+export function Issues({ findings, about, nets, skip = [] }: { findings: readonly ViewFinding[]; /** Whether a finding's item is what the panel shows. */ about: (item: string) => boolean; /** The nets it joins. */ nets?: ReadonlySet<string | null>; /** Codes the panel says in another way. */ skip?: string[] }) {
   const [all, setAll] = useState(false);
-  const own = findings.filter((f) => f.severity !== "info" && !f.accepted && !skip.includes(f.code) && f.items.some(about)).sort((a, b) => Number(b.severity === "error") - Number(a.severity === "error"));
+  const own = findings.filter((f) => f.severity !== "info" && !f.accepted && !skip.includes(f.code) && (f.items.some(about) || (nets && joins(f, nets)))).sort((a, b) => Number(b.severity === "error") - Number(a.severity === "error"));
   if (!own.length) return null;
   const shown = all || own.length === 3 ? own : own.slice(0, 2);
   return (

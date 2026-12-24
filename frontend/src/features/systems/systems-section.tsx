@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { WorkspaceSectionHeading } from "@/components/workspace/workspace-section-heading";
 import { formatDate } from "@/lib/format-date";
@@ -62,7 +63,7 @@ export function SystemsSection({ folderById, canCreate }: SystemsSectionProps) {
         </div>
         {!data && !error ? <div className="flex justify-center p-10 text-muted-foreground"><Loader2 className="size-5 animate-spin" aria-label="Loading" /></div> : null}
         {data && systems.length === 0 ? (
-          <div className="p-10 text-center text-sm text-muted-foreground">No systems</div>
+          <div className="flex flex-col items-center gap-2 p-10 text-sm text-muted-foreground"><Boxes className="size-6" aria-hidden />No systems</div>
         ) : null}
         {groups.map(([path, rows]) => (
           <div key={path}>
@@ -128,8 +129,10 @@ function NewSystemDialog({ folderById, open, onOpenChange }: { folderById: Reado
           <DialogHeader>
             <DialogTitle>New system</DialogTitle>
           </DialogHeader>
-          <Input autoFocus aria-label="Name" placeholder="Name" maxLength={120} value={name}
-            onChange={(event) => setName(event.target.value)} />
+          <div className="space-y-1.5">
+          <Label htmlFor="system-name">Name</Label>
+          <Input autoFocus id="system-name" maxLength={120} value={name} onChange={(event) => setName(event.target.value)} />
+          </div>
           {folders.length ? (
             <Select value={folder} onValueChange={setFolder}>
               <SelectTrigger className="w-full" aria-label="Folder"><SelectValue /></SelectTrigger>

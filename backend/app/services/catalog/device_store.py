@@ -229,8 +229,10 @@ def readiness(conn: Any, component_id: str, revision_id: str) -> dict[str, Any]:
     }
 
 
-def search(conn: Any, query: str, *, limit: int) -> list[dict[str, Any]]:
-    """Released parts whose released revision is a device with no errors, matching ``query``."""
+def search(conn: Any, query: str, *, limit: int, waiting: bool = False) -> list[dict[str, Any]]:
+    """Released parts whose released revision is a device with no errors, matching ``query``. With ``waiting``,
+    then the devices never released, which have no ``revisionId``: a system cannot take one yet.
+    """
     text = f"%{query.strip().lower()}%"
     rows = conn.execute(
         """
@@ -254,8 +256,21 @@ def search(conn: Any, query: str, *, limit: int) -> list[dict[str, Any]]:
         items.append({**mates.summary(dict(raw)), "revisionId": str(raw["released_revision_id"]),
                       "connectors": [c["name"] for c in row["interface"]["connectors"]]})
         if len(items) >= limit:
-            break
-    return items
+            return items
+    if not waiting:
+        return items
+    others = conn.execute(
+        """
+        SELECT c.id, r.name, r.mpn, r.manufacturer
+        FROM components c JOIN component_revisions r ON r.id = c.current_revision_id
+        WHERE c.is_active = 1 AND c.kind = 'device' AND c.released_revision_id = ''
+          AND (lower(r.name) LIKE %s OR lower(r.mpn) LIKE %s OR lower(r.manufacturer) LIKE %s
+               OR lower(coalesce(r.description, '')) LIKE %s)
+        ORDER BY lower(r.name), c.id LIMIT %s
+        """,
+        (text, text, text, text, limit - len(items)),
+    ).fetchall()
+    return items + [{**mates.summary(dict(raw)), "revisionId": None, "connectors": []} for raw in others]
 
 
 __all__ = ["catalog_findings", "ensure", "footprint_model", "outside", "placed", "readiness", "refresh", "release_errors",

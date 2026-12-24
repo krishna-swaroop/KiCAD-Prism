@@ -65,15 +65,17 @@ export function useSvgViewport(bounds: SvgBounds | null, options: SvgViewportOpt
   useEffect(() => {
     const element = host.current;
     if (!element) return;
-    const last = { w: 0, h: 0 };
+    const last = { w: 0, h: 0, page: "" };
     const observer = new ResizeObserver(([entry]) => {
       const { width: w, height: h } = entry.contentRect;
       const { camera: cam, fitRequest: fit } = current.current;
-      // What is on screen stays where it is; a panel opening only covers the edge it takes.
-      if (cam && last.w > 0 && last.h > 0) {
+      const page = `${window.innerWidth} ${window.innerHeight}`;
+      // What is on screen stays where it is; a panel opening only covers the edge it takes. A window made
+      // smaller or larger keeps the middle in the middle, and all of it in view until someone has moved it.
+      if (cam && last.w > 0 && last.h > 0 && page === last.page) {
         setMoved({ camera: { ...cam, cx: cam.cx + (w - last.w) / (2 * cam.zoom), cy: cam.cy + (h - last.h) / (2 * cam.zoom) }, fit });
       }
-      Object.assign(last, { w, h });
+      Object.assign(last, { w, h, page });
       setSize({ w, h });
     });
     observer.observe(element);

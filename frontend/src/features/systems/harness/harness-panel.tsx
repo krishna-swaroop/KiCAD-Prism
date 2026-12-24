@@ -132,7 +132,7 @@ export function HarnessPanel(props: Wired & {
           { label: "Lengths", done: bundles.filter((b) => !unsure(b)).length, of: bundles.length, onNext: unmeasured && onBundle ? () => onBundle(unmeasured.id) : undefined },
         ]} />
       </Figure>
-      <Issues findings={view.findings} skip={SAID} about={(item) => item === id} />
+      <Issues findings={view.findings} skip={SAID} about={(item) => item === id} nets={new Set(harness?.wires.map((w) => w.net))} />
       {lengths && harness?.bundles.length ? <Section title="Bundles" count={bundles.length}><BundleLengths harness={harness} bundles={harness.bundles} canEdit={canEdit} onSelect={(b) => onBundle?.(b)} onApply={onApply} /></Section> : null}
       <Section title="Links" count={own.links.length} action={canEdit ? (
         <span className="flex items-center gap-1">

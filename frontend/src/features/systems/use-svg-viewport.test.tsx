@@ -15,13 +15,14 @@ beforeEach(() => {
   menu.mockClear();
   vi.stubGlobal("ResizeObserver", class {
     constructor(private readonly tell: (entries: object[]) => void) {}
-    observe() { this.tell([{ contentRect: { width: 100, height: 100 } }]); }
+    observe() { resize = (width) => this.tell([{ contentRect: { width, height: 100 } }]); this.tell([{ contentRect: { width: 100, height: 100 } }]); }
     disconnect() {}
   });
   Element.prototype.setPointerCapture = () => {};
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+let resize: (width: number) => void;
 const host = () => screen.getByTestId("host");
 const view = () => host().dataset.view!.split(" ").map((n) => Math.round(Number(n)));
 /** jsdom's pointer events carry no position. */
@@ -71,4 +72,18 @@ it("zooms with the wheel, and goes up and down with Shift", () => {
   expect(view()).toEqual([20, 0, 100, 100]);
   fireEvent.wheel(host(), { deltaY: -20 });
   expect(view()[2]).toBeLessThan(100);
+});
+
+it("keeps the drawing in view when the window changes, and in place when a panel opens", () => {
+  render(<Drawing />);
+  act(() => resize(60));
+  expect(view()).toEqual([0, 0, 60, 100]);
+  vi.stubGlobal("innerWidth", 500);
+  act(() => resize(100));
+  expect(view()).toEqual([-20, 0, 100, 100]);
+  cleanup();
+  render(<Drawing />);
+  vi.stubGlobal("innerWidth", 400);
+  act(() => resize(50));
+  expect(view()).toEqual([0, -50, 100, 200]);
 });

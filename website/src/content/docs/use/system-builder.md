@@ -139,7 +139,8 @@ copy that others can refer to and build from.
 1. Select **Export revision**.
 2. Enter a label if you want one, then select **Export**.
 
-You can't export while the system has errors. Fix them, or accept them with a reason. Exporting again
+You can't export while the system has errors. The dialog lists them; select one to go
+to what it is about. Fix them, or accept them with a reason. Exporting again
 without a change does not make a new revision.
 
 ## Keep up with board changes
@@ -149,6 +150,7 @@ system shows **Updates** at the top. Open it to see which connectors, pins and n
 changed and which mates and links that affects. Select **Accept** to move to the new
 version, or **Not now** to stay where you are.
 
+To use another commit of a board, select the board and pick one under **Commit**.
 To stop watching one board, select it and turn off **Watch updates**.
 
 ## Use a system inside another

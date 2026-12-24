@@ -73,6 +73,14 @@ export function System3d({ systemId, document, view, state, below, selected, tra
   const harnesses = useMemo(() => (scene ? [...ownHarnesses(view.harnesses, shaping), ...packagedHarnesses(scene, homes)] : []), [scene, view, shaping, homes]);
   const made = useMemo(() => (scene ? sceneDescriptor(scene, own, changes, names, canEdit, cabled ? harnesses : [], homes) : null), [scene, own, changes, names, canEdit, cabled, harnesses, homes]);
   const unrouted = harnesses.flatMap((h) => (h.inside ? [] : h.bundles.filter((b) => b.run?.source !== "cad"))).length;
+  // The first with no path at all is held up by a connector with no position: its device is where that is put right.
+  const showUnrouted = () => {
+    const all = view.harnesses.flatMap((h) => h.bundles.flatMap((b) => (b.run?.source === "cad" ? [] : [{ h, b }])));
+    const next = all.find((u) => !u.b.run) ?? all[0];
+    if (!next) return;
+    const lost = next.b.run ? undefined : next.h.ends.find((e) => e.occ && !e.at);
+    onSelect(lost?.occ ?? `${next.h.id}/${next.b.id}`);
+  };
   const models = useMemo(() => new Map((scene?.items ?? []).flatMap((i) => { const model = changes.reshaped.get(i.path) ?? i.model; return model ? [[i.path, model] as const] : []; })), [scene, changes]);
   const drawn = useMemo(() => new Map([...own].map(([id, pose]) => [id, changes.moved.get(id) ?? pose])), [own, changes]);
   const lastSent = useRef<typeof made>(null);
@@ -211,7 +219,7 @@ export function System3d({ systemId, document, view, state, below, selected, tra
           </>
         ) : null}
         <span className="ml-auto flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-          {unrouted ? <span className="shrink-0">{`${unrouted} ${unrouted === 1 ? "bundle" : "bundles"} not routed`}</span> : null}
+          {unrouted ? <button type="button" className="shrink-0 hover:text-foreground hover:underline" onClick={showUnrouted}>{`${unrouted} ${unrouted === 1 ? "bundle" : "bundles"} not routed`}</button> : null}
           {loose.length ? <button type="button" className="shrink-0 hover:text-foreground hover:underline" onClick={() => onSelect(loose[0].path)}>{`${loose.length} not placed`}</button> : null}
           {failed ? <span className="shrink-0 text-destructive-text">{`${failed} ${failed === 1 ? "board" : "boards"} failed`}</span> : null}
           {scene && state.error ? <span role="alert" className="flex min-w-0 items-center gap-1.5 text-destructive-text"><span className="truncate" title={state.error}>Out of date</span><Button size="xs" variant="outline" onClick={() => void state.again()}>Retry</Button></span> : null}

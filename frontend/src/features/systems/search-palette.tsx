@@ -51,7 +51,7 @@ export function SearchPalette<T>({ title, placeholder, open, onOpenChange, query
       <DialogContent className="top-[12vh] translate-y-0 gap-0 p-0 sm:max-w-lg [&>button]:right-6 [&>button]:top-[22px]" aria-describedby={undefined}>
         <DialogTitle className="sr-only">{title}</DialogTitle>
         <div className="border-b p-3">
-          <Input autoFocus className="pr-9" aria-label="Search" placeholder={placeholder} value={query} maxLength={200}
+          <Input autoFocus onFocus={(event) => event.target.select()} className="pr-9" aria-label="Search" placeholder={placeholder} value={query} maxLength={200}
             onChange={(event) => { onQuery(event.target.value); setActiveIndex(0); setEntered(false); }}
             onKeyDown={(event) => {
               if (event.key === "Enter" && stale) { event.preventDefault(); setEntered(true); return; }

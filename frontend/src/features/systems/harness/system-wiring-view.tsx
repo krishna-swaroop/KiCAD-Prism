@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CircleDashed, LayoutGrid, Plug } from "lucide-react";
+import { Cable, CircleDashed, LayoutGrid, Plug } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { useHotkeys } from "@/hooks/use-hotkeys";
@@ -53,7 +53,9 @@ export function SystemWiringView({ tab, bom, reading, source, document, model, p
           ) : null}
         </div>
       </HarnessBar>
-      {tab === "parts" ? <PartsTable lines={bom} reading={reading} names={new Map(harnesses.map((h) => [h.id, h.name]))} onOpen={(harness, ids) => { if (harness) onOpen(harness, ids); else onSelect(ids); }} /> : <SystemWiring document={document} model={model} pins={pins} selected={selected} lit={lit} missing={missing} patching={patching} canEdit={canEdit} fitRequest={fitRequest} reveal={reveal} place={source.systemId} cancelled={cancelled}
+      {tab === "parts" ? <PartsTable lines={bom} reading={reading} names={new Map(harnesses.map((h) => [h.id, h.name]))} onOpen={(harness, ids) => { if (harness) onOpen(harness, ids); else onSelect(ids); }} /> : !model.cards.length && !reading ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-muted-foreground"><Cable className="size-6" aria-hidden />No links yet</div>
+      ) : <SystemWiring document={document} model={model} pins={pins} selected={selected} lit={lit} missing={missing} patching={patching} canEdit={canEdit} fitRequest={fitRequest} reveal={reveal} place={source.systemId} cancelled={cancelled}
         onSelect={onSelect} onOpen={onOpen} onPatched={() => setHeld(null)} onApply={onApply} onFit={onFit} />}
     </div>
   );

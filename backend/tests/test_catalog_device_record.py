@@ -140,11 +140,14 @@ class DeviceStoreTests(unittest.TestCase):
     def test_it_is_reviewed_and_released_without_a_symbol_and_never_reaches_kicad(self) -> None:
         device = self.make("WHEEL", connector())
         self.assertEqual((device["kind"], device["missing_assets"], device["interface"]["connectors"][0]["name"]), ("device", [], "J1"))
+        self.assertEqual(self.service.part_relations.search_devices(self.token, limit=5), [])
+        (waiting,) = self.service.part_relations.search_devices(self.token, limit=5, waiting=True)
+        self.assertEqual((waiting["componentId"], waiting["revisionId"]), (device["id"], None))
         released = self.release(device)
         self.assertEqual(released["release_status"], "released")
         self.assertFalse(released["place_enabled"])
         (found,) = self.service.part_relations.search_devices(self.token, limit=5)
-        self.assertEqual((found["componentId"], found["connectors"]), (device["id"], ["J1"]))
+        self.assertEqual((found["componentId"], found["revisionId"], found["connectors"]), (device["id"], released["revision_id"], ["J1"]))
 
         listed = {kind: [c["id"] for c in self.service.list_components(query=self.token, kind=kind)["items"]] for kind in ("part", "device", None)}
         self.assertEqual(listed, {"part": [], "device": [device["id"]], None: [device["id"]]})

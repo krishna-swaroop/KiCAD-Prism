@@ -19,7 +19,7 @@ export function findPlaces(document: SystemDocument, view: Pick<SystemView, "occ
     const ranks = names.flatMap((n) => { const w = words(n ?? ""); return w === asked ? [0] : w.startsWith(asked) ? [1] : ` ${w}`.includes(` ${asked}`) ? [2] : []; });
     if (ranks.length) found.push({ rank: Math.min(...ranks), place });
   };
-  for (const o of view.occurrences) offer({ id: o.id, label: o.name, about: `${o.connectors.length} connectors`, kind: UNIT[o.kind] }, [o.name]);
+  for (const o of view.occurrences) offer({ id: o.id, label: o.name, about: o.connectors.length === 1 ? "1 connector" : `${o.connectors.length} connectors`, kind: UNIT[o.kind] }, [o.name]);
   for (const c of document.connections ?? []) offer({ id: c.id, label: connectionName(c.id), about: `${endName(document, c.a)} – ${endName(document, c.b)}`, kind: c.kind === "mate" ? "Mate" : "Link" }, [connectionName(c.id)]);
   for (const o of view.occurrences) for (const c of o.connectors) offer({ id: connectorKey(o.id, c.name), label: c.name, about: o.name, kind: "Connector" }, [c.name, `${o.name} ${c.name}`]);
   for (const p of document.patches ?? []) offer({ id: p.id, label: p.name, about: `${p.pinCount} pins`, kind: "Patch connector" }, [p.name]);

@@ -67,7 +67,7 @@ def search(role: Role, query: str = "", *, system: Optional[str] = None, limit: 
         from app.services.component_catalog_service import catalog_service
 
         def search_devices(q: str, n: int) -> list[dict[str, Any]]:
-            return catalog_service.part_relations.search_devices(q, limit=n)
+            return catalog_service.part_relations.search_devices(q, limit=n, waiting=True)
 
     with connect() as conn:
         projects = _projects(conn, role, query, limit)
@@ -78,9 +78,10 @@ def search(role: Role, query: str = "", *, system: Optional[str] = None, limit: 
         items.append({"kind": "board", "name": row["label"], "detail": commit[:12] if commit else None,
                       "source": {"projectId": row["id"], "commit": commit} if commit else None})
     for device in search_devices(query, limit) if devices else []:
+        released = bool(device["revisionId"])  # one that is not is listed, not placeable
         items.append({"kind": "device", "name": device["name"] or device["mpn"],
-                      "detail": " · ".join(x for x in (device.get("manufacturer"), device.get("mpn")) if x) or None,
-                      "source": {"componentId": device["componentId"], "revisionId": device["revisionId"]}})
+                      "detail": " · ".join(x for x in (device.get("manufacturer"), device.get("mpn")) if x) or None if released else "not released",
+                      "source": {"componentId": device["componentId"], "revisionId": device["revisionId"]} if released else None})
     for row in revisions:
         if row["number"] is None:  # never exported: listed, not placeable (source null)
             items.append({"kind": "package", "name": row["name"], "detail": "no revision", "source": None})

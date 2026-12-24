@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Loader2, Package } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -30,7 +31,7 @@ export function PartsTable({ lines, reading = false, names, selected = [], onOpe
   // With the last one chosen the filter ends, and does not come back by itself.
   if (open && !lacking) setOpen(false);
   const only = open && lacking > 0;
-  if (!lines.length) return <p className="p-6 text-center text-sm text-muted-foreground">{reading ? "Reading boards" : "No parts yet"}</p>;
+  if (!lines.length) return <div className="flex flex-col items-center gap-2 p-10 text-sm text-muted-foreground">{reading ? <Loader2 className="size-6 animate-spin" aria-hidden /> : <Package className="size-6" aria-hidden />}{reading ? "Reading boards" : "No parts yet"}</div>;
   return (
     <div className="min-h-0 flex-1 overflow-auto">
       <table className="w-full text-xs" aria-label="Parts">

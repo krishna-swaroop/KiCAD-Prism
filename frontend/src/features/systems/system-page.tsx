@@ -370,6 +370,12 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
     const laid = item && (view.harnesses.find((h) => h.id === first)?.bundles.some((b) => b.id === item) || item.startsWith("bp"));
     change({ ...also, harness: first, view: null, select: item ? id : null, ...(laid ? { hview: "layout" } : harnessTab(params.get("hview")) === "parts" ? { hview: null } : {}) });
   };
+  /** What a problem is about: its net, else the thing itself. */
+  const showItems = (items: string[]) => {
+    const net = findingTrace(items);
+    const subject = net ? null : subjectOf(document, items);
+    if (net) follow(net); else if (subject) show(subject);
+  };
   const newHarness = (links: Stretch[] | null) => { if (links) createHarness(harnessName(document), links); else setCreating(true); };
   const resetRoutes = (ids: string[]) => copy.apply([{ op: "set-layout", items: Object.fromEntries(ids.map((id) => [id, null])) }]);
   const body = document.bodies?.find((b) => b.id === selected);
@@ -496,7 +502,7 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
               onPick={(id, start) => setParams((now) => { const next = start === undefined ? new URLSearchParams(now) : withTrace(now, start && { start, through: [] }); next.delete("on"); if (id) next.set("select", id); else next.delete("select"); return next; }, { replace: start === undefined || (start === null && !request) })} onApply={copy.apply} />
           )}</Kept>
           </div>
-          <ProblemsPanel of={harness?.name} findings={harness ? view.findings.filter((f) => f.items.some((i) => i.split("/")[0] === harness.id)) : view.findings} canEdit={canEdit} onShow={(items) => { const net = findingTrace(items); if (net) { follow(net); return; } const subject = subjectOf(document, items); if (subject) show(subject); }} onApply={copy.apply} />
+          <ProblemsPanel of={harness?.name} findings={harness ? view.findings.filter((f) => f.items.some((i) => i.split("/")[0] === harness.id)) : view.findings} canEdit={canEdit} onShow={showItems} onApply={copy.apply} />
         </div>
         <ResizablePanel side="right" storageKey="prism.system.rail" defaultWidth={340} minWidth={280} maxWidth={640} aria-label="Selection"
           className="bg-card">
@@ -534,7 +540,7 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
       <ChangeReview open={reviewing} onOpenChange={setReviewing} changes={changes} canEdit={canEdit}
         onAccept={(change) => copy.apply([change.accept])} onSelect={show} />
       {creating ? <NewHarnessDialog document={document} occurrences={view.occurrences} onOpenChange={setCreating} onCreate={createHarness} /> : null}
-      {exporting ? <ExportDialog record={record} onOpenChange={setExporting} /> : null}
+      {exporting ? <ExportDialog record={record} errors={view.findings.filter((f) => f.severity === "error" && !f.accepted)} onShow={showItems} onOpenChange={setExporting} /> : null}
     </div>
   );
 }

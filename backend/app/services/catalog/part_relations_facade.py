@@ -149,11 +149,11 @@ class CatalogPartRelationsFacade:
                     change_summary=change_summary, expected_revision_id=expected_revision_id):
                 conn.commit()
 
-    def search_devices(self, query: str, *, limit: int) -> list[dict[str, Any]]:
-        """Released devices, and parts whose symbol describes one, with no interface errors."""
+    def search_devices(self, query: str, *, limit: int, waiting: bool = False) -> list[dict[str, Any]]:
+        """Released devices, and parts whose symbol describes one, with no interface errors. ``waiting`` adds those never released."""
         self._initialize()
         with self._connect() as conn:
-            items = device_store.search(conn, query, limit=limit)
+            items = device_store.search(conn, query, limit=limit, waiting=waiting)
             conn.commit()
             return items
 

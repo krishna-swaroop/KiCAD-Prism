@@ -550,6 +550,10 @@ class SystemStoreTests(StoreCase):
         self.assertEqual(offered("admin"), ["open", "secret", "Hidden", "Inner", "Outer"])
         self.assertEqual(offered("designer"), ["open", "Inner", "Outer"])
         self.assertEqual(offered("designer", inner["id"]), ["open"])
+        units = [{"componentId": c, "revisionId": r, "name": c, "mpn": "", "manufacturer": ""} for c, r in (("Fan", "r1"), ("Pump", None))]
+        found = addables.search("admin", connect=self.schema.connection, read_tip=lambda project: COMMIT_A, search_devices=lambda q, n: units)
+        self.assertEqual([(i["name"], i["detail"], i["source"]) for i in found if i["kind"] == "device"],
+                         [("Fan", None, {"componentId": "Fan", "revisionId": "r1"}), ("Pump", "not released", None)])
 
     # -- nesting
 

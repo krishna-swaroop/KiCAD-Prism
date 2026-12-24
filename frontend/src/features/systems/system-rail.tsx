@@ -11,6 +11,7 @@ import {
   connectionName, connectorKey, listRevisions, nextId, usedIds, when,
   type ConnectionEnd, type Op, type Stretch, type SystemDocument, type SystemRecord, type SystemView, type TraceStart, type ViewConnector, type ViewOccurrence,
 } from "./api";
+import { CommitField } from "./commit-field";
 import { ConnectorPins, PinMap } from "./pin-map";
 import { Figure, Progress, Way, type Leg, type Stop } from "./rail-figures";
 import { Between, Fact, Folded, Head, Issues, Item, Row, Section, Title, type PanelType } from "./rail-parts";
@@ -168,6 +169,7 @@ export function SheetManyPanel({ document, ids, canEdit, onSelect, onDelete, ...
 export function sourceUrl({ source }: Pick<ViewOccurrence, "source">): string | null {
   if (source.projectId) return `/project/${encodeURIComponent(source.projectId)}`;
   if (source.systemId) return `/system/${encodeURIComponent(source.systemId)}`;
+  if (source.componentId) return `/?section=library-manager&libraryView=devices&component=${encodeURIComponent(source.componentId)}&componentTab=connectors`;
   return null;
 }
 
@@ -208,7 +210,7 @@ function BlockPanel({ board, ...props }: RailProps & { board: ViewOccurrence }) 
         return used.length ? <Folded title={`Free ${word}`} count={free.length}>{list}</Folded> : <Section title={`Free ${word}`} count={free.length}>{list}</Section>;
       })() : null}
       <Section title="Source">
-        {commit ? <Fact label="Commit"><span className="font-mono">{commit.slice(0, 7)}</span></Fact> : null}
+        {commit ? <CommitField id={board.id} projectId={board.source.projectId} commit={commit} canEdit={canEdit} onApply={onApply} /> : null}
         {revision !== undefined ? <Fact label="Revision">{revision}</Fact> : null}
         {board.kind !== "device" ? (
           <Row label="Watch updates">
@@ -333,7 +335,7 @@ function ConnectionPanel(props: RailProps & { id: string }) {
     <>
       <Head type={mate ? "mate" : "link"} name={connectionName(id)} of={{ word: "in", name: record.name, onSelect: () => onSelect(null) }} note={connection.testOnly ? "Test only" : undefined} onDelete={canEdit ? () => onDelete(id) : undefined} />
       <Figure><Way stops={stops} legs={legs} /></Figure>
-      <Issues findings={view.findings} about={(item) => item === id} />
+      <Issues findings={view.findings} about={(item) => item === id} nets={new Set(connection.pins.map((p) => p.net))} />
       {connection.status === "pending" && !connection.pins.length && !connection.unpaired.length ? null : (
         <Section title="Pins">
           <PinMap connection={connection} names={names} canEdit={canEdit} onMap={(mapping) => onApply([{ op: "set-mapping", id, mapping }])}

@@ -137,7 +137,7 @@ function WiresPanel({ view, harness, wires, canEdit, onSelect, onApply, onTrace,
           }]} />
         </Figure>
       ) : null}
-      <Issues findings={view.findings} about={(item) => ids.some((id) => item === `${harness.id}/${id}`)} />
+      <Issues findings={view.findings} about={(item) => ids.some((id) => item === `${harness.id}/${id}`)} nets={new Set(wires.map((w) => w.net))} />
       <Section title={one ? "Wire" : "All of them"} action={canEdit ? <AddMenu label="Add to the wire" choices={Object.keys(EXTRA).filter((key) => !has(key) && (key !== "note" || one)).map((key) => ({ key, name: EXTRA[key] }))} onAdd={add} /> : null}>
         <NumberField label="Gauge" unit="AWG" whole min={-3} max={50} missing="No gauge" value={field("awg").value} mixed={field("awg").mixed || (gauge.mixed && field("awg").value === undefined)} inherited={gauge.value?.toString()} disabled={!canEdit} onSave={(awg) => set({ awg })} />
         <ColourField label="Colour" {...field("color")} disabled={!canEdit} onSave={(color) => set({ color })} />
