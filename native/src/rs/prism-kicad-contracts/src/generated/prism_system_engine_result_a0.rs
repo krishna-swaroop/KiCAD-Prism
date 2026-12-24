@@ -1079,6 +1079,112 @@ pub struct SystemBounds {
     #[serde(rename = "maxMm")]
     pub max_mm: [f64; 3usize],
 }
+///A wire, twist or cable in a bundle's cross section.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A wire, twist or cable in a bundle's cross section.",
+///  "type": "object",
+///  "required": [
+///    "d",
+///    "id",
+///    "x",
+///    "y"
+///  ],
+///  "properties": {
+///    "d": {
+///      "description": "Its diameter, mm.",
+///      "type": "number"
+///    },
+///    "id": {
+///      "description": "The wire's or cable's id.",
+///      "type": "string"
+///    },
+///    "x": {
+///      "description": "Its middle from the bundle's, mm.",
+///      "type": "number"
+///    },
+///    "y": {
+///      "description": "Its middle from the bundle's, square to `x`, mm.",
+///      "type": "number"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemBundleMember {
+    ///The wire's or cable's id.
+    pub id: ::std::string::String,
+    ///Its middle from the bundle's, mm.
+    pub x: f64,
+    ///Its middle from the bundle's, square to `x`, mm.
+    pub y: f64,
+    ///Its diameter, mm.
+    pub d: f64,
+}
+///A bundle in 3D.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A bundle in 3D.",
+///  "type": "object",
+///  "required": [
+///    "diameterMm",
+///    "points",
+///    "section",
+///    "source"
+///  ],
+///  "properties": {
+///    "diameterMm": {
+///      "description": "The diameter to draw it at, mm; sizes nobody gave are guessed.",
+///      "type": "number"
+///    },
+///    "points": {
+///      "description": "Points along it, mm, in the frame of the system. Order: from its `a` end.",
+///      "type": "array",
+///      "items": {
+///        "type": "array",
+///        "items": {
+///          "type": "number"
+///        }
+///      }
+///    },
+///    "section": {
+///      "description": "What runs in it, by its cross section. Order: largest first.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemBundleMember"
+///      }
+///    },
+///    "source": {
+///      "description": "What says so.",
+///      "$ref": "#/$defs/SystemRunSource"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemBundleRun {
+    ///Points along it, mm, in the frame of the system. Order: from its `a` end.
+    pub points: ::std::vec::Vec<::std::vec::Vec<f64>>,
+    ///What says so.
+    pub source: SystemRunSource,
+    ///The diameter to draw it at, mm; sizes nobody gave are guessed.
+    #[serde(rename = "diameterMm")]
+    pub diameter_mm: f64,
+    ///What runs in it, by its cross section. Order: largest first.
+    pub section: ::std::vec::Vec<SystemBundleMember>,
+}
 ///A cable or twisted group.
 ///
 /// <details><summary>JSON schema</summary>
@@ -1524,7 +1630,8 @@ pub struct SystemCadShape {
 ///    "from",
 ///    "id",
 ///    "kept",
-///    "lengthMm"
+///    "lengthMm",
+///    "path"
 ///  ],
 ///  "properties": {
 ///    "a": {
@@ -1574,6 +1681,23 @@ pub struct SystemCadShape {
 ///          "type": "null"
 ///        }
 ///      ]
+///    },
+///    "path": {
+///      "description": "Where it runs, mm. Order: from its `a` end; null while part of it is as Prism drew it, or the tool does not tell.",
+///      "oneOf": [
+///        {
+///          "type": "array",
+///          "items": {
+///            "type": "array",
+///            "items": {
+///              "type": "number"
+///            }
+///          }
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
 ///    }
 ///  },
 ///  "additionalProperties": false
@@ -1596,6 +1720,8 @@ pub struct SystemCadShaped {
     pub from: ::std::vec::Vec<SystemCadPortion>,
     ///The curves it runs along. Order: along the bundle's parts.
     pub curves: ::std::vec::Vec<::std::string::String>,
+    ///Where it runs, mm. Order: from its `a` end; null while part of it is as Prism drew it, or the tool does not tell.
+    pub path: ::std::option::Option<::std::vec::Vec<::std::vec::Vec<f64>>>,
     ///Whether it joins the same connectors as the bundle in Prism.
     pub kept: bool,
 }
@@ -3293,6 +3419,7 @@ pub struct SystemHarnessBomLine {
 ///    "diameterMm",
 ///    "id",
 ///    "minBendMm",
+///    "run",
 ///    "wires"
 ///  ],
 ///  "properties": {
@@ -3353,6 +3480,17 @@ pub struct SystemHarnessBomLine {
 ///        }
 ///      ]
 ///    },
+///    "run": {
+///      "description": "Where it runs in 3D; null while a connector it joins has no place.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemBundleRun"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
 ///    "wires": {
 ///      "description": "The ids of the wires in it, in document order.",
 ///      "type": "array",
@@ -3400,6 +3538,8 @@ pub struct SystemHarnessBundle {
     ///Its least bend radius, mm; null without a diameter or a bend ratio.
     #[serde(rename = "minBendMm")]
     pub min_bend_mm: ::std::option::Option<f64>,
+    ///Where it runs in 3D; null while a connector it joins has no place.
+    pub run: ::std::option::Option<SystemBundleRun>,
 }
 ///What a cavity takes instead of the choice by size. An absent field follows the choice.
 ///
@@ -4305,6 +4445,64 @@ pub struct SystemHarnessPin {
     ///The plug's MPN; null when it has a wire or no plug is chosen.
     pub plug: ::std::option::Option<::std::string::String>,
 }
+///The body of a harness's connector: about as big as what it mates needs, not a maker's drawing.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "The body of a harness's connector: about as big as what it mates needs, not a maker's drawing.",
+///  "type": "object",
+///  "required": [
+///    "atMm",
+///    "key",
+///    "sizeMm"
+///  ],
+///  "properties": {
+///    "atMm": {
+///      "description": "The middle of its mating face, mm, in the frame of the system. Order: x, y, z.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      },
+///      "maxItems": 3,
+///      "minItems": 3
+///    },
+///    "key": {
+///      "description": "The unit direction along its rows, towards pin 1. Order: x, y, z.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      },
+///      "maxItems": 3,
+///      "minItems": 3
+///    },
+///    "sizeMm": {
+///      "description": "Its size, mm. Order: along its rows, across them, and out of the connector it mates.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      },
+///      "maxItems": 3,
+///      "minItems": 3
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemHousing {
+    ///The middle of its mating face, mm, in the frame of the system. Order: x, y, z.
+    #[serde(rename = "atMm")]
+    pub at_mm: [f64; 3usize],
+    ///The unit direction along its rows, towards pin 1. Order: x, y, z.
+    pub key: [f64; 3usize],
+    ///Its size, mm. Order: along its rows, across them, and out of the connector it mates.
+    #[serde(rename = "sizeMm")]
+    pub size_mm: [f64; 3usize],
+}
 ///A catalog import that resolves a finding.
 ///
 /// <details><summary>JSON schema</summary>
@@ -4567,7 +4765,8 @@ pub struct SystemLocalNet {
 ///  "enum": [
 ///    "geometry",
 ///    "pin-map",
-///    "system"
+///    "system",
+///    "wires"
 ///  ]
 ///}
 /// ```
@@ -4591,6 +4790,8 @@ pub enum SystemMappingBasis {
     PinMap,
     #[serde(rename = "system")]
     System,
+    #[serde(rename = "wires")]
+    Wires,
 }
 impl ::std::fmt::Display for SystemMappingBasis {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -4598,6 +4799,7 @@ impl ::std::fmt::Display for SystemMappingBasis {
             Self::Geometry => f.write_str("geometry"),
             Self::PinMap => f.write_str("pin-map"),
             Self::System => f.write_str("system"),
+            Self::Wires => f.write_str("wires"),
         }
     }
 }
@@ -4608,6 +4810,7 @@ impl ::std::str::FromStr for SystemMappingBasis {
             "geometry" => Ok(Self::Geometry),
             "pin-map" => Ok(Self::PinMap),
             "system" => Ok(Self::System),
+            "wires" => Ok(Self::Wires),
             _ => Err("invalid value".into()),
         }
     }
@@ -6714,6 +6917,79 @@ pub struct SystemRevisionResult {
     ///Empty when the revision can be made; pending, errors, cycle, in that order.
     pub blockers: ::std::vec::Vec<SystemRevisionBlocker>,
 }
+///What says where a bundle runs.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "What says where a bundle runs.",
+///  "type": "string",
+///  "enum": [
+///    "cad",
+///    "estimated"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemRunSource {
+    #[serde(rename = "cad")]
+    Cad,
+    #[serde(rename = "estimated")]
+    Estimated,
+}
+impl ::std::fmt::Display for SystemRunSource {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Cad => f.write_str("cad"),
+            Self::Estimated => f.write_str("estimated"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemRunSource {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "cad" => Ok(Self::Cad),
+            "estimated" => Ok(Self::Estimated),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemRunSource {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemRunSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemRunSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 ///A feed-through on a connector that wears in its place.
 ///
 /// <details><summary>JSON schema</summary>
@@ -6760,6 +7036,10 @@ impl ::std::default::Default for SystemSaver {
 ///    "source"
 ///  ],
 ///  "properties": {
+///    "housing": {
+///      "description": "The mating part on it, for the end of a harness.",
+///      "$ref": "#/$defs/SystemHousing"
+///    },
 ///    "normal": {
 ///      "description": "The unit direction out of its mating face. Order: x, y, z.",
 ///      "type": "array",
@@ -6768,6 +7048,10 @@ impl ::std::default::Default for SystemSaver {
 ///      },
 ///      "maxItems": 3,
 ///      "minItems": 3
+///    },
+///    "pins": {
+///      "description": "Where each wired contact comes to the mating face, mm; absent when not known. Keys: pin numbers. Order: x, y, z.",
+///      "$ref": "#/$defs/RecordArrayFloat64"
 ///    },
 ///    "pointMm": {
 ///      "description": "The middle of its mating face, mm, in the frame of the system. Order: x, y, z.",
@@ -6797,6 +7081,12 @@ pub struct SystemSeat {
     pub normal: [f64; 3usize],
     ///What says so.
     pub source: SystemSeatSource,
+    ///Where each wired contact comes to the mating face, mm; absent when not known. Keys: pin numbers. Order: x, y, z.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub pins: ::std::option::Option<RecordArrayFloat64>,
+    ///The mating part on it, for the end of a harness.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub housing: ::std::option::Option<SystemHousing>,
 }
 ///What says where a connector is.
 ///
@@ -6809,6 +7099,7 @@ pub struct SystemSeat {
 ///  "enum": [
 ///    "catalog",
 ///    "marked",
+///    "body",
 ///    "pads"
 ///  ]
 ///}
@@ -6831,6 +7122,8 @@ pub enum SystemSeatSource {
     Catalog,
     #[serde(rename = "marked")]
     Marked,
+    #[serde(rename = "body")]
+    Body,
     #[serde(rename = "pads")]
     Pads,
 }
@@ -6839,6 +7132,7 @@ impl ::std::fmt::Display for SystemSeatSource {
         match *self {
             Self::Catalog => f.write_str("catalog"),
             Self::Marked => f.write_str("marked"),
+            Self::Body => f.write_str("body"),
             Self::Pads => f.write_str("pads"),
         }
     }
@@ -6849,6 +7143,7 @@ impl ::std::str::FromStr for SystemSeatSource {
         match value {
             "catalog" => Ok(Self::Catalog),
             "marked" => Ok(Self::Marked),
+            "body" => Ok(Self::Body),
             "pads" => Ok(Self::Pads),
             _ => Err("invalid value".into()),
         }

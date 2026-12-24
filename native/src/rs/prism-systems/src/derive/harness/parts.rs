@@ -152,7 +152,9 @@ pub(super) fn end_out(
         .into_iter()
         .map(|number| {
             let pin = connector.and_then(|c| c.pin(&number));
-            let wires = by_cavity.get(number.as_str()).map_or(&[][..], Vec::as_slice);
+            let wires = by_cavity
+                .get(number.as_str())
+                .map_or(&[][..], Vec::as_slice);
             let used = place.is_some_and(|(occ, conn)| {
                 shared.cavities.contains_key(&(occ, conn, number.as_str()))
             });
@@ -163,9 +165,7 @@ pub(super) fn end_out(
                     patch.and_then(|p| crate::derive::patches::signal(work.cx, p, &number))
                 }),
                 reserved: pin.is_some_and(is_reserved),
-                contact: fitted
-                    .then(|| contact(work, end, &number, wires))
-                    .flatten(),
+                contact: fitted.then(|| contact(work, end, &number, wires)).flatten(),
                 seal: fitted.then(|| seal(work, end, &number, wires)).flatten(),
                 plug: end.plug.clone().filter(|_| !fitted && !used && owns),
                 wires: wires.iter().map(|w| w.id.clone()).collect(),

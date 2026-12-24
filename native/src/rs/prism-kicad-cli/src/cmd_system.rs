@@ -304,7 +304,8 @@ fn spawn_workers(
             let out = Arc::clone(&out);
             std::thread::spawn(move || {
                 while let Ok(job) = rx.lock().unwrap_or_else(|e| e.into_inner()).recv() {
-                    if write_run_reply(&out, job.request.get(), Some(&job.req_id), &cache).is_err() {
+                    if write_run_reply(&out, job.request.get(), Some(&job.req_id), &cache).is_err()
+                    {
                         break;
                     }
                 }
@@ -402,7 +403,11 @@ pub fn serve() -> u8 {
         BOARD_CACHE_MAX_BYTES,
     )));
     let (tx, rx) = mpsc::channel::<RunJob>();
-    let workers = spawn_workers(Arc::new(Mutex::new(rx)), Arc::clone(&cache), Arc::clone(&out));
+    let workers = spawn_workers(
+        Arc::new(Mutex::new(rx)),
+        Arc::clone(&cache),
+        Arc::clone(&out),
+    );
     let mut line = String::new();
     let mut status = 0u8;
     loop {
@@ -438,8 +443,10 @@ mod tests {
         let req_1 = json!(1);
         write_run_reply_with(&out, Some(&req_1), || panic!("boom")).unwrap();
         let req_2 = json!(2);
-        write_run_reply_with(&out, Some(&req_2), || Ok(json!({ "result": { "ok": true } })))
-            .unwrap();
+        write_run_reply_with(&out, Some(&req_2), || {
+            Ok(json!({ "result": { "ok": true } }))
+        })
+        .unwrap();
         let bytes = out.into_inner().unwrap().into_inner().unwrap();
         let text = String::from_utf8(bytes).unwrap();
         let lines: Vec<Value> = text

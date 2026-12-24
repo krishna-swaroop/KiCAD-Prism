@@ -254,14 +254,8 @@ pub fn interface_diff(before: &[Connector], after: &[Connector]) -> InterfaceDif
     let new: BTreeSet<&str> = new_map.keys().copied().collect();
     let joined = [joins(before), joins(after)];
     InterfaceDiff {
-        connectors_added: new
-            .difference(&old)
-            .map(|n| (*n).to_owned())
-            .collect(),
-        connectors_removed: old
-            .difference(&new)
-            .map(|n| (*n).to_owned())
-            .collect(),
+        connectors_added: new.difference(&old).map(|n| (*n).to_owned()).collect(),
+        connectors_removed: old.difference(&new).map(|n| (*n).to_owned()).collect(),
         connectors_changed: old
             .intersection(&new)
             .filter_map(|n| connector_change(old_map[n], new_map[n], &joined))
@@ -359,7 +353,12 @@ pub fn review(document: &Document, sources: &Sources, occurrence: Option<&str>) 
         }
         let mut after_candidates = candidates.clone();
         after_candidates.remove(occ_id);
-        let after = derive(&candidate_doc, &after_interfaces, sources, &after_candidates);
+        let after = derive(
+            &candidate_doc,
+            &after_interfaces,
+            sources,
+            &after_candidates,
+        );
         let source = after_interfaces.get(occ_id.as_str());
         let empty = Vec::new();
         let old = interfaces

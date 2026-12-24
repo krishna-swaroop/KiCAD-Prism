@@ -30,7 +30,11 @@ fn sides(
 }
 
 /// The names of the nets a link pin joins.
-fn nets(cx: &Context<'_>, links: &HashMap<&str, &Connection>, on: &PatchPin) -> [Option<String>; 2] {
+fn nets(
+    cx: &Context<'_>,
+    links: &HashMap<&str, &Connection>,
+    on: &PatchPin,
+) -> [Option<String>; 2] {
     sides(cx, links, on, |pin| {
         let net = pin.net.as_deref().filter(|n| connected(Some(n)))?;
         Some(short(net).to_owned())
@@ -138,9 +142,7 @@ pub(super) fn progress(cx: &Context<'_>, wiring: &mut Union, connections: &mut [
                     .document
                     .harness_of(&stretch)
                     .and_then(|h| at(cx, h, link, &stretch, (a, b)));
-                let joined = points
-                    .as_ref()
-                    .is_some_and(|[x, y]| wiring.same(x, y));
+                let joined = points.as_ref().is_some_and(|[x, y]| wiring.same(x, y));
                 found[row].pins += 1;
                 found[row].wired += usize::from(joined);
                 whole &= joined;
@@ -165,11 +167,8 @@ pub(super) fn progress(cx: &Context<'_>, wiring: &mut Union, connections: &mut [
 /// Every patch connector, and what is wrong with it.
 pub(super) fn patches(cx: &Context<'_>, findings: &mut Findings<'_>) -> Vec<PatchOut> {
     let doc = cx.document;
-    let links: HashMap<&str, &Connection> = doc
-        .connections
-        .iter()
-        .map(|c| (c.id.as_str(), c))
-        .collect();
+    let links: HashMap<&str, &Connection> =
+        doc.connections.iter().map(|c| (c.id.as_str(), c)).collect();
     doc.patches
         .iter()
         .map(|patch| {

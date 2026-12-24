@@ -1435,6 +1435,49 @@ impl ::std::fmt::Display for PadNumber {
         self.0.fmt(f)
     }
 }
+///`RecordArrayFloat64`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "object",
+///  "additionalProperties": {
+///    "type": "array",
+///    "items": {
+///      "type": "number"
+///    }
+///  }
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct RecordArrayFloat64(
+    pub ::std::collections::BTreeMap<::std::string::String, ::std::vec::Vec<f64>>,
+);
+impl ::std::ops::Deref for RecordArrayFloat64 {
+    type Target = ::std::collections::BTreeMap<::std::string::String, ::std::vec::Vec<f64>>;
+    fn deref(&self) -> &::std::collections::BTreeMap<::std::string::String, ::std::vec::Vec<f64>> {
+        &self.0
+    }
+}
+impl ::std::convert::From<RecordArrayFloat64>
+    for ::std::collections::BTreeMap<::std::string::String, ::std::vec::Vec<f64>>
+{
+    fn from(value: RecordArrayFloat64) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<::std::collections::BTreeMap<::std::string::String, ::std::vec::Vec<f64>>>
+    for RecordArrayFloat64
+{
+    fn from(
+        value: ::std::collections::BTreeMap<::std::string::String, ::std::vec::Vec<f64>>,
+    ) -> Self {
+        Self(value)
+    }
+}
 ///`RecordInt32`
 ///
 /// <details><summary>JSON schema</summary>
@@ -2888,6 +2931,64 @@ pub struct SystemHarnessFacts {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub diameter_max_mm: ::std::option::Option<f64>,
+}
+///The body of a harness's connector: about as big as what it mates needs, not a maker's drawing.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "The body of a harness's connector: about as big as what it mates needs, not a maker's drawing.",
+///  "type": "object",
+///  "required": [
+///    "atMm",
+///    "key",
+///    "sizeMm"
+///  ],
+///  "properties": {
+///    "atMm": {
+///      "description": "The middle of its mating face, mm, in the frame of the system. Order: x, y, z.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      },
+///      "maxItems": 3,
+///      "minItems": 3
+///    },
+///    "key": {
+///      "description": "The unit direction along its rows, towards pin 1. Order: x, y, z.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      },
+///      "maxItems": 3,
+///      "minItems": 3
+///    },
+///    "sizeMm": {
+///      "description": "Its size, mm. Order: along its rows, across them, and out of the connector it mates.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      },
+///      "maxItems": 3,
+///      "minItems": 3
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemHousing {
+    ///The middle of its mating face, mm, in the frame of the system. Order: x, y, z.
+    #[serde(rename = "atMm")]
+    pub at_mm: [f64; 3usize],
+    ///The unit direction along its rows, towards pin 1. Order: x, y, z.
+    pub key: [f64; 3usize],
+    ///Its size, mm. Order: along its rows, across them, and out of the connector it mates.
+    #[serde(rename = "sizeMm")]
+    pub size_mm: [f64; 3usize],
 }
 /**Bounds of the board outline (extractor v8, `interface_extractor.py:304-321`;
 `CONTRACTS_P2.md` §14.6): line centres, not stroke edges; arcs by their
@@ -5940,6 +6041,10 @@ pub struct SystemRevisionOperation {
 ///    "source"
 ///  ],
 ///  "properties": {
+///    "housing": {
+///      "description": "The mating part on it, for the end of a harness.",
+///      "$ref": "#/$defs/SystemHousing"
+///    },
 ///    "normal": {
 ///      "description": "The unit direction out of its mating face. Order: x, y, z.",
 ///      "type": "array",
@@ -5948,6 +6053,10 @@ pub struct SystemRevisionOperation {
 ///      },
 ///      "maxItems": 3,
 ///      "minItems": 3
+///    },
+///    "pins": {
+///      "description": "Where each wired contact comes to the mating face, mm; absent when not known. Keys: pin numbers. Order: x, y, z.",
+///      "$ref": "#/$defs/RecordArrayFloat64"
 ///    },
 ///    "pointMm": {
 ///      "description": "The middle of its mating face, mm, in the frame of the system. Order: x, y, z.",
@@ -5977,6 +6086,12 @@ pub struct SystemSeat {
     pub normal: [f64; 3usize],
     ///What says so.
     pub source: SystemSeatSource,
+    ///Where each wired contact comes to the mating face, mm; absent when not known. Keys: pin numbers. Order: x, y, z.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub pins: ::std::option::Option<RecordArrayFloat64>,
+    ///The mating part on it, for the end of a harness.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub housing: ::std::option::Option<SystemHousing>,
 }
 ///What says where a connector is.
 ///
@@ -5989,6 +6104,7 @@ pub struct SystemSeat {
 ///  "enum": [
 ///    "catalog",
 ///    "marked",
+///    "body",
 ///    "pads"
 ///  ]
 ///}
@@ -6011,6 +6127,8 @@ pub enum SystemSeatSource {
     Catalog,
     #[serde(rename = "marked")]
     Marked,
+    #[serde(rename = "body")]
+    Body,
     #[serde(rename = "pads")]
     Pads,
 }
@@ -6019,6 +6137,7 @@ impl ::std::fmt::Display for SystemSeatSource {
         match *self {
             Self::Catalog => f.write_str("catalog"),
             Self::Marked => f.write_str("marked"),
+            Self::Body => f.write_str("body"),
             Self::Pads => f.write_str("pads"),
         }
     }
@@ -6029,6 +6148,7 @@ impl ::std::str::FromStr for SystemSeatSource {
         match value {
             "catalog" => Ok(Self::Catalog),
             "marked" => Ok(Self::Marked),
+            "body" => Ok(Self::Body),
             "pads" => Ok(Self::Pads),
             _ => Err("invalid value".into()),
         }
