@@ -2132,12 +2132,12 @@ export class AnalyticRenderer {
     return faint;
   }
 
-  /** A slice's twin for the on-top pass: its geometry, its own uniform. */
+  /** A slice's twin for the on-top pass: its geometry and result colours, its own uniform. */
   onTopTwin(slice) {
     this.onTopTwins ||= new Map();
     let twin = this.onTopTwins.get(slice);
     if (!twin) {
-      twin = { ...slice, uniform: this.device.createBuffer({ label: `analytic-on-top-${slice.key}`, size: SLICE_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), field: null };
+      twin = { ...slice, uniform: this.device.createBuffer({ label: `analytic-on-top-${slice.key}`, size: SLICE_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }) };
       twin.bindGroup = this.bindGroup(twin);
       this.onTopTwins.set(slice, twin);
     }

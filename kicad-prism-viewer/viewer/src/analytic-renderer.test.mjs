@@ -459,6 +459,16 @@ test("the field cache shares a raster's texture and drops the least recent past 
   assert.equal(cache.bytes(), 0);
 });
 
+test("the lit net drawn on top shows the result its slice shows", () => {
+  globalThis.GPUBufferUsage ??= { UNIFORM: 64, COPY_DST: 8 };
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  renderer.device = { createBuffer: () => ({ destroy() {} }) };
+  renderer.bindGroup = (slice) => ({ texture: slice.field?.texture ?? null });
+  const slice = { key: "copper.in4", field: { texture: "voltage" } };
+  assert.equal(renderer.onTopTwin(slice).bindGroup.texture, "voltage");
+  assert.equal(renderer.onTopTwin(slice).field, slice.field);
+});
+
 test("AnalyticRenderer.destroy succeeds when lazy arrow resources were never initialized", () => {
   const destroyed = [];
   const buf = (name) => ({ destroy() { destroyed.push(name); } });
