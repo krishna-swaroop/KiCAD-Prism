@@ -272,24 +272,8 @@ def list_system_placements(project: str = Query(min_length=1, max_length=200, de
     return {"items": _store.placements(user.role, project)}
 
 
-def _etag_matches(if_none_match: str, current: str) -> bool:
-    for part in if_none_match.split(","):
-        token = part.strip()
-        if token.startswith("W/"):
-            token = token[2:].strip()
-        if token == "*" or token == current or token == f'"{current}"':
-            return True
-    return False
-
-
 @router.get("/{system_id}", response_model=SystemOut, summary="Read a system's working copy")
-def get_system(system_id: str, response: Response,
-               if_none_match: str | None = Header(default=None, alias="If-None-Match"),
-               user: AuthenticatedUser = Depends(require_viewer)):
-    if if_none_match:
-        current = _store.read_etag(user.role, system_id)
-        if _etag_matches(if_none_match, current):
-            return Response(status_code=304, headers={"ETag": current})
+def get_system(system_id: str, response: Response, user: AuthenticatedUser = Depends(require_viewer)):
     return _with_etag(_store.read(user.role, system_id, engine=_engine_service()), response)
 
 

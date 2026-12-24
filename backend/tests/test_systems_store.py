@@ -566,16 +566,20 @@ class SystemStoreTests(StoreCase):
         with self.assertRaises(RevisionNotFound):
             self.store.revision("admin", self.make()["id"], 1, engine=self.engine)
 
-    def test_get_system_honors_if_none_match(self) -> None:
+    def test_get_system_never_returns_stale_304_after_export(self) -> None:
         client = self.client("designer")
         system = self.make(ops=[board("u1", "open")])
         url = f"/api/systems/{system['id']}"
         fresh = client.get(url)
         self.assertEqual(fresh.status_code, 200)
         etag = fresh.headers["ETag"]
-        self.assertEqual(client.get(url, headers={"If-None-Match": etag}).status_code, 304)
-        self.assertEqual(client.get(url, headers={"If-None-Match": f'W/{etag}'}).status_code, 304)
-        self.assertEqual(client.get(url, headers={"If-None-Match": '"system:other:9"'}).status_code, 200)
+        self.assertTrue(fresh.json()["unexportedChanges"])
+        exported = client.post(f"{url}/revisions", json={"label": "rev 1"}, headers={"If-Match": etag})
+        self.assertEqual(exported.status_code, 201)
+        after = client.get(url, headers={"If-None-Match": etag})
+        self.assertEqual(after.status_code, 200)
+        self.assertFalse(after.json()["unexportedChanges"])
+        self.assertEqual(after.json()["latestRevision"]["number"], 1)
 
     def test_view_cache_isolates_roles_and_live_folder_changes(self) -> None:
         cached = Engine(
