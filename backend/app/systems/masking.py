@@ -49,10 +49,8 @@ def _token(system_id: str, pin: str) -> str:
     return "?" + base64.b32encode(tag + _cover(system_id, tag, raw)).decode().rstrip("=").lower()
 
 
-def _pin(system_id: str, token: str) -> str:
-    """The pin of a token; anything else is a pin someone typed."""
-    if not _TOKEN.fullmatch(token):
-        return token
+def _pin(system_id: str, token: str) -> str | None:
+    """The pin of a token, or None for other text that only looks like one."""
     text = token[1:].upper()
     try:
         whole = base64.b32decode(text + "=" * (-len(text) % 8))
@@ -60,8 +58,7 @@ def _pin(system_id: str, token: str) -> str:
         whole = b""
     raw = _cover(system_id, whole[:_TAG], whole[_TAG:])
     if not raw or not hmac.compare_digest(_digest(system_id, b"tag", raw)[:_TAG], whole[:_TAG]):
-        raise errors.Conflict("This names a pin of a board you do not have access to, and it can no longer be read. Reload the system.",
-                              code="hidden_pin_unreadable")
+        return None
     return raw.rstrip(b"\0").decode()
 
 
@@ -111,8 +108,14 @@ def _about(key: str, ids: set[str]) -> bool:
 
 
 def _set_apart(document: Mapping[str, Any], occurrences: set[str]) -> dict[str, list[Any]]:
-    """What is kept by a key that may name a hidden board's pins or nets: of the board, or of a harness that reaches it."""
-    about = occurrences | {h["id"] for h in document.get("harnesses") or [] if any(e.get("occ") in occurrences for e in h.get("ends") or [])}
+    """What is kept by a key that may name a hidden board's pins or nets: of the board, or of what reaches it."""
+    def reaches(*ends: Mapping[str, Any]) -> bool:
+        return any(end.get("occ") in occurrences for end in ends)
+
+    about = {*occurrences,
+             *(h["id"] for h in document.get("harnesses") or [] if reaches(*(h.get("ends") or []))),
+             *(c["id"] for c in document.get("connections") or [] if reaches(c["a"], c["b"])),
+             *(s["id"] for s in document.get("subports") or [] if reaches(s))}
     return {"acceptedFindings": [f for f in document.get("acceptedFindings") or [] if _about(f["key"], about)],
             "dismissedSubportSuggestions": [k for k in document.get("dismissedSubportSuggestions") or [] if _about(k, about)]}
 
@@ -132,7 +135,11 @@ def unmask(masked: Mapping[str, Any], before: Mapping[str, Any], system_id: str,
         # Its token would come back, so guesses typed in turn would tell which pin each token is.
         if not _TOKEN.fullmatch(text):
             raise errors.Forbidden("You cannot name pins of a board you do not have access to", code="hidden_pin")
-        return _pin(system_id, text)
+        pin = _pin(system_id, text)
+        if pin is None:
+            raise errors.Conflict("This names a pin of a board you do not have access to, and it can no longer be read. Reload the system.",
+                                  code="hidden_pin_unreadable")
+        return pin
 
     made = _pins_of_hidden(masked, hidden, back)
     left = {o["id"] for o in made.get("occurrences") or []}
@@ -143,7 +150,7 @@ def unmask(masked: Mapping[str, Any], before: Mapping[str, Any], system_id: str,
             kept = [item for item in before[group] if item in edited or item in apart]
             made[group] = [*kept, *[item for item in edited if item not in kept]]
     # A token anywhere else came there with its connector's board, or was put there to be read.
-    if any(_pin(system_id, token) != token for token in _TOKEN.findall(json.dumps(made))):
+    if any(_pin(system_id, token) is not None for token in _TOKEN.findall(json.dumps(made))):
         raise errors.Forbidden("This would show pins of a board you do not have access to", code="hidden_pin")
     return made
 

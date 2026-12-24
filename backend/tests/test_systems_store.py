@@ -248,7 +248,7 @@ class SystemStoreTests(StoreCase):
             client = TestClient(app)
             draft, frozen = client.get(f"{base}/wires.csv"), client.get(f"{base}/wires.csv?revision=1")
             self.assertEqual((len(draft.text.splitlines()), len(frozen.text.splitlines())), (3, 2))
-            self.assertIn('filename="Sat-1-Umbilical-draft-wires.csv"', draft.headers["content-disposition"])
+            self.assertRegex(draft.headers["content-disposition"], r'filename="Sat-1-Umbilical-draft-\d{12}-wires\.csv"')
             self.assertIn('filename="Sat-1-Umbilical-rev1-wires.csv"', frozen.headers["content-disposition"])
             self.assertIn(SECRET_NET, client.get(f"{base}/connectors.csv").text)
             role[0] = "viewer"
@@ -345,7 +345,7 @@ class SystemStoreTests(StoreCase):
             shape = client.put(url, json=drawn).json()["shape"]
             self.assertEqual((shape["state"], shape["bundles"][0]["lengthMm"], shape["bundles"][0]["from"]), ("same", 14.5, [{"bundle": "b1", "share": 1}]))
             self.assertIsNone(shape["bundles"][0]["path"])
-            ends[0]["points"] = [[0, 0, 0], [4, 1, 0], [9, 0, 0]]
+            ends[0]["points"], ends[1]["points"] = [[0, 0, 0], [4, 1, 0], [9, 0, 0]], [[9, 0, 0], [9, 5, 0]]
             shape = client.put(url, json=drawn).json()["shape"]
             self.assertEqual(shape["bundles"][0]["path"], [[0, 0, 0], [4, 1, 0], [9, 0, 0], [9, 5, 0]])
             self.assertEqual(client.put(url, json={**drawn, "sketch": {**drawn["sketch"], "pieces": ends[:1]}}).json()["shape"]["reason"], "not-joined")
@@ -383,6 +383,25 @@ class SystemStoreTests(StoreCase):
         with self.assertRaises(ExportBlocked) as blocked:
             self.export(system)
         self.assertEqual(blocked.exception.extra["blockers"][0]["reason"], "pending")
+
+    def test_an_export_waits_for_the_parts_its_harnesses_go_round(self) -> None:
+        coming = {"open"}
+
+        def read(project: str, commit: str) -> Path | None:
+            if project in coming:
+                raise DesignDataPending(["viewer/models/components.glb"])
+            return None
+
+        self.engine = Engine(read_board_paths=self._board, read_parts_model=read, connect=self.schema.connection,
+                             worker=self.worker, read_catalog=self._catalog)
+        system = self.make(ops=[board("u1", "open")])
+        self.assertEqual(self.export(system)["number"], 1, "there is no harness")
+        self.apply(system, {"op": "add-harness", "id": "h1", "name": "Main", "links": []})
+        with self.assertRaises(ExportBlocked) as blocked:
+            self.export(system)
+        self.assertEqual([b["reason"] for b in blocked.exception.extra["blockers"]], ["pending"])
+        coming.clear()
+        self.assertEqual(self.export(system)["number"], 2)
 
     # -- access
 
@@ -459,6 +478,18 @@ class SystemStoreTests(StoreCase):
         same = self.apply(system, {"op": "rename-occurrence", "id": "u2", "name": "OBC"}, role="designer")
         self.assertFalse(same["changed"])
         self.assertNotIn("PIN77", json.dumps(same))
+
+    @unittest.skipUnless(REAL, "needs the real engine")
+    def test_the_edit_that_brings_in_a_hidden_board_cannot_guess_its_pins(self) -> None:
+        inner = self.make("Inner", ops=[board("u1", "secret"),
+                                        {"op": "export", "id": "e1", "name": "PWR", "end": {"occ": "u1", "conn": "J1"}}])
+        self.export(inner)
+        system = self.make(ops=[board("u1", "open")])
+        placed = [package("p1", inner["id"], 1),
+                  {"op": "connect", "id": "l1", "kind": "link", "a": {"occ": "p1", "conn": "PWR"}, "b": {"occ": "u1", "conn": "J1"}}]
+        with self.assertRaises(errors.Forbidden):
+            self.apply(system, *placed, {"op": "set-mapping", "id": "l1", "mapping": {"1": "1"}}, role="designer")
+        self.assertTrue(self.apply(system, *placed, role="designer")["changed"])
 
     def test_a_trace_opens_only_what_the_caller_may_see(self) -> None:
         inner = self.make("Inner", ops=[board("u1", "secret")])
@@ -619,7 +650,8 @@ class SystemStoreTests(StoreCase):
             view_cache_ttl=60.0,
             view_cache_max=16,
         )
-        system = self.make(ops=[board("u1", "open"), board("s1", "secret")])
+        system = self.make(ops=[board("u1", "open"), board("s1", "secret"),
+                                {"op": "export", "id": "x1", "name": "J1", "end": {"occ": "s1", "conn": "J1"}}])
         admin_view = cached.view(system["document"], role="admin", system_id=system["id"], etag=system["etag"])
         self.assertIn(SECRET_NET, json.dumps(admin_view))
         viewer_view = cached.view(system["document"], role="viewer", system_id=system["id"], etag=system["etag"])

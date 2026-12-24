@@ -82,6 +82,14 @@ class SystemSceneTests(StoreCase):
         self.assertEqual(scene["etag"], client.get(url).headers["ETag"])
         self.assertEqual(scene["assets"], [{"id": f"open@{COMMIT_A}", "status": "ready", "bundleUrl": "/bundle/open", "detail": None}])
 
+    def test_a_deleted_systems_models_still_draw_what_was_made_from_it(self) -> None:
+        client, system = self.client("designer"), self.make()
+        url = f"/api/systems/{system['id']}/models"
+        model = client.post(url, params={"name": "part.glb"}, content=make_glb((1, 1, 1))).json()
+        self.store.delete("admin", system["id"], expected=None, actor="a", actor_type="")
+        self.assertEqual(client.get(model["url"]).status_code, 200)
+        self.assertEqual(client.post(url, params={"name": "b.glb"}, content=make_glb((1, 1, 1))).status_code, 404)
+
     def test_a_catalog_device_is_drawn_by_its_own_model(self) -> None:
         model = {"key": "a" * 64, "name": "wheel.step", "kind": "step", "up": "z", "url": f"/api/catalog/models/{'a' * 64}.glb",
                  "boundsMm": {"minMm": [0, 0, 0], "maxMm": [10, 20, 30]}}
@@ -130,12 +138,30 @@ class SystemSceneTests(StoreCase):
             run.side_effect = bundle_cli.CliUnavailable("none")
             self.assertEqual(system_scene.board_file("p", "c", "board.kicad_pcb"), b"whole")
 
+    def test_parts_still_being_made_are_not_a_board_without_parts(self) -> None:
+        for final, code in ((False, "system_board_file_pending"), (True, "system_board_file_missing")):
+            opened = SimpleNamespace(archive=SimpleNamespace(entries=[]), failure=None,
+                                     readiness=lambda paths, final=final: {p: SimpleNamespace(final=final) for p in paths})
+            with patch("app.services.design_bundle.reader.open_revision", lambda *_args, opened=opened, **_kwargs: opened), \
+                    self.assertRaises(errors.DomainError) as raised:
+                system_scene.board_file("p", "c", "parts.glb")
+            self.assertEqual(raised.exception.code, code)
+
+    def test_a_connector_two_packages_down_is_hidden_with_its_board(self) -> None:
+        inner = self.make("Inner", ops=[board("s1", "secret"), {"op": "export", "id": "e1", "name": "PWR", "end": {"occ": "s1", "conn": "J1"}}])
+        self.export(inner)
+        outer = self.make("Outer", ops=[package("q", inner["id"], 1)])
+        occurrences = self.client("admin").get(f"/api/systems/{outer['id']}").json()["document"]["occurrences"]
+        closed, ids = self.engine.unseen(occurrences, role="viewer")
+        self.assertEqual((ids, closed("q", "PWR")), ({"q"}, True))
+        self.assertIsNone(self.engine.unseen(occurrences, role="admin"))
+
     def test_a_packages_harness_is_drawn_without_naming_or_placing_a_hidden_boards_contacts(self) -> None:
         side = lambda end, cavity: {"at": end, "cavity": cavity}  # noqa: E731
         harness = {"id": "h1", "name": "Main", "nodes": [], "cables": [], "bundles": [{"id": "b1", "a": "c1", "b": "c2", "run": None}],
                    "ends": [{"id": "c1", "occ": "s1", "at": {"pointMm": [7, 8, 9], "pins": {"41": [1, 2, 3]}}}, {"id": "c2", "occ": "o1", "at": {"pointMm": [0, 0, 0], "normal": [0, 0, 1], "pins": {"42": [4, 5, 6]}}}],
                    "wires": [{"id": "w1", "a": side("c1", "41"), "b": side("c2", "42"), "net": "FIRE"}]}
-        found = system_scene._drawn(harness, "p1", {"p1/s1"})
+        found = system_scene._drawn(harness, lambda end: end["occ"] == "s1")
         self.assertEqual(found["wires"][0]["ends"], [{"at": "c1", "pointMm": None}, {"at": "c2", "pointMm": [4, 5, 6]}])
         self.assertEqual([end["at"] for end in found["ends"]], [None, {"pointMm": [0, 0, 0], "normal": [0, 0, 1], "housing": None}])
         for secret in ('"41"', '"42"', "FIRE"):
@@ -208,6 +234,11 @@ class GlbTests(unittest.TestCase):
         text += b" " * (-len(text) % 4)
         with self.assertRaises(errors.DomainError):
             glb.bounds_mm(data[:12] + len(text).to_bytes(4, "little") + data[16:20] + text + data[20 + size:], glb.IDENTITY)
+
+    def test_a_small_file_that_places_a_mesh_very_often_is_refused(self) -> None:
+        data = make_glb((1, 1, 1), copies=3)
+        with patch.object(glb, "MAX_POINTS", 7), self.assertRaises(glb.UnreadableModel):
+            glb.bounds_mm(data, glb.IDENTITY)
 
     def test_a_broken_file_is_refused(self) -> None:
         for data in (b"", b"glTF", make_glb((1, 1, 1))[:-8]):

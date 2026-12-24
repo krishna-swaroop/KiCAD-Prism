@@ -163,9 +163,9 @@ def load_parts_model(project_id: str, commit: str) -> Path | None:
     state = opened.readiness([PARTS_MODEL])[PARTS_MODEL].state
     if state == "ready":
         return opened.extract([PARTS_MODEL]) / PARTS_MODEL
-    if state == "failed" or opened.failure:
-        return None
-    raise DesignDataPending([PARTS_MODEL])
+    if state == "pending" and not opened.failure:
+        raise DesignDataPending([PARTS_MODEL])
+    return None
 
 
 # ---------------------------------------------------------------- the engine
@@ -638,6 +638,9 @@ class Engine:
         result = self._ask({"kind": "revision", "document": _text(document), "sources": sources,
                             "systemId": system_id}, gathering.paths)
         blockers = list(result["blockers"])
+        if not gathering.settled:
+            # The estimated ways freeze with the revision, and are not the same without the parts they go round.
+            blockers.append({"reason": "pending", "detail": "a board's 3D parts are still being made"})
         if not gathering.sees_all(occurrences):
             blockers.append({"reason": "restricted", "detail": "it holds a board you do not have access to"})
         return {"view": result["view"], "contains": result["contains"], "blockers": blockers}

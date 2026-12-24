@@ -21,7 +21,7 @@ from typing import Any, Callable, Iterable, Mapping
 from app.core import errors
 from app.core.roles import Role
 from app.services.design_bundle.errors import RETRY_AFTER_SECONDS
-from app.systems.engine import Engine, load_board_paths
+from app.systems.engine import PARTS_MODEL, Engine, load_board_paths
 from app.systems.models import SystemModels
 
 log = logging.getLogger(__name__)
@@ -124,8 +124,10 @@ def scene(document: Mapping[str, Any], system_id: str, *, engine: Engine, models
     devices: dict[tuple[str, str], Mapping[str, Any]] = {}
     waiting = [("", Placed(system_id, document.get("occurrences") or [], document.get("bodies") or [], document.get("patches") or [],
                            document.get("assemblyParts") or {}, _by_id(view)))]
+    contents: dict[str, list[dict[str, Any]]] = {}
     while waiting:
         parent, held = waiting.pop(0)
+        contents[parent] = held.occurrences
         keys = {b["model"] for b in held.bodies} | {p["model"] for p in held.parts.values() if p.get("model")}
         known = models.read(held.system_id, sorted(keys)) if keys else {}
         for kind, thing in [*((o["kind"], o) for o in held.occurrences), *(("body", b) for b in held.bodies),
@@ -171,29 +173,40 @@ def scene(document: Mapping[str, Any], system_id: str, *, engine: Engine, models
                 item["boundsMm"] = item["boundsMm"] if inner is not None else None
             if item["restricted"]:
                 item["boundsMm"] = None
-    hidden = {i["path"] for i in items if i["restricted"]}
+    closed = {i["path"] for i in items if i["restricted"]}
+    unseen: dict[str, Any] = {}
+
+    def shut(at: str, end: Mapping[str, Any]) -> bool:
+        """Whether an end of a harness of ``at`` is on a connector the caller may not see, however deep its board is."""
+        if end.get("occ") is None:
+            return False
+        if at not in unseen:
+            unseen[at] = engine.unseen(contents[at], role=role)
+        path = f"{at}/{end['occ']}" if at else end["occ"]
+        return path in closed or (unseen[at] is not None and unseen[at][0](end["occ"], str(end.get("conn"))))
+
     # The connectors of every harness here whose part has a shape of its own.
     ends = [(f"{at}/{h['id']}" if at else h["id"], end) for at, h in [*(("", h) for h in view.get("harnesses") or []), *harnesses]
-            for end in h["ends"] if end.get("part") and (f"{at}/{end.get('occ')}" if at else end.get("occ")) not in hidden]
+            for end in h["ends"] if end.get("part") and not shut(at, end)]
     mates = {mpn: read_mate(mpn) for mpn in sorted({end["part"] for _harness, end in ends})}
     building = view["status"] == "pending" or any(a["status"] == "building" for a in (*assets.values(), *devices.values(), *mates.values()))
     return {"status": "pending" if building else "ready", "retryAfterSeconds": RETRY_AFTER_SECONDS if building else None,
-            "items": items, "assets": list(assets.values()), "harnesses": [{"at": at, **_drawn(h, at, hidden)} for at, h in harnesses],
+            "items": items, "assets": list(assets.values()), "harnesses": [{"at": at, **_drawn(h, lambda end, at=at: shut(at, end))} for at, h in harnesses],
             "mates": [{"harness": harness, "end": end["id"], "model": mates[end["part"]]["model"], "matrixMm": mates[end["part"]]["matrixMm"]}
                       for harness, end in ends if mates[end["part"]]["model"]]}
 
 
-def _drawn(harness: Mapping[str, Any], at: str, hidden: set[str]) -> dict[str, Any]:
-    """What draws the harness of the package ``at``: no pin or net by name, and nothing of a ``hidden`` board's connectors."""
+def _drawn(harness: Mapping[str, Any], shut: Callable[[Mapping[str, Any]], bool]) -> dict[str, Any]:
+    """What draws a package's harness: no pin or net by name, and nothing of the connectors that are ``shut``."""
     def some(thing: Mapping[str, Any], *names: str) -> dict[str, Any]:
         return {name: thing.get(name) for name in names}
 
     # Where each wire's contact is, in place of the contact's name.
-    pins = {end["id"]: (end.get("at") or {}).get("pins") or {} for end in harness["ends"]
-            if f"{at}/{end.get('occ')}" not in hidden}
+    closed = {end["id"] for end in harness["ends"] if shut(end)}
+    pins = {end["id"]: (end.get("at") or {}).get("pins") or {} for end in harness["ends"] if end["id"] not in closed}
     return {
         "id": harness["id"], "name": harness["name"],
-        "ends": [{**some(end, "id", "occ"), "at": None if f"{at}/{end.get('occ')}" in hidden or not end.get("at")
+        "ends": [{**some(end, "id", "occ"), "at": None if end["id"] in closed or not end.get("at")
                   else some(end["at"], "pointMm", "normal", "housing")} for end in harness["ends"]],
         "bundles": [some(b, "id", "a", "b", "lengthMm", "coverings", "run") for b in harness["bundles"]],
         "nodes": [some(n, "id", "kind", "coverings") for n in harness["nodes"]],
@@ -225,6 +238,11 @@ def find_board(document: Mapping[str, Any], at: str, *, engine: Engine, role: Ro
     return board["source"]
 
 
+class BoardFilePending(errors.Conflict):
+    code = "system_board_file_pending"
+    default_detail = "This board's file is still being made"
+
+
 def board_file(project_id: str, commit: str, file: str) -> bytes:
     """What a CAD tool builds the board from: its KiCad file, or its parts as one mesh in the board's own frame."""
     from app.services.design_bundle import reader as bundles
@@ -238,13 +256,17 @@ def board_file(project_id: str, commit: str, file: str) -> bytes:
     if file == "board.kicad_pcb":
         name = next((n for n in names if n.startswith("sources/") and n.endswith(".kicad_pcb")), None)
         if name is None:
-            raise errors.NotFound("This board has no KiCad board file yet", code="system_board_file_missing")
+            if opened.archive is None and opened.job_active:
+                raise BoardFilePending()
+            raise errors.NotFound("This board has no KiCad board file", code="system_board_file_missing")
         return _bare(opened.read(name))
-    if "viewer/models/components.glb" not in names:
+    if PARTS_MODEL not in names:
+        if not (opened.failure or opened.readiness([PARTS_MODEL])[PARTS_MODEL].final):
+            raise BoardFilePending()
         raise errors.NotFound("This board has no 3D parts", code="system_board_file_missing")
     # KiCad's parts have the board's underside at zero; everything here has zero halfway through it.
     down = -thickness_mm(project_id, commit) / 2000
-    return glb.merged(opened.read("viewer/models/components.glb"), (*glb.Y_UP[:14], down, 1.0))
+    return glb.merged(opened.read(PARTS_MODEL), (*glb.Y_UP[:14], down, 1.0))
 
 
 _BARE_CACHE_MAX_ENTRIES = 32

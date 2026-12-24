@@ -23,6 +23,10 @@ IDENTITY = (1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0
 Y_UP = (1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0)
 
 
+#: The most points a model may have once each mesh is wherever its nodes put it.
+MAX_POINTS = 30_000_000
+
+
 class UnreadableModel(errors.Invalid):
     code = "model_unreadable"
 
@@ -95,8 +99,13 @@ class Model:
 
     def triangles(self, to: Sequence[float]) -> Iterator[tuple[tuple[float, ...], np.ndarray, np.ndarray]]:
         """Each placed primitive's colour, points and triangle indices, its points through ``to``."""
-        after = _matrix(to)
-        for mesh, places in self._placed().items():
+        after, placed = _matrix(to), self._placed()
+        # A small file can place one mesh any number of times.
+        points = sum(len(places) * self._json["accessors"][primitive["attributes"]["POSITION"]]["count"]
+                     for mesh, places in placed.items() for primitive in self._json["meshes"][mesh]["primitives"])
+        if points > MAX_POINTS:
+            raise UnreadableModel(f"This model has over {MAX_POINTS // 10**6} million points")
+        for mesh, places in placed.items():
             worlds = np.stack([after @ world for world in places])
             mirrored = np.linalg.det(worlds[:, :3, :3]) < 0
             for primitive in self._json["meshes"][mesh]["primitives"]:
@@ -110,22 +119,25 @@ class Model:
                     yield colour, points @ world[:3, :3].T + world[:3, 3], faces[:, ::-1] if flip else faces
 
 
-def _read(data: bytes, to: Sequence[float]) -> dict[tuple[float, ...], list[tuple[np.ndarray, np.ndarray]]]:
-    found: dict[tuple[float, ...], list[tuple[np.ndarray, np.ndarray]]] = {}
+def _triangles(data: bytes, to: Sequence[float]) -> Iterator[tuple[tuple[float, ...], np.ndarray, np.ndarray]]:
+    """``Model.triangles`` of a file that may be damaged or empty."""
+    empty = True
     try:
-        for colour, points, faces in Model(data).triangles(to):
-            found.setdefault(colour, []).append((points, faces))
+        for part in Model(data).triangles(to):
+            empty = False
+            yield part
     except (KeyError, IndexError, TypeError, ValueError) as failure:
         raise UnreadableModel("This GLB is damaged") from failure
-    if not found:
+    if empty:
         raise UnreadableModel("This model has no surfaces")
-    return found
 
 
 def bounds_mm(data: bytes, to: Sequence[float]) -> dict[str, list[float]]:
     """The model's box in millimetres, its metres through ``to``."""
-    points = [p for parts in _read(data, to).values() for p, _ in parts if len(p)]
-    low, high = np.min([p.min(axis=0) for p in points], axis=0), np.max([p.max(axis=0) for p in points], axis=0)
+    low, high = np.full(3, np.inf), np.full(3, -np.inf)
+    for _colour, points, _faces in _triangles(data, to):
+        if len(points):
+            low, high = np.minimum(low, points.min(axis=0)), np.maximum(high, points.max(axis=0))
     if not (np.isfinite(low).all() and np.isfinite(high).all()):
         raise UnreadableModel("This GLB is damaged")
     return {"minMm": [round(float(v) * 1000, 4) for v in low], "maxMm": [round(float(v) * 1000, 4) for v in high]}
@@ -147,7 +159,10 @@ def merged(data: bytes, to: Sequence[float]) -> bytes:
         offset += len(chunk)
         return len(accessors) - 1
 
-    for colour, parts in _read(data, to).items():
+    found: dict[tuple[float, ...], list[tuple[np.ndarray, np.ndarray]]] = {}
+    for colour, points, faces in _triangles(data, to):
+        found.setdefault(colour, []).append((points, faces))
+    for colour, parts in found.items():
         starts = np.cumsum([0, *(len(p) for p, _ in parts[:-1])])
         points = np.concatenate([p for p, _ in parts]).astype("<f4")
         faces = np.concatenate([f.astype("<u4") + np.uint32(s) for (_, f), s in zip(parts, starts)]).reshape(-1)

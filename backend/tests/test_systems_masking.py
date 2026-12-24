@@ -110,6 +110,18 @@ class MaskingTests(unittest.TestCase):
         with self.assertRaises(errors.Conflict):
             kept(edited, stored())
 
+    def test_text_that_only_looks_like_a_token_stops_no_edit(self) -> None:
+        before = stored()
+        before["harnesses"][0]["wires"][0]["note"] = "see https://wiki/view?attachmentidentifier=4"
+        self.assertEqual(kept(masked(before), before), before)
+
+    def test_what_was_accepted_on_a_hidden_boards_mate_or_sub_port_is_kept_apart(self) -> None:
+        before = stored()
+        before["acceptedFindings"] = [{"key": "mate.pin-type-conflict:m1:41"}, {"key": "subport.pin-missing:s1:43"}, {"key": "subport.pin-missing:s2:1"}]
+        shown = masked(before)
+        self.assertEqual([f["key"] for f in shown["acceptedFindings"]], ["subport.pin-missing:s2:1"])
+        self.assertEqual(kept(shown, before), before)
+
     def test_print_says_hidden(self) -> None:
         self.assertEqual(masking.plain({"pins": [masking._token("sys_1", "41"), "7"]}), {"pins": ["hidden", "7"]})
 

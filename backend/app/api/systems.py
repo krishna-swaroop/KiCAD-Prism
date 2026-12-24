@@ -530,7 +530,7 @@ async def add_system_model(system_id: str, request: Request,
 def get_system_model(system_id: str, file: Annotated[str, PathParam(pattern=r"^[0-9a-f]{64}\.(glb|step)$")],
                      user: AuthenticatedUser = Depends(require_viewer)):
     """`<key>.glb`, or `<key>.step` for a model that came as one."""
-    _store.check(user.role, system_id)
+    _store.check_ever(user.role, system_id)
     key, kind = file.split(".")
     return FileResponse(_models.file(system_id, key, kind), media_type="model/gltf-binary" if kind == "glb" else "model/step",
                         headers={"Cache-Control": "private, max-age=31536000, immutable"})

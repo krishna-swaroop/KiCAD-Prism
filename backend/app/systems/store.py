@@ -210,6 +210,12 @@ class SystemStore:
         if row is None:
             raise SystemNotFound()
 
+    def check_ever(self, role: Role, system_id: str) -> None:
+        """Like ``check``, of a system that may be deleted: packages made from it still draw its models."""
+        with self._connect() as conn:
+            if not system_visible(conn, role, system_id):
+                raise SystemNotFound()
+
     def read_document(self, role: Role, system_id: str, *, engine: Engine) -> dict[str, Any]:
         """Load the masked working copy without running the ``unexportedChanges`` lateral diff."""
         with self._connect() as conn:
@@ -294,8 +300,9 @@ class SystemStore:
         after = engine.apply(before, ops, actor=actor, now=now, role=role, nesting=nesting,
                              connecting=system_document.placed(before, ops))
         kept = after
-        if engine.unseen(stored_before.get("occurrences") or [], role=role) is not None:
-            unseen = engine.unseen(after.get("occurrences") or [], role=role) or (lambda occ, conn: False, set())
+        unseen = engine.unseen(after.get("occurrences") or [], role=role)
+        if unseen is not None or engine.unseen(stored_before.get("occurrences") or [], role=role) is not None:
+            unseen = unseen or (lambda occ, conn: False, set())
             kept = masking.unmask(after, stored_before, system_id, *unseen)
             after = _shown(kept, system_id, role, engine)
         changed = kept != stored_before
