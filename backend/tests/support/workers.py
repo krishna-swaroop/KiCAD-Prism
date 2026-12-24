@@ -14,8 +14,11 @@ def auto_workers(cpus: int, memory: int) -> int:
 
 
 def machine_workers() -> int | None:
-    """``auto_workers`` for this machine; ``None`` leaves the choice to xdist."""
-    if os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS"):
+    """``auto_workers`` for this machine; ``None`` leaves the choice to xdist.
+
+    CI runners have nothing else to share their memory with, so they keep xdist's count.
+    """
+    if os.environ.get("CI") or os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS"):
         return None
     try:
         memory = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
