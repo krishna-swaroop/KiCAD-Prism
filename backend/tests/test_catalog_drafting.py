@@ -342,9 +342,9 @@ class StagedUploadTests(unittest.TestCase):
 
     def test_an_oversized_or_empty_upload_leaves_the_slot_empty(self) -> None:
         slot = self.uploads.open(owner="a@example.test", file_name="x.step")
-        with patch.object(staged_uploads, "UPLOAD_MAX_BYTES", 4):
-            with self.assertRaises(StagedUploadError) as raised:
-                self._write(slot, b"12345")
+        self.uploads = StagedUploads(Path(self.tmp.name), max_bytes=4)
+        with self.assertRaises(StagedUploadError) as raised:
+            self._write(slot, b"12345")
         self.assertEqual(raised.exception.status_code, 413)
         with self.assertRaises(StagedUploadError):
             self._write(slot, b"")

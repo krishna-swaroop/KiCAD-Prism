@@ -184,4 +184,5 @@ left selects everything the box touches.
 On Windows and Linux, use <kbd>Ctrl</kbd> instead of <kbd>⌘</kbd>.
 
 To read or edit systems from a script or an assistant, see [Python SDK and
-CLI](/KiCAD-Prism/automate/sdk-and-cli/) and [MCP](/KiCAD-Prism/automate/mcp/).
+CLI](/KiCAD-Prism/automate/sdk-and-cli/), [MCP](/KiCAD-Prism/automate/mcp/) and
+[System Builder ops](/KiCAD-Prism/automate/system-ops/).

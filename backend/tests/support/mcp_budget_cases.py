@@ -19,7 +19,7 @@ from typing import Any, Iterator
 from unittest import mock
 
 from support import layout_answers
-from support.mcp_budget import BodyFaker, Case, FakeRequest
+from support.mcp_budget import BodyFaker, Case, FakeRequest, RouteAnswer
 
 REPO = Path(__file__).resolve().parents[3]
 GOLDENS = REPO / "native" / "parity" / "goldens"
@@ -467,6 +467,45 @@ def other_cases() -> list[Case]:
     return cases
 
 
+def _system_file_tools(system_id: str, boards: int) -> list[tuple]:
+    """The tools for what an op takes, and for the files that go in and out of a system of ``boards`` boards."""
+    from app.systems import harness_outputs, ops_reference
+
+    base, one, here = "/api/v1/systems", "/api/v1/systems/{system_id}", {"system_id": system_id}
+    place = {"translationMm": [123.45, -98.76, 11.6], "rotation": [0.0, 0.7071, 0.0, 0.7071]}
+    link = {"tool": "solidcraft", "design": "Chassis", "live": True, "seenAt": "2026-12-04T00:00:00Z", "linkedBy": "a"}
+    key = "0" * 64
+    model = {"key": key, "name": "bracket.step", "kind": "step", "up": "z", "boundsMm": {"minMm": [0, 0, 0], "maxMm": [1, 2, 3]}, "url": "u"}
+    wires = [{c: f"{c[:6]} {n}" for c in harness_outputs.WIRE_COLUMNS} for n in range(boards * 8)]
+    about = {"system": "Avionics", "harness": "Fan", "revision": 3, "date": "2026-12-04", "hidden_boards": ""}
+    table = harness_outputs.csv_text(harness_outputs.WIRE_COLUMNS, wires, about).encode("utf-8-sig")
+    bundles = [{"bundle": f"b{n}", "state": "changed", "lengthMm": 123.4, "odMm": 4.5, "path": [[0, 0, n]] * 40, "reason": None} for n in range(boards)]
+    placements = [{"path": f"CHASSIS/DECK/BOX[{n}]", "name": "BOX", "parent": 0, **place, "anchor": place, "children": 0, "shape": True}
+                  for n in range(boards * 6)]
+    taken = [{"id": f"u{n}", "state": "moved", "path": f"CHASSIS/DECK/BOX[{n}]", "at": place, "pose": place, "candidates": []} for n in range(boards)]
+    whole = ops_reference.read()
+    return [
+        ("describe_system_ops", {}, ("GET", base + "/ops"), whole),
+        ("describe_system_ops", {"op": ["add-harness-items"]}, ("GET", base + "/ops"), ops_reference.read(["add-harness-items"])),
+        ("list_system_placements", {"project": "prj_1"}, ("GET", base + "/placements"), {"items": [
+            {"systemId": system_id, "system": "Avionics", "at": f"pkg/u{n}", "path": ["Package", f"BOARD{n}"], "commit": "5ad024e" * 5} for n in range(boards)]}),
+        ("get_system_output", {**here, "harness": "h1", "file": "wires.csv"}, ("GET", one + "/harnesses/{harness_id}/{output}"), RouteAnswer(raw=table)),
+        ("get_system_output", {**here, "harness": "h1", "file": "drawing.pdf"}, ("GET", one + "/harnesses/{harness_id}/{output}"), RouteAnswer(raw=b"%PDF-1.7")),
+        ("get_system_cad", here, ("GET", one + "/cad"), {"link": link, "caughtUp": None, "harnesses": {"h1": "k"}, "items": [
+            {"id": f"u{n}", "name": f"BOARD{n}", **place, "model": None} for n in range(boards)]}),
+        ("get_system_cad", {**here, "harness": "h1", "bundle": "b0"}, ("GET", one + "/harnesses/{harness_id}/cad"),
+         {"link": link, "bundles": bundles, "unmatched": [], "shape": None}),
+        ("get_system_assembly", {**here, "key": key}, ("GET", one + "/assemblies/{key}"),
+         {"key": key, "name": "Chassis.step", "placements": placements, "parts": taken, "added": ["CHASSIS/DECK/FAN"]}),
+        ("create_system_upload", {**here, "file_name": "bracket.step"}, ("POST", one + "/uploads"),
+         {"uploadId": "upl_" + "0" * 32, "uploadPath": "/api/v1/systems/uploads/upl_" + "0" * 32 + "?exp=1&sig=" + "0" * 64,
+          "uploadUrl": None, "expiresAt": 1, "maxBytes": 1}),
+        ("add_system_file", {**here, "upload_id": "upl_" + "0" * 32, "as": "model"}, ("POST", one + "/uploads/{upload_id}/model"), model),
+        ("add_assembly_models", {**here, "key": key, "paths": ["CHASSIS/DECK/BOX"]}, ("POST", one + "/assemblies/{key}/models"),
+         {"items": [{"path": f"CHASSIS/DECK/BOX[{n}]", "model": model, "reason": None} for n in range(min(boards, 50))]}),
+    ]
+
+
 def _system_cases() -> list[Case]:
     """Every System Builder tool on a small system and on a large one (30 boards, 60 connections)."""
 
@@ -562,6 +601,7 @@ def _system_cases() -> list[Case]:
                                for s in sockets], "errorCount": 0, "warningCount": len(sockets), "parsedAt": "t"}
         saved_device = {"id": COMPONENT, "revision_id": "r-1", "revision": 1, "workflow_stage": "open", "interface": {"connectors": sockets}}
         for tool, arguments, route, body in (
+            *_system_file_tools(system_id, boards),
             ("list_systems", {}, ("GET", base), {"items": [summary] * boards}),
             ("get_system", {"system_id": system_id}, ("GET", one), {**summary, "document": document}),
             ("get_system_view", {"system_id": system_id}, ("GET", one + "/view"), view),
@@ -596,7 +636,9 @@ def _system_cases() -> list[Case]:
             ("set_catalog_footprint_datums", {**part, "datums": {"Conn:DF40": None}}, ("PATCH", component + "/footprint-datums"),
              {"items": datums}),
         ):
-            cases.append(Case(tool, label, arguments, overrides={route: lambda faker, request, body=body: body}))
+            again = sum(case.tool == tool and case.label.startswith(label) for case in cases)
+            cases.append(Case(tool, f"{label}-{again + 1}" if again else label, arguments,
+                              overrides={route: lambda faker, request, body=body: body}))
     return cases
 
 

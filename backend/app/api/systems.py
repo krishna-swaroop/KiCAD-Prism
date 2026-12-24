@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.core import errors, policy, preconditions
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
 from app.api._blocking import run_large_read
-from app.systems import addables as system_addables, cad_links, engine as system_engine, harness_outputs, masking, models as system_models
+from app.systems import addables as system_addables, cad_links, engine as system_engine, harness_outputs, masking, models as system_models, ops_reference
 from app.systems import scene as system_scene, store as system_store
 
 router = APIRouter(prefix="/api/systems", tags=["systems"])
@@ -270,6 +270,43 @@ def list_system_placements(project: str = Query(min_length=1, max_length=200, de
                            user: AuthenticatedUser = Depends(require_viewer)):
     """Every place it has in a system you can see, inside packages too."""
     return {"items": _store.placements(user.role, project)}
+
+
+class SystemOpField(BaseModel):
+    name: str
+    required: bool
+    description: str
+    #: The entries of ``shapes`` it takes.
+    shapes: list[str] = []
+
+
+class SystemOpShape(BaseModel):
+    name: str
+    description: str
+    fields: list[SystemOpField]
+
+
+class SystemOpEntry(BaseModel):
+    op: str
+    group: str
+    description: str
+    fields: list[SystemOpField]
+    #: The op as it is sent, on a system with the items it names.
+    example: dict[str, Any]
+
+
+class SystemOpsReference(BaseModel):
+    #: What holds for every op.
+    about: list[str]
+    ops: list[SystemOpEntry]
+    shapes: list[SystemOpShape]
+
+
+@router.get("/ops", response_model=SystemOpsReference, summary="Read what each op takes")
+def get_system_ops_reference(op: list[str] = Query(default=[], max_length=100, description="Only these ops, with the shapes they take."),
+                             user: AuthenticatedUser = Depends(require_viewer)):
+    """The edits `POST /systems/{id}/ops` applies: their fields, the shapes those take, and an example of each."""
+    return ops_reference.read(op)
 
 
 @router.get("/{system_id}", response_model=SystemOut, summary="Read a system's working copy")

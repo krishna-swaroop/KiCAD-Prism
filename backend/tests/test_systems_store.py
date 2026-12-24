@@ -13,7 +13,7 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.api import systems as systems_api, systems_assembly
+from app.api import systems as systems_api, systems_assembly, systems_uploads
 from app.core import errors
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
 from app.services import event_log
@@ -104,6 +104,7 @@ class StoreCase(unittest.TestCase):
         errors.install_error_handlers(app)
         app.include_router(systems_api.router)
         app.include_router(systems_assembly.router)
+        app.include_router(systems_uploads.router)
         user = AuthenticatedUser(email=f"{role}@example.com", name=role, role=role, session_id="s", user_id=role)
         app.dependency_overrides[require_viewer] = lambda: user
         app.dependency_overrides[require_designer] = lambda: user

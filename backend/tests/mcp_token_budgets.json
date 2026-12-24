@@ -1,8 +1,14 @@
 {
   "_about": "Per-tool result ceiling in bytes (tokens = bytes / 4): the worst case on the golden boards and route fixtures plus 5%. See tests/test_mcp_token_budget.py.",
   "tools": {
+    "add_assembly_models": {
+      "bytes": 2950
+    },
     "add_comment": {
       "bytes": 550
+    },
+    "add_system_file": {
+      "bytes": 350
     },
     "apply_system_ops": {
       "bytes": 3600
@@ -34,8 +40,14 @@
     "create_system": {
       "bytes": 300
     },
+    "create_system_upload": {
+      "bytes": 400
+    },
     "delete_system": {
       "bytes": 200
+    },
+    "describe_system_ops": {
+      "bytes": 4350
     },
     "export_system": {
       "bytes": 300
@@ -74,13 +86,13 @@
       "bytes": 8400
     },
     "get_component": {
-      "bytes": 9250
+      "bytes": 9200
     },
     "get_component_supply": {
       "bytes": 6550
     },
     "get_components": {
-      "bytes": 8800
+      "bytes": 8850
     },
     "get_design_checks": {
       "bytes": 8900
@@ -124,8 +136,17 @@
     "get_system": {
       "bytes": 5250
     },
+    "get_system_assembly": {
+      "bytes": 8900
+    },
+    "get_system_cad": {
+      "bytes": 1900
+    },
     "get_system_changes": {
       "bytes": 5100
+    },
+    "get_system_output": {
+      "bytes": 8700
     },
     "get_system_scene": {
       "bytes": 2800
@@ -165,6 +186,9 @@
     },
     "list_system_parts": {
       "bytes": 2100
+    },
+    "list_system_placements": {
+      "bytes": 1100
     },
     "list_system_revisions": {
       "bytes": 700
@@ -271,11 +295,11 @@
     "trace_request": {
       "bytes": 5750
     },
-    "trace_system_net": {
-      "bytes": 6900
-    },
     "trace_route": {
       "bytes": 2300
+    },
+    "trace_system_net": {
+      "bytes": 6900
     },
     "update_catalog_component": {
       "bytes": 12400
@@ -298,16 +322,16 @@
   },
   "tools_list": {
     "admin": {
-      "bytes": 63550
+      "bytes": 72200
     },
     "admin_ops": {
-      "bytes": 70700
+      "bytes": 79700
     },
     "oauth_viewer": {
-      "bytes": 35900
+      "bytes": 41000
     },
     "pat": {
-      "bytes": 32950
+      "bytes": 37900
     }
   }
 }

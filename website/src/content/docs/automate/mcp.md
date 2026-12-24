@@ -110,6 +110,11 @@ These tools change nothing in Prism.
 | `get_system_scene` | where each board and part in a system sits in 3D, and what put it there |
 | `get_system_changes` | the boards, devices and packages in a system that have a newer version, and what accepting it changes |
 | `list_system_parts` | every part with pins on a board in a system |
+| `list_system_placements` | the systems a project's board is placed in, and at which commit |
+| `describe_system_ops` | the [ops](/KiCAD-Prism/automate/system-ops/) `apply_system_ops` takes, or the fields and an example of the ones you name |
+| `get_system_output` | a harness's wire list, connector table, BOM, mating list, continuity checks or labels as text, or a link to its drawing, formboard, labels or checklist as a PDF; also the BOM of the whole system |
+| `get_system_cad` | what the CAD design linked with `prism systems link` has: where things are, or a harness's lengths and branches |
+| `get_system_assembly` | the parts of a STEP assembly brought into a system, and what has moved since the system took from it |
 | `list_system_revisions` | a system's exported versions, newest first |
 | `get_catalog_device` | a bought-out device's connectors, pins, mating parts and positions, and what is missing |
 | `list_catalog_mates`, `list_catalog_footprint_datums` | how a connector mates with its partners, and its mating datum per footprint |
@@ -150,7 +155,10 @@ To check a revision before a release, an assistant calls `run_design_checks` and
 | `watch_component` | puts a component's main part on watch, in the packaging you choose, so Prism reads its stock and price on a schedule. Watching again changes only the packaging. | `supply:write` |
 | `refresh_component_supply` | reads a component's main part from its distributors now. It needs a supply role (designer, QA or administrator), and runs once every 15 minutes per person and part. | `supply:write` |
 | `create_system` | creates an empty system | `design:write` |
-| `apply_system_ops` | applies a batch of edits to a system's working copy, all or nothing, or shows what they would do. It never makes a revision. | `design:write` |
+| `apply_system_ops` | applies a list of [ops](/KiCAD-Prism/automate/system-ops/) to a system's working copy, all or nothing, or shows what they would do. It never makes a revision. | `design:write` |
+| `create_system_upload` | returns a one-time URL to `PUT` a STEP or GLB file to | `design:write` |
+| `add_system_file` | brings the uploaded file into a system, as one 3D model or as an assembly to take parts from | `design:write` |
+| `add_assembly_models` | makes 3D models of parts of that assembly | `design:write` |
 | `export_system` | freezes a system's working copy as its next revision; unchanged, it returns the latest one | `design:write` |
 | `create_catalog_device`, `write_catalog_device` | drafts a bought-out device from its ICD, or replaces its connectors in a new draft revision. A person still approves it. | `catalog:write` |
 | `set_catalog_pair`, `set_catalog_footprint_datums` | sets how two connectors mate, or a connector's mating datum per footprint. Values come from datasheets. | `catalog:write` |

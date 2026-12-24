@@ -9,8 +9,9 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 
-from app.api import systems as systems_api, systems_assembly
+from app.api import systems as systems_api, systems_assembly, systems_uploads
 from app.core import errors
+from app.core.config import settings
 from app.core.security import require_designer, require_viewer
 from app.systems import models as system_models
 from app.systems.assembly import SystemAssemblies
@@ -51,7 +52,8 @@ class SystemAssemblyTests(StoreCase):
         super().setUp()
         models = SystemModels(self.schema.connection, self.root / "models")
         for target, name, value in ((systems_api, "_models", models), (system_models, "convert_step", convert),
-                                    (systems_assembly, "_assemblies", lambda: SystemAssemblies(models, fake_step))):
+                                    (systems_assembly, "_assemblies", lambda: SystemAssemblies(models, fake_step)),
+                                    (settings, "SESSION_SECRET", "signs an upload's URL")):
             patcher = patch.object(target, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -122,6 +124,39 @@ class SystemAssemblyTests(StoreCase):
             self.assertEqual(client.post(f"{url}/assemblies", params={"name": name}, content=data).status_code, 422)
         self.assertEqual([p for p in (self.root / "models").rglob("*") if p.is_file()], [])
 
+    def upload(self, client, url: str, name: str, data: bytes) -> str:
+        """A file sent to a slot's signed URL, as a client that sends only JSON does."""
+        slot = client.post(f"{url}/uploads", json={"fileName": name})
+        self.assertEqual(slot.status_code, 201, slot.text)
+        sent = client.put(slot.json()["uploadPath"].replace("/api/v1/", "/api/"), content=data)
+        self.assertEqual((sent.status_code, sent.json().get("sizeBytes")), (200, len(data)), sent.text)
+        return f"{url}/uploads/{slot.json()['uploadId']}"
+
+    def test_an_uploaded_file_comes_in_as_one_that_was_sent_and_its_slot_is_gone(self) -> None:
+        client, url = self.client("designer"), f"/api/systems/{self.make()['id']}"
+        for name, data, kind, route in (("sat.stp", b"ISO-10303-21;", "assembly", "assemblies"),
+                                        ("box.glb", make_glb((0.01, 0.02, 0.03)), "model", "models")):
+            with self.subTest(kind):
+                slot = self.upload(client, url, name, data)
+                made = client.post(f"{slot}/{kind}")
+                self.assertEqual(made.status_code, 201, made.text)
+                self.assertEqual(client.post(f"{url}/{route}", params={"name": name}, content=data).json(), made.json())
+                self.assertEqual(client.post(f"{slot}/{kind}").status_code, 404)
+
+    def test_an_upload_is_for_who_opened_it_its_own_url_and_one_file(self) -> None:
+        client, url = self.client("designer"), f"/api/systems/{self.make()['id']}"
+        slot = self.upload(client, url, "sat.stp", b"ISO-10303-21;")
+        self.assertEqual(self.client("admin").post(f"{slot}/assembly").status_code, 404)
+        opened = client.post(f"{url}/uploads", json={"fileName": "sat.stp"}).json()
+        path = opened["uploadPath"].replace("/api/v1/", "/api/")
+        self.assertEqual(client.put(path[:-1] + ("0" if path[-1] != "0" else "1"), content=b"x").status_code, 403)
+        self.assertEqual(client.post(f"{url}/uploads/{opened['uploadId']}/assembly").status_code, 409)
+        self.assertEqual(client.put(path, content=b"x").status_code, 200)
+        self.assertEqual(client.put(path, content=b"y").status_code, 409)
+        self.assertEqual(client.post(f"{url}/uploads", json={"fileName": "sat.obj"}).status_code, 422)
+        hidden = f"/api/systems/{self.make(folder='hidden')['id']}"
+        self.assertEqual(client.post(f"{hidden}/uploads", json={"fileName": "sat.stp"}).status_code, 404)
+
     def test_only_what_was_brought_into_this_system_can_be_named(self) -> None:
         client, url = self.client("designer"), f"/api/systems/{self.make()['id']}"
         refused = self.ops(client, url, {"op": "set-assembly", "assembly": {"file": "0" * 64, "name": "x"}})
@@ -131,7 +166,10 @@ class SystemAssemblyTests(StoreCase):
         self.assertEqual(client.get(f"{url}/assemblies/{'0' * 64}").status_code, 404)
 
     def test_a_reader_may_look_but_not_bring_in(self) -> None:
-        needs = {route.name: {d.call for d in route.dependant.dependencies} for route in systems_assembly.router.routes}
+        routes = (*systems_assembly.router.routes, *systems_uploads.router.routes)
+        needs = {route.name: {d.call for d in route.dependant.dependencies} for route in routes}
+        for name in ("open_system_upload", "add_uploaded_system_model", "add_uploaded_system_assembly"):
+            self.assertIn(require_designer, needs[name])
         self.assertIn(require_designer, needs["add_system_assembly"])
         self.assertIn(require_designer, needs["add_system_assembly_models"])
         self.assertIn(require_viewer, needs["get_system_assembly"])

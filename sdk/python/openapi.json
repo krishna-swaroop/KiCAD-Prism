@@ -48127,6 +48127,100 @@
         "title": "SystemNets",
         "type": "object"
       },
+      "SystemOpEntry": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "example": {
+            "additionalProperties": true,
+            "title": "Example",
+            "type": "object"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/SystemOpField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "op": {
+            "title": "Op",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "group",
+          "description",
+          "fields",
+          "example"
+        ],
+        "title": "SystemOpEntry",
+        "type": "object"
+      },
+      "SystemOpField": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          },
+          "shapes": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Shapes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "required",
+          "description"
+        ],
+        "title": "SystemOpField",
+        "type": "object"
+      },
+      "SystemOpShape": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/SystemOpField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "fields"
+        ],
+        "title": "SystemOpShape",
+        "type": "object"
+      },
       "SystemOps": {
         "properties": {
           "dryRun": {
@@ -48149,6 +48243,38 @@
           "ops"
         ],
         "title": "SystemOps",
+        "type": "object"
+      },
+      "SystemOpsReference": {
+        "properties": {
+          "about": {
+            "items": {
+              "type": "string"
+            },
+            "title": "About",
+            "type": "array"
+          },
+          "ops": {
+            "items": {
+              "$ref": "#/components/schemas/SystemOpEntry"
+            },
+            "title": "Ops",
+            "type": "array"
+          },
+          "shapes": {
+            "items": {
+              "$ref": "#/components/schemas/SystemOpShape"
+            },
+            "title": "Shapes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "about",
+          "ops",
+          "shapes"
+        ],
+        "title": "SystemOpsReference",
         "type": "object"
       },
       "SystemOpsResult": {
@@ -48792,6 +48918,85 @@
           "segments"
         ],
         "title": "SystemTrace",
+        "type": "object"
+      },
+      "SystemUpload": {
+        "properties": {
+          "expiresAt": {
+            "title": "Expiresat",
+            "type": "integer"
+          },
+          "maxBytes": {
+            "title": "Maxbytes",
+            "type": "integer"
+          },
+          "uploadId": {
+            "title": "Uploadid",
+            "type": "string"
+          },
+          "uploadPath": {
+            "title": "Uploadpath",
+            "type": "string"
+          },
+          "uploadUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploadurl"
+          }
+        },
+        "required": [
+          "uploadId",
+          "uploadPath",
+          "uploadUrl",
+          "expiresAt",
+          "maxBytes"
+        ],
+        "title": "SystemUpload",
+        "type": "object"
+      },
+      "SystemUploadReceipt": {
+        "properties": {
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "sizeBytes": {
+            "title": "Sizebytes",
+            "type": "integer"
+          },
+          "uploadId": {
+            "title": "Uploadid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uploadId",
+          "sizeBytes",
+          "sha256"
+        ],
+        "title": "SystemUploadReceipt",
+        "type": "object"
+      },
+      "SystemUploadRequest": {
+        "properties": {
+          "fileName": {
+            "description": "The file's name, with its ending.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Filename",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fileName"
+        ],
+        "title": "SystemUploadRequest",
         "type": "object"
       },
       "SystemView": {
@@ -81798,6 +82003,56 @@
         ]
       }
     },
+    "/api/v1/systems/ops": {
+      "get": {
+        "description": "The edits `POST /systems/{id}/ops` applies: their fields, the shapes those take, and an example of each.",
+        "operationId": "get_system_ops_reference",
+        "parameters": [
+          {
+            "description": "Only these ops, with the shapes they take.",
+            "in": "query",
+            "name": "op",
+            "required": false,
+            "schema": {
+              "default": [],
+              "description": "Only these ops, with the shapes they take.",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 100,
+              "title": "Op",
+              "type": "array"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemOpsReference"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read what each op takes",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
     "/api/v1/systems/placements": {
       "get": {
         "description": "Every place it has in a system you can see, inside packages too.",
@@ -81840,6 +82095,85 @@
           }
         },
         "summary": "Find the systems a board is placed in",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/uploads/{upload_id}": {
+      "put": {
+        "description": "The signature in the URL is its only credential.",
+        "operationId": "write_system_upload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "title": "Upload Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "exp",
+            "required": true,
+            "schema": {
+              "title": "Exp",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sig",
+            "required": true,
+            "schema": {
+              "maxLength": 400,
+              "title": "Sig",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemUploadReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The URL is not signed by Prism, or has expired."
+          },
+          "413": {
+            "description": "The file is too large."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send an upload's file",
         "tags": [
           "systems"
         ]
@@ -83466,6 +83800,163 @@
           }
         },
         "summary": "Follow a net from board to board",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/uploads": {
+      "post": {
+        "description": "For a STEP or GLB model, or a STEP assembly. The slot takes one file and closes after 15 minutes.",
+        "operationId": "open_system_upload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SystemUploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemUpload"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open an upload for a CAD file",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/uploads/{upload_id}/assembly": {
+      "post": {
+        "description": "As `POST \u2026/assemblies` does with a file sent to it: ``set-assembly`` makes the system use it.",
+        "operationId": "add_uploaded_system_assembly",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "title": "Upload Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssemblyFile"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Bring in an uploaded CAD assembly",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/uploads/{upload_id}/model": {
+      "post": {
+        "description": "As `POST \u2026/models` does with a file sent to it: ``add-body`` puts it in the system.",
+        "operationId": "add_uploaded_system_model",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "title": "Upload Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemModel"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Bring in an uploaded model",
         "tags": [
           "systems"
         ]

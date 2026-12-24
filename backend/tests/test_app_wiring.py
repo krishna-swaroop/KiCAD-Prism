@@ -17,7 +17,7 @@ from app.core.config import settings
 
 #: Routers mounted only while their switch is on (off by default). The SDK export turns
 #: each on, so test_sdk_drift checks them mounted.
-GATED = dict.fromkeys(("catalog_devices", "systems", "systems_assembly"), "PRISM_SYSTEMS_ENABLED")
+GATED = dict.fromkeys(("catalog_devices", "systems", "systems_assembly", "systems_uploads"), "PRISM_SYSTEMS_ENABLED")
 
 APP = Path(__file__).resolve().parents[1] / "app"
 

@@ -844,6 +844,7 @@ from app.services.mcp import tools_catalog_writes as _tools_catalog_writes  # no
 from app.services.mcp import tools_supply as _tools_supply  # noqa: E402, F401
 from app.services.mcp import tools_pi as _tools_pi  # noqa: E402, F401
 from app.services.mcp import tools_systems as _tools_systems  # noqa: E402, F401
+from app.services.mcp import tools_systems_files as _tools_systems_files  # noqa: E402, F401
 from app.services.mcp import tools_ops_jobs as _tools_ops_jobs  # noqa: E402, F401
 from app.services.mcp import tools_ops_runtime as _tools_ops_runtime  # noqa: E402, F401
 from app.services.mcp import tools_ops_profile as _tools_ops_profile  # noqa: E402, F401

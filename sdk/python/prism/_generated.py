@@ -8343,9 +8343,36 @@ class SystemNets(TypedDict, total=False):
     total: int
 
 
+class SystemOpEntry(TypedDict, total=True):
+    description: str
+    example: dict[str, Any]
+    fields: list[SystemOpField]
+    group: str
+    op: str
+
+
+class SystemOpField(TypedDict, total=False):
+    description: str
+    name: str
+    required: bool
+    shapes: list[str]
+
+
+class SystemOpShape(TypedDict, total=True):
+    description: str
+    fields: list[SystemOpField]
+    name: str
+
+
 class SystemOps(TypedDict, total=False):
     dryRun: bool
     ops: list[dict[str, Any]]
+
+
+class SystemOpsReference(TypedDict, total=True):
+    about: list[str]
+    ops: list[SystemOpEntry]
+    shapes: list[SystemOpShape]
 
 
 class SystemOpsResult(TypedDict, total=False):
@@ -8470,6 +8497,24 @@ class SystemTrace(TypedDict, total=False):
     segments: list[dict[str, Any]]
     status: str
     systemId: str
+
+
+class SystemUpload(TypedDict, total=True):
+    expiresAt: int
+    maxBytes: int
+    uploadId: str
+    uploadPath: str
+    uploadUrl: str | None
+
+
+class SystemUploadReceipt(TypedDict, total=True):
+    sha256: str
+    sizeBytes: int
+    uploadId: str
+
+
+class SystemUploadRequest(TypedDict, total=True):
+    fileName: str
 
 
 class SystemView(TypedDict, total=False):
@@ -9445,6 +9490,22 @@ class GeneratedClient:
             path_params={"system_id": system_id},
             query={"name": name},
             body=body,
+        )
+
+    def add_uploaded_system_assembly(self, system_id: str, upload_id: str) -> AssemblyFile:
+        """Bring in an uploaded CAD assembly"""
+        return self._request(
+            "POST",
+            "/api/v1/systems/{system_id}/uploads/{upload_id}/assembly",
+            path_params={"system_id": system_id, "upload_id": upload_id},
+        )
+
+    def add_uploaded_system_model(self, system_id: str, upload_id: str) -> SystemModel:
+        """Bring in an uploaded model"""
+        return self._request(
+            "POST",
+            "/api/v1/systems/{system_id}/uploads/{upload_id}/model",
+            path_params={"system_id": system_id, "upload_id": upload_id},
         )
 
     def admin_revoke_identity(self, connector_id: str, user_id: str) -> dict[str, Any]:
@@ -11630,6 +11691,14 @@ class GeneratedClient:
             path_params={"system_id": system_id, "file": file},
         )
 
+    def get_system_ops_reference(self, *, op: list[str] = []) -> SystemOpsReference:
+        """Read what each op takes"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/ops",
+            query={"op": op},
+        )
+
     def get_system_revision(self, system_id: str, number: int) -> SystemRevisionDetail:
         """Read a revision"""
         return self._request(
@@ -12510,6 +12579,15 @@ class GeneratedClient:
         return self._request(
             "POST",
             "/api/v1/catalog/uploads",
+            body=body,
+        )
+
+    def open_system_upload(self, system_id: str, *, body: dict[str, Any] | None = None) -> SystemUpload:
+        """Open an upload for a CAD file"""
+        return self._request(
+            "POST",
+            "/api/v1/systems/{system_id}/uploads",
+            path_params={"system_id": system_id},
             body=body,
         )
 
@@ -14280,5 +14358,15 @@ class GeneratedClient:
             "PUT",
             "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/layout",
             path_params={"project_id": project_id, "setup_id": setup_id},
+            body=body,
+        )
+
+    def write_system_upload(self, upload_id: str, *, exp: int, sig: str, body: bytes | None = None) -> SystemUploadReceipt:
+        """Send an upload's file"""
+        return self._request(
+            "PUT",
+            "/api/v1/systems/uploads/{upload_id}",
+            path_params={"upload_id": upload_id},
+            query={"exp": exp, "sig": sig},
             body=body,
         )

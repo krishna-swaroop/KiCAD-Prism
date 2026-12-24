@@ -5,6 +5,8 @@ travel inside a tool call's arguments. So a writer asks for an upload slot, the
 client ``PUT``s the bytes to the slot's signed URL (``curl -T`` works), and a
 later JSON call attaches or checks the file by its ``upload_id``.
 
+System Builder takes CAD files the same way, into its own store (``app.api.systems_uploads``).
+
 A slot belongs to the person who opened it, takes one write, expires after
 ``UPLOAD_TTL_SECONDS`` and is deleted when it is consumed. Nothing here touches
 the database: a slot is a directory under the catalog store's ``uploads`` root
@@ -62,8 +64,9 @@ def _signature(upload_id: str, expires_at: int) -> str:
 class StagedUploads:
     """Open, fill, read and consume upload slots under ``root``."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, max_bytes: int = UPLOAD_MAX_BYTES) -> None:
         self._root = Path(root)
+        self._max_bytes = max_bytes
 
     def _slot(self, upload_id: str) -> Path:
         if not _UPLOAD_ID.match(upload_id or ""):
@@ -104,10 +107,10 @@ class StagedUploads:
             "expires_at": expires_at,
         }
         (slot / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
-        return {**meta, "signature": _signature(upload_id, expires_at), "max_bytes": UPLOAD_MAX_BYTES}
+        return {**meta, "signature": _signature(upload_id, expires_at), "max_bytes": self._max_bytes}
 
-    def write(self, upload_id: str, *, expires_at: int, signature: str, stream: BinaryIO) -> dict[str, Any]:
-        """Store the slot's bytes once; the signed URL is the only credential."""
+    def check(self, upload_id: str, *, expires_at: int, signature: str) -> None:
+        """Refuse a URL this service did not sign, or whose slot is gone."""
 
         if expires_at <= int(time.time()) or not hmac.compare_digest(
             _signature(upload_id, expires_at), signature
@@ -116,6 +119,11 @@ class StagedUploads:
         meta = self._meta(upload_id)
         if int(meta["expires_at"]) != expires_at:
             raise StagedUploadError("Invalid or expired upload signature", status_code=403)
+
+    def write(self, upload_id: str, *, expires_at: int, signature: str, stream: BinaryIO) -> dict[str, Any]:
+        """Store the slot's bytes once; the signed URL is the only credential."""
+
+        self.check(upload_id, expires_at=expires_at, signature=signature)
         slot = self._slot(upload_id)
         payload_path = slot / "payload"
         partial = slot / "payload.partial"
@@ -126,11 +134,11 @@ class StagedUploads:
         with partial.open("wb") as handle:
             while chunk := stream.read(_CHUNK_BYTES):
                 size += len(chunk)
-                if size > UPLOAD_MAX_BYTES:
+                if size > self._max_bytes:
                     handle.close()
                     partial.unlink(missing_ok=True)
                     raise StagedUploadError(
-                        f"Upload is larger than {UPLOAD_MAX_BYTES} bytes", status_code=413
+                        f"Upload is larger than {self._max_bytes} bytes", status_code=413
                     )
                 digest.update(chunk)
                 handle.write(chunk)
@@ -140,8 +148,8 @@ class StagedUploads:
         partial.rename(payload_path)
         return {"upload_id": upload_id, "size_bytes": size, "sha256": digest.hexdigest()}
 
-    def read(self, upload_id: str, *, owner: str) -> StagedFile:
-        """The written file, for the person who opened the slot."""
+    def path(self, upload_id: str, *, owner: str) -> tuple[str, Path]:
+        """The written file's name and where it is, for the person who opened the slot."""
 
         meta = self._meta(upload_id)
         if meta.get("owner") != owner:
@@ -151,10 +159,16 @@ class StagedUploads:
         payload_path = self._slot(upload_id) / "payload"
         if not payload_path.is_file():
             raise StagedUploadError("Nothing has been uploaded to this slot yet", status_code=409)
+        return str(meta["file_name"]), payload_path
+
+    def read(self, upload_id: str, *, owner: str) -> StagedFile:
+        """The written file, for the person who opened the slot."""
+
+        file_name, payload_path = self.path(upload_id, owner=owner)
         payload = payload_path.read_bytes()
         return StagedFile(
             upload_id=upload_id,
-            file_name=str(meta["file_name"]),
+            file_name=file_name,
             payload=payload,
             sha256=hashlib.sha256(payload).hexdigest(),
         )

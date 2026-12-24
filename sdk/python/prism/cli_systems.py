@@ -658,6 +658,66 @@ def _set_pair(client: Any, args: argparse.Namespace) -> int:
     return _show_mates(args, client.set_pair_data(args.component, args.other, body=body))
 
 
+def _ops(client: Any, args: argparse.Namespace) -> int:
+    reference = client.get_system_ops_reference(op=args.op)
+    if args.json or not args.op:
+        return _show(args, reference, ["OP", "WHAT IT DOES"], [[o["op"], o["description"]] for o in reference["ops"]])
+
+    def fields(entry: dict[str, Any]) -> None:
+        for field in entry["fields"]:
+            print(f"  {field['name']}{'' if field['required'] else ' (optional)'}: {field['description']}")
+
+    for op in reference["ops"]:
+        print(f"{op['op']}: {op['description']}")
+        fields(op)
+        print(f"  Example: {json.dumps(op['example'])}\n")
+    for shape in reference["shapes"]:
+        print(f"{shape['name']}: {shape['description']}")
+        fields(shape)
+        print()
+    return 0
+
+
+def _cad(client: Any, args: argparse.Namespace) -> int:
+    found = client.get_harness_cad(args.system, args.harness) if args.harness else client.get_system_cad(args.system)
+    link = found["link"]
+    if link is None and not args.json:
+        print("No design is linked", file=sys.stderr)
+        return 0
+    if link and not args.json:
+        print(f"{link['design']}, {'open now' if link['live'] else 'last seen ' + link['seenAt']}", file=sys.stderr)
+    if args.harness:
+        return _show(args, found, ["BUNDLE", "STATE", "LENGTH MM", "WHY"], [
+            [b["bundle"], b["state"], b["lengthMm"], b["reason"]] for b in found["bundles"]])
+    return _show(args, found, ["ID", "NAME", "POSITION MM"], [
+        [i["id"], i["name"], " ".join(f"{v:g}" for v in i["translationMm"])] for i in found["items"]])
+
+
+#: What a device goes through on its way to being released.
+_STAGES = ("open", "in_progress", "qa_review", "done", "released")
+
+
+def _release_device(client: Any, args: argparse.Namespace) -> int:
+    """Take each step up to ``--to``. Prism refuses one the caller may not take, and what was done before it stays."""
+    from .client import PrismError
+
+    device = client.get_catalog_component(args.component)
+    if not client.get_device_interface(args.component)["isDevice"]:
+        raise SystemExit(f"{args.component} is not a device")
+    stage = device["workflow_stage"]
+    if stage not in _STAGES:
+        raise SystemExit(f"{args.component} is {stage}; open it again in Prism first")
+    for step in _STAGES[_STAGES.index(stage) + 1:_STAGES.index(args.to) + 1]:
+        body = {"workflow_stage": step, "review_note": args.note, "self_approval_override_reason": args.override if step == "done" else ""}
+        try:
+            device = client.transition_release_status(args.component, body=body)
+        except PrismError as error:
+            print(f"{args.component} is {device['workflow_stage']}, not {step}", file=sys.stderr)
+            raise error
+    return _show(args, device, ["ID", "NAME", "REVISION", "STAGE"], [
+        [device["id"], device["name"], device["revision"], device["workflow_stage"]]])
+
+
 def _device(client: Any, args: argparse.Namespace) -> int:
     record = _read_json(args.file)
     if args.component:
@@ -727,6 +787,8 @@ def register(commands: Any) -> None:
     apply = add("apply", "Apply ops to a system's working copy", _apply, write=True)
     apply.add_argument("plan", help="JSON file of ops, or - for standard input")
     apply.add_argument("--dry-run", action="store_true", help="show the effect and save nothing")
+    add("ops", "Show what each op takes", _ops, system=False).add_argument("op", nargs="*", help="only these ops, in full")
+    add("cad", "Show what the linked CAD design has: where things are, or a harness's lengths", _cad).add_argument("harness", nargs="?")
     revisions = add("revisions", "List a system's revisions, or read one", _revisions)
     revisions.add_argument("number", nargs="?", type=int)
     add("export", "Export a system as its next revision", _export, write=True).add_argument("--label", default="")
@@ -754,6 +816,11 @@ def register(commands: Any) -> None:
     device = add("device", "Create a bought-out device, or replace its connectors", _device, system=False)
     device.add_argument("file", help="JSON with its manufacturer, mpn, description and connectors, or -")
     device.add_argument("--component", metavar="ID", help="write the connectors of this device instead")
+    release = add("release-device", "Move a device towards released, as far as your role allows", _release_device, system=False)
+    release.add_argument("component")
+    release.add_argument("--to", choices=_STAGES[1:], default="released", help="stop at this stage")
+    release.add_argument("--note", default="", help="a note for the review")
+    release.add_argument("--override", metavar="REASON", default="", help="as an administrator, approve your own work")
     pair = add("set-pair", "Set how two connectors mate", _set_pair, system=False)
     pair.add_argument("component")
     pair.add_argument("other", help="the mating part's component id")

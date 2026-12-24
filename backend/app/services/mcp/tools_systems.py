@@ -139,7 +139,7 @@ async def _delete(app: Any, arguments: dict[str, Any], authorization: str, reque
 def _write(name: str, title: str, description: str, route: tuple[str, str], properties: dict[str, Any],
            required: tuple[str, ...], execute: Any, *, destructive: bool = False, idempotent: bool = False) -> None:
     register(Tool(name=name, title=title, description=description, input_schema=_object(properties, required), route=route,
-                  args=lambda arguments: ({k: arguments[k] for k in ("system_id",) if k in arguments}, {}), execute=execute,
+                  args=lambda arguments: ({k: v for k, v in arguments.items() if f"{{{k}}}" in route[1]}, {}), execute=execute,
                   annotations=write_annotations(destructive=destructive, idempotent=idempotent), action="design"))
 
 
@@ -150,8 +150,7 @@ _write("apply_system_ops", "Edit a system",
        "and clears and saves nothing. Never makes a revision.", ("post", _SYSTEM + "/ops"),
        {"system_id": _SYSTEM_ID, "etag": _ETAG,
         "ops": {"type": "array", "minItems": 1, "maxItems": 500, "items": {"type": "object"},
-                "description": "Each `{op, …}`: add-occurrence, connect, set-mapping, accept-change, add-harness, "
-                               "add-harness-items, set-poses, set-assembly…"},
+                "description": "Each `{op, …}`; describe_system_ops gives them and their fields."},
         "dry_run": {"type": "boolean"}}, ("system_id", "etag", "ops"), _apply)
 _write("export_system", "Export a system",
        "Freeze a system's working copy as its next revision. Unchanged, it returns the latest one. Refused, with the "

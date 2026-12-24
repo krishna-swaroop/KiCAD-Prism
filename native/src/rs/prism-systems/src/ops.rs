@@ -200,6 +200,11 @@ mod mapping;
 mod patch;
 mod place;
 
+/// The name of every op this engine applies.
+pub fn names() -> impl Iterator<Item = &'static str> {
+    HANDLERS.iter().map(|(name, _)| *name)
+}
+
 fn handler(name: &str) -> Option<Handler> {
     HANDLERS
         .iter()

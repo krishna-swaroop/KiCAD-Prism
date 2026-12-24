@@ -573,6 +573,46 @@ class SystemsTests(unittest.TestCase):
         self.assertIn("through=obc%2FR1", transport.calls[0]["url"])
         self.assertRegex(stdout.splitlines()[-1], r"^1\s+0\s+m1\s+IO\s+RX\s+J1\.4\s+J1\.4 unconnected")
 
+    def test_an_op_is_shown_with_its_fields_and_the_shapes_they_take(self) -> None:
+        field = {"name": "a", "required": True, "description": "An `end`."}
+        reference = {"about": [], "ops": [{"op": "connect", "description": "Join two connectors.", "fields": [field], "example": {"op": "connect"}}],
+                     "shapes": [{"name": "end", "description": "A connector.", "fields": [{**field, "name": "subport", "required": False}]}]}
+        transport = FakeTransport(reference)
+        code, stdout, _stderr = run(["systems", "ops", "connect"], transport)
+        self.assertEqual(code, 0)
+        self.assertIn("op=connect", transport.calls[0]["url"])
+        self.assertIn("  a: An `end`.\n  Example: {\"op\": \"connect\"}", stdout)
+        self.assertIn("  subport (optional)", stdout)
+        _code, stdout, _stderr = run(["systems", "ops"], FakeTransport(reference))
+        self.assertRegex(stdout.splitlines()[-1], r"^connect\s+Join two connectors\.$")
+
+    def test_cad_shows_a_harnesss_lengths_or_says_nothing_is_linked(self) -> None:
+        link = {"design": "Chassis", "live": False, "seenAt": "yesterday"}
+        bundle = {"bundle": "b1", "state": "changed", "lengthMm": 120.5, "reason": None}
+        code, stdout, stderr = run(["systems", "cad", "sys_1", "h1"], FakeTransport({"link": link, "bundles": [bundle]}))
+        self.assertEqual((code, stderr.strip()), (0, "Chassis, last seen yesterday"))
+        self.assertRegex(stdout.splitlines()[-1], r"^b1\s+changed\s+120\.5")
+        code, stdout, stderr = run(["systems", "cad", "sys_1"], FakeTransport({"link": None, "items": []}))
+        self.assertEqual((code, stdout, stderr.strip()), (0, "", "No design is linked"))
+
+    def test_a_device_is_released_one_stage_at_a_time_from_where_it_is(self) -> None:
+        def device(stage: str) -> dict:
+            return {"id": "c-1", "name": "Fan", "revision": 1, "workflow_stage": stage}
+
+        transport = QueueTransport(device("in_progress"), {"isDevice": True}, device("qa_review"), device("done"), device("released"))
+        code, stdout, _stderr = run(["systems", "release-device", "c-1", "--note", "ICD 4", "--override", "only me"], transport)
+        self.assertEqual(code, 0)
+        self.assertEqual([json.loads(call["body"]) for call in transport.calls[2:]], [
+            {"workflow_stage": stage, "review_note": "ICD 4", "self_approval_override_reason": "only me" if stage == "done" else ""}
+            for stage in ("qa_review", "done", "released")])
+        self.assertIn("released", stdout)
+
+    def test_only_a_device_is_released(self) -> None:
+        transport = QueueTransport({"id": "c-1", "workflow_stage": "open"}, {"isDevice": False})
+        with self.assertRaises(SystemExit):
+            run(["systems", "release-device", "c-1"], transport)
+        self.assertEqual(len(transport.calls), 2)
+
     def test_list_shows_the_latest_revision(self) -> None:
         code, stdout, _stderr = run(["systems", "list"], FakeTransport({"items": [self.SYSTEM]}))
         self.assertEqual(code, 0)
