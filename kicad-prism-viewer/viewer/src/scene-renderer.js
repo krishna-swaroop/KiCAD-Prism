@@ -287,11 +287,12 @@ export class SceneRenderer {
     bytes += this.tubes?.gpuMemoryBytes() || 0;
     // SB2-90: the shared geometry arena's unused space, held by the host.
     bytes += this.host.arenaSlackBytes();
-    // Every renderer counts the shared depth and pick targets; count them once.
-    return bytes - Math.max(0, this.renderers.length - 1) * this.canvas.width * this.canvas.height * 12;
+    // Every renderer counts the shared depth, MSAA, and pick targets; count them once.
+    const targets = this.host.targetMemoryBytes();
+    return bytes - Math.max(0, this.renderers.length - 1) * targets;
   }
 
-  /** `gpuMemoryBytes()` per asset (SB2-80); the shared depth and pick targets are counted once, on the host. */
+  /** `gpuMemoryBytes()` per asset (SB2-80); the shared depth, MSAA, and pick targets are counted once, on the host. */
   gpuMemoryBreakdown() {
     const assets = {};
     for (const [id, renderer] of this.assets) {
@@ -299,7 +300,7 @@ export class SceneRenderer {
       delete breakdown.targets;
       assets[id] = breakdown;
     }
-    return { assets, targets: this.canvas.width * this.canvas.height * 12, arena: this.host.arenaStats() };
+    return { assets, targets: this.host.targetMemoryBytes(), arena: this.host.arenaStats() };
   }
 
   /** Level-of-detail thresholds for every asset, now and later (SB2-30a). */

@@ -22,6 +22,54 @@ export function tubeIndexCount(sampleCount, ring = RING_SEGMENTS) {
   return (sampleCount - 1) * ring * 6 + 2 * ring * 3;
 }
 
+/** Default hard cap for the GPU tube vertex storage buffer (well under 128 MB limits). */
+export const MAX_TUBE_VERTEX_BYTES = 64 * 1024 * 1024;
+
+/**
+ * Keep `tubes`' GPU vertex buffer within `maxVertexBytes` by lowering ring
+ * resolution first, then decimating interior samples while preserving endpoints.
+ * Returns the original array untouched when already within budget.
+ */
+export function fitTubesToVertexBudget(tubes, maxVertexBytes = MAX_TUBE_VERTEX_BYTES, vertexBytes = 48) {
+  if (!tubes?.length || !(maxVertexBytes > 0)) return tubes;
+  const bytesFor = (list) => {
+    let vertices = 0;
+    for (let i = 0; i < list.length; i += 1) {
+      const count = Math.floor(list[i].samplesMm.length / 3);
+      if (count >= 2) vertices += tubeVertexCount(count, list[i].ring ?? RING_SEGMENTS);
+    }
+    return vertices * vertexBytes;
+  };
+  if (bytesFor(tubes) <= maxVertexBytes) return tubes;
+  let fitted = tubes;
+  for (const ringCap of [12, 8, 6, 4]) {
+    fitted = fitted.map((tube) => ((tube.ring ?? RING_SEGMENTS) > ringCap ? { ...tube, ring: ringCap } : tube));
+    if (bytesFor(fitted) <= maxVertexBytes) return fitted;
+  }
+  const maxVertices = Math.max(1, Math.floor(maxVertexBytes / vertexBytes));
+  const totalSamples = fitted.reduce((sum, tube) => {
+    const count = Math.floor(tube.samplesMm.length / 3);
+    return count >= 2 ? sum + count : sum;
+  }, 0);
+  const tubeCount = fitted.reduce((sum, tube) => sum + (Math.floor(tube.samplesMm.length / 3) >= 2 ? 1 : 0), 0);
+  const targetSamples = Math.max(tubeCount * 2, Math.floor((maxVertices - tubeCount * 2) / 4));
+  const ratio = Math.min(1, targetSamples / Math.max(1, totalSamples));
+  return fitted.map((tube) => {
+    const count = Math.floor(tube.samplesMm.length / 3);
+    if (count <= 2) return tube;
+    const keep = Math.max(2, Math.floor(count * ratio));
+    if (keep >= count) return tube;
+    const next = new Float32Array(keep * 3);
+    for (let i = 0; i < keep; i += 1) {
+      const src = i === keep - 1 ? count - 1 : Math.floor((i * (count - 1)) / (keep - 1));
+      next[i * 3] = tube.samplesMm[src * 3];
+      next[i * 3 + 1] = tube.samplesMm[src * 3 + 1];
+      next[i * 3 + 2] = tube.samplesMm[src * 3 + 2];
+    }
+    return { ...tube, samplesMm: next };
+  });
+}
+
 /**
  * Pack `tubes` (`{samplesMm, radiusMm}`, samples flat in mm) for the GPU.
  * Returns `samples` (vec4 per sample, metres), `segments` (8 words per tube:

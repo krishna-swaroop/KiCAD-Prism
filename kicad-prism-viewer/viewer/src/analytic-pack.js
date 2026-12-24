@@ -263,6 +263,17 @@ export function planBoardSlices(header, layers, zOffset = 0) {
 }
 
 /**
+ * Whether `slice` belongs to Tier 0 (visible on a solid, unexploded board
+ * overview). Inner copper and inner dielectric faces are Tier 1 and load on
+ * demand for exploded, X-ray, net-lit, hidden-board, or inner-layer views.
+ */
+export function isTier0Slice(slice) {
+  if (slice.role === "mask" || slice.role === "silk" || slice.role === "paste") return true;
+  if (slice.role === "dielectric") return Boolean(slice.skin);
+  return Boolean(slice.outer);
+}
+
+/**
  * The solder mask coats its side's laminate and copper alike, one
  * thickness deep: over copper its face is where the stackup puts it (the
  * copper's outer face plus the mask), over bare laminate one copper
@@ -502,10 +513,13 @@ export function planWalls(slices, lowered, layers, zOffset = 0) {
   const masks = (layers || []).filter((layer) => layer.role === "soldermask").map((layer) => Number(layer.z_mm) / 1000 + zOffset + Math.sign(Number(layer.z_mm)) * Number(layer.thickness_mm || 0) / 2000);
   const maskTop = masks.length ? Math.max(...masks) : null;
   const maskBottom = masks.length ? Math.min(...masks) : null;
-  const dielectrics = slices.filter((slice) => slice.role === "dielectric" && slice.face === "top" && lowered.get(slice.key)?.contourEdges?.length);
+  const dielectrics = slices.filter((slice) => slice.role === "dielectric" && slice.face === "top");
+  const fallback = dielectrics.find((slice) => lowered.get(slice.key)?.contourEdges?.length);
+  const fallbackEdges = fallback ? lowered.get(fallback.key).contourEdges : null;
   const walls = [];
   const along = (slice, zTop, zBottom, above, below, kind) => {
-    const edges = lowered.get(slice.key).contourEdges;
+    const edges = lowered.get(slice.key)?.contourEdges || fallbackEdges;
+    if (!edges?.length) return;
     for (let i = 0; i + 3 < edges.length; i += 4) walls.push([edges[i], edges[i + 1], edges[i + 2], edges[i + 3], zTop, zBottom, above, below, kind]);
   };
   for (const slice of dielectrics) along(slice, slice.zTop, slice.zBottom, slice.offsetLayers[0], slice.offsetLayers[1], WALL_SLAB);

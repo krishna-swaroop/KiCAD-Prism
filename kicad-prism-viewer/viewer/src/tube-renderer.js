@@ -12,7 +12,7 @@
 // distance along the tube and the angle around it, so it stays sharp at any zoom.
 
 import { invert4 } from "./model-pick.js";
-import { packTubes, tubeIndexCount } from "./tube-mesh.js";
+import { fitTubesToVertexBudget, MAX_TUBE_VERTEX_BYTES, packTubes, tubeIndexCount } from "./tube-mesh.js";
 
 /** In the pick target's first channel: the second is a tube's number, from 1. */
 export const TUBE_PICK = 0xffffffff;
@@ -392,12 +392,14 @@ export class TubeRenderer {
     this.pipelineFor(1, false);
   }
 
-  /** A buffer of at least `bytes`, grown by half again when it must grow. */
-  ensure(name, bytes, usage) {
+  /** A buffer of at least `bytes`, grown by half again when it must grow (clamped to `maxBytes`). */
+  ensure(name, bytes, usage, maxBytes = Infinity) {
     const current = this.buffers[name];
     if (current && current.size >= bytes) return false;
     current?.destroy();
-    this.buffers[name] = this.device.createBuffer({ label: `harness-tubes-${name}`, size: Math.max(256, Math.ceil(bytes * 1.5 / 4) * 4), usage });
+    const grown = Math.max(256, Math.ceil((bytes * 1.5) / 4) * 4);
+    const size = Number.isFinite(maxBytes) && bytes <= maxBytes ? Math.min(maxBytes, grown) : grown;
+    this.buffers[name] = this.device.createBuffer({ label: `harness-tubes-${name}`, size, usage });
     return true;
   }
 
@@ -406,9 +408,12 @@ export class TubeRenderer {
    * (`colorOf(tube) → [r, g, b, a]`).
    */
   setTubes(tubes, colorOf) {
-    const packed = packTubes(tubes, this.shape);
+    const storageLimit = this.device.limits?.maxStorageBufferBindingSize || 128 * 1024 * 1024;
+    const maxVertexBytes = Math.min(MAX_TUBE_VERTEX_BYTES, storageLimit);
+    const bounded = fitTubesToVertexBudget(tubes, maxVertexBytes, VERTEX_BYTES);
+    const packed = packTubes(bounded, this.shape);
     this.shape = packed.shape;
-    this.kept = packed.kept.map((index) => tubes[index]);
+    this.kept = packed.kept.map((index) => bounded[index]);
     this.counts = { segments: packed.kept.length, samples: packed.sampleCount, vertices: packed.vertexCount, indices: packed.indexCount };
     this.tubeSpans = [];
     this.opaqueRuns = [];
@@ -426,10 +431,10 @@ export class TubeRenderer {
     }
     const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
     let rebind = false;
-    rebind = this.ensure("samples", packed.samples.byteLength, usage) || rebind;
-    rebind = this.ensure("segments", packed.segments.byteLength, usage) || rebind;
-    rebind = this.ensure("frames", packed.samples.byteLength, GPUBufferUsage.STORAGE) || rebind;
-    rebind = this.ensure("vertices", this.counts.vertices * VERTEX_BYTES, GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX) || rebind;
+    rebind = this.ensure("samples", packed.samples.byteLength, usage, storageLimit) || rebind;
+    rebind = this.ensure("segments", packed.segments.byteLength, usage, storageLimit) || rebind;
+    rebind = this.ensure("frames", packed.samples.byteLength, GPUBufferUsage.STORAGE, storageLimit) || rebind;
+    rebind = this.ensure("vertices", this.counts.vertices * VERTEX_BYTES, GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX, maxVertexBytes) || rebind;
     if (packed.indices) this.ensure("indices", packed.indices.byteLength, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST);
     const queue = this.device.queue;
     queue.writeBuffer(this.buffers.samples, 0, packed.samples);

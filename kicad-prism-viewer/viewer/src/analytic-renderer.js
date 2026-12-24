@@ -851,6 +851,12 @@ export class AnalyticRenderer {
     this.detailWalls = new Map();
     this.detailSteps = new Map();
     this.lastWallUseAt = 0;
+    this.hasInnerSlices = false;
+    this.innerLoaded = true;
+    this.innerPending = false;
+    this.lastInnerUseAt = 0;
+    this.outerLayerIds = new Set();
+    this.onRequestInnerSlices = null;
     this.deferBindGroups = false;
     this.uniformScratch = new ArrayBuffer(SLICE_UNIFORM_BYTES);
     this.uniformF32 = new Float32Array(this.uniformScratch);
@@ -996,7 +1002,7 @@ export class AnalyticRenderer {
   setWalls({ data, count }) {
     this.walls?.buffer.destroy();
     this.walls = count ? { buffer: this.buffer(new Uint8Array(data), GPUBufferUsage.STORAGE, "analytic-walls"), count, bindGroup: null } : null;
-    if (this.walls) this.walls.bindGroup = this.wallBindGroup();
+    if (this.walls && !this.deferBindGroups) this.walls.bindGroup = this.wallBindGroup();
     this.renderer.invalidate?.();
   }
 
@@ -1156,7 +1162,7 @@ export class AnalyticRenderer {
       tiles: bucketed.tiles,
       bindGroup: null,
     };
-    this.barrels.bindGroup = this.barrelBindGroup();
+    if (!this.deferBindGroups) this.barrels.bindGroup = this.barrelBindGroup();
     this.renderer.invalidate?.();
   }
 
@@ -1297,13 +1303,8 @@ export class AnalyticRenderer {
     return entry.promise;
   }
 
-  /** Replace the drawn slices. */
-  setSlices(slices) {
-    this.releaseSlices();
-    this.slices = slices.map((slice) => this.uploadSlice(slice));
-    // Identify 2-sided opaque copper slabs so encodeInto can skip the back-facing
-    // face (always occluded by the solid front face 35 um away) while still
-    // encoding the slab's side walls once on whichever face is drawn.
+  /** Update `pairedSlab` across all resident copper slices (initial set and after Tier 1 attach/evict). */
+  refreshPairedSlabs() {
     const copperFaces = new Map();
     for (const slice of this.slices) {
       if ((slice.role === undefined || slice.role === "copper") && slice.zTop !== undefined && slice.zBottom !== undefined) {
@@ -1313,10 +1314,20 @@ export class AnalyticRenderer {
       }
     }
     for (const slice of this.slices) {
-      if ((slice.role === undefined || slice.role === "copper") && copperFaces.get(slice.layerId) === 3) {
-        slice.pairedSlab = true;
+      if (slice.role === undefined || slice.role === "copper") {
+        slice.pairedSlab = copperFaces.get(slice.layerId) === 3;
       }
     }
+  }
+
+  /** Replace the drawn slices. */
+  setSlices(slices) {
+    this.releaseSlices();
+    this.slices = slices.map((slice) => this.uploadSlice(slice));
+    // Identify 2-sided opaque copper slabs so encodeInto can skip the back-facing
+    // face (always occluded by the solid front face 35 um away) while still
+    // encoding the slab's side walls once on whichever face is drawn.
+    this.refreshPairedSlabs();
     this.makePlainSlabs();
     this.makeTwins();
     // The board's extent in the world (before exploded offsets), for how big
@@ -1714,10 +1725,129 @@ export class AnalyticRenderer {
     return this.boardClip;
   }
 
+  /** Whether the current frame/view requires Tier 1 inner copper and inner dielectric slices. */
+  innerNeeded(context, visibleLayers = null) {
+    if (!this.hasInnerSlices) return false;
+    if (context?.compareMode || context?.xray) return true;
+    if (context && context.showBoard === false) return true;
+    if (this.renderer?.innerCopperMode && this.renderer.innerCopperMode !== "none") return true;
+    if (this.separated) return true;
+    if (visibleLayers && visibleLayers.size && this.outerLayerIds?.size) {
+      let hasOuter = false;
+      let hasInner = false;
+      for (const id of visibleLayers) {
+        if (this.outerLayerIds.has(id)) hasOuter = true;
+        else hasInner = true;
+      }
+      if (hasInner && !hasOuter) return true;
+    }
+    return false;
+  }
+
+  /** Lazily request and attach Tier 1 inner copper and inner dielectric slices. */
+  ensureInnerSlices() {
+    if (!this.hasInnerSlices) return false;
+    this.lastInnerUseAt = performance.now();
+    if (this.innerLoaded) return true;
+    if (this.innerPending || typeof this.onRequestInnerSlices !== "function") return false;
+    this.innerPending = true;
+    void Promise.resolve(this.onRequestInnerSlices()).then(
+      (result) => {
+        if (this.destroyed) return;
+        if (Array.isArray(result)) this.attachInnerSlices(result);
+        else if (result?.slices) {
+          this.attachInnerSlices(result.slices);
+          if (result.walls) this.setWalls(result.walls);
+        } else {
+          this.innerPending = false;
+        }
+      },
+      () => { this.innerPending = false; },
+    );
+    return false;
+  }
+
+  /** Attach loaded Tier 1 slices onto the resident slice list without touching Tier 0. */
+  attachInnerSlices(tier1Slices) {
+    if (this.innerLoaded) {
+      this.innerPending = false;
+      return 0;
+    }
+    const added = [];
+    for (const raw of tier1Slices || []) {
+      const gpu = this.uploadSlice({ ...raw, tier: 1 });
+      if (gpu.role === "dielectric" && gpu.lowered) {
+        if (!PLAIN_SLABS.has(gpu.lowered)) PLAIN_SLABS.set(gpu.lowered, plainSlab(gpu.lowered));
+        const plain = PLAIN_SLABS.get(gpu.lowered);
+        if (plain) gpu.plain = this.uploadSlice({ ...gpu, lowered: plain, plain: null, tier: 1 });
+      }
+      this.slices.push(gpu);
+      added.push(gpu);
+    }
+    this.slices.sort((a, b) => (a.planIndex ?? 0) - (b.planIndex ?? 0));
+    this.refreshPairedSlabs();
+    for (const twin of this.onTopTwins?.values() || []) twin.uniform.destroy();
+    this.onTopTwins = null;
+    this.litIndex = null;
+    this.innerLoaded = true;
+    this.innerPending = false;
+    this.lastInnerUseAt = performance.now();
+    this.renderer.invalidate?.();
+    return added.length;
+  }
+
+  /** Release Tier 1 inner copper and inner dielectric slices back to unloaded state. */
+  evictInnerSlices() {
+    if (!this.hasInnerSlices || !this.innerLoaded || this.innerPending) return 0;
+    const keep = [];
+    const drop = [];
+    for (const slice of this.slices) {
+      if (slice.tier === 1) drop.push(slice);
+      else keep.push(slice);
+    }
+    if (!drop.length) return 0;
+    const keptKeys = new Set();
+    for (const slice of keep) {
+      if (slice.lowered) {
+        keptKeys.add(slice.lowered);
+        const edgeTag = EDGE_TAGS.get(slice.lowered);
+        if (edgeTag) keptKeys.add(edgeTag);
+      }
+      if (slice.plain?.lowered) keptKeys.add(slice.plain.lowered);
+    }
+    const dropKeys = new Set();
+    for (const slice of drop) {
+      slice.uniform.destroy();
+      slice.plain?.uniform?.destroy();
+      if (slice.lowered) {
+        dropKeys.add(slice.lowered);
+        this.detailWalls?.delete(slice.lowered);
+        const edgeTag = EDGE_TAGS.get(slice.lowered);
+        if (edgeTag) dropKeys.add(edgeTag);
+      }
+      if (slice.plain?.lowered) dropKeys.add(slice.plain.lowered);
+    }
+    for (const key of dropKeys) {
+      if (!keptKeys.has(key) && this.held.has(key)) {
+        this.geometry.release(key);
+        this.held.delete(key);
+      }
+    }
+    for (const twin of this.onTopTwins?.values() || []) twin.uniform.destroy();
+    this.onTopTwins = null;
+    this.slices = keep;
+    this.refreshPairedSlabs();
+    this.litIndex = null;
+    this.innerLoaded = false;
+    this.renderer.invalidate?.();
+    return drop.length;
+  }
+
   /** Use `clip` (or none) and rebind every slice to it. */
   setBoardClip(clip) {
     if (this.boardClip && this.boardClip !== clip) this.boardClip.texture.destroy();
     this.boardClip = clip;
+    if (this.deferBindGroups) return;
     for (const slice of this.slices) {
       slice.bindGroup = this.bindGroup(slice);
       if (slice.plain) slice.plain.bindGroup = this.bindGroup(slice.plain);
@@ -1785,7 +1915,7 @@ export class AnalyticRenderer {
     this.litIndex = null;
     this.netsBuffer.destroy();
     this.netsBuffer = this.buffer(netIds.length ? netIds : new Uint32Array(1), GPUBufferUsage.STORAGE, "analytic-nets");
-    this.rebind();
+    if (!this.deferBindGroups) this.rebind();
   }
 
   rebind() {
@@ -1990,6 +2120,7 @@ export class AnalyticRenderer {
     this._frameCopperLooks = copper;
     this._frameBoardLooks = board;
     if (context.matrix) this.writeView(context.matrix, layerOffsets, context);
+    if (!pick && this.innerNeeded(context, visibleLayers)) this.ensureInnerSlices();
     const active = this.activeSet();
     const pipelines = pick ? this.pipelines.pick : active.color;
     const boardShown = this.boardShown(context);
@@ -2094,6 +2225,7 @@ export class AnalyticRenderer {
       drawn += 1;
     };
     // X-ray: only the board's outside faces (its inner laminate faces would stack their tint, with no depth to stop them).
+    if (this.innerNeeded(context, visibleLayers)) this.ensureInnerSlices();
     for (const slice of this.slices) if (fading && slice.role === "dielectric" && (!context.xray || slice.skin)) draw(slice, "blend");
     if (fading) drawn += this.encodeWalls(pass, true);
     if (context.xray) {
@@ -2201,6 +2333,7 @@ export class AnalyticRenderer {
 
   /** The copper slices holding any of `nets`. */
   litSlices(nets) {
+    if (nets?.size && this.hasInnerSlices && !this.innerLoaded) this.ensureInnerSlices();
     const { slices } = this.netIndex();
     const out = new Set();
     for (const net of nets) for (const slice of slices.get(net) || []) out.add(slice);
@@ -2209,6 +2342,7 @@ export class AnalyticRenderer {
 
   /** The world box (metres, `[x0, y0, z0, x1, y1, z1]`) around `nets`' copper, or null when none is drawn. */
   litExtent(nets, layerOffsets) {
+    if (nets?.size && this.hasInnerSlices && !this.innerLoaded) this.ensureInnerSlices();
     const { extents } = this.netIndex();
     let box = null;
     for (const net of nets) {
@@ -2713,6 +2847,8 @@ export class AnalyticRenderer {
 
   gpuMemoryBytes() {
     let bytes = this.valuesBuffer === this.emptyValues ? 0 : this.valuesBuffer.size;
+    bytes += this.netsBuffer?.size || 0;
+    if (this.boardClip) bytes += this.boardClip.width * this.boardClip.height;
     if (this.barrels) bytes += this.barrels.count * BARREL_INSTANCE_BYTES;
     if (this.walls) bytes += this.walls.count * WALL_INSTANCE_BYTES;
     for (const slice of this.slices) bytes += slice.uniform.size + (slice.plain?.uniform.size || 0);
@@ -2781,9 +2917,12 @@ export class AnalyticRenderer {
     this.detailSteps?.clear();
     this.fieldCache?.clear();
     this.slices = [];
+    this.innerLoaded = !this.hasInnerSlices;
+    this.innerPending = false;
   }
 
   destroy() {
+    this.destroyed = true;
     this.releaseSlices();
     this.barrels?.buffer.destroy();
     this.walls?.buffer.destroy();

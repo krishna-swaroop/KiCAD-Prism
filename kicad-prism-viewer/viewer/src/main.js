@@ -354,6 +354,8 @@ const schematicScene = initialSchematicScene();
 let gizmoHits = [];
 // Components unused this long (no occurrence at full detail) may be evicted over budget.
 const COMPONENT_IDLE_EVICT_MS = 5000;
+const INNER_IDLE_EVICT_MS = 3000;
+const WALL_IDLE_EVICT_MS = 1000;
 // SB2-81: inner copper a system board no longer needs is released after this long unused.
 const INNER_COPPER_IDLE_RELEASE_MS = 5000;
 
@@ -1521,7 +1523,7 @@ function frameSystem(now, token) {
   }
   updateHarnessOverlay();
   updateMoveGizmo();
-  for (const b of systemBoards()) manageTiers(now, b);
+  manageSystemTiers(now);
   recordFrameSample(frameInterval, performance.now() - frameStarted);
   updateDiagnostics(now);
   scheduleFrame(token);
@@ -3546,15 +3548,81 @@ function assetFetcher(b = board) {
  * copper tiles (least recently used first). A re-approach reloads from the
  * browser cache. The one-board view always wants its components.
  */
+function evictComponentTier(b, now, force = false) {
+  if (b.scene.componentTier !== "loaded") return false;
+  if (!force && now - b.scene.componentsWantedAt <= COMPONENT_IDLE_EVICT_MS) return false;
+  b.renderer.removeEntries(b.scene.componentEntries);
+  b.scene.componentEntries = [];
+  b.scene.componentTier = "idle";
+  b.scene.componentEvictions += 1;
+  return true;
+}
+
+function manageSystemTiers(now) {
+  if (!system) return;
+  const boards = systemBoards();
+  if (!boards.length) return;
+  let totalGpu = system.scene.gpuMemoryBytes();
+  const budget = state.gpuBudgetBytes;
+  for (const b of boards) {
+    if (!b.renderer || now - (b.tiersCheckedAt || 0) < 250) continue;
+    b.tiersCheckedAt = now;
+    const counts = b.renderer.cullCounts;
+    const prefetch = counts.board + counts.body > 0 && totalGpu < budget * 0.9;
+    const wanted = (b.renderer.identityOnly && !b.deferComponents) || (!b.renderer.identityOnly && (counts.full > 0 || prefetch));
+    if (counts.full > 0 || (prefetch && totalGpu < budget)) b.scene.componentsWantedAt = now;
+    if (
+      b.scene.componentTier === "failed"
+      && componentRetryDue(now, b.scene.componentFailures, b.scene.componentRetryAt)
+    ) {
+      b.scene.componentTier = "idle";
+    }
+    if (wanted && b.scene.componentTier === "idle" && b.semanticGeometry.assets?.components_glb) {
+      void loadComponents(activeViewerToken, b)
+        .catch((error) => console.warn("Failed to load components", error));
+    }
+    b.gpuBytes = b.renderer.gpuMemoryBytes();
+  }
+  totalGpu = system.scene.gpuMemoryBytes();
+  if (totalGpu <= budget) return;
+  // Pass 1: evict idle Tier 2 deferred copper walls and conformal steps (oldest first).
+  for (const b of [...boards].sort((a, c) => (a.analytic?.analytic?.lastWallUseAt || 0) - (c.analytic?.analytic?.lastWallUseAt || 0))) {
+    if (totalGpu <= budget) break;
+    const analytic = b.analytic?.analytic;
+    if (!analytic || now - (analytic.lastWallUseAt || 0) <= WALL_IDLE_EVICT_MS) continue;
+    if (analytic.evictDetailBuffers?.()) {
+      b.gpuBytes = b.renderer.gpuMemoryBytes();
+      totalGpu = system.scene.gpuMemoryBytes();
+    }
+  }
+  if (totalGpu <= budget) return;
+  // Pass 2: evict idle Tier 1 inner slices on solid unexploded boards (oldest first).
+  for (const b of [...boards].sort((a, c) => (a.analytic?.analytic?.lastInnerUseAt || 0) - (c.analytic?.analytic?.lastInnerUseAt || 0))) {
+    if (totalGpu <= budget) break;
+    const analytic = b.analytic?.analytic;
+    if (!analytic || !analytic.innerLoaded || now - (analytic.lastInnerUseAt || 0) <= INNER_IDLE_EVICT_MS) continue;
+    if (boardSeparated(b) || !state.showBoard || systemXray() || b.renderer.innerCopperMode !== "none") continue;
+    if (analytic.evictInnerSlices?.()) {
+      b.gpuBytes = b.renderer.gpuMemoryBytes();
+      totalGpu = system.scene.gpuMemoryBytes();
+    }
+  }
+  if (totalGpu <= budget) return;
+  // Pass 3: evict idle component tiers (distant non-full boards first, oldest first).
+  for (const b of [...boards].sort((a, c) => (a.renderer.cullCounts.full - c.renderer.cullCounts.full) || (a.scene.componentsWantedAt - c.scene.componentsWantedAt))) {
+    if (totalGpu <= budget) break;
+    if (evictComponentTier(b, now)) {
+      b.gpuBytes = b.renderer.gpuMemoryBytes();
+      totalGpu = system.scene.gpuMemoryBytes();
+    }
+  }
+}
+
 function manageTiers(now, b = board) {
   if (!b.renderer || now - (b.tiersCheckedAt || 0) < 250) return;
   b.tiersCheckedAt = now;
   // A deferred (system) load waits for a full-detail occurrence, not the brief
   // one-board frames before its occurrences are applied.
-  // SB2-87: any copy drawn above box detail wants them. Instanced (SB2-86) they cost little, and a board
-  // zoomed from afar to full detail in one move then finds them already there instead of popping in.
-  // SB2-92: that prefetch waits until every board has drawn once; loading all components alongside
-  // the boards delayed the first full frame by ~3 s. A copy at full detail still loads them at once.
   const counts = b.renderer.cullCounts;
   const prefetch = counts.board + counts.body > 0;
   const wanted = (b.renderer.identityOnly && !b.deferComponents) || (!b.renderer.identityOnly && (counts.full > 0 || prefetch));
@@ -3574,13 +3642,17 @@ function manageTiers(now, b = board) {
   const used = () => b.renderer.gpuMemoryBytes();
   b.gpuBytes = used();
   if (b.gpuBytes <= state.gpuBudgetBytes) return;
-  if (b.scene.componentTier === "loaded" && now - b.scene.componentsWantedAt > COMPONENT_IDLE_EVICT_MS) {
-    b.renderer.removeEntries(b.scene.componentEntries);
-    b.scene.componentEntries = [];
-    b.scene.componentTier = "idle";
-    b.scene.componentEvictions += 1;
+  const analytic = b.analytic?.analytic;
+  if (analytic && now - (analytic.lastWallUseAt || 0) > WALL_IDLE_EVICT_MS && analytic.evictDetailBuffers?.()) {
     b.gpuBytes = used();
+    if (b.gpuBytes <= state.gpuBudgetBytes) return;
   }
+  if (analytic && analytic.innerLoaded && now - (analytic.lastInnerUseAt || 0) > INNER_IDLE_EVICT_MS
+    && state.showBoard && state.separation <= 0.001 && b.renderer.innerCopperMode === "none" && analytic.evictInnerSlices?.()) {
+    b.gpuBytes = used();
+    if (b.gpuBytes <= state.gpuBudgetBytes) return;
+  }
+  if (evictComponentTier(b, now)) b.gpuBytes = used();
 }
 
 const PLACEHOLDER_HEIGHT_M = 0.0004;
@@ -4782,6 +4854,9 @@ function setLayerVisible(layerId, visible, placementKey = null) {
 
 function applyLayerPreset(preset, placementKey = null) {
   if (system) {
+    if (preset === "inner") {
+      for (const b of systemBoards()) b.analytic?.analytic?.ensureInnerSlices?.();
+    }
     setPlacementLayers(placementKey == null ? null : [placementKey], (hidden, b) => {
       const layers = b?.scene.copperLayers || [];
       hidden.clear();
@@ -4802,7 +4877,10 @@ function applyLayerPreset(preset, placementKey = null) {
       || (preset === "inner" && index > 0 && index < board.scene.copperLayers.length - 1);
     if (include) target.add(Number(layer.id));
   }
-  if (state.mode === "3d") board.renderer?.invalidate?.();
+  if (state.mode === "3d") {
+    if (preset === "inner") board.analytic?.analytic?.ensureInnerSlices?.();
+    board.renderer?.invalidate?.();
+  }
   else beginCompareLayerTransition(target);
   refreshControls();
 }
@@ -4949,7 +5027,10 @@ function showNetLayers() {
   for (const layer of board.scene.copperLayers) {
     if (names.has(layer.name)) target.add(Number(layer.id));
   }
-  if (state.mode === "3d") board.renderer?.invalidate?.();
+  if (state.mode === "3d") {
+    if (preset === "inner") board.analytic?.analytic?.ensureInnerSlices?.();
+    board.renderer?.invalidate?.();
+  }
   else beginCompareLayerTransition(target);
   refreshControls();
 }

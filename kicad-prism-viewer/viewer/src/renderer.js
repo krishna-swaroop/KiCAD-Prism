@@ -1434,18 +1434,27 @@ export class Renderer {
   }
 
   /** GPU bytes held by the renderer: geometry, per-occurrence data and render targets. */
+  /** Byte size of the shared depth, MSAA colour, pick depth, and pick ID render targets. */
+  targetMemoryBytes() {
+    const px = (this.canvas?.width || 0) * (this.canvas?.height || 0);
+    const depthBpp = this.stencil ? 8 : 4;
+    const samples = this.sampleCount || 1;
+    const bpp = depthBpp * samples + (samples > 1 ? 4 * samples + depthBpp : 0) + 8;
+    return px * bpp;
+  }
+
   gpuMemoryBytes() {
     let bytes = 0;
     for (const entry of this.entries) bytes += (entry.vertexAllocation?.size || 0) + (entry.indexAllocation?.size || 0);
     // The arena's chunks are shared; their unused space is counted once, by the renderer that owns them.
     if (!this.shareFrom) bytes += this.arenaSlackBytes();
     for (const buffer of [this.barrels?.vertexBuffer, this.barrels?.indexBuffer, this.barrels?.instanceBuffer,
-      this.barrelRecordBuffer, this.occurrenceBuffer, this.listBuffer, this.argsBuffer, this.classesBuffer,
+      this.barrelRecordBuffer, this.occurrenceBuffer, this.placementBuffer, this.drawSlotBuffer,
+      this.listBuffer, this.argsBuffer, this.classesBuffer,
       this.featureMaskBuffer, this.netMaskBuffer, this.cull?.lods]) bytes += buffer?.size || 0;
     bytes += this.analytic?.gpuMemoryBytes() || 0;
     bytes += this.meshOverlay?.gpuMemoryBytes() || 0;
-    // Depth (4 bytes) and pick (rg32uint, 8 bytes) targets.
-    bytes += this.canvas.width * this.canvas.height * 12;
+    bytes += this.targetMemoryBytes();
     bytes += this.highlightPass?.gpuMemoryBytes() || 0;
     return bytes;
   }
@@ -1466,13 +1475,13 @@ export class Renderer {
     }
     const barrels = [this.barrels?.vertexBuffer, this.barrels?.indexBuffer, this.barrels?.instanceBuffer, this.barrelRecordBuffer]
       .reduce((sum, buffer) => sum + (buffer?.size || 0), 0);
-    const occurrences = [this.occurrenceBuffer, this.listBuffer, this.argsBuffer, this.classesBuffer, this.featureMaskBuffer,
+    const occurrences = [this.occurrenceBuffer, this.placementBuffer, this.drawSlotBuffer, this.listBuffer, this.argsBuffer, this.classesBuffer, this.featureMaskBuffer,
       this.netMaskBuffer, this.cull?.lods].reduce((sum, buffer) => sum + (buffer?.size || 0), 0);
     // SB2-90: the arena chunks that hold the geometry (shared in a scene; reported by their owner).
     const arena = this.shareFrom ? null : this.arenaStats();
     const analytic = this.analytic?.gpuMemoryBytes() || 0;
     const mesh = this.meshOverlay?.gpuMemoryBytes() || 0;
-    return { vertex, index, geometry, barrels, occurrences, analytic, mesh, targets: this.canvas.width * this.canvas.height * 12, entries: this.entries.length, arena };
+    return { vertex, index, geometry, barrels, occurrences, analytic, mesh, targets: this.targetMemoryBytes(), entries: this.entries.length, arena };
   }
 
   ensureInstancedPipelines() {
