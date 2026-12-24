@@ -20,13 +20,12 @@ describe("createSetup", () => {
         vi.mocked(api.readLayout).mockResolvedValue({ version: 1, positions: {}, pending: [], notes });
     });
 
-    it("lays out the tree the server read from the netlist and keeps its notes", async () => {
+    it("takes the tree the server read from the netlist, with its notes", async () => {
         const made = await createSetup("p", "Full load", "inferred", "abc");
         expect(api.draftSetup).toHaveBeenCalledWith("p", "dc-drop", "Full load", { commit: "abc", seed: "inferred" });
         expect(api.replaceSetup).not.toHaveBeenCalled();
         expect(made.layout.notes).toEqual(notes);
-        expect(made.layout.positions["rail:3v3"]).toBeDefined();
-        expect(api.writeLayout).toHaveBeenCalledWith("p", "s1", made.layout);
+        expect(made.layout.positions).toEqual({});
     });
 
     it("leaves a blank setup alone", async () => {

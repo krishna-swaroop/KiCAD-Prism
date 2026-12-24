@@ -28,7 +28,7 @@ import type { MissingFact, SetupIssue, SetupRecordSummary, SetupReport, SimRun, 
 
 import { BoardIndex } from "./board-index";
 import { PowerTreeCanvas, type TreeEdit } from "./PowerTreeCanvas";
-import { addElement, autoArrange, mergeInferred, nodeId, parseNode, treeOf, type TreeState } from "./power-tree-model";
+import { addElement, mergeInferred, nodeId, parseNode, treeOf, type TreeState } from "./power-tree-model";
 import { NO_CANDIDATES, type Candidates } from "./candidates";
 import { boardIndex, candidatesFor, semanticIndexFor, createSetup, loadTree, saveTree, type StudioTab, type TreeRecord } from "./power-tree-session";
 import { ResultsView } from "./results/ResultsView";
@@ -247,10 +247,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
         setInferring(true);
         try {
             const inferred = await api.readPowerTree(projectId, commit);
-            await edit((state) => {
-                const merged = mergeInferred(state, inferred, mode);
-                return mode === "replace" ? autoArrange(merged) : merged;
-            });
+            await edit((state) => mergeInferred(state, inferred, mode));
             toast.success(mode === "replace" ? "Power tree inferred from the netlist." : "Added what the netlist adds.");
         } catch (error) {
             toast.error(message(error));
@@ -503,7 +500,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                 <ChecksButton validated={validated} preflighted={preflighted} busy={checking === "validate" || checking === "preflight"} disabled={!record}
                     onCheck={() => void checkAll(false)} onSelect={selectIssue} />
                 {(tab === "setup" || tab === "results") && (
-                    <Button size="sm" className="h-8 shrink-0" disabled={!canMutate || !preflighted?.ok || checking !== null} onClick={() => void submit()}
+                    <Button size="sm" variant={tab === "setup" ? "outline" : "default"} className="h-8 shrink-0" disabled={!canMutate || !preflighted?.ok || checking !== null} onClick={() => void submit()}
                         title={preflighted?.ok ? "Run the DC drop analysis of this revision" : "Fix what the checks found first"}>
                         {checking === "run" ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" aria-hidden />}
                         {tab === "setup" ? "Run DC drop" : "Run"}

@@ -6,7 +6,7 @@ import type { PrismSemanticIndex } from "@/types/prism-selection";
 import { BoardIndex, railVoltage } from "./board-index";
 import { pickItems, type Candidates } from "./candidates";
 import {
-    addElement, addPicked, autoArrange, connect, emptyLayout, mergeInferred, removeElement, treeOf, updateElement, withSense,
+    addElement, addPicked, connect, emptyLayout, mergeInferred, removeElement, treeOf, updateElement, withSense,
     type InferredTree, type TreeState,
 } from "./power-tree-model";
 import { dcAnalysis } from "./settings";
@@ -101,10 +101,6 @@ describe("power-tree model", () => {
         expect(edges.map((e) => e.id).sort()).toEqual([
             "converter:u5-3v3->rail:3v3", "rail:12v->converter:u5-3v3", "rail:3v3->load:u1-3v3", "source:j1-12v->rail:12v",
         ]);
-
-        const arranged = autoArrange(state).layout.positions;
-        expect(arranged["source:j1-12v"].x).toBeLessThan(arranged["rail:12v"].x);
-        expect(arranged["converter:u5-3v3"].x).toBeLessThan(arranged["load:u1-3v3"].x);
     });
 
     it("refuses an edge that means nothing and parts without pads on the rail", () => {

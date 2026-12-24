@@ -1,6 +1,6 @@
 import type { Converter, Efficiency, Load, LoadStep, PartFacts, Provenance, Rail, SimSetup, Source, Terminal } from "../types";
 
-import { BOARD_ID, type BoardIndex, compareNatural, netLeaf, railVoltage } from "./board-index";
+import { BOARD_ID, type BoardIndex, netLeaf, railVoltage } from "./board-index";
 import { efficiencyProblem } from "./efficiency";
 import { dcAnalysis, editDcAnalysis } from "./settings";
 import { factAt, provenanceUnder, putFact, putProvenance, withoutFacts } from "./tree-facts";
@@ -89,8 +89,12 @@ export interface InferenceNote {
     refs: string[];
 }
 
+/** Version 1 kept a place for every node, for cards of another size. */
+const LAYOUT_VERSION = 2;
+
 export interface CanvasLayout {
-    version: 1;
+    version: typeof LAYOUT_VERSION;
+    /** The nodes someone dragged; the tree places the others. */
     positions: Record<string, Point>;
     pending: PendingElement[];
     notes?: InferenceNote[];
@@ -142,13 +146,13 @@ export interface InferredTree {
     notes: InferenceNote[];
 }
 
-export const emptyLayout = (): CanvasLayout => ({ version: 1, positions: {}, pending: [] });
+export const emptyLayout = (): CanvasLayout => ({ version: LAYOUT_VERSION, positions: {}, pending: [] });
 
 export function asLayout(value: unknown): CanvasLayout {
     const raw = (value ?? {}) as Partial<CanvasLayout>;
     return {
-        version: 1,
-        positions: raw.positions && typeof raw.positions === "object" ? raw.positions : {},
+        version: LAYOUT_VERSION,
+        positions: raw.version === LAYOUT_VERSION && raw.positions && typeof raw.positions === "object" ? raw.positions : {},
         pending: Array.isArray(raw.pending) ? raw.pending : [],
         ...(Array.isArray(raw.notes) ? { notes: raw.notes } : {}),
     };
@@ -685,7 +689,7 @@ export function mergeInferred(state: TreeState, tree: InferredTree, mode: "repla
         setup.converters = clone(tree.converters);
         setup.probes = [];
         editDcAnalysis(setup).rails = [...tree.analysis_rails];
-        next.layout = { version: 1, positions: {}, pending: [], notes: tree.notes };
+        next.layout = { version: LAYOUT_VERSION, positions: {}, pending: [], notes: tree.notes };
         for (const collection of Object.values(COLLECTIONS)) next.setup = withoutFacts(next.setup, `${collection}/`);
         takeFacts(next.setup, tree, (_collection, id) => id);
         return next;
@@ -776,60 +780,5 @@ function takeFacts(setup: SimSetup, tree: InferredTree, idOf: (collection: strin
 
 // --- auto-arrange --------------------------------------------------------------
 
-export const NODE_WIDTH = 220;
-const COLUMN = 290;
-const ROW = 136;
-/** Loads side by side, once a rail feeds more than fit in one column. */
-const LOAD_COLUMN = 250;
-const loadRows = (count: number) => Math.min(count, Math.max(8, Math.ceil(Math.sqrt(count * 1.6))));
-
-/**
- * Left to right by depth in the tree: sources, their rails, what each rail
- * feeds, the converters' rails, ... Each leaf takes the next row, a rail's
- * loads as a block of columns; a parent sits at the middle of its children.
- */
-export function autoArrange(state: TreeState): TreeState {
-    const { elements, edges } = treeOf(state);
-    const children = new Map<string, string[]>();
-    const parents = new Map<string, number>();
-    for (const edge of edges) {
-        children.set(edge.source, [...(children.get(edge.source) ?? []), edge.target]);
-        parents.set(edge.target, (parents.get(edge.target) ?? 0) + 1);
-    }
-    const byNode = new Map(elements.map((element) => [element.node, element]));
-    const order = (nodes: string[]) => [...nodes].sort((a, b) => rank(byNode.get(a)!) - rank(byNode.get(b)!) || compareNatural(a, b));
-    const positions: Record<string, Point> = {};
-    let row = 0;
-    const place = (node: string, depth: number): number => {
-        if (positions[node]) return positions[node].y;
-        positions[node] = { x: depth * COLUMN, y: 0 };
-        const below = order(children.get(node) ?? []).filter((child) => !positions[child]);
-        if (below.length === 0) {
-            positions[node].y = row * ROW;
-            row += 1;
-            return positions[node].y;
-        }
-        const loads = below.filter((child) => byNode.get(child)!.kind === "load");
-        const ys = below.filter((child) => byNode.get(child)!.kind !== "load").map((child) => place(child, depth + 1));
-        const rows = loadRows(loads.length);
-        loads.forEach((child, index) => {
-            const y = (row + (index % rows)) * ROW;
-            positions[child] = { x: (depth + 1) * COLUMN + Math.floor(index / rows) * LOAD_COLUMN, y };
-            ys.push(y);
-        });
-        row += rows;
-        positions[node].y = (Math.min(...ys) + Math.max(...ys)) / 2;
-        return positions[node].y;
-    };
-    const roots = order(elements.flatMap((element) => (!parents.has(element.node) && !element.pending ? [element.node] : [])));
-    for (const root of roots) place(root, byNode.get(root)!.kind === "rail" ? 1 : 0);
-    row += 1;
-    for (const element of elements) if (!positions[element.node]) place(element.node, 0);
-    return { setup: state.setup, layout: { ...state.layout, positions } };
-}
-
-/** Sources first, then by voltage (high first), converters before loads. */
-function rank(element: TreeElement): number {
-    const order = { source: 0, rail: 1, converter: 2, load: 3 }[element.kind];
-    return order * 1000 - (element.values.voltage_v ?? 0);
-}
+/** Forget where nodes were dragged: they sit where the tree puts them. */
+export const autoArrange = ({ setup, layout }: TreeState): TreeState => ({ setup, layout: { ...layout, positions: {} } });

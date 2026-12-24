@@ -276,10 +276,7 @@ export function createSimStudioScriptApi(projectId: string, hooks: Hooks): SimSt
         applyInferred: async (setupId, mode = "add") => {
             const record = await api.readSetup(projectId, setupId);
             const inferred = await api.readPowerTree(projectId, commitOf(record));
-            return (await editTree(setupId, (state) => {
-                const merged = mergeInferred(state, inferred, mode);
-                return mode === "replace" ? autoArrange(merged) : merged;
-            })).record;
+            return (await editTree(setupId, (state) => mergeInferred(state, inferred, mode))).record;
         },
         tree: async (setupId) => {
             const current = await loadTree(projectId, setupId);

@@ -198,3 +198,21 @@ function push<T>(map: Map<string, T[]>, key: string, value: T) {
 export function compareNatural(a: string, b: string): number {
     return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 }
+
+/**
+ * The pin a converter gives a rail from, by name: its own at the rail, or the
+ * one across its inductor. `pads` are the output terminal's, as `board:REF.PIN`.
+ */
+export function outputPin(board: BoardIndex, component: string, pads: string[]): BoardPad | undefined {
+    for (const pad of pads) {
+        const at = pad.slice(pad.indexOf(":") + 1);
+        const dot = at.lastIndexOf(".");
+        const [reference, pin] = [at.slice(0, dot), at.slice(dot + 1)];
+        const own = board.padsOf(reference).find((item) => item.pin === pin);
+        if (!own || reference === component) { if (own) return own; continue; }
+        const across = board.padsOf(reference).filter((item) => item.net !== own.net).map((item) => item.net);
+        const found = board.padsOf(component).find((item) => across.includes(item.net));
+        if (found) return found;
+    }
+    return undefined;
+}

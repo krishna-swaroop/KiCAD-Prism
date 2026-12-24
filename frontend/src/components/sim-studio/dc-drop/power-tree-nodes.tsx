@@ -1,169 +1,248 @@
-import { memo, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { Cable, ChevronsRight, Cpu, Plug, Waypoints, Zap, type LucideIcon } from "lucide-react";
+import { ChevronRight, Cpu, Plug, Waypoints, Zap, type LucideIcon } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
-import { CheckChip } from "../signoff/check-state";
-import type { SignoffCheck } from "../signoff/signoff-model";
+import { CheckChip, STATE, StateIcon } from "../signoff/check-state";
+import { QUESTIONS, type CheckState, type SignoffCheck } from "../signoff/signoff-model";
 
 import { netLeaf } from "./board-index";
 import { efficiencyText } from "./efficiency";
-import { NEED_LABELS, NODE_WIDTH, type ElementKind, type TreeElement } from "./power-tree-model";
+import { flowText, type Flow } from "./power-tree-flow";
+import { foldText, SIZE } from "./power-tree-layout";
+import { NEED_LABELS, type ElementKind, type TreeElement } from "./power-tree-model";
 
 /**
- * Canvas nodes for the power tree, drawn like the System Builder's blocks
- * (kind-coloured border and header tint on a card) from the app's tokens.
+ * The power tree's elements, told apart by shape: a rail is an upright bar, a
+ * converter a block with its symbol, a source a rounded tab, a load one line
+ * at the end of its wire. Colour is left to verdicts and the selection.
  */
 
 export interface ElementNodeData extends Record<string, unknown> {
     element: TreeElement;
-    /** Rail id -> net name, for converter and source captions. */
-    railLabel: (id?: string) => string;
+    /** The part's value or name on the board. */
+    part: string;
+    flow: Flow | undefined;
+    /** Which output of a part that makes several rails. */
+    channel?: string;
+    /** A converter's voltages, in and out. */
+    volts: [number?, number?];
+    /** The rail a converter feeds on another branch. */
+    away?: TreeElement;
+    onSelect: (node: string) => void;
+    /** A rail bar's length. */
+    height?: number;
     /** Facts it lacks that stop a question or leave it unjudged. */
     gaps: number;
     /** The sign-off state per question. */
     checks: SignoffCheck[];
     onCheck: (check: SignoffCheck, element: TreeElement) => void;
+    canEdit: boolean;
 }
 
-interface KindStyle {
-    label: string;
-    icon: LucideIcon;
-    /** Literal class names, so Tailwind keeps them. */
-    text: string;
-    bar: string;
-    tint: string;
-    border: string;
+/** One entry for a rail's connectors and small parts. */
+export interface FoldNodeData extends Record<string, unknown> {
+    loads: ElementNodeData[];
+    selected: string | null;
+    onSelect: (node: string) => void;
 }
 
-export const ELEMENT_STYLE: Record<ElementKind, KindStyle> = {
-    source: { label: "Source", icon: Plug, text: "text-kind-subsystem", bar: "bg-kind-subsystem", tint: "bg-kind-subsystem/15", border: "border-kind-subsystem/50" },
-    rail: { label: "Rail", icon: Waypoints, text: "text-kind-harness", bar: "bg-kind-harness", tint: "bg-kind-harness/15", border: "border-kind-harness/50" },
-    converter: { label: "Converter", icon: Zap, text: "text-kind-board", bar: "bg-kind-board", tint: "bg-kind-board/15", border: "border-kind-board/50" },
-    load: { label: "Load", icon: Cpu, text: "text-kind-module", bar: "bg-kind-module", tint: "bg-kind-module/15", border: "border-kind-module/50" },
+export const ELEMENT_STYLE: Record<ElementKind, { label: string; icon: LucideIcon }> = {
+    source: { label: "Source", icon: Plug },
+    rail: { label: "Rail", icon: Waypoints },
+    converter: { label: "Converter", icon: Zap },
+    load: { label: "Load", icon: Cpu },
 };
 
-export const EDGE_STROKE = "hsl(var(--kind-link))";
+/** Which state speaks for an element whose checks differ. */
+const SPEAKS: CheckState[] = ["running", "stale", "not_judged", "not_run", "pass"];
 
-const HANDLE_CLASS = "!h-2 !w-2 !min-h-0 !min-w-0 !border !border-background !bg-primary";
-
-function amps(value?: number): string {
-    if (value === undefined) return "—";
-    if (value === 0) return "0 A";
-    return value < 1 ? `${+(value * 1000).toPrecision(3)} mA` : `${+value.toPrecision(3)} A`;
-}
-
-function Block({ data: { element, gaps, checks, onCheck }, selected, icon, title, subtitle, rows, inputs, outputs, mono }: {
-    data: ElementNodeData;
-    selected: boolean;
-    icon?: LucideIcon;
-    title: string;
-    subtitle: string;
-    rows?: [string, ReactNode][];
-    inputs: boolean;
-    outputs: boolean;
-    mono?: boolean;
-}) {
-    const style = ELEMENT_STYLE[element.kind];
-    const Icon = icon ?? style.icon;
-    const need = element.needs[0];
+function Status({ data: { element, checks, gaps, onCheck } }: { data: ElementNodeData }) {
+    // What lacks a fact has no verdict yet: the mark for that says it all.
+    const asked = checks.filter((check) => check.state !== "off" && !(gaps > 0 && (check.state === "not_judged" || check.state === "not_run")));
+    const bad = asked.filter((check) => check.state === "fail" || check.state === "failed");
     return (
-        <div
-            className={cn(
-                "relative rounded-md border-2 bg-card text-card-foreground shadow-sm",
-                style.border,
-                element.pending && "border-dashed",
-                element.kind === "rail" && element.solved === false && "opacity-60",
-                selected && "ring-2 ring-foreground/70 ring-offset-2 ring-offset-background",
-            )}
-            style={{ width: NODE_WIDTH }}
-            data-kind={element.kind}
-        >
-            {inputs && <Handle type="target" position={Position.Left} className={HANDLE_CLASS} />}
-            <div className={cn("flex items-center gap-2 px-3 py-1.5", style.tint, rows?.length || need ? "rounded-t-[4px] border-b" : "rounded-[4px]")}>
-                <Icon className={cn("h-4 w-4 shrink-0", style.text)} aria-hidden />
-                <div className="min-w-0 flex-1">
-                    <p className={cn("truncate text-sm font-semibold", mono && "font-mono")}>{title}</p>
-                    <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
-                        <span className={cn("shrink-0 font-medium", style.text)}>{style.label}</span>
-                        <span className="min-w-0 truncate">· {subtitle}</span>
-                    </p>
-                </div>
-                {gaps > 0 && (
-                    <span role="img" title={`${gaps} missing`} aria-label={`${gaps} missing`}
-                        className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-warning px-1 text-[10px] font-semibold tabular-nums text-background">
-                        {gaps}
-                    </span>
-                )}
-            </div>
-            {rows?.map(([label, value], index) => (
-                <div key={label} className={cn("flex items-center gap-2 px-3 py-1 text-xs", index > 0 && "border-t border-border/50")}>
-                    <span className="text-muted-foreground">{label}</span>
-                    <span className="ml-auto truncate font-medium tabular-nums">{value}</span>
-                </div>
-            ))}
-            {need && (
-                <div className={cn("px-2 py-1.5", rows?.length && "border-t border-border/50")}>
-                    <Badge variant="warning" className="h-5 max-w-full px-1.5 text-[10px]">
-                        <span className="truncate">{NEED_LABELS[need]}</span>
-                    </Badge>
-                </div>
-            )}
-            {checks.length > 0 && (
-                <div className="absolute -bottom-4 left-1.5 flex gap-0.5" role="group" aria-label="Checks">
-                    {checks.map((check) => <CheckChip key={check.question} check={check} onOpen={() => onCheck(check, element)} />)}
-                </div>
-            )}
-            {outputs && <Handle type="source" position={Position.Right} className={HANDLE_CLASS} />}
-        </div>
+        <span className="flex shrink-0 items-center gap-1.5">
+            {gaps > 0 && <span role="img" title={`${gaps} missing`} aria-label={`${gaps} missing`} className="size-1.5 rounded-full bg-warning/70" />}
+            {bad.length > 0
+                ? bad.map((check) => <CheckChip key={check.question} check={check} onOpen={() => onCheck(check, element)} />)
+                : asked.length > 0 && <Overall checks={asked} />}
+        </span>
     );
 }
+
+/** One mark for checks that did not fail; the hover lists them. */
+function Overall({ checks }: { checks: SignoffCheck[] }) {
+    const state = SPEAKS.find((item) => checks.some((check) => check.state === item)) ?? "pass";
+    return (
+        <Tooltip>
+            <TooltipTrigger asChild>
+                <span role="img" aria-label={checks.map((check) => `${QUESTIONS[check.question].title}: ${STATE[check.state].label}`).join(", ")}><StateIcon state={state} /></span>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" className="space-y-0.5">
+                {checks.map((check) => <p key={check.question} className="flex items-center gap-1.5"><StateIcon state={check.state} className="size-3" /> {QUESTIONS[check.question].title}: {STATE[check.state].label.toLowerCase()}</p>)}
+            </TooltipContent>
+        </Tooltip>
+    );
+}
+
+/** Where wires start and end; seen only while they can be drawn. */
+function Wire({ side, canEdit }: { side: "in" | "out"; canEdit: boolean }) {
+    return (
+        <Handle type={side === "in" ? "target" : "source"} position={side === "in" ? Position.Left : Position.Right}
+            className={cn("!size-2 !min-h-0 !min-w-0 !border !border-background !bg-primary !opacity-0", canEdit && "group-hover:!opacity-100")} />
+    );
+}
+
+const picked = (selected: boolean) => selected && "ring-2 ring-primary";
+
+const Need = ({ element }: { element: TreeElement }) => (element.needs[0] ? <span className="truncate text-warning">{NEED_LABELS[element.needs[0]]}</span> : null);
 
 export const SourceNode = memo(function SourceNode({ data, selected }: NodeProps) {
-    const { element, railLabel } = data as ElementNodeData;
+    const node = data as ElementNodeData;
+    const { element, part } = node;
     return (
-        <Block data={data as ElementNodeData} selected={selected} title={element.component ?? "Unassigned"}
-            subtitle={element.rail ? `feeds ${railLabel(element.rail)}` : "input supply"} inputs={false} outputs />
+        <div style={SIZE.source} data-kind="source"
+            className={cn("group flex items-center gap-2 rounded-l-full rounded-r-md border border-foreground/50 bg-card pl-4 pr-2 text-xs text-card-foreground", element.pending && "border-dashed", picked(selected))}>
+            <span className="min-w-0 flex-1">
+                <span className="block truncate font-mono text-sm font-semibold leading-tight">{element.component ?? "Source"}</span>
+                <span className="block truncate text-[11px] leading-tight text-muted-foreground">{element.needs.length ? <Need element={element} /> : part}</span>
+            </span>
+            <Status data={node} />
+            <Wire side="out" canEdit={node.canEdit} />
+        </div>
     );
 });
+
+/** The drawing symbol: a DC-to-DC converter's divided square, or a linear regulator's series element. */
+function Symbol({ linear }: { linear: boolean }) {
+    return (
+        <svg viewBox="0 0 24 24" className="size-6 shrink-0 text-foreground/80" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+            {linear
+                ? <path d="M1 12h5M18 12h5M6 7.5h12v9H6zM8 21 16.5 3m0 0-3.4 1.6M16.5 3l.9 3.7" />
+                : <path d="M2 2h20v20H2zM22 2 2 22M5 6h6M5 9h2m2 0h2M13 16h6M13 19h2m2 0h2" />}
+        </svg>
+    );
+}
+
+function converterText({ element: { values }, flow, volts: [from, to] }: ElementNodeData): string {
+    const linear = values.converter_kind === "linear";
+    const kind = linear ? "LDO" : !from || !to ? "Switching" : to > from ? "Boost" : "Buck";
+    return [kind, ...(linear ? [] : [values.efficiency === undefined ? "efficiency —" : efficiencyText(values.efficiency)]), ...(flow?.lossW ? [`${+flow.lossW.toPrecision(3)} W lost`] : [])].join(" · ");
+}
 
 export const ConverterNode = memo(function ConverterNode({ data, selected }: NodeProps) {
-    const { element, railLabel } = data as ElementNodeData;
-    const linear = element.values.converter_kind === "linear";
-    const rows: [string, ReactNode][] = [
-        ["In → out", `${railLabel(element.input_rail)} → ${railLabel(element.output_rail)}`],
-        linear
-            ? ["Linear, Iq", amps(element.values.quiescent_current_a ?? 0)]
-            : ["Efficiency", efficiencyText(element.values.efficiency)],
-    ];
+    const node = data as ElementNodeData;
+    const { element, away, channel, onSelect } = node;
     return (
-        <Block data={data as ElementNodeData} selected={selected} icon={linear ? ChevronsRight : Zap} title={element.component ?? "Unassigned"}
-            subtitle={linear ? "linear" : "switching"} rows={rows} inputs outputs />
+        <div style={SIZE.converter} data-kind="converter"
+            className={cn("group relative flex items-center gap-2.5 rounded-md border border-foreground/50 bg-card px-2.5 text-card-foreground", element.pending && "border-dashed", picked(selected))}>
+            <Wire side="in" canEdit={node.canEdit} />
+            <Symbol linear={element.values.converter_kind === "linear"} />
+            <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-1">
+                    <span className="min-w-0 flex-1 truncate font-mono text-sm font-semibold leading-tight" title={channel && `${element.component}, output ${channel}`}>
+                        {element.component ?? "Converter"}{channel && <span className="text-[11px] font-normal text-muted-foreground"> · {channel}</span>}
+                    </span>
+                    <Status data={node} />
+                </span>
+                <span className="block truncate text-[11px] leading-tight text-muted-foreground">{element.pending ? <Need element={element} /> : converterText(node)}</span>
+            </span>
+            {away && (
+                <button type="button" title={`Feeds ${away.net}, drawn on another branch`} onClick={(event) => { event.stopPropagation(); onSelect(away.node); }}
+                    className="absolute left-full top-1/2 flex -translate-y-1/2 items-center whitespace-nowrap pl-6 font-mono text-xs font-semibold hover:text-primary before:absolute before:left-0 before:w-5 before:border-t-2 before:border-foreground/55">
+                    {netLeaf(away.net ?? away.id)}
+                </button>
+            )}
+            <Wire side="out" canEdit={node.canEdit} />
+        </div>
     );
 });
+
+function LoadLine({ node, children }: { node: ElementNodeData; children?: ReactNode }) {
+    const { element, part, flow } = node;
+    return (
+        <>
+            <span className="shrink-0 font-mono font-semibold">{element.component ?? "Load"}</span>
+            <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">{element.pending ? <Need element={element} /> : part}</span>
+            <span className={cn("shrink-0 tabular-nums", element.needs.length > 0 && "text-muted-foreground")}>{flowText(flow)}</span>
+            {children ?? <Status data={node} />}
+        </>
+    );
+}
+
+const LINE = "flex items-center gap-2 rounded px-2 text-xs";
 
 export const LoadNode = memo(function LoadNode({ data, selected }: NodeProps) {
-    const { element } = data as ElementNodeData;
-    const connector = /^(?:J|P|CN)\d/i.test(element.component ?? "");
+    const node = data as ElementNodeData;
     return (
-        <Block data={data as ElementNodeData} selected={selected} icon={connector ? Cable : Cpu} title={element.component ?? "Unassigned"}
-            subtitle={element.pins.length ? `${element.pins.length} pad${element.pins.length === 1 ? "" : "s"}` : "no pads yet"}
-            rows={[["Current", [
-                element.needs.includes("current") ? "—" : amps(element.values.current_a),
-                ...(element.values.step ? [`step ${amps(element.values.step.amplitude_a)}`] : []),
-            ].join(" · ")]]} inputs outputs={false} />
+        <div style={SIZE.load} data-kind="load" className={cn("group bg-background text-foreground hover:bg-muted", LINE, node.element.pending && "border border-dashed", picked(selected))}>
+            <Wire side="in" canEdit={node.canEdit} />
+            <LoadLine node={node} />
+        </div>
     );
 });
+
+export const FoldNode = memo(function FoldNode({ data }: NodeProps) {
+    const { loads, selected, onSelect } = data as FoldNodeData;
+    const [open, setOpen] = useState(false);
+    const flow = loads.reduce<Flow>((sum, { flow: own }) => ({ amps: sum.amps + (own?.amps ?? 0), known: sum.known && !!own?.known }), { amps: 0, known: true });
+    // Per question the load that fares worst.
+    const worst = new Map<string, SignoffCheck>();
+    for (const check of loads.flatMap((load) => load.checks)) {
+        const held = worst.get(check.question);
+        if (!held || weight(check) > weight(held)) worst.set(check.question, check);
+    }
+    const owner = (check: SignoffCheck) => loads.find((load) => load.checks.includes(check))!;
+    return (
+        <Popover open={open} onOpenChange={setOpen}>
+            <PopoverTrigger asChild>
+                <button type="button" style={SIZE.load} data-kind="fold"
+                    className={cn("bg-background text-left text-foreground hover:bg-muted", LINE, picked(loads.some((load) => load.element.node === selected)))}>
+                    <Handle type="target" position={Position.Left} isConnectable={false} className="!opacity-0" />
+                    <span className="flex min-w-0 flex-1 items-center gap-0.5 text-muted-foreground"><span className="truncate">{foldText(loads.map((load) => load.element))}</span> <ChevronRight className="size-3.5 shrink-0" aria-hidden /></span>
+                    <span className={cn("shrink-0 tabular-nums", !flow.known && !flow.amps && "text-muted-foreground")}>{flowText(flow)}</span>
+                    <Status data={{ ...loads[0], gaps: loads.reduce((sum, load) => sum + load.gaps, 0), checks: [...worst.values()], onCheck: (check) => loads[0].onCheck(check, owner(check).element) }} />
+                </button>
+            </PopoverTrigger>
+            <PopoverContent side="right" align="start" className="nowheel max-h-96 w-72 gap-0 overflow-y-auto p-1">
+                {loads.map((load) => (
+                    <button key={load.element.node} type="button" onClick={() => { setOpen(false); onSelect(load.element.node); }}
+                        className={cn("h-7 w-full text-left hover:bg-muted", LINE, load.element.node === selected && "bg-muted")}>
+                        <LoadLine node={load} />
+                    </button>
+                ))}
+            </PopoverContent>
+        </Popover>
+    );
+});
+
+const weight = (check: SignoffCheck) => (check.state === "fail" || check.state === "failed" ? SPEAKS.length + 1 : check.state === "off" ? -1 : SPEAKS.length - SPEAKS.indexOf(check.state));
+
+/** The bar's whole length takes and gives wires. */
+const BAR = "!top-0 !h-full !w-4 !min-h-0 !min-w-0 !transform-none !rounded-none !border-0 !bg-transparent";
 
 export const RailNode = memo(function RailNode({ data, selected }: NodeProps) {
-    const { element } = data as ElementNodeData;
+    const node = data as ElementNodeData;
+    const { element, flow, height, canEdit } = node;
     const volts = element.values.voltage_v ? `${element.values.voltage_v} V` : "? V";
     return (
-        <Block data={data as ElementNodeData} selected={selected} mono title={element.net ? netLeaf(element.net) : "Unassigned net"}
-            subtitle={element.pending ? volts : element.solved === false ? `${volts} · not solved` : volts} inputs outputs />
+        <div style={{ width: SIZE.rail.width, height: height ?? SIZE.rail.height }} data-kind="rail"
+            className={cn("relative rounded-sm", selected ? "bg-primary" : "bg-foreground/80", element.solved === false && "opacity-50")}>
+            <Handle type="target" position={Position.Left} isConnectable={canEdit} className={cn(BAR, "!-left-2")} />
+            <Handle type="source" position={Position.Right} isConnectable={canEdit} className={cn(BAR, "!-right-2")} />
+            <div className="absolute bottom-full left-0 flex h-6 cursor-pointer items-center gap-2 whitespace-nowrap pb-1 text-xs">
+                <span className={cn("font-mono text-sm font-semibold", selected && "text-primary")}>{element.net ? netLeaf(element.net) : "Rail"}</span>
+                <span className="tabular-nums text-muted-foreground">
+                    {element.needs.length ? <Need element={element} /> : [volts, ...(flow?.amps ? [flowText(flow)] : []), ...(element.solved === false && !element.pending ? ["not solved"] : [])].join(" · ")}
+                </span>
+                <Status data={node} />
+            </div>
+        </div>
     );
 });
 
-export const NODE_TYPES = { source: SourceNode, converter: ConverterNode, load: LoadNode, rail: RailNode };
+export const NODE_TYPES = { source: SourceNode, converter: ConverterNode, load: LoadNode, rail: RailNode, fold: FoldNode };

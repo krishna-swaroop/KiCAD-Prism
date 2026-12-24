@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 
+import { CheckChip } from "../signoff/check-state";
+import type { SignoffCheck } from "../signoff/signoff-model";
 import { RegulatorEditor } from "../pi/regulator-editor";
 import { joiningKind, withModelSource } from "../pi/site-models";
 import { TargetEditor } from "../pi/target-editor";
@@ -28,6 +30,8 @@ type Props = {
     board: BoardIndex | null;
     candidates: Candidates;
     canEdit: boolean;
+    checks: SignoffCheck[];
+    onCheck: (check: SignoffCheck) => void;
     onPatch: (patch: ElementPatch) => void;
     onSolved: (solved: boolean) => void;
     onRemove: () => void;
@@ -37,7 +41,7 @@ type Props = {
 const TITLES = { source: "Source", rail: "Rail", converter: "Converter", load: "Load" } as const;
 
 /** The selected element: its part, net and rails, then every fact that belongs to it. Floats over the canvas. */
-export function ElementInspector({ element, setup, board, candidates, canEdit, onPatch, onSolved, onRemove, onClose }: Props) {
+export function ElementInspector({ element, setup, board, candidates, canEdit, checks, onCheck, onPatch, onSolved, onRemove, onClose }: Props) {
     const rails = setup.rails.map((rail) => ({ id: rail.id, label: `${netLeaf(rail.net.slice(rail.net.indexOf(":") + 1))} · ${rail.voltage_v} V` }));
     // The kind's candidates, those on the element's rail first, then every part or net.
     const partRows = useMemo(() => partItems(element.kind, candidates, board, setup, element), [element, candidates, board, setup]);
@@ -76,6 +80,11 @@ export function ElementInspector({ element, setup, board, candidates, canEdit, o
                     <X className="size-4" aria-hidden />
                 </Button>
             </header>
+            {checks.length > 0 && (
+                <div className="flex shrink-0 flex-wrap gap-1 border-b px-3 py-2">
+                    {checks.map((check) => <CheckChip key={check.question} check={check} onOpen={() => onCheck(check)} />)}
+                </div>
+            )}
             {/* Outside the scrolling part, so an open pick list is not clipped. */}
             <div className="relative z-10 shrink-0 space-y-2 p-3">
                 {element.needs.length > 0 && (
