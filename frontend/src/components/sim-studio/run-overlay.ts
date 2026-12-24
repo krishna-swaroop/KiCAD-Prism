@@ -48,8 +48,8 @@ export async function loadPacks(base: string, artifacts: ResultArtifact[]): Prom
 const finite = (grid: PackGrid) => grid.slices.reduce((sum, slice) => sum + slice.values.filter(Number.isFinite).length, 0);
 
 /** A field's rasters on `net` (the pack's first net when null), with its range. */
-export function gridOf(pack: QuantityPack, net: string | null): LoadedGrid | null {
-    const grid = packGrid(pack, net);
+export function gridOf(pack: QuantityPack, net: string | null, plane = 0): LoadedGrid | null {
+    const grid = packGrid(pack, net, plane);
     if (!grid) return null;
     const range = packRange(pack, grid.net) ?? [0, 1];
     return { grid, quantity: pack.header.quantity.name, units: pack.header.quantity.unit, range, count: finite(grid) };
@@ -68,15 +68,17 @@ export function clippedRange(slices: { values: Float32Array }[], share = 0.995):
     return [0, top > 0 ? top : values[values.length - 1] || 1];
 }
 
+const LEVELS = new Set(["voltage_v", "temperature_c", "temperature_over_time_c"]);
+
 /**
  * A pack as the viewer's overlay: `net`'s rasters on their slices, with the
  * per-operation values colouring what no raster covers (the via barrels);
- * a pack without rasters is per-operation values alone.
+ * a pack without rasters is per-operation values alone. `plane` picks a value of its axis.
  */
-export function packOverlay(pack: QuantityPack, net: string | null): LoadedOverlay {
+export function packOverlay(pack: QuantityPack, net: string | null, plane = 0): LoadedOverlay {
     const { name: quantity, unit: units } = pack.header.quantity;
-    const values = packValues(pack);
-    const loaded = gridOf(pack, net);
+    const values = packValues(pack, plane);
+    const loaded = gridOf(pack, net, plane);
     if (!loaded) {
         const items = pack.header.items?.value_range;
         const range: [number, number] = items ? [items.min, items.max] : [0, 1];
@@ -86,7 +88,7 @@ export function packOverlay(pack: QuantityPack, net: string | null): LoadedOverl
         };
     }
     // A level is read against its own span; a magnitude from zero.
-    const range = quantity === "voltage_v" || quantity === "temperature_c" ? loaded.range : clippedRange(loaded.grid.slices);
+    const range = LEVELS.has(quantity) ? loaded.range : clippedRange(loaded.grid.slices);
     return {
         overlay: { kind: "field_grid", quantity, units, grid: loaded.grid, range, ...(values ? { values } : {}) },
         quantity, units, range, count: loaded.count,

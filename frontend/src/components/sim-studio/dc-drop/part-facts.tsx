@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-import type { LoadStep, ThermalModel } from "../types";
+import type { LoadStep, PartBody, ThermalModel } from "../types";
 
 import { useFacts } from "./fact-context";
 import { Choice, DraftNumber, FactNumber, FactSection, MoreFacts, NumberInput, Row, SourceTag, useShared } from "./fact-fields";
@@ -57,11 +57,43 @@ export function HeatFields({ component, computed }: { component: string; compute
         <FactSection title="Heat">
             <FactNumber label="Heat" keys={[key("dissipation_w")]} unit="W" min={0} placeholder={computed} />
             <FactNumber label="Highest junction" keys={[key("max_junction_c")]} unit="°C" />
-            <MoreFacts title="Case and thermal model" facts={[key("max_case_c"), key("thermal")]}>
+            <MoreFacts title="Case and thermal model" facts={["max_case_c", "body", "emissivity", "heat_capacity_j_per_k", "thermal"].map(key)}>
                 <FactNumber label="Highest case" keys={[key("max_case_c")]} unit="°C" />
+                <BodyFields factKey={key("body")} />
+                <FactNumber label="Case emissivity" keys={[key("emissivity")]} unit="" min={0} max={1} />
+                <FactNumber label="Heat capacity" keys={[key("heat_capacity_j_per_k")]} unit="J/K" min={0} placeholder="From its size" />
                 <ThermalModelForm component={component} factKey={key("thermal")} />
             </MoreFacts>
         </FactSection>
+    );
+}
+
+const SIDES: [keyof PartBody, string][] = [["x_mm", "Length"], ["y_mm", "Width"], ["height_mm", "Height"]];
+
+/** The case's size, saved once all three sides are given. */
+function BodyFields({ factKey }: { factKey: string }) {
+    const { value } = useShared([factKey]);
+    return <BodyEditor key={JSON.stringify(value) ?? ""} factKey={factKey} body={value as PartBody | undefined} />;
+}
+
+function BodyEditor({ factKey, body }: { factKey: string; body: PartBody | undefined }) {
+    const { canEdit, onSetup, missing } = useFacts();
+    const [draft, setDraft] = useState<Partial<PartBody>>(body ?? {});
+    const set = (side: keyof PartBody, value: number | undefined) => {
+        const next = { ...draft, [side]: value };
+        setDraft(next);
+        const complete = SIDES.every(([name]) => next[name]);
+        if (complete || body) onSetup((setup) => withFact(setup, factKey, complete ? next : undefined));
+    };
+    return (
+        <Row label="Case size, mm" facts={[factKey]} missing={missing.has(factKey)}>
+            <div className="flex items-center gap-1">
+                {SIDES.map(([side, name]) => (
+                    <NumberInput key={side} label={`Case ${name.toLowerCase()}, mm`} value={draft[side]} min={0} narrow disabled={!canEdit} placeholder={name[0]} onCommit={(value) => set(side, value)} />
+                ))}
+                <SourceTag keys={[factKey]} shown={!!body} />
+            </div>
+        </Row>
     );
 }
 
@@ -86,7 +118,7 @@ function ThermalModelEditor({ component, factKey, model }: { component: string; 
     const part = local(component);
     const two = model?.kind === "two-resistor" ? model : undefined;
     const [kind, setKind] = useState<ThermalKind>(model?.kind ?? "two-resistor");
-    const [jc, setJc] = useState(two?.theta_jc_k_per_w);
+    const [jc, setJc] = useState(model?.theta_jc_k_per_w);
     const [jb, setJb] = useState(two?.theta_jb_k_per_w);
     const [sa, setSa] = useState(two?.theta_sa_k_per_w);
     const [groups, setGroups] = useState<GroupDraft[]>(model?.kind === "pad-resolved"
@@ -94,12 +126,12 @@ function ThermalModelEditor({ component, factKey, model }: { component: string; 
         : [{ id: 0, pads: "" }]);
     const setGroup = (id: number, change: Partial<GroupDraft>) =>
         setGroups((current) => current.map((group) => (group.id === id ? { ...group, ...change } : group)));
-    const complete = kind === "two-resistor" ? jc! > 0 && jb! > 0 && (sa === undefined || sa > 0) : groups.length > 0 && groups.every((group) => group.pads.trim() && group.theta! > 0);
+    const complete = kind === "two-resistor" ? jc! > 0 && jb! > 0 && (sa === undefined || sa > 0) : (jc === undefined || jc > 0) && groups.length > 0 && groups.every((group) => group.pads.trim() && group.theta! > 0);
     const save = () => {
         try {
             const next: ThermalModel = kind === "two-resistor"
                 ? { kind, theta_jc_k_per_w: jc!, theta_jb_k_per_w: jb!, ...(sa ? { theta_sa_k_per_w: sa } : {}) }
-                : { kind, groups: groups.map((group) => ({ pads: padRefs(part, group.pads, board), theta_k_per_w: group.theta! })) };
+                : { kind, groups: groups.map((group) => ({ pads: padRefs(part, group.pads, board), theta_k_per_w: group.theta! })), ...(jc ? { theta_jc_k_per_w: jc } : {}) };
             onSetup((setup) => withFact(setup, factKey, next));
         } catch (error) {
             toast.error(error instanceof Error ? error.message : String(error));
@@ -118,9 +150,9 @@ function ThermalModelEditor({ component, factKey, model }: { component: string; 
                     <SourceTag keys={[factKey]} shown={!!model} />
                 </div>
             </Row>
+            {resistance("Junction to case", jc, setJc)}
             {kind === "two-resistor" ? (
                 <>
-                    {resistance("Junction to case", jc, setJc)}
                     {resistance("Junction to board", jb, setJb)}
                     {resistance("Heatsink to air", sa, setSa)}
                 </>

@@ -84,10 +84,20 @@ export function regionOf(text: string, board: BoardIndex | null): ThermalMount["
     return { ...(pads.length ? { pads } : {}), ...(components.length ? { components } : {}) };
 }
 
+/** Screws through the holes of the parts the user typed, each with a head of `diameter_m`. */
+export function screwRegion(text: string, board: BoardIndex | null, diameter_m: number): ThermalMount["region"] {
+    const parts = words(text);
+    const unknown = parts.find((part) => !board?.parts.has(part));
+    if (unknown) throw new Error(`${unknown} is not a part on the board.`);
+    if (!parts.length) throw new Error("Name a mounting hole.");
+    return { holes: parts.map((part) => ({ component: `${BOARD_ID}:${part}`, contact_diameter_m: diameter_m })) };
+}
+
 const local = (ref: string) => ref.slice(ref.indexOf(":") + 1);
 
-export function regionText({ pads = [], components = [], polygon }: ThermalMount["region"]): string {
-    return [...components, ...pads].map(local).join(", ") || (polygon ? "Outline" : "");
+export function regionText({ pads = [], components = [], holes = [], polygon }: ThermalMount["region"]): string {
+    const screws = holes.map((hole) => hole.component).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+    return [...screws, ...components, ...pads].map(local).join(", ") || (polygon ? "Outline" : "");
 }
 
 /** Pad references of one part from the pad names the user typed (`1, 2, EP`). */

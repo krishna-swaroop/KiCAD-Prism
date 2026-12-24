@@ -142,7 +142,7 @@ function LoopPane({ projectId, commit, canMutate, visible, report, onFact, row, 
     const [layer, setLayer] = useState<string | null>(() => { const key = mainLayer(route); return key ? layerName(key) : null; });
     const [net, setNet] = useState<string | null>(() => leaf(loop.hot_net));
     const [selected, setSelected] = useState<string | null>(null);
-    const map = useBoardMap(viewer, projectId, run.run_id, densityPath(result, loop), layer, net);
+    const map = useBoardMap(viewer, projectId, run.run_id, densityPath(result, loop), layer, { net });
     const look = useResultLook(viewer, map.phase === "ready");
     useFrame(viewer, map.phase === "ready", route);
 

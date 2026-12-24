@@ -41,7 +41,7 @@ export function MissingDot() {
     return <span role="img" title="Missing" aria-label="Missing" className="size-1.5 shrink-0 rounded-full bg-warning" />;
 }
 
-export function NumberInput({ id, value, scale = 1, min, max, optional = true, disabled, placeholder, unit, label, onCommit }: {
+export function NumberInput({ id, value, scale = 1, min, max, optional = true, disabled, placeholder, unit, label, narrow, onCommit }: {
     id?: string;
     value?: number;
     /** Shown value = stored value × scale. */
@@ -54,13 +54,15 @@ export function NumberInput({ id, value, scale = 1, min, max, optional = true, d
     placeholder?: string;
     unit?: string;
     label?: string;
+    /** One of several side by side: no room for the step arrows. */
+    narrow?: boolean;
     onCommit: (value: number | undefined) => void;
 }) {
     const shown = value === undefined ? "" : String(+(value * scale).toPrecision(6));
     return (
         <div className="flex min-w-0 flex-1 items-center gap-1">
             <Input id={id} key={shown} type="number" step="any" min={min} max={max} aria-label={label} disabled={disabled} placeholder={placeholder}
-                className="h-7 min-w-0 flex-1 text-right text-xs tabular-nums" defaultValue={shown}
+                className={cn("h-7 min-w-0 flex-1 text-right text-xs tabular-nums", narrow && "px-1.5 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none")} defaultValue={shown}
                 onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
                 onBlur={(event) => {
                     const input = event.currentTarget;

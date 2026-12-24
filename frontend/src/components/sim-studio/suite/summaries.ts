@@ -1,4 +1,5 @@
 import type { PiLoadSummary, SeriesField } from "../pi/pi-result";
+import type { ThermalStart } from "../types";
 
 /**
  * The result summaries of the power-integrity suite (prism-sim-studio
@@ -236,15 +237,63 @@ export interface PartTemperature {
     verdict?: Verdict;
 }
 
+/** What is behind one part's rise above ambient. */
+export interface PartHeating {
+    component: string;
+    rise_k: number;
+    /** Every part of the result, itself too. */
+    by: { component: string; k_per_w: number; rise_k: number }[];
+    copper_loss_k: number;
+    /** Mounts, heatsinks and surroundings that are not at ambient. */
+    held_k: number;
+}
+
+/** Heat that leaves through a mount or a heatsink. */
+export interface SinkHeat {
+    mount?: string;
+    component?: string;
+    temperature_c: number;
+    /** Negative where it heats the board. */
+    heat_w: number;
+    contact_max_c: number;
+}
+
+export interface PartPeak {
+    component: string;
+    case_c?: number;
+    junction_c?: number;
+    board_c: number;
+    at_s: number;
+    margin_k?: number;
+    verdict?: Verdict;
+    over_limit_from_s?: number;
+}
+
+export interface ThermalOverTimeSummary {
+    start: ThermalStart;
+    duration_s: number;
+    board: { max_temperature_c: number; at_s: number; margin_k?: number; verdict?: Verdict; over_limit_from_s?: number };
+    components: PartPeak[];
+    /** The last time each phase was run. */
+    phases: { phase: string; start_s: number; end_s: number; heat_w: number; board_c: number }[];
+    cycle_drift_k?: number;
+}
+
 export interface ThermalSummary {
     kind: "thermal";
     ambient_c: number;
+    /** Of the board itself. */
     max_temperature_c: number;
-    energy_balance: { sources_w: number; losses_w: number; relative_error: number };
+    margin_k?: number;
+    verdict?: Verdict;
+    energy_balance: { sources_w: number; losses_w: number; convection_w: number; radiation_w: number; conduction_w: number; relative_error: number };
     components: PartTemperature[];
+    heating: PartHeating[];
     nets?: { net: string; max_temperature_c: number }[];
     faces: { face: "top" | "bottom" | "edges"; convection_w_per_m2k: number; radiation_w_per_m2k: number }[];
+    sinks?: SinkHeat[];
     coupling?: { iterations: number; converged: boolean };
+    over_time?: ThermalOverTimeSummary;
     findings?: Finding[];
 }
 

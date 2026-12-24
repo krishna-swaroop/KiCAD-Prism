@@ -91,7 +91,8 @@ The **Overview** tab shows the power tree as a canvas.
   canvas counts the facts it lacks.
 - **Board** holds the limits of the whole board, the capacitors a decoupling
   proposal may use, and how the board loses heat: air or vacuum, the ambient
-  temperature, the cooling of each face and its mounts.
+  temperature, the cooling of each face, the screws and other mounts that hold
+  it, heatsinks, and power over time.
 - **Settings** holds the solver settings, such as **Accuracy** (**Draft · 5
   %**, **Standard · 3 %** or **Fine · 1 %**) and the rails to solve. Settings
   you change from the default are marked.
@@ -322,14 +323,50 @@ The **Thermal** tab shows how hot each part and the board get.
 - **Details** shows the cooling of each face and whether the heat that goes in
   comes out again.
 
+- **Findings** names what is over its limit and what heats it. **Heated by**
+  splits the selected part's rise into its own heat, its neighbours', the
+  copper's and the mounts'.
+- **Heat leaves by** gives the watts that go to the air, by radiation, and out
+  through each mount and heatsink.
+
 It needs the board's surroundings, entered under **Board** on the **Overview**
 tab. A part's heat comes from the tree: its load's current, its converter's loss
 or the heat you give it. Without a thermal model, only the board under the part is
-known, so the part is **Not judged** unless that alone is over its limit.
+known, so the part is **Not judged** unless that alone is over its limit. The
+size of a part's case comes from its 3D model; enter it yourself when the part
+has none.
 
-On the boards checked, the highest temperature rise is within 5 % of an
-independent 3D solution with the same cooling. Free-air cooling itself comes
-from textbook formulas, which are less certain on a small board lying flat.
+### Hold the board or a part at a temperature
+
+Under **Board**:
+
+- **Add mount** holds the board at a temperature. Choose **Screws** and name
+  the mounting holes, or **Parts or pads**. **Through** is the resistance from the
+  board to what holds it.
+- **Add heatsink** puts a heatsink on a part and holds it at a temperature.
+
+In **Vacuum** no heat goes to the air. The board then cools only by radiation and
+through its mounts and heatsinks.
+
+### Follow the temperature over time
+
+**Power over time**, under **Board**, holds a list of phases, such as an overload
+and the rest after it. Each phase has a length and the currents, heat or
+temperatures that differ from the power tree. The phases can start from a cold
+or a settled board and repeat.
+
+**Over time** in the **Thermal** tab then shows the selected part's temperatures
+through the phases, the board at the time you pick, how hot each part gets, and
+when it first passes its limit. Sign-off uses the hottest moment.
+
+In a phase shorter than 0.1 s the junction depends on what is inside the part,
+which is not modelled: it reads too hot, and the run says so.
+
+### How close it is
+
+On 22 boards with published bench measurements, a part's rise above still air is
+13 % off on average, and 29 % at worst. Much of that is the still air: on the
+five boards also measured with a fan, the difference is 5 % on average.
 
 ## Check the converter layout
 
@@ -338,7 +375,8 @@ path the current jumps between when the switches change over. A smaller loop
 rings less and radiates less.
 
 - The list on the left gives each converter's loop inductance, the largest
-  first. There is no limit to compare it with, so it stays **Not judged**.
+  first. Give the converter a highest loop inductance to have it judged; without
+  one it stays **Not judged**.
 - **Findings** names a change that makes the loop at least 5 % smaller, with the
   predicted inductance: a capacitor on a free footprint, two capacitors
   exchanged, more vias at the return pads, or a return plane on the next layer.

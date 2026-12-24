@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { ChevronRight, Plus, Trash2 } from "lucide-react";
-import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -9,16 +8,14 @@ import { cn } from "@/lib/utils";
 
 import { ModelEditor } from "../pi/model-editor";
 import { modelLabel } from "../pi/site-models";
-import type { ComponentSink, FaceBoundary, LibraryPart, SimSetup, ThermalEnvironment, ThermalMount } from "../types";
+import type { FaceBoundary, LibraryPart, SimSetup, ThermalEnvironment } from "../types";
 
-import { BOARD_ID } from "./board-index";
+import { Heatsinks, Mounts } from "./contacts";
 import { useFacts } from "./fact-context";
 import { Choice, DraftNumber, FactNumber, FactSection, MissingDot, MoreFacts, NumberInput, Row, SourceTag } from "./fact-fields";
+import { PhasesSection } from "./phases";
 import { slug } from "./power-tree-model";
-import {
-    AXES, convectionOf, COOLINGS, draftOf, newEnvironment, putEnvironment, regionOf, regionText, withEnvironment,
-    type Cooling, type CoolingDraft,
-} from "./thermal-model";
+import { AXES, convectionOf, COOLINGS, draftOf, newEnvironment, putEnvironment, withEnvironment, type Cooling, type CoolingDraft } from "./thermal-model";
 import { withoutFacts } from "./tree-facts";
 
 /** What belongs to the whole board: its limits, the capacitors a proposal may use, and how it loses heat. */
@@ -31,6 +28,7 @@ export function BoardPanel() {
                 <FactNumber label="Board temperature" keys={["limits/board_c"]} unit="°C" />
             </FactSection>
             <Surroundings />
+            <PhasesSection />
             <CapacitorLibrary />
         </div>
     );
@@ -124,24 +122,24 @@ function Face({ name, label, face, vacuum }: { name: "top" | "bottom" | "edges";
     if (vacuum) return null;
     return (
         <>
-            <CoolingFields label={label} draft={draft} onChange={change} />
+            <CoolingFields label={label} draft={draft} unset={name === "edges" ? "As the top" : undefined} onChange={change} />
             {/* The edges may be left out; the two faces may not. */}
             {name === "edges" && face && canEdit && (
                 <Button variant="ghost" size="xs" onClick={() => onSetup((setup) => withoutFacts(withEnvironment(setup, ({ edges: _old, ...value }) => value), `${ENVIRONMENT}/edges/`))}>
-                    <Trash2 aria-hidden /> Remove edge cooling
+                    <Trash2 aria-hidden /> Cool the edges as the top
                 </Button>
             )}
         </>
     );
 }
 
-function CoolingFields({ label, draft, onChange }: { label: string; draft: CoolingDraft; onChange: (draft: CoolingDraft) => void }) {
+function CoolingFields({ label, draft, unset, onChange }: { label: string; draft: CoolingDraft; unset?: string; onChange: (draft: CoolingDraft) => void }) {
     const { canEdit } = useFacts();
     const { cooling } = draft;
     return (
         <>
             <Row label={label}>
-                <Choice label={`${label} cooling`} value={cooling} options={Object.entries(COOLINGS) as [Cooling, string][]} disabled={!canEdit}
+                <Choice label={`${label} cooling`} value={cooling} options={Object.entries(COOLINGS) as [Cooling, string][]} disabled={!canEdit} placeholder={unset}
                     onChange={(next) => onChange({ cooling: next })} />
             </Row>
             {(cooling === "forced" || cooling === "fixed") && (
@@ -156,106 +154,6 @@ function CoolingFields({ label, draft, onChange }: { label: string; draft: Cooli
                 </Row>
             )}
         </>
-    );
-}
-
-const editMounts = (setup: SimSetup, change: (mounts: ThermalMount[]) => ThermalMount[]) => withEnvironment(setup, ({ mounts, ...value }) => {
-    const next = change(mounts ?? []);
-    return next.length ? { ...value, mounts: next } : value;
-});
-const editSinks = (setup: SimSetup, change: (sinks: ComponentSink[]) => ComponentSink[]) => withEnvironment(setup, ({ attachments, ...value }) => {
-    const next = change(attachments ?? []);
-    return next.length ? { ...value, attachments: next } : value;
-});
-
-function Mounts({ mounts }: { mounts: ThermalMount[] }) {
-    const { board, onSetup } = useFacts();
-    return (
-        <Contacts title="Mounts" add="Add mount" where="Parts or pads: H1, J3.1"
-            items={mounts.map((mount) => ({ key: mount.id, where: regionText(mount.region), celsius: mount.temperature_c, resistance: mount.resistance_k_per_w }))}
-            onAdd={(where, temperature_c, resistance_k_per_w) => {
-                const region = regionOf(where, board);
-                onSetup((setup) => editMounts(setup, (list) => [...list, { id: slug("mount", list.map((item) => item.id)), region, temperature_c, resistance_k_per_w }]));
-            }}
-            onChange={(id, change) => onSetup((setup) => editMounts(setup, (list) => list.map((item) => (item.id === id ? {
-                ...item, temperature_c: change.celsius ?? item.temperature_c, resistance_k_per_w: change.resistance ?? item.resistance_k_per_w,
-            } : item))))}
-            onRemove={(id) => onSetup((setup) => editMounts(setup, (list) => list.filter((item) => item.id !== id)))} />
-    );
-}
-
-function Heatsinks({ sinks }: { sinks: ComponentSink[] }) {
-    const { board, onSetup } = useFacts();
-    return (
-        <Contacts title="Heatsinks" add="Add heatsink" where="Part: U5"
-            items={sinks.map((sink) => ({ key: sink.component, where: sink.component.slice(sink.component.indexOf(":") + 1), celsius: sink.sink_c, resistance: sink.resistance_k_per_w }))}
-            onAdd={(where, sink_c, resistance_k_per_w) => {
-                const part = where.trim();
-                if (!board?.parts.has(part)) throw new Error(`${part} is not a part on the board.`);
-                const component = `${BOARD_ID}:${part}`;
-                onSetup((setup) => editSinks(setup, (list) => [...list.filter((item) => item.component !== component), { component, resistance_k_per_w, sink_c }]));
-            }}
-            onChange={(component, change) => onSetup((setup) => editSinks(setup, (list) => list.map((item) => (item.component === component ? {
-                ...item, sink_c: change.celsius ?? item.sink_c, resistance_k_per_w: change.resistance ?? item.resistance_k_per_w,
-            } : item))))}
-            onRemove={(component) => onSetup((setup) => editSinks(setup, (list) => list.filter((item) => item.component !== component)))} />
-    );
-}
-
-/** Places held at a temperature through a resistance: mounts and heatsinks. */
-function Contacts({ title, add, where, items, onAdd, onChange, onRemove }: {
-    title: string;
-    add: string;
-    where: string;
-    items: { key: string; where: string; celsius: number; resistance: number }[];
-    /** Throws with the reason when `where` does not name anything on the board. */
-    onAdd: (where: string, celsius: number, resistance: number) => void;
-    onChange: (key: string, change: { celsius?: number; resistance?: number }) => void;
-    onRemove: (key: string) => void;
-}) {
-    const { canEdit } = useFacts();
-    const [adding, setAdding] = useState(false);
-    const [text, setText] = useState("");
-    const [celsius, setCelsius] = useState<number>();
-    const [resistance, setResistance] = useState<number>();
-    const complete = text.trim() && celsius !== undefined && resistance !== undefined && resistance >= 0;
-    const close = () => { setAdding(false); setText(""); setCelsius(undefined); setResistance(undefined); };
-    const save = () => {
-        try {
-            onAdd(text, celsius!, resistance!);
-            close();
-        } catch (error) {
-            toast.error(error instanceof Error ? error.message : String(error));
-        }
-    };
-    return (
-        <div className="space-y-1.5">
-            <div className="flex h-6 items-center text-xs text-muted-foreground">
-                <span className="flex-1">{title}</span>
-                {canEdit && !adding && <Button variant="ghost" size="xs" onClick={() => setAdding(true)}><Plus aria-hidden /> {add}</Button>}
-            </div>
-            {items.map((item) => (
-                <div key={item.key} className="flex items-center gap-1">
-                    <span className="min-w-0 flex-1 truncate font-mono text-xs" title={item.where}>{item.where}</span>
-                    <NumberInput label={`${item.where} temperature`} value={item.celsius} optional={false} unit="°C" disabled={!canEdit} onCommit={(value) => onChange(item.key, { celsius: value })} />
-                    <NumberInput label={`${item.where} resistance`} value={item.resistance} min={0} optional={false} unit="K/W" disabled={!canEdit} onCommit={(value) => onChange(item.key, { resistance: value })} />
-                    <Button variant="ghost" size="icon-xs" title="Remove" aria-label={`Remove ${item.where}`} disabled={!canEdit} onClick={() => onRemove(item.key)}><Trash2 aria-hidden /></Button>
-                </div>
-            ))}
-            {adding && (
-                <form className="space-y-2 rounded-md border p-2" onSubmit={(event) => { event.preventDefault(); if (complete) save(); }}>
-                    <Input className="h-7 font-mono text-xs" aria-label="Where" placeholder={where} value={text} onChange={(event) => setText(event.target.value)} />
-                    <div className="flex gap-1">
-                        <DraftNumber label="Temperature" unit="°C" disabled={false} placeholder="Held at" onChange={setCelsius} />
-                        <DraftNumber label="Resistance" unit="K/W" disabled={false} placeholder="Through" onChange={setResistance} />
-                    </div>
-                    <div className="flex gap-2">
-                        <Button type="submit" size="xs" disabled={!complete}>{add}</Button>
-                        <Button type="button" variant="ghost" size="xs" onClick={close}>Cancel</Button>
-                    </div>
-                </form>
-            )}
-        </div>
     );
 }
 

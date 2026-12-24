@@ -87,12 +87,23 @@ export interface Converter {
 
 export type ThermalModel =
     | { kind: "two-resistor"; theta_jc_k_per_w: number; theta_jb_k_per_w: number; theta_sa_k_per_w?: number }
-    | { kind: "pad-resolved"; groups: { pads: string[]; theta_k_per_w: number }[] };
+    | { kind: "pad-resolved"; groups: { pads: string[]; theta_k_per_w: number }[]; theta_jc_k_per_w?: number };
+
+/** The case as it sits on the board. */
+export interface PartBody {
+    x_mm: number;
+    y_mm: number;
+    height_mm: number;
+}
 
 /** Facts about one part that are not its electrical model. */
 export interface PartFacts {
     dissipation_w?: number;
     thermal?: ThermalModel;
+    body?: PartBody;
+    /** Of the case. */
+    emissivity?: number;
+    heat_capacity_j_per_k?: number;
     max_junction_c?: number;
     max_case_c?: number;
     max_voltage_v?: number;
@@ -141,11 +152,24 @@ export interface FaceBoundary {
     emissivity?: number;
 }
 
+/** A screw, standoff or rivet through a part's hole. */
+export interface HoleContact {
+    component: string;
+    /** The screw's head, washer or standoff. */
+    contact_diameter_m: number;
+    /** Absent: both faces. */
+    face?: BoardFace;
+}
+
+export type BoardFace = "top" | "bottom";
+
 export interface ThermalMount {
     id: string;
-    region: { pads?: string[]; components?: string[]; polygon?: { x_m: number; y_m: number }[]; face?: "top" | "bottom" };
+    region: { pads?: string[]; components?: string[]; holes?: HoleContact[]; polygon?: { x_m: number; y_m: number }[]; face?: BoardFace };
     temperature_c: number;
     resistance_k_per_w: number;
+    /** Of the contact by area: a gap pad's thickness over its conductivity. */
+    contact_k_m2_per_w?: number;
 }
 
 export interface ComponentSink {
@@ -222,21 +246,35 @@ export interface PdnTransientAnalysis {
     settings?: Record<string, unknown>;
 }
 
+/** A stretch of time; what it leaves out is as the setup has it. */
+export interface ThermalPhase {
+    id: string;
+    duration_s: number;
+    loads?: { load: string; current_a: number }[];
+    part_power?: { component: string; power_w: number }[];
+    ambient_c?: number;
+    surroundings_c?: number;
+    held?: { mount?: string; component?: string; temperature_c: number }[];
+}
+
+/** `average`: a cycle that has been running for long. */
+export type ThermalStart = "ambient" | "steady" | "average";
+
+export interface ThermalOverTime {
+    /** Absent: ambient. */
+    start?: ThermalStart;
+    phases: ThermalPhase[];
+    /** Times the phases are run; absent: once. */
+    repeat?: number;
+}
+
 export interface ThermalAnalysis {
     id: string;
     kind: "thermal";
     dc?: string;
     heat_sources?: unknown[];
+    over_time?: ThermalOverTime;
     settings?: Record<string, unknown>;
-}
-
-export interface AcPdnAnalysis {
-    id: string;
-    kind: "ac-pdn";
-    rails: string[];
-    ports: string[];
-    targets?: string[];
-    settings: Record<string, unknown>;
 }
 
 export interface LoopInductanceAnalysis {
@@ -248,7 +286,7 @@ export interface LoopInductanceAnalysis {
 }
 
 export type Analysis =
-    | DcDropAnalysis | PiAcAnalysis | DecouplingAnalysis | PdnTransientAnalysis | ThermalAnalysis | AcPdnAnalysis | LoopInductanceAnalysis;
+    | DcDropAnalysis | PiAcAnalysis | DecouplingAnalysis | PdnTransientAnalysis | ThermalAnalysis | LoopInductanceAnalysis;
 
 export type ImpedanceTarget =
     | { id: string; port: string; kind: "flat"; z_ohm: number; band?: { f_min_hz: number; f_max_hz: number } }

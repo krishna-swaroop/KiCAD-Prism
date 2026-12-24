@@ -3,9 +3,11 @@ import { ChevronRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { SEGMENT_GROUP, segmentItem } from "@/components/ui/studio-tabs";
 import { cn } from "@/lib/utils";
 import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
+import { formatSpan } from "../dc-drop/phases-model";
 import { watts } from "../dc-drop/results/results-model";
 import { useResultLook } from "../result-look";
 import { quantityArtifact } from "../run-overlay";
@@ -23,9 +25,12 @@ import { useRunSetup } from "../suite/use-run-setup";
 import { MissingLinks, VerdictBadge } from "../suite/verdict";
 import type { MissingFact, SetupReadiness, ThermalAnalysis } from "../types";
 
-import { boardVerdict, hotSpots, partRows, partsVerdict, type PartRow, type ThermalResult } from "./thermal-model";
+import { HeatedBy, HeatOut } from "./heat-panel";
+import { findingsOf, hotSpots, partRows, partsVerdict, phaseSpans, timeline, type PartRow, type ThermalResult } from "./thermal-model";
+import { TimeChart } from "./time-chart";
 
 type Row = AnalysisRow<ThermalAnalysis, ThermalResult>;
+type Mode = "settled" | "time";
 
 /** How hot the parts and the board get, against what each may take, and where on the board. */
 export function ThermalView(props: SuiteViewProps) {
@@ -56,15 +61,26 @@ function BoardResult({ projectId, revision, commit, canMutate, visible, report, 
     const run = row.shown!;
     const { summary } = result;
     const frozen = useRunSetup(projectId, run);
-    const parts = useMemo(() => partRows(summary, frozen), [frozen, summary]);
-    const spots = useMemo(() => hotSpots(result), [result]);
+    const over = summary.over_time;
+    const [mode, setMode] = useState<Mode>("settled");
+    const timed = mode === "time" && over ? over : null;
+    const parts = useMemo(() => partRows(summary, frozen, timed?.components), [frozen, summary, timed]);
+    const spots = useMemo(() => (timed ? [] : hotSpots(result)), [result, timed]);
     const [viewer, setViewer] = useState<PrismSemanticViewerElement | null>(null);
     const [layer, setLayer] = useState<string | null>(null);
     const [selected, setSelected] = useState<string | null>(null);
-    const map = useBoardMap(viewer, projectId, run.run_id, quantityArtifact(result.artifacts ?? [], "temperature_c")?.path ?? null, layer);
+    const [moment, setMoment] = useState<number | null>(null);
+    const plane = moment ?? 0;
+    const map = useBoardMap(viewer, projectId, run.run_id, quantityArtifact(result.artifacts ?? [], timed ? "temperature_over_time_c" : "temperature_c")?.path ?? null, layer, { plane });
     const look = useResultLook(viewer, map.phase === "ready");
-    const board = boardVerdict(summary, frozen);
+    const board = timed?.board ?? summary;
+    const boardLimit = frozen?.limits?.board_c;
+    const boardVerdict = board.verdict ?? "unjudged";
+    // The part the panels are about: the picked one, else the one the table leads with.
+    const focus = parts.find((part) => part.component === selected) ?? parts[0];
     const heated = partsVerdict(parts);
+    const analysis = frozen?.analyses.find((item): item is ThermalAnalysis => item.kind === "thermal");
+    const spans = useMemo(() => phaseSpans(analysis?.over_time), [analysis]);
     const markers = useMemo<BoardMarker[]>(() => [
         ...parts.filter((part) => part.powerW || part.verdict === "fail").map((part): BoardMarker => ({
             id: part.component, reference: part.name, tone: part.verdict === "fail" ? "bad" : "plain", text: `${part.name} ${Math.round(part.junctionC ?? part.caseC ?? part.boardC ?? NaN) || ""}`.trim(),
@@ -88,24 +104,37 @@ function BoardResult({ projectId, revision, commit, canMutate, visible, report, 
         <div className="flex min-h-0 flex-1">
             <div className="flex min-w-0 flex-1 flex-col">
                 <RunBar title="Thermal" shown={run} revision={revision} busy={running || isBusy(row.run)} canRun={canMutate} onRun={() => void onRun(row.analysis.id)}>
+                    {over && (
+                        <div className={SEGMENT_GROUP} role="group" aria-label="Temperatures">
+                            {([["settled", "Settled"], ["time", "Over time"]] as const).map(([id, label]) => (
+                                <button key={id} type="button" aria-pressed={mode === id} onClick={() => setMode(id)} className={segmentItem(mode === id)}>{label}</button>
+                            ))}
+                        </div>
+                    )}
                     <span className="tabular-nums">{heated.passing} of {parts.length} parts pass</span>
                     <VerdictBadge verdict={heated.verdict} />
-                    <span className="tabular-nums">Board {celsius(summary.max_temperature_c)}{board.limitC !== undefined && `, limit ${celsius(board.limitC)}`}</span>
-                    <VerdictBadge verdict={board.verdict} />
-                    {board.verdict === "unjudged" && <MissingLinks facts={(report?.missing ?? []).filter((fact) => fact.key === "limits/board_c")} onFact={onFact} />}
+                    <span className="tabular-nums">Board {celsius(board.max_temperature_c)}{boardLimit !== undefined && `, limit ${celsius(boardLimit)}`}</span>
+                    <VerdictBadge verdict={boardVerdict} />
+                    {boardVerdict === "unjudged" && <MissingLinks facts={(report?.missing ?? []).filter((fact) => fact.key === "limits/board_c")} onFact={onFact} />}
                     <span className="tabular-nums text-muted-foreground">Ambient {celsius(summary.ambient_c)}</span>
                 </RunBar>
                 {row.run?.status === "failed" && <div className="p-2"><RunFailure run={row.run} /></div>}
-                <div className="min-h-0 flex-[3]">
+                <div className="flex min-h-0 flex-[3]">
+                    <div className="min-w-0 flex-1">
                     <ResultBoard projectId={projectId} commit={run.commit ?? commit} canMutate={canMutate} visible={visible} viewer={viewer} attachViewer={setViewer}
                         markers={markers} selected={selected} onSelect={pick}>
-                        {map.phase === "ready" && map.layers.length > 1 && (
-                            <div className="absolute right-3 top-3 z-20">
+                        {map.phase === "ready" && (map.layers.length > 1 || map.axis.length > 1) && (
+                            <div className="absolute right-3 top-3 z-20 flex gap-2">
+                                {map.axis.length > 1 && (
+                                    <MapSelect label="Time" value={String(plane)} options={map.axis.map((time, k) => ({ value: String(k), label: `At ${formatSpan(time)}` }))} onChange={(next) => setMoment(Number(next))} />
+                                )}
                                 <MapSelect label="Layer" value={layer} all="All layers" options={map.layers.map((item) => ({ value: item, label: item }))} onChange={setLayer} />
                             </div>
                         )}
                         <MapLegend map={map} title="Temperature (°C)" stops={look.fieldStops} format={(value) => value.toFixed(1)} />
                     </ResultBoard>
+                    </div>
+                    {timed && focus && <Curves result={result} part={focus} spans={spans} at={map.phase === "ready" ? map.axis[plane] ?? null : null} />}
                 </div>
                 <div className="min-h-0 flex-[2] overflow-auto border-t">
                     <PartTable parts={parts} report={report} selected={selected} onSelect={pick} onFact={onFact} />
@@ -114,8 +143,10 @@ function BoardResult({ projectId, revision, commit, canMutate, visible, report, 
             <aside className="flex w-80 shrink-0 flex-col gap-4 overflow-y-auto border-l p-3 text-xs">
                 <section className="space-y-1.5">
                     <h3 className="font-semibold">Findings</h3>
-                    <FindingList findings={summary.findings ?? []} onShow={show} onFact={onFact} factsOf={(finding) => factsBehind(report, "thermal", finding)} />
+                    <FindingList findings={findingsOf(summary, timed !== null)} onShow={show} onFact={onFact} factsOf={(finding) => factsBehind(report, "thermal", finding)} />
                 </section>
+                {!timed && focus && <HeatedBy summary={summary} component={focus.component} onSelect={pick} />}
+                {timed ? <Phases over={timed} /> : <HeatOut summary={summary} />}
                 {spots.length > 0 && (
                     <section className="space-y-1">
                         <h3 className="font-semibold">Hot spots</h3>
@@ -140,6 +171,33 @@ function BoardResult({ projectId, revision, commit, canMutate, visible, report, 
     );
 }
 
+function Curves({ result, part, spans, at }: { result: ThermalResult; part: PartRow; spans: ReturnType<typeof phaseSpans>; at: number | null }) {
+    const lines = useMemo(() => timeline(result, part.component), [part.component, result]);
+    const limits = useMemo(() => [["Junction", part.junctionLimitC], ["Case", part.caseLimitC]]
+        .flatMap(([name, value]) => (typeof value === "number" ? [{ name: name as string, value }] : [])), [part.caseLimitC, part.junctionLimitC]);
+    return (
+        <div className="flex min-w-0 flex-1 flex-col border-l">
+            <h3 className="px-3 pt-2 font-mono text-xs font-semibold">{part.name}</h3>
+            <div className="min-h-0 flex-1">{lines && <TimeChart timeline={lines} limits={limits} spans={spans} at={at} />}</div>
+        </div>
+    );
+}
+
+function Phases({ over }: { over: NonNullable<ThermalSummary["over_time"]> }) {
+    return (
+        <section className="space-y-1.5">
+            <h3 className="font-semibold">Phases</h3>
+            <table className="w-full tabular-nums">
+                <thead className="text-muted-foreground"><tr><th className="py-1 text-left font-normal">Phase</th><th className="text-right font-normal">Ends</th><th className="text-right font-normal">Heat</th><th className="text-right font-normal">Board</th></tr></thead>
+                <tbody>{over.phases.map((phase) => (
+                    <tr key={phase.phase} className="border-t"><td className="py-1">{phase.phase}</td><td className="text-right">{formatSpan(phase.end_s)}</td><td className="text-right">{watts(phase.heat_w)}</td><td className="text-right">{celsius(phase.board_c)}</td></tr>
+                ))}</tbody>
+            </table>
+            {over.cycle_drift_k !== undefined && <p className="text-muted-foreground">Last cycle changed by {over.cycle_drift_k.toFixed(1)} K</p>}
+        </section>
+    );
+}
+
 /** What a part's verdict lacks: facts on its own references, not the board's. */
 const partGaps = (report: SetupReadiness | null, part: PartRow) => gapsFor(report, "thermal", [], [part.component]);
 
@@ -154,12 +212,13 @@ function PartTable({ parts, report, selected, onSelect, onFact }: {
     onSelect: (component: string) => void;
     onFact: (fact: MissingFact) => void;
 }) {
+    const timed = parts.some((part) => part.atS !== undefined);
     return (
         <table className="w-full text-xs tabular-nums">
             <thead className="sticky top-0 z-10 bg-background text-muted-foreground">
                 <tr>
                     {["Part", "Verdict"].map((name) => <th key={name} className="px-3 py-1.5 text-left font-medium">{name}</th>)}
-                    {["Margin", "Junction / limit", "Case / limit", "Board under it", "Power"].map((name) => <th key={name} className="px-3 text-right font-medium">{name}</th>)}
+                    {["Margin", "Junction / limit", "Case / limit", "Board under it", ...(timed ? ["Hottest at", "Over limit from"] : ["Power"])].map((name) => <th key={name} className="px-3 text-right font-medium">{name}</th>)}
                 </tr>
             </thead>
             <tbody>
@@ -171,7 +230,12 @@ function PartTable({ parts, report, selected, onSelect, onFact }: {
                         <td className="px-3 text-right">{cell(part.junctionC, part.junctionLimitC)}</td>
                         <td className="px-3 text-right">{cell(part.caseC, part.caseLimitC)}</td>
                         <td className="px-3 text-right">{cell(part.boardC)}</td>
-                        <td className="px-3 text-right">{part.powerW === undefined ? "–" : watts(part.powerW)}</td>
+                        {timed ? (
+                            <>
+                                <td className="px-3 text-right">{part.atS === undefined ? "–" : formatSpan(part.atS)}</td>
+                                <td className="px-3 text-right">{part.overFromS === undefined ? "–" : <span className="text-destructive">{formatSpan(part.overFromS)}</span>}</td>
+                            </>
+                        ) : <td className="px-3 text-right">{part.powerW === undefined ? "–" : watts(part.powerW)}</td>}
                     </tr>
                 ))}
             </tbody>
@@ -196,7 +260,7 @@ function Details({ summary }: { summary: ThermalSummary }) {
                     ))}</tbody>
                 </table>
                 <dl className="space-y-1">
-                    {[["Heat in", watts(energy.sources_w)], ["Heat out", watts(energy.losses_w)], ["Balance error", energy.relative_error.toExponential(1)],
+                    {[["Heat in", watts(energy.sources_w)], ["Balance error", energy.relative_error.toExponential(1)],
                         ...(coupling ? [["Solved with DC drop", `${coupling.iterations} rounds${coupling.converged ? "" : ", not settled"}`]] : [])].map(([label, value]) => (
                         <div key={label} className="flex justify-between"><dt className="text-muted-foreground">{label}</dt><dd>{value}</dd></div>
                     ))}

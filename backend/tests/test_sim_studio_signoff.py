@@ -150,6 +150,14 @@ class StatesTest(Bench):
         worst = self.check("rail:3v3", "dc-drop", report)
         self.assertEqual((worst.margin.of, worst.margin.value, worst.margin.pct, worst.run_id), ("u1", 0.05, 50.0, "run_0"))  # type: ignore[union-attr]
 
+    def test_a_part_that_only_gets_too_hot_on_the_way_fails(self) -> None:
+        peak = {"component": "main:U1", "margin_k": -3.0, "verdict": "fail"}
+        self.run_of("thermal", {**thermal_summary(), "over_time": {"board": {"max_temperature_c": 1000.0}, "components": [peak]}})
+        report = self.report()
+        found = [self.check(node, "thermal", report) for node in ("board", "load:u1", "converter:u5")]
+        self.assertEqual([item.state for item in found], ["fail", "fail", "pass"])
+        self.assertEqual(found[1].margin.value, -3.0)  # type: ignore[union-attr]
+
     def test_a_failure_names_its_finding_and_decides_the_report(self) -> None:
         self.run_everything()
         problem = finding("rail-over-drop", "fail", -20, rail="3v3", load="u1")

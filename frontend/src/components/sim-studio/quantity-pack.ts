@@ -7,7 +7,8 @@ import { fetchChecked } from "@/lib/api";
  * padding to a multiple of 8, then the data: each net's raster per copper
  * slice (float32, NaN off the net's copper) and the per-operation values
  * (uint32 operation indices, float32 values), at 8-aligned offsets. Views
- * of the rasters go to the viewer as they are, uncopied.
+ * of the rasters go to the viewer as they are, uncopied. A pack with an
+ * `axis` (time) holds one plane of all of these per axis value, in order.
  *
  * The viewer's harness reads packs with `kicad-prism-viewer/viewer/src/quantity-pack.js`;
  * the two follow the same contract.
@@ -24,6 +25,7 @@ export interface PackHeader {
     schema: "prism.sim.quantity-pack";
     quantity: { name: string; unit: string };
     value_range?: Range;
+    axis?: { name: string; unit: string; values: number[] };
     grid?: { origin_x_m: number; origin_y_m: number; dx_m: number; dy_m: number; nets: PackNet[] };
     items?: {
         count: number;
@@ -70,8 +72,8 @@ export function packNets(pack: QuantityPack): (string | null)[] {
     return (pack.header.grid?.nets ?? []).map((net) => net.net ?? null);
 }
 
-/** `net`'s rasters as views of the pack (the first entry when `net` is null or absent from it). */
-export function packGrid(pack: QuantityPack, net: string | null): PackGrid | null {
+/** `net`'s rasters as views of the pack (the first entry when `net` is null or absent from it), at `plane` of its axis. */
+export function packGrid(pack: QuantityPack, net: string | null, plane = 0): PackGrid | null {
     const grid = pack.header.grid;
     if (!grid?.nets.length) return null;
     const chosen = (net ? grid.nets.find((item) => item.net === net) : undefined) ?? grid.nets[0];
@@ -87,7 +89,7 @@ export function packGrid(pack: QuantityPack, net: string | null): PackGrid | nul
             iy0: raster.iy0,
             nx: raster.nx,
             ny: raster.ny,
-            values: new Float32Array(pack.buffer, pack.dataStart + raster.offset, raster.nx * raster.ny),
+            values: new Float32Array(pack.buffer, pack.dataStart + raster.offset + 4 * plane * raster.nx * raster.ny, raster.nx * raster.ny),
         })),
     };
 }
@@ -100,11 +102,11 @@ export function packRange(pack: QuantityPack, net: string | null): [number, numb
 }
 
 /** The per-operation values: indices and values as views, and each item's busiest span when the pack has them. */
-export function packItems(pack: QuantityPack): { indices: Uint32Array; values: Float32Array; spans: [string, string][] | null } | null {
+export function packItems(pack: QuantityPack, plane = 0): { indices: Uint32Array; values: Float32Array; spans: [string, string][] | null } | null {
     const items = pack.header.items;
     if (!items) return null;
     const indices = new Uint32Array(pack.buffer, pack.dataStart + items.indices_offset, items.count);
-    const values = new Float32Array(pack.buffer, pack.dataStart + items.values_offset, items.count);
+    const values = new Float32Array(pack.buffer, pack.dataStart + items.values_offset + 4 * plane * items.count, items.count);
     let spans: [string, string][] | null = null;
     if (items.spans) {
         const pairs = new Uint8Array(pack.buffer, pack.dataStart + items.spans.offset, items.count * 2);
@@ -115,8 +117,8 @@ export function packItems(pack: QuantityPack): { indices: Uint32Array; values: F
 }
 
 /** The per-operation values as `{ index: value }`, as the viewer's overlays take them. */
-export function packValues(pack: QuantityPack): Record<number, number> | null {
-    const items = packItems(pack);
+export function packValues(pack: QuantityPack, plane = 0): Record<number, number> | null {
+    const items = packItems(pack, plane);
     if (!items) return null;
     const out: Record<number, number> = {};
     items.indices.forEach((index, k) => { out[index] = items.values[k]; });

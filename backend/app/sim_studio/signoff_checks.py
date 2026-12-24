@@ -216,10 +216,16 @@ _BALANCE = 1e-6
 
 
 def _thermal(summary: Summary, document: Mapping[str, Any], subject: Subject) -> Judgement:
+    """The settled board, and its hottest moment when the setup gives power over time."""
+
     tally = _Tally()
+    over_time = summary.get("over_time") or {}
     if subject.kind == "board":
         limit = _number(document.get("limits") or {}, "board_c")
         hottest, ambient = _number(summary, "max_temperature_c"), _number(summary, "ambient_c")
+        peak = _number(over_time.get("board") or {}, "max_temperature_c")
+        if hottest is not None and peak is not None:
+            hottest = max(hottest, peak)
         if limit is None or hottest is None:
             tally.doubts.append("The board has no temperature limit." if limit is None else "The run gave no board temperature.")
         else:
@@ -228,10 +234,10 @@ def _thermal(summary: Summary, document: Mapping[str, Any], subject: Subject) ->
                       Margin(value=limit - hottest, unit="K", pct=100 * (limit - hottest) / headroom if headroom > 0 else None))
     else:
         found = {item["component"]: item for item in summary.get("components") or []}
-        item = found.get(subject.component or "")
-        if item is not None:
-            margin = _number(item, "margin_k")
-            tally.add(item.get("verdict"), Margin(value=margin, unit="K", of=_bare(item["component"])) if margin is not None else None)
+        for item in [*found.values(), *(over_time.get("components") or [])]:
+            if item["component"] == subject.component:
+                margin = _number(item, "margin_k")
+                tally.add(item.get("verdict"), Margin(value=margin, unit="K", of=_bare(item["component"])) if margin is not None else None)
         tally.expect([subject.component or ""], found, "no temperature limit, or no thermal model to judge it by.")
     balance = _number(summary.get("energy_balance") or {}, "relative_error")
     if balance is None or balance > _BALANCE:
