@@ -8,7 +8,7 @@ import { Tabs, TabsContent } from "@/components/ui/tabs";
 import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 import * as api from "../api";
-import { impedanceAt, loadCurve, piAnalyses, runTarget, loadTarget, type PiLoadSummary } from "../pi/pi-result";
+import { closestFirst, impedanceAt, loadCurve, piAnalyses, runTarget, loadTarget, type PiLoadSummary } from "../pi/pi-result";
 import { MarginDb, railName, railVolts, runState } from "../pi/rail-list";
 import { useChildRuns, usePiResults } from "../pi/use-pi-run";
 import type { BoardMarker } from "../suite/board-markers";
@@ -65,7 +65,7 @@ export function DecouplingView(props: SuiteViewProps) {
                 const own = checkOf(item);
                 return {
                     id: item.analysis.id, title: own ? railName(setup, own) : item.analysis.id, detail: own && railVolts(setup, own), state: runState(item.run),
-                    rows: (item.result?.summary.loads ?? []).map((entry) => ({ id: entry.id, name: entry.part, mono: true, cells: [item.result!.summary.score.count, <MarginDb db={entry.worst_margin_db} />] })),
+                    rows: closestFirst(item.result?.summary.loads ?? [], item.result?.summary).map((entry) => ({ id: entry.id, name: entry.part, mono: true, cells: [item.result!.summary.score.count, <MarginDb db={entry.worst_margin_db} />] })),
                 };
             })} />
     );

@@ -19,7 +19,7 @@ import type { ImpedanceTarget, MissingFact, PiAcAnalysis, SetupReadiness, SimRun
 
 import { FieldBoard } from "./field-board";
 import { PartsPanel } from "./parts-panel";
-import { formatHz, formatOhm, impedanceAt, judgedFrom, loadCurve, loadTarget, peaksOf, piAnalyses, runTarget, targetAt, type PiAcSummary, type PiResult } from "./pi-result";
+import { closestFirst, formatHz, formatOhm, hasMargin, impedanceAt, judgedFrom, loadCurve, loadTarget, peaksOf, piAnalyses, runTarget, targetAt, type PiAcSummary, type PiResult } from "./pi-result";
 import { MarginDb, railName, railVolts, runState } from "./rail-list";
 import { useFieldRuns } from "./use-pi-run";
 
@@ -57,9 +57,9 @@ type Compared = (typeof COMPARED)[number][0];
 export function ImpedanceView(props: PiViewProps) {
     const { projectId, setupId, setup, revision, runs, commit, canMutate, visible, onRefresh, onRun, running, onElement, rail, onRail, frequency, onFrequency, report, onFact } = props;
     const rows = useAnalysisRows<PiAcAnalysis, PiResult>(projectId, setupId, piAnalyses(setup), runs);
-    const row = rows.find((item) => item.analysis.id === rail) ?? rows[0] ?? null;
+    const row = rows.find((item) => item.analysis.id === rail) ?? rows.find((item) => item.result?.summary.loads.some(hasMargin)) ?? rows[0] ?? null;
     const [loadId, setLoadId] = useState<string | null>(null);
-    const load = row?.analysis.loads.find((item) => item.id === loadId) ?? row?.analysis.loads[0] ?? null;
+    const load = row?.analysis.loads.find((item) => item.id === loadId) ?? (row && closestFirst(row.analysis.loads, row.result?.summary)[0]) ?? null;
     const [compared, setCompared] = useState<Compared[]>([]);
     const result = row?.result ?? null;
     const parent = result ? row.shown : null;
@@ -122,7 +122,7 @@ export function ImpedanceView(props: PiViewProps) {
                     <ItemList head={["Load", "Closest at", "Margin"]} group={row.analysis.id} selected={load.id} onSelect={(id, group) => { onRail(group); setLoadId(id); }}
                         groups={rows.map((item) => ({
                             id: item.analysis.id, title: railName(setup, item.analysis), detail: railVolts(setup, item.analysis), state: runState(item.run),
-                            rows: item.analysis.loads.map(({ id, part }) => {
+                            rows: closestFirst(item.analysis.loads, item.result?.summary).map(({ id, part }) => {
                                 const own = item.result?.summary.loads.find((entry) => entry.id === id);
                                 return {
                                     id, name: part, mono: true, cells: own ? [own.worst_f_hz === undefined ? "–" : formatHz(own.worst_f_hz), <MarginDb db={own.worst_margin_db} aimed={!!(own.tree_target ?? own.target)} />] : ["–", "–"],

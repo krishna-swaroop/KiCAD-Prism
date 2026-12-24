@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { latestRun, loadCurve, partEffects, targetCurve, type PiResult } from "./pi-result";
+import { closestFirst, latestRun, loadCurve, partEffects, targetCurve, type PiAcSummary, type PiResult } from "./pi-result";
 import type { SimRun } from "../types";
 
 const result: PiResult = {
@@ -33,6 +33,11 @@ describe("pi-ac results", () => {
 
     it("gives the part effects worst first", () => {
         expect(partEffects(result.summary, "ld").map((p) => [p.part, Number(p.delta?.toFixed(2))])).toEqual([["C1", -3], ["C2", -0.1]]);
+    });
+
+    it("lists the load closest to its target first, those without a margin last", () => {
+        const summary = { loads: [{ id: "a" }, { id: "b", worst_margin_db: 9 }, { id: "c", worst_margin_db: -2 }] } as PiAcSummary;
+        expect(closestFirst([{ id: "x" }, { id: "a" }, { id: "b" }, { id: "c" }], summary).map((load) => load.id)).toEqual(["c", "b", "x", "a"]);
     });
 
     it("picks the newest parent run of an analysis", () => {

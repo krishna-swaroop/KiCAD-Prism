@@ -200,6 +200,16 @@ export const targetAt = (target: ImpedanceTarget, hz: number): number | null => 
 /** Where the run's verdicts start: above what a regulator holds, when its model is missing. The engine's rule. */
 export const judgedFrom = (summary: PiAcSummary): number => (summary.findings.some((item) => item.kind === "unmodelled_regulator") ? 1e5 : 0);
 
+/** Whether the run gave this load a margin. */
+export const hasMargin = (load: PiAcSummary["loads"][number]): boolean => load.worst_margin_db !== undefined;
+
+/** Loads by their margin in a run, the smallest first; those without one keep their order, last. */
+export function closestFirst<T extends { id: string }>(loads: T[], summary: Pick<PiAcSummary, "loads"> | undefined): T[] {
+    const margins = new Map(summary?.loads.map((item) => [item.id, item.worst_margin_db]));
+    const margin = (load: T) => margins.get(load.id) ?? Infinity;
+    return [...loads].sort((a, b) => (margin(a) === margin(b) ? 0 : margin(a) - margin(b)));
+}
+
 /** The peaks of one load's impedance, by frequency, against the target where it holds. */
 export function peaksOf(summary: PiAcSummary, load: string): { hz: number; ohm: number; limit?: number; over: boolean }[] {
     return summary.findings
