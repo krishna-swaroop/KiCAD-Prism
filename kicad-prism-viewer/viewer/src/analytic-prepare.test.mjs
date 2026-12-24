@@ -146,6 +146,7 @@ test("a plain slab is its outline and cutouts as one fan and one cover, without 
   assert.equal(plain.covers.length, COVER_WORDS);
   assert.equal(plain.covers[0], 7);
   assert.deepEqual([...new Float32Array(plain.covers.buffer, 8, 4)], [0, 0, 10, 6]);
-  assert.equal(plain.regionEdges, 8);
+  assert.equal(plain.contourEdges.length, 8 * 4);
+  assert.equal(plain.edgeWords, undefined, "plain slabs skip packing wall edges");
   assert.equal(plainSlab({ contourEdges: new Float32Array(0), contourEdgeOperations: new Uint32Array(0) }), null);
 });

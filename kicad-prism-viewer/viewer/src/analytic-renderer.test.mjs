@@ -847,3 +847,37 @@ test("planWalls emits slabs and copper bands for every layer even when only skin
   assert.equal(walls.count, (2 + 3) * 2);
 });
 
+test("bucketLoweredSlice marks prebucketed metadata across a2 encode/decode and lazyStoredPack defers open", async () => {
+  const { bucketLoweredSlice } = await import("./analytic-prepare.js");
+  const { decodeLowered, encodeLowered, loweredSliceKey, tier0Key } = await import("./analytic-lower-cache.js");
+  const { lazyStoredPack } = await import("./analytic-lower-client.js");
+  assert.ok(loweredSliceKey("ck", "wk", 1000, "cu").startsWith("analytic-lowered-a2/"));
+  assert.ok(tier0Key("ck", "wk", 1000).endsWith("/.tier0"));
+  const slice = {
+    shapes: new Uint32Array(0),
+    subtractShapes: 0,
+    fanVertices: new Float32Array(0),
+    covers: new Uint32Array(6),
+    batches: new Uint32Array(0),
+    contourEdges: new Float32Array(0),
+    contourEdgeOperations: new Uint32Array(0),
+  };
+  const bucketed = bucketLoweredSlice(slice, true);
+  const roundTripped = decodeLowered(encodeLowered(bucketed));
+  assert.equal(roundTripped.prebucketed, true);
+  assert.equal(roundTripped.edgesRemapped, true);
+  const clipRt = decodeLowered(encodeLowered({ data: new Uint8Array([0, 1, 1, 0]), width: 2, height: 2, originMm: [0, 0], pitchMm: 0.5, dilated: true }));
+  assert.deepEqual([...clipRt.data], [0, 1, 1, 0]);
+  assert.equal(clipRt.dilated, true);
+  let opened = 0;
+  const pack = lazyStoredPack(
+    { header: { stack: {} }, barrelFloats: new Float32Array(0), barrelWords: new Uint32Array(0), barrelSkipped: 0, netIndices: new Uint32Array(0) },
+    async () => { opened += 1; return { binding: async (i) => ({ op: i }), free() {} }; },
+  );
+  await pack.barrels();
+  await pack.netIndices();
+  assert.equal(opened, 0);
+  assert.deepEqual(await pack.binding(7), { op: 7 });
+  assert.equal(opened, 1);
+});
+

@@ -22,7 +22,12 @@ import {
   STENCIL_STEPS,
 } from "./analytic-shaders.js";
 import { DEFAULT_ANALYTIC_STYLE, RAMP_SIZE, resolveStyle, sampleColormap } from "./analytic-colormaps.js";
-import { plainSlab, planOpenings, withPackedEdges } from "./analytic-prepare.js";
+import {
+  bucketEdgeRange, bucketFanBatch, bucketShapeRange, dilateClip,
+  EDGE_TILE_MIN_COUNT, FAN_TILE_MIN_VERTICES, SHAPE_TILE_MIN_COUNT,
+  plainSlab, planOpenings, withPackedEdges,
+} from "./analytic-prepare.js";
+export { bucketEdgeRange, bucketFanBatch, bucketShapeRange, dilateClip };
 import { frustumPlanes } from "./occurrences.js";
 
 const BLEND = {
@@ -148,14 +153,7 @@ export const BARREL_LOD_INTERACTIVE_CSS_PX = 3.5;
 
 const SPATIAL_GRID = 8;
 const SPATIAL_CELLS = SPATIAL_GRID * SPATIAL_GRID;
-const EDGE_TILE_MIN_COUNT = 512;
 const BARREL_TILE_MIN_COUNT = 256;
-const FAN_TILE_MIN_VERTICES = 1536;
-const SHAPE_TILE_MIN_COUNT = 512;
-// Safety margin (metres) around edge/fan/shape tiles covering RING_MM, step dilation, and MSAA.
-const EDGE_TILE_PAD_M = 0.00015;
-const FAN_TILE_PAD_M = 1e-5;
-const SHAPE_TILE_PAD_M = 0.0001;
 
 /** True when the world AABB [x0,y0,z0,x1,y1,z1] lies completely outside any frustum plane. */
 function boxOutsidePlanes(planes, x0, y0, z0, x1, y1, z1) {
@@ -221,87 +219,6 @@ function boxWallPixels(matrix, canvas, eye, x0, y0, z0, x1, y1, z1, height) {
     if (px > most) most = px;
   }
   return most;
-}
-
-/**
- * Counting-sort `count` packed 7-word edge records starting at `baseEdge` into an
- * 8x8 spatial grid over board-mm extents. Returns non-empty tiles with tight
- * world-metre XY bounds `[wx0, wy0, wx1, wy1]` and contiguous instance ranges.
- */
-export function bucketEdgeRange(srcWords, dstWords, baseEdge, count) {
-  if (count < EDGE_TILE_MIN_COUNT) return null;
-  const f32 = new Float32Array(srcWords.buffer, srcWords.byteOffset, srcWords.byteLength / 4);
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (let i = 0; i < count; i += 1) {
-    const off = (baseEdge + i) * EDGE_WORDS;
-    const x0 = f32[off], y0 = f32[off + 1], x1 = f32[off + 2], y1 = f32[off + 3];
-    if (x0 < minX) minX = x0;
-    if (x1 < minX) minX = x1;
-    if (x0 > maxX) maxX = x0;
-    if (x1 > maxX) maxX = x1;
-    if (y0 < minY) minY = y0;
-    if (y1 < minY) minY = y1;
-    if (y0 > maxY) maxY = y0;
-    if (y1 > maxY) maxY = y1;
-  }
-  const spanX = maxX - minX;
-  const spanY = maxY - minY;
-  if (!(spanX > 1e-6) || !(spanY > 1e-6)) return null;
-  const invX = SPATIAL_GRID / spanX;
-  const invY = SPATIAL_GRID / spanY;
-  const counts = new Uint32Array(SPATIAL_CELLS);
-  const cells = new Uint8Array(count);
-  for (let i = 0; i < count; i += 1) {
-    const off = (baseEdge + i) * EDGE_WORDS;
-    const mx = 0.5 * (f32[off] + f32[off + 2]);
-    const my = 0.5 * (f32[off + 1] + f32[off + 3]);
-    const tx = Math.min(SPATIAL_GRID - 1, Math.max(0, ((mx - minX) * invX) | 0));
-    const ty = Math.min(SPATIAL_GRID - 1, Math.max(0, ((my - minY) * invY) | 0));
-    const cell = ty * SPATIAL_GRID + tx;
-    cells[i] = cell;
-    counts[cell] += 1;
-  }
-  const starts = new Uint32Array(SPATIAL_CELLS);
-  let cursor = baseEdge;
-  for (let c = 0; c < SPATIAL_CELLS; c += 1) {
-    starts[c] = cursor;
-    cursor += counts[c];
-  }
-  const writePos = new Uint32Array(starts);
-  const tMinX = new Float32Array(SPATIAL_CELLS).fill(Infinity);
-  const tMinY = new Float32Array(SPATIAL_CELLS).fill(Infinity);
-  const tMaxX = new Float32Array(SPATIAL_CELLS).fill(-Infinity);
-  const tMaxY = new Float32Array(SPATIAL_CELLS).fill(-Infinity);
-  for (let i = 0; i < count; i += 1) {
-    const cell = cells[i];
-    const srcOff = (baseEdge + i) * EDGE_WORDS;
-    const dstOff = writePos[cell] * EDGE_WORDS;
-    writePos[cell] += 1;
-    for (let w = 0; w < EDGE_WORDS; w += 1) dstWords[dstOff + w] = srcWords[srcOff + w];
-    const x0 = f32[srcOff], y0 = f32[srcOff + 1], x1 = f32[srcOff + 2], y1 = f32[srcOff + 3];
-    if (x0 < tMinX[cell]) tMinX[cell] = x0;
-    if (x1 < tMinX[cell]) tMinX[cell] = x1;
-    if (x0 > tMaxX[cell]) tMaxX[cell] = x0;
-    if (x1 > tMaxX[cell]) tMaxX[cell] = x1;
-    if (y0 < tMinY[cell]) tMinY[cell] = y0;
-    if (y1 < tMinY[cell]) tMinY[cell] = y1;
-    if (y0 > tMaxY[cell]) tMaxY[cell] = y0;
-    if (y1 > tMaxY[cell]) tMaxY[cell] = y1;
-  }
-  const tiles = [];
-  for (let c = 0; c < SPATIAL_CELLS; c += 1) {
-    if (!counts[c]) continue;
-    tiles.push({
-      first: starts[c],
-      count: counts[c],
-      // Board mm (Y down) -> world metres (Y up), padded slightly for skirt ring/step.
-      x0: tMinX[c] * 0.001 - EDGE_TILE_PAD_M,
-      y0: -tMaxY[c] * 0.001 - EDGE_TILE_PAD_M,
-      x1: tMaxX[c] * 0.001 + EDGE_TILE_PAD_M,
-      y1: -tMinY[c] * 0.001 + EDGE_TILE_PAD_M,
-    });
-  }
-  return tiles;
 }
 
 /**
@@ -387,197 +304,6 @@ export function bucketBarrels(data, count) {
   return { data: dstBuf, tiles };
 }
 
-
-/**
- * Counting-sort `vertexCount` fan vertices (2D board-mm triangles) starting at
- * `firstVertex` into an 8x8 spatial grid. Stencil XOR (`invert`) is commutative
- * and associative, so reordering triangles within a batch is bit-exact while
- * letting high-zoom views frustum-cull off-screen fan tiles.
- */
-export function bucketFanBatch(srcFloats, dstFloats, firstVertex, vertexCount) {
-  if (vertexCount < FAN_TILE_MIN_VERTICES || vertexCount % 3 !== 0) return null;
-  const triCount = vertexCount / 3;
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  const startF = firstVertex * 2;
-  const endF = startF + vertexCount * 2;
-  for (let i = startF; i < endF; i += 2) {
-    const x = srcFloats[i], y = srcFloats[i + 1];
-    if (x < minX) minX = x;
-    if (x > maxX) maxX = x;
-    if (y < minY) minY = y;
-    if (y > maxY) maxY = y;
-  }
-  const spanX = maxX - minX;
-  const spanY = maxY - minY;
-  if (!(spanX > 1e-6) || !(spanY > 1e-6)) return null;
-  const invX = SPATIAL_GRID / spanX;
-  const invY = SPATIAL_GRID / spanY;
-  const counts = new Uint32Array(SPATIAL_CELLS);
-  const cells = new Uint8Array(triCount);
-  const inv3 = 1 / 3;
-  for (let t = 0; t < triCount; t += 1) {
-    const off = startF + t * 6;
-    const cx = (srcFloats[off] + srcFloats[off + 2] + srcFloats[off + 4]) * inv3;
-    const cy = (srcFloats[off + 1] + srcFloats[off + 3] + srcFloats[off + 5]) * inv3;
-    const tx = Math.min(SPATIAL_GRID - 1, Math.max(0, ((cx - minX) * invX) | 0));
-    const ty = Math.min(SPATIAL_GRID - 1, Math.max(0, ((cy - minY) * invY) | 0));
-    const cell = ty * SPATIAL_GRID + tx;
-    cells[t] = cell;
-    counts[cell] += 1;
-  }
-  const starts = new Uint32Array(SPATIAL_CELLS);
-  let cursor = firstVertex;
-  for (let c = 0; c < SPATIAL_CELLS; c += 1) {
-    starts[c] = cursor;
-    cursor += counts[c] * 3;
-  }
-  const writePos = new Uint32Array(starts);
-  const tMinX = new Float32Array(SPATIAL_CELLS).fill(Infinity);
-  const tMinY = new Float32Array(SPATIAL_CELLS).fill(Infinity);
-  const tMaxX = new Float32Array(SPATIAL_CELLS).fill(-Infinity);
-  const tMaxY = new Float32Array(SPATIAL_CELLS).fill(-Infinity);
-  for (let t = 0; t < triCount; t += 1) {
-    const cell = cells[t];
-    const srcOff = startF + t * 6;
-    const dstOff = writePos[cell] * 2;
-    writePos[cell] += 3;
-    const x0 = srcFloats[srcOff], y0 = srcFloats[srcOff + 1];
-    const x1 = srcFloats[srcOff + 2], y1 = srcFloats[srcOff + 3];
-    const x2 = srcFloats[srcOff + 4], y2 = srcFloats[srcOff + 5];
-    dstFloats[dstOff] = x0;
-    dstFloats[dstOff + 1] = y0;
-    dstFloats[dstOff + 2] = x1;
-    dstFloats[dstOff + 3] = y1;
-    dstFloats[dstOff + 4] = x2;
-    dstFloats[dstOff + 5] = y2;
-    let loX = x0 < x1 ? x0 : x1;
-    if (x2 < loX) loX = x2;
-    let hiX = x0 > x1 ? x0 : x1;
-    if (x2 > hiX) hiX = x2;
-    let loY = y0 < y1 ? y0 : y1;
-    if (y2 < loY) loY = y2;
-    let hiY = y0 > y1 ? y0 : y1;
-    if (y2 > hiY) hiY = y2;
-    if (loX < tMinX[cell]) tMinX[cell] = loX;
-    if (hiX > tMaxX[cell]) tMaxX[cell] = hiX;
-    if (loY < tMinY[cell]) tMinY[cell] = loY;
-    if (hiY > tMaxY[cell]) tMaxY[cell] = hiY;
-  }
-  const tiles = [];
-  for (let c = 0; c < SPATIAL_CELLS; c += 1) {
-    if (!counts[c]) continue;
-    tiles.push({
-      firstVertex: starts[c],
-      vertexCount: counts[c] * 3,
-      // Board mm (Y down) -> world metres (Y up).
-      x0: tMinX[c] * 0.001 - FAN_TILE_PAD_M,
-      y0: -tMaxY[c] * 0.001 - FAN_TILE_PAD_M,
-      x1: tMaxX[c] * 0.001 + FAN_TILE_PAD_M,
-      y1: -tMinY[c] * 0.001 + FAN_TILE_PAD_M,
-    });
-  }
-  return tiles;
-}
-
-/**
- * Counting-sort `count` packed SHAPE_WORDS shape records starting at
- * `firstShape` into an 8x8 spatial grid over transformed board-mm bounds.
- * When `oldToNew` is provided, writes `oldToNew[i] = newLocalIndex` so callers
- * can remap `cuts` and `EDGE_SKIRT` references cleanly.
- */
-export function bucketShapeRange(srcWords, dstWords, firstShape, count, oldToNew = null) {
-  if (count < SHAPE_TILE_MIN_COUNT) return null;
-  const f32 = new Float32Array(srcWords.buffer, srcWords.byteOffset, srcWords.byteLength / 4);
-  const bX0 = new Float32Array(count);
-  const bY0 = new Float32Array(count);
-  const bX1 = new Float32Array(count);
-  const bY1 = new Float32Array(count);
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (let i = 0; i < count; i += 1) {
-    const off = (firstShape + i) * SHAPE_WORDS;
-    const m11 = f32[off + 4], m12 = f32[off + 5], m21 = f32[off + 6], m22 = f32[off + 7];
-    const tx = f32[off + 8], ty = f32[off + 9];
-    const lx0 = f32[off + 10], ly0 = f32[off + 11], lx1 = f32[off + 12], ly1 = f32[off + 13];
-    const x00 = m11 * lx0 + m12 * ly0 + tx, y00 = m21 * lx0 + m22 * ly0 + ty;
-    const x10 = m11 * lx1 + m12 * ly0 + tx, y10 = m21 * lx1 + m22 * ly0 + ty;
-    const x01 = m11 * lx0 + m12 * ly1 + tx, y01 = m21 * lx0 + m22 * ly1 + ty;
-    const x11 = m11 * lx1 + m12 * ly1 + tx, y11 = m21 * lx1 + m22 * ly1 + ty;
-    let loX = x00 < x10 ? x00 : x10;
-    if (x01 < loX) loX = x01;
-    if (x11 < loX) loX = x11;
-    let hiX = x00 > x10 ? x00 : x10;
-    if (x01 > hiX) hiX = x01;
-    if (x11 > hiX) hiX = x11;
-    let loY = y00 < y10 ? y00 : y10;
-    if (y01 < loY) loY = y01;
-    if (y11 < loY) loY = y11;
-    let hiY = y00 > y10 ? y00 : y10;
-    if (y01 > hiY) hiY = y01;
-    if (y11 > hiY) hiY = y11;
-    bX0[i] = loX;
-    bY0[i] = loY;
-    bX1[i] = hiX;
-    bY1[i] = hiY;
-    if (loX < minX) minX = loX;
-    if (hiX > maxX) maxX = hiX;
-    if (loY < minY) minY = loY;
-    if (hiY > maxY) maxY = hiY;
-  }
-  const spanX = maxX - minX;
-  const spanY = maxY - minY;
-  if (!(spanX > 1e-6) || !(spanY > 1e-6)) return null;
-  const invX = SPATIAL_GRID / spanX;
-  const invY = SPATIAL_GRID / spanY;
-  const counts = new Uint32Array(SPATIAL_CELLS);
-  const cells = new Uint8Array(count);
-  for (let i = 0; i < count; i += 1) {
-    const mx = 0.5 * (bX0[i] + bX1[i]);
-    const my = 0.5 * (bY0[i] + bY1[i]);
-    const tx = Math.min(SPATIAL_GRID - 1, Math.max(0, ((mx - minX) * invX) | 0));
-    const ty = Math.min(SPATIAL_GRID - 1, Math.max(0, ((my - minY) * invY) | 0));
-    const cell = ty * SPATIAL_GRID + tx;
-    cells[i] = cell;
-    counts[cell] += 1;
-  }
-  const starts = new Uint32Array(SPATIAL_CELLS);
-  let cursor = firstShape;
-  for (let c = 0; c < SPATIAL_CELLS; c += 1) {
-    starts[c] = cursor;
-    cursor += counts[c];
-  }
-  const writePos = new Uint32Array(starts);
-  const tMinX = new Float32Array(SPATIAL_CELLS).fill(Infinity);
-  const tMinY = new Float32Array(SPATIAL_CELLS).fill(Infinity);
-  const tMaxX = new Float32Array(SPATIAL_CELLS).fill(-Infinity);
-  const tMaxY = new Float32Array(SPATIAL_CELLS).fill(-Infinity);
-  for (let i = 0; i < count; i += 1) {
-    const cell = cells[i];
-    const dstShape = writePos[cell];
-    writePos[cell] += 1;
-    if (oldToNew) oldToNew[i] = dstShape - firstShape;
-    const srcOff = (firstShape + i) * SHAPE_WORDS;
-    const dstOff = dstShape * SHAPE_WORDS;
-    for (let w = 0; w < SHAPE_WORDS; w += 1) dstWords[dstOff + w] = srcWords[srcOff + w];
-    if (bX0[i] < tMinX[cell]) tMinX[cell] = bX0[i];
-    if (bX1[i] > tMaxX[cell]) tMaxX[cell] = bX1[i];
-    if (bY0[i] < tMinY[cell]) tMinY[cell] = bY0[i];
-    if (bY1[i] > tMaxY[cell]) tMaxY[cell] = bY1[i];
-  }
-  const tiles = [];
-  for (let c = 0; c < SPATIAL_CELLS; c += 1) {
-    if (!counts[c]) continue;
-    tiles.push({
-      first: starts[c],
-      count: counts[c],
-      // Board mm (Y down) -> world metres (Y up).
-      x0: tMinX[c] * 0.001 - SHAPE_TILE_PAD_M,
-      y0: -tMaxY[c] * 0.001 - SHAPE_TILE_PAD_M,
-      x1: tMaxX[c] * 0.001 + SHAPE_TILE_PAD_M,
-      y1: -tMinY[c] * 0.001 + SHAPE_TILE_PAD_M,
-    });
-  }
-  return tiles;
-}
 
 // The bind group layout and shader module, one per device: every analytic
 // renderer of the device shares them, so cached pipelines fit any of them.
@@ -1320,29 +1046,46 @@ export class AnalyticRenderer {
     }
   }
 
-  /** Replace the drawn slices. */
-  setSlices(slices) {
-    this.releaseSlices();
-    this.slices = slices.map((slice) => this.uploadSlice(slice));
-    // Identify 2-sided opaque copper slabs so encodeInto can skip the back-facing
-    // face (always occluded by the solid front face 35 um away) while still
-    // encoding the slab's side walls once on whichever face is drawn.
+  /** Finish `setSlices` metadata after synchronous or time-sliced uploads. */
+  finalizeSlices(uploaded, rawSlices) {
+    this.slices = uploaded;
     this.refreshPairedSlabs();
     this.makePlainSlabs();
     this.makeTwins();
-    // The board's extent in the world (before exploded offsets), for how big
-    // a slab's walls can look (see `wallPixels`).
-    const zs = slices.map((slice) => slice.z);
-    const xs = slices.flatMap((slice) => [slice.bounds[0], slice.bounds[2]]);
-    const ys = slices.flatMap((slice) => [slice.bounds[1], slice.bounds[3]]);
-    this.extent = slices.length
+    const zs = rawSlices.map((slice) => slice.z);
+    const xs = rawSlices.flatMap((slice) => [slice.bounds[0], slice.bounds[2]]);
+    const ys = rawSlices.flatMap((slice) => [slice.bounds[1], slice.bounds[3]]);
+    this.extent = rawSlices.length
       ? [[Math.min(...xs) / 1000, -Math.max(...ys) / 1000, Math.min(...zs)], [Math.max(...xs) / 1000, -Math.min(...ys) / 1000, Math.max(...zs)]]
       : null;
-    const skins = slices.filter((slice) => slice.skin);
+    const skins = rawSlices.filter((slice) => slice.skin);
     this.skin = skins.length === 2
       ? { top: Math.max(...skins.map((slice) => slice.z)), bottom: Math.min(...skins.map((slice) => slice.z)) }
       : null;
     this.renderer.invalidate?.();
+  }
+
+  /** Replace the drawn slices, yielding to the browser between ~`budgetMs` GPU upload chunks. */
+  async setSlicesSliced(slices, budgetMs = 8) {
+    this.releaseSlices();
+    const uploaded = [];
+    let chunkStart = performance.now();
+    for (const slice of slices) {
+      uploaded.push(this.uploadSlice(slice));
+      if (performance.now() - chunkStart >= budgetMs) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        if (this.destroyed) return;
+        chunkStart = performance.now();
+      }
+    }
+    this.finalizeSlices(uploaded, slices);
+  }
+
+  /** Replace the drawn slices. */
+  setSlices(slices) {
+    this.releaseSlices();
+    const uploaded = slices.map((slice) => this.uploadSlice(slice));
+    this.finalizeSlices(uploaded, slices);
   }
 
   /**
@@ -1552,6 +1295,26 @@ export class AnalyticRenderer {
     const usage = GPUBufferUsage.STORAGE;
     // Slices lowered once (a dielectric's two faces, a design's copies) share their buffers.
     const uploaded = this.hold(lowered, () => {
+      if (lowered.prebucketed) {
+        const batches = [];
+        for (let offset = 0, bIdx = 0; offset < lowered.batches.length; offset += BATCH_WORDS, bIdx += 1) {
+          const [subtract, firstVertex, vertexCount, firstCover, coverCount] = lowered.batches.subarray(offset, offset + BATCH_WORDS);
+          batches.push({ subtract: subtract === 1, firstVertex, vertexCount, firstCover, coverCount, tiles: lowered.batchTiles?.[bIdx] || null });
+        }
+        const totalShapes = lowered.shapes.length / SHAPE_WORDS;
+        const subCount = lowered.subtractShapes || 0;
+        return {
+          shapes: this.buffer(lowered.shapes, usage, `analytic-shapes-${slice.key}`),
+          subtractShapeTiles: lowered.subtractShapeTiles || null,
+          addShapeTiles: lowered.addShapeTiles || null,
+          covers: this.buffer(lowered.covers, usage, `analytic-covers-${slice.key}`),
+          fans: lowered.fanVertices.length ? this.buffer(lowered.fanVertices, GPUBufferUsage.VERTEX, `analytic-fans-${slice.key}`) : null,
+          batches,
+          subMap: null,
+          addMap: null,
+          addCount: totalShapes - subCount,
+        };
+      }
       const batches = [];
       let fanData = lowered.fanVertices;
       let copiedFans = false;
@@ -1626,6 +1389,16 @@ export class AnalyticRenderer {
 
   /** A slab's walls and cuts (see `packEdges`), spatially bucketed into 8x8 tiles with shape-index remapping. */
   uploadEdges(lowered, key, { subMap = null, addMap = null, addCount = 0 } = {}) {
+    if (lowered.edgesRemapped) {
+      return {
+        edges: this.buffer(lowered.edgeWords, GPUBufferUsage.STORAGE, `analytic-edges-${key}`),
+        regionEdges: lowered.regionEdges,
+        skirtEdges: lowered.skirtEdges,
+        regionTiles: lowered.regionTiles || null,
+        skirtTiles: lowered.skirtTiles || null,
+        cuts: this.buffer(lowered.cutWords, GPUBufferUsage.STORAGE, `analytic-cuts-${key}`),
+      };
+    }
     const { edgeWords, cutWords, regionEdges, skirtEdges } = withPackedEdges(lowered);
     let uploadedWords = edgeWords;
     let regionTiles = null;
@@ -1711,10 +1484,10 @@ export class AnalyticRenderer {
       this.setBoardClip(null);
       return null;
     }
-    // A texel next to the board counts as board (outsideBoard): dilate once
-    // here, padded by a texel, so the shader looks up one texel, not nine.
-    const { data, width, height } = dilateClip(mask);
-    const originMm = [mask.originMm[0] - mask.pitchMm, mask.originMm[1] - mask.pitchMm];
+    // A texel next to the board counts as board (outsideBoard): skip dilating when
+    // the worker/OPFS cache already stored the dilated mask.
+    const { data, width, height } = mask.dilated ? mask : dilateClip(mask);
+    const originMm = mask.dilated ? mask.originMm : [mask.originMm[0] - mask.pitchMm, mask.originMm[1] - mask.pitchMm];
     // writeTexture wants rows of a multiple of 256 bytes.
     const stride = Math.ceil(width / 256) * 256;
     const rows = stride === width ? data : new Uint8Array(stride * height);
@@ -2940,26 +2713,6 @@ export class AnalyticRenderer {
     this.boardClip?.texture.destroy();
     this.emptyClip?.destroy();
   }
-}
-
-/**
- * A board clip mask grown by one texel in every direction (8-neighbourhood)
- * and padded by one texel each side: texel (i, j) is set when any texel of
- * the original within one step of (i - 1, j - 1) is.
- */
-export function dilateClip({ data, width, height }) {
-  const w = width + 2;
-  const h = height + 2;
-  const out = new Uint8Array(w * h);
-  // Original (x, y) is padded (x + 1, y + 1): it marks padded x..x+2, y..y+2. Along the rows
-  // first, then down the columns from the bottom up, so that each row is still as it was when read.
-  for (let y = 0; y < height; y += 1) {
-    const from = y * width;
-    const to = y * w;
-    for (let x = 0; x < width; x += 1) if (data[from + x]) out[to + x] = out[to + x + 1] = out[to + x + 2] = 1;
-  }
-  for (let i = out.length - 1; i >= w; i -= 1) out[i] |= out[i - w] | (i >= 2 * w ? out[i - 2 * w] : 0);
-  return { data: out, width: w, height: h };
 }
 
 /**

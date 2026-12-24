@@ -24,9 +24,10 @@
 import init, { AnalyticPack } from "../vendor/prism-kicad-wasm/prism_kicad_analytic.js";
 
 import { lowerPackSlice } from "./analytic-pack.js";
+import { rasterizeBoardClip } from "./analytic-clip.js";
 import { ASSET_CACHE_DIRECTORY, fileNameFor } from "./asset-cache.js";
 import { encodeLowered, loweredSliceKey } from "./analytic-lower-cache.js";
-import { packEdges, planOpenings } from "./analytic-prepare.js";
+import { bucketLoweredSlice, dilateClip, planOpenings } from "./analytic-prepare.js";
 
 let ready = null;
 let pack = null;
@@ -35,6 +36,7 @@ let opened = null;
 async function open(bytes, wasmUrl, wasmModule) {
   ready ??= init({ module_or_path: wasmModule || wasmUrl });
   await ready;
+  pack?.free();
   pack = new AnalyticPack(new Uint8Array(bytes));
   return JSON.parse(pack.headerJson());
 }
@@ -76,7 +78,7 @@ const ANSWERS = {
     const transfer = [];
     for (const key of keys) {
       const slice = lowerPackSlice(pack, key, toleranceNm);
-      const packed = !wantEdges || wantEdges.has(key) ? Object.assign(slice, packEdges(slice)) : slice;
+      const packed = bucketLoweredSlice(slice, !wantEdges || wantEdges.has(key));
       lowered[key] = encodeLowered(packed);
       transfer.push(lowered[key].buffer);
     }
@@ -88,6 +90,20 @@ const ANSWERS = {
     const step = encodeLowered(planOpenings(copper, mask));
     const copies = store ? [[key, step.slice()]] : [];
     return [{ step }, [step.buffer], () => storeAll(store, copies)];
+  },
+  clip({ outline }) {
+    const raw = rasterizeBoardClip(outline);
+    if (!raw) return [{ clip: null }, []];
+    const dilated = dilateClip(raw);
+    const clip = {
+      data: dilated.data,
+      width: dilated.width,
+      height: dilated.height,
+      originMm: [raw.originMm[0] - raw.pitchMm, raw.originMm[1] - raw.pitchMm],
+      pitchMm: raw.pitchMm,
+      dilated: true,
+    };
+    return [{ clip }, [clip.data.buffer]];
   },
   barrels() {
     const records = pack.barrelRecords();
@@ -126,8 +142,8 @@ self.onmessage = async ({ data }) => {
   let answered = false;
   let stored = [];
   try {
-    // Planning a step needs no pack.
-    if (data.type !== "step") {
+    // Planning a step or rasterizing a clip needs no pack.
+    if (data.type !== "step" && data.type !== "clip") {
       await opened;
       if (!pack) throw new Error("no pack is open");
     }

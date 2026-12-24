@@ -6,10 +6,14 @@
 // and size; without OPFS every call misses and lowering runs as before.
 
 const MAGIC = 0x4c534c50; // "PLSL", little endian
-const KINDS = { Uint32Array, Float32Array };
+const KINDS = { Uint8Array, Uint32Array, Float32Array };
 
 /** The cache entry, among the slices, of what the main thread reads from the pack (see `boardRecord`). */
 export const BOARD_RECORD_KEY = ".board";
+/** The cache entry holding the pre-rasterized, pre-dilated board clip mask. */
+export const CLIP_RECORD_KEY = ".clip";
+/** The cache entry marking that Tier 0 slices, `.board`, and `.clip` are stored. */
+export const TIER0_COMPLETE_KEY = ".tier0";
 
 /**
  * What the main thread reads from a pack, as one cache entry: the header,
@@ -20,9 +24,9 @@ export function boardRecord(header, barrels, netIndices) {
   return { header, barrelFloats: barrels.floats, barrelWords: barrels.words, barrelSkipped: barrels.skipped, netIndices };
 }
 
-/** The cache entry name of one slice. */
+/** The cache entry name of one slice (a2 stores pre-bucketed arrays and tile metadata). */
 export function loweredSliceKey(cacheKey, wasmKey, toleranceNm, sliceKey) {
-  return `analytic-lowered-a1/${cacheKey}/${wasmKey}/${toleranceNm}/${sliceKey}`;
+  return `analytic-lowered-a2/${cacheKey}/${wasmKey}/${toleranceNm}/${sliceKey}`;
 }
 
 /** A lowered slice as one byte string: a JSON header, then each typed array 4-byte aligned. */
@@ -117,7 +121,29 @@ export function writeLowered(cache, { cacheKey, wasmKey, toleranceNm }, lowered)
 
 /** The cache entry that says every slice of a bundle is stored (written after a full load). */
 export function completeKey(cacheKey, wasmKey, toleranceNm) {
-  return `analytic-lowered-a1/${cacheKey}/${wasmKey}/${toleranceNm}/.complete`;
+  return `analytic-lowered-a2/${cacheKey}/${wasmKey}/${toleranceNm}/.complete`;
+}
+
+/** The cache entry that says Tier 0 slices and board record are stored (no pack fetch needed on reload). */
+export function tier0Key(cacheKey, wasmKey, toleranceNm) {
+  return `analytic-lowered-a2/${cacheKey}/${wasmKey}/${toleranceNm}/${TIER0_COMPLETE_KEY}`;
+}
+
+/** Whether Tier 0 slices and `.board` are cached, so reload skips fetching `board.kmpack`. */
+export async function isTier0Cached(cache, { cacheKey, wasmKey, toleranceNm }) {
+  if (!cache?.read || !cacheKey) return false;
+  try {
+    return Boolean(await cache.read(tier0Key(cacheKey, wasmKey, toleranceNm)));
+  } catch {
+    return false;
+  }
+}
+
+/** Record that Tier 0 slices and board record are stored. */
+export async function markTier0Cached(cache, { cacheKey, wasmKey, toleranceNm }, writes = Promise.resolve()) {
+  if (!cache?.write || !cacheKey) return;
+  await writes;
+  await cache.write(tier0Key(cacheKey, wasmKey, toleranceNm), new Uint8Array([1])).catch(() => undefined);
 }
 
 /** Whether a full load of this bundle stored every slice, so no lowering worker is needed. */

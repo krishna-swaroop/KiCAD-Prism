@@ -56,8 +56,8 @@ import { InsetViews, insetMatrix } from "./inset-view.js";
 import { DEFAULT_GPU_BUDGET_BYTES, isSelectionEcho } from "./viewer-controllers.js";
 import { COLORMAPS, DEFAULT_ANALYTIC_STYLE } from "./analytic-colormaps.js";
 import { analyticWasmKey, analyticWasmUrl, DEFAULT_TOLERANCE_NM, openAnalyticPack } from "./analytic-pack.js";
-import { BOARD_RECORD_KEY, isLoweringCached, readLowered } from "./analytic-lower-cache.js";
-import { compiledWasm, hostedPack, LowerPool, MAX_LOWER_WORKERS, storedPack, workerCount } from "./analytic-lower-client.js";
+import { BOARD_RECORD_KEY, CLIP_RECORD_KEY, isLoweringCached, isTier0Cached, readLowered } from "./analytic-lower-cache.js";
+import { compiledWasm, globalHostedPack, GlobalLowerPool, lazyStoredPack } from "./analytic-lower-client.js";
 import { AnalyticRenderer } from "./analytic-renderer.js";
 import { analyticBoardLooks, analyticSceneManifest } from "./analytic-scene.js";
 import { analyticFeatureId, analyticOperationFeature, applyAnalyticOverlay, applyAnalyticStyle, applyAnalyticVectors, attachAnalyticPack, describeAnalyticHit, fieldAlongRay, netIdByName, operationSliceKey, reliefSlices } from "./analytic-board.js";
@@ -791,51 +791,84 @@ async function openAnalyticSource(b, token, performanceTimings) {
   const drawn = system && systemBoards().find((other) => other !== b && other.bundleUrl === b.bundleUrl && other.analytic);
   if (drawn) {
     const { pack, stackup } = drawn.analytic;
-    b.analyticSource = { bytes: null, pack: pack.again(), stackup, pool: null, attaching: false, copyOf: drawn.analytic };
+    b.analyticSource = { bytes: null, pack: pack.again(), stackup, pool: null, globalPool: null, packKey: "", ensureBytes: null, cachedClip: drawn.analytic.clipMask || null, attaching: false, copyOf: drawn.analytic };
     b.scene.manifest = analyticSceneManifest(pack.header, stackup);
     return true;
   }
   const assets = b.semanticGeometry.assets || {};
   if (!assets.analytic_pack) throw new Error("The analytic bundle names no pack");
-  // Start downloading and streaming-compiling the analytic WASM immediately
-  // in parallel with board.kmpack and stackup.json instead of waiting until
-  // board.kmpack finishes downloading.
-  void compiledWasm(analyticWasmUrl());
+  const cacheKey = b.semanticGeometry.cache_key || "";
+  const cacheIdentity = b.assetCache && cacheKey
+    ? { cacheKey, wasmKey: analyticWasmKey(), toleranceNm: DEFAULT_TOLERANCE_NM }
+    : null;
+  const stackupPromise = assets.stackup ? fetchJson(assets.stackup, b).catch(() => null) : Promise.resolve(null);
+  const wasmUrl = analyticWasmUrl();
+  const packKey = cacheKey || assets.analytic_pack;
+  const globalPool = GlobalLowerPool.shared();
+  let bytesPromise = null;
+  const ensureBytes = () => {
+    if (!bytesPromise) {
+      void compiledWasm(wasmUrl);
+      bytesPromise = fetchAssetBytes(assets.analytic_pack, b).then((fetched) => {
+        b.loadedBytes += fetched.byteLength;
+        return fetched;
+      });
+    }
+    return bytesPromise;
+  };
   let started = performance.now();
-  const [bytes, stackup] = await Promise.all([
-    fetchAssetBytes(assets.analytic_pack, b),
-    assets.stackup ? fetchJson(assets.stackup, b).catch(() => null) : null,
-  ]);
+  // Check OPFS Tier 0 record BEFORE fetching board.kmpack or spawning any worker.
+  const cachedHits = cacheIdentity
+    ? await readLowered(b.assetCache, cacheIdentity, [BOARD_RECORD_KEY, CLIP_RECORD_KEY])
+    : new Map();
+  const cachedRecord = cachedHits.get(BOARD_RECORD_KEY) || null;
+  const cachedClip = cachedHits.get(CLIP_RECORD_KEY) || null;
+  const tier0Ok = cachedRecord && cacheIdentity
+    ? (await isTier0Cached(b.assetCache, cacheIdentity)) || (await isLoweringCached(b.assetCache, cacheIdentity))
+    : false;
+  if (tier0Ok && cachedRecord) {
+    const stackup = await stackupPromise;
+    performanceTimings.analytic_pack_fetch_ms = 0;
+    performanceTimings.analytic_pack_bytes = 0;
+    performanceTimings.analytic_lowering_cached = true;
+    performanceTimings.analytic_pack_from_cache = true;
+    performanceTimings.analytic_pack_open_ms = performance.now() - started;
+    performanceTimings.analytic_pack_hosted = true;
+    if (!viewerSessionActive(token)) return false;
+    const pack = lazyStoredPack(cachedRecord, async () => {
+      const fetched = await ensureBytes();
+      if (globalPool) {
+        const header = await globalPool.header(packKey, fetched, wasmUrl);
+        if (header) return globalHostedPack(globalPool, packKey, fetched, header, wasmUrl);
+      }
+      return openAnalyticPack(fetched);
+    });
+    b.analyticSource = {
+      bytes: null, pack: sharedHold(pack), stackup, pool: null, globalPool, packKey, ensureBytes, cachedClip, attaching: false, copyOf: null,
+    };
+    b.scene.manifest = analyticSceneManifest(pack.header, stackup);
+    return true;
+  }
+  const [bytes, stackup] = await Promise.all([ensureBytes(), stackupPromise]);
   performanceTimings.analytic_pack_fetch_ms = performance.now() - started;
   performanceTimings.analytic_pack_bytes = bytes.byteLength;
-  b.loadedBytes += bytes.byteLength;
   if (!viewerSessionActive(token)) return false;
-  // The pack opens in the lowering workers, never on this thread (V2a): one
-  // worker hosts it for the board's life, and a full pool lowers the slices
-  // unless a full load of this bundle already stored every one of them.
-  const cacheKey = b.semanticGeometry.cache_key || "";
-  const lowered = b.assetCache && cacheKey
-    ? await isLoweringCached(b.assetCache, { cacheKey, wasmKey: analyticWasmKey(), toleranceNm: DEFAULT_TOLERANCE_NM })
-    : false;
-  performanceTimings.analytic_lowering_cached = lowered;
-  const pool = LowerPool.start(bytes, analyticWasmUrl(), lowered ? 1 : workerCount(MAX_LOWER_WORKERS));
+  performanceTimings.analytic_lowering_cached = false;
   started = performance.now();
-  // A board opened again reads what it needs from the pack in the cache, and waits for no worker.
-  const record = lowered
-    ? (await readLowered(b.assetCache, { cacheKey, wasmKey: analyticWasmKey(), toleranceNm: DEFAULT_TOLERANCE_NM }, [BOARD_RECORD_KEY])).get(BOARD_RECORD_KEY)
-    : null;
-  // Without a worker (a page that cannot start one), this thread opens it after all.
-  const pack = (record && storedPack(record, pool)) || (pool && await hostedPack(pool)) || await openAnalyticPack(bytes);
-  performanceTimings.analytic_pack_from_cache = Boolean(record);
+  const header = globalPool ? await globalPool.header(packKey, bytes, wasmUrl) : null;
+  const pack = header
+    ? globalHostedPack(globalPool, packKey, bytes, header, wasmUrl)
+    : await openAnalyticPack(bytes);
+  performanceTimings.analytic_pack_from_cache = false;
   performanceTimings.analytic_pack_open_ms = performance.now() - started;
   performanceTimings.analytic_pack_hosted = Boolean(pack.hosted);
   if (!viewerSessionActive(token)) {
     pack.free();
-    pool?.close();
     return false;
   }
-  // Freed once its last board is: by whichever of attach, unmount or a failed load gets there first.
-  b.analyticSource = { bytes, pack: sharedHold(pack), stackup, pool, attaching: false, copyOf: null };
+  b.analyticSource = {
+    bytes, pack: sharedHold(pack), stackup, pool: null, globalPool, packKey, ensureBytes, cachedClip, attaching: false, copyOf: null,
+  };
   b.scene.manifest = analyticSceneManifest(pack.header, stackup);
   return true;
 }
@@ -864,6 +897,10 @@ async function loadAnalyticBoard(token, b, performanceTimings) {
     nets: b.scene.nets,
     cache: b.assetCache && cacheKey ? { store: b.assetCache, cacheKey } : null,
     pool: source.pool,
+    globalPool: source.globalPool,
+    packKey: source.packKey,
+    ensureBytes: source.ensureBytes,
+    cachedClip: source.cachedClip,
     copyOf: source.copyOf,
   };
   const started = performance.now();
