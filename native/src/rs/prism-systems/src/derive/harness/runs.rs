@@ -2,10 +2,10 @@
 //!
 //! A bundle someone shaped in CAD runs where it does there, its ends taken along when what they
 //! are on has moved since. Any other is estimated: straight out of its connectors, then the
-//! shortest way that a few points keep off the boards, each branch amid what it joins. That shows
+//! shortest way that a few points keep off the boards and their tall parts, each branch amid what it joins. That shows
 //! what joins what, not a route. A bundle with an end nobody has placed has no run.
 
-use super::clear::{Solid, detour, lifted};
+use super::clear::{Solid, detour, faces, hindrances, lifted};
 use super::out::{HarnessOut, Run, RunSource};
 use super::section::section;
 use crate::out::Seat;
@@ -18,6 +18,10 @@ pub(super) use crate::pose::Vec3;
 const EXIT_MM: f64 = 20.0;
 /// How far out of a connector its wires come together, at least.
 const FAN_MM: f64 = 15.0;
+/// How far in front of a connector something may be and still have its bundle turn sooner.
+const AHEAD_MM: f64 = 200.0;
+/// A curve swings out by at most 4/27 of its pull, so this much of the room keeps it in it.
+const SWING: f64 = 5.0;
 /// Steps along the curve between two ends.
 const CURVE: usize = 24;
 /// Points closer than this have no room for a bundle between them.
@@ -53,7 +57,7 @@ pub(super) fn unit(a: Vec3) -> Option<Vec3> {
     (n > 1e-9).then(|| a.map(|c| c / n))
 }
 
-/// Give every bundle its run, once the ends have their seats, among the boards in `solids`.
+/// Give every bundle its run, once the ends have their seats, among `solids`.
 pub(in crate::derive) fn run(h: &mut HarnessOut, solids: &[Solid]) {
     let seats: HashMap<&str, &Seat> = h
         .ends
@@ -73,8 +77,12 @@ pub(in crate::derive) fn run(h: &mut HarnessOut, solids: &[Solid]) {
             let (points, source) = match &b.item.path {
                 Some(path) => (reseated(path, a, z), RunSource::Cad),
                 None => {
-                    let exits = [&b.item.a, &b.item.b]
-                        .map(|id| seats.get(id.as_str()).map_or(0.0, |s| straight(s)));
+                    let near = hindrances([a.0, z.0], solids);
+                    let exits = [&b.item.a, &b.item.b].map(|id| {
+                        seats
+                            .get(id.as_str())
+                            .map_or(Exit::FREE, |s| Exit::of(s, &near))
+                    });
                     (clear_of(a, z, exits, solids), RunSource::Estimated)
                 }
             };
@@ -171,36 +179,76 @@ fn arrange<'a>(
 
 type Side = (Vec3, Option<Vec3>);
 
-/// How far a bundle runs straight out of what is at `seat`: past the back of its connector and
-/// until its wires have come together, as the viewer has them (harness-strands.js).
-fn straight(seat: &Seat) -> f64 {
-    let lead = seat.housing.as_ref().map_or(0.0, |h| h.size_mm[2]);
-    let spread = seat
-        .pins
-        .values()
-        .map(|p| size(minus(*p, seat.point_mm)))
-        .fold(0.0, f64::max);
-    (lead + FAN_MM.max(1.2 * spread)).max(EXIT_MM)
+/// How a bundle leaves an end.
+#[derive(Clone, Copy)]
+struct Exit {
+    /// How far it runs straight out, mm.
+    straight: f64,
+    /// How hard its curve holds to that way, at most.
+    pull: f64,
 }
 
-/// [`estimated`], by as few points as keep it off the boards.
-fn clear_of(a: Side, b: Side, exits: [f64; 2], solids: &[Solid]) -> Vec<Vec3> {
+impl Exit {
+    const FREE: Exit = Exit {
+        straight: 0.0,
+        pull: f64::INFINITY,
+    };
+
+    /// Out of what is at `seat`: straight past the back of its connector and until its wires have
+    /// come together, as the viewer has them (harness-strands.js). It turns sooner when one of
+    /// `solids` is in front, halfway from the back of the connector to that.
+    fn of(seat: &Seat, solids: &[&Solid]) -> Exit {
+        let lead = seat.housing.as_ref().map_or(0.0, |h| h.size_mm[2]);
+        let spread = seat
+            .pins
+            .values()
+            .map(|p| size(minus(*p, seat.point_mm)))
+            .fold(0.0, f64::max);
+        let straight = (lead + FAN_MM.max(1.2 * spread)).max(EXIT_MM);
+        let ahead = plus(seat.point_mm, seat.normal, AHEAD_MM);
+        match faces(seat.point_mm, ahead, solids) {
+            Some(gap) if gap > lead => {
+                let straight = straight.min(f64::midpoint(lead, gap));
+                Exit {
+                    straight,
+                    pull: SWING * (gap - straight),
+                }
+            }
+            _ => Exit {
+                straight,
+                pull: f64::INFINITY,
+            },
+        }
+    }
+}
+
+/// [`estimated`], by as few points as keep it off the boards and their tall parts, or off the
+/// boards alone when there is no such way.
+fn clear_of(a: Side, b: Side, exits: [Exit; 2], solids: &[Solid]) -> Vec<Vec3> {
     let draw = |by: &[Vec3]| estimated(a, b, exits, by);
     let plain = draw(&[]);
     // Between where it is out of its ends: that much of it is fixed.
     let from = if a.1.is_some() { plain[1] } else { plain[0] };
     let to = plain[plain.len() - if b.1.is_some() { 2 } else { 1 }];
-    let by = detour((from, to), solids, draw);
+    let all = hindrances([a.0, b.0], solids);
+    let boards = solids.iter().filter(|s| s.part.is_none()).collect();
+    let by = [all, boards]
+        .iter()
+        .find_map(|those| detour((from, to), those, draw))
+        .unwrap_or_default();
     if by.is_empty() { plain } else { draw(&by) }
 }
 
 /// The points a bundle nobody has shaped is drawn through: straight for `exits` mm out of its
 /// ends, and past each of `by`.
-fn estimated((a, out_a): Side, (b, out_b): Side, exits: [f64; 2], by: &[Vec3]) -> Vec<Vec3> {
+fn estimated((a, out_a): Side, (b, out_b): Side, exits: [Exit; 2], by: &[Vec3]) -> Vec<Vec3> {
     let leave = |at: Vec3, out: Option<Vec3>, exit: f64, to: Vec3| {
         out.map(|n| plus(at, n, exit.min(size(minus(to, at)) / 3.0)))
     };
-    let (exit_a, exit_b) = (leave(a, out_a, exits[0], b), leave(b, out_b, exits[1], a));
+    let (exit_a, exit_b) = (
+        leave(a, out_a, exits[0].straight, b),
+        leave(b, out_b, exits[1].straight, a),
+    );
     let (p, q) = (exit_a.unwrap_or(a), exit_b.unwrap_or(b));
     let knots: Vec<Vec3> = [&[p], by, &[q]].concat();
     let last_span = knots.len() - 2;
@@ -214,7 +262,12 @@ fn estimated((a, out_a): Side, (b, out_b): Side, exits: [f64; 2], by: &[Vec3]) -
         let (p, q) = (knots[i], knots[i + 1]);
         let across = minus(q, p);
         let pull = size(across).max(if by.is_empty() { EXIT_MM } else { 0.0 });
-        let [from, to] = [way(i), way(i + 1)].map(|w| w.map_or(across, |n| n.map(|c| c * pull)));
+        let held = |j: usize| match j {
+            0 => pull.min(exits[0].pull),
+            _ if j > last_span => pull.min(exits[1].pull),
+            _ => pull,
+        };
+        let [from, to] = [i, i + 1].map(|j| way(j).map_or(across, |n| n.map(|c| c * held(j))));
         (usize::from(i > 0)..=CURVE).map(move |step| {
             let t = step as f64 / CURVE as f64;
             let (t2, t3) = (t * t, t * t * t);
@@ -307,7 +360,13 @@ mod tests {
         let found = estimated(
             ([0.0; 3], Some(Y)),
             ([90.0, 0.0, 0.0], None),
-            [25.0, 0.0],
+            [
+                Exit {
+                    straight: 25.0,
+                    ..Exit::FREE
+                },
+                Exit::FREE,
+            ],
             &[],
         );
         close(found[0], [0.0; 3]);

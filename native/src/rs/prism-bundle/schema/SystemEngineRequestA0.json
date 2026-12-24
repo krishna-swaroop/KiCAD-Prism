@@ -581,6 +581,13 @@
                 "occurrences": {
                     "$ref": "urn:prism:schema:prism.occurrences:a0",
                     "description": "Its occurrences projection; present when ready."
+                },
+                "tallParts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemTallPart"
+                    },
+                    "description": "Its parts that stand well off it, in any order; absent when they are not known or not asked for."
                 }
             },
             "required": [
@@ -658,6 +665,27 @@
                 "restricted"
             ],
             "description": "How far a source could be read."
+        },
+        "SystemTallPart": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "Its reference on the board."
+                },
+                "boundsMm": {
+                    "$ref": "#/$defs/SystemBounds",
+                    "description": "The box round it in the board's frame, but for z, which is from the board's underside."
+                }
+            },
+            "required": [
+                "name",
+                "boundsMm"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A part that stands well off its board."
         },
         "SystemExport": {
             "type": "object",
@@ -741,6 +769,13 @@
                 "board": {
                     "type": "string",
                     "description": "Its name when it is a board the caller may see."
+                },
+                "tallParts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemTallPart"
+                    },
+                    "description": "That board's parts that stand well off it, in any order; absent when they are not known."
                 }
             },
             "required": [
@@ -871,6 +906,37 @@
                 "not": {}
             },
             "description": "Pair data seen from one part."
+        },
+        "SystemBounds": {
+            "type": "object",
+            "properties": {
+                "minMm": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "description": "Its least corner. Order: x, y, z."
+                },
+                "maxMm": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "description": "Its greatest corner. Order: x, y, z."
+                }
+            },
+            "required": [
+                "minMm",
+                "maxMm"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A box, mm."
         },
         "SystemEnd": {
             "type": "object",
@@ -1020,37 +1086,6 @@
                 "not": {}
             },
             "description": "What a revision freezes for a package port."
-        },
-        "SystemBounds": {
-            "type": "object",
-            "properties": {
-                "minMm": {
-                    "type": "array",
-                    "items": {
-                        "type": "number"
-                    },
-                    "minItems": 3,
-                    "maxItems": 3,
-                    "description": "Its least corner. Order: x, y, z."
-                },
-                "maxMm": {
-                    "type": "array",
-                    "items": {
-                        "type": "number"
-                    },
-                    "minItems": 3,
-                    "maxItems": 3,
-                    "description": "Its greatest corner. Order: x, y, z."
-                }
-            },
-            "required": [
-                "minMm",
-                "maxMm"
-            ],
-            "unevaluatedProperties": {
-                "not": {}
-            },
-            "description": "A box, mm."
         },
         "SystemDatum": {
             "type": "object",

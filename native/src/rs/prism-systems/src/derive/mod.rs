@@ -161,12 +161,14 @@ pub fn derive(
     let places = place::places(&cx, &connections);
     let seats = seat::Seats::new(&cx, &places);
     let solids = place::solids(&cx, &places);
+    let unplaced = places.iter().filter(|p| p.source == "unplaced");
+    let unplaced = unplaced.map(|p| p.id.as_str()).collect();
     for harness in &mut harnesses {
         for end in &mut harness.ends {
             end.at = seats.end(&end.item).map(|seat| seat.of(&end.pins));
         }
         harness::run(harness, &solids);
-        harness::check_runs(harness, &solids, &mut findings);
+        harness::check_runs(harness, &solids, &unplaced, &mut findings);
     }
     let exports = exports::exports(&cx, union, &seats, &mut findings);
     board_safety_findings(&cx, &mut findings);
@@ -251,6 +253,7 @@ fn not_read() -> Interface {
         device_errors: Vec::new(),
         board_diagnostics: Vec::new(),
         bounds: None,
+        tall: Vec::new(),
         boards: Vec::new(),
     }
 }

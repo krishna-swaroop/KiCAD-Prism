@@ -11,6 +11,7 @@ use crate::derive::turned;
 use crate::document::{Document, Kind, Occurrence, Source, TypedConnector};
 use crate::out::{Bounds, Seat};
 use crate::pose::{Pose, Vec3};
+use crate::tall::TallPart;
 use crate::text::py_str;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -107,6 +108,9 @@ pub struct BoardSource {
     pub system_interface: Option<SystemInterface>,
     #[serde(default)]
     pub occurrences: Option<Occurrences>,
+    /// The parts that stand well off it.
+    #[serde(default)]
+    pub tall_parts: Vec<TallPart>,
     /// True when the board's projections live in the persistent worker's cache.
     #[serde(default)]
     pub cached: bool,
@@ -163,6 +167,9 @@ pub struct RevisionPlace {
     /// Its name when it is a board.
     #[serde(default)]
     pub board: Option<String>,
+    /// That board's parts that stand well off it.
+    #[serde(default)]
+    pub tall_parts: Vec<TallPart>,
 }
 
 impl RevisionPlace {
@@ -190,6 +197,7 @@ impl Revision {
                 name: p.board.clone()?,
                 pose: p.pose(),
                 bounds: p.bounds?,
+                tall: p.tall_parts.clone(),
             })
         });
         boards.collect()
@@ -453,6 +461,8 @@ pub struct Interface {
     pub board_diagnostics: Vec<board::BoardDiagnostic>,
     /// The box round it in its own frame, when its size is known.
     pub bounds: Option<Bounds>,
+    /// A board's parts that stand well off it.
+    pub tall: Vec<TallPart>,
     /// The boards in a package.
     pub boards: Vec<InnerBoard>,
 }
@@ -463,6 +473,7 @@ pub struct InnerBoard {
     pub name: String,
     pub pose: Pose,
     pub bounds: Bounds,
+    pub tall: Vec<TallPart>,
 }
 
 impl Interface {
@@ -474,6 +485,7 @@ impl Interface {
             device_errors: Vec::new(),
             board_diagnostics: Vec::new(),
             bounds: None,
+            tall: Vec::new(),
             boards: Vec::new(),
         }
     }
@@ -486,6 +498,7 @@ impl Interface {
             device_errors: Vec::new(),
             board_diagnostics: Vec::new(),
             bounds: None,
+            tall: Vec::new(),
             boards: Vec::new(),
         }
     }
@@ -598,6 +611,7 @@ fn board_interface(
         device_errors: Vec::new(),
         board_diagnostics: si.diagnostics.clone(),
         bounds: board_bounds(si),
+        tall: board.tall_parts.clone(),
         boards: Vec::new(),
     }
 }
@@ -641,6 +655,7 @@ fn typed_interface(connectors: &[TypedConnector]) -> Interface {
         device_errors: Vec::new(),
         board_diagnostics: Vec::new(),
         bounds: None,
+        tall: Vec::new(),
         boards: Vec::new(),
     }
 }
@@ -670,6 +685,7 @@ fn device_interface(occ: &Occurrence, sources: &Sources) -> Interface {
         device_errors: device.errors,
         board_diagnostics: Vec::new(),
         bounds: None,
+        tall: Vec::new(),
         boards: Vec::new(),
     }
 }
@@ -810,6 +826,7 @@ fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
         device_errors: Vec::new(),
         board_diagnostics: Vec::new(),
         bounds: revision.bounds(),
+        tall: Vec::new(),
         boards: revision.boards(),
     }
 }

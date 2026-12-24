@@ -1,7 +1,7 @@
 //! What is wrong with a harness, each finding on the thing it is about.
 
 use super::clear::{Solid, through};
-use super::out::{EndOut, HarnessOut, ProposedWire, WireOut};
+use super::out::{EndOut, HarnessOut, ProposedWire, RunSource, WireOut};
 use super::parts::{combined_awg, on_cavity, takes_gauge};
 use super::{Findings, Shared, Work, intent, is_reserved, name_pairs, point_at};
 use crate::connector::Pin;
@@ -251,21 +251,46 @@ fn whole(
     );
 }
 
-/// Bundles that run through a board, as CAD has them or as they are estimated. A package's boards
-/// are named with the package.
-pub(in crate::derive) fn check_runs(h: &HarnessOut, solids: &[Solid], findings: &mut Findings<'_>) {
+/// Bundles that run through a board or its tall parts, as CAD has them or as they are estimated.
+/// Each board is said once, and the parts on it once. What is `unplaced` only stands where there
+/// was room, so nothing is said of it, nor of an estimate between such ends.
+pub(in crate::derive) fn check_runs(
+    h: &HarnessOut,
+    solids: &[Solid],
+    unplaced: &HashSet<&str>,
+    findings: &mut Findings<'_>,
+) {
+    let loose = h.ends.iter().any(|e| {
+        let on = e.item.occ.as_deref().or(e.item.patch.as_deref());
+        on.is_some_and(|id| unplaced.contains(id))
+    });
     for bundle in &h.bundles {
         let Some(run) = &bundle.run else { continue };
-        for board in through(&run.points, solids) {
+        if loose && run.source == RunSource::Estimated {
+            continue;
+        }
+        let mut hit = through(&run.points, solids);
+        hit.retain(|s| !unplaced.contains(s.occ.as_str()));
+        for on in hit.chunk_by(|x, y| x.board == y.board && x.part.is_some() == y.part.is_some()) {
+            let (occ, board) = (&on[0].occ, &on[0].board);
+            let parts: Vec<String> = on.iter().filter_map(|s| s.part.clone()).collect();
+            let (code, what) = if parts.is_empty() {
+                ("harness.through-board", board.clone())
+            } else {
+                (
+                    "harness.through-part",
+                    format!("{} on {board}", listed(&parts)),
+                )
+            };
             findings.add(
-                "harness.through-board",
+                code,
                 Severity::Warning,
-                &format!("{}/{}/{}", h.id, bundle.item.id, token(&board.name)),
-                format!("{} passes through {}", bundle.designator, board.name),
+                &format!("{}/{}/{}", h.id, bundle.item.id, token(board)),
+                format!("{} passes through {what}", bundle.designator),
                 [
                     h.id.clone(),
                     format!("{}/{}", h.id, bundle.item.id),
-                    board.occ.clone(),
+                    occ.clone(),
                 ],
             );
         }

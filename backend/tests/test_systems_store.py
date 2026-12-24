@@ -162,6 +162,35 @@ class SystemStoreTests(StoreCase):
         self.engine.view(after["document"], role="admin")
         self.assertEqual(self.harness_parts[-1], ["BOOT-1", "LUG-1"])
 
+    def test_a_harness_is_kept_off_the_tall_parts_a_reader_may_know_of(self) -> None:
+        cage = [{"name": "J9", "boundsMm": {"minMm": [0, 0, 1.6], "maxMm": [20, 40, 15]}}]
+        model, coming = self.root / "parts.glb", {"open"}
+        model.write_text(json.dumps(cage))
+
+        def read(project: str, commit: str) -> Path:
+            if project in coming:
+                raise DesignDataPending(["viewer/models/components.glb"])
+            return model
+
+        engine = Engine(read_board_paths=self._board, read_parts_model=read, connect=self.schema.connection,
+                        worker=self.worker, read_catalog=self._catalog, view_cache_ttl=60.0)
+
+        def told(system: dict, role: str) -> dict:
+            engine.view(system["document"], role=role, system_id=system["id"], etag=system["etag"])
+            sources = self.worker.operations("view")[-1]["sources"]
+            return {**{k: b.get("tallParts") for k, b in sources["boards"].items()},
+                    **{k: [p.get("tallParts") for p in r["places"]] for k, r in sources["revisions"].items() if "places" in r}}
+
+        system = self.make(ops=[board("u1", "open"), board("s1", "secret")])
+        seen, hidden = f"open@{COMMIT_A}", f"secret@{COMMIT_A}"
+        self.assertEqual(told(system, "admin"), {seen: None, hidden: None}, "there is no harness")
+        harness = {"op": "add-harness", "id": "h1", "name": "Main", "links": []}
+        system = self.apply(system, harness)
+        self.assertEqual(told(system, "admin"), {seen: None, hidden: cage}, "one is still being built")
+        coming.clear()
+        self.assertEqual(told(system, "admin"), {seen: cage, hidden: cage}, "a view without it is not kept")
+        self.assertEqual(told(system, "designer"), {seen: cage, hidden: None})
+
     @unittest.skipUnless(REAL, "needs the real engine")
     def test_a_harness_is_wired_exported_and_hides_what_a_reader_may_not_see(self) -> None:
         system = self.make(ops=[

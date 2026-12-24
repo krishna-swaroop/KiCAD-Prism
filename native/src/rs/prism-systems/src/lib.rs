@@ -26,6 +26,7 @@ pub mod request;
 pub mod revision;
 pub mod sources;
 pub mod step;
+pub mod tall;
 pub mod text;
 pub mod trace;
 pub mod view;

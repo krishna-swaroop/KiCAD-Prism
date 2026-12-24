@@ -91,7 +91,7 @@ pub(crate) fn places(cx: &Context<'_>, connections: &[ConnectionOut]) -> Vec<Bod
         .collect()
 }
 
-/// Every board that is somewhere, those in packages with what they are in.
+/// Every board that is somewhere with its tall parts, those in packages named with the package.
 pub(crate) fn solids(cx: &Context<'_>, places: &[BodyPose]) -> Vec<Solid> {
     let mut found = Vec::new();
     for at in places {
@@ -99,18 +99,15 @@ pub(crate) fn solids(cx: &Context<'_>, places: &[BodyPose]) -> Vec<Solid> {
             continue;
         };
         if cx.document.occurrence(&at.id).map(|o| o.kind) == Some(Kind::Board) {
-            found.extend(interface.bounds.map(|bounds| Solid {
-                occ: at.id.clone(),
-                name: cx.name(&at.id),
-                pose: at.pose,
-                bounds,
-            }));
+            let name = cx.name(&at.id);
+            let board = interface
+                .bounds
+                .map(|bounds| Solid::board(&at.id, &name, at.pose, bounds, &interface.tall));
+            found.extend(board.into_iter().flatten());
         }
-        found.extend(interface.boards.iter().map(|b| Solid {
-            occ: at.id.clone(),
-            name: format!("{} in {}", b.name, cx.name(&at.id)),
-            pose: at.pose.then(&b.pose),
-            bounds: b.bounds,
+        found.extend(interface.boards.iter().flat_map(|b| {
+            let name = format!("{} in {}", b.name, cx.name(&at.id));
+            Solid::board(&at.id, &name, at.pose.then(&b.pose), b.bounds, &b.tall)
         }));
     }
     found

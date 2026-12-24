@@ -157,6 +157,13 @@ export function SystemPage({ user }: { user: User | null }) {
   // A harness that is gone leaves you among the others.
   const inAll = !harness && (open !== null || params.get("view") === "wiring");
   const scene = useScene(systemId, record, in3d, contentEtag ?? record?.etag ?? null);
+  // A harness's way round the parts of a board is known once those are built.
+  const building = scene.scene?.status === "pending";
+  const wasBuilding = useRef(false);
+  useEffect(() => {
+    if (wasBuilding.current && !building) void reread();
+    wasBuilding.current = building;
+  }, [building, reread]);
   // In 3D a wire or bundle is selected without leaving the view.
   const railed = harness ?? (in3d ? view?.harnesses.find((h) => h.id === selected?.split("/")[0]) ?? null : null);
   const needWiring = Boolean(harness || inAll || railed);

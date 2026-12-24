@@ -622,9 +622,11 @@ fn a_mate_seats_halves_whose_rows_differ_a_little_and_ignores_a_pin_with_several
 }
 
 /// Three boards, the third across the way from the first's J1 to the second's, and a harness.
-fn barred(z: f64) -> (Document, Sources) {
+fn barred(z: f64, tall: Value) -> (Document, Sources) {
+    let mut first = board([10.0, 10.0], "top", false);
+    first["tallParts"] = tall;
     let boards = [
-        ("a", board([10.0, 10.0], "top", false)),
+        ("a", first),
         ("b", board([10.0, 10.0], "top", false)),
         ("wall", board([90.0, 50.0], "top", false)),
     ];
@@ -647,14 +649,14 @@ fn barred(z: f64) -> (Document, Sources) {
 fn through(view: &View) -> Vec<(&str, &[String])> {
     let found = view.findings.iter();
     found
-        .filter(|f| f.code == "harness.through-board")
+        .filter(|f| f.code.starts_with("harness.through-"))
         .map(|f| (f.message.as_str(), f.items.as_slice()))
         .collect()
 }
 
 #[test]
 fn a_harness_shaped_through_a_board_is_a_problem() {
-    let (doc, sources) = barred(60.0);
+    let (doc, sources) = barred(60.0, json!([]));
     let path = |y: f64| {
         json!([{ "op": "set-harness-items", "harness": "h1", "list": "bundles", "ids": ["b1"],
             "set": { "lengthMm": 320.0, "measured": { "tool": "solidcraft", "design": "Sat" },
@@ -672,9 +674,76 @@ fn a_harness_shaped_through_a_board_is_a_problem() {
 
 #[test]
 fn an_estimate_goes_round_a_board_in_its_way() {
-    let (doc, sources) = barred(120.0);
+    let (doc, sources) = barred(120.0, json!([]));
     let view = prism_systems::view(&doc, &sources);
     let run = json!(view.harnesses[0].bundles[0].run);
     assert_eq!(run["source"], "estimated");
     assert_eq!(through(&view), []);
+}
+
+/// A part on board a, `height` mm from its underside, between its connector and board b.
+fn tower(height: f64) -> Value {
+    json!([{ "name": "T1", "boundsMm": { "minMm": [40.0, 0.0, 1.6], "maxMm": [60.0, 30.0, height] } }])
+}
+
+#[test]
+fn an_estimate_goes_past_a_tall_part_in_its_way() {
+    let aside = -400.0;
+    let run = |tall: Value| {
+        let (doc, sources) = barred(aside, tall);
+        let view = prism_systems::view(&doc, &sources);
+        assert_eq!(through(&view), []);
+        json!(view.harnesses[0].bundles[0].run)
+    };
+    let plain = run(json!([]));
+    assert_ne!(run(tower(200.0)), plain, "it stands in the way");
+    assert_eq!(run(tower(8.0)), plain, "it goes over that one already");
+}
+
+#[test]
+fn a_harness_shaped_through_a_tall_part_is_a_problem() {
+    let (doc, sources) = barred(-400.0, tower(50.0));
+    let path = json!([{ "op": "set-harness-items", "harness": "h1", "list": "bundles", "ids": ["b1"],
+        "set": { "lengthMm": 320.0, "measured": { "tool": "solidcraft", "design": "Sat" },
+            "path": [[10.0, 10.0, 1.0], [10.0, 10.0, 30.0], [310.0, 10.0, 30.0], [310.0, 10.0, 1.0]] } }]);
+    let shaped = apply(&doc, &path).expect("it applies");
+    let items = ["a", "h1", "h1/b1"].map(str::to_owned);
+    assert_eq!(
+        through(&prism_systems::view(&shaped, &sources)),
+        [("B1 passes through T1 on a", items.as_slice())]
+    );
+}
+
+#[test]
+fn nothing_is_said_of_what_stands_where_there_was_room() {
+    let (doc, sources) = barred(0.0, json!([]));
+    let told = |poses: Value| {
+        let doc = apply(&doc, &json!([{ "op": "set-poses", "items": poses }])).expect("it applies");
+        through(&prism_systems::view(&doc, &sources)).len()
+    };
+    // Right over the first connector, which leaves no way out.
+    let over = json!({ "translationMm": [-50.0, -20.0, 10.0], "rotation": [0.0, 0.0, 0.0, 1.0] });
+    assert_eq!(told(json!({ "wall": over })), 1);
+    assert_eq!(told(json!({ "wall": over, "b": null })), 0);
+    assert_eq!(told(json!({ "wall": null })), 0);
+}
+
+#[test]
+fn a_bundle_turns_before_what_its_connector_faces() {
+    // A board's edge over the first connector.
+    let run = |z: f64| {
+        let (doc, sources) = barred(0.0, json!([]));
+        let pose = json!({ "translationMm": [-85.0, -20.0, z], "rotation": [0.0, 0.0, 0.0, 1.0] });
+        let batch = json!([{ "op": "set-poses", "items": { "wall": pose } }]);
+        let view = prism_systems::view(&apply(&doc, &batch).expect("it applies"), &sources);
+        let out = json!(view.harnesses[0].bundles[0].run)["points"][1][2].as_f64();
+        (through(&view).len(), out.expect("it leaves the connector"))
+    };
+    let (told, free) = run(150.0);
+    assert_eq!(told, 0);
+    let (told, held) = run(22.0);
+    assert_eq!(told, 0);
+    assert!(held < 21.2 && held < free, "{held} {free}");
+    // No room for the connector itself.
+    assert_eq!(run(8.0).0, 1);
 }

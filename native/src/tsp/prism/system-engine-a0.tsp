@@ -296,6 +296,15 @@ model SystemSource {
 
 // ------------------------------------------------------------------ request
 
+/** A part that stands well off its board. */
+model SystemTallPart {
+  /** Its reference on the board. */
+  name: string;
+
+  /** The box round it in the board's frame, but for z, which is from the board's underside. */
+  boundsMm: SystemBounds;
+}
+
 /** A board at one commit. */
 model SystemBoardSource {
   /** How far it could be read. */
@@ -309,6 +318,9 @@ model SystemBoardSource {
 
   /** Its occurrences projection; present when ready. */
   occurrences?: Prism.Contracts.OccurrencesA0.OccurrencesA0;
+
+  /** Its parts that stand well off it, in any order; absent when they are not known or not asked for. */
+  tallParts?: SystemTallPart[];
 }
 
 /** Where one thing in a system revision sits. */
@@ -328,6 +340,9 @@ model SystemRevisionPlace {
 
   /** Its name when it is a board the caller may see. */
   board?: string;
+
+  /** That board's parts that stand well off it, in any order; absent when they are not known. */
+  tallParts?: SystemTallPart[];
 }
 
 /** A system revision as a nesting system reads it. */

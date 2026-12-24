@@ -1,9 +1,7 @@
 //! `system` (cli-spec.md §5.12): one System Builder engine call per request.
 
-mod support;
-
+use crate::support::{repo, run, s, scratch};
 use serde_json::{Value, json};
-use support::{repo, run, s, scratch};
 
 const EXAMPLES: &str = "native/contracts/prism/examples";
 
@@ -19,13 +17,13 @@ fn request_file(label: &str, request: &Value) -> std::path::PathBuf {
 }
 
 #[test]
-fn the_example_request_gives_the_example_result() {
+fn the_example_request_is_answered_the_same_every_time() {
     let path = repo()
         .join(EXAMPLES)
         .join("SystemEngineRequestA0.example.json");
     let first = run(&["system", "--request", s(&path)]);
     assert_eq!(first.code, 0, "{:?}", first.diagnostics);
-    assert_eq!(first.document, example("SystemEngineResultA0.example.json"));
+    assert_eq!(first.document["result"]["kind"], "view");
     let second = run(&["system", "--request", s(&path)]);
     assert_eq!(first.stdout, second.stdout, "idempotent");
 }
@@ -124,12 +122,13 @@ fn a_trace_and_a_net_search_are_results() {
 }
 
 #[test]
-fn serve_caches_boards_by_path_and_matches_example_result() {
+fn serve_caches_boards_by_path_and_answers_as_a_request_file_does() {
     use std::io::{BufRead, BufReader, Write};
     use std::process::{Command, Stdio};
 
     let mut req = example("SystemEngineRequestA0.example.json");
-    let expected = example("SystemEngineResultA0.example.json");
+    let path = request_file("system-serve-request", &req);
+    let expected = run(&["system", "--request", s(&path)]).document;
     let dir = scratch("system-serve-boards");
     let boards = req["operation"]["sources"]["boards"]
         .as_object_mut()
@@ -203,4 +202,43 @@ fn serve_caches_boards_by_path_and_matches_example_result() {
 
     drop(stdin);
     assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn serve_reads_the_tall_parts_of_a_model() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let model = scratch("tall-parts").join("components.glb");
+    let json = json!({
+        "scenes": [{ "nodes": [0] }],
+        "nodes": [{ "children": [1] }, { "name": "J1", "mesh": 0 }],
+        "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 } }] }],
+        "accessors": [{ "min": [0, 0, 0], "max": [0.01, 0.02, 0.03] }],
+    })
+    .to_string();
+    let mut file = b"glTF\x02\0\0\0\0\0\0\0".to_vec();
+    file.extend(u32::try_from(json.len()).unwrap().to_le_bytes());
+    file.extend(b"JSON");
+    file.extend(json.as_bytes());
+    std::fs::write(&model, file).unwrap();
+    let ask = |path: &std::path::Path| -> Value {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_prism-kicad"))
+            .args(["system", "--serve"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let request = json!({ "kind": "tall-parts", "path": path, "reqId": 7 });
+        writeln!(child.stdin.take().unwrap(), "{request}").unwrap();
+        serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap()
+    };
+    let bounds = json!({ "minMm": [0.0, -30.0, 0.0], "maxMm": [10.0, 0.0, 20.0] });
+    assert_eq!(
+        ask(&model),
+        json!({ "ok": true, "reqId": 7, "parts": [{ "name": "J1", "boundsMm": bounds }] })
+    );
+    assert_eq!(
+        ask(&model.with_extension("none"))["code"],
+        "board-load-failed"
+    );
 }

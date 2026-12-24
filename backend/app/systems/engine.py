@@ -10,6 +10,7 @@ answer. The engine's logic lives in ``native/src/rs/prism-systems``.
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import time
 from collections import OrderedDict
@@ -25,9 +26,13 @@ from app.systems.access import Reader
 from app.systems.document import harness_parts
 from app.systems.worker import SystemWorker, default_worker
 
+log = logging.getLogger(__name__)
+
 REQUEST_SCHEMA = "prism.system_engine.request.a0"
 SYSTEM_INTERFACE = "projections/system-interface.json"
 OCCURRENCES = "projections/occurrences.json"
+#: Every part of a board as KiCad's 3D export has it.
+PARTS_MODEL = "viewer/models/components.glb"
 CONSUMER = "SYSTEMS"
 #: Boards whose extracted projections are remembered; a full commit's never change.
 BOARD_CACHE_SIZE = 128
@@ -37,6 +42,8 @@ REVISION_CACHE_SIZE = 64
 _TIP_TTL_SECONDS = 5.0
 _TIP_CACHE_SIZE = 256
 _FULL_COMMIT = 40
+#: How long a board's tall parts are kept: a missing 3D model may be exported again for the same commit.
+_TALL_TTL_SECONDS = 300.0
 
 BoardPaths = tuple[Path, Path]
 
@@ -145,14 +152,33 @@ def load_board_paths(project_id: str, commit: str) -> BoardPaths:
     return paths
 
 
+def load_parts_model(project_id: str, commit: str) -> Path | None:
+    """A board's parts in 3D at ``commit``, on disk, or None when it will have none. Raises ``DesignDataPending``
+    while they may still come; asking builds nothing, since only a harness's estimated way depends on them."""
+    from app.services.design_bundle import reader
+
+    opened = reader.open_revision(project_id, commit)
+    if opened.absent:
+        return None
+    state = opened.readiness([PARTS_MODEL])[PARTS_MODEL].state
+    if state == "ready":
+        return opened.extract([PARTS_MODEL]) / PARTS_MODEL
+    if state == "failed" or opened.failure:
+        return None
+    raise DesignDataPending([PARTS_MODEL])
+
+
 # ---------------------------------------------------------------- the engine
 
 
 class _Gathering:
     """The sources of one request, read once each and as one caller may see them."""
 
-    def __init__(self, engine: "Engine", role: Role) -> None:
+    def __init__(self, engine: "Engine", role: Role, *, tall: bool = False) -> None:
         self._engine = engine
+        #: Whether the boards come with their tall parts, and whether those of every board are known.
+        self._tall = tall
+        self.settled = True
         self.reader: Reader = engine.reader(role)
         self.boards: dict[str, dict[str, Any]] = {}
         self.paths: dict[str, BoardPaths] = {}
@@ -187,7 +213,15 @@ class _Gathering:
                 raise EngineUnavailable("The system engine stopped; try again") from failure
             return {"status": "failed", "detail": "its design data cannot be read"}
         self.paths[key] = paths
-        return {"status": "ready", "cached": True}
+        return {"status": "ready", "cached": True, **self._tall_parts(project_id, commit)}
+
+    def _tall_parts(self, project_id: str, commit: str) -> dict[str, Any]:
+        """``tallParts`` of a board the caller may see, when they are wanted and there are any."""
+        if not self._tall:
+            return {}
+        found = self._engine.tall_parts(project_id, commit)
+        self.settled = self.settled and found is not None
+        return {"tallParts": found} if found else {}
 
     def stored(self, system_id: str, number: int) -> dict[str, Any] | None:
         key = (system_id, number)
@@ -211,7 +245,8 @@ class _Gathering:
                            if self._hidden(stored["view"], export.get("end") or {}) else port)
         shown = {o["id"] for o in stored["view"].get("occurrences") or [] if self.sees_all([o])}
         shown |= {b["id"] for b in stored.get("bodies") or []}
-        boards = {o["id"]: {"board": o["name"]} for o in stored["view"].get("occurrences") or [] if o["kind"] == "board"}
+        boards = {o["id"]: {"board": o["name"], **self._tall_parts(o["source"]["projectId"], o["source"]["commit"])}
+                  for o in stored["view"].get("occurrences") or [] if o["kind"] == "board" and o["id"] in shown}
         places = [{**_present(place, ("translationMm", "rotation")),
                    **({**_present(place, ("boundsMm",)), **boards.get(place["id"], {})} if place["id"] in shown else {})}
                   for place in stored["view"].get("places") or []]
@@ -285,12 +320,16 @@ class Engine:
                  read_catalog: Callable[[list[str], list[tuple[str, str]], list[str] | None], dict[str, Any]],
                  read_board_tip: Callable[[str], str | None] = lambda project_id: None,
                  connect: Callable[[], ContextManager[Any]] = workspace_connection,
+                 read_parts_model: Callable[[str, str], Path | None] = lambda project_id, commit: None,
                  worker: SystemWorker | None = None,
                  view_cache_ttl: float = 0.0,
                  view_cache_max: int = 32) -> None:
         self.read_board_paths = read_board_paths
         self.worker = worker or default_worker()
         self._read_catalog = read_catalog
+        self._read_parts_model = read_parts_model
+        self._tall_kept: OrderedDict[tuple[str, str], tuple[float, list[dict[str, Any]]]] = OrderedDict()
+        self._tall_lock = threading.Lock()
         self._read_board_tip = read_board_tip
         self._connect = connect
         self._kept_revisions: OrderedDict[tuple[str, int], dict[str, Any]] = OrderedDict()
@@ -299,6 +338,30 @@ class Engine:
         self._view_cache_max = max(1, int(view_cache_max))
         self._view_cache: OrderedDict[tuple[Any, ...], tuple[float, dict[str, Any]]] = OrderedDict()
         self._view_cache_lock = threading.Lock()
+
+    def tall_parts(self, project_id: str, commit: str) -> list[dict[str, Any]] | None:
+        """The parts a harness has to go round on a board, or None while its 3D parts are not there yet."""
+        key = (project_id, commit)
+        with self._tall_lock:
+            kept = self._tall_kept.get(key)
+            if kept is not None and kept[0] > time.monotonic():
+                self._tall_kept.move_to_end(key)
+                return kept[1]
+        try:
+            model = self._read_parts_model(project_id, commit)
+            found = [] if model is None else self.worker.tall_parts(model)
+        except DesignDataPending:
+            return None
+        except (LookupError, ValueError, OSError, errors.DomainError, bundle_cli.CliUnavailable, bundle_cli.CliFailure):
+            # Without them a harness is only kept off the board itself.
+            log.warning("no 3D parts for %s@%s", project_id, commit, exc_info=True)
+            return []
+        if model is not None and len(commit) == _FULL_COMMIT:
+            with self._tall_lock:
+                self._tall_kept[key] = (time.monotonic() + _TALL_TTL_SECONDS, found)
+                while len(self._tall_kept) > BOARD_CACHE_SIZE:
+                    self._tall_kept.popitem(last=False)
+        return found
 
     def invalidate_view_cache(self, system_id: str | None = None) -> None:
         with self._view_cache_lock:
@@ -383,11 +446,13 @@ class Engine:
     # -- sources
 
     def _gather(self, occurrences: list[dict[str, Any]], role: Role, *,
-                harness: set[str] | None = None, candidates: bool = False, newer: bool = False) -> tuple[dict[str, Any], _Gathering]:
+                harness: set[str] | None = None, candidates: bool = False, newer: bool = False,
+                tall: bool = False) -> tuple[dict[str, Any], _Gathering]:
         """Everything the engine reads for ``occurrences``. With ``newer``, also which followed boards have a newer
         commit, and with ``candidates`` each newer source: a followed board's tip, a device's latest released
-        revision, a package's latest revision. ``harness`` is ``harness_parts``."""
-        gathering = _Gathering(self, role)
+        revision, a package's latest revision. ``harness`` is ``harness_parts``, and ``tall`` asks for the parts a harness
+        has to go round."""
+        gathering = _Gathering(self, role, tall=tall)
         gathering.preload(occurrences)
         tips: dict[str, str] = {}
         branch_tips: dict[str, str | None] = {}
@@ -506,7 +571,8 @@ class Engine:
                     self._view_cache.move_to_end(cache_key)
                     return cached[1]
         named = [parts for parts in (harness_parts(document), harness_parts(baseline or {})) if parts is not None]
-        sources, gathering = self._gather(occurrences, role, harness=set().union(*named) if named else None, newer=True)
+        sources, gathering = self._gather(occurrences, role, harness=set().union(*named) if named else None, newer=True,
+                                          tall=bool(document.get("harnesses")))
         operation: dict[str, Any] = {"kind": "view", "document": _text(document), "sources": sources}
         if baseline is not None:
             operation["baseline"] = _text(baseline)
@@ -517,7 +583,7 @@ class Engine:
         view["retryAfterSeconds"] = _retry_after(view["status"])
         if "delta" in result:
             view["delta"] = result["delta"]
-        if cache_key is not None and view["status"] == "ready":
+        if cache_key is not None and view["status"] == "ready" and gathering.settled:
             with self._view_cache_lock:
                 self._view_cache[cache_key] = (time.monotonic() + self._view_cache_ttl, view)
                 while len(self._view_cache) > self._view_cache_max:
@@ -567,7 +633,8 @@ class Engine:
         """What exporting ``document`` would freeze: its whole ``view``, the systems it ``contains`` at any depth,
         and the ``blockers``. Someone who cannot see a board cannot export: the revision would lack it."""
         occurrences = document.get("occurrences") or []
-        sources, gathering = self._gather(occurrences, role, harness=harness_parts(document))
+        sources, gathering = self._gather(occurrences, role, harness=harness_parts(document),
+                                          tall=bool(document.get("harnesses")))
         result = self._ask({"kind": "revision", "document": _text(document), "sources": sources,
                             "systemId": system_id}, gathering.paths)
         blockers = list(result["blockers"])
@@ -622,7 +689,7 @@ def default_engine() -> Engine:
     """The engine wired to the bundle store, the catalog and the workspace."""
     from app.services.component_catalog_service import catalog_service
 
-    return Engine(read_board_paths=load_board_paths, read_board_tip=_cached_board_tip,
+    return Engine(read_board_paths=load_board_paths, read_parts_model=load_parts_model, read_board_tip=_cached_board_tip,
                   read_catalog=lambda mpns, devices, harness: catalog_service.part_relations.system_parts(
                       mpns, devices, harness),
                   view_cache_ttl=5.0, view_cache_max=32)

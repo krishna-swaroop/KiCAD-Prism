@@ -19,6 +19,7 @@ use prism_systems::request::{
 };
 use prism_systems::sources::CachedBoard;
 use prism_systems::step::Step;
+use prism_systems::tall::tall_parts;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json, value::RawValue};
 use std::io::{self, BufRead, Write};
@@ -139,6 +140,8 @@ struct ServeFrame {
     system_interface: Option<SystemInterface>,
     #[serde(default)]
     occurrences: Option<Occurrences>,
+    #[serde(default)]
+    path: Option<String>,
     #[serde(default)]
     request: Option<Box<RawValue>>,
 }
@@ -377,6 +380,19 @@ fn dispatch_frame(
                     "code": "input-invalid",
                     "message": "put-board requires key"
                 }),
+            };
+            write_value_reply(out, &with_req_id(reply, req_id.as_ref()))
+        }
+        "tall-parts" => {
+            let path = frame.path.unwrap_or_default();
+            let found = std::fs::File::open(&path)
+                .map_err(|e| format!("could not read {path}: {e}"))
+                .and_then(|file| tall_parts(io::BufReader::new(file)));
+            let reply = match found {
+                Ok(parts) => json!({ "ok": true, "parts": parts }),
+                Err(message) => {
+                    json!({ "ok": false, "code": "board-load-failed", "message": message })
+                }
             };
             write_value_reply(out, &with_req_id(reply, req_id.as_ref()))
         }

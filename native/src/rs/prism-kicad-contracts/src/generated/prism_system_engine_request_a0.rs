@@ -2042,6 +2042,13 @@ pub struct SystemAssemblyOperation {
 ///    "systemInterface": {
 ///      "description": "Its system-interface projection; present when ready.",
 ///      "$ref": "#/$defs/SystemInterfaceV1"
+///    },
+///    "tallParts": {
+///      "description": "Its parts that stand well off it, in any order; absent when they are not known or not asked for.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemTallPart"
+///      }
 ///    }
 ///  },
 ///  "additionalProperties": false
@@ -2066,6 +2073,13 @@ pub struct SystemBoardSource {
     ///Its occurrences projection; present when ready.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub occurrences: ::std::option::Option<OccurrencesA0>,
+    ///Its parts that stand well off it, in any order; absent when they are not known or not asked for.
+    #[serde(
+        rename = "tallParts",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub tall_parts: ::std::option::Option<::std::vec::Vec<SystemTallPart>>,
 }
 ///A box, mm.
 ///
@@ -5843,6 +5857,13 @@ pub struct SystemRevisionOperation {
 ///      "maxItems": 4,
 ///      "minItems": 4
 ///    },
+///    "tallParts": {
+///      "description": "That board's parts that stand well off it, in any order; absent when they are not known.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemTallPart"
+///      }
+///    },
 ///    "translationMm": {
 ///      "description": "Its origin, mm. Order: x, y, z.",
 ///      "type": "array",
@@ -5875,6 +5896,13 @@ pub struct SystemRevisionPlace {
     ///Its name when it is a board the caller may see.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub board: ::std::option::Option<::std::string::String>,
+    ///That board's parts that stand well off it, in any order; absent when they are not known.
+    #[serde(
+        rename = "tallParts",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub tall_parts: ::std::option::Option<::std::vec::Vec<SystemTallPart>>,
 }
 ///Where a connector is, and the way its mating part comes off it.
 ///
@@ -6241,6 +6269,41 @@ pub struct SystemSources {
     ///Latest revision numbers; the keys are system ids.
     #[serde(rename = "latestRevisions")]
     pub latest_revisions: RecordInt32,
+}
+///A part that stands well off its board.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A part that stands well off its board.",
+///  "type": "object",
+///  "required": [
+///    "boundsMm",
+///    "name"
+///  ],
+///  "properties": {
+///    "boundsMm": {
+///      "description": "The box round it in the board's frame, but for z, which is from the board's underside.",
+///      "$ref": "#/$defs/SystemBounds"
+///    },
+///    "name": {
+///      "description": "Its reference on the board.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemTallPart {
+    ///Its reference on the board.
+    pub name: ::std::string::String,
+    ///The box round it in the board's frame, but for z, which is from the board's underside.
+    #[serde(rename = "boundsMm")]
+    pub bounds_mm: SystemBounds,
 }
 ///Follow a net from board to board.
 ///

@@ -273,6 +273,14 @@ class SystemWorker:
             self._uploaded[key] = mpns
         return mpns
 
+    def tall_parts(self, model: Path) -> list[dict[str, Any]]:
+        """The parts that stand well off a board, from its ``components.glb``: ``SystemTallPart``s."""
+        reply = self._send({"kind": "tall-parts", "path": str(model)})
+        if not reply.get("ok"):
+            raise bundle_cli.CliFailure(str(reply.get("message") or "tall-parts failed"), exit_code=3,
+                                        retryable=False, error=reply)
+        return reply["parts"]
+
     def run(
         self,
         request: dict[str, Any],

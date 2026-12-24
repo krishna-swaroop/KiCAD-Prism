@@ -42,6 +42,9 @@ class FakeWorker:
         self._boards[key] = json.loads(si_path.read_text())
         return sorted({c["mpn"] for c in self._boards[key]["components"] if c.get("mpn")})
 
+    def tall_parts(self, model: Path) -> list[dict[str, Any]]:
+        return json.loads(model.read_text())
+
     def run(self, request: dict[str, Any], *, reload_missing: Callable[[list[str]], None] | None = None) -> dict[str, Any]:
         self.requests.append(request)
         if self._real is not None:

@@ -92,8 +92,9 @@ patch connector.
 
 The [**3D**](/KiCAD-Prism/use/system-builder/#see-it-in-3d) tab draws the harness
 between the connectors. Until a path comes from CAD, it is an estimate: it leaves each
-connector the right way and goes round boards in between, but it knows nothing about
-tall parts or the enclosure. Don't take lengths from it.
+connector the right way and goes round the boards in between and any part that stands
+more than 5 mm off one. It doesn't avoid devices or the enclosure. Don't take lengths
+from it.
 
 To get real lengths, shape the harness in CAD beside Prism:
 
@@ -102,8 +103,11 @@ prism systems link <system> <harness>
 ```
 
 Prism draws the harness in the open SolidCraft design. Drag its curves to where the
-harness should run, then accept the measured lengths in **Layout**. If a bundle passes
-through a board, Prism adds a warning to it.
+harness should run, then accept the measured lengths in **Layout**.
+
+If a bundle passes through a board or a tall part on it, Prism adds a warning that names
+the part, such as "B4 passes through J801 on Carrier". Each part counts as the box round
+its 3D model, so check a warning in 3D before you move anything.
 
 ## Build it
 
