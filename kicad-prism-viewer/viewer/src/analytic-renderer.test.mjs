@@ -469,6 +469,18 @@ test("the lit net drawn on top shows the result its slice shows", () => {
   assert.equal(renderer.onTopTwin(slice).field, slice.field);
 });
 
+test("the lit net drawn on top counts as drawn copper, so its arrows show", () => {
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  const lit = { key: "copper.in4", layerId: 5 };
+  Object.assign(renderer, {
+    stencil: true, drawnLayers: new Uint32Array(8),
+    activeSet: () => ({}), copperLooks: () => new Map(), copperBackToFront: () => [lit], drawnSlice: (slice) => slice, onTopTwin: (slice) => slice,
+    sliceRect: () => undefined, writeSlice() {}, encodeStencilled() {},
+  });
+  assert.equal(renderer.encodeNetOnTop({ setBindGroup() {}, setStencilReference() {} }, null, null), 1);
+  assert.deepEqual([...renderer.drawnLayers], [0, 0, 0, 0, 0, 1, 0, 0]);
+});
+
 test("AnalyticRenderer.destroy succeeds when lazy arrow resources were never initialized", () => {
   const destroyed = [];
   const buf = (name) => ({ destroy() { destroyed.push(name); } });

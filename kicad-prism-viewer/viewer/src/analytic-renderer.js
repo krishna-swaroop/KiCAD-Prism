@@ -2105,6 +2105,7 @@ export class AnalyticRenderer {
       pass.setBindGroup(0, twin.bindGroup);
       this.encodeStencilled(pass, pipelines, twin, "blend", layerOffsets, !this.context?.flat);
       if (rect) pass.setScissorRect(this.viewport.x, this.viewport.y, this.viewport.width, this.viewport.height);
+      this.drawnLayers[slice.layerId] = 1;
       drawn += 1;
     }
     pass.setStencilReference(1);
