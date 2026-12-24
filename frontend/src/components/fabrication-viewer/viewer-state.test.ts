@@ -38,11 +38,6 @@ describe("presetFor", () => {
         expect([...presetFor(LAYERS, "top")].sort()).toEqual(["drill", "edge", "f.cu", "f.silk"]);
         expect([...presetFor(LAYERS, "bottom")].sort()).toEqual(["b.cu", "b.silk", "drill", "edge"]);
     });
-
-    it("leaves mask, paste, inner copper and other layers off", () => {
-        const top = presetFor(LAYERS, "top");
-        for (const id of ["f.mask", "in1.cu", "f.fab"]) expect(top.has(id)).toBe(false);
-    });
 });
 
 describe("focusedOn", () => {

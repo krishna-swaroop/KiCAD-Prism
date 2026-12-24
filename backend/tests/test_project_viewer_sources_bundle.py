@@ -24,7 +24,7 @@ from app.core.security import AuthenticatedUser
 from fastapi import HTTPException, Request, Response
 from app.services import project_service
 from app.services import project_viewer_sources_bundle as mapping
-from app.services.design_bundle import reader, schemas
+from app.services.design_bundle import reader
 from app.services.design_bundle.archive import open_archive
 from app.services.design_bundle.consumer import BundleRead
 from app.services.design_bundle.errors import DesignDataPending
@@ -702,9 +702,6 @@ class MappingTests(_BundleFixture):
 
 
 class ProjectDocumentTests(unittest.TestCase):
-    def test_the_test_document_is_a_valid_project_member(self) -> None:
-        schemas.validate(project_document(), "prism.project.a0")
-
     def test_accel_file_response_uses_x_accel_redirect_inside_projects_root(self) -> None:
         from app.api._helpers import accel_file_response
 

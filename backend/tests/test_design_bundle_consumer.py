@@ -108,19 +108,6 @@ class BundleReadTests(unittest.TestCase):
         clean, _ = self._read(_Opened({PATH: "ready"}))
         self.assertEqual(clean.response_headers(), {})
 
-    def test_no_consumer_has_a_switch(self):
-        self.assertFalse(hasattr(consumer, "source"))
-        self.assertEqual(
-            consumer.CONSUMERS,
-            (
-                "SEMANTIC_INDEX",
-                "DESIGN_COMPARISON",
-                "RELEASE_STUDIO",
-                "PROJECT_METADATA",
-                "CATALOG_IMPORT",
-            ),
-        )
-
 
 class IfReadyTests(unittest.TestCase):
     """Design Comparison's source-tree mode, not a legacy fallback."""

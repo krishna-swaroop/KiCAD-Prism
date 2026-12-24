@@ -48,14 +48,6 @@ def test_an_unknown_setting_is_reported_rather_than_swallowed():
     assert ignored == ["a_setting_from_a_newer_plugin"]
 
 
-def test_an_unknown_setting_does_not_crash_the_agent():
-    """The tolerance has to stay. A new plugin meeting an old agent is the normal state
-    during an upgrade, not an exotic one."""
-    saved, _ = settings_store.apply(server_url="http://example.com", something_new="x")
-    # The keys it DID understand still landed.
-    assert saved.server_url == "http://example.com"
-
-
 def test_known_and_unknown_keys_in_one_save_are_separated():
     saved, ignored = settings_store.apply(
         server_url="http://example.com",

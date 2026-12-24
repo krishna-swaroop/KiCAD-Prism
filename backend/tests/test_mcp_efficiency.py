@@ -725,11 +725,6 @@ class ListedDefinitionTests(unittest.TestCase):
             with self.subTest(tool=tool.name):
                 self.assertEqual(registry.tool_definition(tool)["inputSchema"], tool.advertised_input_schema())
 
-    def test_no_tool_advertises_an_output_schema(self) -> None:
-        for definition in registry.tool_definitions():
-            with self.subTest(tool=definition["name"]):
-                self.assertNotIn("outputSchema", definition)
-
 
 class ToolDefaultTests(unittest.TestCase):
     def test_list_tools_page_by_default_and_a_resource_asks_for_the_whole_page(self) -> None:

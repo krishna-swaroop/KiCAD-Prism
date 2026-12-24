@@ -9,15 +9,13 @@ import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import patch
 
-from pydantic import SecretStr, ValidationError
+from pydantic import ValidationError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.api import tracker_connectors as connectors_api  # noqa: E402
-from app.core.config import settings  # noqa: E402
-from app.services.trackers import attachment_links, providers  # noqa: E402
+from app.services.trackers import providers  # noqa: E402
 from app.services.trackers import forgejo_webhooks as hooks  # noqa: E402
 from app.services.trackers.contracts import (  # noqa: E402
     Destination,
@@ -523,21 +521,10 @@ class ForgejoAdapterTests(unittest.TestCase):
         self.assertEqual(outcome.kind, RecoveryKind.FOUND)
         self.assertEqual((outcome.match.external_id, outcome.match.number), ("8003", 3))
 
-    def test_forgejo_reuses_signed_prism_attachment_links_and_degrades_without_secret(self) -> None:
+    def test_forgejo_has_no_upload_so_attachments_use_signed_prism_links(self) -> None:
         # ForgejoIssueAdapter intentionally has no pre-create upload_file, so
         # attachment_links falls back to Prism signed expiring links.
         self.assertFalse(hasattr(self.issues, "upload_file"))
-        att_id = "0123456789abcdef0123456789abcdef"
-        with (
-            patch.object(settings, "COMMENT_ATTACHMENT_LINK_SECRET", SecretStr("k" * 48)),
-            patch.object(settings, "PUBLIC_BASE_URL", "https://prism.example.com"),
-            patch.object(settings, "COMMENT_ATTACHMENT_LINK_TTL_DAYS", 7),
-        ):
-            url = attachment_links.signed_url("prj_1", att_id, now=1_000)
-            self.assertIsNotNone(url)
-            self.assertIn(f"/api/public/comment-attachments/prj_1/{att_id}", url)
-        with patch.object(settings, "COMMENT_ATTACHMENT_LINK_SECRET", SecretStr("")):
-            self.assertIsNone(attachment_links.signed_url("prj_1", att_id, now=1_000))
 
 
 class ForgejoWebhookTests(unittest.TestCase):

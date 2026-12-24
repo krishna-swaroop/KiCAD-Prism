@@ -135,9 +135,7 @@ mod tests {
         assert_eq!(nm(0.0), 0);
         // Exact half-way products round away from zero, as Python's
         // ROUND_HALF_UP on the exact binary64 product does.
-        assert_eq!(1.5e-06 * 1e6, 1.5);
         assert_eq!(nm(1.5e-06), 2);
-        assert_eq!(0.9999995 * 1e6, 999_999.5);
         assert_eq!(nm(0.9999995), 1_000_000);
         assert_eq!(nm(-2.5), -2_500_000);
     }

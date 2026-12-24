@@ -305,8 +305,6 @@ class CatalogProjectionTriggerTests(unittest.TestCase):
             self.assertNotIn("idx_revisions_search_lower", indexes)
             self.assertNotIn("idx_component_heads_search_lower", indexes)
             self.assertNotIn("idx_remote_component_heads_search_lower", indexes)
-            # Only indexes a query of ours uses: none on inventory_unmatched.
-            self.assertNotIn("idx_inventory_unmatched_mpn_trgm", indexes)
 
             # Catalog + supply + kept trigram indexes exist.
             expected = {

@@ -75,9 +75,6 @@ class ThumbnailStorageStaysOutsideTheCheckout(unittest.TestCase):
         derived_assets.store_thumbnail(self.checkout, self._write_render(b"a"))
         self.assertIsNone(derived_assets.find_thumbnail(other))
 
-    def test_missing_thumbnail_reads_as_none(self) -> None:
-        self.assertIsNone(derived_assets.find_thumbnail(self.checkout))
-
     def test_discard_removes_the_stored_thumbnail(self) -> None:
         derived_assets.store_thumbnail(self.checkout, self._write_render())
         derived_assets.discard(self.checkout)

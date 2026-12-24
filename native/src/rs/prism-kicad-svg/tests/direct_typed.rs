@@ -90,24 +90,6 @@ fn direct_typed_footprint_and_symbol_render_without_transport_reencoding() {
 }
 
 #[test]
-fn the_same_validated_context_overrides_both_direct_families() {
-    let footprint = first_document("footprint_plotter_a0_vectors.json");
-    let footprint: FootprintPlotDocumentA0 =
-        serde_json::from_value(footprint).expect("typed footprint");
-    let symbol = first_document("symbol_plotter_a0_vectors.json");
-    let symbol: SymbolPlotDocumentA0 = serde_json::from_value(symbol).expect("typed symbol");
-    let accent = SvgColor::parse("#12ab34ff").unwrap();
-    let context = accent_context(&accent);
-    let footprint_svg =
-        render_footprint_svg(&footprint, VIEWPORT, &context, SvgRenderLimits::default())
-            .expect("themed footprint");
-    let symbol_svg = render_symbol_svg(&symbol, VIEWPORT, &context, SvgRenderLimits::default())
-        .expect("themed symbol");
-    assert!(footprint_svg.svg.contains("#12AB34"));
-    assert!(symbol_svg.svg.contains("#12AB34"));
-}
-
-#[test]
 fn one_validated_context_overrides_all_four_direct_families() {
     let footprint: FootprintPlotDocumentA0 =
         serde_json::from_value(first_document("footprint_plotter_a0_vectors.json"))

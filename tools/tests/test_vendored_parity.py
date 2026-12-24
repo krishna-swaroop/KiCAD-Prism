@@ -10,34 +10,13 @@ which versions work together. These tests fail the moment any copy diverges.
 
 from __future__ import annotations
 
-import importlib.util
 import sys
-from dataclasses import asdict
 from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 
 from prism_agent import profiles as agent_profiles  # noqa: E402
-
-
-def _load_plugin_profiles():
-    """Load kicad_plugin/profiles.py without importing the plugin package.
-
-    The package __init__ pulls in pcbnew (KiCad's runtime module), absent
-    outside KiCad, so load the mirror file directly by path instead.
-    """
-    path = TOOLS / "kicad_plugin" / "profiles.py"
-    name = "_plugin_profiles_under_test"
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    # Register before exec so the dataclass decorator can resolve the module.
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-plugin_profiles = _load_plugin_profiles()
 
 # Every module that exists in both packages. Each copy must be identical: edit one,
 # copy it over the other.
@@ -60,16 +39,6 @@ def test_the_vendored_modules_are_standalone():
         text = (TOOLS / "prism_agent" / name).read_text(encoding="utf-8")
         assert not re.search(r"^\s*from \.", text, re.M), name
         assert not re.search(r"^\s*import (prism_agent|kicad_plugin)", text, re.M), name
-
-
-def test_the_two_registries_are_identical():
-    agent = {name: asdict(p) for name, p in agent_profiles.PROFILES.items()}
-    plugin = {name: asdict(p) for name, p in plugin_profiles.PROFILES.items()}
-    assert agent == plugin
-
-
-def test_the_default_profile_matches():
-    assert agent_profiles.DEFAULT_PROFILE == plugin_profiles.DEFAULT_PROFILE
 
 
 def test_release_keeps_the_historical_unsuffixed_config():

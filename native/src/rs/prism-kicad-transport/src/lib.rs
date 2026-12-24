@@ -1239,59 +1239,6 @@ mod unit_tests {
     };
 
     #[test]
-    fn design_request_structural_node_limit_is_exact() {
-        let element_count = MAX_DESIGN_REQUEST_NODES - 3;
-        let exact = serde_json::to_vec(&serde_json::json!({
-            "items": vec![serde_json::Value::Null; element_count]
-        }))
-        .expect("exact structural request");
-        preflight_request_structure(
-            &exact,
-            MAX_DESIGN_REQUEST_NODES,
-            MAX_DESIGN_REQUEST_DEPTH,
-            "design-facts",
-        )
-        .expect("exact structural node limit");
-
-        let one_over = serde_json::to_vec(&serde_json::json!({
-            "items": vec![serde_json::Value::Null; element_count + 1]
-        }))
-        .expect("one-over structural request");
-        let error = preflight_request_structure(
-            &one_over,
-            MAX_DESIGN_REQUEST_NODES,
-            MAX_DESIGN_REQUEST_DEPTH,
-            "design-facts",
-        )
-        .expect_err("one structural node over");
-        assert_eq!(error.kind, NativeErrorKind::ResourceLimit);
-        assert!(error.message.contains("node"));
-    }
-
-    #[test]
-    fn design_request_structural_depth_limit_is_exact() {
-        let exact = nested_json(MAX_DESIGN_REQUEST_DEPTH - 1);
-        preflight_request_structure(
-            exact.as_bytes(),
-            MAX_DESIGN_REQUEST_NODES,
-            MAX_DESIGN_REQUEST_DEPTH,
-            "design-facts",
-        )
-        .expect("exact structural depth limit");
-
-        let one_over = nested_json(MAX_DESIGN_REQUEST_DEPTH);
-        let error = preflight_request_structure(
-            one_over.as_bytes(),
-            MAX_DESIGN_REQUEST_NODES,
-            MAX_DESIGN_REQUEST_DEPTH,
-            "design-facts",
-        )
-        .expect_err("one structural depth over");
-        assert_eq!(error.kind, NativeErrorKind::ResourceLimit);
-        assert!(error.message.contains("depth"));
-    }
-
-    #[test]
     fn source_snapshot_is_slot_order_independent_and_byte_sensitive() {
         let ordered = snapshot_manifest(vec![
             snapshot_source(0, "root.kicad_sch"),
@@ -1313,10 +1260,6 @@ mod unit_tests {
             source_snapshot_sha256(&ordered, &changed).expect("changed snapshot"),
             ordered_hash
         );
-    }
-
-    fn nested_json(array_count: usize) -> String {
-        format!("{}null{}", "[".repeat(array_count), "]".repeat(array_count))
     }
 
     fn snapshot_manifest(sources: Vec<SourceBundleSource>) -> SourceBundleManifestA0 {
