@@ -622,7 +622,7 @@ credentials are encrypted with `TRACKER_CREDENTIAL_ROOT_KEY`
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `PRISM_SYSTEMS_ENABLED` | `false` | System Builder: Workspace → Systems, its API and MCP tools. It is still being built. Its database tables are always created, and stay empty while it is off. |
+| `PRISM_SYSTEMS_ENABLED` | `false` | [System Builder](/KiCAD-Prism/use/system-builder/): Workspace → Systems, its API and MCP tools. It is still being built. Its database tables are always created, and stay empty while it is off. |
 
 ## Remote symbols and KiCad
 

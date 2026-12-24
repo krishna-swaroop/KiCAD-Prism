@@ -1,0 +1,132 @@
+---
+title: Design a harness
+description: Wire the links of a system, choose housings, contacts, twists and coverings, lay out the bundles with their lengths, and download what the workshop needs to build it.
+sidebar:
+  order: 13
+---
+
+A harness carries one or more links of a [system](/KiCAD-Prism/use/system-builder/).
+You design every wire in it, lay out its bundles, and download the drawings and
+lists needed to build and test it.
+
+The **Harness** tab has three views of the same harness:
+
+| View | Use it to |
+| --- | --- |
+| **Wiring** | connect pins, and choose housings, contacts, colors, twists and cables |
+| **Layout** | decide where bundles branch, how long they are and what covers them |
+| **Parts** | see everything to buy or cut, with quantities |
+
+## Create a harness
+
+1. On the system's **Sheet**, select the links the harness will carry. Hold
+   <kbd>Shift</kbd> to select more than one.
+2. Select **Create harness**, or **Create from 2 links** when several are selected.
+   The harness opens in **Wiring**, with a card for each connector.
+3. Enter a name for it in the side panel.
+
+You can also select **New harness** in the **Harness** tab, then tick links from the sheet
+or choose the connectors to join.
+
+The bars in the side panel show what is left to do: pins wired, housings, contacts and
+lengths. Select a bar to go to the first thing missing.
+
+## Wire it
+
+![The Wiring view: tables of pins for each connector, four straight wires to the fan, and a cable with one twisted pair to the temperature sensor](../../../assets/screenshots/harness-wiring.jpg)
+
+**Autowire** lists the wires that the links ask for. Check the list, then add them.
+To add a wire yourself, drag from one pin to another, or choose a connector under **To**
+and a pin under **Pin** in the connector's table.
+
+Then set the details:
+
+- **Housing and contacts.** Prism offers the mating parts the catalog or the device
+  lists. You can also search the catalog or enter a part number.
+- **Gauge and wire part.** Set them once under **Wire defaults**. A wire can have its
+  own.
+- **Color.** Select **Table** (<kbd>D</kbd>) to edit wires in rows.
+- **Twist.** Select two or more wires, then **Twist**.
+- **Cable.** Select the wires that are its cores, then **Cable**. A cable can have a
+  shield.
+- **Splice, resistor or diode.** Select a wire, open **Insert** and choose one.
+
+To select several wires, hold <kbd>Shift</kbd> or drag a box round them.
+
+## Lay it out
+
+Open **Layout**. If the wires have no bundles yet, **Route wires** draws a
+plain bundle between the connectors for you to change.
+
+- **Branch:** select **Branch** (<kbd>J</kbd>) and click a bundle where wires leave it.
+- **Bundle:** select **Bundle** (<kbd>B</kbd>), then click the two ends to join.
+- **Merge and split:** select two or more bundles and choose **Merge** to run them
+  together as one trunk. Select the trunk and choose **Split** to take it apart again.
+- **Cover:** select a bundle, open **Cover** and choose braid, heat-shrink, sleeve, tape
+  or a boot.
+- **Length:** enter each bundle's length in the side panel.
+
+Prism adds up the bundles each wire goes through to get its length. It does not choose
+the route or the lengths for you.
+
+Turn on **To scale** to draw every bundle at its real length on a grid, for use as a
+formboard. **Print 1:1** makes a PDF at full size, on A4 or A3 sheets to tape together
+or as one large sheet. Print it at 100%, without scaling to fit the page.
+
+![Layout with To scale on: rulers in millimeters, a braided trunk 180 mm long, and a branch at each end to two connectors](../../../assets/screenshots/harness-to-scale.jpg)
+
+## Break a harness at a patch connector
+
+A patch connector lets a harness come apart, for example where it passes through a
+panel or where two sections are assembled separately.
+
+1. In **Layout**, select **Patch connector** (<kbd>P</kbd>) and click the bundle.
+2. In the side panel, choose its **Kind** and **Mounting**, and the number of pins.
+3. Choose the housing and contacts of each half.
+
+The two halves become separate harnesses, each with its own drawing and parts. The
+links and traces still go through from end to end. Several harnesses can meet at one
+patch connector.
+
+## See the path in 3D
+
+The [**3D**](/KiCAD-Prism/use/system-builder/#see-it-in-3d) tab draws the harness
+between the connectors. Until a path comes from CAD, it is an estimate: it leaves each
+connector the right way and goes round boards in between, but it knows nothing about
+tall parts or the enclosure. Don't take lengths from it.
+
+To get real lengths, shape the harness in CAD beside Prism:
+
+```bash
+prism systems link <system> <harness>
+```
+
+Prism draws the harness in the open SolidCraft design. Drag its curves to where the
+harness should run, then accept the measured lengths in **Layout**. If a bundle passes
+through a board, Prism adds a warning to it.
+
+## Build it
+
+Open **Download** and choose what you need:
+
+| Download | What it is for |
+| --- | --- |
+| **Drawing** (PDF) | the layout, wire list, connector tables and parts on one drawing |
+| **Wire list** (CSV) | cutting wires: both ends, gauge, color and length |
+| **Connector tables** (CSV) | which wire goes in which cavity |
+| **BOM** (CSV) | ordering parts |
+| **Mating list** (CSV) | which connector plugs into which when the system is assembled |
+| **Continuity checklist** (PDF, CSV) | testing the finished harness pin by pin |
+| **Labels** | labels with a QR code for connectors, bundles and wire ends |
+
+The menu offers the last exported revision, and a **Draft** when there are later
+changes. Build from a revision, so that everyone works from the same version.
+
+**Parts** shows what still has no part number. The drawing and lists download without
+them.
+
+To cut every wire a little longer, select **+** beside **Wire defaults** and add **Extra
+per end**. You can add a **Bend radius** there too. It is printed on the drawing, but Prism
+does not check the harness against it.
+
+Prism does not apply a workmanship standard such as IPC/WHMA-A-620.

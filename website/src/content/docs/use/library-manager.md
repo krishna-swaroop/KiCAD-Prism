@@ -102,7 +102,7 @@ number or SAP code. A 3D model keeps the source's alignment. It starts in
 
 A device is a unit you buy whole, such as a power supply or a motor. It has no
 symbol or footprint. Its maker's interface control document (ICD) says which
-connectors it has, and a system in the System Builder uses that to wire it.
+connectors it has, and a [system](/KiCAD-Prism/use/system-builder/) uses that to wire it.
 
 1. Open **Devices** and select **New**. Enter the manufacturer, part number and a
    description, then select **Create**.
