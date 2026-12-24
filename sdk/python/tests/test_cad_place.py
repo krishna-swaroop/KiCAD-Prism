@@ -333,8 +333,13 @@ class PlacementTests(unittest.TestCase):
 
     def test_what_a_cut_off_link_left_half_in_is_not_someones_part(self) -> None:
         self.stopped(lambda: self.placement.apply(scene(item("a"))), answers=False)
-        self.cad.into = 0
+        self.assertTrue(self.cad.into)
         again = self.link()
+        self.assertEqual((again.busy(), self.cad.into), (False, 0))
+        # Someone who opens it later is left in it.
+        self.cad.into = max(self.cad.components)
+        self.assertTrue(again.busy())
+        self.cad.into = 0
         self.assertEqual(again.apply(scene(item("a"))), ["A was left half done; delete it in SolidCraft", "added A"])
         self.assertEqual(again.apply(scene(item("a"))), [])
         self.assertEqual((set(self.places(again)), self.uploads), ({"a"}, []))

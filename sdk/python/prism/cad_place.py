@@ -23,6 +23,8 @@ from typing import Any, Callable, Iterable, Mapping
 from .solidcraft import SolidCraft, SolidCraftError
 
 SYSTEM, ITEMS, SOURCE, INSIDE = "prism.system", "prism.items", "prism.source", "prism.inside"
+#: Set on a component while Prism has it open to bring something in.
+FILLING = "prism.filling"
 #: The source of a component Prism is still filling.
 UNFINISHED = "unfinished"
 #: How long a design must hold still before its own parts are read again.
@@ -70,8 +72,20 @@ class Placement:
     def busy(self) -> bool:
         """Whether someone is in a sketch, a component or another design, where a change would get in their way or land."""
         active = any(d["document_id"] == self.document and d.get("active") for d in self.cad.designs())
-        return (not active or self.cad.inspect(self.document, sketches=False).get("active_sketch") is not None
-                or bool(self._run("component.list").get("active")))
+        if not active or self.cad.inspect(self.document, sketches=False).get("active_sketch") is not None:
+            return True
+        design = self._run("component.list")
+        if not (into := design.get("active")):
+            return False
+        # A link that was cut off leaves open what it was filling, which nobody else would know to close.
+        within = {c["id"]: next((o.get("parent") for o in c["occurrences"]), 0) for c in design["components"]}
+        while into:
+            if (self._run("component.metadata", component=into).get("properties") or {}).get(FILLING):
+                self._run("component.activate", component=0)
+                self._run("component.metadata.set", component=into, properties={FILLING: ""})
+                return False
+            into = within.get(into)
+        return True
 
     # -- the design ------------------------------------------------------
 
@@ -118,8 +132,8 @@ class Placement:
         """Where the design has each part Prism put there, by its id in the system."""
         return {item: placed["pose"] for item, placed in self._placed(self._components()).items()}
 
-    def _tag(self, component: int, ids: Mapping[str, str], source: str | None, inside: Iterable[int] = ()) -> None:
-        tags = {SYSTEM: self.system, ITEMS: json.dumps(ids),
+    def _tag(self, component: int, ids: Mapping[str, str], source: str | None, inside: Iterable[int] = (), *, filling: bool = False) -> None:
+        tags = {SYSTEM: self.system, ITEMS: json.dumps(ids), FILLING: "1" if filling else "",
                 **({SOURCE: source, INSIDE: json.dumps([*inside])} if source is not None else {})}
         self._run("component.metadata.set", component=component, properties=tags)
         self._tags[component] = {**self._tags.get(component, {}), **tags}
@@ -279,7 +293,7 @@ class Placement:
         try:
             made = self._run("component.create", name=item["name"], grounded=False, activate=True)
             # If the link is cut off now, this is not to be taken for someone's own part.
-            self._tag(made["component"], {}, UNFINISHED)
+            self._tag(made["component"], {}, UNFINISHED, filling=True)
             inside = self._fill(item, items, made["component"])
             self._run("component.activate", component=0)
             self._move(made["occurrence"], pose)
@@ -302,12 +316,14 @@ class Placement:
             return {c["component"] for c in self._components()[number]["children"]}
 
         before = held()
+        self._tag(number, there["ids"], there["source"], there["inside"], filling=True)
         self._run("component.activate", component=number)
         try:
             inside = self._fill(item, items, number)
         except BaseException:
             self._undo("component.activate", component=0)
             try:
+                self._tag(number, there["ids"], there["source"], there["inside"])
                 for component in held() - before:
                     self._undo("component.delete", component=component)
             except SolidCraftError:
