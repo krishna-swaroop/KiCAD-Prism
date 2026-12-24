@@ -85,10 +85,13 @@ The **Board display** panel on the left of the **PCB** tab has two parts.
 
 **Objects & filters**
 
+- **Colour by** colours copper by **Layer** or by **Net**. By net, each net
+  keeps its colour across revisions, ground is grey, and copper below the
+  front visible layer is dimmed.
 - **Object opacity** sliders for **Tracks**, **Vias**, **Pads** and **Zones**.
 - **Visibility filters** for **References**, **Values**, **Footprint text**,
   **Hidden text**, **Pad numbers**, **Net names on pads** and **Net names on
-  tracks & vias**.
+  tracks & vias**. **Values** and **Hidden text** start off.
 - **Highlight connected track** emphasizes the copper connected to what you
   select.
 
@@ -265,12 +268,28 @@ moment, because the board view loads the first time inset mode turns on.
 The **3D** tab shows the assembled board. The bare board can appear before
 the parts; a badge at the top shows the loading stage until everything is in.
 
-- Drag to orbit, and use the wheel to zoom.
-- **3D** and **2D** switch between the model and a flat layer view.
+- Drag to orbit, and use the wheel to zoom. Drag with the right button, or
+  with `Shift`, to pan. A crosshair marks the centre of the view while you pan
+  and the point you turn around while you orbit.
+- The **Fit** button below the axis gizmo, `Home`, or a double-click on empty
+  space brings the whole board back into view.
+- **3D** and **2D** switch between the model and a flat layer view. 2D arranges
+  the visible layers in the grid that shows them largest.
+- **Orbit sensitivity** in **Settings** sets how fast the view turns. Panning
+  always follows the pointer.
 - **Layers** has **Stackup separation**, to pull the layers apart, a **Layer
   preset**, and a visibility toggle per copper layer.
-- **Settings** turns **Board substrate**, **Components**, **Model
-  placeholders** and **Realistic colours** on or off.
+- **Settings** turns **Board substrate**, **Vias**, **Components**, **Model
+  placeholders** and **Realistic colours** on or off. With **Vias** off, a
+  highlighted net keeps its own.
+- **Board appearance** in **Settings** shows the board in another **Solder
+  mask**, **Silkscreen** or **Finish**. The first choice in each list
+  is the board's own value from its KiCad stackup. The finish covers the outer
+  copper, and shows while **Realistic colours** is on. The preview is for your
+  view only: the board file never changes, and it ends when you press
+  **Reset**, reload the page or open another project or revision.
+- While only some copper layers are visible, the board body steps aside. Turn
+  **Board substrate** on to keep it.
 - Right-click a part and choose **Hide** or **Show only**. **Show all** puts
   every part back.
 - **Show DNP** shows the parts marked do-not-populate, which the 3D view hides
@@ -286,7 +305,8 @@ Highlighted nets are emphasized in 3D as well, as an X-ray of the board:
 
 A selected part keeps its colours and gets an outline. With a net selected:
 
-- **Net layers** shows only the layers that net uses.
+- **Net layers** shows only the layers that net runs on. Clearing the
+  selection brings the others back, unless you changed the layers since.
 - **Isolate**, or `I`, hides everything except that net.
 
 ![ThunderScope in the 3D tab with /ADC/D4B_P lit in X-ray: the net in blue on Inner 3, the board's copper faint around it, and the ADC and FPGA it connects as see-through shells](../../../assets/screenshots/net-xray-3d.jpg)

@@ -46,6 +46,12 @@
     "find_part_alternatives": {
       "bytes": 9600
     },
+    "get_3d_model_diagnostics": {
+      "bytes": 8800
+    },
+    "get_board_summary": {
+      "bytes": 9100
+    },
     "get_bom": {
       "bytes": 8800
     },
@@ -76,6 +82,9 @@
     "get_components": {
       "bytes": 8800
     },
+    "get_design_checks": {
+      "bytes": 8900
+    },
     "get_event_and_webhook_health": {
       "bytes": 4600
     },
@@ -89,7 +98,7 @@
       "bytes": 6500
     },
     "get_net": {
-      "bytes": 3200
+      "bytes": 3450
     },
     "get_nets": {
       "bytes": 5700
@@ -127,6 +136,12 @@
     "import_repository": {
       "bytes": 4000
     },
+    "inspect_planes": {
+      "bytes": 6700
+    },
+    "layout_digest": {
+      "bytes": 2550
+    },
     "list_catalog_fields": {
       "bytes": 8500
     },
@@ -138,6 +153,9 @@
     },
     "list_comments": {
       "bytes": 8700
+    },
+    "list_pins": {
+      "bytes": 8900
     },
     "list_recent_requests": {
       "bytes": 8750
@@ -154,11 +172,20 @@
     "list_systems": {
       "bytes": 1350
     },
+    "measure_layout": {
+      "bytes": 6750
+    },
     "move_catalog_component": {
       "bytes": 12450
     },
     "pi_findings": {
       "bytes": 3700
+    },
+    "pi_list_runs": {
+      "bytes": 5350
+    },
+    "pi_list_setups": {
+      "bytes": 2900
     },
     "pi_power_tree": {
       "bytes": 1700
@@ -184,6 +211,9 @@
     "remove_catalog_representation": {
       "bytes": 13050
     },
+    "render_copper": {
+      "bytes": 4750
+    },
     "render_view": {
       "bytes": 1550
     },
@@ -204,6 +234,9 @@
     },
     "reuse_catalog_asset": {
       "bytes": 12950
+    },
+    "run_design_checks": {
+      "bytes": 5700
     },
     "search_catalog": {
       "bytes": 8700
@@ -241,6 +274,9 @@
     "trace_system_net": {
       "bytes": 6900
     },
+    "trace_route": {
+      "bytes": 2300
+    },
     "update_catalog_component": {
       "bytes": 12400
     },
@@ -262,16 +298,16 @@
   },
   "tools_list": {
     "admin": {
-      "bytes": 53400
+      "bytes": 63550
     },
     "admin_ops": {
-      "bytes": 60900
+      "bytes": 70700
     },
     "oauth_viewer": {
-      "bytes": 24550
+      "bytes": 35900
     },
     "pat": {
-      "bytes": 21500
+      "bytes": 32950
     }
   }
 }

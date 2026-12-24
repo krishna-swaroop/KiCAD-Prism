@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from app.services import kicad_libraries
+from app.services import kicad_libraries, model_files
 from app.services.design_bundle import cli, jobs, reuse, rows, stage_models, store
 from app.services.design_bundle.archive import Archive
 from app.services.design_bundle.manifest import Readiness, readiness
@@ -68,6 +70,11 @@ class OpenedRevision:
         if self.aliased and self.revision_key:
             rows.touch_alias(self.project_id, self.revision_key, self.generator_digest)
         return self.archive
+
+    def archive_file(self) -> Path:
+        """The stored archive itself, for a program that reads the bundle format; this counts as a read."""
+
+        return self._need().path
 
     def read(self, path: str) -> bytes:
         """A member's bytes, checked for size, SHA-256 and schema (§9 steps 6-7)."""
@@ -185,14 +192,153 @@ _unaffected: dict[tuple[str, str], None] = {}
 _UNAFFECTED_LIMIT = 2048
 
 
-def models_outdated(opened: OpenedRevision, *, snapshot: kicad_libraries.Snapshot | None = None) -> bool:
+_references: OrderedDict[str, model_files.References] = OrderedDict()
+_REFERENCES_KEPT = 256
+_references_lock = threading.Lock()
+#: A status read's looks at the model files: bounded in time, and shared between polls.
+_looks = model_files.Paced()
+
+
+def _model_references(archive: Archive) -> model_files.References:
+    """The archive's model paths, parsed out of its placements once."""
+
+    with _references_lock:
+        found = _references.get(archive.manifest_sha256)
+        if found is not None:
+            _references.move_to_end(archive.manifest_sha256)
+            return found
+    found = stage_models.model_references(archive)
+    with _references_lock:
+        _references[archive.manifest_sha256] = found
+        while len(_references) > _REFERENCES_KEPT:
+            _references.popitem(last=False)
+    return found
+
+
+@dataclass(frozen=True)
+class _Files:
+    """The model files as they are now, and whether they differ from what the parts were exported with."""
+
+    digests: Mapping[str, str]
+    changed: bool
+
+
+def _files_now(
+    opened: OpenedRevision, recorded: Mapping[str, Any], taken: kicad_libraries.Snapshot, *, wait: bool
+) -> _Files | None:
+    """The files behind the board's variables whose folders can change in place; ``None`` when not known now.
+
+    A board whose variables all point at git libraries costs nothing here.
+    ``wait`` looks directly, for a caller with time (the backfill); otherwise a
+    slow mount is given one second and "not known" leaves the parts as they are.
+    """
+
+    archive = opened.archive
+    stored_as = opened.archive_revision_key or opened.revision_key
+    folders = {name: str(folder) for name in recorded["variables"] if (folder := taken.live_folder(name)) is not None}
+    if archive is None or stored_as is None or not folders:
+        return _Files({}, False)
+
+    def work() -> _Files | None:
+        try:
+            found = model_files.look(_model_references(archive), taken, strict=True)
+        except model_files.Unreadable as error:
+            logger.info("design bundle %s: could not look at its model files: %s", opened.bundle_key, error)
+            return None
+        before = recorded.get("files")
+        if isinstance(before, dict):
+            return _Files(found.digests, dict(found.digests) != before)
+        # Exported before files were recorded. Judged by what the record does say, so an upgrade
+        # refreshes only the boards whose parts can be seen to be old.
+        exported = store.models_recorded_at(opened.project_id, stored_as, opened.generator_digest)
+        changed = exported is not None and found.newest > exported
+        if not changed:
+            live = {name: count for name, count in stage_models.missing_models(archive, taken).items() if name in folders}
+            changed = live != {name: int(n) for name, n in (recorded.get("missing") or {}).items() if name in folders}
+        return _Files(found.digests, changed)
+
+    # The record is in the key, so an answer from before a refresh is not held against the refresh's record.
+    key = (opened.project_id, archive.manifest_sha256, model_files.tag(recorded), tuple(sorted(folders.items())))
+    if not wait:
+        return _looks.get(key, work)
+    answer = work()
+    _looks.put(key, answer)
+    return answer
+
+
+def model_digests(opened: OpenedRevision) -> dict[str, str]:
+    """The files behind the board's variables whose folders can change in place, for the key of a picture of it.
+
+    Takes at most the second a status read does. When the files are not known
+    now, they are the ones the parts were exported with, so a mount that is
+    away keeps the pictures already drawn. Empty when no bundle is stored yet.
+    """
+
+    archive = opened.archive
+    if archive is None:
+        return {}
+    taken = kicad_libraries.current()
+    found = _model_references(archive)
+    named = {name for names in found.paths.values() for name in names}
+    folders = {name: str(folder) for name in named if (folder := taken.live_folder(name)) is not None}
+    if not folders:
+        return {}
+
+    def work() -> dict[str, str] | None:
+        try:
+            return dict(model_files.look(found, taken, strict=True).digests)
+        except model_files.Unreadable as error:
+            logger.info("design bundle %s: could not look at its model files: %s", opened.bundle_key, error)
+            return None
+
+    now = _looks.get(("digests", archive.manifest_sha256, tuple(sorted(folders.items()))), work)
+    if now is not None:
+        return now
+    stored_as = opened.archive_revision_key or opened.revision_key
+    recorded = store.read_models_record(opened.project_id, stored_as, opened.generator_digest) if stored_as else None
+    return dict((recorded or {}).get("files") or {})
+
+
+def watches_files(opened: OpenedRevision, taken: kicad_libraries.Snapshot) -> bool:
+    """Whether the bundle's parts can go out of date without any binding changing."""
+
+    stored_as = opened.archive_revision_key or opened.revision_key
+    recorded = store.read_models_record(opened.project_id, stored_as, opened.generator_digest) if stored_as else None
+    return recorded is not None and any(taken.may_change(name) for name in recorded["variables"])
+
+
+def adopt_files(opened: OpenedRevision, taken: kicad_libraries.Snapshot) -> None:
+    """Add the files as they are to a record from before files were recorded, when nothing says they changed.
+
+    The backfill does this on the worker, which is the side that exports, so later
+    changes are compared exactly and no board is rebuilt only to learn its files.
+    """
+
+    stored_as = opened.archive_revision_key or opened.revision_key
+    if stored_as is None or opened.job_active:
+        return
+    recorded = store.read_models_record(opened.project_id, stored_as, opened.generator_digest)
+    if recorded is None or "files" in recorded or taken.fingerprints(recorded["variables"]) != recorded["variables"]:
+        return
+    now = _files_now(opened, recorded, taken, wait=False)  # what ``models_outdated`` just saw
+    if now is not None and not now.changed:
+        store.write_models_record(
+            opened.project_id, stored_as, opened.generator_digest, {**recorded, "files": dict(now.digests)}
+        )
+
+
+def models_outdated(
+    opened: OpenedRevision, *, snapshot: kicad_libraries.Snapshot | None = None, wait: bool = False
+) -> bool:
     """Whether the stored component GLB was exported with other libraries than are bound now.
 
     A board's models resolve through KiCad path variables bound to libraries
     fetched at runtime, and a bundle is otherwise never rebuilt. A bundle
     records, for the variables its board uses, what each pointed at when its
     models were exported (``store.write_models_record``); it is outdated when
-    any of those differs now. Only the variables the board uses count, so a
+    any of those differs now, or when the model files behind one whose folder
+    can change in place do (``_files_now``, which ``wait`` lets take its time).
+    Only the variables the board uses count, so a
     library its board does not use changes nothing. A bundle with no record
     predates this: it is outdated only if a variable its placements name is
     bound now, which is read from the archive once per set of bindings. A
@@ -209,7 +355,12 @@ def models_outdated(opened: OpenedRevision, *, snapshot: kicad_libraries.Snapsho
     recorded = store.read_models_record(opened.project_id, stored_as, opened.generator_digest)
     if recorded is not None:
         wanted = taken.fingerprints(recorded["variables"])
-        return wanted != recorded["variables"] and not _refresh_futile(opened, wanted, recorded["variables"])
+        if wanted != recorded["variables"]:
+            return not _refresh_futile(opened, wanted, recorded["variables"])
+        files = _files_now(opened, recorded, taken, wait=wait)
+        if files is None or not files.changed:
+            return False
+        return not _refresh_futile(opened, wanted, recorded["variables"], files=files.digests)
     if not taken.bindings:
         return False
     memo = (archive.manifest_sha256, "|".join(sorted(f"{n}={b.fingerprint}" for n, b in taken.bindings.items())))
@@ -227,9 +378,18 @@ def models_outdated(opened: OpenedRevision, *, snapshot: kicad_libraries.Snapsho
 _futile_warned: set[tuple[str, str]] = set()
 #: How long a futile refresh holds: past it one more is tried, so a mount fixed on the worker is picked up.
 FUTILE_FOR = timedelta(hours=1)
+#: Changed files refresh a bundle at most this often: a copy in progress, or a mount whose times never
+#: settle, would otherwise queue an export on every read.
+FILES_REFRESH_EVERY = timedelta(minutes=10)
 
 
-def _refresh_futile(opened: OpenedRevision, wanted: Mapping[str, str | None], recorded: Mapping[str, Any]) -> bool:
+def _refresh_futile(
+    opened: OpenedRevision,
+    wanted: Mapping[str, str | None],
+    recorded: Mapping[str, Any],
+    *,
+    files: Mapping[str, str] | None = None,
+) -> bool:
     """Whether the bundle's last job was a refresh that completed for exactly these bindings and still recorded others.
 
     The worker records what it bound; this process compares what it binds. When
@@ -237,6 +397,8 @@ def _refresh_futile(opened: OpenedRevision, wanted: Mapping[str, str | None], re
     container only), another refresh would record the same and every status read
     would queue one. It is futile until the bindings change again, or for
     ``FUTILE_FOR`` after it ended: the worker's side may be what gets fixed.
+    ``files`` is given when only the model files differ; other files than the
+    last refresh was queued for wait ``FILES_REFRESH_EVERY``.
     """
 
     bundle = rows.get_bundle(opened.project_id, opened.bundle_key) if opened.bundle_key else None
@@ -247,17 +409,24 @@ def _refresh_futile(opened: OpenedRevision, wanted: Mapping[str, str | None], re
     if payload.get("models_wanted") != dict(wanted):
         return False
     ended = job.get("ended_at")
-    if ended is None or datetime.now(timezone.utc) - ended >= FUTILE_FOR:
+    if ended is None:
+        return False
+    since = datetime.now(timezone.utc) - ended
+    if files is not None and payload.get("files_wanted") != dict(files):
+        return since < FILES_REFRESH_EVERY
+    if since >= FUTILE_FOR:
         return False
     key = (opened.project_id, str(opened.bundle_key))
     if key not in _futile_warned:
         if len(_futile_warned) >= _UNAFFECTED_LIMIT:
             _futile_warned.clear()
         _futile_warned.add(key)
-        differs = sorted(name for name in wanted if wanted[name] != recorded.get(name))
+        differs = sorted(files) if files is not None else sorted(
+            name for name in wanted if wanted[name] != recorded.get(name)
+        )
         logger.warning(
-            "design bundle %s: the worker binds %s differently from this process after a refresh; "
-            "is every library mounted in both containers?", opened.bundle_key, ", ".join(differs),
+            "design bundle %s: the worker sees %s differently from this process after a refresh; "
+            "is every library mounted in both containers, from the same folder?", opened.bundle_key, ", ".join(differs),
         )
     return True
 
@@ -285,7 +454,10 @@ def refresh_models(
     recorded = store.read_models_record(opened.project_id, stored_as, opened.generator_digest) if stored_as else None
     # What this process binds for the board's variables: a refresh that completes and still records
     # otherwise is not queued again for the same bindings (``_refresh_futile``).
-    wanted = kicad_libraries.current().fingerprints(recorded["variables"]) if recorded is not None else {}
+    taken = kicad_libraries.current()
+    wanted = taken.fingerprints(recorded["variables"]) if recorded is not None else {}
+    # The look ``models_outdated`` just took, from its short cache.
+    files = _files_now(opened, recorded, taken, wait=False) if recorded is not None else None
     try:
         return jobs.start_design_bundle_job(
             opened.project_id,
@@ -295,6 +467,8 @@ def refresh_models(
             head=head,
             refresh_models=True,
             models_wanted=wanted,
+            files_wanted=files.digests if files is not None else None,
+            models_before=model_files.tag(recorded),
         )
     except cli.CliUnavailable:
         return None

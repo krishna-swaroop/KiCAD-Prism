@@ -299,6 +299,7 @@ def start_design_compare_job(
     *,
     include_unchanged: bool = False,
     requested_by: str = "",
+    semantic_only: bool = False,
 ) -> str:
     row = workspace.get_project_by_id(project_id)
     if not row:
@@ -317,6 +318,9 @@ def start_design_compare_job(
         "generator": design_bundle_cli.generator().digest,
         "engine": design_bundle_cli.binary_digest(),
     }
+    if semantic_only:
+        # Only when set, so the key of every other comparison is the one it had.
+        identity["semanticOnly"] = True
     artifact_key = hashlib.sha256(
         json.dumps(identity, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
@@ -330,6 +334,8 @@ def start_design_compare_job(
         "pipeline": design_compare_bundle_path.PIPELINE,
         "requested_by": requested_by,
     }
+    if semantic_only:
+        payload["semantic_only"] = True
     queued = DESIGN_COMPARE.enqueue(
         payload,
         subject=JobSubject.of_project(row, project_id),

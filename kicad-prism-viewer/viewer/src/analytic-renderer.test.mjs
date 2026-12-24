@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { AnalyticRenderer, BARREL_LOD_INTERACTIVE_CSS_PX, BARREL_LOD_RADIUS_CSS_PX, FieldTextureCache, WALL_MIN_PIXELS, bucketBarrels, bucketEdgeRange, bucketFanBatch, bucketShapeRange, dilateClip, unionRect, viewEye, withStackupLooks } from "./analytic-renderer.js";
+import { AnalyticRenderer, BARREL_LOD_INTERACTIVE_CSS_PX, BARREL_LOD_RADIUS_CSS_PX, FieldTextureCache, WALL_MIN_PIXELS, bucketBarrels, bucketEdgeRange, bucketFanBatch, bucketShapeRange, conductorMask, dilateClip, unionRect, viewEye, withStackupLooks } from "./analytic-renderer.js";
 import { lookAt, mat4Multiply, orthographic, perspective } from "./math.js";
-import { ANALYTIC_SHADER, STENCIL_STEPS } from "./analytic-shaders.js";
+import { ANALYTIC_BARREL_SHADER, ANALYTIC_SHADER, BARREL_VIA, BARREL_VIEW_BYTES, STENCIL_STEPS } from "./analytic-shaders.js";
 
 // WebGPU stencil semantics on one 8-bit value.
 function stencilTest(face, reference, stored, readMask) {
@@ -351,13 +351,27 @@ test("silkscreen never prints in a mask opening", () => {
 });
 
 test("the stackup's mask and paste fill in when no mesh layer gives them", () => {
-  const stackup = { soldermask: { front: [0.05, 0.05, 0.05, 0.85], back: [0.05, 0.05, 0.05, 0.85] }, paste: [0.62, 0.63, 0.65, 1] };
+  const stackup = { soldermask: { front: [0.05, 0.05, 0.05, 0.85], back: [0.9, 0.9, 0.9, 0.83] }, paste: [0.62, 0.63, 0.65, 1] };
   const looks = withStackupLooks({ substrate: { color: [0.3, 0.3, 0.2, 1] } }, stackup);
   assert.deepEqual(looks.soldermask.color, [0.05, 0.05, 0.05, 0.85]);
   assert.deepEqual(looks.paste.color, [0.62, 0.63, 0.65, 1]);
   const mesh = { color: [0.5, 0.1, 0.1, 0.83], metallic: 0, roughness: 0.6 };
   assert.equal(withStackupLooks({ soldermask: mesh }, stackup).soldermask, mesh);
   assert.deepEqual(withStackupLooks({}, null), {});
+});
+
+test("each side draws its own mask and silkscreen colour, and so do its via covers", () => {
+  const looks = withStackupLooks({}, {
+    soldermask: { front: [0.1, 0, 0, 0.8], back: [0, 0, 0.1, 0.8] },
+    silkscreen: { front: [1, 1, 1, 1], back: [0, 0, 0, 1] },
+  });
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  const colour = (role, faceDown) => renderer.lookFor({ role, faceDown }, new Map(), looks, {}).color;
+  assert.deepEqual(colour("mask", false), [0.1, 0, 0, 0.72]);
+  assert.deepEqual(colour("mask", true), [0, 0, 0.1, 0.72]);
+  assert.deepEqual(colour("silk", false), [1, 1, 1, 0.92]);
+  assert.deepEqual(colour("silk", true), [0, 0, 0, 0.92]);
+  assert.match(ANALYTIC_BARREL_SHADER, /select\(view\.coverBack\.rgb, view\.coverColor\.rgb, hit\.normal\.z > 0\.0\)/);
 });
 
 test("the 2D view lays a layer's slices flat at its place in the grid", () => {
@@ -492,7 +506,7 @@ test("writeView deduplicates identical per-frame calls and skips unchanged layer
   renderer.emptyValues = renderer.valuesBuffer;
   renderer.layerOffsets = "layerOffsets";
   renderer.barrelView = "barrelView";
-  renderer.viewScratch = new ArrayBuffer(112);
+  renderer.viewScratch = new ArrayBuffer(BARREL_VIEW_BYTES);
   renderer.layerOffsetsScratch = new Float32Array(256);
   renderer.lastLayerOffsets = new Float32Array(256);
   renderer.layerOffsetsUploaded = false;
@@ -625,7 +639,7 @@ test("writeView encodes barrel distance LOD thresholds and skips LOD on pick or 
     barrelView: "view",
     lastLayerOffsets: new Float32Array(256),
     layerOffsetsUploaded: true,
-    viewScratch: new ArrayBuffer(128),
+    viewScratch: new ArrayBuffer(BARREL_VIEW_BYTES),
     overlay: { mode: 0, range: [0, 1] },
     slices: [],
     boardLooks: () => ({}),
@@ -953,3 +967,80 @@ test("quiet X-ray skips Tier 1 inner slices, conformal mask gates bare copper wa
   assert.equal(invalidated, 1);
 });
 
+
+test("the visible copper layers reach the barrels as a bit per conductor", () => {
+  // Conductors in the stack's order, their layer ids in none; one is not drawn.
+  assert.equal(conductorMask([4, 6, null, 14], new Set([4, 14])), 0b1001);
+  assert.equal(conductorMask([4, 6, null, 14], new Set()), 0);
+  assert.equal(conductorMask([4, 6], null), 0xffffffff);
+  assert.equal(conductorMask(null, new Set([4])), 0xffffffff);
+  assert.equal(conductorMask(Array.from({ length: 32 }, (_, id) => id), new Set([31])), 0x80000000);
+});
+
+test("every barrel pass, ghosts included, asks whether the barrel is hidden", () => {
+  // Issue #1419: the ghosts of a separated stack ignored isolation.
+  const body = (name) => ANALYTIC_BARREL_SHADER.split(`fn ${name}(`)[1].split("\n}")[0];
+  for (const vertex of ["vs_barrel", "vs_barrel_lod", "vs_ghost"]) assert.match(body(vertex), /barrelHidden\(b\)/, vertex);
+  assert.match(body("barrelHidden"), /view\.isolate == 1u && unlit/);
+  assert.match(body("barrelHidden"), /crossesCopper\(b\)/);
+});
+
+test("a separated stack's ghost barrels are picked only where nothing solid is", () => {
+  const draws = [];
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  const aux = { barrelPick: "solid", ghostPick: "ghost" };
+  Object.assign(renderer, { barrels: { count: 3, bindGroup: {} }, activeSet: () => ({ aux }) });
+  const pass = { setBindGroup() {}, setPipeline: (pipeline) => draws.push(pipeline), draw() {} };
+  renderer.separated = false;
+  renderer.encodeBarrels(pass, null, null, true);
+  assert.deepEqual(draws.splice(0), ["solid"]);
+  renderer.separated = true;
+  renderer.encodeBarrels(pass, null, null, true);
+  assert.deepEqual(draws, ["solid", "ghost"]);
+  assert.match(ANALYTIC_BARREL_SHADER, /ghosted\(b\) != \(PICK_PASS == 2u\)/);
+  assert.match(ANALYTIC_BARREL_SHADER, /out\.depth = select\(hitDepth\([^;]*, 0\.0, PICK_PASS == 2u\);/);
+});
+
+test("hiding vias marks the vias' barrels alone and tells the shader", () => {
+  const writes = [];
+  const data = new ArrayBuffer(2 * 64);
+  new Uint32Array(data).set([7, 1, 2, 1], 8);
+  new Uint32Array(data).set([9, 1, 2, 1], 24);
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  Object.assign(renderer, { renderer: {}, barrels: { buffer: "barrels", data }, device: { queue: { writeBuffer: (buffer, _at, words) => writes.push([buffer, words[11], words[27]]) } } });
+  renderer.markVias(new Set([9]));
+  assert.deepEqual(writes, [["barrels", 1, 1 | BARREL_VIA]]);
+});
+
+test("a mask over hidden copper draws flat at rest, as it does in motion", () => {
+  // Issue #1420: the relief of hidden outer copper showed at rest only.
+  const mask = { role: "mask", faceDown: false };
+  const drawn = [];
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  Object.assign(renderer, {
+    stencil: true, slices: [mask], twins: new Map([[mask, { low: {}, foot: { layerId: 1 } }]]),
+    copperLooks: () => new Map(), boardLooks: () => ({}), boardShown: () => true, behindBoard: () => false, lookFor: () => ({}),
+    activeSet: () => ({ color: {} }), encodeSlice: () => drawn.push("flat"), encodeConformal: () => { drawn.push("relief"); return 1; },
+  });
+  const pass = { setStencilReference() {} };
+  renderer.encodeBlended(pass, null, new Set([1, 2]), {});
+  renderer.encodeBlended(pass, null, new Set([2]), {});
+  renderer.encodeBlended(pass, null, new Set([1, 2]), { interactive: true });
+  assert.deepEqual(drawn, ["relief", "flat", "flat"]);
+});
+
+test("a net's layers are unknown until the inner copper is in, never only the outer ones", () => {
+  const land = (operation, x) => { const words = new Float32Array(32); new Uint32Array(words.buffer)[1] = operation; words[8] = x; return words; };
+  const copper = (layerId, operation, x) => ({ role: "copper", layerId, lowered: { shapes: land(operation, x), covers: new Uint32Array(0), batches: null } });
+  let asked = 0;
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  Object.assign(renderer, { layerIndex: null, hasInnerSlices: true, innerLoaded: false, slices: [copper(0, 1, 5)], operationNets: new Uint32Array([0, 7]), holeCentres: new Set(["5000,0"]), ensureInnerSlices: () => { asked += 1; } });
+  assert.equal(renderer.netLayers(7).size, 0);
+  assert.equal(asked, 1);
+  renderer.innerLoaded = true;
+  renderer.slices = [copper(0, 1, 5), copper(3, 1, 9)];
+  assert.deepEqual([...renderer.netLayers(7)], [3]);
+  // Dropped to save memory, its layers are still known.
+  renderer.innerLoaded = false;
+  assert.deepEqual([...renderer.netLayers(7)], [3]);
+});

@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from typing import Any, Iterator
 from unittest import mock
 
+from support import layout_answers
 from support.mcp_budget import BodyFaker, Case, FakeRequest
 
 REPO = Path(__file__).resolve().parents[3]
@@ -50,6 +51,17 @@ def _pin_counts(index: dict[str, Any], key: str) -> list[tuple[str, int]]:
     return sorted(counts.items(), key=lambda item: (-item[1], item[0]))
 
 
+def _board_members(board: str) -> dict[str, Any]:
+    """The four bundle members the board summary reads, from the golden board."""
+
+    from app.services.design_query import board_summary
+
+    return {
+        path: json.loads((GOLDENS / board / path.rsplit("/", 1)[1]).read_text(encoding="utf-8"))
+        for path in board_summary.MEMBERS
+    }
+
+
 @contextlib.contextmanager
 def golden_board(board: str, *, preset: dict[str, Any] | None = None) -> Iterator[None]:
     """The real design and BOM routes reading ``board``'s semantic index.
@@ -78,6 +90,7 @@ def golden_board(board: str, *, preset: dict[str, Any] | None = None) -> Iterato
             (design_api, "get_project_for_role_or_404", mock.Mock(return_value=project)),
             (bom_api, "get_project_for_role_or_404", mock.Mock(return_value=project)),
             (design_api.design_revision, "resolve", mock.Mock(return_value=COMMIT)),
+            (design_api.design_board_summary, "load", mock.Mock(return_value=(_board_members(board), {}))),
             (bom_api.semantic_index_bundle, "ready", mock.Mock(return_value=ready)),
             (bom_api.semantic_index_bundle, "artifact", mock.Mock(return_value=artifact)),
             (bom_api.bom_default_preset, "for_project", mock.Mock(return_value=preset)),
@@ -106,6 +119,11 @@ def design_cases() -> list[Case]:
         Case("get_component", "worst", {**base, "reference": worst_part}, live=_live("rs-cynthion")),
         Case("get_net", "typical", {**base, "net": typical_net}, live=_live("rs-usb-pd")),
         Case("get_net", "worst", {**base, "net": worst_net}, live=_live("rs-cynthion")),
+        Case("get_net", "through", {**base, "net": "AUX_VBUS_IN", "follow_passives": True}, live=_live("rs-cynthion")),
+        Case("list_pins", "typical", {**base, "floating_only": True, "pin_type": "input,power_in"}, live=_live("rs-cynthion")),
+        Case("list_pins", "worst", {**base, "limit": 500}, live=_live("rs-cynthion")),
+        Case("get_board_summary", "typical", {**base}, live=_live("rs-usb-pd")),
+        Case("get_board_summary", "worst", {**base, "top_nets": 200}, live=_live("rs-cynthion")),
         Case("get_components", "typical", {**base, "references": [typical["components"][i]["reference"] for i in range(8)]}, live=_live("rs-usb-pd")),
         Case("get_components", "worst", {**base, "references": big_refs}, live=_live("rs-cynthion")),
         Case("get_nets", "typical", {**base, "nets": [typical["nets"][i]["name"] for i in range(8)]}, live=_live("rs-usb-pd")),
@@ -114,6 +132,24 @@ def design_cases() -> list[Case]:
         Case("get_neighborhood", "worst", {**base, "reference": worst_part, "depth": 2}, live=_live("rs-cynthion")),
         Case("get_bom", "typical", {**base}, live=_live("rs-usb-pd")),
         Case("get_bom", "worst", {**base, "limit": 1000}, live=_live("rs-cynthion")),
+    ]
+
+
+#: The recorded answer behind each case of a layout tool; the rest of them are in ``test_mcp_layout``.
+LAYOUT = {
+    "layout_digest": ("digest", "digest-large"),
+    "measure_layout": ("near", "near-large"),
+    "trace_route": ("trace", "trace-large"),
+    "inspect_planes": ("plane", "plane-large"),
+    "render_copper": ("picture-connected", "picture-large"),
+}
+
+
+def layout_cases() -> list[Case]:
+    return [
+        Case(tool, label, {"project_id": PROJECT, "revision": COMMIT, **layout_answers.CASES[name][2]}, live=layout_answers.live(name))
+        for tool, names in LAYOUT.items()
+        for label, name in zip(("typical", "worst"), names)
     ]
 
 
@@ -271,6 +307,36 @@ def _pi_check_chain(loads: int) -> dict[tuple[str, str], Any]:
     }
 
 
+def _pi_listing(setups: int, runs: int) -> dict[tuple[str, str], Any]:
+    """A project's setups and its newest runs, spread over them."""
+
+    def listed_setups(faker: BodyFaker, request: FakeRequest) -> Any:
+        return [
+            {
+                "setup_id": f"setup-{index:02d}-9f2c1a7b", "name": f"Core rails impedance {index}", "kind": "pi-ac",
+                "revision": 3 + index, "etag": '"x"', "updated_at": "2026-12-01T10:00:00+00:00",
+                "source": {"project_path": "board.kicad_pro", "commit": COMMIT},
+            }
+            for index in range(setups)
+        ]
+
+    def listed_runs(faker: BodyFaker, request: FakeRequest) -> Any:
+        return [
+            {
+                "run_id": f"run-{index:02d}-2c4e6a8b", "job_id": f"job-{index}", "setup_id": f"setup-{index % setups:02d}-9f2c1a7b",
+                "setup_revision": 3, "setup_sha256": "0" * 64, "analysis_id": "pi-ac-rail0", "commit": COMMIT,
+                "status": "failed" if index % 7 == 0 else "succeeded", "created_at": "2026-12-01T10:00:00+00:00",
+                **({"message": "The mesher ran out of memory on plane L2."} if index % 7 == 0 else {}),
+            }
+            for index in range(runs)
+        ]
+
+    return {
+        ("GET", "/api/v1/projects/{project_id}/sim/a0/setups"): listed_setups,
+        ("GET", "/api/v1/projects/{project_id}/sim/a0/runs"): listed_runs,
+    }
+
+
 # ---------------------------------------------------------------- the table
 
 
@@ -315,6 +381,10 @@ def other_cases() -> list[Case]:
     add(_pair("get_catalog_component", {"component_id": COMPONENT}, sizes={"assets": 3, "previews": 2, "representations": 1}, worst_sizes={"assets": 6, "previews": 6, "representations": 4}))
     add(_pair("get_release_status", project, sizes={"candidates": 3, "builds": 2}, worst_sizes={"candidates": 10, "builds": 4}))
     add(_pair("compare_revisions", {**project, "base": COMMIT, "head": OTHER_COMMIT}))
+    checks = {"violations": 10, "byRule": 6, "references": 2, "nets": 2, "items": 3, "kinds": 2}
+    add(_pair("run_design_checks", project, sizes=checks, worst_sizes={**checks, "byRule": 40, "references": 12, "nets": 12}))
+    add(_pair("get_design_checks", project, {"limit": 500}, sizes={**checks, "violations": 25}, worst_sizes={**checks, "violations": 500, "byRule": 40, "references": 12, "nets": 12, "items": 6}))
+    add(_pair("get_3d_model_diagnostics", project, {"limit": 1000}, sizes={"entries": 30}, worst_sizes={"entries": 1000}))
     add(_pair("get_changes", {**project, "job_id": JOB, "domain": "pcb"}, {"limit": 200}, sizes=review_groups, worst_sizes={**review_groups, "groups": 200}))
     add(_pair("list_catalog_fields", {}, sizes={"items": 24, "enum_values": 3}, worst_sizes={"items": 60, "enum_values": 12}))
     add(_pair("search_catalog_assets", {"query": "LQFP"}, {"limit": 100}, sizes={"items": 20}, worst_sizes={"items": 100}))
@@ -339,6 +409,12 @@ def other_cases() -> list[Case]:
                  fill=fill, overrides={("PATCH", SETUP_ROUTE): lambda faker, request: {"setup_id": SETUP, "revision": 8}}),
             Case("pi_what_if", label, {**project, "run_id": RUN, "operations": [{"op": "remove", "path": "/components/main:C12"}]}, fill=fill,
                  overrides={("POST", "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/what-if"): lambda faker, request: {"run_id": "run-9d8c7b6a", "parent_run_id": RUN, "status": "queued", "setup": {"ignored": "x"}}}),
+        ]
+    for label, setups, runs in (("typical", 3, 8), ("worst", 20, 50)):
+        overrides = _pi_listing(setups, runs)
+        cases += [
+            Case("pi_list_setups", label, dict(project), overrides=overrides),
+            Case("pi_list_runs", label, {**project, **({"limit": 50} if label == "worst" else {})}, overrides=overrides),
         ]
     cases += [
         Case("import_repository", "typical", {"url": "https://git.example.test/org/hardware.git"}, overrides=_import_chain(4, imported=1)),
@@ -525,4 +601,4 @@ def _system_cases() -> list[Case]:
 
 
 def all_cases() -> list[Case]:
-    return design_cases() + other_cases()
+    return design_cases() + layout_cases() + other_cases()

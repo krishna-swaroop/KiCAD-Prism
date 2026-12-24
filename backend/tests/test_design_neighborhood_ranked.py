@@ -473,8 +473,8 @@ class NetTextTests(unittest.TestCase):
         text = net_text.render({"revision": {}, "net": design_index.net(index, "V3P3")}, base.COMMIT, "https://prism.test/x")
         self.assertEqual(
             text.splitlines(),
-            ["net: V3P3", f"rev: {base.COMMIT}", "pins: 4", "parts 3/3", "pins|value", "C12.1|100nF", "R3.1|10k",
-             "U5.12,U5.30|STM32F405", "link: https://prism.test/x"],
+            ["net: V3P3", f"rev: {base.COMMIT}", "pins: 4", "parts 3/3", "pins|value|type", "C12.1|100nF", "R3.1|10k",
+             "U5.12,U5.30|STM32F405|power_in", "link: https://prism.test/x"],
         )
         self.assertEqual(design_index.net(index, "V3P3")["pins"][0]["value"], "100nF")  # the REST pin carries it too
 
@@ -573,7 +573,7 @@ class NetToolTests(base._RouteBase):
             lines = block["text"].splitlines()
             self.assertEqual(lines[1:3], ["net: Net-(U1-A/B)", f"rev: {base.COMMIT}"])
             self.assertIn("R1.1|4.7k", lines)
-            self.assertIn("U1.1|MCU", lines)
+            self.assertIn("U1.1|MCU|input", lines)
             self.assertEqual(sum(1 for line in lines if line.startswith("link: ")), 1)
             self.assertNotIn("uri", block["text"])
 

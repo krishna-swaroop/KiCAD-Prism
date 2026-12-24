@@ -1,4 +1,4 @@
-//! `system` (cli-spec.md §5.11): System Builder engine calls.
+//! `system` (cli-spec.md §5.12): System Builder engine calls.
 //!
 //! - `--request <file>`: one call; validates against `prism.system_engine.request.a0`
 //!   before any work (exit 3, `input-invalid`) and prints one

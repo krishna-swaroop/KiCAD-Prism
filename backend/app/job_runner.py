@@ -11,6 +11,7 @@ from app.services.job_handlers import get_job_handler, load_builtin_job_handlers
 from app.services.job_runtime import (
     JobCancelled,
     JobContext,
+    JobWaiting,
     LostJobLease,
     PermanentJobError,
     RetryableJobError,
@@ -222,6 +223,7 @@ def _execute(
             error_code=error.code,
             error_message=str(error),
             transient=True,
+            waiting=isinstance(error, JobWaiting),
             retry_after_seconds=error.retry_after_seconds,
         )
         return 5

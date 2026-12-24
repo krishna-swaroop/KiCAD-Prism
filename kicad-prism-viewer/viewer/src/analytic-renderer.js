@@ -11,6 +11,7 @@ import {
   EDGE_WORDS,
   GHOST_VERTICES,
   WALL_INSTANCE_BYTES,
+  BARREL_VIA,
   BATCH_WORDS,
   COVER_WORDS,
   OVERLAY_FIELD,
@@ -28,6 +29,7 @@ import {
   plainSlab, planOpenings, withPackedEdges,
 } from "./analytic-prepare.js";
 export { bucketEdgeRange, bucketFanBatch, bucketShapeRange, dilateClip };
+import { netLayerIndex } from "./net-layers.js";
 import { frustumPlanes } from "./occurrences.js";
 
 const BLEND = {
@@ -60,6 +62,12 @@ const XRAY_STACK_ALPHA = 0.5;
 // A board of a system that holds none of the lit nets: its nearest layer only, fainter still.
 const XRAY_QUIET_ALPHA = 0.08;
 
+/** A bit per conductor whose layer is in `visible` (every one without either). */
+export function conductorMask(layers, visible) {
+  if (!layers || !visible) return 0xffffffff;
+  return layers.reduce((mask, layerId, index) => (layerId !== null && visible.has(layerId) ? mask | (1 << index) : mask), 0) >>> 0;
+}
+
 /** How far (mm) a conformal mask's step stands off its copper, clearing the copper's wall. */
 export const STEP_CLEARANCE_MM = 0.0005;
 
@@ -76,14 +84,16 @@ export function hiddenBoardLayer(hidden, slice) {
 }
 
 /**
- * `looks` with the solder mask and paste the stackup states (`semantic_geometry.board_looks`)
- * filled in where no mesh layer gave one; the materials match the mesh mask's.
+ * `looks` with the solder mask, silkscreen and paste the stackup states
+ * (`analyticBoardLooks`) filled in where no mesh layer gave one; the materials
+ * match the mesh mask's. `back` is the colour of the back side's.
  */
 export function withStackupLooks(looks, stackup) {
-  const mask = stackup?.soldermask?.front;
-  if (!looks.soldermask && mask?.length >= 3) looks.soldermask = { color: mask, metallic: 0, roughness: 0.6 };
+  const sided = (sides, material) => ({ color: sides.front, back: sides.back || sides.front, ...material });
+  const mask = stackup?.soldermask;
+  if (!looks.soldermask && mask?.front?.length >= 3) looks.soldermask = sided(mask, { metallic: 0, roughness: 0.6 });
   if (!looks.paste && stackup?.paste?.length >= 3) looks.paste = { color: stackup.paste, metallic: 0, roughness: 0.45 };
-  if (!looks.silkscreen && stackup?.silkscreen?.length >= 3) looks.silkscreen = { color: stackup.silkscreen, metallic: 0, roughness: 0.8 };
+  if (!looks.silkscreen && stackup?.silkscreen?.front?.length >= 3) looks.silkscreen = sided(stackup.silkscreen, { metallic: 0, roughness: 0.8 });
   return looks;
 }
 
@@ -375,17 +385,19 @@ function barrelSharedFor(device) {
 function auxiliaryPipelineSet(renderer, create, samples = renderer.sampleCount || 1) {
   const { barrelPipelineLayout: layout, barrelModule: module, wallModule } = barrelSharedFor(renderer.device);
   const depthFormat = renderer.depthFormat;
+  // `pick`: 0 colour, 1 pick, 2 pick of the ghosts (PICK_PASS in the shader).
   const makeBarrel = (format, pick) => create({
-    label: `analytic-barrel${pick ? "-pick" : ""}`,
+    label: `analytic-barrel${["", "-pick", "-ghost-pick"][pick]}`,
     layout,
-    vertex: { module, entryPoint: "vs_barrel", constants: { PICK_PASS: pick ? 1 : 0 } },
+    vertex: { module, entryPoint: "vs_barrel", constants: { PICK_PASS: pick } },
     fragment: {
       module,
       entryPoint: pick ? "fs_barrel_pick" : "fs_barrel",
+      constants: pick ? { PICK_PASS: pick } : undefined,
       targets: [{ format }],
     },
     primitive: { topology: "triangle-list", cullMode: "back" },
-    depthStencil: { format: depthFormat, depthWriteEnabled: true, depthCompare: "greater" },
+    depthStencil: { format: depthFormat, depthWriteEnabled: pick !== 2, depthCompare: pick === 2 ? "equal" : "greater" },
     multisample: { count: pick ? 1 : samples },
   });
   const makeWall = (blended) => create({
@@ -398,7 +410,7 @@ function auxiliaryPipelineSet(renderer, create, samples = renderer.sampleCount |
     multisample: { count: samples },
   });
   return {
-    barrelColor: makeBarrel(renderer.format, false),
+    barrelColor: makeBarrel(renderer.format, 0),
     barrelLod: create({
       label: "analytic-barrel-lod",
       layout,
@@ -408,7 +420,8 @@ function auxiliaryPipelineSet(renderer, create, samples = renderer.sampleCount |
       depthStencil: { format: depthFormat, depthWriteEnabled: true, depthCompare: "greater" },
       multisample: { count: samples },
     }),
-    barrelPick: makeBarrel("rg32uint", true),
+    barrelPick: makeBarrel("rg32uint", 1),
+    ghostPick: makeBarrel("rg32uint", 2),
     ghost: create({
       label: "analytic-ghost-barrel",
       layout,
@@ -844,6 +857,7 @@ export class AnalyticRenderer {
     }
     this.separated = separated;
     words[18] = this.separated ? 1 : 0;
+    words[19] = conductorMask(this.barrels?.layers, this._visibleLayers);
     // A plated edge (the stackup's edge_plating) is copper, as the barrels are.
     const edgeRgb = this.edgePlated ? barrelColor : laminate;
     floats[20] = edgeRgb[0];
@@ -855,6 +869,8 @@ export class AnalyticRenderer {
     floats[25] = maskRgb[1];
     floats[26] = maskRgb[2];
     floats[27] = 1;
+    floats.set((boardLooks.soldermask?.back || maskRgb).slice(0, 3), 32);
+    floats[35] = 1;
     const canvas = this.renderer.canvas;
     const halfH = canvas?.height ? canvas.height * 0.5 : 0;
     const dpr = canvas?.clientHeight > 0 ? Math.max(1, canvas.height / canvas.clientHeight) : 1;
@@ -864,7 +880,7 @@ export class AnalyticRenderer {
     this._lodRadiusPx = lodRadiusPx;
     floats[28] = halfH;
     floats[29] = lodRadiusPx;
-    floats[30] = 0;
+    floats[30] = this.viasHidden ? 1 : 0;
     floats[31] = 0;
     this.device.queue.writeBuffer(this.barrelView, 0, this.viewScratch);
   }
@@ -873,7 +889,7 @@ export class AnalyticRenderer {
    * Draw barrels from `{ data, count }` (see `planBarrels`): while set, they
    * replace the renderer's mesh barrels.
    */
-  setBarrels({ data, count, skipped = 0 }) {
+  setBarrels({ data, count, skipped = 0, layers = null }) {
     this.barrels?.buffer.destroy();
     if (!count) {
       this.barrels = null;
@@ -883,12 +899,31 @@ export class AnalyticRenderer {
     const bucketed = bucketBarrels(data, count);
     this.barrels = {
       buffer: this.buffer(new Uint8Array(bucketed.data), GPUBufferUsage.STORAGE, "analytic-barrels"),
+      data: bucketed.data,
       count,
       skipped,
+      layers,
       tiles: bucketed.tiles,
       bindGroup: null,
     };
     if (!this.deferBindGroups) this.barrels.bindGroup = this.barrelBindGroup();
+    this.renderer.invalidate?.();
+  }
+
+  /** Flag the barrels of `operations` as vias, which `setViasHidden` hides. */
+  markVias(operations) {
+    if (!this.barrels) return;
+    const words = new Uint32Array(this.barrels.data);
+    for (let at = 8; at < words.length; at += BARREL_INSTANCE_BYTES / 4) {
+      if (operations.has(words[at])) words[at + 3] |= BARREL_VIA;
+    }
+    this.device.queue.writeBuffer(this.barrels.buffer, 0, words);
+    this.renderer.invalidate?.();
+  }
+
+  /** Hide the marked vias, all but the lit nets'. */
+  setViasHidden(hidden) {
+    this.viasHidden = Boolean(hidden);
     this.renderer.invalidate?.();
   }
 
@@ -955,6 +990,10 @@ export class AnalyticRenderer {
     }
     pass.setPipeline(pick ? aux.barrelPick : aux.barrelColor);
     this.drawBarrelTiles(pass, 36, pick);
+    if (pick && this.separated) {
+      pass.setPipeline(aux.ghostPick);
+      this.drawBarrelTiles(pass, 36, pick);
+    }
     return 1;
   }
 
@@ -1580,6 +1619,7 @@ export class AnalyticRenderer {
     this.innerPending = false;
     this.lastInnerUseAt = performance.now();
     this.renderer.invalidate?.();
+    this.onInnerSlices?.();
     return added.length;
   }
 
@@ -1700,6 +1740,7 @@ export class AnalyticRenderer {
   setOperationNets(netIds) {
     this.operationNets = netIds;
     this.litIndex = null;
+    this.layerIndex = null;
     this.netsBuffer.destroy();
     this.netsBuffer = this.buffer(netIds.length ? netIds : new Uint32Array(1), GPUBufferUsage.STORAGE, "analytic-nets");
     if (!this.deferBindGroups) this.rebind();
@@ -1861,7 +1902,7 @@ export class AnalyticRenderer {
     const of = (role, alpha) => {
       const look = board[role];
       if (!look) return null;
-      const color = look.color || [1, 1, 1, 1];
+      const color = (slice.faceDown && look.back) || look.color || [1, 1, 1, 1];
       return { ...look, color: [color[0], color[1], color[2], alpha(Number.isFinite(color[3]) ? color[3] : 1)] };
     };
     // An opened stackup keeps its dielectrics as faint slabs, so the spread copper reads clearly.
@@ -1900,6 +1941,7 @@ export class AnalyticRenderer {
 
   encodeInto(pass, layerOffsets, visibleLayers, pick = false, context = {}) {
     this.context = context;
+    this._visibleLayers = visibleLayers;
     // The renderer replaces its emphasis mask buffer when it grows.
     if (this.renderer.netMaskBuffer !== this.boundNetMask) this.rebind();
     const copper = this.copperLooks();
@@ -2033,7 +2075,9 @@ export class AnalyticRenderer {
       const twins = this.twins.get(mask);
       // During active camera motion, use the single-pass flat mask + silk path
       // instead of 5-pass conformal relief; conformal snaps back on the 24ms settle frame.
-      if (!twins?.foot || context.interactive) {
+      // With the copper it coats hidden there is no relief to draw.
+      const bare = twins?.foot && visibleLayers && !visibleLayers.has(twins.foot.layerId);
+      if (!twins?.foot || bare || context.interactive) {
         draw(mask, "mask");
         continue;
       }
@@ -2111,6 +2155,19 @@ export class AnalyticRenderer {
     }
     this.litIndex = { slices, extents };
     return this.litIndex;
+  }
+
+  /**
+   * The ids of the copper layers `net` uses (see `netLayerIndex`); empty when unknown, as it is
+   * until the inner copper has been loaded once (`onInnerSlices` then says so).
+   */
+  netLayers(net) {
+    if (!this.layerIndex && this.hasInnerSlices && !this.innerLoaded) {
+      this.ensureInnerSlices();
+      return new Set();
+    }
+    this.layerIndex ||= netLayerIndex(this.slices, this.operationNets || [], this.holeCentres || new Set());
+    return this.layerIndex.get(Number(net)) || new Set();
   }
 
   /** The slices holding any of `nets`, one face per layer (the one toward the eye): what a highlight draws. */

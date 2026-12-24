@@ -111,6 +111,23 @@ def summaries(conn, components: Sequence[Mapping[str, Any]], role: str | None = 
     }
 
 
+def _incoming_rows(raw: object) -> list[list[Any]]:
+    if not isinstance(raw, list):
+        return []
+    rows: list[list[Any]] = []
+    for entry in raw:
+        if isinstance(entry, (list, tuple)) and len(entry) >= 1:
+            try:
+                qty = int(entry[0])
+            except (TypeError, ValueError):
+                continue
+            if qty < 1:
+                continue
+            expected = str(entry[1]).strip() if len(entry) > 1 and entry[1] else None
+            rows.append([qty, expected])
+    return rows
+
+
 def _source_rows(offers: Sequence[Mapping[str, Any]], wanted: int) -> list[dict[str, Any]]:
     """Each offer at the part's price quantity, in its own currency."""
 
@@ -122,6 +139,7 @@ def _source_rows(offers: Sequence[Mapping[str, Any]], wanted: int) -> list[dict[
             "provider": offer["provider"],
             "sku": offer["sku"],
             "stock": offer["stock"],
+            "incoming": _incoming_rows(offer.get("incoming")),
             "marketplace": bool(offer["marketplace"]),
             "unit_price": price,
             "currency": offer["currency"],

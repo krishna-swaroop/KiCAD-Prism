@@ -11,11 +11,13 @@ from __future__ import annotations
 import csv
 import logging
 import time
+from functools import partial
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from app.release_studio import bundle_design
 from app.release_studio import dossier as dossier_module
-from app.release_studio.documents.artwork import ArtworkError
+from app.release_studio.documents.artwork import ArtworkError, acquire_board_render
 from app.release_studio.documents.engine import compose_documents
 from app.release_studio.documents.fonts import DEFAULT_TYPOGRAPHY
 from app.release_studio.documents.style import DEFAULT_SHEET_STYLE
@@ -23,6 +25,7 @@ from app.release_studio.documents.inputs import DocumentInputs
 from app.release_studio.pipeline import PipelineTracker
 from app.release_studio.steps import DOCUMENT_STEP_SPEC, StepOutput
 from app.services import placement_service
+from app.services.design_bundle import stage_models
 from app.services.kicad_tools import KicadTool
 
 logger = logging.getLogger(__name__)
@@ -122,6 +125,12 @@ def with_documents(
             compose_kwargs["testpoint_acquirer"] = (
                 lambda *_args, **_kwargs: testpoints
             )
+
+    archive = getattr(getattr(bundle_design.for_candidate(candidate), "opened", None), "archive", None)
+    if archive is not None:
+        compose_kwargs["board_render_acquirer"] = partial(
+            acquire_board_render, models=stage_models.model_references(archive)
+        )
 
     compose_started = time.perf_counter()
     try:
@@ -226,7 +235,7 @@ def _gather_document_inputs(
 ) -> tuple[DocumentInputs, list[str], dict[str, Any]]:
     """Project board facts into a typed document-input record."""
 
-    from app.release_studio import bundle_design, bundle_projections
+    from app.release_studio import bundle_projections
     from app.release_studio.projections import project_board_stats_file
 
     warnings: list[str] = []
@@ -234,8 +243,8 @@ def _gather_document_inputs(
     project_relpath = str(candidate.get("project_relpath") or "")
     design = bundle_design.for_candidate(candidate)
     # The document engine's own plots and renders read the same board the
-    # catalogue steps do (refilled/, or the saved board).
-    board = design.board_path(board_rel, project_relpath) if board_rel else None
+    # catalogue steps do, inside its project so its text variables resolve.
+    board = design.stage_board(board_rel, project_relpath, staging / "documents-project") if board_rel else None
 
     def _project(label: str, fn, default):
         """Run one projection; a failure costs that table, not the sheet set."""

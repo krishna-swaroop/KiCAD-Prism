@@ -205,6 +205,7 @@ retried.
 | `PRISM_DESIGN_BUNDLE_GLB_TIMEOUT_SECONDS`, `PRISM_DESIGN_BUNDLE_UPGRADE_TIMEOUT_SECONDS` | the component GLB export and each source upgrade (defaults 600 and 900 s) |
 | `PRISM_DESIGN_BUNDLE_UPGRADE_WORKERS` | KiCad upgrades of one older source set run at once, each file in its own scratch directory (default 8) |
 | `PRISM_KICAD_PYTHON`, `PRISM_ZONE_REFILL_TIMEOUT_SECONDS` | KiCad's Python (imports `pcbnew`) for the zone refill, board upgrades, and the normalization of footprints that a component bundle import copies from a board (unset: found next to `kicad-cli` on Windows and macOS, `/usr/bin/python3` on Linux), and the refill's timeout (default 900 s) |
+| `PRISM_LAYOUT_QUERY_CONCURRENCY`, `PRISM_LAYOUT_QUERY_TIMEOUT_SECONDS`, `PRISM_LAYOUT_CACHE_MAX_BYTES` | layout review queries one backend process runs at once (default 4), their time limit (default 30 s), and the cap on kept answers in `.kicad-prism/layout-cache` (default 512 MiB, `0` keeps none) |
 | `PRISM_DESIGN_BUNDLE_CLI_PATH`, `PRISM_DESIGN_BUNDLE_ROOT`, `PRISM_DESIGN_BUNDLE_SCHEMA_DIR` | host overrides for the binary (default `prism-kicad` on PATH), the store and the committed JSON Schema |
 | `GEOMETER_EXECUTABLE`, `PRISM_ARTWORK_CONFIG_DIR` | the pinned Geometer runtime the `models` stage runs for the parts' hidden-line views (the image sets it; empty leaves that member out), and the `prism-kicad artwork` configurations (default: from the checkout or the image) |
 

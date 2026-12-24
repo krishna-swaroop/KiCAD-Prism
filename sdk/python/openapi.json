@@ -7314,6 +7314,251 @@
         "title": "CheckStarted",
         "type": "object"
       },
+      "ChecksOut": {
+        "properties": {
+          "buildId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buildid"
+          },
+          "checksId": {
+            "title": "Checksid",
+            "type": "string"
+          },
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "druHash": {
+            "title": "Druhash",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "jobId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jobid"
+          },
+          "kicadVersion": {
+            "title": "Kicadversion",
+            "type": "string"
+          },
+          "kinds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "matched": {
+            "description": "How many violations match the filters.",
+            "title": "Matched",
+            "type": "integer"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextcursor"
+          },
+          "sources": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "object"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/ChecksSummaryOut",
+            "description": "Counts over every violation of the run, whatever the filters."
+          },
+          "violations": {
+            "items": {
+              "$ref": "#/components/schemas/ViolationOut"
+            },
+            "title": "Violations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "checksId",
+          "status",
+          "commit",
+          "kicadVersion",
+          "druHash",
+          "kinds",
+          "sources",
+          "summary",
+          "matched",
+          "violations"
+        ],
+        "title": "ChecksOut",
+        "type": "object"
+      },
+      "ChecksStartOut": {
+        "properties": {
+          "cached": {
+            "description": "True when the answer needed no run.",
+            "title": "Cached",
+            "type": "boolean"
+          },
+          "checksId": {
+            "title": "Checksid",
+            "type": "string"
+          },
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "jobId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jobid"
+          },
+          "kinds": {
+            "description": "The kinds that have a report now.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "sources": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Per kind, `job` (run here) or `release` (a release build's evidence).",
+            "title": "Sources",
+            "type": "object"
+          },
+          "status": {
+            "description": "`completed` when every requested kind has a report; else the job's status.",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "checksId",
+          "status",
+          "commit",
+          "kinds",
+          "sources",
+          "cached"
+        ],
+        "title": "ChecksStartOut",
+        "type": "object"
+      },
+      "ChecksStartRequest": {
+        "properties": {
+          "kinds": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "erc",
+                    "drc"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Which checks to run; omitted runs every one the revision has a source for.",
+            "title": "Kinds"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A full commit sha, branch or tag; omitted reads the checkout's HEAD.",
+            "title": "Revision"
+          }
+        },
+        "title": "ChecksStartRequest",
+        "type": "object"
+      },
+      "ChecksSummaryOut": {
+        "properties": {
+          "byKind": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Bykind",
+            "type": "object"
+          },
+          "byRule": {
+            "items": {
+              "$ref": "#/components/schemas/RuleCountOut"
+            },
+            "title": "Byrule",
+            "type": "array"
+          },
+          "bySeverity": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Byseverity",
+            "type": "object"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "byKind",
+          "bySeverity",
+          "byRule"
+        ],
+        "title": "ChecksSummaryOut",
+        "type": "object"
+      },
       "ChoiceRequest": {
         "additionalProperties": false,
         "properties": {
@@ -12419,6 +12664,312 @@
         "title": "DesignAssemblyOut",
         "type": "object"
       },
+      "DesignBoardCounts": {
+        "properties": {
+          "components": {
+            "title": "Components",
+            "type": "integer"
+          },
+          "dnp": {
+            "description": "Placed footprints marked do-not-populate.",
+            "title": "Dnp",
+            "type": "integer"
+          },
+          "nets": {
+            "title": "Nets",
+            "type": "integer"
+          },
+          "placements": {
+            "description": "Footprints placed on the board.",
+            "title": "Placements",
+            "type": "integer"
+          },
+          "routeLengthMm": {
+            "description": "Routed copper length of every net.",
+            "title": "Routelengthmm",
+            "type": "number"
+          },
+          "routedNets": {
+            "description": "Nets that have routing in the board.",
+            "title": "Routednets",
+            "type": "integer"
+          },
+          "vias": {
+            "title": "Vias",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "components",
+          "placements",
+          "dnp",
+          "nets",
+          "routedNets",
+          "vias",
+          "routeLengthMm"
+        ],
+        "title": "DesignBoardCounts",
+        "type": "object"
+      },
+      "DesignBoardNetClass": {
+        "properties": {
+          "clearanceMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clearancemm"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "trackWidthMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trackwidthmm"
+          },
+          "viaDiameterMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viadiametermm"
+          },
+          "viaDrillMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viadrillmm"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "DesignBoardNetClass",
+        "type": "object"
+      },
+      "DesignBoardOutline": {
+        "properties": {
+          "heightMm": {
+            "title": "Heightmm",
+            "type": "number"
+          },
+          "maxXMm": {
+            "title": "Maxxmm",
+            "type": "number"
+          },
+          "maxYMm": {
+            "title": "Maxymm",
+            "type": "number"
+          },
+          "minXMm": {
+            "title": "Minxmm",
+            "type": "number"
+          },
+          "minYMm": {
+            "title": "Minymm",
+            "type": "number"
+          },
+          "widthMm": {
+            "title": "Widthmm",
+            "type": "number"
+          }
+        },
+        "required": [
+          "minXMm",
+          "minYMm",
+          "maxXMm",
+          "maxYMm",
+          "widthMm",
+          "heightMm"
+        ],
+        "title": "DesignBoardOutline",
+        "type": "object"
+      },
+      "DesignBoardProject": {
+        "properties": {
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "DesignBoardProject",
+        "type": "object"
+      },
+      "DesignBoardStackup": {
+        "properties": {
+          "boardThicknessMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boardthicknessmm"
+          },
+          "copperLayerCount": {
+            "title": "Copperlayercount",
+            "type": "integer"
+          },
+          "copperLayers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Copperlayers",
+            "type": "array"
+          },
+          "layers": {
+            "description": "Copper, dielectric and solder-mask layers, top to bottom.",
+            "items": {
+              "$ref": "#/components/schemas/DesignStackupLayer"
+            },
+            "title": "Layers",
+            "type": "array"
+          },
+          "present": {
+            "title": "Present",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "present",
+          "copperLayerCount"
+        ],
+        "title": "DesignBoardStackup",
+        "type": "object"
+      },
+      "DesignBoardSummary": {
+        "properties": {
+          "board": {
+            "$ref": "#/components/schemas/DesignBoardSummaryBoard"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/DesignBoardCounts"
+          },
+          "missingNets": {
+            "description": "Nets asked for that have no routing.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Missingnets",
+            "type": "array"
+          },
+          "netClasses": {
+            "items": {
+              "$ref": "#/components/schemas/DesignBoardNetClass"
+            },
+            "title": "Netclasses",
+            "type": "array"
+          },
+          "project": {
+            "$ref": "#/components/schemas/DesignBoardProject"
+          },
+          "routing": {
+            "description": "The nets asked for, else the top_nets longest routes.",
+            "items": {
+              "$ref": "#/components/schemas/DesignNetRouting"
+            },
+            "title": "Routing",
+            "type": "array"
+          },
+          "routingTotal": {
+            "description": "Nets with routing in the board.",
+            "title": "Routingtotal",
+            "type": "integer"
+          },
+          "stackup": {
+            "$ref": "#/components/schemas/DesignBoardStackup"
+          }
+        },
+        "required": [
+          "project",
+          "board",
+          "stackup",
+          "counts",
+          "routingTotal"
+        ],
+        "title": "DesignBoardSummary",
+        "type": "object"
+      },
+      "DesignBoardSummaryBoard": {
+        "properties": {
+          "outline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DesignBoardOutline"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "present": {
+            "title": "Present",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "present"
+        ],
+        "title": "DesignBoardSummaryBoard",
+        "type": "object"
+      },
+      "DesignBoardSummaryOut": {
+        "properties": {
+          "revision": {
+            "$ref": "#/components/schemas/DesignRevisionOut"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/DesignBoardSummary"
+          }
+        },
+        "required": [
+          "revision",
+          "summary"
+        ],
+        "title": "DesignBoardSummaryOut",
+        "type": "object"
+      },
       "DesignBoundaryPort": {
         "properties": {
           "distance": {
@@ -12582,6 +13133,12 @@
             "default": false,
             "description": "Include unchanged BOM rows in the comparison result",
             "title": "Include Unchanged",
+            "type": "boolean"
+          },
+          "semantic_only": {
+            "default": false,
+            "description": "Skip the fabrication (Gerber) plots and their image diff: the schematic, PCB, BOM, stackup and routing tabs only. The job completes in seconds and its fabrication domain is reported as skipped.",
+            "title": "Semantic Only",
             "type": "boolean"
           }
         },
@@ -13370,6 +13927,21 @@
             },
             "title": "Pins",
             "type": "array"
+          },
+          "through": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DesignNetPath"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with follow_passives: where the net leads through its series passives (R, L, FB, fuse, jumper), one to two hops, stopping at a rail or a part that is not a series passive.",
+            "title": "Through"
           }
         },
         "required": [
@@ -13394,6 +13966,60 @@
         "title": "DesignNetOut",
         "type": "object"
       },
+      "DesignNetPath": {
+        "properties": {
+          "net": {
+            "description": "The net the path lands on.",
+            "title": "Net",
+            "type": "string"
+          },
+          "pinCount": {
+            "description": "Non-passive pins on the landing net; pins lists the first few.",
+            "title": "Pincount",
+            "type": "integer"
+          },
+          "pins": {
+            "items": {
+              "$ref": "#/components/schemas/DesignNetPin"
+            },
+            "title": "Pins",
+            "type": "array"
+          },
+          "power": {
+            "description": "True when that net is a rail (a power pin on it, or a ground name).",
+            "title": "Power",
+            "type": "boolean"
+          },
+          "stop": {
+            "description": "Why the path ends: a rail, a part that is not a series passive, the hop limit, or nothing further.",
+            "enum": [
+              "power",
+              "ic",
+              "depth",
+              "end"
+            ],
+            "title": "Stop",
+            "type": "string"
+          },
+          "via": {
+            "description": "The series passives crossed, in order.",
+            "items": {
+              "$ref": "#/components/schemas/DesignNetVia"
+            },
+            "title": "Via",
+            "type": "array"
+          }
+        },
+        "required": [
+          "via",
+          "net",
+          "power",
+          "stop",
+          "pinCount"
+        ],
+        "title": "DesignNetPath",
+        "type": "object"
+      },
       "DesignNetPin": {
         "properties": {
           "pin": {
@@ -13404,6 +14030,18 @@
             "default": "",
             "title": "Pinname",
             "type": "string"
+          },
+          "pinType": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The electrical type KiCad gives the pin (INPUT, POWER_IN, PASSIVE, ...).",
+            "title": "Pintype"
           },
           "reference": {
             "title": "Reference",
@@ -13421,6 +14059,54 @@
           "pin"
         ],
         "title": "DesignNetPin",
+        "type": "object"
+      },
+      "DesignNetRouting": {
+        "properties": {
+          "layers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Layers",
+            "type": "array"
+          },
+          "lengthMm": {
+            "title": "Lengthmm",
+            "type": "number"
+          },
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "vias": {
+            "title": "Vias",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "net",
+          "lengthMm",
+          "vias"
+        ],
+        "title": "DesignNetRouting",
+        "type": "object"
+      },
+      "DesignNetVia": {
+        "properties": {
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "value": {
+            "default": "",
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference"
+        ],
+        "title": "DesignNetVia",
         "type": "object"
       },
       "DesignNetsOut": {
@@ -13482,12 +14168,138 @@
             "default": "",
             "title": "Pinname",
             "type": "string"
+          },
+          "pinType": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The electrical type KiCad gives the pin (INPUT, POWER_IN, PASSIVE, ...).",
+            "title": "Pintype"
           }
         },
         "required": [
           "pin"
         ],
         "title": "DesignPinOut",
+        "type": "object"
+      },
+      "DesignPinRow": {
+        "properties": {
+          "floating": {
+            "description": "True when the pin has no net or is alone on its net.",
+            "title": "Floating",
+            "type": "boolean"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set only when the reference is shared by several parts: the part's component uid.",
+            "title": "Id"
+          },
+          "net": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net"
+          },
+          "pin": {
+            "title": "Pin",
+            "type": "string"
+          },
+          "pinName": {
+            "default": "",
+            "title": "Pinname",
+            "type": "string"
+          },
+          "pinType": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "INPUT, OUTPUT, BIDIRECTIONAL, POWER_IN, POWER_OUT, PASSIVE, NO_CONNECT, ...",
+            "title": "Pintype"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "sheet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The part's sheet instance path.",
+            "title": "Sheet"
+          }
+        },
+        "required": [
+          "reference",
+          "pin",
+          "floating"
+        ],
+        "title": "DesignPinRow",
+        "type": "object"
+      },
+      "DesignPinsOut": {
+        "properties": {
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Send back as cursor for the next page; absent on the last.",
+            "title": "Nextcursor"
+          },
+          "pins": {
+            "items": {
+              "$ref": "#/components/schemas/DesignPinRow"
+            },
+            "title": "Pins",
+            "type": "array"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/DesignRevisionOut"
+          },
+          "total": {
+            "description": "Pins matching every filter, across all pages.",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "pins",
+          "total"
+        ],
+        "title": "DesignPinsOut",
         "type": "object"
       },
       "DesignPowerConnection": {
@@ -13705,6 +14517,56 @@
           "results"
         ],
         "title": "DesignSearchOut",
+        "type": "object"
+      },
+      "DesignStackupLayer": {
+        "properties": {
+          "epsilonR": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Epsilonr"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "material": {
+            "default": "",
+            "title": "Material",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "thicknessMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thicknessmm"
+          },
+          "type": {
+            "default": "",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ],
+        "title": "DesignStackupLayer",
         "type": "object"
       },
       "DestinationBody": {
@@ -20900,6 +21762,4688 @@
         "title": "LatencyTotals",
         "type": "object"
       },
+      "LayoutAdjacentLayer": {
+        "properties": {
+          "dielectric_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dielectric Mm"
+          },
+          "eps_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eps R"
+          },
+          "layer": {
+            "title": "Layer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "layer"
+        ],
+        "title": "LayoutAdjacentLayer",
+        "type": "object"
+      },
+      "LayoutArea": {
+        "properties": {
+          "nets": {
+            "items": {
+              "$ref": "#/components/schemas/LayoutNetArea"
+            },
+            "title": "Nets",
+            "type": "array"
+          },
+          "op": {
+            "const": "area",
+            "title": "Op",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "nets"
+        ],
+        "title": "LayoutArea",
+        "type": "object"
+      },
+      "LayoutAreaRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "layers": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "items": {
+                  "maxLength": 500,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 64,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layers"
+          },
+          "net": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Net",
+            "type": "string"
+          },
+          "op": {
+            "const": "area",
+            "title": "Op",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "net"
+        ],
+        "title": "LayoutAreaRequest",
+        "type": "object"
+      },
+      "LayoutAround": {
+        "additionalProperties": false,
+        "properties": {
+          "component": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Component"
+          },
+          "listed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Also around the listed nets' tracks, pads and vias.",
+            "title": "Listed"
+          },
+          "net": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net"
+          },
+          "pad": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pad"
+          },
+          "point": {
+            "anyOf": [
+              {
+                "description": "[x, y] in mm",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Point"
+          }
+        },
+        "title": "LayoutAround",
+        "type": "object"
+      },
+      "LayoutAt": {
+        "properties": {
+          "copper": {
+            "items": {
+              "$ref": "#/components/schemas/LayoutPiece"
+            },
+            "title": "Copper",
+            "type": "array"
+          },
+          "holes": {
+            "items": {
+              "$ref": "#/components/schemas/LayoutHole"
+            },
+            "title": "Holes",
+            "type": "array"
+          },
+          "op": {
+            "const": "at",
+            "title": "Op",
+            "type": "string"
+          },
+          "point": {
+            "description": "[x, y] in mm",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "Point",
+            "type": "array"
+          }
+        },
+        "required": [
+          "op",
+          "point",
+          "copper",
+          "holes"
+        ],
+        "title": "LayoutAt",
+        "type": "object"
+      },
+      "LayoutAtRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "layers": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "items": {
+                  "maxLength": 500,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 64,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layers"
+          },
+          "op": {
+            "const": "at",
+            "title": "Op",
+            "type": "string"
+          },
+          "point": {
+            "description": "[x, y] in mm",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "Point",
+            "type": "array"
+          }
+        },
+        "required": [
+          "op",
+          "point"
+        ],
+        "title": "LayoutAtRequest",
+        "type": "object"
+      },
+      "LayoutBoardSize": {
+        "properties": {
+          "area_mm2": {
+            "title": "Area Mm2",
+            "type": "number"
+          },
+          "bbox_mm": {
+            "$ref": "#/components/schemas/LayoutRect"
+          },
+          "copper_to_copper_thickness_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copper To Copper Thickness Mm"
+          }
+        },
+        "required": [
+          "bbox_mm",
+          "area_mm2"
+        ],
+        "title": "LayoutBoardSize",
+        "type": "object"
+      },
+      "LayoutBridgingPart": {
+        "properties": {
+          "at": {
+            "description": "[x, y] in mm",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "At",
+            "type": "array"
+          },
+          "distance_mm": {
+            "title": "Distance Mm",
+            "type": "number"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "value",
+          "at",
+          "distance_mm"
+        ],
+        "title": "LayoutBridgingPart",
+        "type": "object"
+      },
+      "LayoutConnected": {
+        "description": "What ``connectedTo`` resolved to.",
+        "properties": {
+          "depth": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depth"
+          },
+          "net": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net"
+          },
+          "nets": {
+            "description": "The nets asked for, the start's own first.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Nets",
+            "type": "array"
+          },
+          "netsLeftOut": {
+            "description": "Nets of large neighbours that do not tie back to the start.",
+            "title": "Netsleftout",
+            "type": "integer"
+          },
+          "onBoard": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the part has a footprint of its own to frame.",
+            "title": "Onboard"
+          },
+          "parts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "powerNets": {
+            "description": "Power nets reached; drawn only with includePowerNets.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Powernets",
+            "type": "array"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          }
+        },
+        "required": [
+          "nets",
+          "parts",
+          "powerNets",
+          "netsLeftOut"
+        ],
+        "title": "LayoutConnected",
+        "type": "object"
+      },
+      "LayoutConnectedTo": {
+        "additionalProperties": false,
+        "description": "Draw what a part or a net connects to in the schematic, by the walks of the design queries.",
+        "properties": {
+          "component": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A reference: its nets and its neighbours' nets.",
+            "title": "Component"
+          },
+          "depth": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hops from the part (default 1).",
+            "title": "Depth"
+          },
+          "includePowerNets": {
+            "default": false,
+            "description": "Also draw the power nets, which are otherwise only named.",
+            "title": "Includepowernets",
+            "type": "boolean"
+          },
+          "net": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A net name: that net and what its series passives reach.",
+            "title": "Net"
+          }
+        },
+        "title": "LayoutConnectedTo",
+        "type": "object"
+      },
+      "LayoutCopperLayer": {
+        "properties": {
+          "above": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutAdjacentLayer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "below": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutAdjacentLayer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "copper_coverage_estimate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Share of the board covered, by sampling.",
+            "title": "Copper Coverage Estimate"
+          },
+          "layer": {
+            "title": "Layer",
+            "type": "string"
+          },
+          "primitives": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Primitives",
+            "type": "object"
+          },
+          "slice": {
+            "title": "Slice",
+            "type": "string"
+          },
+          "thickness_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thickness Mm"
+          }
+        },
+        "required": [
+          "layer",
+          "slice",
+          "primitives"
+        ],
+        "title": "LayoutCopperLayer",
+        "type": "object"
+      },
+      "LayoutCoupling": {
+        "properties": {
+          "op": {
+            "const": "coupling",
+            "title": "Op",
+            "type": "string"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/LayoutCouplingRun"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "runs_omitted": {
+            "title": "Runs Omitted",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "op",
+          "runs",
+          "runs_omitted"
+        ],
+        "title": "LayoutCoupling",
+        "type": "object"
+      },
+      "LayoutCouplingRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "against": {
+            "anyOf": [
+              {
+                "description": "Net names, or patterns with * and ?",
+                "items": {
+                  "maxLength": 500,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 500,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Against"
+          },
+          "broadside": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Broadside"
+          },
+          "gapBelow": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "maxLength": 20,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Millimetres, or a multiple of the track width such as '2w'.",
+            "title": "Gapbelow"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "description": "The most rows of each list",
+                "maximum": 1000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "minOverlap": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minoverlap"
+          },
+          "nets": {
+            "description": "Net names, or patterns with * and ?",
+            "items": {
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Nets",
+            "type": "array"
+          },
+          "op": {
+            "const": "coupling",
+            "title": "Op",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "nets"
+        ],
+        "title": "LayoutCouplingRequest",
+        "type": "object"
+      },
+      "LayoutCouplingRun": {
+        "properties": {
+          "aggressor": {
+            "title": "Aggressor",
+            "type": "string"
+          },
+          "aggressor_layer": {
+            "title": "Aggressor Layer",
+            "type": "string"
+          },
+          "dielectric_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dielectric Mm"
+          },
+          "diff_pair": {
+            "title": "Diff Pair",
+            "type": "boolean"
+          },
+          "layer": {
+            "title": "Layer",
+            "type": "string"
+          },
+          "min_gap_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Gap Mm"
+          },
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "overlap_mm": {
+            "title": "Overlap Mm",
+            "type": "number"
+          },
+          "relation": {
+            "enum": [
+              "same-layer",
+              "broadside"
+            ],
+            "title": "Relation",
+            "type": "string"
+          },
+          "witness": {
+            "$ref": "#/components/schemas/LayoutWitness"
+          }
+        },
+        "required": [
+          "net",
+          "aggressor",
+          "relation",
+          "layer",
+          "aggressor_layer",
+          "overlap_mm",
+          "diff_pair",
+          "witness"
+        ],
+        "title": "LayoutCouplingRun",
+        "type": "object"
+      },
+      "LayoutDelayInput": {
+        "properties": {
+          "inputs": {
+            "additionalProperties": true,
+            "description": "What the delay was computed from; the keys depend on the source.",
+            "title": "Inputs",
+            "type": "object"
+          },
+          "ps_per_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ps Per Mm"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "via_ps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Via Ps"
+          }
+        },
+        "required": [
+          "source",
+          "inputs"
+        ],
+        "title": "LayoutDelayInput",
+        "type": "object"
+      },
+      "LayoutDiffPair": {
+        "properties": {
+          "base": {
+            "title": "Base",
+            "type": "string"
+          },
+          "negative": {
+            "title": "Negative",
+            "type": "string"
+          },
+          "negative_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Negative Mm"
+          },
+          "positive": {
+            "title": "Positive",
+            "type": "string"
+          },
+          "positive_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Positive Mm"
+          }
+        },
+        "required": [
+          "base",
+          "positive",
+          "negative"
+        ],
+        "title": "LayoutDiffPair",
+        "type": "object"
+      },
+      "LayoutDigest": {
+        "properties": {
+          "board": {
+            "$ref": "#/components/schemas/LayoutBoardSize"
+          },
+          "components": {
+            "$ref": "#/components/schemas/LayoutParts"
+          },
+          "design_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Design Key"
+          },
+          "diff_pairs": {
+            "items": {
+              "$ref": "#/components/schemas/LayoutDiffPair"
+            },
+            "title": "Diff Pairs",
+            "type": "array"
+          },
+          "nets": {
+            "$ref": "#/components/schemas/LayoutNets"
+          },
+          "stackup": {
+            "$ref": "#/components/schemas/LayoutStackup"
+          },
+          "vias": {
+            "title": "Vias",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "board",
+          "stackup",
+          "components",
+          "vias",
+          "nets",
+          "diff_pairs"
+        ],
+        "title": "LayoutDigest",
+        "type": "object"
+      },
+      "LayoutDigestOut": {
+        "properties": {
+          "digest": {
+            "$ref": "#/components/schemas/LayoutDigest"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/DesignRevisionOut"
+          }
+        },
+        "required": [
+          "revision",
+          "digest"
+        ],
+        "title": "LayoutDigestOut",
+        "type": "object"
+      },
+      "LayoutDigestRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "anyOf": [
+              {
+                "description": "The most rows of each list",
+                "maximum": 1000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          }
+        },
+        "title": "LayoutDigestRequest",
+        "type": "object"
+      },
+      "LayoutDistance": {
+        "properties": {
+          "a": {
+            "title": "A",
+            "type": "string"
+          },
+          "b": {
+            "title": "B",
+            "type": "string"
+          },
+          "binding_a": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutPiece"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "binding_b": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutPiece"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "distance_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance Mm"
+          },
+          "layer_a": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layer A"
+          },
+          "layer_b": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layer B"
+          },
+          "layers": {
+            "title": "Layers",
+            "type": "string"
+          },
+          "mark": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutMark"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "op": {
+            "const": "distance",
+            "title": "Op",
+            "type": "string"
+          },
+          "point_a": {
+            "anyOf": [
+              {
+                "description": "[x, y] in mm",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Point A"
+          },
+          "point_b": {
+            "anyOf": [
+              {
+                "description": "[x, y] in mm",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Point B"
+          }
+        },
+        "required": [
+          "op",
+          "a",
+          "b",
+          "layers"
+        ],
+        "title": "LayoutDistance",
+        "type": "object"
+      },
+      "LayoutDistanceRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "a": {
+            "$ref": "#/components/schemas/LayoutTarget"
+          },
+          "b": {
+            "$ref": "#/components/schemas/LayoutTarget"
+          },
+          "layers": {
+            "anyOf": [
+              {
+                "enum": [
+                  "same",
+                  "adjacent",
+                  "any"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layers"
+          },
+          "op": {
+            "const": "distance",
+            "title": "Op",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "a",
+          "b"
+        ],
+        "title": "LayoutDistanceRequest",
+        "type": "object"
+      },
+      "LayoutEdgeProximity": {
+        "properties": {
+          "distance_mm": {
+            "title": "Distance Mm",
+            "type": "number"
+          },
+          "layer": {
+            "title": "Layer",
+            "type": "string"
+          },
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "overhangs": {
+            "title": "Overhangs",
+            "type": "boolean"
+          },
+          "reference_layer": {
+            "title": "Reference Layer",
+            "type": "string"
+          },
+          "witness": {
+            "$ref": "#/components/schemas/LayoutWitness"
+          }
+        },
+        "required": [
+          "net",
+          "layer",
+          "reference_layer",
+          "distance_mm",
+          "overhangs",
+          "witness"
+        ],
+        "title": "LayoutEdgeProximity",
+        "type": "object"
+      },
+      "LayoutFade": {
+        "additionalProperties": false,
+        "properties": {
+          "layersBelowTop": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layersbelowtop"
+          },
+          "others": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Others"
+          }
+        },
+        "title": "LayoutFade",
+        "type": "object"
+      },
+      "LayoutGeometryOut": {
+        "properties": {
+          "geometry": {
+            "discriminator": {
+              "mapping": {
+                "area": "#/components/schemas/LayoutArea",
+                "at": "#/components/schemas/LayoutAt",
+                "coupling": "#/components/schemas/LayoutCoupling",
+                "distance": "#/components/schemas/LayoutDistance",
+                "near": "#/components/schemas/LayoutNear",
+                "nearest": "#/components/schemas/LayoutNearest",
+                "vias": "#/components/schemas/LayoutVias"
+              },
+              "propertyName": "op"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LayoutNear"
+              },
+              {
+                "$ref": "#/components/schemas/LayoutDistance"
+              },
+              {
+                "$ref": "#/components/schemas/LayoutAt"
+              },
+              {
+                "$ref": "#/components/schemas/LayoutVias"
+              },
+              {
+                "$ref": "#/components/schemas/LayoutNearest"
+              },
+              {
+                "$ref": "#/components/schemas/LayoutArea"
+              },
+              {
+                "$ref": "#/components/schemas/LayoutCoupling"
+              }
+            ],
+            "title": "Geometry"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/DesignRevisionOut"
+          }
+        },
+        "required": [
+          "revision",
+          "geometry"
+        ],
+        "title": "LayoutGeometryOut",
+        "type": "object"
+      },
+      "LayoutHole": {
+        "properties": {
+          "at": {
+            "description": "[x, y] in mm",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "At",
+            "type": "array"
+          },
+          "drill_mm": {
+            "title": "Drill Mm",
+            "type": "number"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "op_index": {
+            "title": "Op Index",
+            "type": "integer"
+          },
+          "plated": {
+            "title": "Plated",
+            "type": "boolean"
+          },
+          "span": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Span",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "net",
+          "at",
+          "drill_mm",
+          "plated",
+          "span",
+          "op_index"
+        ],
+        "title": "LayoutHole",
+        "type": "object"
+      },
+      "LayoutIsland": {
+        "properties": {
+          "kinds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "layers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Layers",
+            "type": "array"
+          },
+          "pads": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Pads",
+            "type": "array"
+          },
+          "region_mm": {
+            "$ref": "#/components/schemas/LayoutRect"
+          }
+        },
+        "required": [
+          "pads",
+          "kinds",
+          "layers",
+          "region_mm"
+        ],
+        "title": "LayoutIsland",
+        "type": "object"
+      },
+      "LayoutLabelRow": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "pin_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pin Name"
+          },
+          "placement": {
+            "title": "Placement",
+            "type": "string"
+          },
+          "x_mm": {
+            "title": "X Mm",
+            "type": "number"
+          },
+          "y_mm": {
+            "title": "Y Mm",
+            "type": "number"
+          }
+        },
+        "required": [
+          "label",
+          "net",
+          "x_mm",
+          "y_mm",
+          "placement"
+        ],
+        "title": "LayoutLabelRow",
+        "type": "object"
+      },
+      "LayoutLabels": {
+        "additionalProperties": false,
+        "properties": {
+          "pads": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ref.pin",
+                  "pinName",
+                  "none"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pads"
+          },
+          "parts": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ref",
+                  "none"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parts"
+          }
+        },
+        "title": "LayoutLabels",
+        "type": "object"
+      },
+      "LayoutLayerChange": {
+        "properties": {
+          "at": {
+            "description": "[x, y] in mm",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "At",
+            "type": "array"
+          },
+          "bridging_part": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutBridgingPart"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "from_layer": {
+            "title": "From Layer",
+            "type": "string"
+          },
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "reference_after": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutSideReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reference_before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutSideReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "return": {
+            "title": "Return",
+            "type": "string"
+          },
+          "stitching_via": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutStitchingVia"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to_layer": {
+            "title": "To Layer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "net",
+          "at",
+          "from_layer",
+          "to_layer",
+          "return"
+        ],
+        "title": "LayoutLayerChange",
+        "type": "object"
+      },
+      "LayoutLegendRow": {
+        "properties": {
+          "color": {
+            "title": "Color",
+            "type": "string"
+          },
+          "layers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Layers",
+            "type": "array"
+          },
+          "net": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for a layer's or a net class's own colour.",
+            "title": "Net"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          }
+        },
+        "required": [
+          "color",
+          "layers"
+        ],
+        "title": "LayoutLegendRow",
+        "type": "object"
+      },
+      "LayoutMark": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "segment": {
+            "items": {
+              "description": "[x, y] in mm",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "Segment",
+            "type": "array"
+          }
+        },
+        "required": [
+          "segment",
+          "label"
+        ],
+        "title": "LayoutMark",
+        "type": "object"
+      },
+      "LayoutNear": {
+        "properties": {
+          "around": {
+            "title": "Around",
+            "type": "string"
+          },
+          "components": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LayoutNearPart"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Components"
+          },
+          "components_omitted": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Components Omitted"
+          },
+          "nets": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LayoutNearNet"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nets"
+          },
+          "nets_omitted": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nets Omitted"
+          },
+          "op": {
+            "const": "near",
+            "title": "Op",
+            "type": "string"
+          },
+          "pads": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LayoutPlacedPiece"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pads"
+          },
+          "pads_omitted": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pads Omitted"
+          },
+          "radius_mm": {
+            "title": "Radius Mm",
+            "type": "number"
+          },
+          "vias": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LayoutPlacedPiece"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vias"
+          },
+          "vias_omitted": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vias Omitted"
+          }
+        },
+        "required": [
+          "op",
+          "around",
+          "radius_mm"
+        ],
+        "title": "LayoutNear",
+        "type": "object"
+      },
+      "LayoutNearNet": {
+        "properties": {
+          "distance_mm": {
+            "title": "Distance Mm",
+            "type": "number"
+          },
+          "nearest": {
+            "$ref": "#/components/schemas/LayoutPiece"
+          },
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "net",
+          "role",
+          "distance_mm",
+          "nearest"
+        ],
+        "title": "LayoutNearNet",
+        "type": "object"
+      },
+      "LayoutNearPart": {
+        "properties": {
+          "at": {
+            "description": "[x, y] in mm",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "At",
+            "type": "array"
+          },
+          "distance_mm": {
+            "title": "Distance Mm",
+            "type": "number"
+          },
+          "dnp": {
+            "title": "Dnp",
+            "type": "boolean"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "side": {
+            "enum": [
+              "front",
+              "back"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "value",
+          "distance_mm",
+          "side",
+          "dnp",
+          "at"
+        ],
+        "title": "LayoutNearPart",
+        "type": "object"
+      },
+      "LayoutNearRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "around": {
+            "$ref": "#/components/schemas/LayoutTarget"
+          },
+          "kinds": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "component",
+                    "pad",
+                    "via",
+                    "net"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kinds"
+          },
+          "layers": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "items": {
+                  "maxLength": 500,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 64,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layers"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "description": "The most rows of each list",
+                "maximum": 1000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "op": {
+            "const": "near",
+            "title": "Op",
+            "type": "string"
+          },
+          "radius": {
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "title": "Radius",
+            "type": "number"
+          }
+        },
+        "required": [
+          "op",
+          "around",
+          "radius"
+        ],
+        "title": "LayoutNearRequest",
+        "type": "object"
+      },
+      "LayoutNearest": {
+        "properties": {
+          "metric": {
+            "enum": [
+              "euclid",
+              "routed"
+            ],
+            "title": "Metric",
+            "type": "string"
+          },
+          "op": {
+            "const": "nearest",
+            "title": "Op",
+            "type": "string"
+          },
+          "pins": {
+            "items": {
+              "$ref": "#/components/schemas/LayoutNearestPin"
+            },
+            "title": "Pins",
+            "type": "array"
+          }
+        },
+        "required": [
+          "op",
+          "metric",
+          "pins"
+        ],
+        "title": "LayoutNearest",
+        "type": "object"
+      },
+      "LayoutNearestPiece": {
+        "properties": {
+          "barrel_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Barrel Mm"
+          },
+          "distance_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance Mm"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "layer": {
+            "title": "Layer",
+            "type": "string"
+          },
+          "length_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Length Mm"
+          },
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "op_index": {
+            "title": "Op Index",
+            "type": "integer"
+          },
+          "pad": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pad"
+          },
+          "pin_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pin Name"
+          },
+          "points": {
+            "anyOf": [
+              {
+                "items": {
+                  "description": "[x, y] in mm",
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Points"
+          },
+          "pour_span_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pour Span Mm"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
+          "viaPour": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viapour"
+          },
+          "via_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Via Count"
+          }
+        },
+        "required": [
+          "kind",
+          "layer",
+          "net",
+          "op_index"
+        ],
+        "title": "LayoutNearestPiece",
+        "type": "object"
+      },
+      "LayoutNearestPin": {
+        "properties": {
+          "from": {
+            "$ref": "#/components/schemas/LayoutPiece"
+          },
+          "nearest": {
+            "items": {
+              "$ref": "#/components/schemas/LayoutNearestPiece"
+            },
+            "title": "Nearest",
+            "type": "array"
+          }
+        },
+        "required": [
+          "from",
+          "nearest"
+        ],
+        "title": "LayoutNearestPin",
+        "type": "object"
+      },
+      "LayoutNearestRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "$ref": "#/components/schemas/LayoutTarget"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "description": "The most rows of each list",
+                "maximum": 1000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "metric": {
+            "anyOf": [
+              {
+                "enum": [
+                  "euclid",
+                  "routed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric"
+          },
+          "op": {
+            "const": "nearest",
+            "title": "Op",
+            "type": "string"
+          },
+          "to": {
+            "$ref": "#/components/schemas/LayoutNearestTo"
+          }
+        },
+        "required": [
+          "op",
+          "from",
+          "to"
+        ],
+        "title": "LayoutNearestRequest",
+        "type": "object"
+      },
+      "LayoutNearestTo": {
+        "additionalProperties": false,
+        "properties": {
+          "netOf": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "'from' for the pin's own net, or a net name.",
+            "title": "Netof"
+          },
+          "refPattern": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A regular expression over references, for example ^C.",
+            "title": "Refpattern"
+          }
+        },
+        "title": "LayoutNearestTo",
+        "type": "object"
+      },
+      "LayoutNeck": {
+        "properties": {
+          "segment": {
+            "items": {
+              "description": "[x, y] in mm",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "Segment",
+            "type": "array"
+          },
+          "width_mm": {
+            "title": "Width Mm",
+            "type": "number"
+          }
+        },
+        "required": [
+          "width_mm",
+          "segment"
+        ],
+        "title": "LayoutNeck",
+        "type": "object"
+      },
+      "LayoutNetArea": {
+        "properties": {
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "per_layer_mm2": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Per Layer Mm2",
+            "type": "object"
+          },
+          "total_mm2": {
+            "title": "Total Mm2",
+            "type": "number"
+          }
+        },
+        "required": [
+          "net",
+          "per_layer_mm2",
+          "total_mm2"
+        ],
+        "title": "LayoutNetArea",
+        "type": "object"
+      },
+      "LayoutNetSummary": {
+        "properties": {
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "pads": {
+            "title": "Pads",
+            "type": "integer"
+          },
+          "routed_layers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Routed Layers",
+            "type": "array"
+          },
+          "vias": {
+            "title": "Vias",
+            "type": "integer"
+          },
+          "zone_fills": {
+            "title": "Zone Fills",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "net",
+          "pads",
+          "vias",
+          "zone_fills",
+          "routed_layers"
+        ],
+        "title": "LayoutNetSummary",
+        "type": "object"
+      },
+      "LayoutNets": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "ground": {
+            "items": {
+              "$ref": "#/components/schemas/LayoutNetSummary"
+            },
+            "title": "Ground",
+            "type": "array"
+          },
+          "power": {
+            "items": {
+              "$ref": "#/components/schemas/LayoutNetSummary"
+            },
+            "title": "Power",
+            "type": "array"
+          },
+          "power_omitted": {
+            "title": "Power Omitted",
+            "type": "integer"
+          },
+          "role_rule": {
+            "title": "Role Rule",
+            "type": "string"
+          },
+          "routed": {
+            "title": "Routed",
+            "type": "integer"
+          },
+          "top_signal_fanout": {
+            "items": {
+              "$ref": "#/components/schemas/LayoutNetSummary"
+            },
+            "title": "Top Signal Fanout",
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "routed",
+          "role_rule",
+          "ground",
+          "power",
+          "power_omitted",
+          "top_signal_fanout"
+        ],
+        "title": "LayoutNets",
+        "type": "object"
+      },
+      "LayoutPadVoids": {
+        "properties": {
+          "at": {
+            "description": "[x, y] in mm",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "At",
+            "type": "array"
+          },
+          "coverage": {
+            "description": "Share of the pad's area over reference copper, 0 to 1.",
+            "title": "Coverage",
+            "type": "number"
+          },
+          "layer": {
+            "title": "Layer",
+            "type": "string"
+          },
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "pad": {
+            "title": "Pad",
+            "type": "string"
+          },
+          "pad_layer": {
+            "title": "Pad Layer",
+            "type": "string"
+          },
+          "voids": {
+            "items": {
+              "$ref": "#/components/schemas/LayoutVoid"
+            },
+            "title": "Voids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "pad",
+          "net",
+          "pad_layer",
+          "layer",
+          "at",
+          "coverage",
+          "voids"
+        ],
+        "title": "LayoutPadVoids",
+        "type": "object"
+      },
+      "LayoutPart": {
+        "properties": {
+          "at": {
+            "description": "[x, y] in mm",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "At",
+            "type": "array"
+          },
+          "dnp": {
+            "title": "Dnp",
+            "type": "boolean"
+          },
+          "pins": {
+            "title": "Pins",
+            "type": "integer"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "side": {
+            "enum": [
+              "front",
+              "back"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "value",
+          "pins",
+          "side",
+          "at",
+          "dnp"
+        ],
+        "title": "LayoutPart",
+        "type": "object"
+      },
+      "LayoutParts": {
+        "properties": {
+          "back": {
+            "title": "Back",
+            "type": "integer"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "densest": {
+            "items": {
+              "$ref": "#/components/schemas/LayoutPart"
+            },
+            "title": "Densest",
+            "type": "array"
+          },
+          "dnp": {
+            "title": "Dnp",
+            "type": "integer"
+          },
+          "front": {
+            "title": "Front",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "front",
+          "back",
+          "dnp",
+          "densest"
+        ],
+        "title": "LayoutParts",
+        "type": "object"
+      },
+      "LayoutPath": {
+        "properties": {
+          "barrel_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Barrel Mm"
+          },
+          "connected": {
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "delayExcludesPour": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delayexcludespour"
+          },
+          "delayInputs": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LayoutDelayInput"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delayinputs"
+          },
+          "delayPs": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An estimate; delaySource says from what.",
+            "title": "Delayps"
+          },
+          "delaySource": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delaysource"
+          },
+          "from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From"
+          },
+          "length_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Length Mm"
+          },
+          "per_layer_mm": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Layer Mm"
+          },
+          "pour_span_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pour Span Mm"
+          },
+          "segments": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LayoutPathSegment"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Segments"
+          },
+          "to": {
+            "title": "To",
+            "type": "string"
+          },
+          "viaPour": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viapour"
+          },
+          "via_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Via Count"
+          }
+        },
+        "required": [
+          "to",
+          "connected"
+        ],
+        "title": "LayoutPath",
+        "type": "object"
+      },
+      "LayoutPathSegment": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "description": "[x, y] in mm",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "barrel_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Barrel Mm"
+          },
+          "from": {
+            "anyOf": [
+              {
+                "description": "[x, y] in mm",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From"
+          },
+          "from_layer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Layer"
+          },
+          "layer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layer"
+          },
+          "length_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Length Mm"
+          },
+          "span_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Span Mm"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "description": "[x, y] in mm",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To"
+          },
+          "to_layer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Layer"
+          },
+          "type": {
+            "enum": [
+              "track",
+              "via",
+              "pour"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "width_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width Mm"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "LayoutPathSegment",
+        "type": "object"
+      },
+      "LayoutPicture": {
+        "properties": {
+          "connected": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutConnected"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "height_px": {
+            "title": "Height Px",
+            "type": "integer"
+          },
+          "labels": {
+            "items": {
+              "$ref": "#/components/schemas/LayoutLabelRow"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "layers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Layers",
+            "type": "array"
+          },
+          "legend": {
+            "items": {
+              "$ref": "#/components/schemas/LayoutLegendRow"
+            },
+            "title": "Legend",
+            "type": "array"
+          },
+          "nets_without_copper": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Nets Without Copper",
+            "type": "array"
+          },
+          "png": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The PNG file, base64.",
+            "title": "Png"
+          },
+          "region_mm": {
+            "$ref": "#/components/schemas/LayoutRect"
+          },
+          "scale_mm_per_px": {
+            "title": "Scale Mm Per Px",
+            "type": "number"
+          },
+          "svg": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Svg"
+          },
+          "width_px": {
+            "title": "Width Px",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "width_px",
+          "height_px",
+          "scale_mm_per_px",
+          "region_mm",
+          "layers",
+          "legend",
+          "labels",
+          "nets_without_copper"
+        ],
+        "title": "LayoutPicture",
+        "type": "object"
+      },
+      "LayoutPictureOut": {
+        "properties": {
+          "picture": {
+            "$ref": "#/components/schemas/LayoutPicture"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/DesignRevisionOut"
+          }
+        },
+        "required": [
+          "revision",
+          "picture"
+        ],
+        "title": "LayoutPictureOut",
+        "type": "object"
+      },
+      "LayoutPiece": {
+        "description": "One piece of copper; ``op_index`` tells it from any other of the board.",
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "layer": {
+            "title": "Layer",
+            "type": "string"
+          },
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "op_index": {
+            "title": "Op Index",
+            "type": "integer"
+          },
+          "pad": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pad"
+          },
+          "pin_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pin Name"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          }
+        },
+        "required": [
+          "kind",
+          "layer",
+          "net",
+          "op_index"
+        ],
+        "title": "LayoutPiece",
+        "type": "object"
+      },
+      "LayoutPlacedPiece": {
+        "properties": {
+          "at": {
+            "description": "[x, y] in mm",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "At",
+            "type": "array"
+          },
+          "distance_mm": {
+            "title": "Distance Mm",
+            "type": "number"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "layer": {
+            "title": "Layer",
+            "type": "string"
+          },
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "op_index": {
+            "title": "Op Index",
+            "type": "integer"
+          },
+          "pad": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pad"
+          },
+          "pin_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pin Name"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          }
+        },
+        "required": [
+          "kind",
+          "layer",
+          "net",
+          "op_index",
+          "at",
+          "distance_mm"
+        ],
+        "title": "LayoutPlacedPiece",
+        "type": "object"
+      },
+      "LayoutPlaneVoids": {
+        "properties": {
+          "layers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LayoutRegionVoids"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layers"
+          },
+          "pads": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LayoutPadVoids"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pads"
+          },
+          "pads_omitted": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pads Omitted"
+          },
+          "reference": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reference",
+            "type": "array"
+          },
+          "region_mm": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutRect"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "reference"
+        ],
+        "title": "LayoutPlaneVoids",
+        "type": "object"
+      },
+      "LayoutPlaneVoidsOut": {
+        "properties": {
+          "revision": {
+            "$ref": "#/components/schemas/DesignRevisionOut"
+          },
+          "voids": {
+            "$ref": "#/components/schemas/LayoutPlaneVoids"
+          }
+        },
+        "required": [
+          "revision",
+          "voids"
+        ],
+        "title": "LayoutPlaneVoidsOut",
+        "type": "object"
+      },
+      "LayoutPlaneVoidsRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "layers": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "items": {
+                  "maxLength": 500,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 64,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layers"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "description": "The most rows of each list",
+                "maximum": 1000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "reference": {
+            "$ref": "#/components/schemas/LayoutReference"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutRectangle"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "under": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutUnder"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "reference"
+        ],
+        "title": "LayoutPlaneVoidsRequest",
+        "type": "object"
+      },
+      "LayoutRect": {
+        "properties": {
+          "height": {
+            "title": "Height",
+            "type": "number"
+          },
+          "width": {
+            "title": "Width",
+            "type": "number"
+          },
+          "x": {
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "title": "Y",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "title": "LayoutRect",
+        "type": "object"
+      },
+      "LayoutRectangle": {
+        "additionalProperties": false,
+        "properties": {
+          "height": {
+            "exclusiveMinimum": 0.0,
+            "title": "Height",
+            "type": "number"
+          },
+          "width": {
+            "exclusiveMinimum": 0.0,
+            "title": "Width",
+            "type": "number"
+          },
+          "x": {
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "title": "Y",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "title": "LayoutRectangle",
+        "type": "object"
+      },
+      "LayoutReference": {
+        "additionalProperties": false,
+        "properties": {
+          "nets": {
+            "description": "Net names, or patterns with * and ?",
+            "items": {
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Nets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "nets"
+        ],
+        "title": "LayoutReference",
+        "type": "object"
+      },
+      "LayoutReferenceLayer": {
+        "properties": {
+          "copper_net": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copper Net"
+          },
+          "layer": {
+            "title": "Layer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "layer"
+        ],
+        "title": "LayoutReferenceLayer",
+        "type": "object"
+      },
+      "LayoutReferencePlane": {
+        "properties": {
+          "edgeProximity": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LayoutEdgeProximity"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edgeproximity"
+          },
+          "edgeProximity_omitted": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edgeproximity Omitted"
+          },
+          "guard_mm": {
+            "title": "Guard Mm",
+            "type": "number"
+          },
+          "layerChanges": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LayoutLayerChange"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layerchanges"
+          },
+          "layerChanges_omitted": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layerchanges Omitted"
+          },
+          "min_length_mm": {
+            "title": "Min Length Mm",
+            "type": "number"
+          },
+          "nets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Nets",
+            "type": "array"
+          },
+          "reference": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reference",
+            "type": "array"
+          },
+          "sides": {
+            "title": "Sides",
+            "type": "string"
+          },
+          "splits": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LayoutSplit"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Splits"
+          },
+          "splits_omitted": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Splits Omitted"
+          },
+          "uncovered": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LayoutUncovered"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uncovered"
+          },
+          "uncovered_omitted": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uncovered Omitted"
+          }
+        },
+        "required": [
+          "nets",
+          "reference",
+          "sides",
+          "guard_mm",
+          "min_length_mm"
+        ],
+        "title": "LayoutReferencePlane",
+        "type": "object"
+      },
+      "LayoutReferencePlaneOut": {
+        "properties": {
+          "plane": {
+            "$ref": "#/components/schemas/LayoutReferencePlane"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/DesignRevisionOut"
+          }
+        },
+        "required": [
+          "revision",
+          "plane"
+        ],
+        "title": "LayoutReferencePlaneOut",
+        "type": "object"
+      },
+      "LayoutReferencePlaneRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "guard": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guard"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "description": "The most rows of each list",
+                "maximum": 1000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "minLength": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minlength"
+          },
+          "nets": {
+            "description": "Net names, or patterns with * and ?",
+            "items": {
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Nets",
+            "type": "array"
+          },
+          "reference": {
+            "$ref": "#/components/schemas/LayoutReference"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "uncovered",
+                    "splits",
+                    "layerChanges",
+                    "edgeProximity"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report"
+          },
+          "sides": {
+            "anyOf": [
+              {
+                "enum": [
+                  "nearest-both",
+                  "nearest-one"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sides"
+          }
+        },
+        "required": [
+          "nets",
+          "reference"
+        ],
+        "title": "LayoutReferencePlaneRequest",
+        "type": "object"
+      },
+      "LayoutRegionVoids": {
+        "properties": {
+          "area_mm2": {
+            "title": "Area Mm2",
+            "type": "number"
+          },
+          "largest_void": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutVoid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "layer": {
+            "title": "Layer",
+            "type": "string"
+          },
+          "narrowest_neck": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutNeck"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "open_fraction": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open Fraction"
+          },
+          "void_count": {
+            "title": "Void Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "layer",
+          "area_mm2",
+          "void_count"
+        ],
+        "title": "LayoutRegionVoids",
+        "type": "object"
+      },
+      "LayoutRenderRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "colorBy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "net",
+                  "layer",
+                  "netClass"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Colorby"
+          },
+          "connectedTo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutConnectedTo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fade": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutFade"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "format": {
+            "default": "svg",
+            "enum": [
+              "svg",
+              "png"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "labels": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutLabels"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "layers": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "items": {
+                  "maxLength": 500,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 64,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Copper layers, the last on top; 'all'. Default: front and back.",
+            "title": "Layers"
+          },
+          "longSide": {
+            "anyOf": [
+              {
+                "maximum": 8192.0,
+                "minimum": 64.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pixels of the longer side, instead of width.",
+            "title": "Longside"
+          },
+          "marks": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Rows of the other layout answers, or {at|segment|box, label, color}.",
+            "title": "Marks"
+          },
+          "nets": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutShownNets"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "region": {
+            "anyOf": [
+              {
+                "const": "board",
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/LayoutWindow"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Default: the connected nets and their part with connectedTo, else the board.",
+            "title": "Region"
+          },
+          "theme": {
+            "anyOf": [
+              {
+                "enum": [
+                  "dark",
+                  "light"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "maximum": 8192.0,
+                "minimum": 64.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pixels.",
+            "title": "Width"
+          },
+          "zones": {
+            "anyOf": [
+              {
+                "enum": [
+                  "outline",
+                  "fill",
+                  "off"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zones"
+          }
+        },
+        "title": "LayoutRenderRequest",
+        "type": "object"
+      },
+      "LayoutRoute": {
+        "properties": {
+          "from": {
+            "items": {
+              "type": "string"
+            },
+            "title": "From",
+            "type": "array"
+          },
+          "islands": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LayoutIsland"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Islands"
+          },
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "net_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Class"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "paths": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LayoutPath"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paths"
+          },
+          "paths_omitted": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paths Omitted"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "route_metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutRouteMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "routed_layers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Routed Layers",
+            "type": "array"
+          },
+          "routed_length_mm": {
+            "title": "Routed Length Mm",
+            "type": "number"
+          },
+          "stubs": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LayoutStub"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stubs"
+          },
+          "stubs_omitted": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stubs Omitted"
+          },
+          "unrouted": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LayoutUnrouted"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unrouted"
+          },
+          "via_count": {
+            "title": "Via Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "net",
+          "role",
+          "from",
+          "routed_length_mm",
+          "via_count",
+          "routed_layers"
+        ],
+        "title": "LayoutRoute",
+        "type": "object"
+      },
+      "LayoutRouteMetrics": {
+        "properties": {
+          "route_length_mm": {
+            "title": "Route Length Mm",
+            "type": "number"
+          },
+          "via_count": {
+            "title": "Via Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "route_length_mm",
+          "via_count"
+        ],
+        "title": "LayoutRouteMetrics",
+        "type": "object"
+      },
+      "LayoutRouteTopology": {
+        "properties": {
+          "nets": {
+            "items": {
+              "$ref": "#/components/schemas/LayoutRoute"
+            },
+            "title": "Nets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "nets"
+        ],
+        "title": "LayoutRouteTopology",
+        "type": "object"
+      },
+      "LayoutRouteTopologyOut": {
+        "properties": {
+          "revision": {
+            "$ref": "#/components/schemas/DesignRevisionOut"
+          },
+          "topology": {
+            "$ref": "#/components/schemas/LayoutRouteTopology"
+          }
+        },
+        "required": [
+          "revision",
+          "topology"
+        ],
+        "title": "LayoutRouteTopologyOut",
+        "type": "object"
+      },
+      "LayoutRouteTopologyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "description": "The most rows of each list",
+                "maximum": 1000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "nets": {
+            "description": "Net names, or patterns with * and ?",
+            "items": {
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Nets",
+            "type": "array"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "paths",
+                    "stubs",
+                    "islands",
+                    "unrouted"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 500,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Parts or pads to report paths to.",
+            "title": "To"
+          }
+        },
+        "required": [
+          "nets"
+        ],
+        "title": "LayoutRouteTopologyRequest",
+        "type": "object"
+      },
+      "LayoutShownNets": {
+        "additionalProperties": false,
+        "properties": {
+          "exact": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 500,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 5000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Net names as they are, without patterns.",
+            "title": "Exact"
+          },
+          "list": {
+            "anyOf": [
+              {
+                "description": "Net names, or patterns with * and ?",
+                "items": {
+                  "maxLength": 500,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 500,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "List"
+          },
+          "show": {
+            "anyOf": [
+              {
+                "enum": [
+                  "all",
+                  "listed",
+                  "touching"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show"
+          }
+        },
+        "title": "LayoutShownNets",
+        "type": "object"
+      },
+      "LayoutSideReference": {
+        "properties": {
+          "layer": {
+            "title": "Layer",
+            "type": "string"
+          },
+          "net": {
+            "title": "Net",
+            "type": "string"
+          }
+        },
+        "required": [
+          "layer",
+          "net"
+        ],
+        "title": "LayoutSideReference",
+        "type": "object"
+      },
+      "LayoutSplit": {
+        "properties": {
+          "at": {
+            "description": "[x, y] in mm",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "At",
+            "type": "array"
+          },
+          "between": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Between",
+            "type": "array"
+          },
+          "gap_mm": {
+            "title": "Gap Mm",
+            "type": "number"
+          },
+          "layer": {
+            "title": "Layer",
+            "type": "string"
+          },
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "reference_layer": {
+            "title": "Reference Layer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "net",
+          "layer",
+          "reference_layer",
+          "at",
+          "between",
+          "gap_mm"
+        ],
+        "title": "LayoutSplit",
+        "type": "object"
+      },
+      "LayoutStackup": {
+        "properties": {
+          "copper_layers": {
+            "items": {
+              "$ref": "#/components/schemas/LayoutCopperLayer"
+            },
+            "title": "Copper Layers",
+            "type": "array"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "copper_layers"
+        ],
+        "title": "LayoutStackup",
+        "type": "object"
+      },
+      "LayoutStitchingVia": {
+        "properties": {
+          "at": {
+            "description": "[x, y] in mm",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "At",
+            "type": "array"
+          },
+          "distance_mm": {
+            "title": "Distance Mm",
+            "type": "number"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "op_index": {
+            "title": "Op Index",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "at",
+          "distance_mm",
+          "kind",
+          "op_index"
+        ],
+        "title": "LayoutStitchingVia",
+        "type": "object"
+      },
+      "LayoutStub": {
+        "properties": {
+          "from": {
+            "description": "[x, y] in mm",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "From",
+            "type": "array"
+          },
+          "layers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Layers",
+            "type": "array"
+          },
+          "length_mm": {
+            "title": "Length Mm",
+            "type": "number"
+          },
+          "pads": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pads"
+          },
+          "termination": {
+            "title": "Termination",
+            "type": "string"
+          },
+          "to": {
+            "description": "[x, y] in mm",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "To",
+            "type": "array"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "length_mm",
+          "layers",
+          "termination"
+        ],
+        "title": "LayoutStub",
+        "type": "object"
+      },
+      "LayoutTarget": {
+        "additionalProperties": false,
+        "description": "One of a part (with a pin, or a pattern of pin names), a pad ``REF.PIN``, a net or a point.",
+        "properties": {
+          "component": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Component"
+          },
+          "net": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net"
+          },
+          "pad": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pad"
+          },
+          "pin": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pin"
+          },
+          "pinName": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A regular expression over the part's pin names.",
+            "title": "Pinname"
+          },
+          "point": {
+            "anyOf": [
+              {
+                "description": "[x, y] in mm",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Point"
+          }
+        },
+        "title": "LayoutTarget",
+        "type": "object"
+      },
+      "LayoutUncovered": {
+        "properties": {
+          "at_own_hole": {
+            "title": "At Own Hole",
+            "type": "boolean"
+          },
+          "edge_only": {
+            "title": "Edge Only",
+            "type": "boolean"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "description": "[x, y] in mm",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "intervals": {
+            "items": {
+              "items": {
+                "description": "[x, y] in mm",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "title": "Intervals",
+            "type": "array"
+          },
+          "layer": {
+            "title": "Layer",
+            "type": "string"
+          },
+          "length_mm": {
+            "title": "Length Mm",
+            "type": "number"
+          },
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "reference_layers": {
+            "items": {
+              "$ref": "#/components/schemas/LayoutReferenceLayer"
+            },
+            "title": "Reference Layers",
+            "type": "array"
+          },
+          "region_mm": {
+            "$ref": "#/components/schemas/LayoutRect"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "description": "[x, y] in mm",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          }
+        },
+        "required": [
+          "net",
+          "layer",
+          "reference_layers",
+          "edge_only",
+          "length_mm",
+          "intervals",
+          "region_mm",
+          "at_own_hole"
+        ],
+        "title": "LayoutUncovered",
+        "type": "object"
+      },
+      "LayoutUnder": {
+        "additionalProperties": false,
+        "properties": {
+          "components": {
+            "items": {
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Components",
+            "type": "array"
+          }
+        },
+        "required": [
+          "components"
+        ],
+        "title": "LayoutUnder",
+        "type": "object"
+      },
+      "LayoutUnrouted": {
+        "properties": {
+          "pad": {
+            "title": "Pad",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pad",
+          "reason"
+        ],
+        "title": "LayoutUnrouted",
+        "type": "object"
+      },
+      "LayoutViaNet": {
+        "properties": {
+          "at": {
+            "items": {
+              "description": "[x, y] in mm",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "title": "At",
+            "type": "array"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "size_drill_mm": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Size Drill Mm",
+            "type": "object"
+          },
+          "spans": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Spans",
+            "type": "object"
+          }
+        },
+        "required": [
+          "net",
+          "role",
+          "count",
+          "size_drill_mm",
+          "spans",
+          "at"
+        ],
+        "title": "LayoutViaNet",
+        "type": "object"
+      },
+      "LayoutVias": {
+        "properties": {
+          "nets": {
+            "items": {
+              "$ref": "#/components/schemas/LayoutViaNet"
+            },
+            "title": "Nets",
+            "type": "array"
+          },
+          "op": {
+            "const": "vias",
+            "title": "Op",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "op",
+          "total",
+          "nets"
+        ],
+        "title": "LayoutVias",
+        "type": "object"
+      },
+      "LayoutViasRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "around": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "description": "The most rows of each list",
+                "maximum": 1000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "op": {
+            "const": "vias",
+            "title": "Op",
+            "type": "string"
+          },
+          "radius": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Radius"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "description": "[x, y, width, height] in mm",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 4,
+                "minItems": 4,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "title": "LayoutViasRequest",
+        "type": "object"
+      },
+      "LayoutVoid": {
+        "properties": {
+          "area_mm2": {
+            "title": "Area Mm2",
+            "type": "number"
+          },
+          "bbox": {
+            "$ref": "#/components/schemas/LayoutRect"
+          }
+        },
+        "required": [
+          "bbox",
+          "area_mm2"
+        ],
+        "title": "LayoutVoid",
+        "type": "object"
+      },
+      "LayoutWindow": {
+        "additionalProperties": false,
+        "description": "A box, or a margin around something.",
+        "properties": {
+          "around": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutAround"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "box": {
+            "anyOf": [
+              {
+                "description": "[x, y, width, height] in mm",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 4,
+                "minItems": 4,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Box"
+          },
+          "margin": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Margin"
+          }
+        },
+        "title": "LayoutWindow",
+        "type": "object"
+      },
+      "LayoutWitness": {
+        "properties": {
+          "segment": {
+            "items": {
+              "description": "[x, y] in mm",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "Segment",
+            "type": "array"
+          }
+        },
+        "required": [
+          "segment"
+        ],
+        "title": "LayoutWitness",
+        "type": "object"
+      },
       "LeadTimeBucket": {
         "additionalProperties": true,
         "properties": {
@@ -23958,6 +29502,130 @@
           "status"
         ],
         "title": "ModelConversionJob",
+        "type": "object"
+      },
+      "ModelDiagnosticOut": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "raw_path": {
+            "description": "The model path as the footprint writes it.",
+            "title": "Raw Path",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "undefined_variable",
+              "missing_in_library",
+              "absolute_path",
+              "bare_filename",
+              "conversion_failed"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "status": {
+            "description": "`not_checked`: an absolute path, which the server does not look up.",
+            "enum": [
+              "unresolved",
+              "not_checked"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "variable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variable"
+          }
+        },
+        "required": [
+          "reference",
+          "raw_path",
+          "status",
+          "reason",
+          "detail"
+        ],
+        "title": "ModelDiagnosticOut",
+        "type": "object"
+      },
+      "ModelDiagnosticsOut": {
+        "properties": {
+          "boardAvailable": {
+            "title": "Boardavailable",
+            "type": "boolean"
+          },
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Entries per reason, over the whole board.",
+            "title": "Counts",
+            "type": "object"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/ModelDiagnosticOut"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "matched": {
+            "description": "Entries matching the `status` filter.",
+            "title": "Matched",
+            "type": "integer"
+          },
+          "models": {
+            "description": "Every footprint model reference on the board, the healthy ones included.",
+            "title": "Models",
+            "type": "integer"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextcursor"
+          },
+          "source": {
+            "enum": [
+              "recorded",
+              "computed"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "commit",
+          "models",
+          "source",
+          "boardAvailable",
+          "counts",
+          "matched",
+          "entries"
+        ],
+        "title": "ModelDiagnosticsOut",
         "type": "object"
       },
       "ModelGlb": {
@@ -28690,6 +34358,32 @@
         "title": "ProjectIn",
         "type": "object"
       },
+      "ProjectKicadVersions": {
+        "properties": {
+          "pcb": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectSavedWith"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "schematic": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectSavedWith"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "ProjectKicadVersions",
+        "type": "object"
+      },
       "ProjectMoney": {
         "additionalProperties": true,
         "description": "The lines that cost the most for the build, with their share, and what all the others cost.",
@@ -29767,6 +35461,30 @@
           "offset"
         ],
         "title": "ProjectReleases",
+        "type": "object"
+      },
+      "ProjectSavedWith": {
+        "properties": {
+          "formats": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Formats",
+            "type": "array"
+          },
+          "versions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "versions",
+          "formats"
+        ],
+        "title": "ProjectSavedWith",
         "type": "object"
       },
       "ProjectSearchHit": {
@@ -34146,6 +39864,43 @@
           "made_on"
         ],
         "title": "RowForecast",
+        "type": "object"
+      },
+      "RuleCountOut": {
+        "properties": {
+          "bySeverity": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Byseverity",
+            "type": "object"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "erc",
+              "drc",
+              "unconnected",
+              "parity"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "rule",
+          "count",
+          "bySeverity"
+        ],
+        "title": "RuleCountOut",
         "type": "object"
       },
       "RulesRequest": {
@@ -46384,6 +52139,143 @@
           "files"
         ],
         "title": "ViewerSupportFiles",
+        "type": "object"
+      },
+      "ViolationItemOut": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "x": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "X"
+          },
+          "y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Y"
+          }
+        },
+        "required": [
+          "description"
+        ],
+        "title": "ViolationItemOut",
+        "type": "object"
+      },
+      "ViolationOut": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "itemCount": {
+            "title": "Itemcount",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ViolationItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "erc",
+              "drc",
+              "unconnected",
+              "parity"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "nets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Nets",
+            "type": "array"
+          },
+          "references": {
+            "items": {
+              "type": "string"
+            },
+            "title": "References",
+            "type": "array"
+          },
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          },
+          "sheet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sheet"
+          },
+          "x": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Position of the first located item, mm.",
+            "title": "X"
+          },
+          "y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Y"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "rule",
+          "severity",
+          "description",
+          "references",
+          "nets",
+          "items",
+          "itemCount"
+        ],
+        "title": "ViolationOut",
         "type": "object"
       },
       "Wait": {
@@ -59418,7 +65310,7 @@
     },
     "/api/v1/projects/{project_id}/design-compare/{job_id}/review": {
       "get": {
-        "description": "The review groups for one domain of a finished comparison.",
+        "description": "The review groups for one domain of a comparison.\n\nA finished comparison serves either domain. One still running serves a domain as soon as its\nsemantic result is published, without waiting for the fabrication plots; a domain not yet\npublished, and a failed or cancelled comparison, answer ``409 comparison-not-ready``.",
         "operationId": "get_comparison_review",
         "parameters": [
           {
@@ -59535,6 +65427,470 @@
         "summary": "Download one comparison sidecar",
         "tags": [
           "design-compare"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/design/3d-models": {
+      "get": {
+        "operationId": "get_model_diagnostics",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A full commit sha, branch or tag; omitted reads HEAD.",
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A full commit sha, branch or tag; omitted reads HEAD.",
+              "title": "Revision"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "unresolved",
+                    "not_checked"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "enum": [
+                "json",
+                "csv"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "description": "JSON only; CSV is the whole list.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "JSON only; CSV is the whole list.",
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelDiagnosticsOut"
+                }
+              },
+              "text/csv": {}
+            },
+            "description": "Diagnostics as JSON, or CSV with `format=csv`."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Footprint 3D model paths that do not resolve, and why",
+        "tags": [
+          "design-query"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/design/board-summary": {
+      "get": {
+        "description": "The board at a glance: outline, stackup, component, net and via counts, net classes and per-net routing.\n\nRead from the revision's design bundle (stackup, route metrics, placements, project members),\nnever from KiCad files. Lengths are millimetres.",
+        "operationId": "get_design_board_summary",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Nets whose routing (length, vias, layers) is wanted.",
+            "in": "query",
+            "name": "nets",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "maxLength": 256,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "maxItems": 100,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Nets whose routing (length, vias, layers) is wanted.",
+              "title": "Nets"
+            }
+          },
+          {
+            "description": "Without nets: how many of the longest routes to list (0 lists none).",
+            "in": "query",
+            "name": "top_nets",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "Without nets: how many of the longest routes to list (0 lists none).",
+              "maximum": 200,
+              "minimum": 0,
+              "title": "Top Nets",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignBoardSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Design Board Summary",
+        "tags": [
+          "design-query"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/design/checks": {
+      "get": {
+        "operationId": "get_design_checks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A full commit sha, branch or tag; omitted reads HEAD.",
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A full commit sha, branch or tag; omitted reads HEAD.",
+              "title": "Revision"
+            }
+          },
+          {
+            "description": "`unconnected` and `parity` are DRC's own lists.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "erc",
+                    "drc",
+                    "unconnected",
+                    "parity"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`unconnected` and `parity` are DRC's own lists.",
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "severity",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "error",
+                    "warning",
+                    "exclusion"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Severity"
+            }
+          },
+          {
+            "description": "KiCad's violation type, e.g. `clearance`.",
+            "in": "query",
+            "name": "rule",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "KiCad's violation type, e.g. `clearance`.",
+              "title": "Rule"
+            }
+          },
+          {
+            "description": "A designator the violation names.",
+            "in": "query",
+            "name": "reference",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A designator the violation names.",
+              "title": "Reference"
+            }
+          },
+          {
+            "description": "A net the violation names (DRC lists).",
+            "in": "query",
+            "name": "net",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 500,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A net the violation names (DRC lists).",
+              "title": "Net"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChecksOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "ERC and DRC violations of a revision: counts, and the violations filtered and paged",
+        "tags": [
+          "design-checks"
+        ]
+      },
+      "post": {
+        "operationId": "start_design_checks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChecksStartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChecksStartOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start ERC and DRC of a revision, or answer from the stored checks",
+        "tags": [
+          "design-checks"
         ]
       }
     },
@@ -59878,7 +66234,7 @@
     },
     "/api/v1/projects/{project_id}/design/nets/{name}": {
       "get": {
-        "description": "One net's pins (with part values) and connected components. Net names may contain ``/``;\na name is found spelled either way (``a/b`` or KiCad's ``a{slash}b``).",
+        "description": "One net's pins (with part values and pin types) and connected components. Net names may contain ``/``;\na name is found spelled either way (``a/b`` or KiCad's ``a{slash}b``).",
         "operationId": "get_design_net",
         "parameters": [
           {
@@ -59914,6 +66270,32 @@
               ],
               "title": "Revision"
             }
+          },
+          {
+            "description": "Also trace the net through its series passives (R, L, FB, fuse, jumper) into ``through``: each path stops at a rail, at a part that is not a series passive, or after follow_depth hops.",
+            "in": "query",
+            "name": "follow_passives",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also trace the net through its series passives (R, L, FB, fuse, jumper) into ``through``: each path stops at a rail, at a part that is not a series passive, or after follow_depth hops.",
+              "title": "Follow Passives",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Hops followed with follow_passives.",
+            "in": "query",
+            "name": "follow_depth",
+            "required": false,
+            "schema": {
+              "default": 2,
+              "description": "Hops followed with follow_passives.",
+              "maximum": 2,
+              "minimum": 1,
+              "title": "Follow Depth",
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -59939,6 +66321,196 @@
           }
         },
         "summary": "Get Design Net",
+        "tags": [
+          "design-query"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/design/pins": {
+      "get": {
+        "description": "Every pin of the revision that matches all the filters, in reference then pin order, one page at a time.\n\nOne call answers a board-wide question such as \"which input or power_in pins float\".",
+        "operationId": "get_design_pins",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A designator, or a pattern such as U* (case-insensitive).",
+            "in": "query",
+            "name": "reference",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A designator, or a pattern such as U* (case-insensitive).",
+              "title": "Reference"
+            }
+          },
+          {
+            "description": "Text the pin name holds, case-insensitive; | separates alternatives, * and ? are wildcards, ^ and $ tie it to the start and end.",
+            "in": "query",
+            "name": "pin_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Text the pin name holds, case-insensitive; | separates alternatives, * and ? are wildcards, ^ and $ tie it to the start and end.",
+              "title": "Pin Name"
+            }
+          },
+          {
+            "description": "One or more pin types, comma separated: input, power_in, output, bidirectional, passive, no_connect ...",
+            "in": "query",
+            "name": "pin_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "One or more pin types, comma separated: input, power_in, output, bidirectional, passive, no_connect ...",
+              "title": "Pin Type"
+            }
+          },
+          {
+            "description": "One net's name.",
+            "in": "query",
+            "name": "net",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "One net's name.",
+              "title": "Net"
+            }
+          },
+          {
+            "description": "Substring of the part's sheet path.",
+            "in": "query",
+            "name": "sheet",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Substring of the part's sheet path.",
+              "title": "Sheet"
+            }
+          },
+          {
+            "description": "Only pins with no net or alone on theirs (pins typed NO_CONNECT excepted unless pin_type asks for them).",
+            "in": "query",
+            "name": "floating_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only pins with no net or alone on theirs (pins typed NO_CONNECT excepted unless pin_type asks for them).",
+              "title": "Floating Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignPinsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Design Pins",
         "tags": [
           "design-query"
         ]
@@ -60635,6 +67207,519 @@
         "summary": "Retry the metadata and thumbnail jobs an import could not queue",
         "tags": [
           "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/kicad-versions": {
+      "get": {
+        "operationId": "get_project_kicad_versions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "commit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Commit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectKicadVersions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "KiCad versions that saved a revision's PCB and schematic",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/layout/digest": {
+      "post": {
+        "operationId": "layout_digest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A full commit sha, branch or tag; omitted reads the checkout's HEAD.",
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A full commit sha, branch or tag; omitted reads the checkout's HEAD.",
+              "title": "Revision"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LayoutDigestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LayoutDigestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The board in numbers: size, stackup, dense parts, rails and differential pairs",
+        "tags": [
+          "layout-review"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/layout/geometry": {
+      "post": {
+        "operationId": "layout_geometry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A full commit sha, branch or tag; omitted reads the checkout's HEAD.",
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A full commit sha, branch or tag; omitted reads the checkout's HEAD.",
+              "title": "Revision"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "discriminator": {
+                  "mapping": {
+                    "area": "#/components/schemas/LayoutAreaRequest",
+                    "at": "#/components/schemas/LayoutAtRequest",
+                    "coupling": "#/components/schemas/LayoutCouplingRequest",
+                    "distance": "#/components/schemas/LayoutDistanceRequest",
+                    "near": "#/components/schemas/LayoutNearRequest",
+                    "nearest": "#/components/schemas/LayoutNearestRequest",
+                    "vias": "#/components/schemas/LayoutViasRequest"
+                  },
+                  "propertyName": "op"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/LayoutNearRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LayoutDistanceRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LayoutAtRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LayoutViasRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LayoutNearestRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LayoutAreaRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LayoutCouplingRequest"
+                  }
+                ],
+                "title": "Request"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LayoutGeometryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Measure copper: what is near, distances, vias, nearest parts, area, parallel runs",
+        "tags": [
+          "layout-review"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/layout/plane-voids": {
+      "post": {
+        "operationId": "layout_plane_voids",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A full commit sha, branch or tag; omitted reads the checkout's HEAD.",
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A full commit sha, branch or tag; omitted reads the checkout's HEAD.",
+              "title": "Revision"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LayoutPlaneVoidsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LayoutPlaneVoidsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Openings in reference copper under parts or in a region",
+        "tags": [
+          "layout-review"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/layout/reference-plane": {
+      "post": {
+        "operationId": "layout_reference_plane",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A full commit sha, branch or tag; omitted reads the checkout's HEAD.",
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A full commit sha, branch or tag; omitted reads the checkout's HEAD.",
+              "title": "Revision"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LayoutReferencePlaneRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LayoutReferencePlaneOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Where routes run without a reference plane, cross its splits or change it",
+        "tags": [
+          "layout-review"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/layout/render-copper": {
+      "post": {
+        "operationId": "layout_render_copper",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A full commit sha, branch or tag; omitted reads the checkout's HEAD.",
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A full commit sha, branch or tag; omitted reads the checkout's HEAD.",
+              "title": "Revision"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LayoutRenderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LayoutPictureOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Draw the board's copper as an SVG or a PNG",
+        "tags": [
+          "layout-review"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/layout/route-topology": {
+      "post": {
+        "operationId": "layout_route_topology",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A full commit sha, branch or tag; omitted reads the checkout's HEAD.",
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A full commit sha, branch or tag; omitted reads the checkout's HEAD.",
+              "title": "Revision"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LayoutRouteTopologyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LayoutRouteTopologyOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Follow nets along their copper: paths, stubs, islands and unrouted pads",
+        "tags": [
+          "layout-review"
         ]
       }
     },

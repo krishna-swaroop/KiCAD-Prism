@@ -539,13 +539,15 @@ def build_models(positionals: list[str], options: dict[str, Any]) -> NoReturn:
     stages = manifest["stages"]
     if stages["models"]["status"] == "skipped":
         error(7, "stage-not-applicable", "stage models is skipped in --in", stage="models")
-    if stages["board"]["status"] != "complete" or stages["models"]["status"] != "pending":
+    # As the CLI: stage models may run again over a bundle that has it, and replaces its members.
+    if stages["board"]["status"] != "complete":
         error(7, "stage-order", "stage models needs board complete", stage="models")
     if not same_kicad_release(options["--models-tool"], manifest["generator"]["kicad_version"]):
         error(7, "kicad-version-mismatch", "--models-tool is not the generator's KiCad", stage="models", argument="models-tool")
     apply_modes("bundle build", "models")
     data = Path(options["--models-glb"]).read_bytes()
     members["viewer/models/components.glb"] = data
+    manifest["members"] = [m for m in manifest["members"] if m["path"] != "viewer/models/components.glb"]
     manifest["members"].append({"path": "viewer/models/components.glb", "role": "component-models", "stage": "models",
                                 "sha256": digest(data), "bytes": len(data)})
     stages["models"] = empty_stage("complete")

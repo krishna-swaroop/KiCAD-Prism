@@ -101,6 +101,7 @@ def _compare_args(
             "base": arguments["base"],
             "head": arguments["head"],
             "include_unchanged": bool(arguments.get("include_unchanged", False)),
+            "semantic_only": bool(arguments.get("semantic_only", False)),
         },
     )
 
@@ -134,8 +135,8 @@ register(
         name="compare_revisions",
         title="Compare two revisions",
         description=(
-            "Start a design comparison of two commits (a job; changes no design). Poll get_job until "
-            "completed, then get_changes."
+            "Start a design comparison of two commits (a job; changes no design). get_changes answers as soon "
+            "as a domain is ready, before fabrication plots finish. semantic_only skips them: done in seconds."
         ),
         input_schema=_object(
             {
@@ -154,6 +155,11 @@ register(
                     "type": "boolean",
                     "default": False,
                     "description": "Include unchanged BOM rows.",
+                },
+                "semantic_only": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Skip Gerber plots and the fabrication image diff; schematic, PCB and BOM changes only.",
                 },
             },
             ("project_id", "base", "head"),
@@ -174,8 +180,8 @@ register(
         name="get_changes",
         title="Get a comparison's changes",
         description=(
-            "Review rows of a finished comparison in queue order; filter by kind, impact or "
-            "reference; page with `next`."
+            "Review rows of a comparison in queue order, once the domain is ready (fabrication may still be "
+            "running); filter by kind, impact or reference; page with `next`."
         ),
         input_schema=_object(
             {

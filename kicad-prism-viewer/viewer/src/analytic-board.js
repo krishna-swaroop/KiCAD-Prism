@@ -1,6 +1,7 @@
 import {
   analyticWasmKey,
   analyticWasmUrl,
+  BARREL_FLOATS,
   BARREL_WORDS,
   composeFieldRasters,
   DEFAULT_TOLERANCE_NM,
@@ -21,6 +22,7 @@ import { rasterizeBoardClip } from "./analytic-clip.js";
 import { maskSteps, prepareStepOpenings, stepKey } from "./analytic-prepare.js";
 import { ANALYTIC_OPERATION_FEATURES } from "./analytic-scene.js";
 import { AnalyticRenderer } from "./analytic-renderer.js";
+import { holeCentres } from "./net-layers.js";
 
 /**
  * Height of the loaded copper geometry above the manifest's centred stackup
@@ -303,6 +305,7 @@ export async function attachAnalyticPack({
   const barrels = await pack.barrels();
   // Pass all planned slices (Tier 0 + Tier 1) so blind/buried/through barrels stay exact.
   analytic.setBarrels(planBarrels(pack.header, barrels, planned, outline));
+  analytic.holeCentres = holeCentres(barrels.floats, BARREL_FLOATS);
   analytic.setBoardClipMask(clipMask);
   lap("barrels");
   // A hit is a barrel only if the pack has one for that operation; overlays also carry plane values.
@@ -665,4 +668,11 @@ export async function describeAnalyticHit(state, operationIndex, field = null) {
     ...(Number.isFinite(value) ? { value, quantity: overlay.quantity, units: overlay.units } : {}),
     ...(field ? { sliceKey: field.sliceKey, boardMm: field.boardMm, world: field.world } : {}),
   };
+}
+
+/** The barrel operations that are vias, not pads' plated holes, by their bindings; an unreadable one is left out. */
+export async function viaOperations({ pack, barrelOperations }) {
+  const operations = [...barrelOperations];
+  const bindings = await Promise.all(operations.map((op) => Promise.resolve().then(() => pack.binding(op)).catch(() => null)));
+  return new Set(operations.filter((_, index) => bindings[index]?.source_kind === "via"));
 }

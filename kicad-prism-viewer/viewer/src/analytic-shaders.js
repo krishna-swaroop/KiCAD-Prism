@@ -1023,7 +1023,11 @@ export const STENCIL_KEEP = keep;
 
 /** Floats and bytes per barrel instance (`struct Barrel` below). */
 export const BARREL_INSTANCE_BYTES = 64;
-export const BARREL_VIEW_BYTES = 128;
+export const BARREL_VIEW_BYTES = 144;
+/** Where an instance's flags word holds its span: the first and last conductor, 5 bits each. */
+export const BARREL_SPAN_SHIFT = 16;
+/** An instance's flag for a via's hole (not a pad's). */
+export const BARREL_VIA = 1 << 11;
 export const WALL_INSTANCE_BYTES = 48;
 
 /**
@@ -1073,18 +1077,21 @@ struct View {
   // 1 while any layer is lifted off its place (the stack separated): only the
   // lit nets' barrels draw exact; the rest are ghosts (vs_ghost).
   separated: u32,
-  padding3: u32,
+  // The visible copper layers, a bit per conductor in the stack's order.
+  copper: u32,
   // The board's side walls (laminate, or plating on a plated edge).
   edgeColor: vec4f,
-  // What covers or plugs a via from one side: the solder mask's colour.
+  // What covers or plugs a via from one side: that side's solder mask colour (the front's here).
   coverColor: vec4f,
-  // Distance LOD: (halfCanvasHeightPx, lodRadiusPx, 0, 0). lodRadiusPx <= 0 disables LOD.
+  // Distance LOD: (halfCanvasHeightPx, lodRadiusPx, viasHidden, 0). lodRadiusPx <= 0 disables LOD.
   lodParams: vec4f,
+  // coverColor of the back side.
+  coverBack: vec4f,
 };
 struct Barrel {
   shape: vec4f,
   size: vec4f,
-  // Operation, top layer, bottom layer, flags (BARREL_FLAGS).
+  // Operation, top layer, bottom layer, flags (BARREL_FLAGS) with the conductors spanned.
   ids: vec4u,
   // A castellated hole's board edge: the board is where dot(xy, edge.xy) <= edge.z.
   edge: vec4f,
@@ -1099,7 +1106,7 @@ ${LIT_NET_WGSL}
 @group(0) @binding(6) var<storage, read> netMask: array<u32>;
 
 const PICK_TAG = ${ANALYTIC_PICK_TAG}u;
-// 1 in the pick pipeline: every barrel stays pickable, ghost or not.
+// 0 colour, 1 pick, 2 pick of the barrels a separated stack draws as ghosts.
 override PICK_PASS: u32 = 0u;
 const FAR = 1e30;
 fn netLit(operation: u32) -> bool {
@@ -1128,6 +1135,23 @@ fn cubeCorner(vertex: u32) -> vec3f {
     2u, 3u, 7u, 2u, 7u, 6u, 0u, 2u, 6u, 0u, 6u, 4u, 1u, 5u, 7u, 1u, 7u, 3u);
   let corner = faces[vertex];
   return vec3f(f32(corner & 1u), f32((corner >> 1u) & 1u), f32((corner >> 2u) & 1u));
+}
+
+// Whether the barrel crosses a visible copper layer, not only ends on one.
+fn crossesCopper(b: Barrel) -> bool {
+  let first = (b.ids.w >> ${BARREL_SPAN_SHIFT}u) & 31u;
+  let last = (b.ids.w >> ${BARREL_SPAN_SHIFT + 5}u) & 31u;
+  return (view.copper & ((0xffffffffu >> (31u - (last - first))) << first)) != 0u;
+}
+
+// Whether a barrel is in no pass: exact, distant, ghost or pick. A bare drill
+// wall goes with the board; plating with its copper layers, and a via's also
+// with the vias unless its net is lit. Isolation keeps only the lit nets'.
+fn barrelHidden(b: Barrel) -> bool {
+  let unlit = !netLit(b.ids.x);
+  if (view.isolate == 1u && unlit) { return true; }
+  if ((b.ids.w & UNPLATED) != 0u) { return view.board == 0u; }
+  return !crossesCopper(b) || (view.lodParams.z > 0.5 && (b.ids.w & VIA) != 0u && unlit);
 }
 
 struct BarrelOut {
@@ -1170,8 +1194,7 @@ fn useLodBarrel(b: Barrel, z: vec2f) -> bool {
   // A separated stack draws only the lit nets' barrels exact: the rest are
   // ghosts (vs_ghost), and their boxes collapse here, before any fragment.
   // Small/distant barrels use the Early-Z cylinder strip (vs_barrel_lod) instead.
-  let unlit = !netLit(b.ids.x);
-  if ((PICK_PASS == 0u && (ghosted(b) || useLodBarrel(b, z))) || (view.isolate == 1u && unlit) || ((b.ids.w & UNPLATED) != 0u && view.board == 0u)) {
+  if (ghosted(b) != (PICK_PASS == 2u) || (PICK_PASS == 0u && useLodBarrel(b, z)) || barrelHidden(b)) {
     out.position = vec4f(0.0);
     out.world = vec3f(0.0);
     out.barrel = index;
@@ -1212,7 +1235,7 @@ struct GhostOut {
 @vertex fn vs_ghost(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> GhostOut {
   let b = barrels[index];
   var out: GhostOut;
-  if (!ghosted(b) || ((b.ids.w & UNPLATED) != 0u && view.board == 0u)) {
+  if (!ghosted(b) || barrelHidden(b)) {
     out.position = vec4f(0.0);
     return out;
   }
@@ -1260,8 +1283,7 @@ struct LodBarrelOut {
   let b = barrels[index];
   var out: LodBarrelOut;
   let z = span(b);
-  let unlit = !netLit(b.ids.x);
-  if (!useLodBarrel(b, z) || ghosted(b) || (view.isolate == 1u && unlit) || ((b.ids.w & UNPLATED) != 0u && view.board == 0u)) {
+  if (!useLodBarrel(b, z) || ghosted(b) || barrelHidden(b)) {
     out.position = vec4f(0.0);
     out.across = 0.0;
     out.side = vec3f(1.0, 0.0, 0.0);
@@ -1380,6 +1402,7 @@ const PLUGGED_FRONT = 64u;
 const PLUGGED_BACK = 128u;
 const FILLED = 256u;
 const CAPPED = 512u;
+const VIA = ${BARREL_VIA}u;
 // How far into the bore a plug's face lies, as a share of the barrel.
 const PLUG_RECESS = 0.2;
 // Via fill and plug resin: a cured epoxy's warm grey.
@@ -1558,7 +1581,8 @@ struct PickOut {
   let light = normalize(globals.lightDirection.xyz);
   // Resin and covers are not the net's copper: they keep their own colour.
   if (hit.meets != MEETS_PLATING) {
-    let surfaceColor = select(RESIN, view.coverColor.rgb, hit.meets == MEETS_COVER);
+    let cover = select(view.coverBack.rgb, view.coverColor.rgb, hit.normal.z > 0.0);
+    let surfaceColor = select(RESIN, cover, hit.meets == MEETS_COVER);
     out.color = vec4f(surfaceColor * (0.62 + max(dot(hit.normal, light), 0.0) * 0.72), 1.0);
     return out;
   }
@@ -1577,7 +1601,8 @@ struct PickOut {
   let b = barrels[input.barrel];
   if (hit.t >= FAR || (view.isolate == 1u && !netLit(b.ids.x)) || ((b.ids.w & UNPLATED) != 0u && view.board == 0u)) { discard; }
   var out: PickOut;
-  out.depth = hitDepth(input.world, hit.dir, hit.t);
+  // A ghost is seen through: at the cleared depth, it is picked only where nothing solid is.
+  out.depth = select(hitDepth(input.world, hit.dir, hit.t), 0.0, PICK_PASS == 2u);
   out.pick = vec4u(PICK_TAG, b.ids.x + 1u, 0u, 0u);
   return out;
 }

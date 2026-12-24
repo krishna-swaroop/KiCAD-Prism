@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { analyticOperationFeature, describeAnalyticHit, fieldAlongRay, operationSliceKey, planArrows, sampleFieldRaster } from "./analytic-board.js";
+import { analyticOperationFeature, describeAnalyticHit, fieldAlongRay, operationSliceKey, planArrows, sampleFieldRaster, viaOperations } from "./analytic-board.js";
 import { ANALYTIC_OPERATION_FEATURES } from "./analytic-scene.js";
 
 // A 4 x 2 raster of v = x (mm) on a 1 mm pitch, origin at (0, 0); one hole.
@@ -183,4 +183,10 @@ test("a click selects a pad's terminal, a footprint's component, or copper's net
   const before = reads;
   assert.equal(await analyticOperationFeature(state, 0, scene), pad);
   assert.equal(reads, before, "a feature made once is not read again");
+});
+
+test("vias are told from plated pads by their bindings; an unreadable one is left out", async () => {
+  const kinds = { 3: "via", 4: "pad", 5: "via" };
+  const pack = { binding: async (op) => { if (op === 5) throw new Error("gone"); return { source_kind: kinds[op] }; } };
+  assert.deepEqual([...await viaOperations({ pack, barrelOperations: new Set([3, 4, 5]) })], [3]);
 });

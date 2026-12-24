@@ -4,7 +4,7 @@ import { InventorySourcesSection } from "./inventory-sources";
 import { useSigninResult } from "./use-signin-result";
 
 /** Supply > Sources: the distributors, then the local inventory servers. A DigiKey sign-in returns here. */
-export function SourcesView({ user }: { user: User | null }) {
+export function SourcesView({ user, headerSlot }: { user: User | null; headerSlot?: HTMLElement | null }) {
   useSigninResult();
-  return <SupplyConnectorsView user={user} after={<InventorySourcesSection isAdmin={user?.role === "admin"} />} />;
+  return <SupplyConnectorsView user={user} headerSlot={headerSlot} after={<InventorySourcesSection isAdmin={user?.role === "admin"} />} />;
 }

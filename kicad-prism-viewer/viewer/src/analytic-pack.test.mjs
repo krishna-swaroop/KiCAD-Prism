@@ -20,6 +20,7 @@ import {
 } from "./analytic-pack.js";
 import { analyticFeatureId, copperPlane, copperZOffset } from "./analytic-board.js";
 import { BARREL_FLAGS, BARREL_FLOATS, BARREL_WORDS, castellationEdge, operationNetIds, planBarrels } from "./analytic-pack.js";
+import { BARREL_SPAN_SHIFT } from "./analytic-shaders.js";
 import { BATCH_WORDS, COVER_WORDS, SHAPE_WORDS } from "./analytic-shaders.js";
 
 const vendor = new URL("../vendor/prism-kicad-wasm/", import.meta.url);
@@ -178,7 +179,8 @@ test("barrels span their drawn conductors, less what a backdrill bores", () => {
   const near = (a, b) => Math.abs(a - b) < 1e-9;
   // World metres, y up, the angle turned with it; top face of F.Cu to underside of B.Cu.
   assert.ok([0.01, -0.02, 0.0004, -Math.PI / 2, 0.0003, 0.000025, 0.0015, 0].every((value, i) => near(f[i], Math.fround(value))));
-  assert.deepEqual([...w.slice(8, 12)], [9, 4, 14, 0]);
+  assert.deepEqual([...w.slice(8, 12)], [9, 4, 14, 2 << (BARREL_SPAN_SHIFT + 5)]);
+  assert.deepEqual(planned.layers, [4, 6, 14]);
   // Not castellated: the whole plane (0 <= 1 everywhere).
   assert.deepEqual([...f.slice(12, 16)], [0, 0, 1, 0]);
   assert.ok(near(f[16 + 6], 0.0015) && near(f[16 + 7], Math.fround(0.0015 - 0.000035)));
@@ -208,7 +210,7 @@ test("a castellated hole keeps the board's side of its nearest outline edge", ()
   const words = new Uint32Array([3, 0, 2, 0xffffffff, 0xffffffff, BARREL_FLAGS.castellated | BARREL_FLAGS.filled, 0, 0]);
   const planned = planBarrels(header, { floats, words }, slices, square);
   const f = new Float32Array(planned.data);
-  assert.equal(new Uint32Array(planned.data)[11], BARREL_FLAGS.castellated | BARREL_FLAGS.filled);
+  assert.equal(new Uint32Array(planned.data)[11] & 0xffff, BARREL_FLAGS.castellated | BARREL_FLAGS.filled);
   assert.ok(Math.abs(f[12] - 1) < 1e-6 && Math.abs(f[14] - 0.01) < 1e-6);
 });
 

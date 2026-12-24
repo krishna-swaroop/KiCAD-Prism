@@ -16,6 +16,8 @@ members = [
     "src/rs/prism-calc",
     "src/rs/prism-gerber",
     "src/rs/prism-systems",
+    "src/rs/prism-layout",
+    "src/rs/kicad-prism-geometry",
 ]
 # Skip the 14.5k-line documentation prototype lab on default `cargo check`/`test`;
 # target it explicitly with `-p prism-docs-lab`.
@@ -34,6 +36,7 @@ default-members = [
     "src/rs/prism-artwork",
     "src/rs/prism-calc",
     "src/rs/prism-gerber",
+    "src/rs/prism-layout",
 ]
 # Vendored third-party code (ADR amendment C3 §2 item 4): built as a path
 # dependency, kept out of the workspace's own lints and tests.
@@ -73,8 +76,10 @@ unicode-normalization = "=0.1.24"
 geometer-client = { path = "third_party/geometer-client" }
 geo = { version = "0.33.1", default-features = false }
 harfrust = "0.13.0"
+png = "0.18.1"
 prettyplease = "0.2.37"
 read-fonts = "0.43.0"
+resvg = { version = "0.51.0", default-features = false, features = ["text"] }
 schemars = "0.8.22"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["arbitrary_precision", "preserve_order", "raw_value", "unbounded_depth"] }
@@ -87,6 +92,9 @@ ttf-parser = { version = "0.25.1", default-features = false, features = ["std", 
 unicode-casefold = "0.2.0"
 zstd = "0.13.3"
 wasm-bindgen = "0.2.126"
+# kicad-prism-geometry only (ADR amendment G).
+pyo3 = { version = "0.26", default-features = false, features = ["macros"] }
+pyo3-build-config = "0.26"
 wasm-bindgen-test = "0.3.76"
 
 [profile.dev]

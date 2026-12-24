@@ -28,6 +28,14 @@ class RetryableJobError(RuntimeError):
         self.retry_after_seconds = retry_after_seconds
 
 
+class JobWaiting(RetryableJobError):
+    """Work this job depends on is still running elsewhere.
+
+    Nothing went wrong, so the wait is not counted as one of the job's
+    attempts until the job is older than ``job_service.WAIT_LIMIT``.
+    """
+
+
 class PermanentJobError(RuntimeError):
     """A handler failure that must not be retried.
 

@@ -319,13 +319,16 @@ class InMemoryJobService:
         error_code: str,
         error_message: str,
         transient: bool = False,
+        waiting: bool = False,
         retry_after_seconds: int = 5,
     ) -> str | None:
         row = self._authoritative(job_id, worker_id, fence, ("running", "cancel_requested"))
         if row is None:
             return None
         cancelling = row["status"] == "cancel_requested"
-        retry = not cancelling and transient and row["attempt"] < row["max_attempts"]
+        retry = not cancelling and transient and (waiting or row["attempt"] < row["max_attempts"])
+        if retry and waiting:
+            row["attempt"] -= 1
         status = "cancelled" if cancelling else "retry_wait" if retry else "failed"
         row.update(error_code=error_code, error_message=error_message)
         self._end(row, status)

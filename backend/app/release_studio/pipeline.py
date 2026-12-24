@@ -14,8 +14,6 @@ job payload as ``pipeline`` and never into a fingerprint or the manifest.
 from __future__ import annotations
 
 import logging
-import os
-import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,7 +34,6 @@ from app.release_studio.vendors import (
     resolve_vendor_ids,
 )
 from app.services.kicad_tools import KicadTool, KicadTools
-from app.services.tree_removal import remove_tree
 
 if TYPE_CHECKING:
     from app.release_studio.bundle_design import BundleDesign
@@ -406,11 +403,11 @@ def run_build_waves(
     bom_preset = str(config.get("bom_preset") or "")
     bom_definition = config.get("bom_definition") or None
     project_relpath = str((candidate or {}).get("project_relpath") or "")
-    design_board_path: Path | None = None
     design_schematic_path: Path | None = None
-    design_board_label: str | None = None
     design_schematic_label: str | None = None
-    design_board_path = design.board_path(board_rel, project_relpath)
+    # Every board step opens the board inside its project: text variables,
+    # rules and project models come from the files beside it.
+    design_board_path = design.stage_board(board_rel, project_relpath, output_root.parent / "board-project")
     design_board_label = design.board_member(board_rel, project_relpath)
     if schematic_rel:
         design_schematic_path = design.schematic_path(
@@ -422,14 +419,11 @@ def run_build_waves(
     assembly_views: dict[str, Any] | None = None
     assembly_error: BaseException | None = None
 
-    board_project = _board_project(design, design_board_path, output_root.parent / "board-project")
-
     def _catalogue(
         timing_name: str,
         only: tuple[str, ...],
         *,
         with_bom_preset: bool = False,
-        project_dir: Path | None = None,
     ):
         return _timed(
             timing_name,
@@ -449,14 +443,14 @@ def run_build_waves(
                 schematic_path=design_schematic_path,
                 board_label=design_board_label,
                 schematic_label=design_schematic_label,
-                project_dir=project_dir,
+                project_dir=design_board_path.parent,
             ),
         )
 
     # The board outputs first, from one board load (DRC leads, so a board that
     # will not open fails early), then ERC, BOM and artwork, one wave at a
     # time: parallel kicad-cli loads have died with std::bad_alloc.
-    outputs_board = _catalogue("catalogue-wave-board", CATALOGUE_WAVE_BOARD, project_dir=board_project)
+    outputs_board = _catalogue("catalogue-wave-board", CATALOGUE_WAVE_BOARD)
     outputs_checks = _catalogue("catalogue-wave-checks", CATALOGUE_WAVE_CHECKS)
     outputs_bom = _catalogue(
         "catalogue-wave-bom",
@@ -523,45 +517,6 @@ def run_build_waves(
         artwork_sheet_size=artwork_sheet_size,
         artwork_paper_scale=artwork_paper_scale,
     )
-
-
-def _board_project(design: Any, board: Path | None, root: Path) -> Path | None:
-    """A scratch project directory the board steps run in, or ``None``.
-
-    The bundle's ``sources/`` tree hard-linked (copied where linking fails)
-    under ``root``, with the board the steps read (the refilled one) in place
-    of the saved board. The board jobset needs the project file named after
-    the board, and DRC's schematic parity needs the schematics beside it.
-    """
-
-    config = getattr(design, "config", None) or {}
-    project_file = str(config.get("project_file") or "")
-    board_file = str(config.get("board") or "")
-    if board is None or not project_file or not board_file:
-        return None
-    try:
-        sources = design.sources_dir()
-        remove_tree(root, ignore_errors=True)
-        shutil.copytree(sources, root, copy_function=_link_or_copy)
-        target = root / board_file
-        # A hard link shares the extraction's bytes: unlink before writing.
-        target.unlink(missing_ok=True)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(board, target)
-    except (OSError, AttributeError) as exc:
-        logger.warning("Release Studio board steps run without a project tree: %s", exc)
-        return None
-    project_dir = target.parent
-    if (project_dir / f"{target.stem}.kicad_pro").is_file() and (root / project_file).parent == project_dir:
-        return project_dir
-    return None
-
-
-def _link_or_copy(source: str, destination: str) -> None:
-    try:
-        os.link(source, destination)
-    except OSError:
-        shutil.copy2(source, destination)
 
 
 def _artwork_scale(

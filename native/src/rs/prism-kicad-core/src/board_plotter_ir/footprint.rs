@@ -308,12 +308,9 @@ fn append_properties(
         if property.hidden || property.value.is_empty() || !property.graphical {
             continue;
         }
-        let mut text = property.value.clone();
-        if property.render_cache_range.is_some() || property.effects.font.face.is_some() {
-            text = context
-                .variables
-                .substitute_bounded(&text, budget.remaining_text_bytes()?)?;
-        }
+        let text = context
+            .variables
+            .substitute_bounded(&property.value, budget.remaining_text_bytes()?)?;
         let plotter = operation_from_effects(
             text,
             TextOperationInput {

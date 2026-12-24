@@ -1,4 +1,4 @@
-//! `system` (cli-spec.md §5.11): one System Builder engine call per request.
+//! `system` (cli-spec.md §5.12): one System Builder engine call per request.
 
 mod support;
 

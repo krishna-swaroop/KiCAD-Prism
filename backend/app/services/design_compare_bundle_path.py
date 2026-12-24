@@ -29,12 +29,13 @@ import shutil
 import tempfile
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from app.services import project_revision
-from app.services.design_bundle import cli, consumer, jobs as bundle_jobs, kicad_steps
+from app.services.design_bundle import board_project, cli, consumer, jobs as bundle_jobs, kicad_steps
 from app.services.design_compare_artifacts import _diff_fabrication, _manifest_entry
 from app.services.design_compare_benchmark import DesignCompareBenchmark
 from app.services.design_query.review_groups import REVIEW_GROUPS_VERSION
@@ -66,7 +67,8 @@ _DOMAINS = ("schematic", "bom", "pcb", "stackup")
 
 #: The revision cache's directory of per-bundle-key Gerber packages. The cache's
 #: size cap (``PRISM_DESIGN_COMPARE_CACHE_MAX_BYTES``) counts and evicts them like commits.
-FABRICATION_NAMESPACE = "fabrication-by-bundle-key"
+#: ``-2``: a project named differently from its board is read, so its text variables resolve.
+FABRICATION_NAMESPACE = "fabrication-by-bundle-key-2"
 
 
 def fabrication_root() -> Path:
@@ -121,22 +123,24 @@ class Side:
             args += [f"--{self.name}-upgraded", f"{item['path']}={int(item['upgraded_from_version'])}"]
         return args
 
-    def board_dir(self, work: Path) -> Optional[Path]:
-        """A directory holding the committed board with its project and rules files, or ``None`` without a board."""
+    def board_path(self, root: Path) -> Optional[Path]:
+        """The committed board staged under ``root`` with its project and rules, or ``None`` without a board."""
 
-        board = self.config.get("board")
+        board = str(self.config.get("board") or "")
         if not board:
             return None
-        if self.prepared is not None:
-            return self.prepared.src
-        assert self.read is not None
         project = str(self.config["project_file"])
-        wanted = [f"sources/{board}", f"sources/{project}"]
-        rules = f"sources/{project[: -len('.kicad_pro')]}.kicad_dru"
-        archive = self.read.opened.archive
-        if archive is not None and archive.member(rules):
-            wanted.append(rules)
-        return self.read.extract(wanted) / "sources"
+        if self.prepared is not None:
+            sources = self.prepared.src
+        else:
+            assert self.read is not None
+            archive = self.read.opened.archive
+            stems = {Path(name).with_suffix("").as_posix() for name in (board, project)}
+            optional = [f"sources/{stem}{suffix}" for stem in sorted(stems) for suffix in (".kicad_pro", ".kicad_dru")]
+            wanted = [f"sources/{board}", *(name for name in optional if archive is not None and archive.member(name))]
+            sources = self.read.extract(wanted) / "sources"
+        staged = board_project.stage_saved_board(sources, board, project, root)
+        return staged if staged.is_file() else None
 
 
 @dataclass(frozen=True)
@@ -147,6 +151,8 @@ class ComparisonInputs:
     head: str
     include_unchanged: bool
     requested_by: str = ""
+    #: Skip the Gerber plots and their image diff: the semantic tabs only, so the job ends in seconds.
+    semantic_only: bool = False
 
 
 class BundlePathStages:
@@ -200,11 +206,8 @@ class BundlePathStages:
     def fabrication(self, side: Side, work: Path, logs: List[str]) -> Dict[str, Any]:
         from app.services.design_compare_service import _plot_fabrication, _touch_cache_entry
 
-        board_dir = side.board_dir(work)
-        if board_dir is None:
-            return {"present": False, "reason": "no board file in this revision"}
-        board = board_dir / str(side.config["board"])
-        if not board.is_file():
+        board = side.board_path(work / f"{side.name}-board")
+        if board is None:
             return {"present": False, "reason": "no board file in this revision"}
         root = fabrication_root() / side.bundle_key
         root.mkdir(parents=True, exist_ok=True)
@@ -224,7 +227,7 @@ class BundlePathStages:
 def _readiness(fabrication: str) -> Dict[str, Any]:
     domains: Dict[str, str] = {domain: "ready" for domain in _DOMAINS}
     domains["fabrication"] = fabrication
-    stage = "complete" if fabrication == "ready" else "background-fabrication"
+    stage = "complete" if fabrication in ("ready", "skipped") else "background-fabrication"
     return {"stage": stage, "domains": domains}
 
 
@@ -345,7 +348,9 @@ def run_comparison(
     """Compare, publish every tab but fabrication, then add fabrication; return the complete result.
 
     The two sides are read at once, and their Gerbers are plotted while
-    ``compare`` runs, so fabrication is not on the first result's path.
+    ``compare`` runs, so fabrication is not on the first result's path. With
+    ``inputs.semantic_only`` nothing is plotted: the fabrication domain is
+    ``skipped`` and the job's only result is the complete one.
     """
 
     stages = stages or BundlePathStages()
@@ -363,8 +368,11 @@ def run_comparison(
     check_cancelled()
 
     logs: Dict[str, List[str]] = {name: [] for name in sides}
-    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="compare-fabrication") as plotting:
-        plots = _start_fabrication(plotting, stages, sides, work, logs, benchmark)
+    with ExitStack() as scope:
+        plots: Dict[str, Future] = {}
+        if not inputs.semantic_only:
+            plotting = scope.enter_context(ThreadPoolExecutor(max_workers=2, thread_name_prefix="compare-fabrication"))
+            plots = _start_fabrication(plotting, stages, sides, work, logs, benchmark)
         heartbeat("Comparing revisions…", 30)
         output = work / "result.json"
         review_output = work / "review.json"
@@ -387,19 +395,22 @@ def run_comparison(
         if result.get("schema") != RESULT_SCHEMA:
             raise PermanentJobError(f"prism-kicad compare wrote {result.get('schema')!r}", code="result-schema")
         review = _read_precomputed_review(review_output)
-        result["readiness"] = _readiness("building")
-        publisher.publish_partial(result, _details(result, inputs, modes, version=1))
+        if inputs.semantic_only:
+            fabrication, state = None, "skipped"
+        else:
+            result["readiness"] = _readiness("building")
+            publisher.publish_partial(result, _details(result, inputs, modes, version=1))
 
-        check_cancelled()
-        heartbeat("Plotting fabrication output…", 75)
-        with benchmark.span("fabrication"):
-            try:
-                exports = {name: {"fabrication": plots[name].result()} for name in sides}
-                fabrication = _diff_fabrication(exports["base"], exports["head"], render_dir)
-                state = "ready"
-            except Exception:  # noqa: BLE001 - fabrication degrades its own domain only, as on the legacy path
-                logger.exception("Fabrication comparison failed")
-                fabrication, state = None, "failed"
+            check_cancelled()
+            heartbeat("Plotting fabrication output…", 75)
+            with benchmark.span("fabrication"):
+                try:
+                    exports = {name: {"fabrication": plots[name].result()} for name in sides}
+                    fabrication = _diff_fabrication(exports["base"], exports["head"], render_dir)
+                    state = "ready"
+                except Exception:  # noqa: BLE001 - fabrication degrades its own domain only, as on the legacy path
+                    logger.exception("Fabrication comparison failed")
+                    fabrication, state = None, "failed"
     plotted = [message for name in sides for message in logs[name]]
     for message in plotted:
         print(f"[fabrication] {message}", flush=True)
@@ -500,6 +511,7 @@ def run_job(context: JobContext, *, base: str, head: str) -> JobResult:
     inputs = ComparisonInputs(
         project_id=project_id, repo_path=location.repo_root, base=base, head=head,
         include_unchanged=bool(payload.get("include_unchanged")), requested_by=str(payload.get("requested_by") or ""),
+        semantic_only=bool(payload.get("semantic_only")),
     )
     generator = cli.generator()
     started = time.perf_counter()

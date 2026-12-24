@@ -131,6 +131,9 @@ services (projects, design bundle, compare, comments, catalog, release, jobs)
   - `list_comments`;
   - `search_catalog`, `get_catalog_component`;
   - `get_release_status`;
+  - added for automated design review: `list_pins` (every pin matching filters, board-wide) and `get_board_summary` (outline, stackup, counts and per-net routing), plus `follow_passives` on `get_net`;
+  - added for layout review, over the `/layout` routes that run `prism-kicad layout` on the bundle: `layout_digest`, `measure_layout`, `trace_route`, `inspect_planes` and `render_copper` (a PNG of the copper alone, or with `connected_to` of what one part or net connects to). They return measurements, never a verdict;
+  - `run_design_checks`, `get_design_checks`, `get_3d_model_diagnostics` (release-gate reads);
   - `render_view` (D9): a PNG of a schematic region, PCB area or 3D view at a revision, with given components or nets highlighted. Schematic and PCB views are kicad-cli SVG plots cropped to the region, with the highlight drawn as an SVG overlay above the artwork, then rasterised with CairoSVG. A 3D view is kicad-cli's own render and carries no highlight overlay.
 - **Server.** Streamable HTTP, stateless. Cross-call state is always an explicit handle (job id, comparison id, commit sha), never a session.
 - **Long work.** Comparisons and bundle builds run as Prism jobs, exposed through the tasks extension (`io.modelcontextprotocol/tasks`). The task handle is the job id.
@@ -426,6 +429,8 @@ The PI tools sit on the Simulation Studio routes and answer only while it is on.
 
 | Tool | Kind | Route |
 | --- | --- | --- |
+| `pi_list_setups` | read | `GET /projects/{id}/sim/a0/setups` and `GET /projects/{id}/sim/a0/runs`: each setup with its newest run |
+| `pi_list_runs` | read | `GET /projects/{id}/sim/a0/runs`, filtered and paged |
 | `pi_power_tree` | read | `GET /projects/{id}/sim/a0/setups/{setup}`, shaped to the PI fields |
 | `pi_results` | read | `GET /projects/{id}/sim/a0/runs/{run}/result`, shaped to verdicts, parts, modes and couplings, without curves |
 | `pi_findings` | read | the same route, findings filtered by load and severity |

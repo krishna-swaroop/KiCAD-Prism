@@ -27,6 +27,7 @@ from typing import Any, Mapping, Sequence
 from app.core.config import settings
 from app.release_studio.documents import render_cache
 from app.release_studio.documents.layout import Artwork, Rect
+from app.services import kicad_libraries, model_files
 from app.services.kicad_tools import KicadTool, ToolError, ToolResult, locate_kicad_cli
 
 #: Layer and drill-map plots: bounded so a wedged plot fails one sheet.
@@ -542,6 +543,7 @@ def acquire_board_render(
     width: int = 1200,
     height: int = 900,
     timeout_seconds: int = 600,
+    models: model_files.References | None = None,
 ) -> BoardRender:
     """Render the board the way the project thumbnail is rendered.
 
@@ -554,6 +556,10 @@ def acquire_board_render(
     board rendered into another build directory is a cache hit, and a hit does
     not run the raytracer at all.  The cache also makes a repeat build
     reproducible, because KiCad's sampler is not.
+
+    ``models`` are the model paths the board names, so a file added or changed
+    in a folder Prism does not manage is another render. When one cannot be
+    read, the board is rendered without asking the cache.
     """
 
     workdir.mkdir(parents=True, exist_ok=True)
@@ -575,13 +581,16 @@ def acquire_board_render(
         "<board>" if part == str(board) else "<output>" if part == str(out) else part
         for part in argv
     ]
+    # Before the render: a file that changes during it makes the next build's key differ.
+    files = model_files.look(models or model_files.References(), kicad_libraries.current())
     key = render_cache.cache_key(
         board=board,
         render_args=signature,
         cli_version=cli.version(),
         environ=os.environ,
+        files=files.digests,
     )
-    cached = render_cache.load(key)
+    cached = render_cache.load(key) if files.complete else None
     if cached is not None:
         try:
             return _board_render(cached)
@@ -844,6 +853,11 @@ def ink_extent(svg_text: str) -> tuple[float, float, float, float] | None:
     return left / units, top / units, (right - left) / units, (bottom - top) / units
 
 
+#: How far apart two points' crop shifts may be and still be one shift: KiCad
+#: writes coordinates to 0.1 um, so each shift carries up to that much rounding.
+_SHIFT_TOLERANCE_MM = 0.001
+
+
 def page_offset(cropped_svg: str, page_svg: str) -> tuple[float, float] | None:
     """Where the cropped artwork sits on the full page, in millimetres.
 
@@ -870,14 +884,16 @@ def page_offset(cropped_svg: str, page_svg: str) -> tuple[float, float] | None:
         return None
     # Both documents are read in their own user units; the comparison is only
     # meaningful in millimetres.
-    deltas = {
-        (round(fx / page_units - cx / cropped_units, 3),
-         round(fy / page_units - cy / cropped_units, 3))
-        for (cx, cy), (fx, fy) in zip(cropped, full)
-    }
-    if len(deltas) != 1:
-        return None
-    return deltas.pop()
+    offset = []
+    for axis in (0, 1):
+        shifts = [whole[axis] / page_units - part[axis] / cropped_units for part, whole in zip(cropped, full)]
+        low, high = min(shifts), max(shifts)
+        # Compared by spread, not after rounding: on a board whose edge sits on
+        # half a micron, equal shifts round to two different values.
+        if high - low > _SHIFT_TOLERANCE_MM:
+            return None
+        offset.append(round((low + high) / 2, 3))
+    return offset[0], offset[1]
 
 
 def extents(svg_text: str) -> tuple[float, float, float, float]:

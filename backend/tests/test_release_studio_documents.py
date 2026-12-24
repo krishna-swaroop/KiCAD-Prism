@@ -377,6 +377,18 @@ class ArtworkPageOffsetTests(unittest.TestCase):
         self.assertIsNotNone(offset)
         self.assertAlmostEqual(offset[0], 108.6, places=3)  # type: ignore[index]
 
+    def test_a_board_edge_on_half_a_micron_still_has_one_offset(self) -> None:
+        """Equal shifts of 36.9745 mm round to 36.974 or 36.975 by float noise (#1442)."""
+
+        def plot(shift: float, page: float) -> str:
+            points = "".join(f'<path d="M{x / 10 + shift:.4f} {x / 10 + shift:.4f}"/>' for x in range(1, 60))
+            return f'<svg width="{page}mm" height="{page}mm" viewBox="0 0 {page} {page}">{points}</svg>'
+
+        offset = artwork_module.page_offset(plot(0.0, 10.0), plot(36.9745, 100.0))
+        self.assertIsNotNone(offset)
+        self.assertAlmostEqual(offset[0], 36.9745, delta=0.001)  # type: ignore[index]
+        self.assertIsNone(artwork_module.page_offset(plot(0.0, 10.0), plot(36.9745, 100.0).replace("M37.0745", "M37.0845")))
+
     def test_plots_that_do_not_line_up_yield_no_offset(self) -> None:
         """A wrong offset would be worse than no composite."""
 
@@ -541,6 +553,22 @@ class DocumentSetTests(unittest.TestCase):
         svg = _page(result, "fabrication")
         self.assertIn("board artwork unavailable", svg)
 
+
+    def test_the_opening_fabrication_page_names_the_copper_layer_it_plots(self) -> None:
+        plain = _page(self._compose(), "fabrication")
+        self.assertNotIn("FABRICATION DRAWING — F.Cu", plain, "no plot: the page shows no layer")
+        for size, table_beside_the_drawing in (("A3", True), ("A4", False)):
+            with self.subTest(size=size), tempfile.TemporaryDirectory() as tmp:
+                pages = self._compose(
+                    sheet_size=size, board=Path(tmp) / "board.kicad_pcb", workdir=Path(tmp), cli=CLI,
+                    acquirer=lambda *_a, **_k: _svg_artwork(50.0, 40.0),
+                    drill_acquirer=lambda *_a, **_k: _svg_artwork(50.0, 40.0),
+                    board_render_acquirer=lambda *_a, **_k: None,
+                ).page_svgs()
+                texts = {key: svg.decode("utf-8") if isinstance(svg, bytes) else svg for key, svg in pages.items()}
+                self.assertTrue("FABRICATION DRAWING — F.Cu" in texts["fabrication"])
+                marked = {key for key, svg in texts.items() if "&gt; F.Cu" in svg}
+                self.assertEqual(marked, {"fabrication"} if table_beside_the_drawing else set())
 
     def test_the_cover_states_the_commit_date_not_a_render_date(self) -> None:
         svg = _page(self._compose(), "cover")
@@ -1212,6 +1240,29 @@ class DocumentPipelineTests(unittest.TestCase):
         self.assertEqual(doc.returncode, 0)
         self.assertGreater(len(doc.files), 0)
         self.assertTrue(any("kicad-cli unavailable" in warning for warning in warnings))
+
+    def test_the_cover_render_gets_the_model_paths_of_the_builds_bundle(self) -> None:
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from app.release_studio import document_pipeline
+
+        archive = object()
+        design = SimpleNamespace(opened=SimpleNamespace(archive=archive))
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            document_pipeline, "_gather_document_inputs", return_value=(object(), [], {})
+        ), patch.object(document_pipeline, "_skip_optional_sources"), patch.object(
+            document_pipeline.stage_models, "model_references", return_value="paths"
+        ) as references, patch.object(
+            document_pipeline, "compose_documents", side_effect=RuntimeError("far enough")
+        ) as compose:
+            document_pipeline.with_documents(
+                [], closure_root=Path(tmp), config={}, candidate={"_bundle_design": design},
+                output_root=Path(tmp), cli=None, staging=Path(tmp),
+            )
+        references.assert_called_once_with(archive)
+        self.assertEqual(compose.call_args.kwargs["board_render_acquirer"].keywords, {"models": "paths"})
 
 
 

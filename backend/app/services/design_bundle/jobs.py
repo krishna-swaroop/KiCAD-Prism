@@ -43,7 +43,7 @@ from typing import Any, Callable, Mapping
 
 from app.services.ops import stats as ops_stats
 from app.core.config import settings
-from app.services import event_log, kicad_libraries, kicad_library_store, kicad_tools, project_revision
+from app.services import event_log, kicad_libraries, kicad_library_store, kicad_tools, model_files, project_revision
 from app.services.design_bundle import (
     cli,
     design_keys,
@@ -176,6 +176,8 @@ def start_design_bundle_job(
     retry_failed: bool = False,
     refresh_models: bool = False,
     models_wanted: Mapping[str, str | None] | None = None,
+    files_wanted: Mapping[str, str] | None = None,
+    models_before: str | None = None,
 ) -> str | None:
     """Queue the bundle of ``project_id`` at ``commit`` (default project revision) on demand.
 
@@ -186,7 +188,9 @@ def start_design_bundle_job(
     queues a build that skips reuse (a regenerate). ``refresh_models`` queues
     the models stage alone over a stored bundle, because a KiCad library its
     board uses changed; it leaves the rest of the archive and keeps serving
-    it, and a recent failure still holds it back. Raises
+    it, and a recent failure still holds it back. ``models_wanted`` and
+    ``files_wanted`` are what the caller sees bound, ``models_before`` names
+    what the stored parts were exported with (``model_files.tag``). Raises
     ``cli.CliUnavailable`` when ``prism-kicad`` is not installed.
     """
 
@@ -226,6 +230,8 @@ def start_design_bundle_job(
             "force": bool(force),
             "refresh_models": bool(refresh_models),
             **({"models_wanted": dict(models_wanted)} if refresh_models and models_wanted is not None else {}),
+            **({"files_wanted": dict(files_wanted)} if refresh_models and files_wanted is not None else {}),
+            **({"models_before": models_before} if refresh_models and models_before is not None else {}),
         },
         subject=JobSubject.of_project(row, project_id),
         artifact_key=artifact_key(project_id, bundle_key),
@@ -269,12 +275,12 @@ def _preempt_backfill(interactive_job_id: str, *, requested_by: str, priority: i
             logger.info("Preempted backfill design bundle job %s for interactive job %s", backfill_job_id, interactive_job_id)
 
 
-def queue_for_head(project_id: str, *, requested_by: str = "") -> str | None:
+def queue_for_head(project_id: str, *, requested_by: str = "", retry_failed: bool = False) -> str | None:
     """After an import or a sync: the default revision bundle, when ``PRISM_DESIGN_BUNDLE_AUTO_BUILD`` is on."""
 
     if not settings.PRISM_DESIGN_BUNDLE_AUTO_BUILD:
         return None
-    return start_design_bundle_job(project_id, requested_by=requested_by, head=True)
+    return start_design_bundle_job(project_id, requested_by=requested_by, head=True, retry_failed=retry_failed)
 
 
 # ------------------------------------------------------------- sources
@@ -344,6 +350,8 @@ class _Run:
         self.bundle_key = generator.bundle_key(self.revision_key)
         # ``bundle.built`` names this job's completion, once, not every stage publish.
         self._built_recorded = False
+        #: What the parts were exported with, once stage ``models`` ran in this attempt.
+        self.models_tag: str | None = None
         self.work = context.staging_dir
         self.archive_path = store.prepare(self.project_id, self.revision_key, generator.digest)
         self.details: dict[str, Any] = {
@@ -540,12 +548,15 @@ class _Run:
         with kicad_libraries.pinned(kicad_libraries.current()) as libraries:
             found = stage_models.referenced_variables(archive)
             fingerprints = libraries.fingerprints(found.variables)
+            # Before the export: a file that changes during it differs from the record afterwards.
+            files = model_files.look(stage_models.model_references(archive), libraries)
             try:
                 with kicad_tools.recording() as runs:
                     try:
                         glb, hit = stage_models.export_components_glb(
                             sources, self.key.record(), self.generator, self.work, cancel=self.cancel,
-                            libraries=fingerprints,
+                            libraries=fingerprints, files=files.digests,
+                            reuse=files.complete and not self.context.payload.get("force"),
                         )
                     finally:
                         self._kicad_step("glb", runs)
@@ -557,13 +568,17 @@ class _Run:
                     "--models-glb", str(glb), "--models-tool", self._tool_version(), "--revision-key", self.revision_key,
                     *stage_models.hlr_args(), *cli.limits("models")]
             self.cli(args, "models")
-            store.write_models_record(self.project_id, self.revision_key, self.generator.digest, {
+            record = {
                 "variables": fingerprints,
+                "files": dict(files.digests),
                 "sheets": libraries.fingerprints(found.sheets),
                 "models": dict(found.models),
                 "sheetRefs": dict(found.sheets),
                 "missing": stage_models.missing_models(archive, libraries),
-            })
+                "diagnostics": stage_models.model_diagnostics(archive, libraries),
+            }
+            store.write_models_record(self.project_id, self.revision_key, self.generator.digest, record)
+            self.models_tag = model_files.tag(record)
         self._record_variable_usage(found)
         return self._reopen("models")
 
@@ -647,10 +662,14 @@ def run_design_bundle_job(context: JobContext) -> JobResult:
     _remove_superseded(run)
     if payload.get("refresh_models") and manifest_rules.models_built(archive.manifest):
         archive = run.models(archive)  # a library changed: the models stage again, nothing else
-        _rerender_thumbnail_at_head(row, str(key.commit))
     while (stage := manifest_rules.next_stage(archive.manifest)) is not None:
         archive = run.board(archive) if stage == "board" else run.models(archive)
     run.publish(archive, "models")
+    if payload.get("force"):
+        _rerender_thumbnail_at_head(row, str(key.commit), "design-bundle-regenerate")
+    elif payload.get("refresh_models") and run.models_tag != payload.get("models_before"):
+        # Not for a refresh that found what the last one did (``reader._refresh_futile``).
+        _rerender_thumbnail_at_head(row, str(key.commit), "kicad-library-refresh")
     statuses = manifest_rules.statuses(archive.manifest)
     run.details["stages"] = statuses
     incomplete = manifest_rules.incomplete_stages(statuses)
@@ -658,11 +677,12 @@ def run_design_bundle_job(context: JobContext) -> JobResult:
     return JobResult(message=completion_message(statuses), details=run.details)
 
 
-def _rerender_thumbnail_at_head(row: Mapping[str, Any], commit: str) -> None:
-    """Render the project's thumbnail again when the refreshed commit is its HEAD.
+def _rerender_thumbnail_at_head(row: Mapping[str, Any], commit: str, requested_by: str) -> None:
+    """Render the project's thumbnail again when the regenerated or refreshed commit is its HEAD.
 
     The thumbnail draws the HEAD board with the bound libraries' models, so the
-    change that made this bundle's parts outdated made it outdated too.
+    change that made this bundle's parts outdated made it outdated too. An
+    ordinary build queues none: the import or sync behind it already has.
     """
 
     project_id = str(row["id"])
@@ -671,7 +691,7 @@ def _rerender_thumbnail_at_head(row: Mapping[str, Any], commit: str) -> None:
             return
         from app.services.project_import_service import start_thumbnail_job
 
-        start_thumbnail_job(project_id, requested_by="kicad-library-refresh")
+        start_thumbnail_job(project_id, requested_by=requested_by)
     except Exception:  # noqa: BLE001 - a thumbnail is cosmetic; the next library change tries again
         logger.warning("design bundle: could not queue %s's thumbnail", project_id, exc_info=True)
 

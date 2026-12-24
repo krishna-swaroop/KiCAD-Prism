@@ -165,6 +165,17 @@ export function EcadViewerControls({
                     ) : (
                         <ScrollArea className="min-h-0 flex-1">
                             <div className="space-y-5 p-4">
+                                {pcbState?.colorMode && (
+                                    <div className="flex items-center justify-between gap-3">
+                                        <ControlHeading>Colour by</ControlHeading>
+                                        <SegmentedSwitch
+                                            label="Colour by"
+                                            value={pcbState.colorMode}
+                                            options={[["layer", "Layer"], ["net", "Net"]]}
+                                            onChange={(mode) => viewer?.setPcbColorMode(mode)}
+                                        />
+                                    </div>
+                                )}
                                 <ControlHeading>Object opacity</ControlHeading>
                                 {([
                                     ["tracks", "Tracks"],
@@ -432,7 +443,7 @@ export function RailCheckbox({
     );
 }
 
-function ControlHeading({ children }: { children: ReactNode }) {
+export function ControlHeading({ children }: { children: ReactNode }) {
     return <h3 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{children}</h3>;
 }
 
@@ -478,17 +489,39 @@ export function PcbSideSwitch({
 }) {
     const side = pcbVisibleSide(layers);
     return (
-        <div className="flex shrink-0 rounded-md border p-0.5" role="group" aria-label="Board side">
-            {([["front", "top", "Top"], ["back", "bottom", "Bottom"]] as const).map(([preset, value, label]) => (
+        <SegmentedSwitch
+            label="Board side"
+            value={side === "top" ? "front" : side === "bottom" ? "back" : null}
+            options={[["front", "Top"], ["back", "Bottom"]]}
+            onChange={onApplyPreset}
+        />
+    );
+}
+
+/** A few exclusive choices side by side; `value` null presses none. */
+function SegmentedSwitch<T extends string>({
+    label,
+    value,
+    options,
+    onChange,
+}: {
+    label: string;
+    value: T | null;
+    options: readonly (readonly [T, string])[];
+    onChange: (value: T) => void;
+}) {
+    return (
+        <div className="flex shrink-0 rounded-md border bg-background p-0.5" role="group" aria-label={label}>
+            {options.map(([option, text]) => (
                 <Button
-                    key={preset}
-                    variant={side === value ? "secondary" : "ghost"}
+                    key={option}
+                    variant={value === option ? "secondary" : "ghost"}
                     size="sm"
                     className="h-7 px-2.5 text-xs"
-                    aria-pressed={side === value}
-                    onClick={() => onApplyPreset(preset)}
+                    aria-pressed={value === option}
+                    onClick={() => onChange(option)}
                 >
-                    {label}
+                    {text}
                 </Button>
             ))}
         </div>

@@ -1,0 +1,36 @@
+[package]
+name = "kicad-prism-geometry"
+description = "Exact copper, holes, nets and stackup of a .kicad_pcb file, as a Python package"
+# The wheel's version. A test holds it to what the package returns: see "Versions" in README.md.
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+# A test binary would need libpython; the tests are Python's (tests/) and prism-kicad-core's.
+test = false
+doctest = false
+
+[dependencies]
+prism-kicad-contracts = { path = "../prism-kicad-contracts" }
+prism-kicad-core = { path = "../prism-kicad-core", default-features = false }
+pyo3 = { workspace = true, features = ["abi3-py310", "extension-module"] }
+serde_json.workspace = true
+
+[build-dependencies]
+pyo3-build-config.workspace = true
+
+# PyO3's macros expand to unsafe code they allow themselves, which the workspace's `forbid` rejects.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+allow_attributes_without_reason = "deny"
+cognitive_complexity = "deny"
+too_many_arguments = "deny"
+too_many_lines = "deny"

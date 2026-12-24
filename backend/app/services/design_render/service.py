@@ -1,10 +1,11 @@
 """The ``render_view`` job, request normalisation and the render cache (ADR D9).
 
 A render is identified by the hash of ``(project, resolved commit, normalised
-request)``. Repeat calls therefore return the stored PNG without queueing
-anything, and a call while the first one is still running returns the same job
-id. The PNG and its JSON record live in the derived-asset store
-(``derived_assets.render_dir``), not in a checkout.
+request)``, and a 3D one also by the libraries and model files it shows. Repeat
+calls therefore return the stored PNG without queueing anything, and a call
+while the first one is still running returns the same job id. The PNG and its
+JSON record live in the derived-asset store (``derived_assets.render_dir``),
+not in a checkout.
 
 Rendering itself runs on the worker under a ``render_view`` job: it opens the
 revision's bundle, extracts the bundle's sources, computes highlight boxes from
@@ -25,7 +26,7 @@ from typing import Any, Iterable, Mapping
 from app.services.ops import stats as ops_stats
 from app.core.errors import Invalid
 from app.services import derived_assets, kicad_libraries, kicad_tools
-from app.services.design_bundle import consumer
+from app.services.design_bundle import consumer, reader
 from app.services.design_bundle.errors import DesignDataFailed, DesignDataPending
 from app.services.design_query import index as design_index
 from app.services.design_query import revision as design_revision
@@ -34,6 +35,7 @@ from app.services.job_kinds import JobKind, JobSubject, memory_units, repository
 from app.services.job_runtime import (
     JobContext,
     JobResult,
+    JobWaiting,
     PermanentJobError,
     RetryableJobError,
 )
@@ -163,10 +165,31 @@ def library_fingerprints(request: Mapping[str, Any]) -> dict[str, str]:
     return {name: binding.fingerprint for name, binding in kicad_libraries.current().bindings.items()}
 
 
+def model_file_digests(project_id: str, commit: str, request: Mapping[str, Any]) -> dict[str, str]:
+    """What the board's model files are, where their folder can change without its fingerprint changing.
+
+    Read from the revision's stored bundle, never queueing one (the job does).
+    Without a bundle this is empty, and so is the id's share of it: the first
+    request after the bundle is built draws once more.
+    """
+
+    if request.get("view") != "3d":
+        return {}
+    try:
+        return reader.model_digests(reader.open_revision(project_id, commit))
+    except Exception:  # noqa: BLE001 - the job opens the same bundle and reports what is wrong with it
+        logger.warning("render: could not look at %s@%s's model files", project_id, commit[:12], exc_info=True)
+        return {}
+
+
 def render_id(
-    project_id: str, commit: str, request: Mapping[str, Any], libraries: Mapping[str, str] | None = None
+    project_id: str,
+    commit: str,
+    request: Mapping[str, Any],
+    libraries: Mapping[str, str] | None = None,
+    files: Mapping[str, str] | None = None,
 ) -> str:
-    """The stable id of one project's resolved request (and, for a 3D view, of the libraries it was drawn with)."""
+    """The stable id of one project's resolved request (and, for a 3D view, of the libraries and model files it shows)."""
 
     identity: dict[str, Any] = {
         "project": project_id,
@@ -175,6 +198,8 @@ def render_id(
     }
     if libraries:
         identity["libraries"] = sorted(libraries.items())
+    if files:
+        identity["library_files"] = sorted(files.items())
     encoded = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
@@ -240,7 +265,10 @@ def start_render(project: Any, request: Mapping[str, Any], *, requested_by: str 
     anchor = str(row.get("project_file_rel") or "") or None
     commit = design_revision.resolve(project, request.get("revision"))
     normalized = normalize_request(request)
-    identity = render_id(str(project.id), commit, normalized, library_fingerprints(normalized))
+    identity = render_id(
+        str(project.id), commit, normalized,
+        library_fingerprints(normalized), model_file_digests(str(project.id), commit, normalized),
+    )
     existing = derived_assets.find_render(getattr(project, "path", ""), identity, anchor=anchor)
     if existing is not None:
         status = str(existing.get("status") or "")
@@ -347,7 +375,7 @@ def _open_bundle(project_id: str, commit: str, view: str, requested_by: str):
     try:
         return consumer.bundle_read("RENDER_VIEW", project_id, commit, paths, requested_by=requested_by)
     except DesignDataPending as error:
-        raise RetryableJobError(str(error), code="design-data-pending", retry_after_seconds=30) from error
+        raise JobWaiting(str(error), code="design-data-pending", retry_after_seconds=30) from error
     except DesignDataFailed as error:
         raise PermanentJobError(str(error), code="design-data-failed") from error
 

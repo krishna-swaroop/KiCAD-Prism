@@ -13,10 +13,10 @@ a build waits for the stages it needs and never quietly parses the checkout.
 
 from __future__ import annotations
 
-from app.services.job_runtime import PermanentJobError, RetryableJobError
+from app.services.job_runtime import JobWaiting, PermanentJobError
 
 
-class BundlePending(RetryableJobError):
+class BundlePending(JobWaiting):
     """The design bundle this build needs has not reached a ready stage yet."""
 
     def __init__(

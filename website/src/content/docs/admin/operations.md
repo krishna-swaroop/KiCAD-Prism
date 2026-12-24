@@ -171,6 +171,8 @@ POST /api/projects/{project_id}/import-follow-ups/retry
 ```
 
 It does not import the project again, and reuses work that is still running.
+Design data that failed to build is built again; a step with nothing left to do
+is reported as `skipped`.
 
 ## Watch capacity
 

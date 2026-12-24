@@ -1,4 +1,4 @@
-//! `prism.system_engine.request.a0` in, `prism.system_engine.result.a0` out (cli-spec.md §5.11).
+//! `prism.system_engine.request.a0` in, `prism.system_engine.result.a0` out (cli-spec.md §5.12).
 
 use crate::document::Document;
 use crate::sources::{CachedBoard, Sources};

@@ -3,13 +3,14 @@ import {
   DEFAULT_NAVIGATION_SENSITIVITY,
   clampNavigationSensitivity,
 } from "./camera.js";
+import { compareGrid } from "./compare-grid.js";
+import { PivotMarker } from "./pivot-marker.js";
 import { BomViewer } from "./bom-viewer.js";
 import {
   boardRole,
   boardSide,
   copperLayerColor,
   FINISH_COLORS,
-  finishColorFor,
   isOuterCopperLayer,
   innerCopperLayer,
   mergeBounds,
@@ -30,6 +31,11 @@ import {
   applyNetProbePrefs,
   applyRestorePrefs,
   applyShowBoard,
+  boardBodyShown,
+  forgetNetLayers,
+  rememberNetLayers,
+  settleBoardOverPartial,
+  takeNetLayers,
 } from "./visibility-prefs.js";
 import { escapeHtml } from "./escape-html.js";
 import { findNetByName } from "./net-emphasis.js";
@@ -37,7 +43,7 @@ import { hasCommandModifier, isTypingTarget } from "./key-target.js";
 import { decodeComponentGlbBytes, decodeModelGlbBytes, terminateGltfDecodeWorker } from "./gltf-decode-client.js";
 import { loadGltf } from "./gltf-loader.js";
 import { modelSource } from "./model-source.js";
-import { add, boundsRadius, clamp, cross, mat4Multiply, scale } from "./math.js";
+import { add, boundsCenter, boundsRadius, clamp, cross, mat4Multiply, scale } from "./math.js";
 import {
   AXES, DEFAULT_MOVE_SNAP, axisAmount, canonicalPose, localAxes, moveDescriptor, moveTarget, normalizeMoveSnap, perpendicular,
   ringRotation, rotatePoseAbout, screenAngle, snapSteps, snapTo, translatePose,
@@ -59,8 +65,9 @@ import { analyticWasmKey, analyticWasmUrl, DEFAULT_TOLERANCE_NM, openAnalyticPac
 import { BOARD_RECORD_KEY, CLIP_RECORD_KEY, isLoweringCached, isTier0Cached, readLowered } from "./analytic-lower-cache.js";
 import { compiledWasm, globalHostedPack, GlobalLowerPool, lazyStoredPack } from "./analytic-lower-client.js";
 import { AnalyticRenderer } from "./analytic-renderer.js";
-import { analyticBoardLooks, analyticSceneManifest } from "./analytic-scene.js";
-import { analyticFeatureId, analyticOperationFeature, applyAnalyticOverlay, applyAnalyticStyle, applyAnalyticVectors, attachAnalyticPack, describeAnalyticHit, fieldAlongRay, netIdByName, operationSliceKey, reliefSlices } from "./analytic-board.js";
+import { analyticSceneManifest } from "./analytic-scene.js";
+import { analyticBoardLooks, appearanceView, applyAppearance, boardFinishColor, noAppearance } from "./board-appearance.js";
+import { analyticFeatureId, analyticOperationFeature, applyAnalyticOverlay, applyAnalyticStyle, applyAnalyticVectors, attachAnalyticPack, describeAnalyticHit, fieldAlongRay, netIdByName, operationSliceKey, reliefSlices, viaOperations } from "./analytic-board.js";
 import { FieldRelief } from "./field-relief.js";
 import { meshPortMembers } from "./mesh-view.js";
 import { barrelsAtCopperFaces } from "./barrel-records.js";
@@ -106,6 +113,7 @@ let labelsEl;
 let schematicLabelsEl;
 let gizmo;
 let navGizmoEl;
+let pivotMarker;
 let selectionCardEl;
 let primaryHeadingEl;
 let primaryDescriptionEl;
@@ -141,6 +149,7 @@ function resolveDom(root = document) {
   schematicLabelsEl = query("#schematic-labels");
   gizmo = query("#axis-gizmo");
   navGizmoEl = query("#nav-gizmo");
+  pivotMarker = new PivotMarker(query("#pivot-marker"));
   selectionCardEl = query("#selection-card");
   primaryHeadingEl = query("#primary-heading");
   primaryDescriptionEl = query("#primary-description");
@@ -199,7 +208,10 @@ function initialState() {
     showBoard: true,
     showComponents: true,
     showPlaceholders: true,
+    showVias: true,
     realisticColors: true,
+    /** Previewed mask, silkscreen and finish; gone with the scene, never saved (board-appearance.js). */
+    appearance: noAppearance(),
     // "role:side" keys of the solder mask, silkscreen and paste layers hidden.
     hiddenBoardLayers: [],
     isolateNet: false,
@@ -208,6 +220,8 @@ function initialState() {
     savedShowComponents: true,
     /** Snapshot of showBoard taken when entering Isolate (I); restored on exit. */
     preIsolationShowBoard: null,
+    /** The user turned the board on while only some copper layers were visible. */
+    boardOverPartial: false,
     separation: 0,
     navigationSensitivity: readStoredNavigationSensitivity(),
     dragging: false,
@@ -255,6 +269,9 @@ function createBoard(options = {}) {
     visible3dLayers: new Set(),
     preIsolation3dLayers: null,
     preIsolationCompareLayers: null,
+    /** The layers before Net layers, restored when the selection clears. */
+    preNet3dLayers: null,
+    preNetCompareLayers: null,
     /** Host-highlighted nets (Prism #305), emphasised alongside the active net. */
     highlightedNetIds: new Set(),
     hiddenComponents: new Set(),
@@ -273,6 +290,8 @@ function createBoard(options = {}) {
     // Analytic pack state (an analytic bundle, V2a) and its generation.
     analytic: null,
     analyticSource: null,
+    /** The bundle's stackup projection, or null. */
+    stackup: null,
     analyticGeneration: 0,
     // System scene state: the host's asset for this board and its load lifecycle.
     asset: null,
@@ -317,6 +336,7 @@ function initialCompareAnimation() {
     started: 0,
     from: new Map(),
     current: new Map(),
+    fit: null, // the view that shows the whole grid: { focus, scale, aspect }
   };
 }
 
@@ -661,6 +681,7 @@ export async function mountStandaloneViewer(options = {}) {
       board.renderer.setAnalytic(attached.analytic);
       attached.timings.attach = Math.round(performance.now() - attachStarted);
       board.analytic = attached;
+      applyVias(board);
       board.analytic.timings = { release: releaseMs, ...board.analytic.timings };
       return analyticStats();
     },
@@ -855,6 +876,7 @@ async function openAnalyticSource(b, token, performanceTimings) {
       attaching: false,
       copyOf: drawn.analytic,
     };
+    b.stackup = stackup;
     b.scene.manifest = analyticSceneManifest(pack.header, stackup);
     return true;
   }
@@ -909,6 +931,7 @@ async function openAnalyticSource(b, token, performanceTimings) {
     b.analyticSource = {
       bytes: null, pack: sharedHold(pack), stackup, pool: null, globalPool, packKey, ensureBytes, cachedClip, attaching: false, copyOf: null,
     };
+    b.stackup = stackup;
     b.scene.manifest = analyticSceneManifest(pack.header, stackup);
     return true;
   }
@@ -932,6 +955,7 @@ async function openAnalyticSource(b, token, performanceTimings) {
   b.analyticSource = {
     bytes, pack: sharedHold(pack), stackup, pool: null, globalPool, packKey, ensureBytes, cachedClip, attaching: false, copyOf: null,
   };
+  b.stackup = stackup;
   b.scene.manifest = analyticSceneManifest(pack.header, stackup);
   return true;
 }
@@ -946,7 +970,7 @@ async function loadAnalyticBoard(token, b, performanceTimings) {
   const source = b.analyticSource;
   const generation = ++b.analyticGeneration;
   // No mesh board carries the mask and silkscreen looks: they come from the stackup.
-  b.renderer.stackupLooks = analyticBoardLooks(source.stackup);
+  b.renderer.stackupLooks = analyticBoardLooks(b.stackup, state.appearance);
   const cacheKey = b.semanticGeometry.cache_key || "";
   const common = {
     renderer: b.renderer,
@@ -995,6 +1019,10 @@ async function loadAnalyticBoard(token, b, performanceTimings) {
   b.renderer.setAnalytic(full.analytic);
   full.stackup = source.stackup;
   b.analytic = full;
+  applyVias(b);
+  full.analytic.onInnerSlices = () => innerCopperArrived(b);
+  // Isolated before the copper arrived: only now are the net's layers known.
+  if (state.isolateNet) applyNetIsolationLayers();
   performanceTimings.analytic_board_ms = performance.now() - started;
   performanceTimings.analytic_board = full.timings;
   return runtimeBoundsFromGltf(b.scene.manifest.bbox);
@@ -1115,6 +1143,8 @@ export async function mountSystemViewer(options = {}) {
     placements: new Map(),
     // Placement path → copper layer ids that placement hides.
     hiddenLayers: new Map(),
+    // Placement path → the layers it hid before Net layers.
+    preNetHiddenLayers: new Map(),
     // Placement path → its stackup separation, 0…1 (SB2-31f).
     separation: new Map(),
     bounds: null,
@@ -1590,7 +1620,7 @@ function frameSystem(now, token) {
     const layerZOffsets = b.analytic ? analyticStackupOffsets(b, separation) : stackupSteps(b);
     if (b.scene.copperRealism !== copperRealism(b)) applyCopperColors(b);
     // As on the 3D tab (SB2-85): all inner copper once the board is exploded or hidden, else only lit nets'.
-    b.renderer.setInnerCopperMode(innerCopperMode(!state.showBoard || boardSeparated(b) || (xray && lit.size > 0), lit.size > 0));
+      b.renderer.setInnerCopperMode(innerCopperMode(!boardShown(b) || boardSeparated(b) || (xray && lit.size > 0), lit.size > 0));
     // Copper of boards with nothing lit dims too while any net is lit anywhere.
     b.renderer.dimCopper = emphasis;
     const selected = b === board;
@@ -1600,7 +1630,7 @@ function frameSystem(now, token) {
       time: now / 1000,
       layerOffsets: layerZOffsets,
       visibleLayers: b.visible3dLayers,
-      showBoard: state.showBoard && !xray,
+      showBoard: boardShown(b) && !xray,
       showComponents: state.showComponents,
       xray,
       // A board none of the lit nets reach steps back.
@@ -1632,6 +1662,7 @@ function frameSystem(now, token) {
   }
   updateHarnessOverlay();
   updateMoveGizmo();
+  updatePivotMarker(now);
   manageSystemTiers(now);
   recordFrameSample(frameInterval, performance.now() - frameStarted);
   updateDiagnostics(now);
@@ -1844,8 +1875,7 @@ function refreshBoardLayers(b) {
   if (state.isolateNet) {
     const lit = new Set();
     for (const netId of litNetIds(b)) for (const id of layersForNet(netId, b)) lit.add(id);
-    // A manifest without per-net layer bounds (an analytic board's) cannot
-    // narrow the stack: as on the 3D tab, isolation then leaves every layer.
+    // Unknown layers cannot narrow the stack: every layer then stays.
     b.visible3dLayers = lit.size ? new Set([...shown].filter((id) => lit.has(id))) : shown;
   } else {
     b.visible3dLayers = shown;
@@ -1875,11 +1905,25 @@ function showPlacementNetLayers() {
   const key = selectedPlacementKey();
   if (key == null || !state.activeNetId) return;
   const used = layersForNet(state.activeNetId, board);
+  board.netLayersFor = used.size ? null : state.activeNetId;
   if (!used.size) return;
+  if (!system.preNetHiddenLayers.has(key)) system.preNetHiddenLayers.set(key, new Set(system.hiddenLayers.get(key) || []));
   setPlacementLayers([key], (hidden) => {
     hidden.clear();
     for (const layer of board.scene.copperLayers) if (!used.has(Number(layer.id))) hidden.add(Number(layer.id));
   });
+}
+
+/** Net layers over: its placements hide what they hid before it. */
+function restorePlacementNetLayers() {
+  const before = new Map(system.preNetHiddenLayers);
+  system.preNetHiddenLayers.clear();
+  for (const [key, layers] of before) {
+    setPlacementLayers([key], (hidden) => {
+      hidden.clear();
+      for (const id of layers) hidden.add(id);
+    });
+  }
 }
 
 // ----- separation per placement (SB2-31f) ----------------------------------------
@@ -2867,6 +2911,7 @@ function systemFrameNeedsRender(now, inputs, emphasis, pingAge) {
       renderer.dimCopper,
       renderer.standIn ? renderer.boxColor.join(",") : "",
       options ? [...options.visibleLayers].join(",") : "",
+      options?.showBoard,
       options?.layerOffsets ? Array.prototype.join.call(options.layerOffsets, ",") : "",
     );
   }
@@ -2935,7 +2980,9 @@ function sharedPortMembers(token) {
     setShowBoard,
     setShowComponents,
     setShowPlaceholders,
+    setShowVias,
     setRealisticColors,
+    setBoardAppearance,
     setBoardLayerVisible,
     setSeparation,
     setNavigationSensitivity,
@@ -2975,10 +3022,12 @@ function pcbViewState() {
       visible: selected.has(Number(layer.id)),
     })),
     boardLayers: boardLayerViews(),
-    showBoard: state.showBoard,
+    showBoard: boardShown(),
     showComponents: state.showComponents,
     showPlaceholders: state.showPlaceholders,
+    showVias: state.showVias,
     realisticColors: state.realisticColors,
+    appearance: appearanceView(board.stackup, state.appearance),
     separation: system ? system.separation.get(selectedBoardKey()) || 0 : state.separation,
     navigationSensitivity: state.navigationSensitivity,
     isolateNet: state.isolateNet,
@@ -3095,6 +3144,7 @@ function applyNetProbeVisibility() {
 
 function restoreViewVisibilityPrefs() {
   applyRestorePrefs(state);
+  restoreNetLayers();
   syncNetIsolationControls();
   if (typeof refreshControls === "function") refreshControls();
 }
@@ -3400,16 +3450,7 @@ function compareRenderLayers() {
 }
 
 function defaultPcbCompareLayers(b = board) {
-  const ids = b.scene.copperLayers.map((layer) => Number(layer.id)).filter(Number.isFinite);
-  if (!ids.length) return new Set();
-  if (ids.length === 1) return new Set([ids[0]]);
-  return new Set([ids[0], ids[ids.length - 1]]);
-}
-
-function ensurePcbCompareLayers() {
-  const current = board.desiredCompareLayers.size ? board.desiredCompareLayers : board.compareLayers;
-  if (current.size) return new Set([...current].map(Number));
-  return defaultPcbCompareLayers();
+  return new Set(b.scene.copperLayers.map((layer) => Number(layer.id)).filter(Number.isFinite));
 }
 
 function unionSets(...sets) {
@@ -3727,7 +3768,7 @@ function manageSystemTiers(now) {
       if (totalGpu <= detailReclaimThreshold) break;
       const analytic = b.analytic?.analytic;
       if (!analytic || !analytic.innerLoaded || now - (analytic.lastInnerUseAt || 0) <= 5000) continue;
-      if (boardSeparated(b) || !state.showBoard || systemXray() || b.renderer.innerCopperMode !== "none") continue;
+      if (boardSeparated(b) || !boardShown(b) || systemXray() || b.renderer.innerCopperMode !== "none") continue;
       if (analytic.evictInnerSlices?.()) {
         b.gpuBytes = b.renderer.gpuMemoryBytes();
         totalGpu = system.scene.gpuMemoryBytes();
@@ -3751,7 +3792,7 @@ function manageSystemTiers(now) {
     if (totalGpu <= budget) break;
     const analytic = b.analytic?.analytic;
     if (!analytic || !analytic.innerLoaded || now - (analytic.lastInnerUseAt || 0) <= INNER_IDLE_EVICT_MS) continue;
-    if (boardSeparated(b) || !state.showBoard || systemXray() || b.renderer.innerCopperMode !== "none") continue;
+    if (boardSeparated(b) || !boardShown(b) || systemXray() || b.renderer.innerCopperMode !== "none") continue;
     if (analytic.evictInnerSlices?.()) {
       b.gpuBytes = b.renderer.gpuMemoryBytes();
       totalGpu = system.scene.gpuMemoryBytes();
@@ -3798,7 +3839,7 @@ function manageTiers(now, b = board) {
     if (b.gpuBytes <= state.gpuBudgetBytes) return;
   }
   if (analytic && analytic.innerLoaded && now - (analytic.lastInnerUseAt || 0) > INNER_IDLE_EVICT_MS
-    && state.showBoard && state.separation <= 0.001 && b.renderer.innerCopperMode === "none" && analytic.evictInnerSlices?.()) {
+    && boardShown(b) && state.separation <= 0.001 && b.renderer.innerCopperMode === "none" && analytic.evictInnerSlices?.()) {
     b.gpuBytes = used();
     if (b.gpuBytes <= state.gpuBudgetBytes) return;
   }
@@ -3922,7 +3963,7 @@ function layerColor(layer, b = board) {
 
 const DEFAULT_BARREL_COLOR = [0.55, 0.35, 0.16, 0.78];
 function finishColor(b = board) {
-  return finishColorFor(b.topology?.board?.stackup?.copper_finish);
+  return boardFinishColor(b.stackup, state.appearance);
 }
 
 function isOuterCopper(layer, b = board) {
@@ -3940,7 +3981,7 @@ const LAYER_COLOR_SEPARATION = 0.25;
  * 2D always uses them.
  */
 function copperRealism(b = board) {
-  if (!state.realisticColors || state.mode === "layer" || !state.showBoard) return 0;
+  if (!state.realisticColors || state.mode === "layer" || !boardShown(b)) return 0;
   // A system scene's board separates on its own: its colours follow its separation.
   const separation = system && system.boards.get(b.key) === b ? placementSeparation(b) : state.separation;
   return 1 - clamp(separation / LAYER_COLOR_SEPARATION, 0, 1);
@@ -4010,7 +4051,7 @@ function frame(now, token = activeViewerToken) {
   const pingAge = state.mode === "3d" ? highlightPingAge(now, [...litNets].sort((a, b) => a - b).join(",")) : Infinity;
   applyXrayParts(xray ? litNets : null);
   // SB2-85: all inner copper once the board is exploded or hidden; on an opaque board only the lit nets'.
-  board.renderer.setInnerCopperMode(innerCopperMode(!state.showBoard || state.separation > 0.001 || xray, litNets.size > 0));
+  board.renderer.setInnerCopperMode(innerCopperMode(!boardShown() || state.separation > 0.001 || xray, litNets.size > 0));
   const visibleLayers = state.mode === "3d" ? board.visible3dLayers : compareRenderLayers();
   const inputs = {
     panels: [panel],
@@ -4019,7 +4060,7 @@ function frame(now, token = activeViewerToken) {
     time: now / 1000,
     layerOffsets: layerZOffsets,
     visibleLayers,
-    showBoard: state.showBoard && !xray,
+    showBoard: boardShown() && !xray,
     showComponents: state.showComponents,
     // Paste is a fabrication layer: shown on the assembled board only.
     showPaste: state.separation === 0,
@@ -4049,6 +4090,7 @@ function frame(now, token = activeViewerToken) {
     // IN-60: what the main view shows changed; insets showing it redraw.
     for (const listener of insetListeners) listener();
   }
+  updatePivotMarker(now);
   // Tiers and the GPU budget (SB2-26) are checked whether or not this frame drew.
   manageTiers(now);
   recordFrameSample(frameInterval, performance.now() - frameStarted);
@@ -4355,23 +4397,19 @@ function stackupOffsets(b = board) {
 
 function updateCompareLayout(now) {
   if (state.mode !== "layer") {
+    // A small board's exploded stackup is far taller than the board is wide.
+    camera.contentScale = 2.4 * board.scene.layerZOffsets.reduce((most, offset) => Math.max(most, Math.abs(offset)), 0);
     compareAnimation.key = "3d";
     compareAnimation.current.clear();
     return new Map();
   }
   const selected = board.scene.copperLayers.filter((layer) => board.compareLayers.has(Number(layer.id)));
-  const count = Math.max(1, selected.length);
   const aspect = canvas.width / Math.max(1, canvas.height);
-  let columns = 1;
-  if (count === 2) columns = aspect >= 1 ? 2 : 1;
-  else if (count === 3 || count === 4) columns = 2;
-  else if (count > 4) columns = Math.ceil(Math.sqrt(count * aspect));
-  const rows = Math.ceil(count / columns);
   const bounds = sceneRuntimeBounds();
-  const boardWidth = bounds[3] - bounds[0];
-  const boardHeight = bounds[4] - bounds[1];
-  const pitchX = boardWidth * 1.18;
-  const pitchY = boardHeight * 1.22;
+  const { columns, rows, scale: gridScale, pitchX, pitchY } = compareGrid(
+    selected.length, aspect, bounds[3] - bounds[0], bounds[4] - bounds[1],
+  );
+  camera.contentScale = gridScale;
   const targets = selected.map((layer, index) => {
     const column = index % columns;
     const row = Math.floor(index / columns);
@@ -4392,14 +4430,13 @@ function updateCompareLayout(now) {
     compareAnimation.key = key;
     compareAnimation.started = now;
     compareAnimation.from = new Map(compareAnimation.current);
-    const totalWidth = columns * boardWidth + (columns - 1) * (pitchX - boardWidth);
-    const totalHeight = rows * boardHeight + (rows - 1) * (pitchY - boardHeight);
-    camera.targetFocus = [
-      (bounds[0] + bounds[3]) / 2,
-      (bounds[1] + bounds[4]) / 2,
-      (bounds[2] + bounds[5]) / 2,
-    ];
-    camera.targetOrthoScale = Math.max(totalHeight, totalWidth / aspect) * 1.08;
+    fitCompareGrid(bounds, gridScale, aspect);
+  } else if (compareAnimation.fit?.aspect !== aspect) {
+    // Resized with the whole grid in view: it stays in view. A view the user moved is kept.
+    const { focus, scale: shown } = compareAnimation.fit;
+    if (camera.targetOrthoScale === shown && camera.targetFocus.every((value, index) => value === focus[index])) {
+      fitCompareGrid(bounds, gridScale, aspect);
+    } else compareAnimation.fit = { focus, scale: gridScale, aspect };
   }
   const progress = clamp((now - compareAnimation.started) / 420, 0, 1);
   const eased = 1 - Math.pow(1 - progress, 3);
@@ -4427,6 +4464,23 @@ function updateCompareLayout(now) {
   return offsets;
 }
 
+/** Show the whole layer grid, which is centred on the board. */
+function fitCompareGrid(bounds, gridScale, aspect) {
+  const focus = boundsCenter(bounds);
+  camera.targetFocus = [...focus];
+  camera.targetOrthoScale = gridScale;
+  compareAnimation.fit = { focus, scale: gridScale, aspect };
+}
+
+/** Fit: every board of a system, the layer grid in 2D, else the board. */
+function fitView() {
+  if (!camera) return;
+  if (state.mode === "layer" && compareAnimation.fit) {
+    const { scale: gridScale, aspect } = compareAnimation.fit;
+    fitCompareGrid(sceneRuntimeBounds(), gridScale, aspect);
+  } else camera.frame(activeBoardBounds());
+}
+
 function beginCompareLayerTransition(targetLayers) {
   const target = new Set([...targetLayers].map(Number));
   if (setsEqual(target, board.desiredCompareLayers) && compareTransition.phase !== "idle") return;
@@ -4446,11 +4500,9 @@ function beginCompareLayerTransition(targetLayers) {
 
 function activatePcbLayerMode({ snap = true } = {}) {
   state.mode = "layer";
-  const target = ensurePcbCompareLayers();
-  board.desiredCompareLayers = new Set(target);
-  if (!board.compareLayers.size && target.size) {
-    board.compareLayers = new Set(target);
-  }
+  // Every layer from the first entry (indexBoardScene), then what the user chose, none included.
+  const target = new Set(board.desiredCompareLayers);
+  board.compareLayers = target;
   compareTransition.phase = "idle";
   compareTransition.previous.clear();
   compareTransition.target.clear();
@@ -4553,7 +4605,7 @@ function renderControls() {
     <label class="control-field range-field"><span>Stackup separation</span>
       <input id="separation" type="range" min="0" max="1" step="0.002">
     </label>
-    <label class="control-field range-field"><span>Pan &amp; orbit sensitivity</span>
+    <label class="control-field range-field"><span>Orbit sensitivity</span>
       <input id="navigation-sensitivity" type="range" min="0.2" max="2" step="0.05">
     </label>`;
   refreshControls();
@@ -4856,7 +4908,7 @@ function syncNetIsolationControls() {
   cardButton?.classList.toggle("active", isolate);
   cardButton?.setAttribute("aria-pressed", String(isolate));
   const boardToggle = viewControlsEl?.querySelector?.("#show-board");
-  if (boardToggle) boardToggle.checked = state.showBoard;
+  if (boardToggle) boardToggle.checked = boardShown();
   const componentsToggle = viewControlsEl?.querySelector?.("#show-components");
   if (componentsToggle) componentsToggle.checked = state.showComponents;
   notifyViewStateChange();
@@ -4870,7 +4922,11 @@ function layersForActiveNet() {
   return layers;
 }
 
+/** The copper layers a net uses; empty when unknown, which must never hide every layer. */
 function layersForNet(netId, b = board) {
+  // An analytic board's are read from its geometry: its manifest has none.
+  const drawn = b.analytic?.analytic.netLayers(netId);
+  if (drawn?.size) return new Set(drawn);
   const layers = new Set();
   // The manifest's net record is the source of truth. It is available before
   // tile residency begins, whereas deriving membership only from resident tile
@@ -4900,13 +4956,50 @@ function applyNetIsolationLayers() {
     return;
   }
   const layers = layersForActiveNet();
-  if (!layers.size) return;
-  board.visible3dLayers = new Set(layers);
-  if (state.mode === "layer") beginCompareLayerTransition(layers);
-  else {
-    board.compareLayers = new Set(layers);
-    board.desiredCompareLayers = new Set(layers);
+  // Unknown: the layers from before the isolation, not another net's.
+  showIsolationLayers(layers.size ? layers : board.preIsolation3dLayers, layers.size ? layers : board.preIsolationCompareLayers);
+  refreshControls();
+}
+
+function showIsolationLayers(layers3d, compareLayers) {
+  if (layers3d) board.visible3dLayers = new Set(layers3d);
+  if (compareLayers) showCompareLayers(compareLayers);
+}
+
+/** Show `layers` in 2D: revealed when it is on screen. */
+function showCompareLayers(layers) {
+  if (state.mode === "layer") {
+    beginCompareLayerTransition(layers);
+    return;
   }
+  board.compareLayers = new Set(layers);
+  board.desiredCompareLayers = new Set(layers);
+}
+
+/** Whether `b`'s body draws: as set, except in a partial view of its copper (visibility-prefs.js). */
+function boardShown(b = board) {
+  return boardBodyShown(state, b.visible3dLayers.size, b.scene.copperLayers.length);
+}
+
+/** A board's inner copper is in, and with it the layers its nets use: what asked for them can go on. */
+function innerCopperArrived(b) {
+  if (state.isolateNet) applyNetIsolationLayers();
+  const asked = b.netLayersFor;
+  b.netLayersFor = null;
+  if (asked && b === board && asked === state.activeNetId) showNetLayers();
+}
+
+/** The selection is gone: undo Net layers, unless the user changed the layers since. */
+function restoreNetLayers() {
+  if (system) {
+    restorePlacementNetLayers();
+    return;
+  }
+  const layers3d = takeNetLayers(board, "3d", state.isolateNet);
+  const compareLayers = takeNetLayers(board, "layer", state.isolateNet);
+  if (layers3d) board.visible3dLayers = layers3d;
+  if (compareLayers) showCompareLayers(compareLayers);
+  if (layers3d || compareLayers) board.renderer?.invalidate?.();
 }
 
 function setNetIsolation(enabled) {
@@ -4925,17 +5018,7 @@ function setNetIsolation(enabled) {
   } else if (state.isolateNet) {
     applyNetIsolationLayers();
   } else if (board.preIsolation3dLayers || board.preIsolationCompareLayers) {
-    if (board.preIsolation3dLayers) {
-      board.visible3dLayers = new Set(board.preIsolation3dLayers);
-    }
-    if (board.preIsolationCompareLayers) {
-      const restored = new Set(board.preIsolationCompareLayers);
-      if (state.mode === "layer") beginCompareLayerTransition(restored);
-      else {
-        board.compareLayers = restored;
-        board.desiredCompareLayers = new Set(restored);
-      }
-    }
+    showIsolationLayers(board.preIsolation3dLayers, board.preIsolationCompareLayers);
     board.preIsolation3dLayers = null;
     board.preIsolationCompareLayers = null;
   }
@@ -4949,12 +5032,13 @@ function setNetIsolation(enabled) {
 }
 
 function refreshControls() {
+  settleBoardOverPartial(state, (system ? systemBoards() : [board]).every((b) => b.visible3dLayers.size >= b.scene.copperLayers.length));
   (modeSwitchEl || layersEl).querySelectorAll("[data-mode]").forEach((button) => {
     const active = button.dataset.mode === state.mode;
     button.classList.toggle("active", active);
     button.setAttribute("aria-pressed", String(active));
   });
-  viewControlsEl.querySelector("#show-board").checked = state.showBoard;
+  viewControlsEl.querySelector("#show-board").checked = boardShown();
   viewControlsEl.querySelector("#show-components").checked = state.showComponents;
   viewControlsEl.querySelector("#separation").value = state.separation;
   const navSensInput = viewControlsEl.querySelector("#navigation-sensitivity");
@@ -4988,9 +5072,11 @@ function setViewMode(mode) {
 function setLayerVisible(layerId, visible, placementKey = null) {
   if (system) {
     const id = Number(layerId);
+    keepPlacementLayers(placementKey);
     setPlacementLayers(placementKey == null ? null : [placementKey], (hidden) => (visible ? hidden.delete(id) : hidden.add(id)));
     return;
   }
+  forgetNetLayers(board, state.mode, state.isolateNet);
   if (state.mode === "3d") {
     visible ? board.visible3dLayers.add(layerId) : board.visible3dLayers.delete(layerId);
     board.renderer?.invalidate?.();
@@ -5002,8 +5088,15 @@ function setLayerVisible(layerId, visible, placementKey = null) {
   refreshControls();
 }
 
+/** The user changed a placement's layers (every one's without a key): Net layers no longer restores them. */
+function keepPlacementLayers(placementKey) {
+  if (placementKey == null) system.preNetHiddenLayers.clear();
+  else system.preNetHiddenLayers.delete(String(placementKey));
+}
+
 function applyLayerPreset(preset, placementKey = null) {
   if (system) {
+    keepPlacementLayers(placementKey);
     if (preset === "inner") {
       const boards = placementKey != null
         ? [system.placements.get(String(placementKey))?.board].filter(Boolean)
@@ -5022,6 +5115,7 @@ function applyLayerPreset(preset, placementKey = null) {
     });
     return;
   }
+  forgetNetLayers(board, state.mode, state.isolateNet);
   const target = state.mode === "3d" ? board.visible3dLayers : new Set();
   target.clear();
   for (const [index, layer] of board.scene.copperLayers.entries()) {
@@ -5044,7 +5138,7 @@ function applyLayerPreset(preset, placementKey = null) {
 
 function setShowBoard(visible) {
   applyShowBoard(state, visible, () => setNetIsolation(false));
-  syncNetIsolationControls();
+  refreshControls();
 }
 
 function setShowComponents(visible) {
@@ -5057,6 +5151,25 @@ function setShowPlaceholders(visible) {
   state.showPlaceholders = Boolean(visible);
   for (const b of system ? systemBoards() : [board]) b.renderer?.setPlaceholdersVisible(state.showPlaceholders);
   notifyViewStateChange();
+}
+
+/** Show or hide the vias; a lit net keeps its own. */
+function setShowVias(visible) {
+  state.showVias = Boolean(visible);
+  for (const b of system ? systemBoards() : [board]) applyVias(b);
+  notifyViewStateChange();
+}
+
+/** Bring an analytic board's vias to the setting. Which holes are vias is read when they are first hidden. */
+function applyVias(b) {
+  const analytic = b.analytic;
+  if (!analytic) return;
+  analytic.analytic.setViasHidden(!state.showVias);
+  if (state.showVias || analytic.viasRead) return;
+  analytic.viasRead = true;
+  void viaOperations(analytic).then((operations) => {
+    if (b.analytic === analytic) analytic.analytic.markVias(operations);
+  });
 }
 
 /**
@@ -5092,6 +5205,20 @@ function setBoardLayerVisible(role, side, visible) {
 function setRealisticColors(enabled) {
   state.realisticColors = Boolean(enabled);
   for (const b of system ? systemBoards() : [board]) applyCopperColors(b);
+  notifyViewStateChange();
+}
+
+/**
+ * Preview another solder mask, silkscreen or finish on every board shown:
+ * `{ soldermask, silkscreen, finish }`, each a preset name or null for the
+ * board's own. Null resets them all.
+ */
+function setBoardAppearance(change) {
+  state.appearance = applyAppearance(state.appearance, change);
+  for (const b of system ? systemBoards() : [board]) {
+    if (b.renderer) b.renderer.stackupLooks = analyticBoardLooks(b.stackup, state.appearance);
+    applyCopperColors(b);
+  }
   notifyViewStateChange();
 }
 
@@ -5176,23 +5303,15 @@ function showNetLayers() {
     showPlacementNetLayers();
     return;
   }
-  const net = board.scene.nets.find((item) => Number(item.id) === state.activeNetId);
-  if (!net) return;
-  const names = new Set(net.metrics?.layers || []);
-  const target = state.mode === "3d" ? board.visible3dLayers : new Set();
-  target.clear();
-  for (const layer of board.scene.copperLayers) {
-    if (names.has(layer.name)) target.add(Number(layer.id));
-  }
+  const target = state.activeNetId ? layersForNet(state.activeNetId) : layersForActiveNet();
+  // Not known until the inner copper is in: `innerCopperArrived` asks again.
+  board.netLayersFor = target.size ? null : state.activeNetId;
+  if (!target.size) return;
+  rememberNetLayers(board, state.mode, state.isolateNet, state.mode === "3d" ? board.visible3dLayers : board.desiredCompareLayers);
   if (state.mode === "3d") {
-    const analytic = board.analytic?.analytic;
-    if (analytic?.hasInnerSlices) {
-      const outer = analytic.outerLayerIds;
-      if (!outer || [...target].some((id) => !outer.has(id))) analytic.ensureInnerSlices();
-    }
+    board.visible3dLayers = target;
     board.renderer?.invalidate?.();
-  }
-  else beginCompareLayerTransition(target);
+  } else beginCompareLayerTransition(target);
   refreshControls();
 }
 
@@ -5421,7 +5540,11 @@ function clearSelection() {
     // snapshot, then apply the pre-probe preference.
     if (wasIsolating) setNetIsolation(false);
     restoreViewVisibilityPrefs();
-  } else if (wasIsolating) applyNetIsolationLayers();
+  } else {
+    restoreNetLayers();
+    if (wasIsolating) applyNetIsolationLayers();
+    else refreshControls();
+  }
   schematicScene.activeNetUid = "";
   if (schematicRenderer) schematicRenderer.activeNetUid = "";
   schematicDomRenderer?.setSelection(null);
@@ -5796,9 +5919,27 @@ function activeBoardBounds() {
   return system ? (system.bounds || sceneRuntimeBounds()) : sceneRuntimeBounds();
 }
 
+/** A second finger: the first one keeps the drag. */
+function isExtraTouch(event) {
+  return event.pointerType === "touch" && !event.isPrimary;
+}
+
+/** Mark the camera's pivot around a pan or orbit. 2D has no orbit to mark. */
+function showPivotMarker() {
+  if (state.mode === "3d") pivotMarker?.show(performance.now(), camera.pivot());
+}
+
+function updatePivotMarker(now) {
+  pivotMarker?.update(now, state.dragging && state.mode === "3d", (point) => (state.mode === "3d" && panel
+    ? projectToViewport(panel.matrix, point ?? camera.focus, { x: 0, y: 0, width: canvas.clientWidth, height: canvas.clientHeight })
+    : null));
+}
+
 function bindInteractions() {
+  query("#fit-view")?.addEventListener("click", fitView);
   canvas.addEventListener("contextmenu", (event) => event.preventDefault());
   canvas.addEventListener("pointerdown", (event) => {
+    if (isExtraTouch(event)) return;
     if (system) {
       system.framed = true;
       // Route mode (with moving allowed) owns a press on a tube: no camera orbit.
@@ -5830,6 +5971,7 @@ function bindInteractions() {
     canvas.setPointerCapture(event.pointerId);
   });
   canvas.addEventListener("pointermove", (event) => {
+    if (isExtraTouch(event)) return;
     if (system?.harnessDrag) {
       if (advanceHarnessPointer(event)) return;
     }
@@ -5843,8 +5985,10 @@ function bindInteractions() {
     state.lastY = event.clientY;
     if (state.dragMode === "pan") camera.pan(dx, dy, canvas.clientHeight, state.mode === "layer");
     else camera.orbit(dx, dy);
+    if (Math.hypot(event.clientX - state.pointerStartX, event.clientY - state.pointerStartY) >= 3) showPivotMarker();
   });
   canvas.addEventListener("pointerup", async (event) => {
+    if (isExtraTouch(event)) return;
     if (system?.harnessDrag) {
       finishHarnessPress(event);
       if (canvas.hasPointerCapture?.(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
@@ -5859,7 +6003,8 @@ function bindInteractions() {
     if (event.button === 0) await pickAt(event);
     else if (event.button === 2) await contextPickAt(event);
   });
-  canvas.addEventListener("pointercancel", () => {
+  canvas.addEventListener("pointercancel", (event) => {
+    if (isExtraTouch(event)) return;
     cancelHarnessDrag();
     state.dragging = false;
     camera?.clearOrbitPivot?.();
@@ -5870,7 +6015,7 @@ function bindInteractions() {
     if (system?.harnessClicked) return;
     await pickAt(event);
     if (state.selectedFeatureId || state.activeNetId) frameSelection();
-    else camera?.frame(activeBoardBounds());
+    else fitView();
   });
   canvas.addEventListener("wheel", (event) => {
     if (!camera) return;
@@ -5893,6 +6038,7 @@ function bindInteractions() {
       const panX = event.shiftKey && Math.abs(dx) < 0.5 ? -dy : -dx;
       const panY = event.shiftKey && Math.abs(dx) < 0.5 ? 0 : -dy;
       camera.pan(panX, panY, canvas.clientHeight, isOrtho);
+      showPivotMarker();
     } else {
       camera.dollyAt(dy, ndcX, ndcY, width, height, isOrtho, planeZ);
     }
@@ -6132,7 +6278,7 @@ function worldRayAt(clientX, clientY) {
 let pickSequence = 0;
 
 async function pickAt(event) {
-  if (!panel) return;
+  if (!pickReady()) return;
   const sequence = ++pickSequence;
   const rect = canvas.getBoundingClientRect();
   state.selectionAnchor = {
@@ -6159,7 +6305,7 @@ async function pickAt(event) {
  * which owns the menu. The selection is left alone.
  */
 async function contextPickAt(event) {
-  if (!panel || !contextMenuCallback) return;
+  if (!pickReady() || !contextMenuCallback) return;
   const hit = await pickHitAtEvent(event);
   // In a system scene the part may be on any board.
   const hitBoard = system ? system.placements.get(hit.occurrenceKey)?.board : board;
@@ -6173,6 +6319,11 @@ async function contextPickAt(event) {
     reference: reference || undefined,
     value: String(component?.value || feature?.value || "") || undefined,
   });
+}
+
+/** Whether a frame has drawn: a pick reads what it showed. */
+function pickReady() {
+  return Boolean(panel && (system || (board.renderer && lastFrameInputs)));
 }
 
 function pickHitAtEvent(event) {
@@ -6203,25 +6354,13 @@ async function pickHit(x, y) {
   return hit;
 }
 
+/** Pick what the last frame drew, from the inputs it was drawn with. */
 function pickBoardHit(x, y) {
-  return board.renderer.pick(panel, x, y, {
-    activeNetId: state.activeNetId,
-    selectedFeatureId: state.selectedFeatureId,
-    layerOffsets: stackupOffsets(),
-    visibleLayers: state.mode === "3d" ? board.visible3dLayers : board.compareLayers,
-    showBoard: state.showBoard,
-    showComponents: state.showComponents,
-    componentOpacity: clamp(1 - state.separation / 0.1, 0, 1),
-    boardOpacity: 1 - state.separation * 0.72,
-    isolateNet: state.isolateNet,
-    compareMode: state.mode === "layer",
-    compareOffsets,
-    visibleTileIds: state.mode === "3d" ? board.visibleTileIds : null,
-  });
+  return board.renderer.pick(panel, x, y, lastFrameInputs);
 }
 
 async function pickHitAt(clientX, clientY) {
-  if (!panel || !(system || board.renderer)) return null;
+  if (!pickReady()) return null;
   const rect = canvas.getBoundingClientRect();
   const hit = await pickHit((clientX - rect.left) * canvas.width / rect.width, (clientY - rect.top) * canvas.height / rect.height);
   // What a click there would select: the same mapping as selectFeature.
@@ -6345,7 +6484,7 @@ function handleKey(event) {
     event.preventDefault();
     setNetIsolation(!state.isolateNet);
   }
-  else if (key === "home") camera.frame(activeBoardBounds());
+  else if (key === "home") fitView();
   else if (key === "`") setStatsOverlay(!state.showStats);
   else if (key === "5" && state.mode === "3d") toggleProjectionMode();
   else if (["x", "y", "z"].includes(key)) camera.setAxis(key, event.shiftKey);
@@ -6366,6 +6505,7 @@ function handleKey(event) {
     const dx = event.key === "ArrowRight" ? 32 : event.key === "ArrowLeft" ? -32 : 0;
     const dy = event.key === "ArrowDown" ? 32 : event.key === "ArrowUp" ? -32 : 0;
     camera.pan(dx, dy, canvas.clientHeight, state.mode === "layer");
+    showPivotMarker();
   }
 }
 
@@ -6623,6 +6763,7 @@ function bindGizmoInteraction() {
         if (system) system.framed = true;
         if (state.mode === "layer") camera.pan(dx, dy, canvas.clientHeight, true);
         else camera.orbit(dx, dy);
+        showPivotMarker();
       }
       return;
     }

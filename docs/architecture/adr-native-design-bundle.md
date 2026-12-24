@@ -36,7 +36,7 @@ Consequences measured on a live instance:
 3. **Nothing is trimmed.** Crates and modules the first milestone does not use stay. Each has a foreseeable Prism use (§4.2), and re-porting later from a diverged fork is the expensive direction. Build size is controlled with Cargo features instead.
 4. **One design bundle per revision.** A single Rust CLI, `prism-kicad`, parses a revision once and writes `board.prism`. The bundle holds the sources, the materialization, `design.json` and every projection Prism needs.
 5. **Every consumer reads bundle members.** No Prism feature opens a `.kicad_sch`, `.kicad_pcb` or `.kicad_pro` itself. The only exceptions are listed in §2.1.
-6. **CLI and files, not in-process bindings.** Python reads JSON and pack members. The same CLI later backs an MCP server.
+6. **CLI and files, not in-process bindings.** Python reads JSON and pack members. The same CLI later backs an MCP server. Tools outside Prism get a Python package (amendment G).
 7. **One revision key.** Every per-revision artifact is keyed by the design revision key (§5).
 8. **Prism owns the bundle crates.** prism-sim-studio depends on Prism's bundle reader, not the reverse. `prism-bundle` moves out of prism-sim-studio.
 9. **Python kicad_monkey is removed** once every consumer has migrated.

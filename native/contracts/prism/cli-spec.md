@@ -28,7 +28,7 @@ Citations follow [`conventions.md`](conventions.md): a bare path is in this repo
 | `CliVendorListA0`, `CliVendorRunResultA0` | `prism.cli.vendor_list.a0`, `prism.cli.vendor_run_result.a0` | stdout of `vendor list` / `vendor run` (§5.8) | one example each |
 | `CliStrokeTextResultA0`, `CliStrokeFontMetricsA0`, `CliDrawingSheetResultA0` | `prism.cli.stroke_text_result.a0`, `prism.cli.stroke_font_metrics.a0`, `prism.cli.drawing_sheet_result.a0` | stdout of `stroke-text` / `drawing-sheet` (§5.9) | one example each |
 | `StrokeTextRequestA0`, `DrawingSheetRequestA0`, `ArtworkConfigA0`, `VendorJlcpcbConfigA0` | `prism.stroke_text.request.a0`, `prism.drawing_sheet.request.a0`, `prism.artwork.config.a0`, `prism.vendor.jlcpcb.config.a0` | inputs of §5.7–§5.9 | one example each |
-| `SystemEngineRequestA0`, `SystemEngineResultA0` | `prism.system_engine.request.a0`, `prism.system_engine.result.a0` | input and stdout of `system` (§5.11); TypeSpec `tsp/prism/system-engine-a0.tsp` | one example each |
+| `SystemEngineRequestA0`, `SystemEngineResultA0` | `prism.system_engine.request.a0`, `prism.system_engine.result.a0` | input and stdout of `system` (§5.12); TypeSpec `tsp/prism/system-engine-a0.tsp` | one example each |
 | `AssemblyHlrA0` | `prism.assembly_hlr.a0` | bundle member `models/assembly-hlr.json`, stage `models` (§5.2.4) | `examples/AssemblyHlrA0.example.json` |
 | `CliDiagnosticA0` | `prism.cli.diagnostic.a0` | every stderr line of every command | `examples/CliDiagnosticA0.example.json` |
 | `RevisionKeyRecordA1` | `prism.revision_key.record.a1` | stdout of `revision-key`, exit 0 | revision-key contract, not defined here |
@@ -104,6 +104,9 @@ prism-kicad vendor run <vendor-id> --in <bundle.prism> --config <cfg.json> -o <d
 prism-kicad stroke-text (--request <runs.json> | --metrics) [COMMON]
 prism-kicad drawing-sheet --request <sheet.json> [COMMON]
 prism-kicad system (--request <engine.json> | --serve) [COMMON]
+prism-kicad layout (digest | geometry | route-topology | reference-plane | plane-voids | render-copper)
+            --bundle <path.prism> [--request <req.json>] [--cache-dir <dir>]
+            [--svg-out <file.svg> | --png-out <file.png>] [COMMON]
 
 COMMON: [--limit <name>=<value>]... [--threads <n>] [--quiet]
 ```
@@ -134,7 +137,7 @@ COMMON: [--limit <name>=<value>]... [--threads <n>] [--quiet]
   - `--models-glb` and `--models-tool` together, only with `models`, and required there.
   - `extract` needs at least one `<member>`.
   - `revision-key` needs exactly one of `--commit` and `--worktree` (revision-key.md §11).
-- **stdin** is never read. The backend passes `/dev/null` (`backend/app/services/kicad_tools.py:268-280`).
+- **stdin** is read only by `layout` without `--request` (§5.11). The backend passes `/dev/null` (`backend/app/services/kicad_tools.py:268-280`).
 - **Help.** `-h`/`--help` prints human-readable text to stdout and exits 0. It is not part of the contract and has no schema. `--version` is the same as `version`.
 
 ### 2.3 Environment
@@ -694,7 +697,7 @@ Release Studio's assembly and testpoint views (amendment C3 §3.2), a port of Cr
 - **Budget.** ≤ 0.2 s on EDA-04903's bundle and key record (ADR amendment K2 §3.3).
 - **Idempotence.** The same two inputs give byte-identical stdout.
 
-### 5.11 `system`
+### 5.12 `system`
 
 `prism-kicad system --request <engine.json>` is the System Builder engine. It reads one `SystemEngineRequestA0` and prints one `SystemEngineResultA0`. It reads no other file, writes no file and touches no repository: the caller gathers every source. `prism-kicad system --serve` is the same engine as a worker: one JSON command per line on stdin, one JSON reply per line on stdout, with recently used boards kept in memory.
 
@@ -708,6 +711,24 @@ Release Studio's assembly and testpoint views (amendment C3 §3.2), a port of Cr
 - **Bare boards.** `prism-kicad system --board <file>` prints `board`: the KiCad board as text with only its layers and setup, what is on `Edge.Cuts` and its drilled pads, which make the same solid as the whole file. One line of JSON; it takes no other option.
 - **Arguments.** Exactly one of `--request`, `--serve`, `--step` and `--board`, with no positional argument (exit 2 otherwise). A `--request` file validates against its schema before any work, with unknown fields refused; a document or op batch that is not JSON, or a document that does not read, is exit 3, `input-invalid`. A refused op batch is a result, exit 0.
 - **Idempotence.** The same request gives byte-identical stdout.
+### 5.11 `layout`
+
+`prism-kicad layout <query> --bundle <path.prism>` answers one layout review query (crate `prism-layout`). It reads the bundle's `materialization/board.kmpack`, projections and `.kicad_pro`; the bundle must have been through the board stage. No KiCad board or schematic is parsed.
+
+- **Request.** One JSON object, from `--request` or else from stdin; no bytes are `{}`. Unknown fields are refused. Lengths are millimetres in board coordinates, y down. A net is named exactly or with `*` and `?`; a `{slash}` in its name may be written `/`.
+  - `digest`: `{limit?}`.
+  - `geometry`: `op` and its fields. `near` `{around, radius, kinds?, layers?, limit?}`; `distance` `{a, b, layers?: same|adjacent|any}`; `at` `{point, layers?}`; `vias` `{around, radius | region, limit?}`; `nearest` `{from, to: {refPattern?, netOf?}, metric?: euclid|routed, limit?}`; `area` `{net, layers?}`; `coupling` `{nets, against?, gapBelow?, minOverlap?, broadside?, limit?}`. A target is `{component, pin?, pinName?}`, `{pad: "U1.3"}`, `{net}` or `{point: [x, y]}`.
+  - `route-topology`: `{nets, from?, to?, report?: [paths, stubs, islands, unrouted], limit?}`. A delay comes from the net class's KiCad 10 tuning profile when it has one (`tuning-profile`), else from the stackup (`computed:*`, with its inputs). Copper poured between two points adds no track length: `viaPour` is set and the delay says that it leaves the pour out.
+  - `reference-plane`: `{nets, reference: {nets}, sides?: nearest-both|nearest-one, guard?, minLength?, report?: [uncovered, splits, layerChanges, edgeProximity], limit?}`. The reference is always the caller's choice.
+  - `plane-voids`: `{under: {components} | region: {x, y, width, height}, layers?, reference: {nets}, limit?}`.
+  - `render-copper`: `{region, layers?, nets?: {show, list, exact}, colorBy?: net|layer|netClass, fade?, zones?: outline|fill|off, labels?: {pads, parts}, marks?, width?, longSide?, theme?}`. The last layer is on top. A row of any other query is a mark.
+    - `nets.list` takes names and patterns, and each must match. `nets.exact` takes names as they are, without patterns, for a list a program made; those without copper are returned in `nets_without_copper`.
+    - `region` is `"board"`, `{box: [x, y, width, height]}` or `{around: {component, net, pad, point, listed}, margin?}`. `around.listed` also frames the tracks, pads and vias of the listed nets, or the board when none has copper.
+    - `width` is the picture's width in pixels, 64 to 8192. `longSide` sets its longer side instead.
+- **Output.** One JSON document whose `schema` is `prism.layout.<query>.a0`. These documents have no contract schema yet and may change with the crate. Lists that were cut say how many rows are missing in `<list>_omitted`. `render-copper` returns the picture in `svg`, or writes it to `--svg-out` and returns `svg_path`.
+- **`--png-out`** writes `render-copper`'s picture as an 8-bit RGB PNG instead and returns `png_path`. It is that SVG drawn, with one built-in font, so it is the same on every host. More than 16,000,000 pixels is `picture-too-large`. With `--svg-out` it is exit 2, `option-conflict`.
+- **`--cache-dir`** keeps finished answers, keyed by the build of the binary, the bundle's manifest, the query and the request. A cache that cannot be used is ignored. Nothing is evicted: a hit renews the entry's modification time, and whoever owns the directory bounds it.
+- **Errors** are exit 3 with `argument` `request` (an unknown component, net or layer, an invalid field) or `bundle`.
 
 ## 6. Archive rules
 
@@ -857,7 +878,7 @@ Codes are `DiagnosticCode` (kebab-case). A code never changes meaning; a new mea
 | `project-not-kicad-pro` | error | input / 3 | `<project.kicad_pro>` does not end in `.kicad_pro` |
 | `config-invalid` | error | input / 3 | `--config` is not a valid `RevisionKeyEffectiveConfigA1` |
 | `key-record-invalid` | error | input / 3 | `--key-record` is not a valid `RevisionKeyRecordA1` |
-| `input-invalid` | error | input / 3 | `--request` of `stroke-text`, `drawing-sheet` or `system` is not JSON, or breaks `StrokeTextRequestA0` / `DrawingSheetRequestA0` (§5.9) / `SystemEngineRequestA0` (§5.11); for `system`, also a document or op batch that does not read |
+| `input-invalid` | error | input / 3 | `--request` of `stroke-text`, `drawing-sheet` or `system` is not JSON, or breaks `StrokeTextRequestA0` / `DrawingSheetRequestA0` (§5.9) / `SystemEngineRequestA0` (§5.12); for `system`, also a document or op batch that does not read |
 | `upgrade-record-invalid` | error | input / 3 | an `--upgraded` names a path that is not a member, or a version not older than `kicad_file_formats` for its kind (§5.2.2) |
 | `source-outside-root` | error | input / 3 | the project, or a file a source references, resolves outside the source root |
 | `source-not-regular-file` | error | input / 3 | a symbolic link or special file under the source root |

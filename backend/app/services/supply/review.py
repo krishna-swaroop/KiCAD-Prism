@@ -125,8 +125,9 @@ def matched_by_prism(conn, *, limit: int = 100) -> dict[str, Any]:
         """
         SELECT e.subject_id AS part_id, p.mpn, m.name AS manufacturer, e.at
         FROM supply_audit_events e JOIN supply_parts p ON p.id = e.subject_id JOIN supply_manufacturers m ON m.id = p.manufacturer_id
-        WHERE e.action = 'part.settle' AND e.actor = %s
-          AND NOT EXISTS (SELECT 1 FROM supply_audit_events k WHERE k.action = 'part.settle_accept' AND k.subject_id = e.subject_id AND k.at >= e.at)
+        WHERE e.subject_kind = 'part' AND e.action = 'part.settle' AND e.actor = %s
+          AND NOT EXISTS (SELECT 1 FROM supply_audit_events k WHERE k.subject_kind = 'part' AND k.subject_id = e.subject_id AND k.at >= e.at
+                          AND k.action = 'part.settle_accept')
         ORDER BY e.at DESC LIMIT %s
         """,
         (settle.SYSTEM, limit),

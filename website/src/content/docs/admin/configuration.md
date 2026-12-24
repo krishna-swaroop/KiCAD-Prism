@@ -390,7 +390,29 @@ variables, with the projects that use them, in Settings.
 
 Set `PRISM_KICAD_LIBRARY_MOUNT_ROOT` to a mounted folder to allow libraries
 declared as a path under it instead of a repository. Prism does not manage the
-folder; changed files are picked up when you choose **Refresh**.
+folder. Mount it in the backend and every worker, from the same source, as with
+a folder set for a variable in the server's environment.
+
+Prism notices changed models in both kinds of folder. It looks only at the model
+files a board names, by size and modification time, never at the whole folder:
+
+- Opening the 3D tab checks the board. If a model was added, changed or removed,
+  its 3D parts are exported again and the tab updates.
+- The background prebuild checks each project's latest commit about every 10
+  minutes, longer with more than about 100 such projects.
+- When the latest commit's parts change, its thumbnail renders again.
+- A 3D picture asked for through the API or MCP, and the board picture on a
+  release cover, is drawn again instead of coming from the cache.
+
+A board whose files keep changing is exported at most every 10 minutes. A folder
+that is empty or cannot be read is treated as a mount that is away, and boards
+keep the parts they have. A folder that takes longer than a second to answer
+does not hold up the 3D tab; the result counts on a later check.
+
+**Refresh** exports every board that uses the library again without waiting for
+a check. **Regenerate** on the 3D tab always exports that board's parts again,
+and its thumbnail when it is the latest commit. Use it for a model a board names
+by an absolute path, which Prism never looks at.
 
 The mount root must be a folder of its own. If it is `KICAD_PROJECTS_ROOT`, or
 holds it, or sits inside it, the API and the workers refuse to start: a path
@@ -473,6 +495,9 @@ The general worker builds bundles in three stages: parse, board and models.
 | `PRISM_DESIGN_BUNDLE_CACHE_MAX_BYTES` | `4294967296` (4 GiB) | Cap on unpacked files across all projects. Least recently used go first. `0` turns the cap off. |
 | `PRISM_DESIGN_BUNDLE_CACHE_PROJECT_MAX_BYTES` | `1073741824` (1 GiB) | The same cap per project. |
 | `PRISM_DESIGN_BUNDLE_CACHE_GRACE_SECONDS` | `3600` | Unpacked files touched more recently than this are never removed. |
+| `PRISM_LAYOUT_QUERY_CONCURRENCY` | `4` | Layout review queries one backend process runs at once. More wait. |
+| `PRISM_LAYOUT_QUERY_TIMEOUT_SECONDS` | `30` | Time limit of one layout review query. |
+| `PRISM_LAYOUT_CACHE_MAX_BYTES` | `536870912` (512 MiB) | Cap on kept layout review answers, in `<KICAD_PROJECTS_ROOT>/.kicad-prism/layout-cache`. Least recently used go first. `0` keeps none. |
 | `PRISM_DESIGN_BUNDLE_ROOT` | `<KICAD_PROJECTS_ROOT>/.kicad-prism/bundles` | Bundle store. |
 | `PRISM_DESIGN_BUNDLE_CLI_PATH` | empty | The `prism-kicad` binary. Empty uses `PATH`. |
 | `PRISM_DESIGN_BUNDLE_SCHEMA_DIR` | empty | Bundle schema directory. Empty uses the one shipped with Prism. |

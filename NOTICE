@@ -21,6 +21,11 @@ zint (native/src/rs/prism-kicad-core/src/barcode/)
   Used under the BSD 3-Clause License; its full text is
   native/licenses/ZINT-BSD-3.txt.
 
+Geist Mono (native/assets/fonts/GeistMono-SemiBold.ttf)
+  Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font.git)
+  Used under the SIL Open Font License 1.1; its full text is
+  native/licenses/GEIST-OFL.txt.
+
 Newstroke stroke fonts (native/assets/fonts/)
   Dedicated to the public domain under CC0 1.0.
 

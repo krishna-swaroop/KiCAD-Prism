@@ -194,6 +194,12 @@ class Binding:
     fingerprint: str
     library: str
 
+    @property
+    def fixed(self) -> bool:
+        """Whether the folder's files never change: a git library publishes a new folder per commit."""
+
+        return self.fingerprint.startswith("git:")
+
 
 @dataclass(frozen=True)
 class Snapshot:
@@ -221,6 +227,7 @@ class Snapshot:
 
         A folder the environment sets is named by a hash of its value: the
         fingerprint is written to disk, and the value is the server's own.
+        What is *in* a folder that can change is ``model_files.look``'s to say.
         """
 
         found: dict[str, str | None] = {}
@@ -237,6 +244,26 @@ class Snapshot:
             return self.bindings[variable].folder
         value = environment_folder(self.environ, variable)
         return None if value is None else Path(value)
+
+    def live_folder(self, variable: str) -> Path | None:
+        """The variable's folder when its files can change without its fingerprint changing."""
+
+        if variable in self.bindings and self.bindings[variable].fixed:
+            return None
+        return self.folder_of(variable)
+
+    def may_change(self, variable: str) -> bool:
+        """Whether the variable is one whose files are worth looking at again later.
+
+        True as well for a folder the environment names that is not there now: a mount can come back.
+        """
+
+        if variable in self.bindings:
+            return not self.bindings[variable].fixed
+        try:
+            return bool(self.environ.get(variable)) and bool(check_variable(variable))
+        except ValueError:
+            return False
 
     def defines(self, variable: str) -> bool:
         return self.folder_of(variable) is not None
