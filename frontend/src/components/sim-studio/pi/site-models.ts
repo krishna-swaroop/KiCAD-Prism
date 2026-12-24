@@ -36,6 +36,30 @@ export function rlcComponent(input: RlcInput, previous?: ComponentAssignment | n
     return { source: "override", model: { kind: "capacitor", ac, ...(derating ? { derating } : {}) } };
 }
 
+/** The parts that only join two rails, by the letters of their reference, and what the contract calls them. */
+const JOINING: Record<string, string> = { R: "shunt", F: "resistor", FB: "ferrite-bead", L: "inductor", NT: "jumper", JP: "jumper" };
+
+export interface SeriesInput {
+    resistance_ohm: number;
+    inductance_h: number;
+}
+
+/** What a part between two rails is, or nothing for one that is no such part ("main:R42" is a shunt). */
+export function joiningKind(component: string): string | undefined {
+    return JOINING[/^[A-Za-z]+/.exec(component.slice(component.indexOf(":") + 1))?.[0].toUpperCase() ?? ""];
+}
+
+/** The inductance taken for such a part when nobody gives one; a coil's has to be given (backend `rail_links.body_h`). */
+export function bodyInductance(component: string): number | undefined {
+    const kind = joiningKind(component);
+    return kind === "ferrite-bead" || kind === "inductor" ? undefined : 5e-10;
+}
+
+/** The setup component of a part that joins two rails. */
+export function seriesComponent(component: string, input: SeriesInput): ComponentAssignment {
+    return { source: "override", model: { kind: joiningKind(component) ?? "resistor", ac: { kind: "series", ...input } } };
+}
+
 /** A model read from a stored file: Touchstone (`.sNp`) or a SPICE R/L/C subcircuit. */
 export interface FileInput {
     name: string;
@@ -136,6 +160,7 @@ export function modelLabel(model: { ac?: Record<string, unknown> } | null | unde
     }
     if (ac.kind === "vrm-avp") return `AVP · ${fmt(Number(ac.r_droop_ohm), OHM)} droop`;
     if (ac.kind === "touchstone" || ac.kind === "spice") return `${ac.kind === "spice" ? "SPICE" : "Touchstone"} · ${String(ac.file)}`;
+    if (ac.kind === "series") return [fmt(Number(ac.resistance_ohm), OHM), fmt(Number(ac.inductance_h), HENRY)].join(" · ");
     if (ac.kind !== "rlc") return String(ac.kind);
     return [
         fmt(Number(ac.capacitance_f), [[1e-6, "µF"], [1e-9, "nF"], [1e-12, "pF"]]),

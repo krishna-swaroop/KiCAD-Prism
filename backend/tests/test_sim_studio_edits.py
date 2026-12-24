@@ -219,7 +219,7 @@ class GuideTest(unittest.TestCase):
             "loads": set(models.Load.model_fields), "converters": set(models.Converter.model_fields), "parts": set(pi_models.PartFacts.model_fields),
             "library": set(models.LibraryPart.model_fields), "limits": set(models.BoardLimits.model_fields),
             "cooling": set(pi_models.ThermalEnvironment.model_fields), "phases": set(pi_models.ThermalOverTime.model_fields),
-            "models": {*models.RlcAcModel.model_fields, *models.CapacitorDerating.model_fields, *models.RegulatorPhase.model_fields} - {"kind", "percent"},
+            "models": {*models.RlcAcModel.model_fields, *models.SeriesAcModel.model_fields, *models.CapacitorDerating.model_fields, *models.RegulatorPhase.model_fields} - {"kind", "percent"},
             "sources": set(models.FactSource.__args__),  # type: ignore[attr-defined]
         }
         analyses = {"probes": pi_models.PiAcAnalysis, "reference": pi_models.PiAcAnalysis, "heat_sources": pi_models.ThermalAnalysis}

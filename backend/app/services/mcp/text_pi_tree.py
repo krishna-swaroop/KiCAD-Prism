@@ -56,13 +56,13 @@ def _text(value: Any) -> str:
 
 
 def _flat_model(model: dict[str, Any]) -> dict[str, Any]:
-    """A model as ``pi_set_facts`` takes it: a capacitor's or a one-phase supply's numbers without their nesting."""
+    """A model as ``pi_set_facts`` takes it: a capacitor's, a series part's or a one-phase supply's numbers without their nesting."""
 
     ac = dict(model.get("ac") or {})
     phases = ac.get("phases") or []
     if ac.get("kind") == "vrm" and len(phases) == 1:
         ac = {name: value for name, value in phases[0].items() if name != "percent"}
-    elif ac.get("kind") == "rlc":
+    elif ac.get("kind") in ("rlc", "series"):
         del ac["kind"]
     return {**ac, **(model.get("derating") or {})}
 

@@ -12,7 +12,7 @@ from typing import Any, Iterable, Literal, Mapping, Optional
 
 from pydantic import Field
 
-from app.sim_studio import stated_facts
+from app.sim_studio import rail_links, stated_facts
 from app.sim_studio.board_facts import BoardFacts, split_ref
 from app.sim_studio.model_base import Strict
 from app.sim_studio.models import Converter, Load, Rail, SimSetup
@@ -420,6 +420,21 @@ class Facts:
                     _field("r_flat_ohm", "Resistance of the flat part between the two", "ohm"),
                     _field("l_skew_h", "Inductance that shapes the flat part", "H"), MODEL_SOURCE],
             patch=[self._model(ref, "regulator", {"kind": "vrm", "phases": [phase]})], refs=[ref],
+        )
+
+    def link_model(self, ref: str, converter: Converter) -> MissingFact:
+        part = split_ref(ref)[1]
+        value = self.board.parts.get(part, {}).get("value", "")
+        body = rail_links.body_h(part, value)
+        model = rail_links.model(part, value, stated_facts.resistance_ohm(value), body)
+        fields = [_field("resistance_ohm", "Its resistance, warm; a fuse's or a bead's DC resistance", "ohm")]
+        if body is None:
+            fields.append(_field("inductance_h", "Its inductance", "H"))
+        return MissingFact(
+            key=f"components/{ref}/model", path=f"/components/{escape(ref)}", node=f"converter:{converter.id}", title="Series resistance",
+            message=f"{part}{f' ({value})' if value else ''} joins two rails, and its resistance is not known.",
+            why="The voltage behind it, the heat it gives off and the impedance its loads see follow from it.",
+            fields=[*fields, MODEL_SOURCE], patch=[_add(f"/components/{escape(ref)}", {"source": None, "model": model})], refs=[ref],
         )
 
     # ------------------------------------------------------------------- board

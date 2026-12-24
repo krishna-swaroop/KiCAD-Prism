@@ -97,8 +97,7 @@ class RailTest(unittest.TestCase):
                 document = tree({**SUPPLY, ref: two(value, "+12V", "VMOT_12V"), "U3": ("", [("1", "VMOT_12V", "VM", "power_in")])})
                 self.assertEqual(fed(document), [(f"main:{ref}", "12v", "vmot_12v", "linear")])
                 self.assertEqual([(item["component"], item["rail"]) for item in document["loads"]], [("main:U3", "vmot_12v")])
-                self.assertEqual(document["part_facts"][f"main:{ref}"]["dissipation_w"], 0.0)
-        for value in ("10k", "0.5", "100R", "470R@100MHz"):
+        for value in ("1M", "10M", "10k", "0.5", "100R", "470R@100MHz"):
             with self.subTest(value):
                 self.assertEqual(fed(tree({**SUPPLY, "R9": two(value, "+12V", "VMOT_12V"), "U3": ("", [("1", "VMOT_12V", "VM", "power_in")])})), [])
 

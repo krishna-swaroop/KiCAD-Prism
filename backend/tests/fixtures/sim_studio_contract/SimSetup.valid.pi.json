@@ -43,6 +43,17 @@
         }
       }
     },
+    "main:R42": {
+      "source": "override",
+      "model": {
+        "kind": "shunt",
+        "ac": {
+          "kind": "series",
+          "resistance_ohm": 0.01,
+          "inductance_h": 5e-10
+        }
+      }
+    },
     "main:C4": {
       "source": "ignored"
     },

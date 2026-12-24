@@ -1,19 +1,21 @@
 """The analyses a setup's power tree gives rise to, kept in step with it.
 
-Per rail that something draws from: an impedance check (``pi-ac``, ``z-<rail>``) and, on
+Per supply that something draws from: an impedance check (``pi-ac``, ``z-<rail>``) and, on
 its extraction, capacitor proposals (``decoupling``, ``caps-<rail>``) and the
-droop (``pdn-transient``, ``droop-<rail>``). With a thermal environment: one
+droop (``pdn-transient``, ``droop-<rail>``). A supply is a rail and those that parts
+such as shunts join to it; the rail in the name is the one its source feeds. With a thermal environment: one
 ``thermal`` analysis naming the first ``dc-drop`` analysis. With switching
 converters: one ``loop-inductance`` analysis naming those whose loop can close.
 
-The tree's loads and converter inputs on a rail are that rail's impedance
+The tree's loads and converter inputs on its rails are a supply's impedance
 loads, when the board has their part's pads on the rail and the reference (a
 pull-up the DC tree draws current through is not one); its source's part is
 the regulator. Deriving again keeps what the user set on a derived analysis
 (targets of loads that remain, probes, reference, stimuli, heat sources,
 settings) and drops one whose facts are gone. Analyses with other ids are the
-user's and stay first, as they are. Parts that give off heat get the case size
-of their 3D model unless one is given. Deriving twice changes nothing.
+user's and stay first, as they are. Parts that join two rails get their model
+from their value, and parts that give off heat the case size of their 3D model,
+unless one is given. Deriving twice changes nothing.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from typing import Any, Iterable, Mapping
 from app.sim_studio.board_facts import BoardFacts, split_pin_ref, split_ref
 from app.sim_studio.models import Converter, Load, SimSetup
 from app.sim_studio.pi_validation import DEFAULT_REFERENCE, part_nets
+from app.sim_studio.rail_links import Supplies, joins, with_models
 
 IMPEDANCE, DECOUPLING, DROOP, THERMAL, LOOPS = "z-", "caps-", "droop-", "thermal", "loops"
 
@@ -70,7 +73,7 @@ def impedance_loads(setup: SimSetup, rail_id: str, ports: Ports) -> list[tuple[s
     found: list[tuple[str, str]] = []
     seen: set[str] = set()
     for load_id, component in [(load.id, load.component) for load in setup.loads if load.rail == rail_id and not idle(setup, load)] + [
-        (converter.id, converter.component) for converter in setup.converters if converter.input_rail == rail_id
+        (converter.id, converter.component) for converter in setup.converters if converter.input_rail == rail_id and not joins(converter)
     ]:
         part = split_ref(component)[1] if component else ""
         if part and part not in seen and ports(part, rail_id):
@@ -79,10 +82,10 @@ def impedance_loads(setup: SimSetup, rail_id: str, ports: Ports) -> list[tuple[s
     return found
 
 
-def _regulator(setup: SimSetup, rail_id: str, ports: Ports) -> dict[str, str]:
-    """The rail's regulator port, or nothing when it could not stand on the board."""
+def _regulator(supplies: Supplies, rail_id: str, ports: Ports) -> dict[str, str]:
+    """The port of the regulator that feeds a supply, or nothing when it could not stand on the board."""
 
-    source = next((source for source in setup.sources if source.rail == rail_id and source.component), None)
+    setup, source = supplies.setup, supplies.source(rail_id)
     if source is None or source.component is None:
         return {}
     vrm = split_ref(source.component)[1]
@@ -96,19 +99,20 @@ def _regulator(setup: SimSetup, rail_id: str, ports: Ports) -> dict[str, str]:
     return {"vrm": vrm} if ports(vrm, rail_id) else {}
 
 
-def _impedance(setup: SimSetup, rail_id: str, before: Mapping[str, Any], ports: Ports) -> dict[str, Any] | None:
-    loads = impedance_loads(setup, rail_id, ports)
+def _impedance(supplies: Supplies, rail_id: str, before: Mapping[str, Any], ports: Ports) -> dict[str, Any] | None:
+    setup, rails = supplies.setup, supplies.rails(rail_id)
+    loads = [(load_id, part, rail) for rail in rails for load_id, part in impedance_loads(setup, rail, ports)]
     if not loads:
         return None
     targets = {target.id for target in setup.targets or []}
     kept = {load["id"]: load.get("target") for load in before.get("loads") or []}
     return {
-        "id": analysis_id(IMPEDANCE, rail_id), "kind": "pi-ac", "rails": [rail_id],
+        "id": analysis_id(IMPEDANCE, rail_id), "kind": "pi-ac", "rails": rails,
         "loads": [
-            {"id": load_id, "part": part, "rail": rail_id} | ({"target": kept[load_id]} if kept.get(load_id) in targets else {})
-            for load_id, part in loads
+            {"id": load_id, "part": part, "rail": rail} | ({"target": kept[load_id]} if kept.get(load_id) in targets else {})
+            for load_id, part, rail in loads
         ],
-        **_regulator(setup, rail_id, ports),
+        **_regulator(supplies, rail_id, ports),
     }
 
 
@@ -125,9 +129,12 @@ def _kept_from(before: Mapping[str, Any], kind: str) -> dict[str, Any]:
 
 
 def _fresh(setup: SimSetup, before: Mapping[str, Mapping[str, Any]], ports: Ports, dc: str | None) -> Iterable[dict[str, Any]]:
+    supplies = Supplies(setup)
     for rail in setup.rails:
+        if supplies.root(rail.id) != rail.id:
+            continue
         old = before.get(analysis_id(IMPEDANCE, rail.id), {})
-        impedance = _impedance(setup, rail.id, old, ports)
+        impedance = _impedance(supplies, rail.id, old, ports)
         if impedance is None:
             continue
         yield impedance | _kept_from(old, "pi-ac")
@@ -155,7 +162,7 @@ def _stale(item: Mapping[str, Any], rails: set[str]) -> bool:
     """A derived analysis whose rail was removed or renamed."""
 
     if item["kind"] == "pi-ac":
-        return len(item["rails"]) == 1 and item["id"] == analysis_id(IMPEDANCE, item["rails"][0]) and item["rails"][0] not in rails
+        return item["id"] == analysis_id(IMPEDANCE, item["rails"][0]) and item["rails"][0] not in rails
     prefix = {"decoupling": DECOUPLING, "pdn-transient": DROOP}.get(item["kind"])
     if not prefix or not item["impedance"].startswith(IMPEDANCE):
         return False
@@ -185,6 +192,7 @@ def derive(document: dict[str, Any], facts: BoardFacts | None = None) -> dict[st
     """``document`` with its derived analyses rebuilt from its tree."""
 
     setup = SimSetup.model_validate(document)
+    document = with_models(document, setup, facts)
     ids = derived_ids(setup)
     rails = {rail.id for rail in setup.rails}
     mine = [item for item in document["analyses"] if ids.get(item["id"]) != item["kind"] and not _stale(item, rails)]

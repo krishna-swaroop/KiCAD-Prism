@@ -84,6 +84,14 @@ class RlcAcModel(Strict):
     dielectric: Optional[str] = None
 
 
+class SeriesAcModel(Strict):
+    """A part that joins two rails: resistance + j w inductance."""
+
+    kind: Literal["series"]
+    resistance_ohm: NonNegativeFloat
+    inductance_h: NonNegativeFloat
+
+
 class TouchstoneAcModel(Strict):
     kind: Literal["touchstone"]
     file: str
@@ -131,7 +139,7 @@ class AvpRegulatorModel(Strict):
 
 
 AcDeviceModel = Annotated[
-    Union[RlcAcModel, TouchstoneAcModel, SpiceAcModel, NetworkRegulatorModel, MeasuredRegulatorModel, AvpRegulatorModel],
+    Union[RlcAcModel, SeriesAcModel, TouchstoneAcModel, SpiceAcModel, NetworkRegulatorModel, MeasuredRegulatorModel, AvpRegulatorModel],
     Field(discriminator="kind"),
 ]
 

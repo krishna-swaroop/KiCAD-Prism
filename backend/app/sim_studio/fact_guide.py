@@ -55,7 +55,7 @@ GUIDE: tuple[GuideTopic, ...] = (
         ("step", None, _STEP),
     ),
     _topic(
-        "converters", "converters/<id>", "A regulator between two rails. A linear one passes its output current and needs only its quiescent current.",
+        "converters", "converters/<id>", "A regulator between two rails. A linear one passes its output current and needs only its quiescent current. A shunt, fuse or 0 ohm resistor between two rails is one too: it needs only its resistance (models).",
         '{"key":"converters/u3-3v3","value":{"efficiency":0.92,"switching_hz":5e5,"max_output_current_a":3},"source":"datasheet"}',
         ("efficiency", None, "at this load, 0 to 1; or curves by rising input voltage and current: "
                              '[{"input_v":12,"points":[{"output_a":0.1,"efficiency":0.8},{"output_a":3,"efficiency":0.92}]}]'),
@@ -83,7 +83,7 @@ GUIDE: tuple[GuideTopic, ...] = (
         ("max_ripple_current_a", "A", "RMS ripple current rating of a capacitor"),
     ),
     _topic(
-        "models", "components/<ref>/model", "The electrical model of a capacitor or a supply. For a linear regulator r0_ohm is its load regulation (dV/dI), and the "
+        "models", "components/<ref>/model", "The electrical model of a capacitor, a supply, or a part that joins two rails. For a linear regulator r0_ohm is its load regulation (dV/dI), and the "
         "rest fits its output impedance curve. Readiness asks once per rail for its like capacitors, "
         "and an answer to one holds for those; name one of each rail to answer for all rails.",
         '{"key":"components/C12/model","value":{"esr_ohm":0.004,"esl_h":3e-10,"dc_bias":[{"v":0,"c_ratio":1},{"v":3.3,"c_ratio":0.62}]},"source":"datasheet"}',
@@ -94,6 +94,8 @@ GUIDE: tuple[GuideTopic, ...] = (
         ("dielectric", None, "optional: X7R, C0G; a C0G needs no dc_bias"),
         ("dc_bias", None, "share of the capacitance left at a voltage: points of v, c_ratio"),
         ("temperature", None, "optional: share of the capacitance left at a temperature: points of t_c, c_ratio"),
+        ("resistance_ohm", "ohm", "shunt, 0 ohm resistor, fuse or bead between two rails: its resistance; Prism reads a resistor's from its value"),
+        ("inductance_h", "H", "the same: its inductance; 0.5 nH when left out, except for a bead or an inductor"),
         ("r0_ohm", "ohm", "supply: output resistance inside its control loop"),
         ("l_out_h", "H", "supply: output inductance above the loop's bandwidth"),
         ("r_flat_ohm", "ohm", "supply: resistance of the flat part between the two"),
@@ -142,7 +144,7 @@ GUIDE: tuple[GuideTopic, ...] = (
     ),
     _topic(
         "analyses", "analyses/<id>", "How an analysis runs. Prism makes them from the tree (dc, z-<rail>, caps-<rail>, droop-<rail>, thermal, loops), so most setups "
-        "need nothing here.",
+        "need nothing here. Rails joined by a shunt or the like share those of the rail before it.",
         '{"key":"analyses/caps-3v3/settings/optimiser","value":{"objective":"min-cost","existing":"swappable"}}',
         ("reference", None, "z-<rail>: the ground net, when it is not the board's main one"),
         ("probes", None, "z-<rail>: more parts to show the impedance at, as a list of references"),

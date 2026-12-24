@@ -128,6 +128,13 @@ class _Reader:
         for ref, item in (self.document.get("components") or {}).items():
             if here(ref):
                 self.put(f"components/{ref}/dc", _value(item, "model/dc"))
+                self._joined(ref, item)
+
+    def _joined(self, ref: str, item: Mapping[str, Any]) -> None:
+        """The model of a part that joins two rails, which a direct current passes too."""
+
+        if _value(item, "model/ac/kind") == "series":
+            self.put(f"components/{ref}/model/series", _value(item, "model/ac"))
 
     def _current_ratings(self) -> None:
         for converter in self.document.get("converters") or []:
@@ -215,6 +222,8 @@ class _Reader:
         # A part's heat comes from its load power or its converter's loss, on any rail.
         self.currents(self.rails)
         self._current_ratings()
+        for ref, item in (self.document.get("components") or {}).items():
+            self._joined(ref, item)
         for load in self.document.get("loads") or []:
             self.take("loads", load, ("component",))
         for name, value in (self.document.get("thermal_environment") or {}).items():
@@ -299,7 +308,7 @@ _FIELDS = {
     "efficiency": "efficiency", "quiescent_current_a": "quiescent current", "switching_hz": "switching frequency",
     "max_loop_inductance_h": "loop inductance limit",
     "input_rail": "input rail", "output_source": "output", "net": "net", "pins": "pins", "sense": "sense pins", "kind": "type",
-    "model": "model", "dc": "resistance", "dissipation_w": "heat", "thermal": "thermal model", "body": "body size",
+    "model": "model", "model/series": "resistance", "dc": "resistance", "dissipation_w": "heat", "thermal": "thermal model", "body": "body size",
     "emissivity": "case emissivity", "heat_capacity_j_per_k": "heat capacity", "over_time": "phases", "max_junction_c": "junction limit",
     "max_case_c": "case limit", "max_ripple_current_a": "ripple current rating", "max_voltage_v": "voltage rating",
     "max_current_a": "current rating", "max_output_current_a": "current rating", "output_inductance_h": "output inductor",

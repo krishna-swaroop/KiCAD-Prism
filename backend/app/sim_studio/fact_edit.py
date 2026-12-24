@@ -15,7 +15,7 @@ from typing import Annotated, Any, Iterable, Mapping, Optional
 
 from pydantic import Field
 
-from app.sim_studio import stated_facts
+from app.sim_studio import rail_links, stated_facts
 from app.sim_studio.board_facts import BoardFacts, split_ref
 from app.sim_studio.json_patch import apply_patch
 from app.sim_studio.model_base import Strict
@@ -25,6 +25,7 @@ from app.sim_studio.readiness_facts import MissingFact
 from app.sim_studio.tree_validation import escape
 
 _RLC = ("capacitance_f", "esr_ohm", "esl_h", "dissipation_factor", "dielectric")
+_SERIES = ("resistance_ohm", "inductance_h")
 _VRM = ("r0_ohm", "l_out_h", "r_flat_ohm", "l_skew_h")
 #: Lists a key enters by an entry's id, and where the entry keeps that id.
 _BY_ID = {"rails": "id", "sources": "id", "loads": "id", "converters": "id", "library": "id", "targets": "id", "stimuli": "id", "ports": "id",
@@ -230,6 +231,19 @@ def _snapshot(kind: str, value: Mapping[str, Any], before: Mapping[str, Any] | N
     return {**kept, "kind": kept.get("kind", kind), **({"ac": ac} if ac else {}), **({"derating": derating} if derating else {})}
 
 
+def _series(part: str, text: str, value: Mapping[str, Any], before: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The model of a part that joins two rails."""
+
+    if other := sorted(set(value) - set(_SERIES)):
+        raise FactError(f"a part that joins two rails takes no {', '.join(other)}.")
+    ac = (before or {}).get("ac") or {}
+    own = ac if ac.get("kind") == "series" else {"resistance_ohm": stated_facts.resistance_ohm(text), "inductance_h": rail_links.body_h(part, text)}
+    given = {name: value.get(name, own.get(name)) for name in _SERIES}
+    if left := [name for name in _SERIES if given[name] is None]:
+        raise FactError(f"a part that joins two rails also needs {', '.join(left)}.")
+    return rail_links.model(part, text, **given)
+
+
 def _model(document: dict[str, Any], key: str, entry: FactEntry, board: BoardFacts) -> None:
     """A part's model, its derating alone (``.../derating``), or neither (``null``)."""
 
@@ -250,13 +264,15 @@ def _model(document: dict[str, Any], key: str, entry: FactEntry, board: BoardFac
     if "kind" in value:
         model = value
     else:
-        if unknown := sorted(set(value) - {*_RLC, *_VRM, "dc_bias", "temperature"}):
+        if unknown := sorted(set(value) - {*_RLC, *_SERIES, *_VRM, "dc_bias", "temperature"}):
             raise FactError(f"a model takes no {', '.join(unknown)}.")
-        stated = stated_facts.capacitance_f(board.parts.get(split_ref(ref)[1], {}).get("value", ""))
+        part = split_ref(ref)[1]
+        text = board.parts.get(part, {}).get("value", "")
+        stated = stated_facts.capacitance_f(text)
         given = {**value}
         if {"esr_ohm", "esl_h"} & set(value) and "capacitance_f" not in value and not (before or {}).get("ac") and stated:
             given["capacitance_f"] = stated
-        model = _snapshot("capacitor", given, before)
+        model = _series(part, text, value, before) if set(value) & set(_SERIES) else _snapshot("capacitor", given, before)
     source = "assumed" if entry.source == "assumed" else "override"
     if len(rest) == 2 and ref in components:
         source = components[ref]["source"]

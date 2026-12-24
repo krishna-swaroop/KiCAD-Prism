@@ -20,6 +20,8 @@ _CAP_PLAIN = re.compile(r"^(\d+(?:\.\d+)?)(?:([pnuUµμ])F?|(m)F)(?![A-Za-z])")
 # "2R2" and "R47" are how inductors print microhenries, but a resistor's value too, so they need the unit.
 _IND_INNER = re.compile(r"^(\d+)([nuUµμ])(\d+)H?(?![A-Za-z])")
 _IND_PLAIN = re.compile(r"^(\d+(?:\.\d+)?)(?:([nuUµμ])H?|(m)H)(?![A-Za-z])")
+# The letter may stand for the decimal point: "0R01", "R010". "m" is milli; "M" would be mega.
+_OHMS = re.compile(r"^(?:R_)?(\d*)(?:[.,RrEe](\d*))?\s*(m)?(?:[RrEeΩ]|\s*[Oo]hms?)?(?=$|[_\s@])")
 _VOLTS_IN_VALUE = re.compile(r"(?:^|[\s_/,;-])(\d+)(?:\.(\d+)V|V(\d+)|V)(?:DC)?(?=$|[\s_/,;-])", re.IGNORECASE)
 _UNIT = re.compile(r"\(([^)]*)\)")
 
@@ -67,6 +69,15 @@ def _reactance(value: str, inner_form: re.Pattern[str], plain_form: re.Pattern[s
     if plain := plain_form.match(text):
         return _scaled(plain[1], plain[2] or plain[3])
     return None
+
+
+def resistance_ohm(value: str) -> Optional[float]:
+    """Resistance a resistor's value field states in ohms or milliohms ("0R001", "R_0R010_0805", "10m_1W", "0.01"), else ``None``."""
+
+    match = _OHMS.match(value.strip())
+    if not match or not (match[1] or match[2]):
+        return None
+    return _scaled(f"{match[1] or 0}.{match[2] or 0}", match[3] or "")
 
 
 def _volts_in(value: str) -> Optional[float]:

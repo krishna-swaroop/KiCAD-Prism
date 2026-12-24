@@ -7,16 +7,16 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 
 import { RegulatorEditor } from "../pi/regulator-editor";
-import { withModelSource } from "../pi/site-models";
+import { joiningKind, withModelSource } from "../pi/site-models";
 import { TargetEditor } from "../pi/target-editor";
-import type { Efficiency, PiAcAnalysis, SimSetup, Source } from "../types";
+import type { Converter, Efficiency, PiAcAnalysis, SimSetup, Source } from "../types";
 
 import { BOARD_ID, type BoardIndex, netLeaf } from "./board-index";
 import { partItems, pickItems, type Candidates, type PickItem } from "./candidates";
 import { EfficiencyFields } from "./efficiency-fields";
 import { useFactJump, useFacts } from "./fact-context";
 import { Choice, FactNumber, FactSection, MissingDot, MoreFacts, NumberInput, Row, SourceTag } from "./fact-fields";
-import { CurrentRating, HeatFields, StepFields } from "./part-facts";
+import { CurrentRating, HeatFields, SeriesFields, StepFields } from "./part-facts";
 import { filterItems, PickList, useListKeys } from "./pick-list";
 import { ModelSource, RailCapacitors } from "./rail-capacitors";
 import { dcAnalysis } from "./settings";
@@ -222,6 +222,7 @@ function ConverterFacts({ element, board }: { element: TreeElement; board: Board
     const switching = converter.kind !== "linear";
     // Its inductor and control loop then say how it holds the rail; a measured impedance goes before them.
     const stepsDown = switching && volts(converter.input_rail) > volts(output?.rail);
+    if (!switching && joiningKind(converter.component)) return <JoiningFacts converter={converter} parts={[converter.component, ...series]} />;
     return (
         <>
             <FactSection title="Conversion">
@@ -249,6 +250,21 @@ function ConverterFacts({ element, board }: { element: TreeElement; board: Board
             </FactSection>
             {!stepsDown && <OutputImpedance component={converter.component} />}
             <HeatFields component={converter.component} computed="From its loss" />
+        </>
+    );
+}
+
+/** A part that only joins two rails, and those beside it: a shunt, a fuse, a 0 Ω resistor. */
+function JoiningFacts({ converter, parts }: { converter: Converter; parts: string[] }) {
+    return (
+        <>
+            {parts.map((ref, k) => (
+                <FactSection key={ref} title={parts.length > 1 ? ref.slice(ref.indexOf(":") + 1) : "Series part"}>
+                    <SeriesFields key={ref} component={ref} />
+                    {k === 0 ? <FactNumber label="Current rating" keys={[factKey("converter", converter.id, "max_output_current_a")]} unit="A" min={0} /> : <CurrentRating component={ref} />}
+                </FactSection>
+            ))}
+            <HeatFields component={converter.component} computed="From its resistance" />
         </>
     );
 }

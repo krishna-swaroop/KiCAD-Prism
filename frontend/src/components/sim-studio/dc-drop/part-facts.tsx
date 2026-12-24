@@ -4,12 +4,13 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 
-import type { LoadStep, PartBody, ThermalModel } from "../types";
+import { bodyInductance, seriesComponent, type SeriesInput } from "../pi/site-models";
+import type { ComponentAssignment, LoadStep, PartBody, ThermalModel } from "../types";
 
 import { useFacts } from "./fact-context";
 import { Choice, FactNumber, FactSection, MoreFacts, NumberInput, Row, SourceTag, TextInput, useShared } from "./fact-fields";
 import { partModelDraft, partModelOf, type PartModelDraft } from "./thermal-model";
-import { isSteady, withFact, withSteadyCurrent } from "./tree-facts";
+import { isSteady, putFact, putProvenance, withFact, withSteadyCurrent } from "./tree-facts";
 
 /** Facts of a part on the tree: its current step, its heat and temperatures, its rating. */
 
@@ -55,6 +56,36 @@ export function StepFields({ step, factKey: key, label = "Step", rise = "ns" }: 
             <MoreFacts facts={[`${key}/from_a`]}>{field("from_a", "Before the step", "A")}</MoreFacts>
         </>
     );
+}
+
+/** The resistance and inductance of a part that joins two rails; saved once both are known. */
+export function SeriesFields({ component }: { component: string }) {
+    const { setup, canEdit, onSetup, missing } = useFacts();
+    const key = `components/${component}/model`;
+    const ac = setup.components[component]?.model?.ac;
+    const saved = ac?.kind === "series" ? { resistance_ohm: Number(ac.resistance_ohm), inductance_h: Number(ac.inductance_h) } : undefined;
+    const [draft, setDraft] = useDraft<SeriesInput, Partial<SeriesInput>>(saved, (value) => value ?? { inductance_h: bodyInductance(component) });
+    const set = (field: keyof SeriesInput, value: number | undefined) => {
+        const next = { ...draft, [field]: value };
+        setDraft(next);
+        const { resistance_ohm, inductance_h } = next;
+        const whole = resistance_ohm !== undefined && inductance_h !== undefined;
+        if (!whole && !saved) return;
+        onSetup((current) => {
+            const changed = structuredClone(current);
+            const item: ComponentAssignment | undefined = whole ? seriesComponent(component, { resistance_ohm, inductance_h }) : undefined;
+            putFact(changed, `components/${component}`, item);
+            putProvenance(changed, `components/${component}`, undefined);
+            putProvenance(changed, key, item && { source: "user" });
+            return changed;
+        });
+    };
+    const field = (name: keyof SeriesInput, title: string, unit: string, scale: number) => (
+        <Row label={title} facts={[key]} missing={draft[name] === undefined && missing.has(key)} aside={name === "resistance_ohm" && saved && <SourceTag keys={[key]} />}>
+            <NumberInput label={title} value={draft[name]} scale={scale} min={0} unit={unit} disabled={!canEdit} placeholder="Not set" onCommit={(value) => set(name, value)} />
+        </Row>
+    );
+    return <>{field("resistance_ohm", "Resistance", "mΩ", 1e3)}{field("inductance_h", "Inductance", "nH", 1e9)}</>;
 }
 
 /** What a part turns into heat and how hot it may get. `computed` is what the run uses while no heat is given. */

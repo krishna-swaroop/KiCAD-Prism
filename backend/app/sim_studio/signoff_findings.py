@@ -117,7 +117,7 @@ def read(summary: Mapping[str, Any], analysis: Mapping[str, Any], run_id: str, r
         if not fields.get("rail"):
             rails = analysis.get("rails") or []
             named = [rail_of_net[name] for name in item.get("objects") or [] if name in rail_of_net]
-            fields["rail"] = load_rails.get(item.get("load")) or (named[0] if named else rails[0] if len(rails) == 1 and summary["kind"] != "dc-drop" else None)
+            fields["rail"] = load_rails.get(item.get("load")) or (named[0] if named else rails[0] if rails and summary["kind"] != "dc-drop" else None)
         severity = str(item.get("severity"))
         base = "|".join((question, str(item.get("kind")), str(rail_nets.get(fields["rail"] or "", fields["rail"] or "")),
                          str(parts.get(fields.get("load") or "", fields.get("load") or "")), _objects_key(item)))

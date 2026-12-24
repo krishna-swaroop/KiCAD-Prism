@@ -21,6 +21,7 @@ from app.sim_studio.model_base import Strict
 from app.sim_studio.models import Converter, Load, PiAcAnalysis, Rail, SetupIssue, SimSetup, Source
 from app.sim_studio.pi_validation import DEFAULT_REFERENCE, judged, sites, steps
 from app.sim_studio.power_tree import _is_connector, _prefix
+from app.sim_studio.rail_links import Supplies, joins, unknown
 from app.sim_studio.readiness_facts import Facts, MissingFact, Need, NeededFor, PatchOperation, QuestionId
 from app.sim_studio.supply_currents import Overload, overloads
 from app.sim_studio.tree_validation import has_heat_path
@@ -167,6 +168,7 @@ class _Reader:
         self.ledger = _Ledger()
         self.provenance = self.setup.provenance or {}
         self.rails = {rail.id: rail for rail in self.setup.rails}
+        self.supplies = Supplies(self.setup)
         self.impedance = {
             analysis.id: analysis for analysis in self.setup.analyses if isinstance(analysis, PiAcAnalysis)
         }
@@ -224,6 +226,9 @@ class _Reader:
             limits = rail.limits
             if rail.tolerance_pct is None and not (limits and (limits.dc_drop_pct is not None or limits.min_v is not None)):
                 ledger.ask("dc-drop", key, "verdict", facts.tolerance(rail))
+        for link in self.supplies.links:
+            for ref in unknown(self.setup, link):
+                ledger.ask("dc-drop", ("rail", link.output_rail), "accuracy", facts.link_model(ref, link.converter))
         board = ("board", self.board.board_id)
         ledger.subject("dc-drop", board)
         for name in ("current_density_a_per_mm2", "via_current_a"):
@@ -249,15 +254,16 @@ class _Reader:
                     yield self.facts.efficiency(converter)
 
     def ac(self) -> None:
-        """Impedance, decoupling and droop of each rail: one extraction, so mostly the same facts."""
+        """Impedance, decoupling and droop of each rail: one extraction per supply, so mostly the same facts."""
 
-        by_rail = {analysis.rails[0]: analysis for analysis in reversed(self.impedance.values()) if len(analysis.rails) == 1}
         droops = {item.impedance: item for item in self.setup.analyses if item.kind == "pdn-transient"}
         for rail in self.setup.rails:
             key = ("rail", rail.id)
             questions: tuple[QuestionId, ...] = ("impedance", "decoupling", "droop")
-            analysis = by_rail.get(rail.id) or next((a for a in self.impedance.values() if rail.id in a.rails), None)
-            if analysis is None:
+            whole = set(self.supplies.rails(rail.id))
+            covering = [analysis for analysis in self.impedance.values() if rail.id in analysis.rails]
+            analysis = next((item for item in covering if set(item.rails) == whole), None) or next(iter(covering), None)
+            if analysis is None or not any(load.rail == rail.id for load in analysis.loads):
                 self._no_ports(rail, questions)
                 continue
             for question in questions:
@@ -269,9 +275,12 @@ class _Reader:
 
     def _no_ports(self, rail: Rail, questions: Iterable[QuestionId]) -> None:
         draws = bool(self.loads(rail.id) or self.drawing(rail.id))
+        why = "No load on this rail draws current from pads on both the rail and ground."
+        if onward := [link for link in self.supplies.links if link.input_rail == rail.id]:
+            why = f"Its current goes on through {', '.join(split_ref(link.converter.component)[1] for link in onward)}, and is judged at the loads there."
         for question in questions:
             if draws:
-                self.ledger.subject(question, ("rail", rail.id), "No load on this rail draws current from pads on both the rail and ground.", off=True)
+                self.ledger.subject(question, ("rail", rail.id), why, off=True)
             for fact in () if draws else self._what_draws(rail):
                 self.ledger.ask(question, ("rail", rail.id), "answer", fact)
 
@@ -299,18 +308,20 @@ class _Reader:
 
     def _models(self, rail: Rail, analysis: PiAcAnalysis, questions: Iterable[QuestionId]) -> None:
         wanted: list[tuple[Need, MissingFact]] = []
-        for group in self.capacitors(rail, analysis):
+        for here, group in [(self.rails[name], group) for name in analysis.rails for group in self.capacitors(self.rails[name], analysis)]:
             models = {ref: (self.setup.components[ref].model if ref in self.setup.components else None) for ref in group}
             bare = [ref for ref, model in models.items() if model is None or model.ac is None]
             if bare:
-                wanted.append(("answer", self.facts.capacitor_model(bare, rail)))
+                wanted.append(("answer", self.facts.capacitor_model(bare, here)))
             flat = [ref for ref, model in models.items() if model and model.ac and model.ac.kind == "rlc"
                     and not (model.derating and model.derating.dc_bias) and not _class_one(model.ac.dielectric)]
             if flat:
-                wanted.append(("accuracy", self.facts.derating(flat, rail)))
-        source = next((item for item in self.setup.sources if item.rail == rail.id), None)
+                wanted.append(("accuracy", self.facts.derating(flat, here)))
+        wanted += [("answer", self.facts.link_model(ref, link.converter))
+                   for link in self.supplies.between(analysis.rails) for ref in unknown(self.setup, link)]
+        fed, source = self.rails[self.supplies.root(rail.id)], self.supplies.source(rail.id)
         if source is None:
-            wanted.append(("answer", self.facts.element("sources", rail)))
+            wanted.append(("answer", self.facts.element("sources", fed)))
         elif analysis.vrm is None:
             why = (f"Its source, {split_ref(source.component)[1] if source.component else source.id}, has no pad on ground, so its regulator is left open. "
                    "Droop here needs a source that has pads on both the rail and ground.")
@@ -322,7 +333,7 @@ class _Reader:
             ref = f"{self.board.board_id}:{analysis.vrm}"
             item = self.setup.components.get(ref)
             if not (item and item.model and item.model.ac):
-                converter = next((item for item in self.setup.converters if self.stepping_down(item, source, rail)), None)
+                converter = next((item for item in self.setup.converters if self.stepping_down(item, source, fed)), None)
                 wanted += self._converter(converter) if converter else [("answer", self.facts.regulator_model(ref, self._supply(source)))]
         for question in questions:
             for need, fact in wanted:
@@ -423,6 +434,12 @@ class _Reader:
     def _part_heat(self, ref: str, node: str, loads: list[Load], converters: list[Converter]) -> None:
         ledger, facts, key = self.ledger, self.facts, ("part", ref)
         ledger.subject("thermal", key)
+        if any(joins(converter) for converter in converters):
+            # Its heat follows from its resistance.
+            for link in self.supplies.links:
+                for part in unknown(self.setup, link) if ref in link.parts else ():
+                    ledger.ask("thermal", key, "accuracy", facts.link_model(part, link.converter))
+            return
         heat = self.part_fact(ref, "dissipation_w")
         if heat is None:
             if not converters and self.connector(ref):

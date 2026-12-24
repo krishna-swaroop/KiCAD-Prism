@@ -57,9 +57,9 @@ _FEEDBACK_PIN = re.compile(
 # A pin only a switching regulator has.
 _SWITCH_PIN = re.compile(r"^(?:P?SW\d*|SW_\w+|LX\d*|LX_\w+|PH\d*|PHASE\w*|C?BOOT\w*|BST\w*|CB\d*)$", re.IGNORECASE)
 _LDO_PIN = re.compile(r"LDO|VREG", re.IGNORECASE)
-# Low enough to carry a rail: "0R", "0", "R_0R_22.4A_0603", "0.01", "R_0R001_0805", "10m_1W_2512", "5mΩ".
+# Low enough to carry a rail ("m" is milli, not mega): "0R", "0", "R_0R_22.4A_0603", "0.01", "R_0R001_0805", "10m_1W_2512", "5mΩ".
 _LOW_OHM = re.compile(
-    r"^(?:R_)?(?:0+(?:[.,R]0*)?|0[.,R](?:0\d+|10*)|R0\d+|\d{1,2}(?:\.\d+)?\s*m)(?:R|E|Ω|\s*ohms?)?(?:$|[_\s@])", re.IGNORECASE)
+    r"^(?:R_)?(?:0+(?:[.,R]0*)?|0[.,R](?:0\d+|10*)|R0\d+|\d{1,2}(?:\.\d+)?\s*(?-i:m))(?:R|E|Ω|\s*ohms?)?(?:$|[_\s@])", re.IGNORECASE)
 _FERRITE = re.compile(r"\d\s*(?:R|Ω|ohms?)?\s*@\s*\d+\s*MHz", re.IGNORECASE)
 _REGULATOR = re.compile(r"regulator|buck|boost|step[- ]?(?:down|up)|ldo|dc[- ]?dc|converter|pmic|(?:load|power|high[- ]side)[- ]switch|e-?fuse", re.IGNORECASE)
 _BATTERY = frozenset({"BT", "BAT"})
@@ -460,10 +460,7 @@ def _part_facts(board: _Board, draft: Draft) -> None:
                 stated_facts.Stated("dissipation_w", 0.0, "project", f"{ref} is a connector: what it feeds is off the board"),
             ]
         elif ref in joining:
-            stated = [
-                *stated_facts.carrier(fields),
-                stated_facts.Stated("dissipation_w", 0.0, "assumed", f"{ref} only joins two rails; enter its heat if it drops a voltage worth counting"),
-            ]
+            stated = stated_facts.carrier(fields)
         elif kind == "C":
             stated = stated_facts.capacitor(facts.parts.get(ref, {}).get("value", ""), fields)
         elif kind in _SERIES or _is_connector(ref, facts.parts.get(ref, {})):
