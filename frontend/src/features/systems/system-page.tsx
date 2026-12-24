@@ -395,7 +395,8 @@ export function SystemPage({ user }: { user: User | null }) {
             }}
             onDelete={remove} fitRequest={fit} zoomRequest={zoom} onFit={() => setFit((n) => n + 1)} />
           )}
-          <Kept key={systemId} shown={in3d}>{() => (
+          {/* A key of its own: the sheet beside it has the system's, and React keeps both on screen when two match. */}
+          <Kept key={`3d ${systemId}`} shown={in3d}>{() => (
             <System3d systemId={systemId} document={document} view={view} wires={allLit}
               onItem={(id, wire) => setParams((now) => { const next = withTrace(now, wire ? { start: wireStart(id), through: [] } : null); next.set("select", id.split("/").length > 2 ? id.split("/")[0] : id); return next; })} state={scene} below={() => Math.max(0, ...sheetGeometry(document, view).items.map((i) => i.y + i.h)) + 20.32} selected={selected} trace={trace} canEdit={canEdit}
               pointing={pointing} onPointing={setPointing} fitRequest={fit3d} onSelect={select}
