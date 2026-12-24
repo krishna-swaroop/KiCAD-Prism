@@ -25,6 +25,7 @@ from app.api._helpers import (
     resolve_path_within_root,
     revision_cache_headers,
 )
+from app.api.ibom_page import ibom_page_response
 from app.api.projects_models import (
     CommitDistance,
     DetectedPaths,
@@ -1318,23 +1319,21 @@ async def get_project_ibom(
 
 
 def _ibom_response(project: project_service.Project, commit: Optional[str], request: Request):
-    # Not sandboxed: the page keeps its settings and the sourced and placed marks
-    # in this origin's localStorage, which a sandboxed document cannot reach.
     if commit:
         config = project_outputs.path_config_at(project, commit)
         commit_file = _find_commit_ibom(project, commit, config)
-        return commit_file_response(
-            commit_file,
-            inline=True,
-            sandbox=False,
-            headers=revision_cache_headers(commit),
-            request=request,
+        return ibom_page_response(
+            request, lambda: commit_file.content, commit_file.blob_sha, revision_cache_headers(commit)
         )
 
     path = project_service.find_ibom_file(project.path)
     if not path:
         raise HTTPException(status_code=404, detail="iBoM not found")
-    return FileResponse(path, headers={"Cache-Control": "public, max-age=60"})
+    page = Path(path)
+    stat = page.stat()
+    return ibom_page_response(
+        request, page.read_bytes, f"{stat.st_mtime_ns}-{stat.st_size}", {"Cache-Control": "private, max-age=60"}
+    )
 
 
 # Path Configuration Endpoints

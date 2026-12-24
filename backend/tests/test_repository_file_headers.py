@@ -24,8 +24,9 @@ class RepositoryFileHeadersTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        for name in ("page.html", "drawing.svg", "sheet.pdf", "ibom.html"):
+        for name in ("page.html", "drawing.svg", "sheet.pdf"):
             (self.root / name).write_text(PAGE)
+        (self.root / "ibom.html").write_text(f"<!DOCTYPE html><html><HEAD lang=x></HEAD>{PAGE}")
         init_repo(self.root)
         self.commit = commit_all(self.root, "files")
         project = SimpleNamespace(id="p", path=str(self.root), parent_repo_path=None, sub_path=None)
@@ -66,6 +67,21 @@ class RepositoryFileHeadersTests(unittest.TestCase):
                     policy = self._policy(url)
                     self.assertTrue(policy.startswith("sandbox "), policy)
                     self.assertNotIn("allow-same-origin", policy)
+
+    def test_the_interactive_bom_is_sandboxed_and_given_its_storage(self) -> None:
+        item = SimpleNamespace(is_dir=False, path="ibom.html", name="ibom.html")
+        with patch.object(project_outputs, "list_commit_files", lambda *_: [item]), \
+             patch.object(projects_api.project_service, "find_ibom_file", lambda _: str(self.root / "ibom.html")):
+            for url in ("/api/projects/p/ibom", f"/api/projects/p/ibom?commit={self.commit}"):
+                with self.subTest(url):
+                    policy = self._policy(url)
+                    self.assertTrue(policy.startswith("sandbox "), policy)
+                    self.assertNotIn("allow-same-origin", policy)
+                    page = self.client.get(url)
+                    self.assertTrue(page.text.startswith("<!DOCTYPE html><html><HEAD lang=x><script>\n(function"))
+                    self.assertTrue(page.text.endswith("</script></HEAD>" + PAGE))
+                    again = self.client.get(url, headers={"If-None-Match": page.headers["etag"]})
+                    self.assertEqual(again.status_code, 304)
 
     def test_a_pdf_still_opens_in_the_browser(self) -> None:
         for url in self._urls("sheet.pdf"):
