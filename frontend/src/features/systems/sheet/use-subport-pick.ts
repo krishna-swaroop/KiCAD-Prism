@@ -35,7 +35,7 @@ function run(order: string[], free: Set<string>, a: string, b: string) {
 /**
  * Grouping in the Select tool: a click picks one free pin, ⌘/Ctrl-click adds or drops one,
  * Shift-click or a drag picks a run of free pins (⌘-drag adds it); pins already in a sub-port are
- * skipped. With a sub-port selected, a click on a free pin adds it and on a member drops it.
+ * skipped. With a sub-port selected, ⌘/Ctrl-click adds a free pin to it and drops a member.
  */
 export function useSubportPick(canEdit: boolean, subports: DocumentSubport[], selected: string | null,
   onSelect: (id: string | null) => void, onSetPins: (id: string, pins: string[]) => void) {
@@ -51,7 +51,7 @@ export function useSubportPick(canEdit: boolean, subports: DocumentSubport[], se
       if (!entry) return false;
       const { order, free } = rowsOf(geometry, entry.occ, entry.conn);
       const editing = subports.find((s) => s.id === selected && s.occ === entry.occ && s.conn === entry.conn);
-      if (editing && canEdit) {
+      if (editing && canEdit && mods.add) {
         if (entry.subport === editing.id) {
           if (editing.pins.length > 1) onSetPins(editing.id, editing.pins.filter((n) => n !== entry.pin));
         } else if (!entry.subport) {

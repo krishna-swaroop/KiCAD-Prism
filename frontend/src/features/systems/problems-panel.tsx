@@ -5,7 +5,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-import { connectionName, type Op, type ViewFinding } from "./api";
+import { formatDate } from "@/lib/format-date";
+
+import { readable, type Op, type ViewFinding } from "./api";
 
 type Severity = ViewFinding["severity"];
 
@@ -18,12 +20,15 @@ const GROUPS: { severity: Severity; one: string; many: string; variant: "destruc
 /** Wrong on the board, not only in the drawing: these come first. */
 const electrical = (f: ViewFinding) => f.code.startsWith("electrical.") || f.code === "mate.names-crossed";
 
-/** The engine names connections by id; people read M3, L12. */
-const readable = (f: ViewFinding) => f.message.replace(/^([ml]\d+)(?=:)/, connectionName);
+/** Why it was accepted, by whom and when. */
+const acceptedBy = (accepted: unknown) => {
+  const { note, by, at } = accepted as { note?: string; by?: string | null; at?: string | null };
+  return [note, by, at ? formatDate(at) : null].filter(Boolean).join(" · ");
+};
 
 /** Everything the engine found, worst first. A row selects what it is about and brings it into view. */
-export function ProblemsPanel({ findings, canEdit, onShow, onApply }: {
-  findings: ViewFinding[]; canEdit: boolean; onShow: (items: string[]) => void; onApply: (ops: Op[]) => void;
+export function ProblemsPanel({ of, findings, canEdit, onShow, onApply }: {
+  /** The harness these are of; absent for the whole system. */ of?: string; findings: ViewFinding[]; canEdit: boolean; onShow: (items: string[]) => void; onApply: (ops: Op[]) => void;
 }) {
   const [shown, setShown] = useState<Severity | "electrical" | "accepted" | null>(null);
   const [accepting, setAccepting] = useState<string | null>(null);
@@ -42,6 +47,7 @@ export function ProblemsPanel({ findings, canEdit, onShow, onApply }: {
   return (
     <section aria-label="Problems" className="shrink-0 border-t bg-card">
       <div className="flex h-9 items-center gap-1 px-2 text-xs">
+        {of ? <span className="max-w-48 truncate px-1 font-medium" title={of}>{of}</span> : null}
         {GROUPS.map(({ severity, one, many, variant }) => {
           const count = open.filter((f) => f.severity === severity).length;
           return (
@@ -75,7 +81,7 @@ export function ProblemsPanel({ findings, canEdit, onShow, onApply }: {
             <li key={f.key} className="flex items-center gap-2 px-3 py-0.5 text-xs hover:bg-accent">
               <button type="button" disabled={!f.items.length} onClick={() => onShow(f.items)} className="min-w-0 flex-1 truncate py-1 text-left" title={readable(f)}>
                 {readable(f)}
-                {f.accepted ? <span className="ml-2 text-muted-foreground">{(f.accepted as { note?: string }).note}</span> : null}
+                {f.accepted ? <span className="ml-2 text-muted-foreground">{acceptedBy(f.accepted)}</span> : null}
               </button>
               {accepting === f.key ? (
                 <Input autoFocus className="h-6 w-64" aria-label="Reason" placeholder="Reason" value={note} onChange={(event) => setNote(event.target.value)}
@@ -89,7 +95,7 @@ export function ProblemsPanel({ findings, canEdit, onShow, onApply }: {
               ) : canEdit ? (
                 <>
                   {f.action?.kind === "edit" && f.action.ops ? <Button size="xs" variant="outline" onClick={() => onApply(f.action!.ops!)}>{f.action.label}</Button> : null}
-                  {f.severity === "warning" ? <Button size="xs" variant="ghost" onClick={() => { setNote(""); setAccepting(f.key); }}>Accept</Button> : null}
+                  {f.severity !== "info" ? <Button size="xs" variant="ghost" onClick={() => { setNote(""); setAccepting(f.key); }}>Accept</Button> : null}
                 </>
               ) : null}
             </li>

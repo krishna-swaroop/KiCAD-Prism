@@ -370,6 +370,7 @@ fn outdate(set: &mut Map<String, Value>, length: Option<f64>) {
     let longer = set.get("lengthMm").is_some_and(|mm| mm.as_f64() != length);
     if longer {
         set.entry("measured").or_insert(Value::Null);
+        set.entry("estimated").or_insert(Value::Null);
     }
     if longer || set.contains_key("a") || set.contains_key("b") {
         set.entry("path").or_insert(Value::Null);

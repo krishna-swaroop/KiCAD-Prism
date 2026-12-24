@@ -8,7 +8,11 @@ import { cadChanges, NO_CHANGES, ownPoses, type CadChanges, type Settled } from 
 
 export interface SceneState {
   scene: SystemScene | undefined;
+  /** Why the scene could not be read; one read before stays. */
   error: string | null;
+  again: () => unknown;
+  /** The link could not be asked for: what it last said may be old. */
+  offline: boolean;
   cad: SystemCad | null;
   own: ReadonlyMap<string, Pose>;
   changes: CadChanges;
@@ -47,7 +51,9 @@ export function useScene(systemId: string, record: SystemRecord | null, open: bo
   const scene = read.data ?? (kept?.systemId === systemId ? kept.scene : undefined);
   const own = useMemo(() => (scene && document ? ownPoses(scene, document) : new Map<string, Pose>()), [scene, document]);
   const [settled, setSettled] = useState<Settled | null>(null);
-  if (scene && cad?.caughtUp === scene.etag && scene.etag === record?.etag && settled?.etag !== scene.etag) setSettled({ etag: scene.etag, poses: own });
+  // Blocks moved on the Sheet change nothing here, though they give the system a newer version.
+  const current = scene?.etag === record?.etag || (scene !== undefined && scene === read.data && !read.placeholder);
+  if (scene && (cad?.caughtUp === scene.etag || cad?.caughtUp === record?.etag) && current && settled?.etag !== scene.etag) setSettled({ etag: scene.etag, poses: own });
   const changes = useMemo(() => (document ? cadChanges(own, cad, settled, document) : NO_CHANGES), [own, cad, settled, document]);
-  return { scene, error: read.error && !scene ? read.error.message : null, cad, own, changes, shaping };
+  return { scene, error: read.error?.message ?? null, again: read.refresh, offline: Boolean(link.error), cad, own, changes, shaping };
 }

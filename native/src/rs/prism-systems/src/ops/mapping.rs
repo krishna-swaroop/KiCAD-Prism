@@ -17,6 +17,17 @@ pub(super) fn set_mapping(b: &mut Batch<'_>, op: &Op) -> Step {
 }
 
 pub(super) fn authored(value: Option<&Value>) -> Step<Option<AuthoredMapping>> {
+    // Joining nothing is said in the stored shape only: a bare `{}` is a slip.
+    if value.is_some_and(|v| {
+        v.get("kind").and_then(Value::as_str) == Some("pin-map")
+            && v.get("pinMap")
+                .and_then(Value::as_object)
+                .is_some_and(Map::is_empty)
+    }) {
+        return Ok(Some(AuthoredMapping::PinMap {
+            pin_map: Map::new(),
+        }));
+    }
     let value = match value {
         Some(Value::Object(stored)) => match (stored.get("kind"), stored.get("pinMap")) {
             (Some(kind), None) if stored.len() == 1 && kind == "by-number" => Some(kind),

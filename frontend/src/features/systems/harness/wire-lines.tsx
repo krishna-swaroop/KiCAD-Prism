@@ -41,28 +41,34 @@ function missingLines(missing: readonly Missing[], from: string): WireLine[] {
   });
 }
 
+/** Says which wires could not be made. */
+export function sayRefused(refused: readonly string[], of: number) {
+  if (!refused.length) return;
+  toast.warning(of > 1 ? `${refused.length} of ${of} not wired` : refused[0], of > 1 ? { description: [...refused.slice(0, 5), ...(refused.length > 5 ? [`+${refused.length - 5}`] : [])].join("\n"), descriptionClassName: "whitespace-pre-line" } : undefined);
+}
+
 /** `Wire` for wires that are missing. */
 export function WireThese({ document, pins, wanted, harness, onApply }: { document: SystemDocument; pins: LinkPins; wanted: readonly { link: string; pin: string }[]; harness?: string; onApply: (ops: Op[]) => void }) {
   return (
     <Button size="xs" variant="outline" onClick={() => {
       const { ops, refused } = wireEach(document, pins, wanted, harness);
       if (ops.length) onApply(ops);
-      if (refused.length) toast.warning(refused.slice(0, 3).join(", "));
+      sayRefused(refused, wanted.length);
     }}>Wire</Button>
   );
 }
 
-export function EndWires({ document, pins, harness, end, wires, missing, canEdit, title = "Wires", onPick, onApply }: {
+export function EndWires({ document, pins, harness, end, wires, missing, canEdit, title = "Wires", onPick, onMissing, onApply }: {
   document: SystemDocument; pins: LinkPins; harness: string; /** The connector they are looked at from. */ end: string; wires: readonly ViewWire[]; missing: readonly Missing[];
-  canEdit: boolean; title?: string; onPick: (wires: string[]) => void; onApply: (ops: Op[]) => void;
+  canEdit: boolean; title?: string; onPick: (wires: string[]) => void; /** Goes to a wire nobody has made. */ onMissing?: (wire: Missing) => void; onApply: (ops: Op[]) => void;
 }) {
   const own = wires.filter((w) => w.a.at === end || w.b.at === end);
   const lines = inOrder([...wireLines(own, end), ...missingLines(missing, end)]);
   if (!lines.length) return null;
   const made = new Set(own.map((w) => w.id));
   return (
-    <Section title={title} count={own.length} action={<SelectAll wires={own} onSelect={onPick} />}>
-      <NetList label="Wires" lines={lines} onPick={(ids) => { const some = ids.filter((id) => made.has(id)); if (some.length) onPick(some); }}
+    <Section title={title} count={lines.length > own.length ? `${own.length} / ${lines.length}` : own.length} action={<SelectAll wires={own} onSelect={onPick} />}>
+      <NetList label="Wires" lines={lines} onPick={(ids) => { const some = ids.filter((id) => made.has(id)); if (some.length) { onPick(some); return; } const open = missing.find((m) => m.id === ids[0]); if (open) onMissing?.(open); }}
         action={(some) => { const open = some.filter((l) => !l.wire); return canEdit && open.length ? <WireThese document={document} pins={pins} harness={harness} wanted={open.map((l) => missing.find((m) => m.id === l.id)!)} onApply={onApply} /> : null; }} />
     </Section>
   );

@@ -20,10 +20,13 @@ WIRE_COLUMNS = (
 )
 CONNECTOR_COLUMNS = (
     "connector", "name", "part", "pin", "pin_name", "net", "status", "wire", "signal", "awg", "color", "stripe", "to", "to_pin",
-    "contact", "seal", "plug",
+    "contact", "seal", "plug", "not_checked",
 )
 MATING_COLUMNS = ("connector", "label", "part", "mates", "mates_part", "mates_harnesses", "saver", "pins")
-BOM_COLUMNS = ("kind", "mpn", "manufacturer", "description", "quantity", "length_mm", "unknown_lengths", "used_on")
+BOM_COLUMNS = ("kind", "mpn", "manufacturer", "description", "quantity", "total_length_mm", "unknown_lengths", "used_on")
+
+#: Which version of what a file is of, on every row: a table that is renamed or pasted still says so.
+ABOUT_COLUMNS = ("system", "harness", "revision", "date", "hidden_boards")
 
 #: How a wire finishes when it takes no cavity.
 LANDS = {"backshell": "Backshell", "open": "Cut back"}
@@ -40,7 +43,8 @@ class HarnessNotFound(errors.NotFound):
 
 
 def harness(view: Mapping[str, Any], harness_id: str) -> Mapping[str, Any]:
-    """The view's harness, with what is on the far half of each patch connector it ``meets``."""
+    """The view's harness, with what is on the far half of each patch connector it ``meets``, and which harness
+    brings each housing it has ``shared``."""
     found = next((h for h in view.get("harnesses") or [] if h["id"] == harness_id), None)
     if found is None:
         raise HarnessNotFound()
@@ -51,7 +55,8 @@ def harness(view: Mapping[str, Any], harness_id: str) -> Mapping[str, Any]:
         if end["kind"] == "patch" and (patch := patches.get(end["patch"])):
             far = patch["harnesses"][1 if end["half"] == "a" else 0]
             meets[end["id"]] = {"part": patch.get("part"), "harnesses": [names[i] for i in far if i != harness_id]}
-    return {**found, "meets": meets}
+    shared = {e["id"]: names.get(e["housingIn"], e["housingIn"]) for e in found["ends"] if e.get("housingIn")}
+    return {**found, "meets": meets, "shared": shared}
 
 
 def number(value: float | None) -> str:
@@ -76,6 +81,7 @@ def wire_rows(h: Mapping[str, Any]) -> list[Row]:
     """One row per wire, in the harness's order."""
     names, called = place_names(h), designators(h)
     pins = {(e["id"], p["number"]): p for e in h["ends"] for p in e["pins"]}
+    guessed = {b["id"] for b in h["bundles"] if b.get("estimated")}
     rows = []
     for w in h["wires"]:
         row: Row = {"wire": w["designator"], "signal": w.get("signal")}
@@ -86,7 +92,7 @@ def wire_rows(h: Mapping[str, Any]) -> list[Row]:
             "awg": w.get("gauge"), "color": w.get("color"), "stripe": w.get("stripe"), "part": w.get("cutFrom"),
             "cable": called.get(w.get("cable") or ""), "core": w.get("core"), "twist": called.get(w.get("twist") or ""),
             "label": w.get("label"), "markers": w.get("markers") or [], "cut_length_mm": w.get("cutMm"),
-            "length_source": SOURCES[w.get("lengthBasis")], "bundles": [called[b] for b in w["route"]],
+            "length_source": "Estimated" if w.get("lengthBasis") == "bundles" and guessed.intersection(w["route"]) else SOURCES[w.get("lengthBasis")], "bundles": [called[b] for b in w["route"]],
             "note": w.get("note"),
         })
     return rows
@@ -103,14 +109,16 @@ def end_rows(h: Mapping[str, Any], end: Mapping[str, Any]) -> list[Row]:
     called = designators(h)
     wires = {w["id"]: w for w in h["wires"]}
 
-    def row(pin: Mapping[str, Any], wire: Mapping[str, Any] | None, land: str = "") -> Row:
+    def row(pin: Mapping[str, Any], wire: Mapping[str, Any] | None, land: str = "", far: Mapping[str, Any] | None = None) -> Row:
         out: Row = {"connector": end["designator"], "name": end.get("name") or end.get("label"), "part": end.get("part"),
                     "pin": land or pin["number"], "pin_name": pin.get("name"), "net": pin.get("net"),
                     "status": "Wired" if land else _status(pin, wire is not None),
-                    "contact": pin.get("contact"), "seal": pin.get("seal"), "plug": pin.get("plug")}
+                    "contact": pin.get("contact"), "seal": pin.get("seal"), "plug": pin.get("plug"),
+                    "not_checked": pin.get("unchecked") or []}
         if wire is not None:
-            here = wire["a"]["at"] == end["id"] and (land or wire["a"].get("cavity") == pin["number"])
-            far = wire["b"] if here else wire["a"]
+            if far is None:
+                here = wire["a"]["at"] == end["id"] and wire["a"].get("cavity") == pin["number"]
+                far = wire["b"] if here else wire["a"]
             out |= {"wire": wire["designator"], "signal": wire.get("signal"), "awg": wire.get("gauge"),
                     "color": wire.get("color"), "stripe": wire.get("stripe"), "to": called[far["at"]], "to_pin": _pin(far)}
         return out
@@ -120,9 +128,9 @@ def end_rows(h: Mapping[str, Any], end: Mapping[str, Any]) -> list[Row]:
         seen.update(pin["wires"])
         rows += [row(pin, wires[w]) for w in pin["wires"]] or [row(pin, None)]
     for wire in h["wires"]:
-        for side in (wire["a"], wire["b"]):
+        for side, other in ((wire["a"], wire["b"]), (wire["b"], wire["a"])):
             if side["at"] == end["id"] and (side.get("land") or (wire["id"] not in seen and not side.get("cavity"))):
-                rows.append(row({"number": ""}, wire, LANDS.get(side.get("land") or "", "Joined")))
+                rows.append(row({"number": ""}, wire, LANDS.get(side.get("land") or "", "Joined"), other))
     return rows
 
 
@@ -146,12 +154,17 @@ def mating_rows(h: Mapping[str, Any]) -> list[Row]:
 
 
 def bom_rows(h: Mapping[str, Any]) -> list[Row]:
-    """The engine's count. ``length_mm`` is what is known; it is empty when none of its lengths is."""
+    """The engine's count, then the housings another harness brings. ``total_length_mm`` is what is known of all of them
+    together; it is empty when none of their lengths is."""
+    called = designators(h) if h.get("shared") else {}
+    parts = {e["id"]: e.get("part") for e in h.get("ends") or []}
     return [{
         "kind": b["kind"], "mpn": b.get("mpn"), "manufacturer": b.get("manufacturer"), "description": b.get("description"),
-        "quantity": b["quantity"], "length_mm": b.get("lengthMm") if b["quantity"] > b["unknownLengths"] else None,
+        "quantity": b["quantity"], "total_length_mm": b.get("lengthMm") if b["quantity"] > b["unknownLengths"] else None,
         "unknown_lengths": b["unknownLengths"], "used_on": b["items"],
-    } for b in h["bom"]]
+    } for b in h["bom"]] + [
+        {"kind": "housing", "mpn": parts[end], "description": f"Shared, comes with {other}", "quantity": 0, "unknown_lengths": 0, "used_on": [called[end]]}
+        for end, other in (h.get("shared") or {}).items()]
 
 
 def system_bom_rows(view: Mapping[str, Any]) -> list[Row]:
@@ -162,18 +175,19 @@ def system_bom_rows(view: Mapping[str, Any]) -> list[Row]:
     return [{**row, "used_on": "; ".join(f"{name}: {items}" if name else items for name, items in uses)} for row, uses in zip(rows, used)]
 
 
-def _cell(value: Any) -> str:
+def _cell(value: Any, column: str = "") -> str:
     if isinstance(value, list):
-        return " ".join(str(v) for v in value)
+        return (" / " if column == "markers" else " ").join(str(v) for v in value)
     return number(value) if isinstance(value, float) else "" if value is None else str(value)
 
 
-def csv_text(columns: Iterable[str], rows: Iterable[Row]) -> str:
-    columns = tuple(columns)
+def csv_text(columns: Iterable[str], rows: Iterable[Row], about: Mapping[str, Any] | None = None) -> str:
+    """``about`` is what every row says of the file, in ``ABOUT_COLUMNS``."""
+    columns = (*columns, *(ABOUT_COLUMNS if about else ()))
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(columns)
-    writer.writerows([_cell(row.get(column)) for column in columns] for row in rows)
+    writer.writerows([_cell(row.get(column), column) for column in columns] for row in ({**row, **(about or {})} for row in rows))
     return out.getvalue()
 
 
@@ -185,6 +199,6 @@ TABLES = {
     "matings.csv": (MATING_COLUMNS, mating_rows),
 }
 
-__all__ = ["BOM_COLUMNS", "CONNECTOR_COLUMNS", "HarnessNotFound", "LANDS", "MATING_COLUMNS", "SOURCES", "TABLES", "WIRE_COLUMNS", "bom_rows",
+__all__ = ["ABOUT_COLUMNS", "BOM_COLUMNS", "CONNECTOR_COLUMNS", "HarnessNotFound", "LANDS", "MATING_COLUMNS", "SOURCES", "TABLES", "WIRE_COLUMNS", "bom_rows",
            "connector_rows", "csv_text", "designators", "end_rows", "harness", "mating_rows", "number", "place_names",
            "system_bom_rows", "wire_rows"]

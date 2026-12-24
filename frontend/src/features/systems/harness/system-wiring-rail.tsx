@@ -17,6 +17,7 @@ import { dropOnto, legsOf, reroute, takeOut, waysOnto, type LinkPins, type Route
 import { linkOf } from "./stretches";
 import { missingIn } from "./missing";
 import { linkTitle } from "./system-wiring";
+import { wiredIn } from "./system-wiring-geometry";
 import { EndWires, WireThese, netTitle } from "./wire-lines";
 
 interface RailProps extends Wired {
@@ -61,7 +62,7 @@ function FreePanel(props: RailProps) {
       <Figure>
         <Progress rows={[
           { label: "Links in harness", done: links.size - free.length, of: links.size, onNext: () => onSelect(free) },
-          { label: "Wires", done: wanted.reduce((n, r) => n + r.done, 0), of: wanted.reduce((n, r) => n + r.strands.length, 0) },
+          { label: "Wires", ...wiredIn(wanted) },
         ]} />
       </Figure>
       {free.length ? (
@@ -212,7 +213,7 @@ function ConnectorPanel(props: RailProps & { id: string }) {
       {ends.map(({ h, end }, i) => <EndParts key={h.id} document={document} view={view} harness={h} end={end} title={`${h.name} · ${end.designator}`} saver={i === 0} canEdit={canEdit} onApply={onApply} />)}
       {ends.map(({ h, end }) => (
         <EndWires key={h.id} document={document} pins={pins} harness={h.id} end={end.id} wires={h.wires} missing={missingIn(document, h, model.runs, pins)} canEdit={canEdit}
-          title={ends.length > 1 ? `Wires · ${h.name}` : "Wires"} onPick={(wires) => onOpen(h.id, wires)} onApply={onApply} />
+          title={ends.length > 1 ? `Wires · ${h.name}` : "Wires"} onPick={(wires) => onOpen(h.id, wires)} onMissing={() => onOpen(h.id, [end.id])} onApply={onApply} />
       ))}
       {ends.length ? null : (
         <Section title="Parts" action={canEdit && !document.savers?.[id] ? <AddMenu label="Add a part" choices={[{ key: "saver", name: "Connector saver" }]} onAdd={() => onApply([fitSaver(id)])} /> : null}>

@@ -12,7 +12,7 @@ import { OutputsMenu, type OutputSource } from "./outputs-menu";
 import { PartsTable } from "./parts-table";
 import type { LinkPins } from "./route";
 import { SystemWiring } from "./system-wiring";
-import { arranged, placeCards, type WiringModel } from "./system-wiring-geometry";
+import { arranged, placeCards, wiredIn, type WiringModel } from "./system-wiring-geometry";
 
 /** Every harness at once: the wiring, with how much of the system is wired, or the parts. */
 export function SystemWiringView({ tab, bom, reading, source, document, model, pins, harnesses, selected, lit, canEdit, fitRequest, reveal, cancelled, onSelect, onOpen, onTab, onNew, onApply, onFit, onHold }: {
@@ -27,21 +27,19 @@ export function SystemWiringView({ tab, bom, reading, source, document, model, p
   const patching = held === cancelled;
   useEffect(() => { onHold(patching); return () => onHold(false); }, [onHold, patching]);
   useHotkeys([{ combo: "p", handler: () => { if (canEdit && tab === "wiring") setHeld(patching ? null : cancelled); } }, ...(tab === "wiring" ? [{ combo: "mod+a", handler: () => onSelect([...new Set(model.runs.map((r) => r.link))]) }] : [])]);
-  let [done, all] = [0, 0];
+  const { done, of: all } = wiredIn(model.runs);
   const free = new Set<string>();
   const unmapped = new Set<string>();
   for (const link of pins.keys()) {
     const runs = model.runs.filter((r) => r.link === link);
     if (!runs.length || runs[0].testOnly) continue;
-    all += runs[0].strands.length;
-    done += runs[0].strands.filter((_, i) => runs.every((r) => r.strands[i].done)).length;
     if (runs.some((r) => !r.harness)) free.add(link);
     if (!runs[0].strands.length && !runs[0].unread) unmapped.add(link);
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <HarnessBar harness={null} harnesses={harnesses} tab={tab} canEdit={canEdit} onOpen={onOpen} onNew={onNew} onTab={onTab}>
-        {tab === "wiring" && all ? <span className={cn("ml-3 shrink-0 whitespace-nowrap text-xs", done === all && !unmapped.size ? "text-success" : "text-muted-foreground")}>{`${done}/${all} wired`}</span> : null}
+        {tab === "wiring" && all ? <span className={cn("ml-3 shrink-0 whitespace-nowrap text-xs", done === all && !unmapped.size ? "text-success" : "text-muted-foreground")}>{`${done}/${all} wires`}</span> : null}
         {tab === "wiring" && free.size ? <Button size="xs" variant="ghost" className="text-warning-text max-[1400px]:hidden" onClick={() => onSelect([...free])}>{`${free.size} without a harness`}</Button> : null}
         {tab === "wiring" && unmapped.size ? <Button size="xs" variant="ghost" className="text-warning-text max-[1240px]:hidden" onClick={() => onSelect([...unmapped])}>{`${unmapped.size} not mapped`}</Button> : null}
         <div className="ml-auto flex items-center gap-1.5">

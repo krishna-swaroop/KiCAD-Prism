@@ -1,8 +1,8 @@
 /** Pins that belong together, as few lines as say everything: one block a net, one line a run of pins that count up on every side. */
 interface PinStop { /** What the pin is on, when that has to be said. */ place?: string; /** Null where nothing is wired. */ pin: string | null }
-export interface NetLine { id: string; net: string; stops: PinStop[]; /** Lines that differ in this are never drawn as one. */ look: string }
+export interface NetLine { id: string; net: string; /** The net with the sheets it is on, where `net` is only its last part: two of one short name stay apart. */ whole?: string; stops: PinStop[]; /** Lines that differ in this are never drawn as one. */ look: string }
 interface NetRun<L extends NetLine> { lines: L[]; stops: { place?: string; text: string | null }[] }
-interface NetBlock<L extends NetLine> { net: string; count: number; runs: NetRun<L>[] }
+interface NetBlock<L extends NetLine> { key: string; net: string; count: number; runs: NetRun<L>[] }
 
 const split = (pin: string) => { const at = pin.search(/\d+$/); return at < 0 ? null : { head: pin.slice(0, at), n: Number(pin.slice(at)), wide: pin.length - at }; };
 /** Whether `q` is the pin after `p`. */
@@ -16,15 +16,16 @@ const spanOf = (first: string | null, last: string | null) => (first === last ||
 export function netBlocks<L extends NetLine>(lines: readonly L[]): NetBlock<L>[] {
   const blocks = new Map<string, L[][]>();
   for (const line of lines) {
-    const runs = blocks.get(line.net) ?? [];
-    blocks.set(line.net, runs);
+    const key = line.whole ?? line.net;
+    const runs = blocks.get(key) ?? [];
+    blocks.set(key, runs);
     const before = runs.at(-1)?.at(-1);
     const on = before && before.look === line.look && before.stops.length === line.stops.length
       && line.stops.every((s, i) => s.place === before.stops[i].place && follows(before.stops[i].pin, s.pin)) && line.stops.some((s) => s.pin !== null);
     if (on) runs.at(-1)!.push(line); else runs.push([line]);
   }
-  return [...blocks].map(([net, runs]) => ({
-    net, count: runs.reduce((n, r) => n + r.length, 0),
+  return [...blocks].map(([key, runs]) => ({
+    key, net: runs[0][0].net, count: runs.reduce((n, r) => n + r.length, 0),
     runs: runs.map((own) => ({ lines: own, stops: own[0].stops.map((s, i) => ({ place: s.place, text: spanOf(s.pin, own.at(-1)!.stops[i].pin) })) })),
   }));
 }

@@ -3,11 +3,12 @@
  *
  * An edit shows at once and is sent in order. It leaves the queue only when the server has stored it, or when
  * the author discards it: a failed save keeps it on screen and says so. Someone else's save in between is read
- * and the edit sent again on top of it.
+ * and the edit sent again on top of it, unless both changed the same thing: then the author says whose stays.
  *
  * Undo puts back only what this author's edit changed, and refuses once someone else has changed it since.
  */
 import { ApiHttpError } from "@/lib/api";
+import { registerModuleCacheReset } from "@/lib/module-caches";
 
 import { addedHarness, applyHarnessOp, applyPatchOp, harnessParts, renumbered, undoHarnessOps, type HarnessChange } from "./harness/edits";
 import { applyPlacingOp, placingParts, undoPlacingOps, unplaced, type PlacingList } from "./placing";
@@ -285,11 +286,10 @@ function renamed(op: Op, names: ReadonlyMap<string, string>): Op {
  * Unsaved edits, ready to send on top of a document someone else has saved: an id they took meanwhile is
  * replaced with a free one, and an item already stored (the answer to its save was lost) is not added twice.
  */
-export function rebase(edits: Op[][], document: SystemDocument): Op[][] {
+export function rebase(edits: Op[][], document: SystemDocument, /** Filled with the ids that had to change. */ names = new Map<string, string>()): Op[][] {
   const used = new Set(usedIds(document));
   const taken = new Set(used);
   for (const op of edits.flat()) if (LIST_OF.has(op.op)) used.add(String(op.id));
-  const names = new Map<string, string>();
   return renumbered(edits.map((ops) => ops.flatMap((op) => {
     const list = LIST_OF.get(op.op);
     const id = String(op.id);
@@ -304,7 +304,32 @@ export function rebase(edits: Op[][], document: SystemDocument): Op[][] {
   })), document);
 }
 
-type Edit = { ops: Op[]; step?: undefined } | { step: "undo" | "redo"; ops?: undefined };
+type Edit = { ops: Op[]; step?: undefined; /** Who changed the same thing meanwhile. */ clash?: string } | { step: "undo" | "redo"; ops?: undefined; clash?: undefined };
+
+/** What of an item a change touched: its fields, or all of it. */
+function touched({ before, after }: Change): string[] | null {
+  const plain = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+  if (!plain(before) || !plain(after)) return null;
+  return Object.keys({ ...before, ...after }).filter((k) => !same(before[k], after[k]));
+}
+
+/** Whether someone else's save changed the very thing this edit changes, to something else. New things never clash: they get another id. */
+export function clashes(mine: Change[], theirs: Change[]): boolean {
+  const other = new Map(theirs.map((c) => [`${c.list}\u0000${c.id}`, c]));
+  return mine.some((c) => {
+    const their = other.get(`${c.list}\u0000${c.id}`);
+    if (!their || c.list === "layout" || c.before === undefined || same(c.after, their.after)) return false;
+    const [a, b] = [touched(c), touched(their)];
+    return !a || !b || a.some((k) => b.includes(k));
+  });
+}
+
+/** Whether an op names one of `ids`. */
+function names(op: Op, ids: ReadonlySet<string>): boolean {
+  const holds = (value: unknown): boolean => (typeof value === "string" ? ids.has(value) || ids.has(value.split("/")[0])
+    : Array.isArray(value) ? value.some(holds) : typeof value === "object" && value !== null ? Object.entries(value).some(([k, v]) => ids.has(k) || ids.has(k.split("/")[0]) || holds(v)) : false);
+  return holds(op);
+}
 
 interface WorkingCopyState {
   /** What to show: the server's record with unsaved edits on top. */
@@ -313,7 +338,11 @@ interface WorkingCopyState {
   contentEtag: string | null;
   saving: boolean;
   /** Why the oldest unsaved edit is not stored; `refused` when sending it again cannot help. */
-  failure: { message: string; refused: boolean } | null;
+  failure: { message: string; refused: boolean; /** Someone else changed the same thing: this author's or theirs stays. */ clash?: boolean } | null;
+  /** How many edits are not stored. */
+  waiting: number;
+  /** Ids this author's new things had, that someone else took first, and what they have now. */
+  renamed: ReadonlyMap<string, string> | null;
   /** Why the last undo or redo did nothing. */
   notice: { message: string } | null;
   canUndo: boolean;
@@ -340,9 +369,10 @@ export class WorkingCopy {
   private busy = false;
   private failure: WorkingCopyState["failure"] = null;
   private notice: WorkingCopyState["notice"] = null;
+  private renamed: WorkingCopyState["renamed"] = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private listeners = new Set<() => void>();
-  private state: WorkingCopyState = { record: null, contentEtag: null, saving: false, failure: null, notice: null, canUndo: false, canRedo: false };
+  private state: WorkingCopyState = { record: null, contentEtag: null, saving: false, failure: null, waiting: 0, renamed: null, notice: null, canUndo: false, canRedo: false };
 
   constructor(readonly id: string, private readonly api: Server = { apply: applyOps, read: readSystem }) {}
 
@@ -363,7 +393,7 @@ export class WorkingCopy {
       this.seenEtags.add(this.server.etag);
       const changed = changesBetween(this.server.document, record.document);
       if (changed.some((c) => c.list !== "layout")) this.contentEtag = record.etag;
-      this.moveOnto(record);
+      this.moveOnto(record, changed);
     } else {
       this.server = record;
       this.contentEtag ??= record.etag;
@@ -372,14 +402,33 @@ export class WorkingCopy {
   }
 
   /** Someone else has saved: the edits still waiting go on top of theirs. */
-  private moveOnto(record: SystemRecord) {
+  private moveOnto(record: SystemRecord, theirs: Change[]) {
+    let shown = this.server!.document;
+    const clash = this.queue.map((e) => {
+      if (!e.ops) return undefined;
+      const before = shown;
+      shown = preview(before, e.ops);
+      return e.clash ?? (clashes(changesBetween(before, shown), theirs) ? record.updatedBy || "Someone else" : undefined);
+    });
     this.server = record;
-    const next = rebase(this.queue.flatMap((e) => (e.ops ? [e.ops] : [])), record.document);
-    this.queue = this.queue.map((e) => (e.ops ? { ops: next.shift()! } : e));
+    const renamed = new Map<string, string>();
+    const next = rebase(this.queue.flatMap((e) => (e.ops ? [e.ops] : [])), record.document, renamed);
+    if (renamed.size) this.renamed = renamed;
+    this.queue = this.queue.map((e, i) => (e.ops ? { ops: next.shift()!, clash: clash[i] } : e));
   }
 
   apply = (ops: Op[]) => this.push({ ops });
-  undo = () => { if (this.state.canUndo) this.push({ step: "undo" }); };
+  undo = () => {
+    if (!this.state.canUndo) return;
+    // What could not be saved is on screen only: undoing it takes it off again.
+    if (this.failure && this.queue.at(-1)?.ops) {
+      this.queue.pop();
+      if (!this.queue.length) { this.failure = null; clearTimeout(this.timer); }
+      this.publish();
+      return;
+    }
+    this.push({ step: "undo" });
+  };
   redo = () => { if (this.state.canRedo) this.push({ step: "redo" }); };
 
   /** Send the kept edits again. */
@@ -388,11 +437,33 @@ export class WorkingCopy {
     void this.run();
   };
 
-  /** Give up the edit that cannot be stored, and send what came after it. */
+  /** Give up the edit that cannot be stored, with those that need what it added, and send the rest. */
   discard = () => {
-    this.queue.shift();
+    const lost = new Set((this.queue.shift()?.ops ?? []).flatMap((op) => (LIST_OF.has(op.op) ? [String(op.id)] : [])));
+    if (lost.size) this.queue = this.queue.filter((e) => {
+      const needs = e.ops?.some((op) => names(op, lost));
+      if (needs) for (const op of e.ops!) if (LIST_OF.has(op.op)) lost.add(String(op.id));
+      return !needs;
+    });
     this.retry();
   };
+
+  /** What was said once has been shown. */
+  shown = () => {
+    if (!this.notice && !this.renamed) return;
+    this.notice = null;
+    this.renamed = null;
+    this.publish();
+  };
+
+  /** Stops for good: whoever made these edits has signed out. */
+  forget() {
+    clearTimeout(this.timer);
+    this.queue = [];
+    this.failure = null;
+    this.server = null;
+    this.publish();
+  }
 
   private push(edit: Edit) {
     this.queue.push(edit);
@@ -417,6 +488,8 @@ export class WorkingCopy {
       contentEtag: this.contentEtag ?? this.server?.etag ?? null,
       saving: this.busy,
       failure: this.failure,
+      waiting: this.queue.length,
+      renamed: this.renamed,
       notice: this.notice,
       canUndo: this.undoable.length + this.queue.filter((e) => e.ops).length > steps.length,
       canRedo: this.redoable.length > 0 && this.queue.length === 0,
@@ -435,7 +508,14 @@ export class WorkingCopy {
   }
 
   private async send(edit: Edit, moreQueued = false) {
-    const server = this.server!;
+    const server = this.server;
+    if (!server) { this.queue = []; return; }
+    if (edit.clash) {
+      // Asked once: sent again, it goes on top of theirs.
+      this.failure = { message: `${edit.clash} changed the same thing`, refused: true, clash: true };
+      edit.clash = undefined;
+      return;
+    }
     const from = edit.step === "redo" ? this.redoable : this.undoable;
     const ops = edit.ops ?? undoOps(server.document, from.at(-1) ?? []);
     if (!ops) {
@@ -463,7 +543,7 @@ export class WorkingCopy {
           const changed = changesBetween(server.document, fresh.document);
           this.seenEtags.add(server.etag);
           if (changed.some((c) => c.list !== "layout")) this.contentEtag = fresh.etag;
-          this.moveOnto(fresh);
+          this.moveOnto(fresh, changed);
           this.publish();
           return;
         } catch (caught) {
@@ -495,9 +575,21 @@ function messageOf(error: unknown): string {
 
 const open = new Map<string, WorkingCopy>();
 
+const warn = (event: BeforeUnloadEvent) => { if (hasUnsaved()) event.preventDefault(); };
+
+/** Drops every working copy: what one person read and did not save is not the next one's. */
+export function forgetWorkingCopies() {
+  for (const copy of open.values()) copy.forget();
+  open.clear();
+  window.removeEventListener("beforeunload", warn);
+}
+registerModuleCacheReset(forgetWorkingCopies);
+
 /** The working copy of a system, kept while the app is open so leaving its page never drops an edit. */
 export function workingCopy(id: string): WorkingCopy {
   let copy = open.get(id);
+  // An edit that could not be saved is lost with the tab from any page, not only the system's own.
+  if (!open.size) window.addEventListener("beforeunload", warn);
   if (!copy) open.set(id, copy = new WorkingCopy(id));
   return copy;
 }

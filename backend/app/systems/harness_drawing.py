@@ -302,12 +302,13 @@ def _write(builder: SheetBuilder, at: Point, lines: Sequence[tuple[str, float, b
 
 def _bundle_words(b: Mapping[str, Any]) -> tuple[list[str], list[str]]:
     """What is written over and under a bundle, longest first; the bundle table always has all of it."""
-    length = f"{number(b['lengthMm'])} mm" if b.get("lengthMm") is not None else "Length unknown"
+    length = f"{'~' if b.get('estimated') else ''}{number(b['lengthMm'])} mm" if b.get("lengthMm") is not None else "Length unknown"
     count = f"{len(b['wires'])} {'wire' if len(b['wires']) == 1 else 'wires'}"
     size = f"dia {number(b['diameterMm'])} mm" if b.get("diameterMm") is not None else ""
     covers = ", ".join(_title_case(c["kind"]) for c in b.get("coverings") or [])
     under = [", ".join(filter(None, words)) for words in ((count, size, covers), (count, size), (count,))]
-    return [f"{b['designator']}  {length}", b["designator"]], [*dict.fromkeys(under), ""]
+    # With no room for both on one line, the length goes under the name.
+    return [f"{b['designator']}  {length}", b["designator"]], [*dict.fromkeys(under), length]
 
 
 def _along(builder: SheetBuilder, a: Point, b: Point, half: float, words: tuple[list[str], list[str]], room: float, warn: bool) -> None:
@@ -319,6 +320,12 @@ def _along(builder: SheetBuilder, a: Point, b: Point, half: float, words: tuple[
                                              (words[1], 2.1, False, half + 2.8, MUTED)):
         fitting = [w for w in choices if text_width(_text(w, "sans", bold), size, bold=bold) <= room]
         value = _text(fitting[0] if fitting else choices[-1], "sans", bold)
+        if choices is words[0]:
+            short = value == _text(choices[-1], "sans", bold)
+        elif short:
+            value = _text(choices[-1], "sans", bold)
+        elif not fitting:
+            value = ""
         if value:
             builder.text(middle[0] - math.sin(turn) * off, middle[1] + math.cos(turn) * off, value, size=size, bold=bold,
                          anchor="middle", rotation=angle, colour=colour)
@@ -332,6 +339,10 @@ def _notes(h: Mapping[str, Any], scaled: bool) -> list[str]:
         out.append(f"Not in proportion, having no length: {', '.join(unknown)}.")
     if any(b.get("lengthMm") is None for b in h["bundles"]) or any(w.get("cutMm") is None for w in h["wires"]):
         out.append("Some lengths are unknown. Do not cut wire from this drawing until they are given.")
+    if any(b.get("estimated") for b in h["bundles"]):
+        out.append("Lengths marked ~ are estimates nobody has measured.")
+    if any(p.get("unchecked") for e in h["ends"] for p in e["pins"]):
+        out.append("Contacts and seals marked * are not checked against their wire.")
     if given.get("endAllowanceMm"):
         out.append(f"Cut lengths taken from bundles include {number(given['endAllowanceMm'])} mm at each end.")
     if given.get("bendRatio"):
@@ -470,7 +481,7 @@ def _connector_tables(h: Mapping[str, Any]) -> list[Table]:
         # The cavities before and after a wire's own row say nothing new, so each is named once.
         printed = [(r["pin"] if r["pin"] != p.get("pin") else "", r.get("signal") or r["net"] or "", r.get("wire") or r["status"],
                     r.get("awg"), _color(r), f"{r['to']} {r['to_pin']}".strip() if r.get("to") else "",
-                    r["contact"], r["seal"], r["plug"]) for p, r in zip([{}, *rows], rows)]
+                    *(r[k] and r[k] + ("*" if k in r["not_checked"] else "") for k in ("contact", "seal")), r["plug"]) for p, r in zip([{}, *rows], rows)]
         fitted = [" ".join(filter(None, (_title_case(a["kind"]), a.get("part")))) for a in end.get("accessories") or []]
         name = names[end["id"]] or _title_case(end["kind"])
         title = "  ".join(filter(None, (end["designator"], name, end.get("part") or "No housing chosen", *fitted)))
@@ -506,6 +517,8 @@ def _wire_table(h: Mapping[str, Any]) -> Table:
 def _length_source(bundle: Mapping[str, Any]) -> str:
     if bundle.get("lengthMm") is None:
         return ""
+    if bundle.get("estimated"):
+        return "Estimated"
     measured = bundle.get("measured")
     return outputs.TOOLS.get(measured["tool"], measured["tool"]) if measured else "Typed"
 
@@ -539,11 +552,11 @@ def _mating_table(h: Mapping[str, Any]) -> list[Table]:
 def _bom_table(h: Mapping[str, Any]) -> list[Table]:
     def length(r: Mapping[str, Any]) -> str:
         unknown = f"{r['unknown_lengths']} unknown" if r["unknown_lengths"] else ""
-        return " + ".join(filter(None, (number(r["length_mm"]), unknown)))
+        return " + ".join(filter(None, (number(r.get("total_length_mm")), unknown)))
 
-    rows = [(_title_case(r["kind"]), r["mpn"] or "Not chosen", r["manufacturer"], r["description"], r["quantity"], length(r), " ".join(r["used_on"]))
+    rows = [(_title_case(r["kind"]), r["mpn"] or ("" if r["quantity"] == 0 else "Not chosen"), r.get("manufacturer"), r["description"], r["quantity"], length(r), " ".join(r["used_on"]))
             for r in outputs.bom_rows(h)]
-    return [_table("BILL OF MATERIALS", (("ITEM", 24), ("MPN", 44), ("MANUFACTURER", 34), ("DESCRIPTION", 40), ("QTY", 12), ("LENGTH MM", 28),
+    return [_table("BILL OF MATERIALS", (("ITEM", 24), ("MPN", 44), ("MANUFACTURER", 34), ("DESCRIPTION", 40), ("QTY", 12), ("TOTAL LENGTH MM", 28),
                                          ("USED ON", 70)), rows)] if rows else []
 
 

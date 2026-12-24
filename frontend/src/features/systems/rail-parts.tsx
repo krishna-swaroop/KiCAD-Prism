@@ -3,7 +3,7 @@
 import { Fragment, useState, type ReactNode } from "react";
 import {
   ArrowRightFromLine, Box, Boxes, Cable, Check, ChevronRight, CircleAlert, CircleDot, CircuitBoard, Component, Cpu, FileBox, GitFork, Group, Layers, Link2, Merge, Network, Plug, Plus, Spline, Trash2,
-  TriangleAlert, Unplug, X, type LucideIcon,
+  TriangleAlert, Unplug, type LucideIcon,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 
 import type { ViewFinding } from "./api";
 
-export function Section({ title, count, action, children }: { title?: ReactNode; /** How many are in it. */ count?: number; /** Sits at the right of the title. */ action?: ReactNode; children?: ReactNode }) {
+export function Section({ title, count, action, children }: { title?: ReactNode; /** How many are in it. */ count?: number | string; /** Sits at the right of the title. */ action?: ReactNode; children?: ReactNode }) {
   return (
     <section className="space-y-1 border-b px-4 py-3 last:border-b-0">
       {title ? (
@@ -79,7 +79,7 @@ export function Head({ type, name, of, mark, note, action, onDelete, deleteLabel
         {onDelete ? (
           <Button size="icon-sm" variant="ghost" className="text-muted-foreground hover:text-destructive" title={deleteLabel} aria-label={deleteLabel} onClick={onDelete}><Trash2 /></Button>
         ) : null}
-        {onTakeOut ? <Button size="icon-sm" variant="ghost" className="text-muted-foreground" title="Take out of harness" aria-label="Take out of harness" onClick={onTakeOut}><X /></Button> : null}
+        {onTakeOut ? <Button size="xs" variant="outline" title="Take out of harness" onClick={onTakeOut}>Take out</Button> : null}
       </div>
     </header>
   );

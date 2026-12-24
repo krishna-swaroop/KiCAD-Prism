@@ -130,6 +130,7 @@ export function applyPinList(connectors: TypedConnector[], current: string | nul
       const now = said.get(p.number);
       return now ? { ...typed(p.number, now.name, now.noConnect || p.noConnect), ...(p.joined ? { joined: p.joined } : {}) } : p;
     }) : [...said].map(([number, now]) => typed(number, now.name, now.noConnect));
+    if (there >= 0 && !names && next[there].pins) problems.push(`${name}: ${before.length} ${before.length === 1 ? "pin" : "pins"} replaced by ${own.length}`);
     if (there >= 0) next[there] = { ...next[there], pinCount: own.length, pins: own };
     else next.push({ name, pinCount: own.length, pins: own });
   }
@@ -166,6 +167,7 @@ export function usedPins(document: SystemDocument, id: string): Map<string, Set<
     if (c.b.occ === id) add(c.b.conn, Object.values(map));
   }
   for (const s of document.subports ?? []) if (s.occ === id) add(s.conn, s.pins);
+  for (const x of document.exports ?? []) if (x.end.occ === id) add(x.end.conn, []);
   for (const h of document.harnesses ?? []) for (const e of h.ends ?? []) if (e.occ === id && e.conn) {
     add(e.conn, (h.wires ?? []).flatMap((w) => [w.a, w.b]).flatMap((x) => (x.at === e.id && x.cavity ? [x.cavity] : [])));
   }

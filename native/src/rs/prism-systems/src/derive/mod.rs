@@ -303,6 +303,11 @@ fn pin_pcb_mismatch(p: &crate::connector::Pin) -> Option<String> {
     Some(format!("pin {} ({sch_name} vs PCB {pcb_name})", p.number))
 }
 
+/// A connector as the page selects it.
+pub(crate) fn place_id(occ: &str, conn: &Connector) -> String {
+    format!("{occ}/{}", conn.name)
+}
+
 fn check_board_connector(
     cx: &Context<'_>,
     occ: &str,
@@ -317,13 +322,14 @@ fn check_board_connector(
     }
     let subject = format!("{occ}/{}", token(conn_name));
     let label = format!("{} {conn_name}", cx.name(occ));
+    let place = place_id(occ, conn);
     if conn.dnp {
         findings.add(
             "conn.dnp-used",
             Severity::Error,
             &subject,
             format!("{label} is marked Do-Not-Populate (DNP) on the board"),
-            [occ],
+            [occ, &place],
         );
     }
     let ambiguous: Vec<String> = conn
@@ -340,7 +346,7 @@ fn check_board_connector(
                 "{label}: ambiguous schematic nets on pin {}",
                 listed(&ambiguous)
             ),
-            [occ],
+            [occ, &place],
             &ambiguous,
         );
     }
@@ -353,7 +359,7 @@ fn check_board_connector(
                 "{label}: schematic and PCB nets disagree on {}",
                 listed(&mismatched)
             ),
-            [occ],
+            [occ, &place],
             &mismatched,
         );
     }
@@ -430,12 +436,17 @@ fn occurrence(
             "change.available",
             Severity::Info,
             &format!("{id}:{}", token(&to)),
-            format!(
-                "{}: {field} {} → {} is ready for review",
-                occ.name,
-                prefix(&from, 12),
-                prefix(&to, 12)
-            ),
+            if field == "revisionId" {
+                // A catalog version is known by an id nobody reads.
+                format!("{}: a newer catalog version is ready for review", occ.name)
+            } else {
+                format!(
+                    "{}: {field} {} → {} is ready for review",
+                    occ.name,
+                    prefix(&from, 12),
+                    prefix(&to, 12)
+                )
+            },
             [id],
         );
     }

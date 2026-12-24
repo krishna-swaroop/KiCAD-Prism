@@ -8,7 +8,7 @@ import { trunksOf } from "./trunks";
 import { loom, stack } from "./loom";
 import { landing, layoutDraft, planned } from "./layout-edit";
 import { facings, joined, places, startOps, unrouted } from "./layout-model";
-import { deleteOps, groupOps, insertOps, netsDiffer, parsePoint, refusal } from "./model";
+import { deleteOps, groupOps, insertOps, netsDiffer, parsePoint, readNumber, refusal, ungroupOps } from "./model";
 import { pasteRows } from "./table-edits";
 
 const cav = (at: string, cavity: string) => ({ at, cavity });
@@ -227,4 +227,41 @@ it("finds what is under the cursor", () => {
   expect(landing(places(FOUR, h), h, { x: 200, y: 105 }, 10)).toEqual({ bundle: "b3", at: { x: 200, y: 100 } });
   expect(landing(places(FOUR, h), h, { x: 395, y: 195 }, 10)).toEqual({ place: "c4" });
   expect(landing(places(FOUR, h), h, { x: 200, y: 300 }, 10)).toEqual({ board: { x: 200, y: 300 } });
+});
+
+it("lets go of a length typed for a whole wire when a splice cuts it, and carries its note on", () => {
+  const typed = preview(BASE, [{ op: "set-harness-items", harness: "h1", list: "wires", ids: ["w1"], set: { lengthMm: 400, note: "Keep clear" } }]);
+  const h = after(insertOps(typed, shown(typed), "splice", [shown(typed).wires[0]]).ops, typed);
+  expect(h.wires.map((w) => w.lengthMm)).toEqual([undefined, undefined, undefined]);
+  expect([h.wires[0].note, h.wires[2].note]).toEqual(["Keep clear", "Keep clear"]);
+});
+
+it("takes a cable's shield with it, and a cable or twist with nothing left to hold", () => {
+  const h = shown(BASE);
+  const cable = groupOps(BASE, h, "cable", h.wires);
+  const made = preview(BASE, [...("ops" in cable ? cable.ops : []), add("wires", [{ a: { at: "c1", land: "backshell" }, b: { at: "c2", land: "backshell" }, cable: "cb1", core: "S" }])]);
+  const gone = deleteOps(shown(made), ["cb1"]);
+  expect(lines(after("ops" in gone ? gone.ops : [], made))).toEqual(lines(h));
+  const cores = deleteOps(shown(made), ["w1", "w2"]);
+  const left = after("ops" in cores ? cores.ops : [], made);
+  expect([left.wires.length, left.cables.length]).toEqual([0, 0]);
+
+  const twist = groupOps(BASE, h, "twist", h.wires);
+  const pair = preview(BASE, "ops" in twist ? twist.ops : []);
+  const one = after(ungroupOps(shown(pair), "twist", ["w1"]), pair);
+  expect([one.cables.length, one.wires.map((w) => w.twist)]).toEqual([0, [undefined, undefined]]);
+});
+
+it("reads a number with its unit or a decimal comma", () => {
+  expect(["120", "120 mm", "12,5", "1,500", "24 AWG", "abc", ""].map((t) => readNumber(t, /awg/i.test(t) ? "AWG" : "mm"))).toEqual([120, 120, 12.5, null, 24, null, null]);
+});
+
+it("marks the lengths a cut or a gathering guessed, and drops where the whole was measured", () => {
+  const measured = preview(BASE, [add("bundles", [{ a: "c1", b: "c2", lengthMm: 500, measured: { tool: "solidcraft", design: "Deck" } }])]);
+  const plan = planned(measured, shown(measured), (d) => d.branch({ bundle: "b1", at: { x: 0, y: 0 } }));
+  const cut = after("ops" in plan ? plan.ops : [], measured);
+  expect(cut.bundles.reduce((n, b) => n + b.lengthMm!, 0)).toBe(500);
+  expect(cut.bundles.map((b) => [b.estimated, b.measured])).toEqual([[true, undefined], [true, undefined]]);
+  const typed = after([{ op: "set-harness-items", harness: "h1", list: "bundles", ids: ["b1"], set: { lengthMm: 90 } }], preview(measured, "ops" in plan ? plan.ops : []));
+  expect(typed.bundles[0].estimated).toBeUndefined();
 });

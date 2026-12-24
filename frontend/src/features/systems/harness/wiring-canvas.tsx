@@ -16,7 +16,7 @@ import { destinations, pinOptions, pinsOf, placeCode, placeName, placeOptions } 
 import { CARD, HEAD, PART, ROW, TABLE, curve, path, wiringGeometry, type Card, type Part, type Point, type Port, type WiringGeometry } from "./geometry";
 import {
   pinText,
-  WIRE_COLOURS, designator, endTitle, leaf, netAt, netsDiffer, pinOf, pointKey, pointName, refusal, samePoint, unconnected, wiresAt, type Refusal,
+  WIRE_COLOURS, designator, endTitle, leaf, netAt, netsDiffer, pinOf, pointKey, pointName, refusal, refusalBetween, samePoint, unconnected, wiresAt, type Refusal,
 } from "./model";
 import type { Missing } from "./missing";
 import { PickList } from "./pick-list";
@@ -179,7 +179,7 @@ function EndCard({ card, harness, selected, pin, from, moving, faded, canEdit, p
       <g data-item={end.id} data-handle className="cursor-grab">
         <rect x={x} y={y} width={CARD} height={card.h} rx={6} className={cn("fill-card", selected ? "stroke-primary" : "stroke-border")} strokeWidth={selected ? 2 : 1} />
         <text x={x + 10} y={y + 17} fontSize={12} className="select-none fill-foreground font-semibold">
-          {end.designator}<tspan dx={6} className="font-normal">{clip(endTitle(end), 26)}</tspan>
+          {end.designator}<tspan dx={6} className="font-normal">{shortened(endTitle(end), 46)}</tspan>
         </text>
         <text x={x + 10} y={y + 32} fontSize={10} className={cn("select-none", end.part ? "fill-muted-foreground" : "fill-warning-text")}>{clip(housing, 36)}</text>
         <line x1={x} x2={x + CARD} y1={y + HEAD - 20} y2={y + HEAD - 20} className="stroke-border" />
@@ -311,14 +311,22 @@ export function WiringCanvas(props: WiringCanvasProps) {
   const { document, harness, missing, selected, pin, lit, canEdit, cancelled, onHold } = props;
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [drag, setDrag] = useState<{ value: Drag; epoch: number } | null>(null);
-  const [refused, setRefused] = useState<{ apply: (extra: { shared?: true; note?: string }) => void; why: Refusal; left: number; top: number; epoch: number } | null>(null);
+  const [refused, setRefused] = useState<{ apply: (extra: { shared?: true; note?: string }) => void; from: WireEnd; to: WireEnd; moving: string[]; why: Refusal; left: number; top: number; epoch: number } | null>(null);
   const [cell, setCell] = useState<{ from: WireEnd; name: "to" | "cavity"; epoch: number } | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [note, setNote] = useState("");
   const live = drag?.epoch === cancelled ? drag.value : null;
-  const blocked = refused?.epoch === cancelled ? refused : null;
+  // An undo, or someone else, may have cleared what was in the way.
+  const blocked = refused?.epoch === cancelled && refusalBetween(harness, refused.from, refused.to, refused.moving)?.message === refused.why.message ? refused : null;
   const holding = blocked !== null;
   useEffect(() => { onHold(holding); return () => onHold(false); }, [onHold, holding]);
+  // It goes with the next press anywhere else.
+  useEffect(() => {
+    if (!holding) return;
+    const away = (event: PointerEvent) => { if (!(event.target as Element).closest("[data-refused]")) setRefused(null); };
+    window.addEventListener("pointerdown", away, true);
+    return () => window.removeEventListener("pointerdown", away, true);
+  }, [holding]);
 
   const placed = useMemo(() => {
     if (live?.kind !== "item" || !live.moved) return document;
@@ -404,12 +412,12 @@ export function WiringCanvas(props: WiringCanvasProps) {
     if (live.kind === "item" && live.moved) return props.onPlace(live.id, live.at);
     if (live.kind === "wire" && live.moved) {
       if (!live.over) return;
-      const why = refusal(harness, live.from, live.over, live.moving);
+      const why = refusalBetween(harness, live.from, live.over, live.moving);
       const box = host.current!.getBoundingClientRect();
       if (why) {
         setNote("");
         const { from: start, over, moving: wires } = live;
-        setRefused({ apply: (extra) => (wires.length ? props.onMoveWires(start, over, extra) : props.onWire(start, over, extra)), why, left: event.clientX - box.left, top: event.clientY - box.top, epoch: cancelled });
+        setRefused({ apply: (extra) => (wires.length ? props.onMoveWires(start, over, extra) : props.onWire(start, over, extra)), from: start, to: over, moving: wires, why, left: event.clientX - box.left, top: event.clientY - box.top, epoch: cancelled });
       } else {
         keepOpen(live.from.at, live.over.at);
         if (live.moving.length) props.onMoveWires(live.from, live.over); else props.onWire(live.from, live.over);
@@ -460,14 +468,14 @@ export function WiringCanvas(props: WiringCanvasProps) {
       if (now) props.onRetarget(now.wire.id, now.side, to, extra); else props.onWire(from, to, extra);
     };
     const kept = now && samePoint(now.to, to);
-    const why = kept ? null : refusal(harness, from, to, now ? [now.wire.id] : []) ?? (now ? null : refusal(harness, to, from));
+    const why = kept ? null : refusalBetween(harness, from, to, now ? [now.wire.id] : []);
     const next = byKey && !why ? below() : null;
     // Down the column: the next pin most often goes to the same connector.
     edit(next, "cavity", next && !destinations(harness, next).length ? to.at : undefined);
     if (next && pinsOf(harness, to.at) === null) edit(next);
     if (why) {
       setNote("");
-      setRefused({ apply, why, left: (card.x + TABLE.to.x - camera.cx) * camera.zoom + size.w / 2, top: (card.rows[row].y - camera.cy) * camera.zoom + size.h / 2, epoch: cancelled });
+      setRefused({ apply, from, to, moving: now ? [now.wire.id] : [], why, left: (card.x + TABLE.to.x - camera.cx) * camera.zoom + size.w / 2, top: (card.rows[row].y - camera.cy) * camera.zoom + size.h / 2, epoch: cancelled });
     } else if (!kept) apply();
   };
 
@@ -477,7 +485,7 @@ export function WiringCanvas(props: WiringCanvasProps) {
   const ghost = live?.kind === "wire" && live.moved ? live : null;
   const start = ghost && (g.ports.get(pointKey(ghost.from)) ?? null);
   const ends = ghost?.over && g.ports.get(pointKey(ghost.over));
-  const why = ghost?.over ? refusal(harness, ghost.from, ghost.over, ghost.moving) : null;
+  const why = ghost?.over ? refusalBetween(harness, ghost.from, ghost.over, ghost.moving) : null;
   const differs = ghost?.over && !why && netsDiffer(harness, ghost.from, ghost.over);
   // Moving wires keep their far ends, so the curve runs from there.
   const anchors = ghost?.moving.length
@@ -539,10 +547,10 @@ export function WiringCanvas(props: WiringCanvasProps) {
         </PickList>
       ) : null}
       {blocked ? (
-        <div data-overlay role="alert" className="absolute z-10 flex items-center gap-2 rounded-md border bg-popover px-2.5 py-1.5 text-xs shadow-md"
+        <div data-overlay data-refused role="alert" className="absolute z-10 flex items-center gap-2 rounded-md border bg-popover px-2.5 py-1.5 text-xs shadow-md"
           style={{ left: Math.max(8, Math.min(blocked.left + 10, (host.current?.clientWidth ?? 600) - 360)), top: blocked.top + 10 }}>
-          <span className="text-destructive">{blocked.why.message}</span>
-          {blocked.why.fix === "share" ? <Button size="xs" variant="outline" onClick={() => override({ shared: true })}>Share pin</Button> : null}
+          <span>{blocked.why.message}</span>
+          {blocked.why.fix === "share" ? <Button ref={focusSoon} size="xs" variant="outline" onClick={() => override({ shared: true })}>Share pin</Button> : null}
           {blocked.why.fix === "note" ? (
             <Input ref={focusSoon} className="h-6 w-44" aria-label="Reason" placeholder="Reason" value={note} maxLength={500} onChange={(event) => setNote(event.target.value)}
               onKeyDown={(event) => {

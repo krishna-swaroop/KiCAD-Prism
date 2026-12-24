@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { SystemDocument, SystemView, ViewConnector, ViewOccurrence } from "../api";
 import { fitView } from "../use-system";
-import { sheetGeometry, type Point, type Port } from "./geometry";
+import { itemAt, nameAt, sheetGeometry, type Point, type Port } from "./geometry";
 import { routeAll, type Box } from "./router";
 import { clearSpot, connectorOf, refusal } from "./rules";
 
@@ -137,5 +137,30 @@ describe("placing", () => {
     expect(connectorOf("a/J1")).toEqual({ occ: "a", conn: "J1" });
     expect(connectorOf("sug:a/J1:b/J1")).toBeNull();
     expect(connectorOf("m1")).toBeNull();
+  });
+});
+
+describe("a connector the board no longer has", () => {
+  const gone = { id: "l2", kind: "link", a: { occ: "a", conn: "J9" }, b: { occ: "b", conn: "J2" } };
+  const document = doc([gone]);
+  const view = fitView({ occurrences, connections: [], suggestions: [], subportSuggestions: [],
+    findings: [{ key: "k", code: "c", severity: "error", message: "l2: J9 is missing", items: ["l2"], accepted: null }] } as unknown as SystemView, document);
+  const geometry = sheetGeometry(document, view);
+
+  it("keeps its link on the sheet, with the connector named on the block", () => {
+    expect(geometry.wires.map((w) => w.id)).toEqual(["l2"]);
+    expect(geometry.missing).toMatchObject([{ occ: "a", conn: "J9" }]);
+  });
+
+  it("is what a press on its arrow takes", () => {
+    const [marker] = geometry.markers;
+    expect(marker.about).toEqual(["L2: J9 is missing"]);
+    expect(itemAt(geometry, { x: marker.at.x + 1.5, y: marker.at.y - 1.5 })).toBe("l2");
+  });
+
+  it("takes a connector by its name inside the block", () => {
+    const { pins: [pin], x, w } = geometry.items[0];
+    expect(nameAt(geometry, { x: (pin.side === "right" ? x + w - 1 : x + 1), y: pin.end.y })?.conn).toBe(pin.conn);
+    expect(nameAt(geometry, { x: x + w / 2, y: geometry.items[0].y + 0.2 })).toBeNull();
   });
 });

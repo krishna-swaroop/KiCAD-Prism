@@ -133,3 +133,24 @@ it("stays on the free pins when the first pair is joined", () => {
   rerender(panel(base));
   expect(screen.getByRole("tab", { name: "Free" }).getAttribute("aria-selected")).toBe("true");
 });
+
+it("joins picked pins as the lists show them, whatever order they were clicked in", () => {
+  const { onMap, a, b } = show();
+  fireEvent.click(a.getByText("RX"));
+  fireEvent.click(a.getByText("TX"), { ctrlKey: true });
+  fireEvent.click(b.getByText("UART_IN"));
+  fireEvent.click(b.getByText("TX"), { ctrlKey: true });
+  fireEvent.click(screen.getByRole("button", { name: "Join 2 to 2" }));
+  expect(onMap).toHaveBeenCalledWith(map({ 1: "9", 2: "7", 3: "8" }));
+});
+
+it("keeps two nets of one short name apart, and lets a mate join nothing", () => {
+  const pins = [{ a: pin("1", "/P1/SDA"), b: pin("1", "/X/SDA"), net: "n" }, { a: pin("2", "/P2/SDA"), b: pin("2", "/Y/SDA"), net: "m" }];
+  const onMap = vi.fn();
+  render(<PinMap connection={{ ...base, kind: "mate", pins, unpaired: [], proposed: [] }} names={{ a: "A J1", b: "B J2" }} canEdit onMap={onMap} />);
+  expect(screen.getAllByRole("button", { name: /Separate/ })).toHaveLength(2);
+  cleanup();
+  render(<PinMap connection={{ ...base, kind: "mate", pins: pins.slice(0, 1), unpaired: [], proposed: [] }} names={{ a: "A J1", b: "B J2" }} canEdit onMap={onMap} />);
+  fireEvent.click(screen.getByRole("button", { name: /Separate/ }));
+  expect(onMap).toHaveBeenCalledWith(map({}));
+});

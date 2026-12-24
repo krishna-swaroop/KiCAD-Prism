@@ -45,13 +45,17 @@ fn diff(path: &str, actual: &Value, expected: &Value) -> Option<String> {
 /// `conn.part-unresolved` is grouped per MPN, and `mate.net-name-differs` and `mate.one-side-unconnected` per mate (`tests/net_names.rs`). The new fields are dropped when
 /// null; where either side has a regrouped finding, those findings and the counts they feed
 /// are left out of both sides. Everything else must still match the record.
-const REGROUPED: [&str; 5] = [
+const REGROUPED: [&str; 8] = [
     "conn.part-unresolved",
     "mate.net-name-differs",
     "mate.one-side-unconnected",
     // V5: names that are crossed, not only different, and a mate that joins nothing.
     "mate.names-crossed",
     JOINS_NOTHING,
+    // Reworded, and saying which connector it is about (`tests/uncatalogued.rs`).
+    "conn.datum-missing",
+    "mate.conn-reused",
+    "change.available",
 ];
 
 const JOINS_NOTHING: &str = "no pins are joined";

@@ -24,3 +24,19 @@ it("puts what is electrically wrong first, on its own too, and hands over the pi
   fireEvent.click(screen.getByText("Different voltages joined"));
   expect(onShow).toHaveBeenCalledWith(["a", "a/J1/1", "b"]);
 });
+
+it("lets an error be accepted, and says who accepted what", () => {
+  const onApply = vi.fn();
+  render(<ProblemsPanel of="Main" canEdit onShow={vi.fn()} onApply={onApply} findings={[
+    { ...finding("mate.conn-reused", "J1 is used by M1, M2", ["a"]), severity: "error" },
+    { ...finding("electrical.voltage", "Different voltages joined", ["a"]), accepted: { note: "Bench only", by: "Ana", at: "2026-12-03T10:00:00Z" } },
+  ]} />);
+  expect(screen.getByText("Main")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /1 ?error/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Reason" }), { target: { value: "Known" } });
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Reason" }), { key: "Enter" });
+  expect(onApply).toHaveBeenCalledWith([{ op: "accept-finding", key: "mate.conn-reused:x", note: "Known" }]);
+  fireEvent.click(screen.getByRole("button", { name: "1 accepted" }));
+  expect(screen.getByText(/^Bench only · Ana · /)).toBeTruthy();
+});

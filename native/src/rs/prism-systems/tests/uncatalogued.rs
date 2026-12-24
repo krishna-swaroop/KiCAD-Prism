@@ -45,7 +45,7 @@ fn a_named_end_is_a_connector_even_when_not_detected() {
     assert_eq!(unresolved[0]["message"], "BASE J1 has no MPN");
     assert_eq!(unresolved[0]["severity"], "warning");
     assert_eq!(unresolved[0]["action"], Value::Null);
-    assert_eq!(unresolved[0]["items"], json!(["base", "m1"]));
+    assert_eq!(unresolved[0]["items"], json!(["base", "base/J1", "m1"]));
 }
 
 #[test]
@@ -75,7 +75,7 @@ fn an_unused_uncatalogued_board_connector_is_info() {
     assert_eq!(unresolved.len(), 1, "{unresolved:?}");
     assert_eq!(unresolved[0]["severity"], "info");
     assert_eq!(unresolved[0]["key"], "conn.part-unresolved:mpn:xyz-1");
-    assert_eq!(unresolved[0]["items"], json!(["base"]));
+    assert_eq!(unresolved[0]["items"], json!(["base", "base/J1"]));
 }
 
 #[test]
@@ -258,4 +258,55 @@ fn pins_without_a_partner_are_listed_per_side() {
     if full["connections"][0]["status"] == "mapped" {
         assert_eq!(full["connections"][0]["unpaired"], json!([]));
     }
+}
+
+#[test]
+fn a_connector_used_twice_names_what_uses_it_as_people_do() {
+    let (doc, sources, _) = case("reused-and-missing");
+    let view = view(&doc, &sources);
+    let found = findings(&view, "mate.conn-reused");
+    assert_eq!(found[0]["message"], "BASE J1 is used by M1, M2");
+}
+
+#[test]
+fn boards_connectors_nothing_is_on_share_one_note() {
+    let part = |name: &str| {
+        json!({ "reference": name, "portKey": format!("/{name}"), "libId": "Connector:C",
+                "pins": [{ "pad": "1", "nets": ["A"], "pinTypes": ["passive"] }] })
+    };
+    let doc = json!({ "occurrences": [
+        { "id": "base", "name": "BASE", "kind": "board", "source": { "projectId": "base", "commit": "c" } },
+    ] });
+    let sources = serde_json::from_value(json!({ "boards": { "base@c": { "status": "ready",
+        "systemInterface": { "components": [part("J1"), part("J99")] },
+        "occurrences": { "symbols": [] } } } }))
+    .unwrap();
+    let view = view(&doc, &sources);
+    let found = findings(&view, "conn.part-unresolved");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["severity"], "info");
+    assert_eq!(found[0]["key"], "conn.part-unresolved:base");
+    assert_eq!(found[0]["message"], "BASE: J1, J99 have no MPN");
+}
+
+#[test]
+fn a_mate_can_say_that_it_joins_nothing() {
+    let (doc, sources, _) = case("unpaired");
+    let none = json!({ "kind": "pin-map", "pinMap": {} });
+    let doc = with_ops(
+        &doc,
+        json!([{"op": "set-mapping", "id": "m1", "mapping": none}]),
+    )
+    .unwrap();
+    assert_eq!(doc["connections"][0]["mapping"], none);
+    let view = view(&doc, &sources);
+    assert_eq!(view["connections"][0]["pins"], json!([]));
+    assert_eq!(findings(&view, "mate.unmapped-pins").len(), 1);
+    assert!(
+        with_ops(
+            &doc,
+            json!([{"op": "set-mapping", "id": "m1", "mapping": {}}])
+        )
+        .is_err()
+    );
 }

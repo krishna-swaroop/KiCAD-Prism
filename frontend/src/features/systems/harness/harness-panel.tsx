@@ -1,18 +1,18 @@
 /** A harness in the side panel: its links, its connectors with their housings, its bundles with their lengths, its wire defaults. */
 import { useMemo } from "react";
 import { Maximize2, X } from "lucide-react";
-import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 
 import { connectionName, type HarnessCad, type Op, type Stretch, type SystemDocument, type SystemView, type ViewBundle, type ViewEnd, type ViewHarness } from "../api";
 import { Figure, Progress } from "../rail-figures";
 import { AddMenu, Between, Head, Issues, Item, Section, State, Title } from "../rail-parts";
-import { setItems, designator, endTitle } from "./model";
+import { setItems, designator, endTitle, unsure } from "./model";
 import { NumberField, PartField, useAdded } from "./fields";
 import { wireOps, type LinkPins } from "./route";
 import { endsOf, freeStretches, linkOf, sameStretch, stretchKey, stretchName } from "./stretches";
 import type { Run, WiringModel } from "./system-wiring-geometry";
+import { sayRefused } from "./wire-lines";
 
 export interface Wired { document: SystemDocument; view: SystemView; model: WiringModel; pins: LinkPins; canEdit: boolean; onApply: (ops: Op[]) => void }
 
@@ -36,7 +36,7 @@ export function harnessState(harness: ViewHarness | undefined, runs: Run[]): str
   const open = runs.reduce((n, r) => n + r.strands.length - r.done, 0);
   if (open) return `${open} not wired`;
   if (harness.ends.some((e) => housed(e) && !e.part)) return "No housing";
-  return harness.bundles.some((b) => b.lengthMm === undefined) ? "No length" : undefined;
+  return harness.bundles.some((b) => b.lengthMm === undefined) ? "No length" : harness.bundles.some(unsure) ? "Estimated length" : undefined;
 }
 
 /** Makes what is missing of some links, all of them or the part a harness carries. */
@@ -61,7 +61,7 @@ export function WireMissing({ document, model, pins, links, harness, onApply }: 
   return (
     <Button size="xs" onClick={() => {
       if (ops.length) onApply(ops);
-      if (refused.length) toast.warning(refused.slice(0, 3).join(", "));
+      sayRefused(refused, count);
     }}>{`Wire ${count}`}</Button>
   );
 }
@@ -73,6 +73,11 @@ export function holding(document: SystemDocument, harness: ViewHarness, links: S
     && (harness.wires.some((w) => w.a.at === e.id || w.b.at === e.id) || harness.bundles.some((b) => b.a === e.id || b.b === e.id))) ?? null;
 }
 
+/** Says a length is a guess, until someone lets it stand. */
+export const Estimate = ({ harness, bundle, canEdit, onApply }: { harness: ViewHarness; bundle: ViewBundle; canEdit: boolean; onApply: (ops: Op[]) => void }) => (
+  canEdit ? <Button size="xs" variant="outline" className="text-warning-text" title="Keep this length" onClick={() => onApply([setItems(harness, "bundles", [bundle.id], { estimated: null })])}>Estimated</Button>
+    : <span className="shrink-0 text-xs text-warning-text">Estimated</span>);
+
 /** Lengths one under the other; Enter goes to the next. */
 export function BundleLengths({ harness, bundles, from, canEdit, onSelect, onApply }: {
   harness: ViewHarness; bundles: ViewBundle[]; /** Only the other end is named. */ from?: string; canEdit: boolean; onSelect: (id: string) => void; onApply: (ops: Op[]) => void;
@@ -82,7 +87,8 @@ export function BundleLengths({ harness, bundles, from, canEdit, onSelect, onApp
       {[...bundles].sort((p, q) => p.designator.localeCompare(q.designator, undefined, { numeric: true })).map((b) => (
         <NumberField key={b.id} label={`${b.designator} length`} unit="mm" missing="No length" value={b.lengthMm} disabled={!canEdit}
           name={<button type="button" className="flex gap-2 hover:underline" onClick={() => onSelect(b.id)}><span className="min-w-6 font-mono font-medium text-foreground">{b.designator}</span>{from ? designator(b.a === from ? b.b : b.a) : `${designator(b.a)} – ${designator(b.b)}`}</button>}
-          onSave={(lengthMm) => onApply([setItems(harness, "bundles", [b.id], { lengthMm })])} />
+          onSave={(lengthMm) => onApply([setItems(harness, "bundles", [b.id], { lengthMm })])}
+          after={b.estimated ? <Estimate harness={harness} bundle={b} canEdit={canEdit} onApply={onApply} /> : undefined} />
       ))}
     </div>
   );
@@ -106,10 +112,10 @@ export function HarnessPanel(props: Wired & {
   const nameOf = (s: Stretch) => stretchName(document, linkOf(document, s.link), s);
   const ends = harness?.ends ?? [];
   const others = ends.filter((e) => !housed(e));
-  const seats = ends.filter(housed);
+  const seats = ends.filter(housed).sort((p, q) => p.designator.localeCompare(q.designator, undefined, { numeric: true }));
   const filled = seats.flatMap((e) => e.pins.filter((p) => p.wires.length));
   const bundles = harness?.bundles ?? [];
-  const unmeasured = bundles.find((b) => b.lengthMm === undefined);
+  const unmeasured = bundles.find(unsure);
   const strands = model.runs.filter((r) => r.harness === id);
   const openLink = strands.find((r) => r.done < r.strands.length);
   const go = (end: ViewEnd | undefined) => end && (() => onEnd(end));
@@ -123,7 +129,7 @@ export function HarnessPanel(props: Wired & {
           { label: "Wires", done: strands.reduce((n, r) => n + r.done, 0), of: strands.reduce((n, r) => n + r.strands.length, 0), onNext: openLink && onMissing ? () => onMissing(openLink.key) : undefined },
           { label: "Housings", done: seats.filter((e) => e.part).length, of: seats.length, onNext: go(seats.find((e) => !e.part)) },
           { label: "Contacts", done: filled.filter((p) => p.contact).length, of: filled.length, onNext: go(seats.find((e) => e.pins.some((p) => p.wires.length && !p.contact))) },
-          { label: "Lengths", done: bundles.filter((b) => b.lengthMm !== undefined).length, of: bundles.length, onNext: unmeasured && onBundle ? () => onBundle(unmeasured.id) : undefined },
+          { label: "Lengths", done: bundles.filter((b) => !unsure(b)).length, of: bundles.length, onNext: unmeasured && onBundle ? () => onBundle(unmeasured.id) : undefined },
         ]} />
       </Figure>
       <Issues findings={view.findings} skip={SAID} about={(item) => item === id} />

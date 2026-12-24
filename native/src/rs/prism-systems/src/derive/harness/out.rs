@@ -68,6 +68,9 @@ pub struct EndOut {
     pub name: Option<String>,
     /// The connector saver on what it mates; null without one.
     pub saver: Option<Saver>,
+    /// The harness that brings the housing both share, when it is not this one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub housing_in: Option<String>,
     /// Where it is in 3D; null when nobody has said, and for a terminal or lead.
     pub at: Option<Seat>,
     /// Which of the harness's parts it is in, from 1; one harness should be one.
@@ -93,6 +96,9 @@ pub struct EndPin {
     pub contact: Option<String>,
     pub seal: Option<String>,
     pub plug: Option<String>,
+    /// `contact` and `seal` when one was chosen without knowing that it fits the wire.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unchecked: Vec<&'static str>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]

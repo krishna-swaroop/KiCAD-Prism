@@ -66,6 +66,21 @@ export function refusal(h: ViewHarness, from: WireEnd, to: WireEnd, moving: stri
   return null;
 }
 
+/** Why a wire cannot join two points, whichever it was drawn from. */
+export const refusalBetween = (h: ViewHarness, from: WireEnd, to: WireEnd, moving: string[] = []): Refusal | null => (
+  refusal(h, from, to, moving) ?? (moving.length ? null : refusal(h, to, from)));
+
+/** Whether someone still has to say how long it is. */
+export const unsure = (b: { lengthMm?: number; estimated?: boolean }) => b.lengthMm === undefined || !!b.estimated;
+
+/** A number as people write it: `120`, `120 mm`, `12,5`. */
+export function readNumber(text: string, unit?: string): number | null {
+  let value = text.trim();
+  if (unit && value.toLowerCase().endsWith(unit.toLowerCase())) value = value.slice(0, -unit.length).trim();
+  if (/^-?\d+,\d{1,2}$/.test(value)) value = value.replace(",", ".");
+  return /^-?(\d+\.?\d*|\.\d+)$/.test(value) ? Number(value) : null;
+}
+
 /** Two nets with different names; ends without a net say nothing. */
 export function netsDiffer(h: ViewHarness, a: WireEnd, b: WireEnd): boolean {
   const [x, y] = [netAt(h, a), netAt(h, b)];
@@ -106,14 +121,32 @@ export const setItems = (h: ViewHarness, list: HarnessList, ids: string[], set: 
   { op: "set-harness-items", harness: h.id, list, ids, set });
 export const removeItems = (h: ViewHarness, list: HarnessList, ids: string[]): Op => ({ op: "remove-harness-items", harness: h.id, list, ids });
 
+/** The ops that let go of cables left without a core and twists left with one wire, once the wires are as `after`. */
+function regroup(h: ViewHarness, after: readonly Pick<ViewWire, "id" | "cable" | "twist" | "core">[], but: readonly string[] = []): Op[] {
+  const empty = h.cables.filter((c) => !but.includes(c.id) && c.wires.length && (c.kind === "cable"
+    ? !after.some((w) => w.cable === c.id && w.core !== "S") : after.filter((w) => w.twist === c.id).length < 2)).map((c) => c.id);
+  if (!empty.length) return [];
+  const shields = after.filter((w) => w.core === "S" && empty.includes(w.cable ?? "")).map((w) => w.id);
+  const single = after.filter((w) => empty.includes(w.twist ?? "")).map((w) => w.id);
+  return [
+    ...(shields.length ? [removeItems(h, "wires", shields)] : []), ...(single.length ? [setItems(h, "wires", single, { twist: null })] : []), removeItems(h, "cables", empty),
+  ];
+}
+
+/** Takes wires out of their cable or twist. */
+export function ungroupOps(h: ViewHarness, kind: "cable" | "twist", ids: string[]): Op[] {
+  const set = kind === "twist" ? { twist: null } : { cable: null, core: null };
+  return [setItems(h, "wires", ids, set), ...regroup(h, h.wires.map((w) => (ids.includes(w.id) ? { ...w, [kind]: undefined, ...(kind === "cable" ? { core: undefined } : {}) } : w)))];
+}
+
 /** A splice or part put into `wire`, which is cut there and goes on as a new one. Without a wire, it stands alone. */
-export function insertOps(document: SystemDocument, h: ViewHarness, what: "splice" | "resistor" | "diode", wires: ViewWire[]): { ops: Op[]; id: string } {
+export function insertOps(document: SystemDocument, h: ViewHarness, what: "splice" | "resistor" | "diode", wires: ViewWire[]): { ops: Op[]; id: string; /** The new wire past it, when the cable or twist does not go on with it. */ outside?: string } {
   const next = numberer(document, h.id);
   const cut = (wire: ViewWire, near: WireEnd, far: WireEnd) => {
-    const { awg, part, odMm, color, stripe, b } = wire;
+    const { awg, part, odMm, color, stripe, note, b } = wire;
     return {
-      set: setItems(h, "wires", [wire.id], { b: near }),
-      rest: { id: next("wires"), a: far, b, ...Object.fromEntries(Object.entries({ awg, part, odMm, color, stripe, shared: wire.shared || undefined }).filter(([, v]) => v !== undefined)) },
+      set: setItems(h, "wires", [wire.id], { b: near, ...(wire.lengthMm === undefined ? {} : { lengthMm: null }) }),
+      rest: { id: next("wires"), a: far, b, ...Object.fromEntries(Object.entries({ awg, part, odMm, color, stripe, note, shared: wire.shared || undefined }).filter(([, v]) => v !== undefined)) },
     };
   };
   const cuts: ReturnType<typeof cut>[] = [];
@@ -124,7 +157,8 @@ export function insertOps(document: SystemDocument, h: ViewHarness, what: "splic
   for (const w of wires.slice(0, 1)) cuts.push(cut(w, near ? { at: id, cavity: near } : { at: id }, far ? { at: id, cavity: far } : { at: id }));
   ops.push(...cuts.map((c) => c.set));
   if (cuts.length) ops.push(items(h, "wires", cuts.map((c) => c.rest)));
-  return { ops, id };
+  const group = wires[0]?.cable ?? wires[0]?.twist;
+  return { ops, id, ...(group && cuts.length ? { outside: `${designator(cuts[0].rest.id)} is not in ${designator(group)}` } : {}) };
 }
 
 /** The ops that delete `ids`. A splice, part or branch leaves what it joined whole; `error` says what is in the way. */
@@ -133,7 +167,8 @@ export function deleteOps(h: ViewHarness, ids: string[]): { ops: Op[] } | { erro
   const of = (list: HarnessList) => (h[list] as { id: string }[]).filter((x) => picked.has(x.id)).map((x) => x.id);
   const linked = h.ends.find((e) => picked.has(e.id) && (e.kind === "connector" || e.kind === "patch"));
   if (linked) return { error: `${linked.designator} comes with its link` };
-  const gone = new Set(of("wires"));
+  // A shield goes with its cable.
+  const gone = new Set([...of("wires"), ...h.wires.filter((w) => w.core === "S" && picked.has(w.cable ?? "")).map((w) => w.id)]);
   const ops: Op[] = [];
   let wires: Pick<ViewWire, "id" | "a" | "b" | "lengthMm">[] = h.wires.filter((w) => !gone.has(w.id)).map(({ id, a, b, lengthMm }) => ({ id, a, b, lengthMm }));
   const holders = [...of("nodes"), ...of("ends")];
@@ -187,6 +222,8 @@ export function deleteOps(h: ViewHarness, ids: string[]): { ops: Op[] } | { erro
   const inside = (key: "cable" | "twist") => h.wires.filter((w) => !gone.has(w.id) && cables.includes(w[key] ?? "")).map((w) => w.id);
   if (inside("cable").length) ops.push(setItems(h, "wires", inside("cable"), { cable: null, core: null }));
   if (inside("twist").length) ops.push(setItems(h, "wires", inside("twist"), { twist: null }));
+  const loose = (w: ViewWire) => ({ ...w, ...(cables.includes(w.cable ?? "") ? { cable: undefined, core: undefined } : {}), ...(cables.includes(w.twist ?? "") ? { twist: undefined } : {}) });
+  ops.push(...regroup(h, h.wires.filter((w) => !gone.has(w.id)).map(loose), cables));
   for (const list of ["cables", "nodes", "ends"] as const) if (of(list).length) ops.push(removeItems(h, list, of(list)));
   return { ops };
 }
@@ -195,7 +232,7 @@ export function deleteOps(h: ViewHarness, ids: string[]): { ops: Op[] } | { erro
 export function groupOps(document: SystemDocument, h: ViewHarness, kind: "cable" | "twist", wires: ViewWire[]): { ops: Op[]; id: string } {
   const id = numberer(document, h.id)("cables", kind);
   const add = items(h, "cables", [{ id, kind }]);
-  if (kind === "twist") return { id, ops: [add, setItems(h, "wires", wires.map((w) => w.id), { twist: id })] };
+  if (kind === "twist") return { id, ops: [add, setItems(h, "wires", wires.map((w) => w.id), { twist: id }), ...regroup(h, h.wires.map((w) => (wires.includes(w) ? { ...w, twist: id } : w)))] };
   return { id, ops: [add, ...wires.map((w, i) => setItems(h, "wires", [w.id], { cable: id, core: String(i + 1) }))] };
 }
 

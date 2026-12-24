@@ -7,12 +7,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { WorkspaceSectionHeading } from "@/components/workspace/workspace-section-heading";
 import { formatDate } from "@/lib/format-date";
 import { invalidateServerState, useServerState } from "@/lib/server-state";
 import type { FolderTreeItem } from "@/types/project";
 
-import { createSystem, listSystems, SYSTEMS_KEY, type SystemSummary } from "./api";
+import { createSystem, listSystems, SYSTEMS_KEY, when, type SystemSummary } from "./api";
 
 interface SystemsSectionProps {
   folderById: ReadonlyMap<string, FolderTreeItem>;
@@ -76,25 +77,30 @@ export function SystemsSection({ folderById, canCreate }: SystemsSectionProps) {
                 <span className="truncate font-medium">{system.name}</span>
                 <span className="flex min-w-0 items-center gap-2">
                   <span className="truncate">
-                    {system.latestRevision ? [system.latestRevision.number, system.latestRevision.label].filter(Boolean).join(" · ") : "—"}
+                    {system.latestRevision ? [system.latestRevision.number, system.latestRevision.label].filter(Boolean).join(" · ") : "Not exported"}
                   </span>
-                  {system.unexportedChanges ? <Badge variant="outline">Edited</Badge> : null}
+                  {system.latestRevision && system.unexportedChanges ? <Badge variant="outline">Edited</Badge> : null}
                 </span>
                 <span className="truncate text-muted-foreground max-lg:hidden">{system.updatedBy}</span>
-                <span className="text-muted-foreground max-lg:hidden">{formatDate(system.updatedAt)}</span>
+                <span className="text-muted-foreground max-lg:hidden" title={when(system.updatedAt)}>{formatDate(system.updatedAt)}</span>
               </button>
             ))}
           </div>
         ))}
       </div>
-      <NewSystemDialog open={creating} onOpenChange={setCreating} />
+      <NewSystemDialog folderById={folderById} open={creating} onOpenChange={setCreating} />
     </div>
   );
 }
 
-function NewSystemDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+/** No folder: whoever can use Prism sees the system. */
+const ANYONE = "none";
+
+function NewSystemDialog({ folderById, open, onOpenChange }: { folderById: ReadonlyMap<string, FolderTreeItem>; open: boolean; onOpenChange: (open: boolean) => void }) {
   const navigate = useNavigate();
   const [name, setName] = useState("");
+  const [folder, setFolder] = useState(ANYONE);
+  const folders = [...folderById.keys()].map((id) => ({ id, path: folderPath(id, folderById) })).sort((a, b) => a.path.localeCompare(b.path));
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -103,7 +109,7 @@ function NewSystemDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
     setBusy(true);
     setFailure(null);
     try {
-      const made = await createSystem(name.trim(), null);
+      const made = await createSystem(name.trim(), folder === ANYONE ? null : folder);
       void invalidateServerState(SYSTEMS_KEY);
       onOpenChange(false);
       setName("");
@@ -124,6 +130,15 @@ function NewSystemDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
           </DialogHeader>
           <Input autoFocus aria-label="Name" placeholder="Name" maxLength={120} value={name}
             onChange={(event) => setName(event.target.value)} />
+          {folders.length ? (
+            <Select value={folder} onValueChange={setFolder}>
+              <SelectTrigger className="w-full" aria-label="Folder"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ANYONE}>No folder, everyone can see it</SelectItem>
+                {folders.map((f) => <SelectItem key={f.id} value={f.id}>{f.path}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          ) : null}
           {failure ? <p className="text-sm text-destructive">{failure}</p> : null}
           <DialogFooter>
             <Button type="submit" disabled={busy || !name.trim()}>Create</Button>

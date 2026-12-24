@@ -54,9 +54,21 @@ fn takes_diameter(facts: Option<&HarnessFacts>, mm: f64) -> Option<bool> {
     )
 }
 
+/// What a cavity takes, and whether it is known to fit. The author's own choice stands.
+pub(super) struct Choice {
+    pub mpn: String,
+    pub checked: bool,
+}
+
 /// The first of `choices` that fits; else the first that might, its range being unknown.
-fn choose(choices: &[String], fits: impl Fn(&str) -> Option<bool>) -> Option<&String> {
-    let with = |wanted: Option<bool>| choices.iter().find(|c| fits(c) == wanted);
+fn choose(choices: &[String], fits: impl Fn(&str) -> Option<bool>) -> Option<Choice> {
+    let with = |wanted: Option<bool>| {
+        let mpn = choices.iter().find(|c| fits(c) == wanted)?.clone();
+        Some(Choice {
+            mpn,
+            checked: wanted.is_some(),
+        })
+    };
     with(Some(true)).or_else(|| with(None))
 }
 
@@ -66,15 +78,17 @@ pub(super) fn contact(
     end: &HarnessEnd,
     cavity: &str,
     wires: &[&Wire],
-) -> Option<String> {
+) -> Option<Choice> {
     if let Some(own) = end.cavities.get(cavity).and_then(|c| c.contact.clone()) {
-        return Some(own);
+        return Some(Choice {
+            mpn: own,
+            checked: true,
+        });
     }
     let awg = combined_awg(work, wires);
     choose(&end.contacts, |mpn| {
         takes_gauge(work.cx.catalog.facts(mpn), awg?)
     })
-    .cloned()
 }
 
 pub(super) fn seal(
@@ -82,9 +96,12 @@ pub(super) fn seal(
     end: &HarnessEnd,
     cavity: &str,
     wires: &[&Wire],
-) -> Option<String> {
+) -> Option<Choice> {
     if let Some(own) = end.cavities.get(cavity).and_then(|c| c.seal.clone()) {
-        return Some(own);
+        return Some(Choice {
+            mpn: own,
+            checked: true,
+        });
     }
     let mm = match wires {
         [one] => work.diameter(one),
@@ -93,7 +110,6 @@ pub(super) fn seal(
     choose(&end.seals, |mpn| {
         takes_diameter(work.cx.catalog.facts(mpn), mm?)
     })
-    .cloned()
 }
 
 /// The wires on a cavity, in the harness's order.
@@ -159,14 +175,23 @@ pub(super) fn end_out(
                 shared.cavities.contains_key(&(occ, conn, number.as_str()))
             });
             let fitted = !wires.is_empty();
+            let contact = fitted.then(|| contact(work, end, &number, wires)).flatten();
+            let seal = fitted.then(|| seal(work, end, &number, wires)).flatten();
+            let doubtful = |what: &'static str, choice: &Option<Choice>| {
+                choice.as_ref().filter(|c| !c.checked).map(|_| what)
+            };
             EndPin {
                 name: pin.and_then(|p| p.name.clone()),
                 net: pin.and_then(|p| p.net.clone()).or_else(|| {
                     patch.and_then(|p| crate::derive::patches::signal(work.cx, p, &number))
                 }),
                 reserved: pin.is_some_and(is_reserved),
-                contact: fitted.then(|| contact(work, end, &number, wires)).flatten(),
-                seal: fitted.then(|| seal(work, end, &number, wires)).flatten(),
+                unchecked: [doubtful("contact", &contact), doubtful("seal", &seal)]
+                    .into_iter()
+                    .flatten()
+                    .collect(),
+                contact: contact.map(|c| c.mpn),
+                seal: seal.map(|c| c.mpn),
                 plug: end.plug.clone().filter(|_| !fitted && !used && owns),
                 wires: wires.iter().map(|w| w.id.clone()).collect(),
                 number,
@@ -186,6 +211,9 @@ pub(super) fn end_out(
             };
             own.cloned()
         }),
+        housing_in: place
+            .and_then(|p| shared.brought_by(p, &work.harness.id))
+            .map(str::to_owned),
         at: None,
         assembly,
         pins,

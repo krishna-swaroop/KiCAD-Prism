@@ -7,6 +7,9 @@ import { searchNets, type SystemDocument, type SystemView, type TraceStart } fro
 import { findPlaces } from "./find-places";
 import { SearchPalette } from "./search-palette";
 
+/** Shown at once; typing more narrows the rest. */
+const PLACES = 8;
+
 interface NetPaletteProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -28,9 +31,11 @@ export function NetPalette({ open, onOpenChange, systemId, etag, document, view,
     (signal) => searchNets(systemId, q, signal),
     { keepPrevious: true },
   );
-  const places = useMemo(() => (open && q ? findPlaces(document, view, q) : []), [open, document, view, q]);
+  const found = useMemo(() => (open && q ? findPlaces(document, view, q) : []), [open, document, view, q]);
+  const places = found.slice(0, PLACES);
   const nets = q ? data?.nets ?? [] : [];
-  const status = !q || !data || placeholder ? null
+  const status = !q ? null
+    : !data || placeholder ? (places.length + nets.length || error ? null : "Searching")
     : nets.length + places.length === 0 ? (data.status === "pending" ? "Reading boards" : "No matches")
       : null;
   const name = (title: string, about: string[]) => (
@@ -43,7 +48,7 @@ export function NetPalette({ open, onOpenChange, systemId, etag, document, view,
     <SearchPalette<TraceStart | string> title="Find" placeholder="Net, connector, pin or wire…" open={open} onOpenChange={onOpenChange}
       query={query} onQuery={setQuery} onPick={(to) => (typeof to === "string" ? onShow(to) : onPick(to))} stale={query.trim() !== q || placeholder || (q !== "" && !data && !error)} error={error?.message} status={status}
       groups={[{
-        key: "places", icon: Plug,
+        key: "places", icon: Plug, title: found.length > places.length ? `${places.length} of ${found.length}` : undefined,
         rows: places.map((p) => ({ key: p.id, name: name(p.label, [p.about]), detail: p.kind, value: p.id })),
       }, {
         key: "nets", icon: Network, title: data && q && data.total > nets.length ? `${nets.length} of ${data.total}` : undefined,

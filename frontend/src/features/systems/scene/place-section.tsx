@@ -13,14 +13,14 @@ const LIMIT = 100_000;
 
 /** Where the selected thing sits. A place the linked design has is shown until it is taken. */
 export function PlaceSection({ id, document, item, pose, live, canEdit, onApply }: {
-  id: string; document: SystemDocument; item: SceneItem | undefined; pose: Pose; /** The linked design's, not in the system yet. */ live: boolean; canEdit: boolean; onApply: (ops: Op[]) => void;
+  id: string; document: SystemDocument; item: SceneItem | undefined; pose: Pose; /** The linked design it is in like this, and not in the system yet. */ live: { tool: string; design: string } | null; canEdit: boolean; onApply: (ops: Op[]) => void;
 }) {
   const own = document.poses?.[id];
   const put = (next: Pose | null) => onApply([{ op: "set-poses", items: { [id]: next } }]);
   const via = own?.measured?.design ?? (own ? "Set by hand" : item?.source === "mate" ? "Mate" : "Not placed");
   return (
-    <Section title="Position" action={own && canEdit ? <Button size="xs" variant="ghost" onClick={() => put(null)}>Reset</Button> : null}>
-      <Fact label="From">{live ? "Not accepted" : via}</Fact>
+    <Section title="Position" action={!canEdit ? null : live ? <Button size="xs" variant="outline" onClick={() => put({ ...pose, measured: live } as Pose)}>Accept</Button> : own ? <Button size="xs" variant="ghost" onClick={() => put(null)}>Reset</Button> : null}>
+      <Fact label="From">{live ? `${live.design}, not accepted` : via}</Fact>
       {AXES.map((axis, i) => (
         <NumberField key={axis} label={axis} unit="mm" min={-LIMIT} max={LIMIT} disabled={!canEdit} value={Math.round(pose.translationMm[i] * 1000) / 1000}
           onSave={(value) => { if (value !== null) put({ ...pose, translationMm: pose.translationMm.map((v, k) => (k === i ? value : v)) as Pose["translationMm"] }); }} />

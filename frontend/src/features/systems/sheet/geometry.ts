@@ -7,7 +7,7 @@
  * the mate mark at its middle. Pure: the renderer and the hit tests share it.
  */
 import { patchedLinks } from "../harness/patch";
-import { connectorKey, snap, type ConnectionEnd, type ConnectionKind, type DocumentSubport, type SystemDocument, type SystemView, type ViewConnection, type ViewOccurrence } from "../api";
+import { connectorKey, readable, snap, type ConnectionEnd, type ConnectionKind, type DocumentSubport, type SystemDocument, type SystemView, type ViewConnection, type ViewOccurrence } from "../api";
 import { busBox, connectorBus, rowsBelow, type SheetBus, type SheetEntry, type SheetGroup } from "./connectors";
 import { routeAll, type Box } from "./router";
 
@@ -84,6 +84,8 @@ interface SheetMarker {
   item: string;
   at: Point;
   severity: "error" | "warning";
+  /** What is wrong with it, in words. */
+  about: string[];
 }
 
 /** An export: a hierarchical label on a pin or a sub-port branch. */
@@ -106,6 +108,8 @@ export interface SheetGeometry {
   groups: SheetGroup[];
   labels: SheetLabel[];
   markers: SheetMarker[];
+  /** Connectors something is on that their board has not, or not yet. */
+  missing: { occ: string; conn: string; at: Point }[];
   /** The worksheet: at least A3 landscape, grown to hold everything. */
   page: { w: number; h: number };
 }
@@ -328,9 +332,18 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     else walls.push({ x: pin.end.x, y: pin.end.y, w: PIN_LENGTH, h: 0 });
   }
 
+  /** Where a connection ends. One whose connector the board no longer has ends on the block, under the connector's name. */
+  const missing: SheetGeometry["missing"] = [];
   const portOf = (end: ConnectionEnd): Port | undefined => {
     const at = attachment(end, pins, branches, hierLabels);
-    return at ?? undefined;
+    if (at) return at;
+    const box = items.find((i) => i.id === end.occ);
+    if (!box) return undefined;
+    const known = missing.find((m) => m.occ === end.occ && m.conn === end.conn);
+    if (known) return { end: known.at, side: "right" };
+    const point = { x: snap(box.x + box.w) + PITCH, y: snap(box.y + box.h) + GRID * (1 + missing.filter((m) => m.occ === end.occ).length) };
+    missing.push({ occ: end.occ, conn: end.conn, at: point });
+    return { end: point, side: "right" };
   };
 
   const placed = [
@@ -361,20 +374,22 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
   });
 
   const worst = new Map<string, "error" | "warning">();
+  const said = new Map<string, string[]>();
   for (const finding of view?.findings ?? []) {
     if (finding.accepted || (finding.severity !== "error" && finding.severity !== "warning")) continue;
     for (const id of finding.items) {
       if (worst.get(id) !== "error") worst.set(id, finding.severity);
+      said.set(id, [...(said.get(id) ?? []), readable(finding)]);
     }
   }
   const markers: SheetMarker[] = [];
   for (const i of items) {
     const severity = worst.get(i.id);
-    if (severity) markers.push({ item: i.id, severity, at: { x: i.x + i.w, y: i.y } });
+    if (severity) markers.push({ item: i.id, severity, about: said.get(i.id)!, at: { x: i.x + i.w, y: i.y } });
   }
   for (const wire of wires) {
     const severity = worst.get(wire.id);
-    if (severity) markers.push({ item: wire.id, severity, at: { x: wire.mark.x + 3.81, y: wire.mark.y - 1.27 } });
+    if (severity) markers.push({ item: wire.id, severity, about: said.get(wire.id)!, at: { x: wire.mark.x + 3.81, y: wire.mark.y - 1.27 } });
   }
 
   const boxes = items;
@@ -382,7 +397,7 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     ...branches.map((g) => Math.max(g.tip.x, g.at.x) + 12.7), ...buses.flatMap((b) => b.entries.map((e) => e.outer + 12.7)), ...hierLabels.map((l) => l.at.x + l.w + 12.7)];
   const ys = [...boxes.map((i) => i.y + i.h + 25.4), ...wires.flatMap((w) => w.points.map((p) => p.y + 12.7))];
   return {
-    items, wires, ghosts, buses, groups: branches, labels: hierLabels, markers,
+    items, wires, ghosts, buses, groups: branches, labels: hierLabels, markers, missing,
     page: { w: Math.max(420, up(Math.max(0, ...xs), 10)), h: Math.max(297, up(Math.max(0, ...ys), 10)) },
   };
 }
@@ -410,6 +425,18 @@ export function annotationAt(geometry: SheetGeometry, at: Point): string | null 
     if (Math.abs(at.y - g.at.y) <= GRID && at.x >= lo - 0.8 && at.x <= hi) return g.id;
     const c = g.column;
     if (c && Math.abs(at.x - c.x) <= 0.8 && at.y >= c.top - 0.8 && at.y <= c.bottom + 0.8) return g.id;
+  }
+  return null;
+}
+
+/** The connector whose name, inside its block, is under `at`. */
+export function nameAt(geometry: SheetGeometry, at: Point): SheetPin | null {
+  for (const item of geometry.items) {
+    if (at.x < item.x || at.x > item.x + item.w) continue;
+    for (const pin of item.pins) {
+      const edge = pin.side === "right" ? item.x + item.w : item.x;
+      if (Math.abs(at.y - pin.end.y) <= PITCH / 2 && Math.abs(at.x - edge) <= pin.name.length * CHAR + PITCH) return pin;
+    }
   }
   return null;
 }
@@ -479,6 +506,9 @@ export function itemAt(geometry: SheetGeometry, at: Point): string | null {
   for (const item of [...geometry.items].reverse()) {
     if (at.x >= item.x && at.x <= item.x + item.w && at.y >= item.y && at.y <= item.y + item.h) return item.id;
   }
+  // The arrow of a problem stands for what it is about.
+  const marked = geometry.markers.find((m) => at.x >= m.at.x - 0.3 && at.x <= m.at.x + 3.2 && at.y >= m.at.y - 3.2 && at.y <= m.at.y + 0.3);
+  if (marked) return marked.item;
   for (const wire of [...geometry.wires, ...geometry.ghosts]) {
     if (onPolyline(wire.points, at)) return "id" in wire ? wire.id : wire.key;
   }
@@ -487,7 +517,7 @@ export function itemAt(geometry: SheetGeometry, at: Point): string | null {
 
 /** What the sheet holds, with room round it: the frame Fit shows. */
 export function contentBounds(geometry: SheetGeometry): Box {
-  const xs = [...geometry.items.flatMap((i) => [i.x, i.x + i.w]), ...geometry.items.flatMap((i) => i.pins.map((p) => p.end.x)),
+  const xs = [...geometry.labels.flatMap((l) => [l.at.x, l.at.x + (l.side === "right" ? l.w : -l.w)]), ...geometry.items.flatMap((i) => [i.x, i.x + i.w]), ...geometry.items.flatMap((i) => i.pins.map((p) => p.end.x)),
     ...geometry.buses.flatMap((b) => b.entries.map((e) => e.outer)), ...geometry.groups.map((g) => g.tip.x), ...geometry.wires.flatMap((w) => w.points.map((p) => p.x))];
   const ys = [...geometry.items.flatMap((i) => [i.y - PITCH, i.y + i.h + PITCH]), ...geometry.wires.flatMap((w) => w.points.map((p) => p.y))];
   if (!xs.length) return { x: 0, y: 0, w: geometry.page.w, h: geometry.page.h };

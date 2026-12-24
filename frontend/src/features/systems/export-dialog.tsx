@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { ApiHttpError } from "@/lib/api";
 import { invalidateServerState } from "@/lib/server-state";
 
-import { exportSystem, SYSTEMS_KEY, type SystemRecord } from "./api";
+import { exportSystem, readSystem, SYSTEMS_KEY, type SystemRecord } from "./api";
 
 /** Freezes the working copy as the next revision. */
 export function ExportDialog({ record, onOpenChange }: { record: SystemRecord; onOpenChange: (open: boolean) => void }) {
@@ -28,6 +28,13 @@ export function ExportDialog({ record, onOpenChange }: { record: SystemRecord; o
       void invalidateServerState(SYSTEMS_KEY);
     } catch (error) {
       const blockers = error instanceof ApiHttpError ? error.payload.blockers : undefined;
+      // Read again at once: the next press exports what is there now.
+      if (error instanceof ApiHttpError && error.status === 412) {
+        const now = await readSystem(record.id).catch(() => null);
+        void invalidateServerState(["systems", "one", record.id]);
+        setFailure([`${now?.updatedBy ?? "Someone else"} has just changed the system`]);
+        return;
+      }
       setFailure(Array.isArray(blockers) && blockers.length ? blockers.map(blockerText) : [error instanceof Error ? error.message : String(error)]);
     } finally {
       setBusy(false);

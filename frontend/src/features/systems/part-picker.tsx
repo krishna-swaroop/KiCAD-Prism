@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Input } from "@/components/ui/input";
 import { useServerState } from "@/lib/server-state";
@@ -19,11 +19,14 @@ export function PartPicker({ systemId, occ, connectors, at, size, onPick, onClos
   const [active, setActive] = useState(0);
   const needle = query.trim().toLowerCase();
   const known = new Set(connectors.map((c) => c.name));
-  const hits = [
+  const all = [
     ...connectors.map((c) => ({ reference: c.name, label: c.mpn ?? "", pins: c.pinCount })),
     ...(parts.data?.items ?? []).filter((p) => !known.has(p.reference)).map((p) => ({ reference: p.reference, label: p.mpn || p.value, pins: p.pins })),
-  ].filter((p) => !needle || `${p.reference} ${p.label}`.toLowerCase().includes(needle)).slice(0, SHOWN);
+  ].filter((p) => !needle || `${p.reference} ${p.label}`.toLowerCase().includes(needle));
+  const hits = all.slice(0, SHOWN);
   const index = Math.min(active, Math.max(0, hits.length - 1));
+  const row = useRef<HTMLLIElement>(null);
+  useEffect(() => { row.current?.scrollIntoView({ block: "nearest" }); }, [index]);
   return (
     <div data-overlay className="absolute z-10 w-80 rounded-lg border bg-popover p-1.5 shadow-md"
       style={{ left: Math.max(8, Math.min(at.left, size.w - 328)), top: Math.max(8, Math.min(at.top, size.h - 320)) }}>
@@ -37,7 +40,7 @@ export function PartPicker({ systemId, occ, connectors, at, size, onPick, onClos
         }} />
       <ul className="mt-1 max-h-64 overflow-y-auto" aria-label="Parts">
         {hits.map((part, i) => (
-          <li key={part.reference}>
+          <li key={part.reference} ref={i === index ? row : undefined}>
             <button type="button" onClick={() => onPick(part.reference)} onMouseEnter={() => setActive(i)}
               className={cn("flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs", i === index && "bg-accent")}>
               <span className={cn("w-12 shrink-0 font-mono", known.has(part.reference) && "font-semibold")}>{part.reference}</span>
@@ -46,6 +49,8 @@ export function PartPicker({ systemId, occ, connectors, at, size, onPick, onClos
             </button>
           </li>
         ))}
+        {all.length > SHOWN ? <li className="px-2 py-1 text-xs text-muted-foreground">{`${all.length - SHOWN} more`}</li> : null}
+        {hits.length && parts.error ? <li className="px-2 py-1 text-xs text-destructive">{parts.error.message}</li> : null}
         {hits.length === 0 ? <li className="px-2 py-1 text-xs text-muted-foreground">{parts.loading ? "Loading…" : parts.error?.message ?? "No matches"}</li> : null}
       </ul>
     </div>

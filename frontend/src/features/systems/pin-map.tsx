@@ -99,7 +99,7 @@ function FreePins({ title, pins, picked, joined, disabled, onPick }: {
                 className={cn("block w-full rounded px-1 py-0.5 text-left leading-tight", done && "opacity-50", on ? "bg-primary/15" : "enabled:hover:bg-accent")}>
                 <span className="font-mono text-muted-foreground">{span}</span>
                 {done ? <span className="font-mono">{`→ ${met.length > 1 ? `${met[0]}–${met.at(-1)}` : met[0]}`}</span> : null}
-                <span className="block"><NetName>{label(own[0])}</NetName></span>
+                <span className="block" title={own[0].net ?? undefined}><NetName>{label(own[0])}</NetName></span>
               </button>
               {run.length > 1 && !done && !disabled ? (
                 <Button size="icon-xs" variant="ghost" className="absolute right-0 top-0 text-muted-foreground" title="Show each pin" aria-label={`Show pins ${span}`} onClick={() => setOpened(new Set([...opened, ...run]))}><ChevronDown /></Button>
@@ -112,6 +112,8 @@ function FreePins({ title, pins, picked, joined, disabled, onPick }: {
   );
 }
 
+/** Picked pins as the list shows them, whatever order they were clicked in. */
+const asListed = (list: ViewPin[], picked: string[]) => list.map((p) => p.number).filter((n) => picked.includes(n));
 const inOrder = (pins: ViewPin[]) => [...pins].sort((a, b) => a.number.localeCompare(b.number, undefined, { numeric: true }));
 
 /** Which pin meets which: the joined pairs by net, and the free pins of each side next to each other to join. A pin joined
@@ -134,13 +136,14 @@ export function PinMap({ connection, names, canEdit, onMap, onTrace }: {
   const [freeA, freeB] = [free("a"), free("b")];
   const store = (pairs: Record<string, string>) => {
     setPicked({ a: [], b: [] });
-    onMap(Object.keys(pairs).length ? { kind: "pin-map", pinMap: pairs } : null);
+    // On a mate nothing said means the catalog's pins: none joined has to be said. A link then takes its wires'.
+    onMap(Object.keys(pairs).length || connection.kind === "mate" ? { kind: "pin-map", pinMap: pairs } : null);
   };
   const here = connection.pins.filter((p) => kept.includes(p.a.number));
   const joined = { a: new Map(here.map((p) => [p.a.number, p.b.number])), b: new Map(here.map((p) => [p.b.number, p.a.number])) };
   const [listA, listB] = [inOrder([...freeA, ...here.map((p) => p.a)]), inOrder([...freeB, ...here.map((p) => p.b)])];
   const join = (a: string[], b: string[]) => store({ ...current, ...Object.fromEntries(a.map((n, i) => [n, b[i]])) });
-  const byHand = (a: string[], b: string[]) => { setKept([...kept, ...a]); join(a, b); };
+  const byHand = (a: string[], b: string[]) => { setKept([...kept, ...a]); join(asListed(listA, a), asListed(listB, b)); };
   const pick = (side: "a" | "b", pins: string[]) => {
     // The first join must not turn the page.
     setTab("free");
@@ -162,7 +165,7 @@ export function PinMap({ connection, names, canEdit, onMap, onTrace }: {
   const shown = tab ?? (connection.pins.length || !loose ? "joined" : "free");
   const lines = rows.map(({ a, b }) => {
     const [near, far] = [label(a), label(b)];
-    return { id: a.number, net: near && far && near.toLowerCase() !== far.toLowerCase() ? `${near} → ${far}` : near || far, look: "", stops: [{ pin: a.number }, { pin: b.number }] };
+    return { id: a.number, whole: [a, b].map((p) => (unconnected(p) ? "" : p.net)).join(" → "), net: near && far && near.toLowerCase() !== far.toLowerCase() ? `${near} → ${far}` : near || far, look: "", stops: [{ pin: a.number }, { pin: b.number }] };
   });
 
   return (

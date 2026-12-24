@@ -2464,7 +2464,7 @@ function handleSystemKey(event, key) {
     else if (abortGizmoDrag()) { /* the drag is undone */ }
     else if (move.preview) cancelMove();
     else if (move.enabled) setMoveMode(false);
-    else return false; // the 3D tab's Esc: clear the selection
+    // else the page closes its trace, or then lets go of the selection.
     return true;
   }
   if (key === "m" && move.allowed) setMoveMode(!move.enabled);

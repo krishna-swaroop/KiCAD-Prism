@@ -2918,6 +2918,10 @@
                     ],
                     "description": "The connector saver on what it mates; null without one."
                 },
+                "housingIn": {
+                    "type": "string",
+                    "description": "The harness that brings the housing both share; absent when this one brings its own."
+                },
                 "at": {
                     "anyOf": [
                         {
@@ -3068,6 +3072,10 @@
                 "measured": {
                     "$ref": "#/$defs/SystemMeasured",
                     "description": "The CAD design the length came from; absent when typed."
+                },
+                "estimated": {
+                    "type": "boolean",
+                    "description": "The length came from cutting or gathering bundles on the drawing: nobody has measured or typed it. Absent when not."
                 },
                 "coverings": {
                     "type": "array",
@@ -4582,6 +4590,13 @@
                         }
                     ],
                     "description": "The plug's MPN; null when it has a wire or no plug is chosen."
+                },
+                "unchecked": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "`contact` and `seal` when one was chosen without knowing that it fits the wire. Order: contact, seal. Absent when none."
                 }
             },
             "required": [

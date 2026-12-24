@@ -51,6 +51,7 @@ export function PinListDialog({ id, document, start, onOpenChange, onApply }: {
   const [current, setCurrent] = useState<string | null>(start ?? unit.connectors![0]?.name ?? null);
   const [notes, setNotes] = useState<string[]>([]);
   const [also, setAlso] = useState<string[]>([]);
+  const [leaving, setLeaving] = useState(false);
   const file = useRef<HTMLInputElement>(null);
 
   const at = draft.findIndex((c) => c.name === current);
@@ -100,7 +101,7 @@ export function PinListDialog({ id, document, start, onOpenChange, onApply }: {
   const warnings = [...(problem ? [problem] : []), ...notes, ...lost];
 
   return (
-    <Dialog open onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={(open) => { if (!open && changed && !leaving) setLeaving(true); else onOpenChange(open); }}>
       <DialogContent aria-describedby={undefined} className="sm:max-w-2xl">
         <DialogHeader><DialogTitle>{unit.name} pins</DialogTitle></DialogHeader>
         <div className="flex flex-wrap items-center gap-2">
@@ -169,7 +170,12 @@ export function PinListDialog({ id, document, start, onOpenChange, onApply }: {
         ) : null}
         <DialogFooter className={cn("items-center")}>
           <span className="mr-auto text-xs text-muted-foreground">{counted(draft.length, "connector")} · {counted(draft.reduce((n, c) => n + pinsOf(c).filter((p) => p.name?.trim()).length, 0), "pin")} named</span>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+          {leaving ? (
+            <>
+              <Button variant="outline" onClick={() => setLeaving(false)}>Keep editing</Button>
+              <Button variant="destructive" onClick={() => onOpenChange(false)}>Discard changes</Button>
+            </>
+          ) : <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>}
           <Button disabled={!changed || problem !== null} onClick={save}>Save</Button>
         </DialogFooter>
       </DialogContent>

@@ -1,9 +1,11 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiHttpError } from "@/lib/api";
+import { forgetModuleCaches } from "@/lib/module-caches";
 
 import type { Op, SystemDocument, SystemRecord } from "./api";
-import { preview, rebase, WorkingCopy } from "./working-copy";
+import { preview, rebase, workingCopy, WorkingCopy } from "./working-copy";
 
 const link = (id: string, conn = "J1") => ({ id, kind: "link" as const, a: { occ: "a", conn }, b: { occ: "b", conn } });
 const connect = (id: string, conn?: string): Op => ({ op: "connect", ...link(id, conn) });
@@ -135,6 +137,90 @@ describe("WorkingCopy", () => {
     expect(copy.snapshot().notice).not.toBeNull();
     expect(copy.snapshot().failure).toBeNull();
   });
+
+  const joins = (pins: object): Op => ({ op: "set-mapping", id: "l1", mapping: { kind: "pin-map", pinMap: pins } });
+
+  it("never puts an edit over someone else's change to the same thing without asking", async () => {
+    const { at, other, copy } = server();
+    copy.apply([connect("l1")]);
+    await settled(copy);
+    const mapping = () => at.document.connections![0].mapping;
+    other([joins({ 11: "11" })]);
+    copy.apply([joins({ 1: "1" })]);
+    await settled(copy);
+    expect(copy.snapshot().failure).toMatchObject({ clash: true });
+    expect(mapping()).toMatchObject({ pinMap: { 11: "11" } });
+    copy.discard();
+    await settled(copy);
+    expect(copy.snapshot().record!.document.connections![0].mapping).toMatchObject({ pinMap: { 11: "11" } });
+    // Theirs to change again, and this time mine stays.
+    other([joins({ 12: "12" })]);
+    copy.apply([joins({ 2: "2" })]);
+    await settled(copy);
+    copy.retry();
+    await settled(copy);
+    expect(copy.snapshot().failure).toBeNull();
+    expect(mapping()).toMatchObject({ pinMap: { 2: "2" } });
+  });
+
+  it("asks too when their change is read while an edit waits, and not about another field", async () => {
+    const { at, other, fail, copy } = server();
+    copy.apply([connect("l1")]);
+    await settled(copy);
+    fail.push(new Error("offline"));
+    copy.apply([joins({ 1: "1" })]);
+    await settled(copy);
+    other([joins({ 9: "9" })]);
+    copy.load(record(at.document, at.version));
+    copy.retry();
+    await settled(copy);
+    expect(copy.snapshot().failure).toMatchObject({ clash: true });
+    copy.retry();
+    await settled(copy);
+    other([{ op: "set-follow", id: "a", follow: false }]);
+    copy.apply([{ op: "rename-occurrence", id: "a", name: "X" }]);
+    await settled(copy);
+    expect(copy.snapshot().failure).toBeNull();
+    expect(at.document.occurrences![0]).toMatchObject({ name: "X", source: { follow: false } });
+  });
+
+  it("takes an edit that could not be saved off again with undo, and leaves the saved ones", async () => {
+    const { at, fail, copy } = server();
+    copy.apply([connect("l1")]);
+    await settled(copy);
+    fail.push(new ApiHttpError(409, "no", {}));
+    copy.apply([connect("l2", "J2")]);
+    await settled(copy);
+    copy.undo();
+    await settled(copy);
+    expect(copy.snapshot().failure).toBeNull();
+    expect(ids(copy)).toEqual(["l1"]);
+    expect(at.document.connections).toHaveLength(1);
+  });
+
+  it("discards what needs the discarded edit too, and says how many wait", async () => {
+    const { fail, copy } = server();
+    fail.push(new ApiHttpError(409, "no", {}));
+    copy.apply([connect("l1")]);
+    copy.apply([joins({ 1: "1" })]);
+    copy.apply([connect("l2", "J2")]);
+    await settled(copy);
+    expect(copy.snapshot().waiting).toBe(3);
+    copy.discard();
+    await settled(copy);
+    expect(copy.snapshot().failure).toBeNull();
+    expect(ids(copy)).toEqual(["l2"]);
+  });
+
+  it("says which new thing got another id, once", async () => {
+    const { other, copy } = server();
+    other([connect("l1", "J9")]);
+    copy.apply([connect("l1", "J1")]);
+    await settled(copy);
+    expect([...copy.snapshot().renamed!]).toEqual([["l1", "l2"]]);
+    copy.shown();
+    expect(copy.snapshot().renamed).toBeNull();
+  });
 });
 
 describe("rebase", () => {
@@ -142,4 +228,12 @@ describe("rebase", () => {
     const stored = preview(START, [connect("l1")]);
     expect(rebase([[connect("l1")]], stored)).toEqual([[]]);
   });
+});
+
+it("keeps nothing for whoever signs in next", () => {
+  const before = workingCopy("s1");
+  before.load(record(START, 1));
+  forgetModuleCaches();
+  expect(before.snapshot().record).toBeNull();
+  expect(workingCopy("s1")).not.toBe(before);
 });

@@ -105,6 +105,16 @@ export function cadChanges(own: ReadonlyMap<string, Pose>, cad: SystemCad | null
 /** How many things the design has changed. */
 export const changeCount = ({ moved, reshaped, added }: CadChanges) => new Set([...moved.keys(), ...reshaped.keys()]).size + added.length;
 
+/** Each thing the design has otherwise, by name. A part only the design has cannot be gone to yet. */
+export function waitingChanges({ moved, reshaped, added }: CadChanges, names: ReadonlyMap<string, string>): { key: string; id: string | null; name: string; what: string }[] {
+  return [
+    ...[...new Set([...moved.keys(), ...reshaped.keys()])].map((id) => ({
+      key: id, id, name: names.get(id) ?? id, what: moved.has(id) && reshaped.has(id) ? "Moved, new shape" : moved.has(id) ? "Moved" : "New shape",
+    })),
+    ...added.map((p) => ({ key: p.id, id: null, name: p.name || "Part", what: "New" })),
+  ];
+}
+
 /** The ops that take everything from the design. */
 export function takeChanges(changes: CadChanges, cad: SystemCad): Op[] {
   const measured = { tool: cad.link!.tool, design: cad.link!.design };

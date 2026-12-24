@@ -13,8 +13,9 @@ const BASIS: Record<ProposedWire["basis"], string> = { link: "Link", name: "Net 
 export function AutowireDialog({ harness, onOpenChange, onAdd }: {
   harness: ViewHarness; onOpenChange: (open: boolean) => void; onAdd: (wires: ProposedWire[]) => void;
 }) {
-  const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
   const key = (w: ProposedWire) => `${pointKey(w.a)}>${pointKey(w.b)}`;
+  // A guess that joins two nets is for the author to make.
+  const [left, setLeft] = useState<ReadonlySet<string>>(() => new Set(harness.proposed.filter((w) => w.basis === "number" && netsDiffer(harness, w.a, w.b)).map(key)));
   const chosen = harness.proposed.filter((w) => !left.has(key(w)));
   const flip = (keys: string[], on: boolean) => setLeft(new Set(on ? [...left].filter((k) => !keys.includes(k)) : [...left, ...keys]));
   const name = (w: ProposedWire["a"]) => { const end = endOf(harness, w.at); return end ? endTitle(end) : ""; };

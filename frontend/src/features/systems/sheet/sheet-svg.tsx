@@ -250,12 +250,38 @@ function Target({ at, over }: { at: Point; over: boolean }) {
 }
 
 /** KiCad's ERC marker: a small arrow pointing at the item it is about. */
-function Marker({ at, severity }: { at: Point; severity: "error" | "warning" }) {
+function Marker({ at, severity, about }: { at: Point; severity: "error" | "warning"; about: string[] }) {
   const k = 0.7;
   return (
     <path transform={`translate(${at.x} ${at.y}) scale(${k})`}
       d="M0 0 L0.9 -3.1 L1.7 -2.3 L3.4 -4 L4 -3.4 L2.3 -1.7 L3.1 -0.9 Z"
-      fill={severity === "error" ? SCH.ercError : SCH.ercWarning} />
+      fill={severity === "error" ? SCH.ercError : SCH.ercWarning}>
+      <title>{about.length > 5 ? [...about.slice(0, 5), `+${about.length - 5}`].join("\n") : about.join("\n")}</title>
+    </path>
+  );
+}
+
+/** Where a connection ends whose connector the board has not: on the block's corner, by the connector's name. */
+function MissingEnd({ name, at }: { name: string; at: Point }) {
+  return (
+    <g role="img" aria-label={`${name} is missing`}>
+      <path d={`M${at.x - PITCH} ${at.y - GRID} V${at.y} H${at.x}`} fill="none" stroke={SCH.ercError} strokeWidth={STROKE} strokeDasharray="0.6 0.4" />
+      <Text at={{ x: at.x - PITCH - 0.4, y: at.y + TEXT * 0.35 }} fill={SCH.ercError} anchor="end">{name}</Text>
+    </g>
+  );
+}
+
+/** What a press would take, under the pointer. */
+export function HoverMark({ geometry, id }: { geometry: SheetGeometry; id: string }) {
+  const box = geometry.items.find((i) => i.id === id);
+  const pin = geometry.items.flatMap((i) => i.pins).find((p) => `${p.occ}/${p.conn}` === id);
+  const line = geometry.wires.find((w) => w.id === id)?.points ?? geometry.ghosts.find((g) => g.key === id)?.points;
+  return (
+    <g pointerEvents="none" opacity={0.55}>
+      {box ? <rect x={box.x - 0.5} y={box.y - 0.5} width={box.w + 1} height={box.h + 1} rx={0.4} fill="none" stroke={SELECT} strokeWidth={0.3} /> : null}
+      {pin ? <PinShadow pin={pin} /> : null}
+      {line ? <polyline points={line.map((p) => `${p.x},${p.y}`).join(" ")} fill="none" stroke={SCH.shadow} strokeWidth={1.6} strokeLinejoin="round" strokeLinecap="round" /> : null}
+    </g>
   );
 }
 
@@ -320,8 +346,9 @@ export const SheetSvg = memo(function SheetSvg({ geometry, title, revision, sele
       {geometry.items.map((item) => (
         <Item key={item.id} item={item} selected={selected === item.id || several.has(item.id)} hotPin={hot} selectedPin={selected} trace={trace} />
       ))}
+      {geometry.missing.map((m) => <MissingEnd key={`${m.occ}/${m.conn}`} name={m.conn} at={m.at} />)}
       <g opacity={fade(trace)}>
-        {geometry.markers.map((marker) => <Marker key={marker.item} at={marker.at} severity={marker.severity} />)}
+        {geometry.markers.map((marker) => <Marker key={marker.item} at={marker.at} severity={marker.severity} about={marker.about} />)}
       </g>
       {targets.map((t) => <Target key={t.id} at={t.at} over={drawing !== null && t.id === hot} />)}
       {drawing ? <Ghost points={drawing.points} colour={drawing.ok ? "#16a34a" : SELECT} selected /> : null}

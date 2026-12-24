@@ -176,6 +176,9 @@ pub struct Bundle {
     /// Where `lengthMm` was measured; none when someone typed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub measured: Option<Measured>,
+    /// `lengthMm` came from cutting or gathering bundles on the drawing: nobody has measured or typed it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub estimated: bool,
     /// Where it runs in 3D as someone shaped it in CAD, from `a` to `b`, mm in the system's frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<Vec<Vec3>>,

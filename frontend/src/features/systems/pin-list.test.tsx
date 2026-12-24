@@ -36,6 +36,8 @@ it("names the pins that are there, and takes any other list as the connector's o
     { name: "J2", pinCount: 1, pins: [{ number: "1", name: "EN" }] },
   ]);
   expect(made.problems).toEqual(["J1 lists pin A twice"]);
+  // What was typed on the connector before does not go unsaid.
+  expect(applyPinList(made.connectors, "J1", [pin(null, "7", "EN")]).problems).toEqual(["J1: 2 pins replaced by 1"]);
 });
 
 function show() {

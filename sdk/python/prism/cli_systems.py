@@ -580,6 +580,9 @@ def _link_places(client: Any, args: argparse.Namespace) -> int:
                             say(f"{name}: {line}")
                         caught_up = scene["etag"] if scene["status"] == "ready" else None
                         sent = 0.0
+                if args.read_only:
+                    # Nothing is put in the design: where its parts are now is what they are compared from.
+                    caught_up = system["etag"]
                 now = cad.revision(design.document)
                 if now != revision:
                     design.touched()

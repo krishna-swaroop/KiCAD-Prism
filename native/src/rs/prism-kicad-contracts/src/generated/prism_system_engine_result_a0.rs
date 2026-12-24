@@ -3453,6 +3453,10 @@ pub struct SystemHarnessBomLine {
 ///        }
 ///      ]
 ///    },
+///    "estimated": {
+///      "description": "The length came from cutting or gathering bundles on the drawing: nobody has measured or typed it. Absent when not.",
+///      "type": "boolean"
+///    },
 ///    "id": {
 ///      "description": "Its id, unique in the harness.",
 ///      "type": "string"
@@ -3527,6 +3531,9 @@ pub struct SystemHarnessBundle {
     ///The CAD design the length came from; absent when typed.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub measured: ::std::option::Option<SystemMeasured>,
+    ///The length came from cutting or gathering bundles on the drawing: nobody has measured or typed it. Absent when not.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub estimated: ::std::option::Option<bool>,
     ///Sleeves, braids and tapes, in the author's order; absent when none.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub coverings: ::std::option::Option<::std::vec::Vec<SystemHarnessFitting>>,
@@ -3768,6 +3775,10 @@ impl ::std::default::Default for SystemHarnessDefaults {
 ///      "description": "The half of it; absent unless `patch`.",
 ///      "$ref": "#/$defs/SystemPatchHalf"
 ///    },
+///    "housingIn": {
+///      "description": "The harness that brings the housing both share; absent when this one brings its own.",
+///      "type": "string"
+///    },
 ///    "id": {
 ///      "description": "Its id, unique in the harness.",
 ///      "type": "string"
@@ -3908,6 +3919,13 @@ pub struct SystemHarnessEnd {
     pub name: ::std::option::Option<::std::string::String>,
     ///The connector saver on what it mates; null without one.
     pub saver: ::std::option::Option<SystemSaver>,
+    ///The harness that brings the housing both share; absent when this one brings its own.
+    #[serde(
+        rename = "housingIn",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub housing_in: ::std::option::Option<::std::string::String>,
     ///Where it is in 3D; null when nothing says so, and for a terminal or lead.
     pub at: ::std::option::Option<SystemSeat>,
     ///Which of the harness's parts it is in, from 1. A finished harness has one.
@@ -4413,6 +4431,13 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessNodeKind {
 ///        }
 ///      ]
 ///    },
+///    "unchecked": {
+///      "description": "`contact` and `seal` when one was chosen without knowing that it fits the wire. Order: contact, seal. Absent when none.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
 ///    "wires": {
 ///      "description": "The ids of its wires, in document order.",
 ///      "type": "array",
@@ -4444,6 +4469,9 @@ pub struct SystemHarnessPin {
     pub seal: ::std::option::Option<::std::string::String>,
     ///The plug's MPN; null when it has a wire or no plug is chosen.
     pub plug: ::std::option::Option<::std::string::String>,
+    ///`contact` and `seal` when one was chosen without knowing that it fits the wire. Order: contact, seal. Absent when none.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub unchecked: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
 }
 ///The body of a harness's connector: about as big as what it mates needs, not a maker's drawing.
 ///

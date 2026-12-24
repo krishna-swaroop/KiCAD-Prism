@@ -779,8 +779,9 @@ def delete_harness_cad(system_id: str, harness_id: str, user: AuthenticatedUser 
     _cad_links.remove(system_id, harness_id)
 
 
-def _printable(role: Any, system_id: str, revision: int | None) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], bool, str, str]:
-    """The system, then the document, view, whether some of it is hidden, label and date of a revision or the working copy."""
+def _printable(role: Any, system_id: str, revision: int | None) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], bool, str, str, str]:
+    """The system, then the document, view, whether some of it is hidden, label and date of a revision or the working copy, and
+    what its files are named for."""
     system = _store.read(role, system_id, engine=_engine_service())
     if revision is None:
         document, label, date = system["document"], "", system["updatedAt"]
@@ -789,11 +790,23 @@ def _printable(role: Any, system_id: str, revision: int | None) -> tuple[dict[st
     else:
         found = _store.revision(role, system_id, revision, engine=_engine_service())
         document, view, partial, label, date = found["document"], found["view"], found["partial"], found["label"], found["exportedAt"]
+    # Two drafts of one day are not the same draft.
+    date = date[:10] if revision is not None else f"{date[:10]} {date[11:16]} UTC"
     # Half a wire list looks like a whole one, so nothing is printed from a partial view.
     if view["status"] == "pending":
         raise errors.Conflict("A board in this system is still being prepared. Try again shortly.", code="system_pending",
                               headers={"Retry-After": str(view.get("retryAfterSeconds") or 5)})
-    return system, document, masking.plain(view) if partial else view, partial, label, date
+    return system, document, masking.plain(view) if partial else view, partial, label, date, f"rev{revision}" if revision is not None else f"draft-{re.sub(r'[^0-9]', '', date)}"
+
+
+def _about(system: dict[str, Any], harness: str, revision: int | None, date: str, partial: bool) -> dict[str, Any]:
+    """What every row of a table says of the file it is in."""
+    return {"system": system["name"], "harness": harness, "revision": "Draft" if revision is None else revision, "date": date, "hidden_boards": "Yes" if partial else ""}
+
+
+def _csv(text: str, name: str) -> Response:
+    """With the mark by which spreadsheets know it is UTF-8."""
+    return Response(content=text.encode("utf-8-sig"), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @router.get("/{system_id}/bom.csv", response_class=Response, summary="Download a system's harness BOM",
@@ -806,12 +819,11 @@ def get_system_bom(
     user: AuthenticatedUser = Depends(require_viewer),
 ):
     """What to buy and cut for all its harnesses together, with feed-throughs and connector savers. The boards' own parts are not in it."""
-    system, _, view, *_ = _printable(user.role, system_id, revision)
+    system, _, view, partial, _, date, version = _printable(user.role, system_id, revision)
     if view.get("bom") is None:
         raise errors.NotFound(f"Revision {revision} was exported without a BOM of the whole system. Export the system again.", code="system_bom_not_found")
-    name = _file_name(system["name"], "draft" if revision is None else f"rev{revision}", "bom") + ".csv"
-    body = harness_outputs.csv_text(harness_outputs.BOM_COLUMNS, harness_outputs.system_bom_rows(view))
-    return Response(content=body, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    name = _file_name(system["name"], version, "bom") + ".csv"
+    return _csv(harness_outputs.csv_text(harness_outputs.BOM_COLUMNS, harness_outputs.system_bom_rows(view), _about(system, "All", revision, date, partial)), name)
 
 
 @router.get("/{system_id}/harnesses/{harness_id}/{output}", response_class=Response, summary="Download a harness output",
@@ -835,7 +847,7 @@ def get_harness_output(
     `matings.csv` says what plugs into what. The continuity files are the checks to make on the harness unplugged at every
     end: what joins, what each resistor or diode reads, and what stays open. A label carries a QR code: a wire's opens its trace, a connector's or
     bundle's the harness with it selected. A board you cannot see keeps its pins and nets out, as in the view."""
-    system, document, view, partial, note, date = _printable(user.role, system_id, revision)
+    system, document, view, partial, note, date, version = _printable(user.role, system_id, revision)
     try:
         harness = harness_outputs.harness(view, harness_id)
     except harness_outputs.HarnessNotFound:
@@ -843,8 +855,8 @@ def get_harness_output(
             raise
         raise harness_outputs.HarnessNotFound(f"Revision {revision} does not have this harness") from None
     stem, kind = output.split(".")
-    name = _file_name(system["name"], harness["name"], "draft" if revision is None else f"rev{revision}", stem) + f".{kind}"
-    body: str | bytes
+    name = _file_name(system["name"], harness["name"], version, f"{stem}-to-scale" if stem == "drawing" and to_scale else stem) + f".{kind}"
+    about = _about(system, harness["name"], revision, date, partial)
     if stem == "labels":
         from app.api.mcp_base_url import base_url
         from app.systems import harness_labels
@@ -852,24 +864,23 @@ def get_harness_output(
         found = harness_labels.labels(harness, system_id, base_url(request), label)
         state = "Draft" if revision is None else f"Rev {revision}"
         if kind == "pdf":
-            body, media = harness_labels.pdf(found, label_size, f"{state} · {harness['name']}"), "application/pdf"
+            body = harness_labels.pdf(found, label_size, f"{state} · {harness['name']}")
         else:
-            body, media = harness_outputs.csv_text(harness_labels.COLUMNS, harness_labels.rows(found, harness["name"], state)), "text/csv; charset=utf-8"
+            return _csv(harness_outputs.csv_text(harness_labels.COLUMNS, harness_labels.rows(found, harness["name"], state)), name)
     elif output == "continuity.csv":
         from app.systems import harness_continuity
 
-        body, media = harness_outputs.csv_text(harness_continuity.COLUMNS, harness_continuity.rows(harness)), "text/csv; charset=utf-8"
+        return _csv(harness_outputs.csv_text(harness_continuity.COLUMNS, harness_continuity.rows(harness), about), name)
     elif kind == "pdf":
         from app.systems import harness_continuity, harness_drawing, harness_formboard
 
-        title = harness_drawing.Title(system=system["name"], revision=revision, date=date[:10], file=name, label=note, partial=partial)
+        title = harness_drawing.Title(system=system["name"], revision=revision, date=date, file=name, label=note, partial=partial)
         layout = document.get("layout") or {}
         if stem == "continuity":
             body = harness_continuity.pdf(harness, title)
         else:
             body = harness_drawing.pdf(harness, layout, title, to_scale) if stem == "drawing" else harness_formboard.pdf(harness, layout, title, paper)
-        media = "application/pdf"
     else:
         columns, rows = harness_outputs.TABLES[output]
-        body, media = harness_outputs.csv_text(columns, rows(harness)), "text/csv; charset=utf-8"
-    return Response(content=body, media_type=media, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+        return _csv(harness_outputs.csv_text(columns, rows(harness), about), name)
+    return Response(content=body, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"'})

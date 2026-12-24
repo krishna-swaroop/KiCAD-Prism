@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { toast } from "sonner";
 
 import { Checkbox } from "@/components/ui/checkbox";
@@ -30,48 +30,61 @@ export function WireTable({ harness, selected, canEdit, onSelect, onApply }: {
 }) {
   const table = useRef<HTMLTableElement>(null);
   const [draft, setDraft] = useState<{ row: string; column: Column; text: string } | null>(null);
-  const [error, setError] = useState<{ row: string; column: Column; message: string } | null>(null);
+  // What was typed stays in its cell until it is put right.
+  const [errors, setErrors] = useState<ReadonlyMap<string, { message: string; text?: string }>>(new Map());
+  const setError = (row: string, column: Column, value: { message: string; text?: string } | null) => {
+    if (!value && !errors.has(`${row}:${column}`)) return;
+    const next = new Map(errors);
+    if (value) next.set(`${row}:${column}`, value); else next.delete(`${row}:${column}`);
+    setErrors(next);
+  };
   const [blank, setBlank] = useState({ from: "", to: "" });
   const picked = new Set(selected);
   const wires = harness.wires;
 
-  const focus = (row: number, column: Column) => {
+  const focus = (row: number, column: Column): boolean => {
     const input = table.current?.querySelector<HTMLInputElement>(`[data-cell="${row}:${column}"]`);
     input?.focus();
     input?.select();
+    return !!input;
   };
   const commit = (wire: ViewWire, column: Column, text: string): boolean => {
     if (text.trim() === cellText(wire, column)) return true;
     const parsed = parseCell(harness, wire, column, text);
-    if ("error" in parsed) { setError({ row: wire.id, column, message: parsed.error }); return false; }
+    if ("error" in parsed) { setError(wire.id, column, { message: parsed.error, text }); return false; }
     onApply([{ op: "set-harness-items", harness: harness.id, list: "wires", ids: [wire.id], set: parsed.set }]);
     return true;
   };
   // Escape leaves a cell too, before what was typed in it is forgotten.
   const dropped = useRef(false);
-  const leave = (wire: ViewWire, column: Column) => {
-    if (dropped.current || draft?.row !== wire.id || draft.column !== column) return;
-    if (commit(wire, column, draft.text)) { setDraft(null); setError(null); }
+  const leave = (wire: ViewWire, column: Column): boolean => {
+    if (dropped.current || draft?.row !== wire.id || draft.column !== column) return true;
+    const saved = commit(wire, column, draft.text);
+    if (saved) setError(wire.id, column, null);
+    setDraft(null);
+    return saved;
   };
   const add = (): boolean => {
     const [a, b] = [parseCell(harness, null, "from", blank.from), parseCell(harness, null, "to", blank.to)];
-    if ("error" in a) { setError({ row: "new", column: "from", message: a.error }); focus(wires.length, "from"); return false; }
-    if ("error" in b) { setError({ row: "new", column: "to", message: b.error }); focus(wires.length, "to"); return false; }
+    if ("error" in a) { setError("new", "from", { message: a.error }); focus(wires.length, "from"); return false; }
+    if ("error" in b) { setError("new", "to", { message: b.error }); focus(wires.length, "to"); return false; }
     const ends = { a: a.set.a, b: b.set.b } as Pick<ViewWire, "a" | "b">;
     const [first, second] = [refusal(harness, ends.b, ends.a), refusal(harness, ends.a, ends.b)];
-    if (first || second) { setError({ row: "new", column: first ? "from" : "to", message: (first ?? second)!.message }); return false; }
+    if (first || second) { setError("new", first ? "from" : "to", { message: (first ?? second)!.message }); return false; }
     onApply([items(harness, "wires", [ends])]);
     setBlank({ from: "", to: "" });
-    setError(null);
+    setErrors(new Map([...errors].filter(([key]) => !key.startsWith("new:"))));
     return true;
   };
-  const keys = (event: KeyboardEvent<HTMLInputElement>, row: number, column: Column) => {
+  const keys = (event: KeyboardEvent<HTMLInputElement>, row: number, column: Column, wire: ViewWire | null) => {
     const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     if (step) { event.preventDefault(); focus(row + step, column); }
-    if (event.key === "Escape") { event.stopPropagation(); setDraft(null); setError(null); dropped.current = true; event.currentTarget.blur(); dropped.current = false; }
+    if (event.key === "Escape") { event.stopPropagation(); setDraft(null); setError(wire?.id ?? "new", column, null); dropped.current = true; event.currentTarget.blur(); dropped.current = false; }
     if (event.key !== "Enter") return;
     event.preventDefault();
-    if (row === wires.length) { if (add()) requestAnimationFrame(() => focus(row + 1, "from")); } else focus(row + 1, column);
+    if (row === wires.length) { if (add()) requestAnimationFrame(() => focus(row + 1, "from")); return; }
+    if (wire && !leave(wire, column)) return;
+    if (!focus(row + 1, column)) event.currentTarget.blur();
   };
   const paste = (text: string, row: number, column: Column) => {
     const result = pasteRows(harness, wires, text, row, column);
@@ -82,20 +95,21 @@ export function WireTable({ harness, selected, canEdit, onSelect, onApply }: {
     }
   };
   const cell = (row: number, id: string, column: Column, wire: ViewWire | null) => {
-    const wrong = error?.row === id && error.column === column ? error.message : undefined;
+    const refused = errors.get(`${id}:${column}`);
+    const wrong = refused?.message;
     const own = wire ? cellText(wire, column) : column === "from" || column === "to" ? blank[column] : "";
-    const text = wire && draft?.row === id && draft.column === column ? draft.text : own;
+    const text = wire && draft?.row === id && draft.column === column ? draft.text : refused?.text ?? own;
     return (
       <Input data-cell={`${row}:${column}`} className={cn(CELL, (column === "from" || column === "to" || column === "awg" || column === "lengthMm") && "font-mono", wrong && "border-destructive")}
         aria-label={`${wire ? wire.designator : "New wire"} ${COLUMNS.find((c) => c.key === column)!.title}`} aria-invalid={wrong ? true : undefined} title={wrong}
         list={column === "color" || column === "stripe" ? "wire-colours" : undefined}
-        placeholder={wire ? inherited(wire, column) : column === "from" ? "C1-1" : "C2-1"} disabled={!canEdit} value={text}
+        placeholder={wire ? inherited(wire, column, harness.defaults) : column === "from" ? "C1-1" : "C2-1"} disabled={!canEdit} value={text}
         onChange={(event) => {
           if (wire) setDraft({ row: id, column, text: event.target.value }); else setBlank({ ...blank, [column]: event.target.value });
-          if (wrong) setError(null);
+          if (wrong) setError(id, column, null);
         }}
         onBlur={() => { if (wire) leave(wire, column); }}
-        onKeyDown={(event) => keys(event, row, column)}
+        onKeyDown={(event) => keys(event, row, column, wire)}
         onPaste={(event) => {
           const block = event.clipboardData.getData("text/plain");
           if (!/[\t\n]/.test(block.trimEnd())) return;
@@ -107,6 +121,14 @@ export function WireTable({ harness, selected, canEdit, onSelect, onApply }: {
   const all = wires.length > 0 && wires.every((w) => picked.has(w.id));
   const { viewportRef, onScroll, height, scrollTop } = useVirtualViewport({ rowHeight: WIRE_ROW_HEIGHT });
   const virtualize = wires.length > 100;
+  // A wire picked in the drawing comes into view.
+  const first = wires.findIndex((w) => picked.has(w.id));
+  useEffect(() => {
+    const view = table.current?.parentElement;
+    if (!view || first < 0 || view.contains(window.document.activeElement)) return;
+    const [top, room] = [first * WIRE_ROW_HEIGHT, view.clientHeight - 2 * WIRE_ROW_HEIGHT];
+    if (top < view.scrollTop || top > view.scrollTop + room) view.scrollTop = Math.max(0, top - room / 2);
+  }, [first]);
   const startRow = virtualize ? Math.max(0, Math.floor(scrollTop / WIRE_ROW_HEIGHT) - WIRE_OVERSCAN) : 0;
   const endRow = virtualize ? Math.min(wires.length, Math.ceil((scrollTop + height) / WIRE_ROW_HEIGHT) + WIRE_OVERSCAN) : wires.length;
   const visibleRows = useMemo(() => wires.slice(startRow, endRow), [wires, startRow, endRow]);
@@ -149,7 +171,7 @@ export function WireTable({ harness, selected, canEdit, onSelect, onApply }: {
           ) : null}
         </tbody>
       </table>
-      {error ? <p role="alert" className="sticky bottom-0 border-t bg-card px-3 py-1 text-xs text-destructive">{error.message}</p> : null}
+      {errors.size ? <p role="alert" className="sticky bottom-0 border-t bg-card px-3 py-1 text-xs text-destructive">{[...errors.values()].at(-1)!.message}</p> : null}
       <datalist id="wire-colours">{Object.keys(WIRE_COLOURS).map((c) => <option key={c} value={c} />)}</datalist>
     </div>
   );

@@ -9,7 +9,7 @@ import type { Point } from "./geometry";
 import { joined, places, unrouted, type Place } from "./layout-model";
 import { girth } from "./loom";
 import { designator, items, setItems } from "./model";
-import { halves, part, sum, together } from "./runs";
+import { guessed, halves, part, sum, together } from "./runs";
 
 /** Where a run starts or ends: a place, a point along a bundle, or the empty board. */
 export type Spot = { place: string } | { bundle: string; at: Point } | { board: Point };
@@ -60,7 +60,7 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness, scaled: Sc
   const isEnd = (id: string) => h.ends.some((e) => e.id === id);
   const at = (id: string) => legs.filter((b) => b.a === id || b.b === id);
   // Between other points, or of another length, it no longer runs where it was shaped to.
-  const change = (id: string, patch: Partial<Bundle>) => { legs = legs.map((b) => (b.id === id ? { ...b, ...("a" in patch || "b" in patch || "lengthMm" in patch ? { path: undefined } : {}), ...patch } : b)); };
+  const change = (id: string, patch: Partial<Bundle>) => { legs = legs.map((b) => (b.id === id ? { ...b, ...("a" in patch || "b" in patch || "lengthMm" in patch ? { path: undefined } : {}), ...("lengthMm" in patch ? { measured: undefined, estimated: undefined } : {}), ...patch } : b)); };
   const turned = (id: string, patch: Partial<Bundle>) => { turns.delete(id); change(id, patch); };
   const branch = (p: Point) => {
     const id = next("nodes", "branch");
@@ -84,9 +84,11 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness, scaled: Sc
     if (scaled) plain.set(id, between(plain.get(leg.a)!, plain.get(leg.b)!, t));
     moved.add(id);
     const [first, second] = halves(leg, t);
-    const on = add(id, leg.b, second);
+    // Not to scale, where it was cut says nothing of how long each half is.
+    const guess = guessed(leg.lengthMm !== undefined && (!scaled || !!leg.estimated));
+    const on = add(id, leg.b, { ...second, ...guess });
     if (turns.has(leg.id)) turns.set(on, turns.get(leg.id)!);
-    change(leg.id, { b: id, ...first });
+    change(leg.id, { b: id, ...first, ...guess });
     return id;
   };
   const resolve = (spot: Spot) => ("place" in spot ? spot.place : "bundle" in spot ? cut(legs.find((b) => b.id === spot.bundle)!.id, spot.at) : branch(spot.board));
@@ -116,7 +118,7 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness, scaled: Sc
     if (on.length === 2) {
       const [p, q] = on;
       legs = legs.filter((b) => b !== q);
-      change(p.id, { [p.a === id ? "a" : "b"]: far(q, id), lengthMm: sum(p.lengthMm, q.lengthMm), coverings: together(p, q) });
+      change(p.id, { [p.a === id ? "a" : "b"]: far(q, id), lengthMm: sum(p.lengthMm, q.lengthMm), coverings: together(p, q), ...guessed(p.estimated || q.estimated) });
     } else if (on.length === 1) {
       legs = legs.filter((b) => b !== on[0]);
       heal(far(on[0], id));
@@ -137,12 +139,12 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness, scaled: Sc
     const spot = (t: number) => { const p = between(start, end, t); return { x: p.x + shift.x, y: p.y + shift.y }; };
     const [near, away] = [branch(spot(0.3)), branch(spot(0.7))];
     const known = runs.every((b) => b.lengthMm !== undefined) ? Math.floor(Math.min(...runs.map((b) => b.lengthMm!)) * 0.4) : 0;
-    const trunk = add(near, away, known ? { lengthMm: known } : {});
+    const trunk = add(near, away, known ? { lengthMm: known, estimated: true } : {});
     for (const { run, from, to } of ways) {
       const left = known ? run.lengthMm! - known : undefined;
       const half = left === undefined ? undefined : Math.round(left / 2);
-      turned(run.id, { a: from, b: near, lengthMm: half });
-      add(away, to, { lengthMm: left === undefined ? undefined : left - half!, ...(run.coverings ? { coverings: run.coverings.map((f) => ({ ...f, lengthMm: undefined })) } : {}) });
+      turned(run.id, { a: from, b: near, lengthMm: half, ...guessed(!!known) });
+      add(away, to, { lengthMm: left === undefined ? undefined : left - half!, ...guessed(!!known), ...(run.coverings ? { coverings: run.coverings.map((f) => ({ ...f, lengthMm: undefined })) } : {}) });
     }
     return { id: trunk };
   };
@@ -195,8 +197,8 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness, scaled: Sc
       const id = branch(between(start, middle, 0.45));
       const lengths = picked.map((b) => b.lengthMm);
       const known = lengths.every((mm) => mm !== undefined) ? Math.floor(Math.min(...(lengths as number[])) * 0.45) : 0;
-      for (const b of picked) turned(b.id, { [b.a === shared ? "a" : "b"]: id, lengthMm: known ? b.lengthMm! - known : undefined });
-      add(shared, id, known ? { lengthMm: known } : {});
+      for (const b of picked) turned(b.id, { [b.a === shared ? "a" : "b"]: id, lengthMm: known ? b.lengthMm! - known : undefined, ...guessed(!!known) });
+      add(shared, id, known ? { lengthMm: known, estimated: true } : {});
       // With every run gone from it, the old branch is only a join in the longer stretch.
       heal(shared);
       return { id: at(id).find((b) => !picked.some((p) => p.id === b.id))!.id };
@@ -208,7 +210,7 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness, scaled: Sc
       const node = open.sort((p, q) => at(p).length - at(q).length)[0];
       if (!leg || !node || at(node).length < 3) return { error: "Nothing branches off this bundle" };
       const keep = far(leg, node);
-      for (const b of at(node)) if (b.id !== leg.id) turned(b.id, { [b.a === node ? "a" : "b"]: keep, lengthMm: sum(b.lengthMm, leg.lengthMm) });
+      for (const b of at(node)) if (b.id !== leg.id) turned(b.id, { [b.a === node ? "a" : "b"]: keep, lengthMm: sum(b.lengthMm, leg.lengthMm), ...guessed(b.estimated || leg.estimated) });
       legs = legs.filter((b) => b.id !== leg.id);
       gone.add(node);
       return { id: keep };
@@ -244,12 +246,12 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness, scaled: Sc
         // One drawn whole keeps what it had. So does one drawn anew, which still joins the same connectors.
         const whole = s.kept && was && (!parts.length || (s.from.length === 1 && s.from[0].bundle === was.id && s.from[0].share > 0.999));
         const made: Partial<Bundle> = whole ? was : parts.length ? parts.slice(1).reduce((p, q) => ({ lengthMm: sum(p.lengthMm, q.lengthMm), coverings: together(p, q) }), parts[0]) : {};
-        const carried = { lengthMm: made.lengthMm, coverings: made.coverings, measured: whole ? was.measured : undefined, path: whole ? was.path : undefined };
-        const bundle = { a: name(s.a), b: name(s.b), ...carried, ...(s.lengthMm === null ? {} : { lengthMm: s.lengthMm, measured, path: s.path ?? undefined }) };
+        const carried = { lengthMm: made.lengthMm, coverings: made.coverings, measured: whole ? was.measured : undefined, estimated: whole ? was.estimated : guessed(made.lengthMm !== undefined && s.from.some((f) => f.share <= 0.999 || old.get(f.bundle)?.estimated)).estimated, path: whole ? was.path : undefined };
+        const bundle = { a: name(s.a), b: name(s.b), ...carried, ...(s.lengthMm === null ? {} : { lengthMm: s.lengthMm, measured, estimated: undefined, path: s.path ?? undefined }) };
         if (was) {
           if (was.a !== bundle.a || was.b !== bundle.b) turns.delete(was.id);
           legs.push({ ...was, ...bundle });
-        } else add(bundle.a, bundle.b, { lengthMm: bundle.lengthMm, coverings: bundle.coverings, measured: bundle.measured, path: bundle.path });
+        } else add(bundle.a, bundle.b, { lengthMm: bundle.lengthMm, coverings: bundle.coverings, measured: bundle.measured, estimated: bundle.estimated, path: bundle.path });
       }
       return { id: [...named.values()][0] ?? shaped.find((s) => !s.kept)?.id ?? "" };
     },
@@ -300,7 +302,7 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness, scaled: Sc
       return [
         ...(nodes.length ? [items(h, "nodes", nodes.map((id) => ({ id, kind: "branch" })))] : []),
         ...(lifted.length ? [{ op: "remove-harness-items", harness: h.id, list: "bundles", ids: lifted.map((b) => b.id) }] : []),
-        ...edited.map((b) => { const { lengthMm = null, coverings = null, measured, path } = now.get(b.id)!; return setItems(h, "bundles", [b.id], { lengthMm, coverings, ...(measured ? { measured } : {}), ...(path ? { path } : {}) }); }),
+        ...edited.map((b) => { const { lengthMm = null, coverings = null, measured, estimated, path } = now.get(b.id)!; return setItems(h, "bundles", [b.id], { lengthMm, coverings, ...(measured ? { measured } : {}), ...(estimated ? { estimated } : {}), ...(path ? { path } : {}) }); }),
         ...(back.length ? [{ ...items(h, "bundles", back), restore: true }] : []),
         ...(fresh.length ? [items(h, "bundles", fresh)] : []),
         ...(dropped.length ? [{ op: "remove-harness-items", harness: h.id, list: "nodes", ids: dropped }] : []),

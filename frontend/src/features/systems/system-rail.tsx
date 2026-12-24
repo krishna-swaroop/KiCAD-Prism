@@ -8,7 +8,7 @@ import { useServerState } from "@/lib/server-state";
 import { formatDate } from "@/lib/format-date";
 
 import {
-  connectionName, connectorKey, listRevisions, nextId, usedIds,
+  connectionName, connectorKey, listRevisions, nextId, usedIds, when,
   type ConnectionEnd, type Op, type Stretch, type SystemDocument, type SystemRecord, type SystemView, type TraceStart, type ViewConnector, type ViewOccurrence,
 } from "./api";
 import { ConnectorPins, PinMap } from "./pin-map";
@@ -60,6 +60,17 @@ export function SystemRail(props: RailProps) {
   return <SystemPanel {...props} />;
 }
 
+/** Why a connection's pins are not known: how it stands with the board that has not been read. */
+function unreadEnd(view: SystemView, { a, b }: { a: ConnectionEnd; b: ConnectionEnd }): string {
+  for (const end of [a, b]) {
+    const board = view.occurrences.find((o) => o.id === end.occ);
+    if (board && board.status !== "ready") return `${board.name} ${UNREAD[board.status] ?? board.status}`;
+    if (board && !board.connectors.some((c) => c.name === end.conn)) return `${board.name} has no ${end.conn}`;
+  }
+  return "Reading";
+}
+const UNREAD: Record<string, string> = { pending: "is being read", failed: "cannot be read", restricted: "is restricted" };
+
 const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 /** The name of the pins a connection ends on, which is a sub-port's where it has one. */
 const endKey = (end: ConnectionEnd) => end.subport ?? connectorKey(end.occ, end.conn);
@@ -75,11 +86,13 @@ function SystemPanel({ record, view, canEdit, onSelect, onApply, onOpenHarness, 
   const mates = view.connections.filter((c) => c.kind === "mate");
   const links = view.connections.filter((c) => c.kind === "link" && !c.testOnly);
   const carried = (c: (typeof links)[number]) => c.stretches.length > 0 && c.stretches.every((s) => s.harness);
-  const unjoined = (list: typeof links) => list.find((c) => !c.pins.length);
+  // One whose boards cannot be read yet is neither joined nor not.
+  const read = (c: (typeof links)[number]) => c.pins.length > 0 || (c.status !== "pending" && c.status !== "unknown");
+  const unjoined = (list: typeof links) => list.find((c) => read(c) && !c.pins.length);
   const loose = links.find((c) => !carried(c));
   const unwired = links.find((c) => c.wired < c.pins.length);
   const items = revisions.data?.items ?? [];
-  const shown = (r: (typeof items)[number]) => <Fact key={r.number} label={`Revision ${r.number}`}>{[r.label, formatDate(r.exportedAt)].filter(Boolean).join(" · ")}</Fact>;
+  const shown = (r: (typeof items)[number]) => <Fact key={r.number} label={`Revision ${r.number}`}><span title={when(r.exportedAt)}>{[r.label, r.exportedBy, formatDate(r.exportedAt)].filter(Boolean).join(" · ")}</span></Fact>;
   const to = (c: { id: string } | undefined) => c && (() => onSelect(c.id));
   return (
     <>
@@ -87,7 +100,7 @@ function SystemPanel({ record, view, canEdit, onSelect, onApply, onOpenHarness, 
       {mates.length + links.length > 0 ? (
         <Figure>
           <Progress rows={[
-            { label: "Mates joined", done: mates.filter((c) => c.pins.length).length, of: mates.length, onNext: to(unjoined(mates)) },
+            { label: "Mates joined", done: mates.filter((c) => c.pins.length).length, of: mates.filter(read).length, onNext: to(unjoined(mates)) },
             { label: "Links in harness", done: links.filter(carried).length, of: links.length, onNext: to(loose) },
             { label: "Pins wired", done: links.reduce((n, c) => n + c.wired, 0), of: links.reduce((n, c) => n + c.pins.length, 0), onNext: to(unwired) },
           ]} />
@@ -170,6 +183,7 @@ function BlockPanel({ board, ...props }: RailProps & { board: ViewOccurrence }) 
     return on.length ? [{ c, on }] : [];
   });
   const free = board.connectors.filter((c) => !used.some((u) => u.c === c));
+  const missing = board.status === "ready" ? (document.connections ?? []).flatMap((c) => [c.a, c.b].flatMap((e) => (e.occ === board.id && !board.connectors.some((x) => x.name === e.conn) ? [{ id: c.id, conn: e.conn }] : []))) : [];
   const word = board.kind === "package" ? "ports" : "connectors";
   return (
     <>
@@ -178,8 +192,9 @@ function BlockPanel({ board, ...props }: RailProps & { board: ViewOccurrence }) 
         action={url ? <Button asChild variant="ghost" size="icon-sm" title="Open" aria-label="Open"><Link to={url}><ExternalLink /></Link></Button> : null} onDelete={canEdit ? () => onDelete(board.id) : undefined} />
       {board.status !== "ready" ? <Section><Fact label="Status"><Badge variant="outline">{board.status}</Badge></Fact></Section> : null}
       <Issues findings={view.findings} about={(item) => item === board.id || item.startsWith(`${board.id}/`)} />
-      {used.length ? (
-        <Section title="In use" count={used.length}>
+      {used.length + missing.length ? (
+        <Section title="In use" count={used.length + missing.length}>
+          {missing.map((m) => <Item key={`${m.id}/${m.conn}`} code={m.conn} onClick={() => onSelect(m.id)} detail={<span className="font-mono">{connectionName(m.id)}</span>}><span className="text-destructive">Missing</span></Item>)}
           {used.map(({ c, on }) => (
             <Item key={c.name} wrap code={c.name} onClick={() => onSelect(connectorKey(board.id, c.name))} detail={<span className="block font-mono">{on.map((x) => <span key={x.id} className="block">{connectionName(x.id)}</span>)}</span>}>
               <span className="text-foreground">{on.map((x) => <span key={x.id} className="block truncate">{endName(document, x.far)}</span>)}</span>
@@ -291,7 +306,8 @@ function ConnectionPanel(props: RailProps & { id: string }) {
   const free = freeStretches(document).filter((s) => s.link === id).slice(0, 1);
   const placed = document.layout?.[id]?.route;
   const authored = document.connections?.some((c) => c.id === id && c.mapping);
-  const pins = connection.pins.length ? count(connection.pins.length, "pin") : "No pins joined";
+  const unread = connection.status === "pending" || connection.status === "unknown";
+  const pins = connection.pins.length ? count(connection.pins.length, "pin") : unread ? unreadEnd(view, connection) : "No pins joined";
   const patchName = (patch: string) => document.patches?.find((p) => p.id === patch)?.name ?? patch;
   // A link goes through its patch connectors, with a harness on each stretch between them.
   const stretches = connection.stretches.length ? connection.stretches : [{ from: null, to: null, harness: null, pins: 0, wired: 0 }];
@@ -331,7 +347,10 @@ function ConnectionPanel(props: RailProps & { id: string }) {
             {canEdit && authored ? <Button size="xs" variant="ghost" className="ml-1" onClick={() => onApply([{ op: "set-mapping", id, mapping: null }])}>Reset</Button> : null}
           </Fact>
         ) : (
-          <Row label="Test only"><Switch aria-label="Test only" checked={!!connection.testOnly} disabled={!canEdit} onCheckedChange={(testOnly) => onApply([{ op: "set-link", id, testOnly }])} /></Row>
+          <>
+            {connection.basis === "wires" ? <Fact label="Pins joined by">Wires</Fact> : null}
+            <Row label="Test only"><Switch aria-label="Test only" checked={!!connection.testOnly} disabled={!canEdit} onCheckedChange={(testOnly) => onApply([{ op: "set-link", id, testOnly }])} /></Row>
+          </>
         )}
         {placed ? (
           <Fact label="Line">

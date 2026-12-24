@@ -5,6 +5,9 @@ type Run = Pick<Bundle, "lengthMm" | "coverings">;
 
 export const sum = (p?: number, q?: number) => (p === undefined || q === undefined ? undefined : p + q);
 
+/** Marks a length nobody measured or typed. */
+export const guessed = (guess: boolean | undefined): { estimated?: true } => (guess ? { estimated: true } : {});
+
 /** `mm` shared out by where the cut is, so the whole stays as it was. */
 export function share(mm: number | undefined, t: number): [number | undefined, number | undefined] {
   if (mm === undefined) return [undefined, undefined];

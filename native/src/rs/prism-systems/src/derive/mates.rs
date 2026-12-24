@@ -77,7 +77,8 @@ fn reused(cx: &Context<'_>, findings: &mut Findings<'_>) {
     for (occ, conn) in order {
         let ids = &usage[&(occ, conn)];
         if ids.len() > 1 {
-            let message = format!("{} {conn} is used by {}", cx.name(occ), ids.join(", "));
+            let used: Vec<String> = ids.iter().map(|id| designator(id)).collect();
+            let message = format!("{} {conn} is used by {}", cx.name(occ), used.join(", "));
             findings.add(
                 "mate.conn-reused",
                 Severity::Error,
@@ -132,7 +133,7 @@ fn connection(
             Some(authored) => {
                 entry.basis = Some("system");
                 let mapping = authored_rows(authored, &ca, &cb, &connection.kind);
-                missing_pins(cid, (a, &ca), (b, &cb), &mapping, findings);
+                missing_pins(cid, (a, raw_a, &ca), (b, raw_b, &cb), &mapping, findings);
                 rows((a, &ca), (b, &cb), &mapping, &mut entry, findings, union);
             }
             None => {
@@ -172,7 +173,7 @@ fn connection(
         return entry;
     };
     if authored.is_some() {
-        missing_pins(cid, (a, ca), (b, cb), &mapping, findings);
+        missing_pins(cid, (a, ca, ca), (b, cb, cb), &mapping, findings);
     }
     rows((a, ca), (b, cb), &mapping, &mut entry, findings, union);
     entry
@@ -310,35 +311,48 @@ fn offer(
 /// what the author joined there is open.
 fn missing_pins(
     cid: &str,
-    (a, ca): (&End, &Connector),
-    (b, cb): (&End, &Connector),
+    (a, whole_a, ca): (&End, &Connector, &Connector),
+    (b, whole_b, cb): (&End, &Connector, &Connector),
     mapping: &Mapping,
     findings: &mut Findings<'_>,
 ) {
     let (on_a, on_b) = (by_number(ca), by_number(cb));
-    let gone = |end: &End, pin: &str| format!("{}-{pin}", end.conn);
-    let missing: Vec<String> = mapping
-        .iter()
-        .flat_map(|(x, y)| {
-            [
-                (!on_a.contains_key(x.as_str())).then(|| gone(a, x)),
-                (!on_b.contains_key(y.as_str())).then(|| gone(b, y)),
-            ]
-        })
-        .flatten()
-        .collect();
-    if !missing.is_empty() {
-        findings.add_grouped(
-            ("mate.mapped-pin-missing", Severity::Error),
-            cid,
-            format!(
-                "{cid}: mapped pins no longer exist: {}",
-                super::listed(&missing)
-            ),
-            [cid],
-            &missing,
-        );
+    let (all_a, all_b) = (by_number(whole_a), by_number(whole_b));
+    let (mut gone, mut outside) = (Vec::new(), Vec::new());
+    for (x, y) in mapping {
+        for (end, pin, on, all) in [(a, x, &on_a, &all_a), (b, y, &on_b, &all_b)] {
+            if on.contains_key(pin.as_str()) {
+                continue;
+            }
+            let there = all.contains_key(pin.as_str());
+            let list = if there { &mut outside } else { &mut gone };
+            list.push(format!("{}-{pin}", end.conn));
+        }
     }
+    let mut said = Vec::new();
+    if !gone.is_empty() {
+        said.push(format!(
+            "mapped pins no longer exist: {}",
+            super::listed(&gone)
+        ));
+    }
+    if !outside.is_empty() {
+        said.push(format!(
+            "joined pins are outside the sub-port: {}",
+            super::listed(&outside)
+        ));
+    }
+    if said.is_empty() {
+        return;
+    }
+    gone.append(&mut outside);
+    findings.add_grouped(
+        ("mate.mapped-pin-missing", Severity::Error),
+        cid,
+        format!("{cid}: {}", said.join("; ")),
+        [cid],
+        &gone,
+    );
 }
 
 /// Slice a connector down to its sub-port's ordered pins when `end.subport` is set.
@@ -465,7 +479,15 @@ fn decide(
     };
     let own = authored_rows(authored, ca, cb, &entry.kind);
     entry.basis = Some("system");
-    if let Ok((theirs, basis)) = catalog
+    if own.is_empty() {
+        findings.add(
+            "mate.unmapped-pins",
+            Severity::Warning,
+            &cid,
+            format!("{cid}: no pins are joined"),
+            [cid.as_str()],
+        );
+    } else if let Ok((theirs, basis)) = catalog
         && sorted(Some(&theirs)) != sorted(Some(&own))
     {
         let message =
@@ -556,7 +578,7 @@ fn datum_findings<'a>(
             Severity::Warning,
             &format!("{occ}/{}", token(&conn.name)),
             format!("{} {}: {} has {detail}", cx.name(occ), conn.name, part.mpn),
-            [occ, item],
+            [occ, item, &super::place_id(occ, conn)],
         );
     }
     Some(part)

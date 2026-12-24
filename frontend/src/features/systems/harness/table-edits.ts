@@ -1,6 +1,6 @@
 /** The wiring table's cells as text: what one shows, what typing one means, and what a pasted block makes. */
 import type { Op, ViewHarness, ViewWire, WireEnd } from "../api";
-import { WIRE_COLOURS, items, mm, parsePoint, pinOf, pointKey, pointName, refusal, samePoint, setItems } from "./model";
+import { WIRE_COLOURS, items, mm, readNumber, parsePoint, pinOf, pointKey, pointName, refusal, samePoint, setItems } from "./model";
 
 export type Column = "from" | "to" | "awg" | "color" | "stripe" | "part" | "lengthMm" | "label";
 export const COLUMNS: { key: Column; title: string; width: string }[] = [
@@ -16,7 +16,8 @@ export function cellText(wire: ViewWire, column: Column): string {
 }
 
 /** What a wire takes when the cell is empty. */
-export function inherited(wire: ViewWire, column: Column): string {
+export function inherited(wire: ViewWire, column: Column, defaults: ViewHarness["defaults"]): string {
+  if (column === "part") return defaults.part ?? "";
   if (column === "awg") return wire.gauge === null ? "" : String(wire.gauge);
   if (column === "lengthMm") return wire.cutMm === null ? "" : mm(wire.cutMm);
   return "";
@@ -39,12 +40,12 @@ export function parseCell(h: ViewHarness, wire: ViewWire | null, column: Column,
   }
   if (!value) return { set: { [column]: null } };
   if (column === "awg") {
-    const awg = Number(value.replace(/\s*awg$/i, ""));
-    return Number.isInteger(awg) && awg >= -3 && awg <= 50 ? { set: { awg } } : { error: `${value} is not a gauge` };
+    const awg = readNumber(value, "awg");
+    return awg !== null && Number.isInteger(awg) && awg >= -3 && awg <= 50 ? { set: { awg } } : { error: `${value} is not a gauge` };
   }
   if (column === "lengthMm") {
-    const length = Number(value.replace(/\s*mm$/i, ""));
-    return Number.isFinite(length) && length >= 0 ? { set: { lengthMm: length } } : { error: `${value} is not a length` };
+    const length = readNumber(value, "mm");
+    return length !== null && length >= 0 ? { set: { lengthMm: length } } : { error: `${value} is not a length` };
   }
   if (column === "color" || column === "stripe") {
     const [base, stripe] = value.toLowerCase().split("/").map((v) => v.trim());

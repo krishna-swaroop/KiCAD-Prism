@@ -56,11 +56,11 @@ export function NetList({ label = "Nets", lines, action, tools, lead, onPick }: 
         const [run] = block.runs;
         if (block.runs.length === 1) {
           return (
-            <li key={block.net} className="group -mx-2 flex min-h-7 items-center gap-2 rounded px-2 hover:bg-accent/60">
+            <li key={block.key} className="group -mx-2 flex min-h-7 items-center gap-2 rounded px-2 hover:bg-accent/60">
               {lead ? lead(run.lines) : null}
               <button type="button" disabled={!onPick} className="flex min-w-0 flex-1 items-start gap-2 py-1 text-left leading-4" onClick={() => onPick?.(all.map((l) => l.id))}>
                 {lead ? null : <span className="flex h-4 items-center gap-2">{swatch(run.lines[0])}<span className="shrink-0 whitespace-nowrap font-mono text-muted-foreground" style={{ minWidth: `${wide}ch` }}>{pinsOf(run)}</span></span>}
-                <span className="min-w-0 flex-1"><Net name={block.net} /></span>
+                <span className="min-w-0 flex-1" title={block.key}><Net name={block.net} /></span>
               </button>
               {tools?.(run.lines).map(({ name, icon: Icon, run: act }) => (
                 <Button key={name} variant="ghost" size="icon-xs" className="-my-1 opacity-0 focus-visible:opacity-100 group-hover:opacity-100" title={name} aria-label={`${name} ${run.stops[0].text}`} onClick={act}><Icon /></Button>
@@ -70,10 +70,10 @@ export function NetList({ label = "Nets", lines, action, tools, lead, onPick }: 
           );
         }
         return (
-          <li key={block.net} className="py-1">
+          <li key={block.key} className="py-1">
             <div className="-mx-2 flex min-h-6 items-center gap-2 rounded px-2 hover:bg-accent/60">
               <button type="button" disabled={!onPick} className="flex min-w-0 flex-1 items-baseline gap-1.5 py-0.5 text-left leading-4" onClick={() => onPick?.(all.map((l) => l.id))}>
-                <span className="min-w-0"><Net name={block.net} /></span><span className="shrink-0 tabular-nums text-muted-foreground">{`×${block.count}`}</span>
+                <span className="min-w-0" title={block.key}><Net name={block.net} /></span><span className="shrink-0 tabular-nums text-muted-foreground">{`×${block.count}`}</span>
               </button>
               {action?.(all)}
             </div>

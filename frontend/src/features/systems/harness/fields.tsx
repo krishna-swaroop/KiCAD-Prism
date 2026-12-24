@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 
 import type { Fitting, ViewPart } from "../api";
 import { AddMenu, Row, Section } from "../rail-parts";
-import { WIRE_COLOURS } from "./model";
+import { WIRE_COLOURS, readNumber } from "./model";
 import { WireSwatch } from "./wire-table";
 
 interface FieldProps<T> {
@@ -49,9 +49,9 @@ function leave(input: HTMLInputElement) {
   if (next) { next.focus(); next.select(); } else input.blur();
 }
 
-export function TextField({ label, name, bare, missing, value, mixed, inherited, unit, disabled, onSave, parse, mono, tool }: FieldProps<string> & {
-  /** Null refuses what was typed. */
-  parse?: (text: string) => string | null; mono?: boolean; /** A button inside the input, given what is typed in it. */ tool?: (text: string) => ReactNode;
+export function TextField({ label, name, bare, missing, value, mixed, inherited, unit, disabled, onSave, parse, refusal, mono, tool, after }: FieldProps<string> & {
+  /** Null refuses what was typed; `refusal` says why. */
+  parse?: (text: string) => string | null; refusal?: string; mono?: boolean; /** A button inside the input, given what is typed in it. */ tool?: (text: string) => ReactNode; /** Beside the input. */ after?: ReactNode;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [wrong, setWrong] = useState(false);
@@ -69,24 +69,26 @@ export function TextField({ label, name, bare, missing, value, mixed, inherited,
   const wanted = missing && !mixed && !inherited && !(draft ?? value);
   const field = (
       <div className="relative w-full" onBlur={(event) => { if (!saved.current && !within(event)) save(); }}>
-        <Input className={cn(INPUT, "tabular-nums", mono && "font-mono", tool ? "pr-8" : unit && "pr-10", wanted && "pl-6 placeholder:font-sans")} aria-label={label} aria-invalid={wrong || undefined} disabled={disabled} maxLength={120}
+        <Input className={cn(INPUT, "tabular-nums", mono && "font-mono", tool ? "pr-8" : unit && "pr-10", wanted && "pl-6 placeholder:font-sans")} aria-label={label} aria-invalid={wrong || undefined} title={wrong ? refusal : undefined} disabled={disabled} maxLength={120}
           value={draft ?? value ?? ""} placeholder={mixed ? "Mixed" : inherited ?? missing} onChange={(event) => { setDraft(event.target.value); setWrong(false); }}
           onKeyDown={(event) => {
             if (event.key === "Enter" && save()) { saved.current = true; leave(event.currentTarget); saved.current = false; }
             if (event.key === "Escape") { event.stopPropagation(); setDraft(null); setWrong(false); }
           }} />
         {wanted ? <Wanted /> : null}
+        {wrong && refusal ? <span role="alert" className="absolute right-0 top-full z-20 mt-1 rounded border bg-popover px-2 py-1 text-popover-foreground shadow-md">{refusal}</span> : null}
         {tool ? <span className="absolute inset-y-0 right-0.5 flex items-center">{tool(draft ?? value ?? "")}</span>
           : unit ? <span className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-muted-foreground">{unit}</span> : null}
       </div>
   );
-  return bare ? field : <Row label={name ?? label}>{field}</Row>;
+  return bare ? field : <Row label={name ?? label}>{field}{after ? <span className="ml-1 shrink-0">{after}</span> : null}</Row>;
 }
 
-export function NumberField({ min = 0, max = 1_000_000, whole, onSave, value, ...rest }: FieldProps<number> & { min?: number; max?: number; whole?: boolean }) {
+export function NumberField({ min = 0, max = 1_000_000, whole, onSave, value, ...rest }: FieldProps<number> & { min?: number; max?: number; whole?: boolean; after?: ReactNode }) {
   return (
     <TextField {...rest} value={value === undefined ? undefined : String(value)} onSave={(text) => onSave(text === null ? null : Number(text))}
-      parse={(text) => { const n = Number(text); return Number.isFinite(n) && n >= min && n <= max && (!whole || Number.isInteger(n)) ? String(n) : null; }} />
+      refusal={max < 1_000_000 ? `${min} to ${max}` : "Not a number"}
+      parse={(text) => { const n = readNumber(text, rest.unit); return n !== null && n >= min && n <= max && (!whole || Number.isInteger(n)) ? String(n) : null; }} />
   );
 }
 

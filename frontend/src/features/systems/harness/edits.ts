@@ -172,7 +172,7 @@ const laid = (item: Fields, set: Fields) => Object.fromEntries(Object.entries({ 
 /** What a bundle's edit makes untrue of it: a length typed is not measured, and it runs elsewhere now. */
 const outdated = (bundle: Fields, set: Fields) => {
   const longer = "lengthMm" in set && set.lengthMm !== (bundle.lengthMm ?? null);
-  return { ...(longer ? { measured: null } : {}), ...(longer || "a" in set || "b" in set ? { path: null } : {}) };
+  return { ...(longer ? { measured: null, estimated: null } : {}), ...(longer || "a" in set || "b" in set ? { path: null } : {}) };
 };
 const sameEnd = (a: WireEnd, b: WireEnd) => a.at === b.at && a.cavity === b.cavity && a.land === b.land;
 

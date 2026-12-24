@@ -29,7 +29,7 @@ function rowsOf(h: ViewHarness, end: ViewEnd, open: boolean, missing: readonly M
   const all = end.pins.map((p) => ({ at: end.id, cavity: p.number }));
   const used = all.filter((e, i) => end.pins[i].wires.length > 0 || proposed.has(pointKey(e)));
   const shown = open || !used.length ? all : used;
-  return { points: [...shown, ...extra], hidden: all.length - used.length };
+  return { points: [...shown, ...extra], hidden: used.length ? all.length - used.length : 0 };
 }
 
 /** 0 left, 2 right: a link's ends face each other. */

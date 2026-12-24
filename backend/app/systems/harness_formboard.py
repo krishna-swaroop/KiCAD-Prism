@@ -15,7 +15,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Mapping
 
 from app.core import errors
-from app.release_studio.documents.layout import Line, Polyline, Sheet, SheetBuilder, Text, text_width
+from app.release_studio.documents.layout import Line, Polyline, Sheet, SheetBuilder, Text, fit_text
 from app.release_studio.documents.pdf import render_pdf_pages
 from app.release_studio.documents.style import INK, MUTED
 from app.systems.harness_drawing import Title, _text, draw_harness, lay
@@ -137,11 +137,12 @@ def _foot(paper: tuple[float, float], cell: tuple[int, int], grid: tuple[int, in
     out += [Line(_EDGE, y, _EDGE + 100, y, width=0.25)]
     out += [Line(_EDGE + i * 10, y, _EDGE + i * 10, y - (3 if i % 5 == 0 else 1.8), width=0.25) for i in range(11)]
     revision = "Draft" if title.revision is None else f"Revision {title.revision}"
-    name, room = _text(f"{h['name']}  {title.system}", "sans", True), wide - 2 * _EDGE - 60
-    while text_width(f"{revision}  {name}", 2.4, bold=True) > room:
-        name = name[:-1]
-    out.append(Text(_EDGE, y - 5, f"{revision}  {name}", size=2.4, bold=True, colour=INK))
-    out.append(Text(_EDGE, y + 3.2, "100 mm at 1:1. Print at actual size and check this ruler. Grid 10 mm.", size=2.0, colour=MUTED))
+    name = _text(f"{revision}, {title.date}  {h['id'].upper()} {h['name']}  {title.system}", "sans", True)
+    out.append(Text(_EDGE, y - 5, fit_text(name, wide - 2 * _EDGE - 60, 2.4, bold=True), size=2.4, bold=True, colour=INK))
+    out.append(Text(_EDGE, y + 3.2, " ".join(filter(None, (
+        "100 mm at 1:1. Print at actual size and check this ruler. Grid 10 mm.",
+        "~ marks an estimated length." if any(b.get("estimated") for b in h["bundles"]) else "",
+        "Some boards are hidden." if title.partial else ""))), size=2.0, colour=MUTED))
     if count > 1:
         side = min(5.0, 10.0 / grid[1], 40.0 / grid[0])
         left, top = wide - _EDGE - side * grid[0], y - 6.5

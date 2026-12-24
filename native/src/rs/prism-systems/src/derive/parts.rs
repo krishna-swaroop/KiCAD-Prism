@@ -55,7 +55,12 @@ pub(crate) fn unresolved(cx: &Context<'_>, findings: &mut Findings<'_>) {
             }
             let mpn = conn.mpn.as_deref().unwrap_or("").trim();
             let group = if mpn.is_empty() {
-                format!("{occ}/{}", token(&conn.name))
+                if in_use {
+                    format!("{occ}/{}", token(&conn.name))
+                } else {
+                    // Nothing is on them yet: one line a board, not one each.
+                    occ.clone()
+                }
             } else {
                 format!("mpn:{}", token(&mpn.to_lowercase()))
             };
@@ -81,10 +86,16 @@ fn report(
     } else {
         Severity::Info
     };
-    let items: Vec<&str> = members
+    let items: Vec<String> = members
         .iter()
-        .map(|(occ, _)| *occ)
-        .chain(members.iter().filter_map(uses).flatten().copied())
+        .flat_map(|(occ, conn)| [(*occ).to_owned(), super::place_id(occ, conn)])
+        .chain(
+            members
+                .iter()
+                .filter_map(uses)
+                .flatten()
+                .map(|id| (*id).to_owned()),
+        )
         .collect();
     let place = members
         .iter()
@@ -94,7 +105,15 @@ fn report(
     let mpn = members[0].1.mpn.as_deref().unwrap_or("").trim();
     let code = ("conn.part-unresolved", severity);
     if mpn.is_empty() {
-        findings.add_with(code, subject, format!("{place} has no MPN"), items, None);
+        let message = match members {
+            [_] => format!("{place} has no MPN"),
+            [(occ, _), ..] => {
+                let names: Vec<String> = members.iter().map(|(_, c)| c.name.clone()).collect();
+                format!("{}: {} have no MPN", cx.name(occ), super::listed(&names))
+            }
+            [] => return,
+        };
+        findings.add_with(code, subject, message, items, None);
         return;
     }
     let message = format!("{mpn} is not in the catalog: {place}");

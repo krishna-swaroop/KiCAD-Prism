@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Boxes, Cable, FileBox, Loader2, Plug, Maximize, Move3d, MousePointer2, Tag } from "lucide-react";
+import { Boxes, Cable, ChevronDown, FileBox, Loader2, Plug, Maximize, Move3d, MousePointer2, Tag } from "lucide-react";
 import { toast } from "sonner";
 
 import { Semantic3dControls, prismViewerThemeStyle } from "@/components/semantic-3d-controls";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useCommittedRef } from "@/hooks/use-committed-ref";
 import { ensureSemanticViewerLoaded } from "@/lib/viewer-scripts";
 import { cn } from "@/lib/utils";
@@ -17,7 +18,7 @@ import { useServerState } from "@/lib/server-state";
 import { AssemblyDialog } from "./assembly-dialog";
 import { ConnectorMarks, type Pointing } from "./connector-marks";
 import { ownHarnesses, packagedHarnesses } from "./harness";
-import { changeCount, MATE, sceneDescriptor, takeChanges } from "./scene";
+import { changeCount, MATE, sceneDescriptor, takeChanges, waitingChanges } from "./scene";
 import type { SceneState } from "./use-scene";
 
 const MODELS = ".step,.stp,.glb";
@@ -166,8 +167,8 @@ export function System3d({ systemId, document, view, state, below, selected, tra
     setAdding(true);
     const used = usedIds(document);
     const taken = [...names.values()];
-    try {
-      for (const one of picked) {
+    for (const one of picked) {
+      try {
         const model = await addModel(systemId, one);
         const id = nextId("part-", used);
         const name = freeName(one.name.replace(/\.[^.]+$/, "").slice(0, 100) || "Part", taken);
@@ -175,16 +176,18 @@ export function System3d({ systemId, document, view, state, below, selected, tra
         taken.push(name);
         latest.current.onApply([{ op: "add-body", id, name, model: model.key }]);
         latest.current.onSelect(id);
+      } catch (failure) {
+        toast.error(`${one.name}: ${failure instanceof Error ? failure.message : "could not be read"}`);
       }
-    } catch (failure) {
-      toast.error(failure instanceof Error ? failure.message : "Could not read the model");
-    } finally {
-      setAdding(false);
-      if (file.current) file.current.value = "";
     }
+    setAdding(false);
+    if (file.current) file.current.value = "";
   };
 
   const count = changeCount(changes);
+  const live = Boolean(cad?.link?.live) && !state.offline;
+  const loose = scene?.items.filter((i) => i.source === "unplaced" && !i.path.includes("/")) ?? [];
+  const failed = scene?.assets.filter((a) => a.status === "failed").length ?? 0;
   const building = scene?.assets.filter((a) => a.status === "building").length ?? 0;
   const tool = (label: string, keys: string, on: boolean, icon: React.ReactNode, run: () => void) => (
     <Button size="icon-sm" variant={on ? "secondary" : "ghost"} aria-pressed={on} title={`${label}${keys ? ` (${keys})` : ""}`} aria-label={label} onClick={run}>{icon}</Button>
@@ -209,15 +212,26 @@ export function System3d({ systemId, document, view, state, below, selected, tra
         ) : null}
         <span className="ml-auto flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
           {unrouted ? <span className="shrink-0">{`${unrouted} ${unrouted === 1 ? "bundle" : "bundles"} not routed`}</span> : null}
+          {loose.length ? <button type="button" className="shrink-0 hover:text-foreground hover:underline" onClick={() => onSelect(loose[0].path)}>{`${loose.length} not placed`}</button> : null}
+          {failed ? <span className="shrink-0 text-destructive">{`${failed} ${failed === 1 ? "board" : "boards"} failed`}</span> : null}
+          {scene && state.error ? <span role="alert" className="flex min-w-0 items-center gap-1.5 text-destructive"><span className="truncate" title={state.error}>Out of date</span><Button size="xs" variant="outline" onClick={() => void state.again()}>Retry</Button></span> : null}
           {building ? <span className="flex items-center gap-1.5"><Loader2 className="size-3 animate-spin" />{`${building} ${building === 1 ? "board" : "boards"}`}</span> : null}
           {cad?.link ? (
             <span className="flex min-w-0 items-center gap-1.5" title={cad.link.live ? undefined : `Last seen ${new Date(cad.link.seenAt).toLocaleString()}`}>
-              <span className={cn("size-2 shrink-0 rounded-full", cad.link.live ? "bg-success" : "bg-muted-foreground")} />
+              <span className={cn("size-2 shrink-0 rounded-full", live ? "bg-success" : "bg-muted-foreground")} />
               <span className="max-w-64 truncate">{`${toolName(cad.link.tool)} · ${cad.link.design}`}</span>
-              {cad.link.live ? null : <span className="shrink-0">Offline</span>}
+              {live ? null : <span className="shrink-0">Offline</span>}
             </span>
           ) : null}
-          {canEdit && cad && count ? <Button size="sm" onClick={() => onApply(takeChanges(changes, cad))}>{`Accept ${count} ${count === 1 ? "change" : "changes"}`}</Button> : null}
+          {cad && count ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild><Button size="sm" variant="outline" className={canEdit ? "-mr-1 rounded-r-none" : undefined}>{`${count} not accepted`} <ChevronDown /></Button></DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="max-h-80 overflow-y-auto">
+                {waitingChanges(changes, names).map((c) => <DropdownMenuItem key={c.key} disabled={!c.id} onSelect={() => { if (c.id) onSelect(c.id); }}><span className="min-w-0 truncate">{c.name}</span><span className="ml-auto pl-4 text-xs text-muted-foreground">{c.what}</span></DropdownMenuItem>)}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
+          {canEdit && cad && count ? <Button size="sm" onClick={() => onApply(takeChanges(changes, cad))}>{count === 1 ? "Accept" : "Accept all"}</Button> : null}
         </span>
       </div>
       <div ref={area} className={cn("relative min-h-0 flex-1 overflow-hidden", pointing && "[&_prism-semantic-viewer]:cursor-crosshair")}>

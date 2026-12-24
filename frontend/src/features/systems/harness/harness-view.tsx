@@ -83,8 +83,7 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
   const run = ({ ops, id }: { ops: Op[]; id: string }) => { onApply(ops); onSelect([id]); };
   const patch = () => { const made = patchWires(document, harness, wires); if ("error" in made) toast.warning(made.error); else run(made); };
   const insert = (what: "splice" | "resistor" | "diode") => {
-    if (wires.length > 1) toast.warning("Select one wire");
-    else {
+    if (wires.length < 2) {
       const made = insertOps(document, harness, what, wires);
       // On a routed wire it takes its place in the longest run.
       const longest = harness.bundles.filter((b) => wires[0]?.route.includes(b.id)).sort((p, q) => (q.lengthMm ?? 0) - (p.lengthMm ?? 0))[0];
@@ -92,6 +91,7 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
       const [a, b] = longest ? [at.get(longest.a)!, at.get(longest.b)!] : [];
       const seat = longest && a && b ? planned(document, harness, (d) => d.seat(made.id, longest.id, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })) : null;
       run(seat && "ops" in seat ? { ...made, ops: [...made.ops, ...seat.ops] } : made);
+      if (made.outside) toast(made.outside);
     }
   };
   const addEnd = (kind: "terminal" | "lead") => {
@@ -111,6 +111,7 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
     .filter(({ item }) => selected.includes(item.id));
   const cover = (kind: string) => onApply(covered.map(({ list, item }) => setItems(harness, list, [item.id], { coverings: [...(item.coverings ?? []), { kind }] })));
   const unknown = harness.bundles.filter((b) => b.lengthMm === undefined);
+  const guesses = harness.bundles.filter((b) => b.estimated);
   const loose = unrouted(harness).reduce((n, r) => n + r.wires.length, 0);
   const routeWires = () => {
     if (!harness.bundles.length) { onApply(startOps(document, harness)); return; }
@@ -156,10 +157,10 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
               <DropdownMenu>
                 <DropdownMenuTrigger asChild><Button size="sm" variant="outline"><Plus /> {wires.length ? "Insert" : "Add"}</Button></DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  <DropdownMenuItem onSelect={() => insert("splice")}>Splice</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => insert("resistor")}>Resistor</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => insert("diode")}>Diode</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={patch}>Patch connector</DropdownMenuItem>
+                  <DropdownMenuItem disabled={wires.length > 1} onSelect={() => insert("splice")}>Splice</DropdownMenuItem>
+                  <DropdownMenuItem disabled={wires.length > 1} onSelect={() => insert("resistor")}>Resistor</DropdownMenuItem>
+                  <DropdownMenuItem disabled={wires.length > 1} onSelect={() => insert("diode")}>Diode</DropdownMenuItem>
+                  <DropdownMenuItem disabled={!wires.length} onSelect={patch}>Patch connector</DropdownMenuItem>
                   {wires.length ? null : (
                     <>
                       <DropdownMenuItem onSelect={() => addEnd("terminal")}>Terminal</DropdownMenuItem>
@@ -179,7 +180,8 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
           {tab === "layout" && toScale ? (
             <>
               {unknown.length ? <Button size="sm" variant="ghost" className="text-warning-text" title="Without length" onClick={() => onSelect(unknown.map((b) => b.id))}><TriangleAlert /> {unknown.length} <span className={WIDE}>without length</span></Button> : null}
-              <PrintMenu harness={harness.id} source={source} blocked={unknown.length > 0 || !harness.bundles.length} />
+              {guesses.length ? <Button size="sm" variant="ghost" className="text-warning-text" title="Estimated lengths" onClick={() => onSelect(guesses.map((b) => b.id))}><TriangleAlert /> {guesses.length} <span className={WIDE}>estimated</span></Button> : null}
+              {harness.bundles.length ? <PrintMenu harness={harness.id} source={source} blocked={unknown.length > 0} /> : null}
             </>
           ) : null}
           <OutputsMenu harness={harness.id} source={source} toScale={tab === "layout" && toScale} />
@@ -190,7 +192,7 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
           tool={tool} onTool={setTool} onSelect={onSelect} onPlan={run} onFit={onFit}
           onMove={(to) => onApply([{ op: "set-layout", items: Object.fromEntries(Object.entries(to).map(([id, at]) => [`${harness.id}/${id}`, { ...document.layout?.[`${harness.id}/${id}`], lx: at.x, ly: at.y }])) }])}
           onSwing={(turns) => onApply([{ op: "set-layout", items: Object.fromEntries(Object.entries(turns).map(([id, turn]) => [`${harness.id}/${id}`, { ...document.layout?.[`${harness.id}/${id}`], turn }])) }])}
-          onLength={(id, lengthMm) => onApply([setItems(harness, "bundles", [id], { lengthMm })])}
+          onLength={(id, lengthMm) => onApply([setItems(harness, "bundles", [id], { lengthMm, estimated: null })])}
           actions={(
             <>
               <Button size="sm" variant="ghost" title="M" disabled={selected.length < 2 || wires.length > 0} onClick={merge}><Merge /> Merge</Button>
@@ -205,7 +207,7 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
               </DropdownMenu>
             </>
           )} />
-      ) : <PartsTable lines={ownParts(harness)} reading={reading} onOpen={(_, ids) => onSelect(ids)} />}
+      ) : <PartsTable lines={ownParts(harness, document)} selected={selected} reading={reading} onOpen={(_, ids) => onSelect(ids)} />}
       {wiring && table ? (
         <section aria-label="Wire table" className="h-2/5 shrink-0 border-t bg-card">
           <WireTable harness={harness} selected={selected} canEdit={canEdit} onSelect={onSelect} onApply={onApply} />

@@ -85,8 +85,8 @@ class HarnessOutputTests(unittest.TestCase):
 
     def test_an_unknown_length_is_never_a_zero(self) -> None:
         wire, cable = self.read("bom.csv")
-        self.assertEqual((wire["length_mm"], wire["unknown_lengths"]), ("170.5", "1"))
-        self.assertEqual((cable["length_mm"], cable["unknown_lengths"]), ("", "1"))
+        self.assertEqual((wire["total_length_mm"], wire["unknown_lengths"]), ("170.5", "1"))
+        self.assertEqual((cable["total_length_mm"], cable["unknown_lengths"]), ("", "1"))
         board, *tables = printed(harness())
         self.assertIn("B1  120.5 mm", board)
         self.assertIn("B2  Length unknown", board)
@@ -95,13 +95,43 @@ class HarnessOutputTests(unittest.TestCase):
         self.assertIn("170.5 + 1", " ".join(words))
         self.assertIn("Unknown", words)
 
+    def test_a_wire_to_its_own_connectors_backshell_names_the_other_end(self) -> None:
+        h = harness(wires=[_wire("w1", {"at": "c1", "cavity": "1"}, {"at": "c1", "land": "backshell"})])
+        h["ends"][0]["pins"][0]["wires"] = ["w1"]
+        h["ends"][1]["pins"][0]["wires"] = []
+        found = {r["pin"]: (r["to"], r["to_pin"]) for r in outputs.connector_rows(h) if r.get("wire")}
+        self.assertEqual(found, {"1": ("C1", "Backshell"), "Backshell": ("C1", "1")})
+
+    def test_a_guess_never_prints_as_a_length_someone_gave(self) -> None:
+        h = harness()
+        h["bundles"][0]["estimated"] = True
+        h["ends"][0]["pins"][0]["unchecked"] = ["contact"]
+        self.assertEqual([r["length_source"] for r in outputs.wire_rows(h)], ["Unknown", "Estimated", "Typed"])
+        words = [w for sheet in printed(h) for w in sheet]
+        self.assertIn("Estimated", " ".join(words))
+        self.assertTrue(any("~120.5 mm" in w for w in words))
+        self.assertTrue(any("PIN-22*" in w for w in words))
+
+    def test_a_shared_housing_is_listed_with_the_harness_that_brings_it(self) -> None:
+        h = harness()
+        h["ends"][0]["housingIn"] = "h2"
+        view = {"harnesses": [h, {**harness(), "id": "h2", "name": "Deck"}]}
+        line = outputs.bom_rows(outputs.harness(view, "h1"))[-1]
+        self.assertEqual((line["mpn"], line["quantity"], line["description"], line["used_on"]), ("HSG-3", 0, "Shared, comes with Deck", ["C1"]))
+
+    def test_every_row_says_which_version_it_is_of(self) -> None:
+        about = {"system": "Sat", "harness": "Main", "revision": "Draft", "date": "2026-12-24 09:12 UTC", "hidden_boards": ""}
+        rows = list(csv.DictReader(io.StringIO(outputs.csv_text(("wire", "markers"), [{"wire": "W1", "markers": ["A 1", "B"]}, {"wire": "W2"}], about))))
+        self.assertEqual({tuple(r[k] for k in outputs.ABOUT_COLUMNS) for r in rows}, {tuple(about.values())})
+        self.assertEqual(rows[0]["markers"], "A 1 / B")
+
     def test_the_systems_bom_says_which_harness_takes_what(self) -> None:
         def use(of: str | None, *names: str) -> dict:
             return {"harness": of, "quantity": len(names), "lengthMm": None, "unknownLengths": 0, "items": [{"id": n.lower(), "name": n} for n in names]}
         wire = {"kind": "wire", "mpn": "M22759", "quantity": 3, "lengthMm": 0.0, "unknownLengths": 3, "uses": [use("h1", "W1", "W2"), use("h2", "W1")]}
         feed = {"kind": "feed-through", "mpn": None, "quantity": 1, "lengthMm": None, "unknownLengths": 0, "uses": [use(None, "PC1")]}
         first, second = outputs.system_bom_rows({"harnesses": [harness(), harness(id="h2", name="Deck")], "bom": [wire, feed]})
-        self.assertEqual((first["used_on"], first["length_mm"], first["unknown_lengths"]), ("Main: W1 W2; Deck: W1", None, 3))
+        self.assertEqual((first["used_on"], first["total_length_mm"], first["unknown_lengths"]), ("Main: W1 W2; Deck: W1", None, 3))
         self.assertEqual((second["used_on"], second["mpn"]), ("PC1", None))
 
     def test_the_drawing_says_which_version_it_is(self) -> None:

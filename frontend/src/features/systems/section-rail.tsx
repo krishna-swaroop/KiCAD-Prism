@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 
 import { freeName, nextId, usedIds, type Op, type SystemDocument, type TypedConnector } from "./api";
 import { ChoiceField, NumberField, PartField, Removable, TextField } from "./harness/fields";
+import { usedPins } from "./pin-list";
 import { PinListDialog } from "./pin-list-dialog";
 import { Fact, Head, Item, Row, Section, Title } from "./rail-parts";
 import { thingNames } from "./scene/assembly";
@@ -91,8 +92,13 @@ export function TypedConnectors({ id, document, connectors, canEdit, pointing, o
     const names = new Set(connectors.map((c) => c.name));
     save([...connectors, { name: newConnector(names), pinCount: 1 }]);
   };
+  const held = (name: string) => {
+    const inUse = usedPins(document, id).has(name);
+    if (inUse) toast.warning(`${name} is in use`);
+    return inUse;
+  };
   const rename = (i: number, name: string | null) => {
-    if (!name) return;
+    if (!name || name === connectors[i].name || held(connectors[i].name)) return;
     if (name.includes("/") || connectors.some((c, j) => j !== i && c.name === name)) { toast.warning(name.includes("/") ? "A connector's name has no /" : `${name} is taken`); return; }
     put(i, { name });
   };
@@ -106,7 +112,7 @@ export function TypedConnectors({ id, document, connectors, canEdit, pointing, o
       {listing !== null ? <PinListDialog id={id} document={document} start={listing || undefined} onOpenChange={() => setListing(null)} onApply={onApply} /> : null}
       <div data-fields className="space-y-2">
         {connectors.map((c, i) => (
-          <Removable key={`${i}/${c.name}`} what={c.name} disabled={!canEdit} onRemove={() => save(connectors.filter((_, j) => j !== i))}>
+          <Removable key={`${i}/${c.name}`} what={c.name} disabled={!canEdit} onRemove={() => { if (!held(c.name)) save(connectors.filter((_, j) => j !== i)); }}>
             <TextField label={`Name of ${c.name}`} name="Name" mono value={c.name} disabled={!canEdit} onSave={(name) => rename(i, name)} />
             {c.pins ? (
               <Row label="Pins">

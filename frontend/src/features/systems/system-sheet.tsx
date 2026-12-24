@@ -16,10 +16,10 @@ import { adds, boxOf } from "./select-box";
 import { itemsIn } from "./sheet/box-select";
 import { moveRun, runAt } from "./sheet/shape";
 import {
-  annotationAt, contentBounds, itemAt, route, sheetGeometry, sourceAt, type Point, type Port, type SheetGeometry, type Source,
+  annotationAt, contentBounds, entryAt, itemAt, nameAt, route, sheetGeometry, sourceAt, type Point, type Port, type SheetGeometry, type Source,
 } from "./sheet/geometry";
 import { connectorOf, refusal } from "./sheet/rules";
-import { SheetSvg } from "./sheet/sheet-svg";
+import { HoverMark, SheetSvg } from "./sheet/sheet-svg";
 import { SCH } from "./sheet/theme";
 import type { SheetTrace } from "./trace";
 import { useSubportPick } from "./sheet/use-subport-pick";
@@ -85,6 +85,8 @@ interface SystemSheetProps {
   onExport: (end: ConnectionEnd, name: string) => void;
   onOpen: (id: string) => void;
   onDelete: (ids: string[]) => void;
+  /** Takes a suggested mate, or never offers it again. */
+  onSuggestion: (key: string, take: boolean) => void;
   /** Lets Prism draw these lines again. */
   onResetRoutes: (ids: string[]) => void;
   onNewHarness: (links: Stretch[]) => void;
@@ -181,8 +183,8 @@ export function SystemSheet(props: SystemSheetProps) {
       setSaid({ text: why, at });
       return;
     }
+    // The tool stays for the next one, as in KiCad; Escape puts it away.
     setDraft(null);
-    onTool("select");
     props.onConnect(kind, plainEnd(draft.from), plainEnd(end));
   };
 
@@ -256,14 +258,16 @@ export function SystemSheet(props: SystemSheetProps) {
         return;
       }
       const among = several.includes(hit);
-      if (!among) onSelect(hit);
+      const name = nameAt(geometry, at);
+      const pressed = name ? connectorKey(name.occ, name.conn) : hit;
+      if (!among) onSelect(pressed);
       const wire = geometry.wires.find((w) => w.id === hit);
       if (wire && canEdit && !(among && geometry.items.some((i) => several.includes(i.id)))) {
         gesture.current = { kind: "run", id: hit, line: wire.points, index: runAt(wire.points, at).index, from: at, by: { x: 0, y: 0 }, moved: false, alone: among ? hit : null };
         return;
       }
       const blocks = geometry.items.filter((i) => (among ? several.includes(i.id) : i.id === hit));
-      gesture.current = { kind: "move", origins: canEdit ? Object.fromEntries(blocks.map((i) => [i.id, { x: i.x, y: i.y }])) : {}, from: at, moved: false, alone: among ? hit : null };
+      gesture.current = { kind: "move", origins: canEdit ? Object.fromEntries(blocks.map((i) => [i.id, { x: i.x, y: i.y }])) : {}, from: at, moved: false, alone: among ? pressed : null };
       return;
     }
     onSheet(false);
@@ -354,9 +358,12 @@ export function SystemSheet(props: SystemSheetProps) {
     const edge = host.current?.getBoundingClientRect();
     if (!at || !edge) return;
     const source = sourceAt(geometry, at, grab);
-    const id = annotationAt(geometry, at) ?? (source ? endKey(source) : itemAt(geometry, at));
+    const name = nameAt(geometry, at);
+    const hit = itemAt(geometry, at);
+    const id = annotationAt(geometry, at) ?? (source ? endKey(source) : name && !several.includes(hit ?? "") ? connectorKey(name.occ, name.conn) : hit);
     if (!id) return;
     if (!several.includes(id)) onSelect(id);
+    if (!menuActions(id, props, setExporting).length) return;
     setMenu({ x: event.clientX - edge.left, y: event.clientY - edge.top, id });
   };
 
@@ -375,6 +382,11 @@ export function SystemSheet(props: SystemSheetProps) {
     ? geometry.wires.find((w) => w.id === itemAt(geometry, cursor)) : undefined;
   const runCursor = dragged?.geometry ? "grabbing" : over && (runAt(over.points, cursor!).across ? "ns-resize" : "ew-resize");
 
+  const resting = tool === "select" && !placing && !box && !dragged && !draft && !panning && cursor && !annotationAt(geometry, cursor) && !entryAt(geometry, cursor);
+  const name = resting ? hover ?? nameAt(geometry, cursor) : null;
+  /** What a press would select. */
+  const under = resting ? (name ? connectorKey(name.occ, name.conn) : itemAt(geometry, cursor)) : null;
+
   const drawing = draft && cursor ? {
     points: route(draft.port, hover ?? { end: cursor, side: cursor.x >= draft.port.end.x ? "left" : "right" }),
     ok: Boolean(hover && !hoverRefusal),
@@ -392,7 +404,8 @@ export function SystemSheet(props: SystemSheetProps) {
         const at = world(event);
         if (!at || tool !== "select" || placing || (event.target as Element).closest("[data-overlay]")) return;
         const source = sourceAt(geometry, at, grab);
-        if (source) { if (canEdit) props.onUnfold(source.occ, source.conn); return; }
+        const named = source ?? nameAt(geometry, at);
+        if (named) { props.onUnfold(named.occ, named.conn); return; }
         const id = itemAt(geometry, at);
         const carried = isCarried(document, id ?? "");
         if (carried || geometry.items.some((i) => i.id === id)) props.onOpen(id!);
@@ -401,6 +414,7 @@ export function SystemSheet(props: SystemSheetProps) {
         <SheetSvg geometry={geometry} title={props.name} revision={props.revision} selected={box && !box.add ? null : selected} several={marked} trace={props.trace}
           hot={hover ? endKey(hover) : draft ? endKey(draft.from) : null} drawing={drawing} targets={targets}
           picked={picked ? { key: connectorKey(picked.occ, picked.conn), pins: new Set(picked.pins) } : null} />
+        {under ? <HoverMark geometry={geometry} id={under} /> : null}
         {drawn && camera ? <BoxMark box={drawn} zoom={camera.zoom} count={boxed.length} /> : null}
         {placing && ghost ? <PlaceGhost at={ghost} label={placing} /> : null}
       </svg>
@@ -464,7 +478,7 @@ export function SystemSheet(props: SystemSheetProps) {
 interface MenuAction { label: string; destructive?: boolean; run: () => void }
 
 function menuActions(id: string, props: SystemSheetProps, exportEnd: (e: { end: ConnectionEnd; name: string }) => void): MenuAction[] {
-  const { document, canEdit, several } = props;
+  const { document, canEdit, several, view: { occurrences } } = props;
   const all = several.includes(id) ? several : [id];
   const placed = canEdit ? all.filter((x) => document.layout?.[x]?.route) : [];
   const reset = placed.length ? [{ label: placed.length > 1 ? `Reset ${placed.length} routes` : "Reset route", run: () => props.onResetRoutes(placed) }] : [];
@@ -476,17 +490,18 @@ function menuActions(id: string, props: SystemSheetProps, exportEnd: (e: { end: 
   const occurrence = document.occurrences?.find((o) => o.id === id);
   const actions: MenuAction[] = [];
   if (occurrence && occurrence.kind !== "device") actions.push({ label: "Open", run: () => props.onOpen(id) });
-  if (!canEdit) return actions;
-  const end = connector ?? (subport && { occ: subport.occ, conn: subport.conn, subport: subport.id });
-  if (connector) {
+  if (connector && occurrences.find((o) => o.id === connector.occ)?.connectors.find((c) => c.name === connector.conn)?.pins.length) {
     const open = document.layout?.[connector.occ]?.unfolded?.includes(connector.conn);
     actions.push({ label: open ? "Hide pins" : "Show pins", run: () => props.onUnfold(connector.occ, connector.conn) });
   }
+  if (!canEdit) return actions;
+  if (id.startsWith("sug:")) return [{ label: "Accept", run: () => props.onSuggestion(id, true) }, { label: "Dismiss", run: () => props.onSuggestion(id, false) }];
+  const end = connector ?? (subport && { occ: subport.occ, conn: subport.conn, subport: subport.id });
   if (end && !document.exports?.some((x) => endKey(x.end) === id)) {
     actions.push({ label: "Export", run: () => exportEnd({ end, name: subport?.name ?? end.conn }) });
   }
   actions.push(...harness, ...reset);
-  if (!connector && !id.startsWith("sug:")) actions.push({ label: "Delete", destructive: true, run: () => props.onDelete([id]) });
+  if (!connector) actions.push({ label: "Delete", destructive: true, run: () => props.onDelete([id]) });
   return actions;
 }
 

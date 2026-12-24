@@ -19,6 +19,9 @@ interface AddPaletteProps {
   onPick: (item: SystemAddable) => void;
 }
 
+/** The server answers with at most this many of a kind. */
+const MOST = 20;
+
 /** Add (A): boards, devices and packages in one search. */
 export function AddPalette({ open, onOpenChange, systemId, onPick }: AddPaletteProps) {
   const [query, setQuery] = useState("");
@@ -34,7 +37,7 @@ export function AddPalette({ open, onOpenChange, systemId, onPick }: AddPaletteP
       query={query} onQuery={setQuery} onPick={onPick} stale={query.trim() !== deferred || placeholder || (!data && !error)} error={data ? undefined : error?.message}
       status={data && items.length === 0 ? "No matches" : null}
       groups={GROUPS.map(({ kind, title, icon }) => ({
-        key: kind, title, icon,
+        key: kind, title: items.filter((item) => item.kind === kind).length >= MOST ? `${title} · first ${MOST}` : title, icon,
         rows: items.filter((item) => item.kind === kind).map((item) => ({
           key: `${JSON.stringify(item.source)}:${item.name}`, name: item.name, detail: item.detail ?? "—", value: item, disabled: !item.source,
         })),

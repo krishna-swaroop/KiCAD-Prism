@@ -1370,6 +1370,9 @@ model SystemHarnessPin {
 
   /** The plug's MPN; null when it has a wire or no plug is chosen. */
   plug: string | null;
+
+  /** `contact` and `seal` when one was chosen without knowing that it fits the wire. Order: contact, seal. Absent when none. */
+  unchecked?: string[];
 }
 
 /** A feed-through on a connector that wears in its place. */
@@ -1427,6 +1430,9 @@ model SystemHarnessEnd {
 
   /** The connector saver on what it mates; null without one. */
   saver: SystemSaver | null;
+
+  /** The harness that brings the housing both share; absent when this one brings its own. */
+  housingIn?: string;
 
   /** Where it is in 3D; null when nothing says so, and for a terminal or lead. */
   at: SystemSeat | null;
@@ -1525,6 +1531,9 @@ model SystemHarnessBundle {
 
   /** The CAD design the length came from; absent when typed. */
   measured?: SystemMeasured;
+
+  /** The length came from cutting or gathering bundles on the drawing: nobody has measured or typed it. Absent when not. */
+  estimated?: boolean;
 
   /** Sleeves, braids and tapes, in the author's order; absent when none. */
   coverings?: SystemHarnessFitting[];

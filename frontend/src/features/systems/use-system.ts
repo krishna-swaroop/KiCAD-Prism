@@ -1,14 +1,15 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
+import { ApiHttpError } from "@/lib/api";
 import { useServerState } from "@/lib/server-state";
 
 import {
-  readChanges, readSystem, readTrace, readView, type Bundle, type Cable, type ViewPatch, type DocumentConnection, type DocumentHarness, type HarnessEnd, type HarnessNode, type SystemDocument,
+  readChanges, readSystem, readTrace, readView, type Bundle, type Cable, type ViewPatch, type DocumentConnection, type DocumentHarness, type HarnessEnd, type HarnessNode, type SystemDocument, type SystemTrace,
   type SystemView, type ViewBundle, type ViewCable, type ViewConnection, type ViewEnd, type ViewHarness, type ViewNode, type ViewWire, type Wire,
 } from "./api";
 import { routes } from "./harness/layout-model";
 import { withTrace, type TraceRequest } from "./trace";
-import { hasUnsaved, workingCopy } from "./working-copy";
+import { workingCopy } from "./working-copy";
 
 /** A connection's pins joined as the document has them, which the engine may not have answered for yet: the next join
  *  is added to these, so one read from an older view would undo the last. */
@@ -188,7 +189,11 @@ export function useTrace(id: string, etag: string | null, request: TraceRequest 
     keepPrevious: true,
   });
   useRetry(read.data, read.refresh);
-  return query ? { trace: read.error ? undefined : read.data, error: read.error?.message ?? null } : { trace: undefined, error: null };
+  // The net shown before stays only while this same net is read again, never under another's name.
+  const [of, setOf] = useState<{ data: SystemTrace; query: string } | null>(null);
+  if (query && read.data && !read.placeholder && (of?.data !== read.data || of.query !== query)) setOf({ data: read.data, query });
+  const stale = read.placeholder && of?.query !== query;
+  return query ? { trace: read.error || stale ? undefined : read.data, error: read.error?.message ?? null } : { trace: undefined, error: null };
 }
 
 /** A system open for editing: its working copy, what the engine derives from it, and the updates waiting. */
@@ -208,16 +213,15 @@ export function useSystem(id: string) {
     keepPrevious: true, pollMs: 60_000, whileVisible: true,
   });
 
-  useEffect(() => {
-    const warn = (event: BeforeUnloadEvent) => { if (hasUnsaved()) event.preventDefault(); };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, []);
-
   const view = useMemo(() => (record ? fitView(derived.data, record.document) : undefined), [derived.data, record]);
+  // Deleted, or no longer this person's to see.
+  const gone = read.error instanceof ApiHttpError && [403, 404].includes(read.error.status);
   return {
-    copy, ...state, view,
-    error: record ? derived.error : read.error,
+    copy, ...state, record: gone ? null : record, view,
+    error: record && !gone ? derived.error : read.error,
+    /** The last read failed: what is shown may be behind. */
+    behind: Boolean(record && read.error && !gone),
+    readAgain: read.refresh,
     changes: changes.data?.changes ?? [],
     /** Asks the engine again, after it could not say. */
     reread: derived.refresh,

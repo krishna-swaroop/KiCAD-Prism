@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { GitFork, Unplug, MousePointer2, Spline } from "lucide-react";
 import { toast } from "sonner";
 
@@ -22,8 +22,9 @@ import { along, landing, planned, type Plan, type Spot } from "./layout-edit";
 import { everything, facings, places, unrouted, type Place } from "./layout-model";
 import { Coverings, degrees, Fitted, LayoutDefs, Shape } from "./layout-symbols";
 import { girth, loom, STRAND } from "./loom";
-import { designator, endTitle, mm, WIRE_COLOURS } from "./model";
+import { designator, endTitle, mm, readNumber, unsure, WIRE_COLOURS } from "./model";
 import { patchOps } from "./patch";
+import { shortened } from "./system-wiring-geometry";
 import { ScaleGrid, ScaleRulers } from "./scale-grid";
 
 export type LayoutTool = "select" | "bundle" | "branch" | "patch";
@@ -134,7 +135,7 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
   const { runs, joins, strands } = loom(all, shown.harness);
   const notes = runs.map(({ bundle: b, from, to, way, width }) => {
     // A short run says less, so that its label keeps clear of what is at its ends.
-    const own = b.lengthMm === undefined ? "No length" : `${mm(b.lengthMm)} mm`;
+    const own = b.lengthMm === undefined ? "No length" : `${b.estimated ? "~" : ""}${mm(b.lengthMm)} mm`;
     const inCad = cad?.bundles.find((c) => c.bundle === b.id);
     const routed = inCad?.state === "changed" ? inCad.lengthMm : null;
     const problem = inCad && (inCad.state === "broken" || inCad.state === "ambiguous") ? cadProblem(inCad) : null;
@@ -262,8 +263,8 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
     }
     set(null);
     if (turning) {
-      if (live.kind === "swing") setStood({ ...stood, pivot: live.hinge.pivot });
-      onSwing(turning.turns);
+      // Only what was turned keeps its angle; the rest goes on following the layout.
+      if (live.kind === "swing") { setStood({ ...stood, pivot: live.hinge.pivot }); onSwing(Object.fromEntries(live.hinge.swings.map((id) => [id, turning.turns[id]]))); }
       return;
     }
     if (live.kind === "item" && live.moved) {
@@ -297,7 +298,17 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
   const typed = typing ? runs.find((r) => r.bundle.id === typing) : undefined;
   const nextUntyped = (from: string) => {
     const at = harness.bundles.findIndex((b) => b.id === from);
-    return [...harness.bundles.slice(at + 1), ...harness.bundles.slice(0, at)].find((b) => b.lengthMm === undefined)?.id ?? null;
+    return [...harness.bundles.slice(at + 1), ...harness.bundles.slice(0, at)].find(unsure)?.id ?? null;
+  };
+  /** Types a length on `id`, brought to the middle when it is out of view. */
+  const typeOn = (id: string | null) => {
+    const run = runs.find((r) => r.bundle.id === id);
+    if (run && camera) {
+      const middle = { x: (run.from.x + run.to.x) / 2, y: (run.from.y + run.to.y) / 2 };
+      const { left, top } = screen(middle, 0);
+      if (left < 60 || top < 60 || left > size.w - 60 || top > size.h - 30) setCamera({ ...camera, cx: middle.x, cy: middle.y });
+    }
+    setTyping(id);
   };
 
   return (
@@ -375,7 +386,7 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
             const way = facing.get(p.id)!;
             const thick = girths.get(p.id)!;
             const branch = p.node?.kind === "branch";
-            const lines = p.end ? [designator(p.id), endTitle(p.end).slice(0, 30), ...(p.end.part ? [p.end.part.slice(0, 30)] : [])] : [designator(p.id)];
+            const lines = p.end ? [designator(p.id), shortened(endTitle(p.end), 30), ...(p.end.part ? [shortened(p.end.part, 30)] : [])] : [designator(p.id)];
             // Clear of the housing, whichever way it is turned.
             const reach = 54 + Math.abs(way.x) * (Math.max(...lines.map((l) => l.length)) * 3.1) + Math.abs(way.y) * lines.length * 7;
             const text = p.end ? { x: p.x - way.x * reach, y: p.y - way.y * reach - lines.length * 7 + 11 } : { x: p.x, y: p.y + (branch ? thick / 2 : Math.max(12, thick / 2)) + 20 };
@@ -390,6 +401,7 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
                   <Shape place={p} />
                   {p.end ? <Fitted place={p} width={thick} /> : null}
                 </g>
+                {p.end ? <title>{[endTitle(p.end), p.end.part].filter(Boolean).join(" · ")}</title> : null}
                 {lines.map((l, i) => (
                   <text key={i} x={text.x} y={text.y + i * 14} fontSize={i ? 11 : 13} textAnchor="middle" style={HALO}
                     className={cn("select-none stroke-background", i ? "fill-muted-foreground" : "fill-foreground font-semibold")}>{l}</text>
@@ -408,7 +420,7 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
             return (
               <text key={b.id} data-item={b.id} transform={`translate(${at.x} ${at.y}) rotate(${angle})`} y={at.below ? clear + 10 : -clear} fontSize={12} textAnchor="middle" style={HALO}
                 opacity={dimmed(b.wires)} className="cursor-pointer select-none stroke-background tabular-nums">
-                <tspan className={cn("font-medium", routed !== null ? "fill-primary" : problem || b.lengthMm === undefined ? "fill-warning-text" : "fill-foreground")}>{length}</tspan>
+                <tspan className={cn("font-medium", routed !== null ? "fill-primary" : problem || unsure(b) ? "fill-warning-text" : "fill-foreground")}>{length}</tspan>
                 <tspan className="fill-muted-foreground">{rest}</tspan>
               </text>
             );
@@ -449,8 +461,8 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
       ) : null}
       {typed && camera ? (
         <div data-overlay className="absolute z-10 w-28 -translate-x-1/2 -translate-y-1/2" style={screen({ x: (typed.from.x + typed.to.x) / 2, y: (typed.from.y + typed.to.y) / 2 }, 0)}>
-          <LengthInput key={typed.bundle.id} value={typed.bundle.lengthMm} label={`Length of ${typed.bundle.designator}`}
-            onDone={(value, more) => { if (value !== undefined) onLength(typed.bundle.id, value); setTyping(more ? nextUntyped(typed.bundle.id) : null); }} />
+          <LengthInput key={typed.bundle.id} value={typed.bundle.lengthMm} estimated={!!typed.bundle.estimated} label={`Length of ${typed.bundle.designator}`}
+            onDone={(value, more) => { if (value !== undefined) onLength(typed.bundle.id, value); typeOn(more ? nextUntyped(typed.bundle.id) : null); }} />
         </div>
       ) : null}
       <ZoomButtons onZoom={zoomBy} onFit={onFit} onSelectAll={settled.length ? () => onSelect(everything(harness)) : undefined} />
@@ -459,21 +471,24 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
 }
 
 /** A length typed on the drawing. `more` goes on to the next bundle without one; undefined leaves it as it was. */
-function LengthInput({ value, label, onDone }: { value: number | undefined; label: string; onDone: (value: number | null | undefined, more: boolean) => void }) {
+function LengthInput({ value, estimated, label, onDone }: { value: number | undefined; /** Enter lets it stand. */ estimated: boolean; label: string; onDone: (value: number | null | undefined, more: boolean) => void }) {
   const [text, setText] = useState(value === undefined ? "" : mm(value));
-  const number = Number(text);
-  const wrong = text.trim() !== "" && !(Number.isFinite(number) && number >= 0 && number <= 1_000_000);
-  const done = (more: boolean) => {
+  const number = readNumber(text, "mm");
+  const wrong = text.trim() !== "" && !(number !== null && number >= 0 && number <= 1_000_000);
+  const field = useRef<HTMLInputElement>(null);
+  // Focus of its own would scroll the drawing sideways to it.
+  useEffect(() => { field.current?.focus({ preventScroll: true }); field.current?.select(); }, []);
+  const done = (more: boolean, asked: boolean) => {
     if (wrong) return;
     const next = text.trim() ? number : null;
-    onDone(text === (value === undefined ? "" : mm(value)) ? undefined : next, more);
+    onDone(text === (value === undefined ? "" : mm(value)) && !(asked && estimated) ? undefined : next, more);
   };
   return (
     <div className="relative">
-      <Input autoFocus aria-label={label} aria-invalid={wrong || undefined} value={text} className="h-8 bg-card pr-9 text-sm tabular-nums shadow-md dark:bg-card" onFocus={(event) => event.target.select()}
-        onChange={(event) => setText(event.target.value)} onBlur={() => { if (wrong) onDone(undefined, false); else done(false); }}
+      <Input ref={field} aria-label={label} aria-invalid={wrong || undefined} value={text} className="h-8 bg-card pr-9 text-sm tabular-nums shadow-md dark:bg-card"
+        onChange={(event) => setText(event.target.value)} onBlur={() => done(false, false)}
         onKeyDown={(event) => {
-          if (event.key === "Enter" || event.key === "Tab") { event.preventDefault(); done(event.key === "Tab"); }
+          if (event.key === "Enter" || event.key === "Tab") { event.preventDefault(); done(event.key === "Tab", true); }
           if (event.key === "Escape") { event.stopPropagation(); onDone(undefined, false); }
         }} />
       <span className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-xs text-muted-foreground">mm</span>

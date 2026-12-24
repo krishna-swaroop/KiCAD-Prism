@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 
-import { connectionName, type ConnectorChange, type Source, type SystemChange } from "./api";
+import { connectionName, readable, type ConnectorChange, type Source, type SystemChange } from "./api";
 
 const SEVERITY_VARIANT = { error: "destructive", warning: "warning", info: "info" } as const;
 
@@ -27,6 +27,9 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
+/** One newer version of one thing: a later one is another change. */
+const versionOf = (c: SystemChange) => `${c.occurrence} ${JSON.stringify(c.to)}`;
+
 function arrow(from: string | null, to: string | null): string {
   return `${from ?? "—"} → ${to ?? "—"}`;
 }
@@ -45,7 +48,8 @@ function ConnectorDiff({ change }: { change: ConnectorChange }) {
       {(change.pinTypesChanged ?? []).map((p) => <Row key={`t${p.pin}`} label={`Type · ${p.pin}`}>{arrow(typeName(p.from), typeName(p.to))}</Row>)}
       {(change.pinJoinsChanged ?? []).map((p) => <Row key={`j${p.pin}`} label={`Joined · ${p.pin}`}>{arrow(p.from, p.to)}</Row>)}
       {change.mpnChanged ? <Row label="Part">{arrow(change.mpnChanged.from, change.mpnChanged.to)}</Row> : null}
-      {change.datumMoved ? <Row label="Datum">moved</Row> : null}
+      {change.dnpChanged ? <Row label="Fitted">{arrow(change.dnpChanged.from ? "No" : "Yes", change.dnpChanged.to ? "No" : "Yes")}</Row> : null}
+      {change.datumMoved ? <Row label="Position">Moved</Row> : null}
     </div>
   );
 }
@@ -111,7 +115,7 @@ function ChangeItem({ change, canEdit, onAccept, onKeep, onSelect }: {
             {delta.findings.raised.map((f) => (
               <li key={f.key} className="flex items-start gap-2 text-xs">
                 <Badge variant={SEVERITY_VARIANT[f.severity]} className="shrink-0">{f.severity}</Badge>
-                <span className="min-w-0 break-words">{f.message}</span>
+                <span className="min-w-0 break-words">{readable(f)}</span>
               </li>
             ))}
           </ul>
@@ -139,7 +143,10 @@ interface ChangeReviewProps {
 export function ChangeReview({ open, onOpenChange, changes, canEdit, onAccept, onSelect }: ChangeReviewProps) {
   // Not now changes nothing: the change leaves this list until the review is opened again.
   const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
-  const shown = changes.filter((c) => !kept.has(c.occurrence));
+  // One accepted is gone at once, though the system takes a moment to say so.
+  const [taken, setTaken] = useState<ReadonlySet<string>>(new Set());
+  const waiting = changes.filter((c) => !taken.has(versionOf(c)));
+  const shown = waiting.filter((c) => !kept.has(c.occurrence));
   return (
     <Sheet open={open} onOpenChange={(next) => {
       if (!next) setKept(new Set());
@@ -147,7 +154,7 @@ export function ChangeReview({ open, onOpenChange, changes, canEdit, onAccept, o
     }}>
       <SheetContent side="right" className="w-full gap-0 overflow-y-auto sm:max-w-lg" aria-describedby={undefined}>
         <SheetHeader className="border-b">
-          <SheetTitle>{`Updates · ${changes.length}`}</SheetTitle>
+          <SheetTitle>{`Updates · ${waiting.length}`}</SheetTitle>
         </SheetHeader>
         <div className="space-y-4 p-4">
           {shown.length === 0 ? <p className="text-center text-sm text-muted-foreground">No changes</p> : null}
@@ -157,6 +164,7 @@ export function ChangeReview({ open, onOpenChange, changes, canEdit, onAccept, o
               change={change}
               canEdit={canEdit}
               onAccept={() => {
+                setTaken(new Set([...taken, versionOf(change)]));
                 onAccept(change);
                 if (shown.length === 1) onOpenChange(false);
               }}

@@ -122,6 +122,8 @@ function Parts({ systemId, document, sizes, below, file, onApply, onOpenChange, 
     const next = { ...marks };
     if (use === NOTHING) delete next[name]; else next[name] = use as AssemblyUse;
     setMarks(next);
+    // Kept as they are made: marking a large file is an hour's work, and closing the window must not cost it.
+    if (!document.assembly || document.assembly.file === file.key) onApply([{ op: "set-assembly", assembly: { file: file.key, name: file.name, marks: next } }]);
     // What it was matched to was of the other kind.
     const own = new Set(tree.rows.find((r) => r.name === name)?.parts.map((p) => p.path));
     setTargets(Object.fromEntries(Object.entries(targets).filter(([path]) => !own.has(path))));

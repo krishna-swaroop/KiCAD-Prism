@@ -42,7 +42,7 @@ export function OutputsMenu({ harness, source, toScale = false }: { harness: str
       <DropdownMenuLabel>{label}</DropdownMenuLabel>
       {FILES.filter((f) => harness !== null || f.file === "bom.csv").map(({ file, name, kind }) => (
         <DropdownMenuItem key={file} disabled={disabled} onSelect={() => void get(file, from)}>
-          {kind === "PDF" ? <FileText /> : <Table2 />} {name} <span className="ml-auto pl-6 text-xs text-muted-foreground">{kind}</span>
+          {kind === "PDF" ? <FileText /> : <Table2 />} {file === "drawing.pdf" && toScale ? "Drawing, to scale" : name} <span className="ml-auto pl-6 text-xs text-muted-foreground">{kind}</span>
         </DropdownMenuItem>
       ))}
       {harness !== null ? <DropdownMenuItem disabled={disabled} onSelect={() => setLabelling(from)}><QrCode /> Labels</DropdownMenuItem> : null}
@@ -56,7 +56,7 @@ export function OutputsMenu({ harness, source, toScale = false }: { harness: str
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         {revision !== null ? group(`Revision ${revision}`, revision) : null}
-        {revision === null || edited ? group("Draft", null, unsaved) : null}
+        {revision === null || edited || unsaved ? group("Draft", null, unsaved) : null}
       </DropdownMenuContent>
     </DropdownMenu>
     {labelling !== undefined ? <LabelsDialog systemId={systemId} harness={harness!} revision={labelling} onClose={() => setLabelling(undefined)} /> : null}
@@ -86,15 +86,15 @@ function LabelsDialog({ systemId, harness, revision, onClose }: { systemId: stri
             </label>
           ))}
         </div>
-        <Select value={size} onValueChange={(v) => setSize(v as "small" | "large")}>
-          <SelectTrigger className="w-full" aria-label="Label size"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="small">38 × 21 mm, 65 per A4</SelectItem>
-            <SelectItem value="large">63.5 × 38 mm, 21 per A4</SelectItem>
-          </SelectContent>
-        </Select>
         <DialogFooter>
           <Button variant="outline" disabled={busy || !kinds.length} onClick={() => void get("labels.csv")}><Table2 /> CSV</Button>
+          <Select value={size} onValueChange={(v) => setSize(v as "small" | "large")}>
+            <SelectTrigger className="min-w-0 flex-1" aria-label="Label size of the PDF"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="small">38 × 21 mm, 65 per A4</SelectItem>
+              <SelectItem value="large">63.5 × 38 mm, 21 per A4</SelectItem>
+            </SelectContent>
+          </Select>
           <Button disabled={busy || !kinds.length} onClick={() => void get("labels.pdf")}>{busy ? <Loader2 className="animate-spin" /> : <FileText />} PDF</Button>
         </DialogFooter>
       </DialogContent>
@@ -125,7 +125,7 @@ export function PrintMenu({ harness, source, blocked }: { harness: string; sourc
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         {revision !== null ? group(`Revision ${revision}`, revision) : null}
-        {revision === null || edited ? group("Draft", null, unsaved || blocked) : null}
+        {revision === null || edited || unsaved ? group("Draft", null, unsaved || blocked) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );

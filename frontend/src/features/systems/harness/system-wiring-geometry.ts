@@ -272,6 +272,12 @@ export function netRows(nets: readonly string[]): NetRow[] {
   }
   return rows;
 }
+/** The wires these stretches ask for, and how many there are. One wire of a link through a patch connector is two to make. */
+export function wiredIn(runs: readonly Run[]): { done: number; of: number } {
+  const wanted = runs.filter((r) => !r.testOnly);
+  return { done: wanted.reduce((n, r) => n + r.done, 0), of: wanted.reduce((n, r) => n + r.strands.length, 0) };
+}
+
 /** Names cut to `room` letters so that no two different ones read the same: what first tells them apart stays. */
 export function shortenedApart(names: readonly string[], room: number): Map<string, string> {
   const out = new Map([...new Set(names)].map((name) => [name, shortened(name, room)]));

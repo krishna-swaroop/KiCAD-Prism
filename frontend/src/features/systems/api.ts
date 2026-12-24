@@ -131,7 +131,7 @@ export interface HarnessEnd {
 export interface HarnessNode { id: string; kind: NodeKind; label?: string; part?: string; value?: string; coverings?: Fitting[] }
 /** The CAD design a length came from. */
 export interface Measured { tool: string; design: string }
-export interface Bundle { id: string; a: string; b: string; label?: string; lengthMm?: number; measured?: Measured; /** Where it runs in 3D as it was shaped in CAD; a view has it in `run`. */ path?: Point3[]; coverings?: Fitting[] }
+export interface Bundle { id: string; a: string; b: string; label?: string; lengthMm?: number; measured?: Measured; /** The length is a share of another, not measured or typed. */ estimated?: boolean; /** Where it runs in 3D as it was shaped in CAD; a view has it in `run`. */ path?: Point3[]; coverings?: Fitting[] }
 
 /** One end of a wire: a cavity, a side of a part, or for a shield the backshell. */
 export interface WireEnd { at: string; cavity?: string; land?: "backshell" | "open" }
@@ -261,6 +261,8 @@ export interface EndPin {
   contact: string | null;
   seal: string | null;
   plug: string | null;
+  /** What was chosen without knowing that it fits the wire. */
+  unchecked?: ("contact" | "seal")[];
 }
 /** Where a connector is in 3D, and what says so. */
 export interface Seat { pointMm: Point3; normal: Point3; source: "catalog" | "marked" | "body" | "pads"; /** Where each contact is, by number. */ pins?: Record<string, Point3>; /** On a harness's end: the body of its connector. */ housing?: Housing }
@@ -269,7 +271,7 @@ export interface Housing { atMm: Point3; key: Point3; sizeMm: Point3 }
 export type Point3 = [number, number, number];
 /** A bundle in 3D: points from its `a` end, and what runs in it by its cross section. */
 interface BundleRun { points: Point3[]; source: "cad" | "estimated"; diameterMm: number; section: { id: string; x: number; y: number; d: number }[] }
-export interface ViewEnd extends HarnessEnd { /** Null while nothing says where it is. */ at: Seat | null; designator: string; name: string | null; assembly: number; pins: EndPin[]; proposedParts: ViewPart[]; /** What a device's maker lists for its mating part, while none is chosen. */ proposedContacts: ViewPart[]; proposedBackshell: ViewPart | null }
+export interface ViewEnd extends HarnessEnd { /** Null while nothing says where it is. */ at: Seat | null; designator: string; name: string | null; assembly: number; /** The harness that brings the housing both share, when it is not this one. */ housingIn?: string; pins: EndPin[]; proposedParts: ViewPart[]; /** What a device's maker lists for its mating part, while none is chosen. */ proposedContacts: ViewPart[]; proposedBackshell: ViewPart | null }
 export interface ViewNode extends HarnessNode { designator: string; assembly: number }
 export interface ViewBundle extends Bundle { designator: string; wires: string[]; diameterMm: number | null; minBendMm: number | null; /** Null while an end has no place. */ run: BundleRun | null }
 export interface ViewWire extends Wire {
@@ -470,6 +472,8 @@ export interface ConnectorChange {
   /** What a unit joins a pin to inside it; absent when nothing changed. */
   pinJoinsChanged?: PinChange[];
   mpnChanged: { from: string | null; to: string | null } | null;
+  /** Do not populate; absent when it did not change. */
+  dnpChanged?: { from: boolean; to: boolean };
   datumMoved: boolean;
 }
 
@@ -588,6 +592,12 @@ export function blockId(name: string, fallback: string, used: ReadonlySet<string
   const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+|-+$/g, "").slice(0, 40) || fallback;
   return used.has(base) ? nextId(`${base}-`, used) : base;
 }
+
+/** When something was done, to the minute. */
+export const when = (at: string) => new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+/** What a problem says. The engine names connections by id; people read M3, L12. */
+export const readable = (f: Pick<ViewFinding, "message">) => f.message.replace(/^([ml]\d+)(?=:)/, (id) => connectionName(id));
 
 /** A mate or link as people see it: M3, L12. */
 export function connectionName(id: string): string {

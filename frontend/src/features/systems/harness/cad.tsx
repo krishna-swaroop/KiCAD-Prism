@@ -22,7 +22,10 @@ export function useHarnessCad(systemId: string, harness: string | null, etag: st
   const read = useServerState(harness && etag ? ["systems", "cad", systemId, harness, etag] : null, (signal) => readHarnessCad(systemId, harness!, signal), {
     keepPrevious: true, pollMs: live ? 200 : 4000, whileVisible: true,
   });
-  const found = harness ? read.data ?? null : null;
+  // Bundles are numbered alike in every harness, so what another one's design says must not stand in for this one's.
+  const [of, setOf] = useState<string | null>(null);
+  if (!read.placeholder && read.data && of !== harness) setOf(harness);
+  const found = harness && (!read.placeholder || of === harness) ? read.data ?? null : null;
   const now = found?.link?.live ?? false;
   if (now !== live) setLive(now);
   return found?.link ? found : null;

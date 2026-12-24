@@ -181,6 +181,12 @@ impl Shared<'_> {
     pub fn owns(&self, place: (&str, &str), harness: &str) -> bool {
         self.testing.contains(harness) || self.owner.get(&place) == Some(&harness)
     }
+
+    /// The other harness that brings the housing at `place`.
+    fn brought_by(&self, place: (&str, &str), harness: &str) -> Option<&str> {
+        let owner = self.owner.get(&place).copied();
+        owner.filter(|_| !self.owns(place, harness))
+    }
 }
 
 /// Whether every link the harness carries is only for testing.

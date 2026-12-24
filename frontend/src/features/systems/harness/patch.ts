@@ -10,7 +10,7 @@ import { tidy } from "./formboard";
 import type { Point } from "./geometry";
 import { places } from "./layout-model";
 import { designator, items, pointName, removeItems, setItems } from "./model";
-import { halves, sum, together } from "./runs";
+import { guessed, halves, sum, together } from "./runs";
 import { endsOf, linkOf, sameStretch, stretch } from "./stretches";
 
 /** The least room in the layout from a half to what is next to it, so its bundle can be seen. */
@@ -143,13 +143,14 @@ export function patchOps(document: SystemDocument, h: ViewHarness, bundle: ViewB
   const uses = (list: Wire[]) => new Set(list.flatMap((w) => [w.cable, w.twist]));
   const nearWires = [...(own.wires ?? []).filter((w) => !gone("wires").includes(w)), ...parted.map((p) => p.near)];
   const [first, second] = bundle ? halves(bundle, t) : [];
+  const guess = guessed(bundle?.lengthMm !== undefined);
   const run = bundle && own.bundles!.find((b) => b.id === bundle.id)!;
   const content: Partial<DocumentHarness> = {
     defaults: own.defaults ?? {},
     ends: [...(own.ends ?? []).filter((e) => isFar(e.id)).map(bare), { id: ends.far, kind: "patch", patch, half: "b" }],
     nodes: (own.nodes ?? []).filter((n) => isFar(n.id)).map(bare),
     cables: (own.cables ?? []).filter((c) => uses(farWires).has(c.id)).map(bare),
-    bundles: [...(own.bundles ?? []).filter((b) => b.id !== bundle?.id && isFar(b.a)).map(bare), ...(run ? [bare({ ...run, measured: undefined, path: undefined, a: ends.far, b: run.b, ...second })] : [])],
+    bundles: [...(own.bundles ?? []).filter((b) => b.id !== bundle?.id && isFar(b.a)).map(bare), ...(run ? [bare({ ...run, measured: undefined, path: undefined, a: ends.far, b: run.b, ...second, ...guess })] : [])],
     wires: farWires.sort((p, q) => Number(p.id.slice(1)) - Number(q.id.slice(1))),
   };
   const moved = (["ends", "nodes", "bundles"] as const).flatMap((list) => (content[list] ?? []).map((x) => x.id));
@@ -183,7 +184,7 @@ export function patchOps(document: SystemDocument, h: ViewHarness, bundle: ViewB
     ...(["wires", "bundles"] as const).flatMap((list) => (gone(list).length ? [removeItems(h, list, gone(list).map((x) => x.id))] : [])),
     ...(["nodes", "ends"] as const).flatMap((list) => (gone(list).length ? [removeItems(h, list, gone(list).map((x) => x.id))] : [])),
     { op: "set-harness", id: h.id, links: nearLinks },
-    ...(run ? [{ ...items(h, "bundles", [bare({ ...run, measured: undefined, path: undefined, b: ends.near, ...first })]), restore: true }] : []),
+    ...(run ? [{ ...items(h, "bundles", [bare({ ...run, measured: undefined, path: undefined, b: ends.near, ...first, ...guess })]), restore: true }] : []),
     { ...items(h, "wires", parted.map((p) => p.near)), restore: true },
     ...(left.length ? [removeItems(h, "cables", left.map((c) => c.id))] : []),
     { op: "add-harness", id: far, name: nextName(document, h.name), links: farLinks, content },
@@ -292,7 +293,7 @@ export function joinOps(document: SystemDocument, patch: string): { ops: Op[]; h
   const [here, there] = runs;
   const outward = (b: { a: string; b: string }, end: string) => (b.a === end ? b.b : b.a);
   const one = here.length === 1 && there.length === 1 ? bare({
-    ...here[0], measured: undefined, path: undefined, a: outward(here[0], near.end.id), b: names.get(outward(there[0], far!.end.id))!,
+    ...here[0], measured: undefined, estimated: guessed(here[0].estimated || there[0].estimated).estimated, path: undefined, a: outward(here[0], near.end.id), b: names.get(outward(there[0], far!.end.id))!,
     lengthMm: sum(here[0].lengthMm, there[0].lengthMm), coverings: together(here[0], there[0]),
   }) : null;
   for (const b of far?.h.bundles ?? []) {
