@@ -76,7 +76,7 @@ _NUMBERS: dict[str, tuple[str, str | None, str, str]] = {
     "max_junction_c": ("Highest junction temperature", "°C", "Highest junction temperature allowed",
                        "Without a limit the part's temperature is shown but not judged."),
     "max_voltage_v": ("Voltage rating", "V", "Rated voltage of the part", "Sign-off compares it with the rail's highest voltage."),
-    "max_current_a": ("Current rating", "A", "Rated current of the part", "Sign-off compares it with the current through the part."),
+    "max_current_a": ("Current rating", "A", "Rated current of the part", "The DC analysis compares it with the current through the part."),
     "max_ripple_current_a": ("Ripple current rating", "A", "Rated ripple current, RMS",
                              "Sign-off compares it with the ripple current through the capacitor."),
 }
@@ -304,6 +304,11 @@ class Facts:
         return self._number(f"/converters/{self.index('converters', converter.id)}", f"converters/{converter.id}/switching_hz",
                             f"converter:{converter.id}", "Switching frequency", "Hz", "Switching frequency",
                             "The hot loop's inductance is taken at it.", f"Converter {converter.id} has no switching frequency.")
+
+    def output_rating(self, converter: Converter) -> MissingFact:
+        return self._number(f"/converters/{self.index('converters', converter.id)}", f"converters/{converter.id}/max_output_current_a",
+                            f"converter:{converter.id}", "Current rating", "A", "Highest output current the converter is rated for",
+                            "The current it has to give is compared with it.", f"Converter {converter.id} has no current rating.")
 
     def ground_pads(self, component: str) -> list[str]:
         board, part = split_ref(component)

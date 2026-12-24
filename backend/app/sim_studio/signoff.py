@@ -30,7 +30,6 @@ _ENDED = frozenset({"succeeded", "failed", "cancelled"})
 
 NOT_COVERED = [
     "The loop of a switching converter is judged only when the tree gives its inductance a limit; otherwise it is solved and listed.",
-    "Current ratings of parts are listed, but no check compares them with the current through the part yet.",
     "Fault currents, fabrication tolerances and assembly variants are not checked.",
 ]
 

@@ -441,6 +441,11 @@ class _Reader:
             if self.part_fact(ref, "max_current_a") is None:
                 ledger.ask("sign-off", ("part", ref), "verdict", facts.part([ref], "max_current_a", node))
 
+        for converter in self.setup.converters:
+            ledger.subject("sign-off", ("part", converter.component))
+            if converter.max_output_current_a is None:
+                ledger.ask("sign-off", ("part", converter.component), "verdict", facts.output_rating(converter))
+
     def _carriers(self) -> dict[str, str]:
         """Connectors on the tree and converters' output inductors: parts a rail's whole current flows through."""
 

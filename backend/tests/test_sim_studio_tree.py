@@ -261,7 +261,7 @@ ANSWERS: dict[str, Any] = {
     "x_mm": 3, "y_mm": 3, "height_mm": 1,
     "voltage_v": 5.0, "positive": None, "reference": None, "component": None, "current_a": 0.1, "amplitude_a": 0.05, "rise_time_s": 1e-6,
     "efficiency": 0.9, "switching_hz": 1e6, "tolerance_pct": 5.0, "ripple_pct": 2.0, "dissipation_w": 0.0, "max_junction_c": 105.0,
-    "max_voltage_v": 25.0, "max_current_a": 3.0, "max_ripple_current_a": 1.0, "theta_jc_k_per_w": 5.0, "theta_jb_k_per_w": 10.0,
+    "max_voltage_v": 25.0, "max_current_a": 3.0, "max_output_current_a": 3.0, "max_ripple_current_a": 1.0, "theta_jc_k_per_w": 5.0, "theta_jb_k_per_w": 10.0,
     "esr_ohm": 0.01, "esl_h": 5e-10, "capacitance_f": 1e-6, "r0_ohm": 0.001, "l_out_h": 1e-8, "r_flat_ohm": 0.01, "l_skew_h": 1e-9,
     "dc_bias": [{"v": 0, "c_ratio": 1}, {"v": 5, "c_ratio": 0.6}], "current_density_a_per_mm2": 50.0, "via_current_a": 1.0, "board_c": 85.0,
     "part": "GRM", "medium": "air", "ambient_c": 25.0, "kind": "none", "emissivity": 0.9,

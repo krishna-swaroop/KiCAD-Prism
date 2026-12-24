@@ -225,6 +225,8 @@ class Converter(Strict):
     kind: Optional[Literal["switching", "linear"]] = None
     efficiency: Optional[Fraction] = None
     quiescent_current_a: Optional[NonNegativeFloat] = None
+    # The highest output current it is rated for. Without it the current is not judged.
+    max_output_current_a: Optional[PositiveFloat] = None
     switching_hz: Optional[PositiveFloat] = None
     # The most inductance the copper of its hot loop may have. Optional: without it the loop is not judged.
     max_loop_inductance_h: Optional[PositiveFloat] = None

@@ -77,6 +77,8 @@ export interface Converter {
     efficiency?: number;
     /** Linear converters: the regulator's own input current. */
     quiescent_current_a?: number;
+    /** The highest output current it is rated for. Absent: its current is not judged. */
+    max_output_current_a?: number;
     /** Switching converters: the frequency the hot loop is judged at. */
     switching_hz?: number;
     /** Switching converters: the most inductance the hot loop's copper may have. Absent: the loop is not judged. */

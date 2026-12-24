@@ -117,6 +117,7 @@ class _Reader:
                 self.put(f"converters/{converter['id']}/pins", self.pins(converter["input_terminal"]))
             elif _value(self.sources.get(converter["output_source"], {}), "rail") in solved:
                 self.take("converters", converter, _CONVERTER)
+        self._current_ratings()
         for name in ("current_density_a_per_mm2", "via_current_a"):
             self.put(f"limits/{name}", _value(self.document, f"limits/{name}"))
         ports = {port["id"]: port for port in self.document.get("ports") or []}
@@ -127,6 +128,12 @@ class _Reader:
         for ref, item in (self.document.get("components") or {}).items():
             if here(ref):
                 self.put(f"components/{ref}/dc", _value(item, "model/dc"))
+
+    def _current_ratings(self) -> None:
+        for converter in self.document.get("converters") or []:
+            self.take("converters", converter, ("max_output_current_a",))
+        for ref, item in (self.document.get("part_facts") or {}).items():
+            self.put(f"part_facts/{ref}/max_current_a", item.get("max_current_a"))
 
     def impedance(self, analysis: Mapping[str, Any]) -> None:
         self.common(analysis)
@@ -200,6 +207,7 @@ class _Reader:
             self.put(f"analyses/{analysis['id']}/{name}", analysis.get(name) or None)
         # A part's heat comes from its load power or its converter's loss, on any rail.
         self.currents(self.rails)
+        self._current_ratings()
         for load in self.document.get("loads") or []:
             self.take("loads", load, ("component",))
         for name, value in (self.document.get("thermal_environment") or {}).items():
@@ -287,7 +295,7 @@ _FIELDS = {
     "model": "model", "dc": "resistance", "dissipation_w": "heat", "thermal": "thermal model", "body": "body size",
     "emissivity": "case emissivity", "heat_capacity_j_per_k": "heat capacity", "over_time": "phases", "max_junction_c": "junction limit",
     "max_case_c": "case limit", "max_ripple_current_a": "ripple current rating", "max_voltage_v": "voltage rating",
-    "max_current_a": "current rating", "settings": "settings",
+    "max_current_a": "current rating", "max_output_current_a": "current rating", "settings": "settings",
     "vrm": "regulator", "vrm_terminal": "regulator pins", "converters": "converters", "frequencies": "frequencies", "component": "part",
 }
 _OWNERS = {

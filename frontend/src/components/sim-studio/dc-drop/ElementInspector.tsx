@@ -228,6 +228,7 @@ function ConverterFacts({ element }: { element: TreeElement }) {
                         <FactNumber label="Loop limit" keys={[key("max_loop_inductance_h")]} unit="nH" scale={1e9} min={0} placeholder="Optional" />
                     </>
                 )}
+                <FactNumber label="Current rating" keys={[key("max_output_current_a")]} unit="A" min={0} />
                 <StepFields step={converter.input_step} factKey={key("input_step")} label="Input step" rise="µs" />
                 {series.map((ref) => <CurrentRating key={ref} component={ref} label={`${ref.slice(ref.indexOf(":") + 1)} rating`} />)}
             </FactSection>

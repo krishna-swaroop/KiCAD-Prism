@@ -32,8 +32,9 @@ def full_setup() -> dict[str, Any]:
     document["part_facts"] = {
         **{ref: {"max_voltage_v": 6.3, "max_ripple_current_a": 1.0} for ref in ("main:C1", "main:C2", "main:C3")},
         "main:U1": {"dissipation_w": 0.4, "max_case_c": 85.0}, "main:J2": {"dissipation_w": 0, "max_current_a": 1.0},
-        "main:U5": {"dissipation_w": 1.7, "max_case_c": 85.0, "max_current_a": 1.0}, "main:J1": {"max_current_a": 1.0},
+        "main:U5": {"dissipation_w": 1.7, "max_case_c": 85.0}, "main:J1": {"max_current_a": 1.0},
     }
+    document["converters"][0]["max_output_current_a"] = 1.0
     return derivation.derive(document, small_board())
 
 
@@ -246,6 +247,21 @@ class StatesTest(Bench):
         self.document["part_facts"]["main:C1"]["max_voltage_v"] = 3.4  # 3.3 V + 5 % is more
         report = self.report()
         self.assertEqual((report.state, report.findings[0].kind, report.findings[0].run_id), ("fail", "over-rated-voltage", None))
+
+
+    def test_a_converter_over_its_rating_fails_its_rail_and_its_temperature(self) -> None:
+        self.run_everything()
+        over = finding("converter-over-rated", "fail", -100.0, rail="3v3", objects=["main:U5"])
+        self.run_of("dc", dc_summary(findings=[over]))
+        self.run_of("thermal", {**thermal_summary(), "findings": [over]})
+        self.assertEqual(self.check("rail:3v3", "dc-drop").state, "fail")
+        self.assertEqual(self.check("rail:12v", "dc-drop").state, "pass")
+        self.assertEqual(self.check("converter:u5", "thermal").state, "fail")
+        self.document["converters"][0]["max_output_current_a"] = 3.0
+        self.assertEqual(self.check("rail:3v3", "dc-drop").state, "stale")
+        del self.document["converters"][0]["max_output_current_a"]
+        missing = next(fact for fact in self.readiness().missing if fact.key == "converters/u5/max_output_current_a")
+        self.assertEqual((missing.node, [need.question for need in missing.needed_for]), ("converter:u5", ["sign-off"]))
 
 
 class ConverterLayoutTest(Bench):

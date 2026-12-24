@@ -395,6 +395,13 @@ def _part_facts(board: _Board, draft: Draft) -> None:
             component = f"{facts.board_id}:{ref}"
             draft.part_facts.setdefault(component, {})[item.name] = item.value
             draft.provenance[f"part_facts/{component}/{item.name}"] = {"source": item.source, "note": item.note}
+    parts = [converter["component"] for converter in draft.converters]
+    for converter in draft.converters:
+        if parts.count(converter["component"]) > 1:
+            continue  # one figure does not say which output it is for
+        for item in stated_facts.carrier(facts.fields.get(split_ref(converter["component"])[1], {})):
+            converter["max_output_current_a"] = item.value
+            draft.provenance[f"converters/{converter['id']}/max_output_current_a"] = {"source": item.source, "note": item.note}
 
 
 def _named_rails(board: _Board) -> dict[str, float]:
