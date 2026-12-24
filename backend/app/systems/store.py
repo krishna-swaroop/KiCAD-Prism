@@ -202,7 +202,39 @@ class SystemStore:
     def check(self, role: Role, system_id: str) -> None:
         """Raise unless ``role`` can open the system."""
         with self._connect() as conn:
-            self._visible(conn, role, system_id)
+            row = conn.execute(
+                "SELECT 1 FROM ws_systems s LEFT JOIN ws_folders f ON f.id = s.folder_id"
+                f" WHERE s.id = %(id)s AND s.deleted_at IS NULL AND {policy.folder_visible_sql('f')}",
+                {"id": system_id, **policy.folder_visibility_params(role)},
+            ).fetchone()
+        if row is None:
+            raise SystemNotFound()
+
+    def read_etag(self, role: Role, system_id: str) -> str:
+        """Return the system's ETag without loading ``document`` or computing ``unexportedChanges``."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT s.id, s.edit FROM ws_systems s LEFT JOIN ws_folders f ON f.id = s.folder_id"
+                f" WHERE s.id = %(id)s AND s.deleted_at IS NULL AND {policy.folder_visible_sql('f')}",
+                {"id": system_id, **policy.folder_visibility_params(role)},
+            ).fetchone()
+        if row is None:
+            raise SystemNotFound()
+        return preconditions.etag(ETAG_KIND, row["id"], int(row["edit"]))
+
+    def read_document(self, role: Role, system_id: str, *, engine: Engine) -> dict[str, Any]:
+        """Load the masked working copy without running the ``unexportedChanges`` lateral diff."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT s.id, s.edit, s.document FROM ws_systems s LEFT JOIN ws_folders f ON f.id = s.folder_id"
+                f" WHERE s.id = %(id)s AND s.deleted_at IS NULL AND {policy.folder_visible_sql('f')}",
+                {"id": system_id, **policy.folder_visibility_params(role)},
+            ).fetchone()
+        if row is None:
+            raise SystemNotFound()
+        etag = preconditions.etag(ETAG_KIND, row["id"], int(row["edit"]))
+        return {"id": row["id"], "etag": etag,
+                "document": _shown(dict(row["document"]), system_id, role, engine)}
 
     def read(self, role: Role, system_id: str, *, engine: Engine) -> dict[str, Any]:
         with self._connect() as conn:
@@ -293,6 +325,7 @@ class SystemStore:
                              payload={"systemId": system_id}, conn=conn)
             stored = _public(self._visible(conn, role, system_id))
             conn.commit()
+        engine.invalidate_view_cache(system_id)
         return {**stored, "document": after, "dryRun": False, "changed": True}
 
     def placements(self, role: Role, project_id: str) -> list[dict[str, Any]]:

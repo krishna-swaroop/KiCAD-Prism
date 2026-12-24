@@ -2,19 +2,22 @@
 
 Keeps one long-lived Rust child process per backend worker with parsed board
 projections cached in Rust memory, avoiding 16+ MB temp-file JSON serialization
-and a fresh process for every read and edit. A reply that takes longer than
-``TIMEOUT_SECONDS`` kills the child, so a stuck engine fails the request instead of
-holding every other one.
+and a fresh process for every read and edit. Requests carry a ``reqId`` so
+concurrent callers share one child process without serializing behind a single
+lock, and JSON encoding/decoding happen outside locks. A reply that takes
+longer than ``TIMEOUT_SECONDS`` kills the stuck child so it fails cleanly.
 """
 
 from __future__ import annotations
 
 import atexit
+import itertools
 import json
 import logging
 import os
 import subprocess
 import threading
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
@@ -26,16 +29,27 @@ logger = logging.getLogger(__name__)
 TIMEOUT_SECONDS = 120.0
 
 
+@dataclass
+class _Pending:
+    event: threading.Event = field(default_factory=threading.Event)
+    reply: dict[str, Any] | None = None
+    error: BaseException | None = None
+
+
 class SystemWorker:
-    """Thread-safe JSON-lines client for ``prism-kicad system --serve``."""
+    """Thread-safe multiplexed JSON-lines client for ``prism-kicad system --serve``."""
 
     def __init__(self, locate: Callable[[], str | None] = bundle_cli.locate, *,
                  timeout: float = TIMEOUT_SECONDS) -> None:
         self._locate = locate
         self._timeout = timeout
-        self._lock = threading.Lock()
+        self._state_lock = threading.Lock()
+        self._write_lock = threading.Lock()
+        self._ids = itertools.count(1)
         self._proc: subprocess.Popen[bytes] | None = None
+        self._reader: threading.Thread | None = None
         self._binary_sig: tuple[str, int] | None = None
+        self._pending: dict[int, _Pending] = {}
         # Boards known to be loaded in the current child process: key -> sorted unique MPNs.
         self._uploaded: dict[str, list[str]] = {}
 
@@ -49,31 +63,58 @@ class SystemWorker:
             raise bundle_cli.CliUnavailable(f"prism-kicad is not readable at {path}: {exc}") from exc
         return path, mtime
 
-    def _ensure_started_locked(self) -> subprocess.Popen[bytes]:
+    def _ensure_started(self) -> subprocess.Popen[bytes]:
         sig = self._current_binary()
-        if self._proc is not None and self._proc.poll() is None and self._binary_sig == sig:
-            return self._proc
-        self._stop_locked()
+        with self._state_lock:
+            if self._proc is not None and self._proc.poll() is None and self._binary_sig == sig:
+                return self._proc
+            old = self._detach_locked()
+        if old is not None:
+            self._terminate(old)
         path, _ = sig
-        self._proc = subprocess.Popen(
+        proc = subprocess.Popen(
             [path, "system", "--serve"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            # Buffered: on an unbuffered pipe ``readline`` makes a system call for every byte of a reply.
             bufsize=1 << 16,
         )
-        self._binary_sig = sig
-        self._uploaded.clear()
-        return self._proc
+        reader = threading.Thread(target=self._read_loop, args=(proc,), daemon=True, name="prism-system-worker")
+        with self._state_lock:
+            if self._proc is not None and self._proc.poll() is None and self._binary_sig == sig:
+                existing = self._proc
+                discard = proc
+            else:
+                self._proc = proc
+                self._reader = reader
+                self._binary_sig = sig
+                self._uploaded.clear()
+                reader.start()
+                return proc
+        self._terminate(discard)
+        return existing
 
-    def _stop_locked(self) -> None:
-        proc = self._proc
+    def _detach_locked(self, proc: subprocess.Popen[bytes] | None = None) -> subprocess.Popen[bytes] | None:
+        if proc is not None and self._proc is not proc:
+            return None
+        current = self._proc
         self._proc = None
+        self._reader = None
         self._binary_sig = None
         self._uploaded.clear()
-        if proc is None:
-            return
+        waiters = list(self._pending.values())
+        self._pending.clear()
+        for waiter in waiters:
+            waiter.error = bundle_cli.CliFailure(
+                "prism-kicad system --serve exited unexpectedly",
+                exit_code=1,
+                retryable=True,
+            )
+            waiter.event.set()
+        return current
+
+    @staticmethod
+    def _terminate(proc: subprocess.Popen[bytes]) -> None:
         try:
             if proc.stdin is not None:
                 proc.stdin.close()
@@ -88,35 +129,107 @@ class SystemWorker:
             except Exception:  # noqa: BLE001
                 pass
 
+    def _fail_proc(self, proc: subprocess.Popen[bytes], exc: BaseException) -> None:
+        with self._state_lock:
+            if self._proc is not proc:
+                return
+            waiters = list(self._pending.values())
+            self._pending.clear()
+            self._proc = None
+            self._reader = None
+            self._binary_sig = None
+            self._uploaded.clear()
+        for waiter in waiters:
+            waiter.error = exc
+            waiter.event.set()
+        self._terminate(proc)
+
+    def _read_loop(self, proc: subprocess.Popen[bytes]) -> None:
+        assert proc.stdout is not None
+        try:
+            while True:
+                raw = proc.stdout.readline()
+                if not raw or not raw.endswith(b"\n"):
+                    code = proc.poll()
+                    self._fail_proc(
+                        proc,
+                        bundle_cli.CliFailure(
+                            f"prism-kicad system --serve exited unexpectedly (code {code})",
+                            exit_code=code if code is not None else 1,
+                            retryable=True,
+                        ),
+                    )
+                    return
+                try:
+                    reply = json.loads(raw.decode("utf-8"))
+                except Exception as exc:  # noqa: BLE001
+                    self._fail_proc(
+                        proc,
+                        bundle_cli.CliFailure(
+                            f"prism-kicad system --serve returned invalid JSON: {exc}",
+                            exit_code=6,
+                            retryable=True,
+                        ),
+                    )
+                    return
+                req_id = reply.get("reqId")
+                waiter: _Pending | None = None
+                with self._state_lock:
+                    if isinstance(req_id, int):
+                        waiter = self._pending.pop(req_id, None)
+                    elif len(self._pending) == 1:
+                        only_key = next(iter(self._pending))
+                        waiter = self._pending.pop(only_key, None)
+                if waiter is not None:
+                    waiter.reply = reply
+                    waiter.event.set()
+        except OSError as exc:
+            self._fail_proc(
+                proc,
+                bundle_cli.CliFailure(
+                    f"prism-kicad system --serve I/O error: {exc}",
+                    exit_code=6,
+                    retryable=True,
+                ),
+            )
+
     def shutdown(self) -> None:
-        with self._lock:
-            self._stop_locked()
+        with self._state_lock:
+            proc = self._detach_locked()
+        if proc is not None:
+            self._terminate(proc)
 
     def _timed_out(self) -> bundle_cli.CliFailure:
-        return bundle_cli.CliFailure(f"prism-kicad system --serve did not answer in {self._timeout:g} s",
-                                     exit_code=1, retryable=True)
+        return bundle_cli.CliFailure(
+            f"prism-kicad system --serve did not answer in {self._timeout:g} s",
+            exit_code=1,
+            retryable=True,
+        )
 
-    def _send_locked(self, payload: dict[str, Any]) -> dict[str, Any]:
-        line = (json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    def _send(self, payload: dict[str, Any]) -> dict[str, Any]:
         for attempt in range(2):
-            proc = self._ensure_started_locked()
-            assert proc.stdin is not None and proc.stdout is not None
-            timed_out = threading.Event()
-
-            def expire(stuck: subprocess.Popen[bytes] = proc, flag: threading.Event = timed_out) -> None:
-                flag.set()
-                stuck.kill()
-
-            timer = threading.Timer(self._timeout, expire)
-            timer.start()
+            req_id = next(self._ids)
+            wire = (json.dumps({**payload, "reqId": req_id}, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+            proc = self._ensure_started()
+            assert proc.stdin is not None
+            waiter = _Pending()
+            with self._state_lock:
+                if self._proc is not proc:
+                    continue
+                self._pending[req_id] = waiter
             try:
-                proc.stdin.write(line)
-                proc.stdin.flush()
-                raw = proc.stdout.readline()
+                with self._write_lock:
+                    proc.stdin.write(wire)
+                    proc.stdin.flush()
             except OSError as exc:
-                self._stop_locked()
-                if timed_out.is_set():
-                    raise self._timed_out() from exc
+                self._fail_proc(
+                    proc,
+                    bundle_cli.CliFailure(
+                        f"prism-kicad system --serve I/O error: {exc}",
+                        exit_code=6,
+                        retryable=True,
+                    ),
+                )
                 if attempt == 0:
                     continue
                 raise bundle_cli.CliFailure(
@@ -124,46 +237,41 @@ class SystemWorker:
                     exit_code=6,
                     retryable=True,
                 ) from exc
-            finally:
-                timer.cancel()
-            # A worker that dies while it answers leaves half a line.
-            if not raw.endswith(b"\n"):
-                code = proc.poll()
-                self._stop_locked()
-                if timed_out.is_set():
-                    raise self._timed_out()
+            if not waiter.event.wait(timeout=self._timeout):
+                self._fail_proc(proc, self._timed_out())
+                raise self._timed_out()
+            if waiter.error is not None:
                 if attempt == 0:
                     continue
-                raise bundle_cli.CliFailure(
-                    f"prism-kicad system --serve exited unexpectedly (code {code})",
-                    exit_code=code if code is not None else 1,
-                    retryable=True,
-                )
-            return json.loads(raw.decode("utf-8"))
+                raise waiter.error
+            assert waiter.reply is not None
+            return waiter.reply
         raise RuntimeError("unreachable")
 
     def ensure_board_paths(self, key: str, si_path: Path, occ_path: Path) -> list[str]:
         """Ensure board ``key`` is cached in Rust from disk files; return its sorted MPNs."""
-        with self._lock:
-            self._ensure_started_locked()
-            if key in self._uploaded:
-                return self._uploaded[key]
-            reply = self._send_locked({
-                "kind": "put-board",
-                "key": key,
-                "systemInterfacePath": str(si_path),
-                "occurrencesPath": str(occ_path),
-            })
-            if not reply.get("ok"):
-                raise bundle_cli.CliFailure(
-                    str(reply.get("message") or "put-board failed"),
-                    exit_code=3,
-                    retryable=False,
-                    error=reply,
-                )
-            mpns = [str(m) for m in reply.get("mpns") or []]
+        self._ensure_started()
+        with self._state_lock:
+            cached = self._uploaded.get(key)
+        if cached is not None:
+            return cached
+        reply = self._send({
+            "kind": "put-board",
+            "key": key,
+            "systemInterfacePath": str(si_path),
+            "occurrencesPath": str(occ_path),
+        })
+        if not reply.get("ok"):
+            raise bundle_cli.CliFailure(
+                str(reply.get("message") or "put-board failed"),
+                exit_code=3,
+                retryable=False,
+                error=reply,
+            )
+        mpns = [str(m) for m in reply.get("mpns") or []]
+        with self._state_lock:
             self._uploaded[key] = mpns
-            return mpns
+        return mpns
 
     def run(
         self,
@@ -173,8 +281,7 @@ class SystemWorker:
     ) -> dict[str, Any]:
         """Execute one ``prism.system_engine.request.a0`` on the persistent worker."""
         for attempt in range(2):
-            with self._lock:
-                reply = self._send_locked({"kind": "run", "request": request})
+            reply = self._send({"kind": "run", "request": request})
             if reply.get("ok"):
                 document = reply.get("document")
                 if not isinstance(document, dict) or "result" not in document:
@@ -182,7 +289,7 @@ class SystemWorker:
                 return document["result"]
             if reply.get("code") == "cache-miss" and reload_missing is not None and attempt == 0:
                 missing = [str(k) for k in reply.get("missing") or []]
-                with self._lock:
+                with self._state_lock:
                     for k in missing:
                         self._uploaded.pop(k, None)
                 reload_missing(missing)

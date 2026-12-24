@@ -566,6 +566,44 @@ class SystemStoreTests(StoreCase):
         with self.assertRaises(RevisionNotFound):
             self.store.revision("admin", self.make()["id"], 1, engine=self.engine)
 
+    def test_get_system_honors_if_none_match(self) -> None:
+        client = self.client("designer")
+        system = self.make(ops=[board("u1", "open")])
+        url = f"/api/systems/{system['id']}"
+        fresh = client.get(url)
+        self.assertEqual(fresh.status_code, 200)
+        etag = fresh.headers["ETag"]
+        self.assertEqual(client.get(url, headers={"If-None-Match": etag}).status_code, 304)
+        self.assertEqual(client.get(url, headers={"If-None-Match": f'W/{etag}'}).status_code, 304)
+        self.assertEqual(client.get(url, headers={"If-None-Match": '"system:other:9"'}).status_code, 200)
+
+    def test_view_cache_isolates_roles_and_live_folder_changes(self) -> None:
+        cached = Engine(
+            read_board_paths=self._board,
+            connect=self.schema.connection,
+            worker=self.worker,
+            read_catalog=self._catalog,
+            view_cache_ttl=60.0,
+            view_cache_max=16,
+        )
+        system = self.make(ops=[board("u1", "open"), board("s1", "secret")])
+        admin_view = cached.view(system["document"], role="admin", system_id=system["id"], etag=system["etag"])
+        self.assertIn(SECRET_NET, json.dumps(admin_view))
+        viewer_view = cached.view(system["document"], role="viewer", system_id=system["id"], etag=system["etag"])
+        self.assertNotIn(SECRET_NET, json.dumps(viewer_view))
+        # Granting viewer access invalidates via live visibility key immediately.
+        with self.schema.connection() as conn:
+            conn.execute("UPDATE ws_folders SET visibility_mode = 'all' WHERE id = 'hidden'")
+            conn.commit()
+        opened_view = cached.view(system["document"], role="viewer", system_id=system["id"], etag=system["etag"])
+        self.assertIn(SECRET_NET, json.dumps(opened_view))
+        # Revoking viewer access immediately hides it again without leaking the cached view.
+        with self.schema.connection() as conn:
+            conn.execute("UPDATE ws_folders SET visibility_mode = 'roles' WHERE id = 'hidden'")
+            conn.commit()
+        re_hidden_view = cached.view(system["document"], role="viewer", system_id=system["id"], etag=system["etag"])
+        self.assertNotIn(SECRET_NET, json.dumps(re_hidden_view))
+
 
 if __name__ == "__main__":
     unittest.main()

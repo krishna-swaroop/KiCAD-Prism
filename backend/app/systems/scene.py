@@ -8,9 +8,12 @@ loses its size.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import tempfile
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
@@ -106,9 +109,15 @@ def _catalog_model(found: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def scene(document: Mapping[str, Any], system_id: str, *, engine: Engine, models: SystemModels, role: Role,
-          read_bundle: ReadBundle, read_device: ReadDevice, read_mate: ReadMate) -> dict[str, Any]:
-    view = engine.view(document, role=role)
+          read_bundle: ReadBundle, read_device: ReadDevice, read_mate: ReadMate,
+          etag: str | None = None) -> dict[str, Any]:
+    view = engine.view(document, role=role, system_id=system_id, etag=etag)
     reader = engine.reader(role)
+    top_occurrences = document.get("occurrences") or []
+    reader.preload(
+        (str(o["source"]["projectId"]) for o in top_occurrences if o["kind"] == "board"),
+        (str(o["source"]["systemId"]) for o in top_occurrences if o["kind"] == "package"),
+    )
     items: list[dict[str, Any]] = []
     harnesses: list[dict[str, Any]] = []
     assets: dict[str, dict[str, Any]] = {}
@@ -149,7 +158,7 @@ def scene(document: Mapping[str, Any], system_id: str, *, engine: Engine, models
                 if not item["restricted"]:
                     item["asset"] = f"{source['projectId']}@{source['commit']}"
                     if item["asset"] not in assets:
-                        assets[item["asset"]] = {"id": item["asset"], **read_bundle(source["projectId"], source["commit"])}
+                        assets[item["asset"]] = {"id": item["asset"], "detail": None, **read_bundle(source["projectId"], source["commit"])}
             elif kind == "package":
                 item["restricted"] = not reader.system(source["systemId"])
                 inner = None if item["restricted"] else engine.read_revision(source["systemId"], int(source["revision"]))
@@ -238,18 +247,45 @@ def board_file(project_id: str, commit: str, file: str) -> bytes:
     return glb.merged(opened.read("viewer/models/components.glb"), (*glb.Y_UP[:14], down, 1.0))
 
 
+_BARE_CACHE_MAX_ENTRIES = 32
+_BARE_CACHE_MAX_BYTES = 64 * 1024 * 1024
+_bare_cache: OrderedDict[bytes, bytes] = OrderedDict()
+_bare_cache_bytes = 0
+_bare_cache_lock = threading.Lock()
+
+
 def _bare(board: bytes) -> bytes:
     """The board with only its outline and holes: the same solid, from a file hundreds of times smaller."""
     from app.services.design_bundle import cli
 
+    global _bare_cache_bytes
+    cacheable = len(board) > 1024
+    digest = hashlib.sha256(board).digest() if cacheable else b""
+    if cacheable:
+        with _bare_cache_lock:
+            cached = _bare_cache.get(digest)
+            if cached is not None:
+                _bare_cache.move_to_end(digest)
+                return cached
     with tempfile.TemporaryDirectory(prefix="prism-board-") as folder:
         file = Path(folder) / "board.kicad_pcb"
         file.write_bytes(board)
         try:
-            return (cli.run_plain(["system", "--board", str(file)], timeout_seconds=60).document or {})["board"].encode()
+            bare = (cli.run_plain(["system", "--board", str(file)], timeout_seconds=60).document or {})["board"].encode()
         except (cli.CliUnavailable, cli.CliFailure, KeyError) as failure:
             log.warning("a board could not be cut down for a CAD tool: %s", failure)
             return board
+    if cacheable and len(bare) <= _BARE_CACHE_MAX_BYTES:
+        with _bare_cache_lock:
+            old = _bare_cache.pop(digest, None)
+            if old is not None:
+                _bare_cache_bytes -= len(old)
+            _bare_cache[digest] = bare
+            _bare_cache_bytes += len(bare)
+            while len(_bare_cache) > _BARE_CACHE_MAX_ENTRIES or _bare_cache_bytes > _BARE_CACHE_MAX_BYTES:
+                _key, evicted = _bare_cache.popitem(last=False)
+                _bare_cache_bytes -= len(evicted)
+    return bare
 
 
 def thickness_mm(project_id: str, commit: str) -> float:

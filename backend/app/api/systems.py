@@ -272,8 +272,24 @@ def list_system_placements(project: str = Query(min_length=1, max_length=200, de
     return {"items": _store.placements(user.role, project)}
 
 
+def _etag_matches(if_none_match: str, current: str) -> bool:
+    for part in if_none_match.split(","):
+        token = part.strip()
+        if token.startswith("W/"):
+            token = token[2:].strip()
+        if token == "*" or token == current or token == f'"{current}"':
+            return True
+    return False
+
+
 @router.get("/{system_id}", response_model=SystemOut, summary="Read a system's working copy")
-def get_system(system_id: str, response: Response, user: AuthenticatedUser = Depends(require_viewer)):
+def get_system(system_id: str, response: Response,
+               if_none_match: str | None = Header(default=None, alias="If-None-Match"),
+               user: AuthenticatedUser = Depends(require_viewer)):
+    if if_none_match:
+        current = _store.read_etag(user.role, system_id)
+        if _etag_matches(if_none_match, current):
+            return Response(status_code=304, headers={"ETag": current})
     return _with_etag(_store.read(user.role, system_id, engine=_engine_service()), response)
 
 
@@ -307,8 +323,8 @@ def get_system_view(
         default=None, description="Only findings of this severity or worse."),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    system = _with_etag(_store.read(user.role, system_id, engine=_engine_service()), response)
-    view = _engine_service().view(system["document"], role=user.role, filter={
+    system = _with_etag(_store.read_document(user.role, system_id, engine=_engine_service()), response)
+    view = _engine_service().view(system["document"], role=user.role, system_id=system_id, etag=system["etag"], filter={
         "occurrence": occurrence, "connection": connection, "harness": harness, "net": net, "severity": severity})
     _retry(response, view)
     # Sent as it is: a stack's view is a megabyte, and copying it through the model takes longer than deriving it.
@@ -326,7 +342,7 @@ def search_system_nets(
 ):
     """Finds a net by its name on any board, packages included, or by a wire or patch connector pin (`PC1 12`) that carries
     it. Nets that only share a name are listed apart."""
-    system = _with_etag(_store.read(user.role, system_id, engine=_engine_service()), response)
+    system = _with_etag(_store.read_document(user.role, system_id, engine=_engine_service()), response)
     found = _engine_service().nets(system["document"], q, role=user.role, limit=limit)
     _retry(response, found)
     return {"systemId": system_id, **found}
@@ -349,7 +365,7 @@ def trace_system_net(
     unless ``through`` names it."""
     if item is None and (not at or (net is None and (conn is None or pin is None))):
         raise errors.Invalid("Name a board with a net or a connector and pin, or a wire")
-    system = _with_etag(_store.read(user.role, system_id, engine=_engine_service()), response)
+    system = _with_etag(_store.read_document(user.role, system_id, engine=_engine_service()), response)
     found = _engine_service().trace(system["document"], {"at": at, "net": net, "conn": conn, "pin": pin, "item": item},
                                     role=user.role, through=through)
     if found is None:
@@ -365,7 +381,7 @@ def get_system_changes(
     occurrence: str | None = Query(default=None, description="Only this occurrence's change."),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    system = _with_etag(_store.read(user.role, system_id, engine=_engine_service()), response)
+    system = _with_etag(_store.read_document(user.role, system_id, engine=_engine_service()), response)
     changes = _engine_service().changes(system["document"], role=user.role, occurrence=occurrence)
     return {"systemId": system_id, "etag": system["etag"], "changes": changes}
 
@@ -375,7 +391,7 @@ def get_system_changes(
 def list_system_parts(system_id: str, occurrence_id: str, user: AuthenticatedUser = Depends(require_viewer)):
     """Every part with pins at the board's pinned commit. Naming one in a mate, link, sub-port or export makes
     it a connector of the system. ``status`` is ``pending`` while the board's design data builds."""
-    system = _store.read(user.role, system_id, engine=_engine_service())
+    system = _store.read_document(user.role, system_id, engine=_engine_service())
     return {"systemId": system_id, **_engine_service().parts(system["document"], occurrence_id, role=user.role)}
 
 
@@ -477,13 +493,15 @@ class SystemScene(BaseModel):
 @router.get("/{system_id}/scene", response_model=SystemScene, summary="Read what a system's 3D view draws", responses=_PENDING)
 def get_system_scene(system_id: str, response: Response, user: AuthenticatedUser = Depends(require_viewer)):
     """Everything in the system, packages opened down to their boards, and where each sits."""
-    system = _with_etag(_store.read(user.role, system_id, engine=_engine_service()), response)
+    system = _with_etag(_store.read_document(user.role, system_id, engine=_engine_service()), response)
     found = system_scene.scene(system["document"], system_id, engine=_engine_service(), models=_models, role=user.role,
+                               etag=system["etag"],
                                read_bundle=lambda project, commit: system_scene.board_bundle(project, commit, requested_by=user.email),
                                read_device=lambda component, revision: system_scene.device_model(component, revision, requested_by=user.email),
                                read_mate=lambda mpn: system_scene.mating_model(mpn, requested_by=user.email))
     _retry(response, found)
-    return {"systemId": system_id, "etag": system["etag"], **found}
+    return JSONResponse({"systemId": system_id, "etag": system["etag"], **found}, status_code=response.status_code or 200,
+                        headers=dict(response.headers))
 
 
 @router.get("/{system_id}/board-file", response_class=Response, summary="Download a placed board for a CAD tool",
@@ -496,7 +514,7 @@ async def get_system_board_file(
     user: AuthenticatedUser = Depends(require_viewer),
 ):
     def read() -> bytes:
-        document = _store.read(user.role, system_id, engine=_engine_service())["document"]
+        document = _store.read_document(user.role, system_id, engine=_engine_service())["document"]
         source = system_scene.find_board(document, at, engine=_engine_service(), role=user.role)
         return system_scene.board_file(source["projectId"], source["commit"], file)
 
@@ -748,7 +766,7 @@ def _harness_cad(document: dict[str, Any], system_id: str, harness_id: str) -> d
 
 
 def _harness_document(role: Any, system_id: str, harness_id: str) -> dict[str, Any]:
-    document = _store.read(role, system_id, engine=_engine_service())["document"]
+    document = _store.read_document(role, system_id, engine=_engine_service())["document"]
     if not any(h["id"] == harness_id for h in document.get("harnesses") or []):
         raise harness_outputs.HarnessNotFound("No such harness in this system")
     return document

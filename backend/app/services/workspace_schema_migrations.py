@@ -73,6 +73,7 @@ from app.services.workspace_migrations import m150_systems
 from app.services.workspace_migrations import m151_system_cad_links
 from app.services.workspace_migrations import m152_system_models
 from app.services.workspace_migrations import m153_system_assemblies
+from app.services.workspace_migrations import m154_system_cad_link_hash
 
 
 Migration = Callable[[Any], None]
@@ -142,6 +143,7 @@ MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (151, "system_cad_links", m151_system_cad_links.migrate),
     (152, "system_models", m152_system_models.migrate),
     (153, "system_assemblies", m153_system_assemblies.migrate),
+    (154, "system_cad_link_hash", m154_system_cad_link_hash.migrate),
 )
 
 # Migrations that a long-lived branch database recorded under an earlier number.

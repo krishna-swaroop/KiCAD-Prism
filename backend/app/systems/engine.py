@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable, ContextManager, Iterable, Mapping
@@ -31,7 +32,10 @@ CONSUMER = "SYSTEMS"
 #: Boards whose extracted projections are remembered; a full commit's never change.
 BOARD_CACHE_SIZE = 128
 #: Exported revisions kept read; the database lets nobody change one.
-REVISION_CACHE_SIZE = 8
+REVISION_CACHE_SIZE = 64
+#: Short TTL for git branch tip lookups across repeated view/scene/change polls.
+_TIP_TTL_SECONDS = 5.0
+_TIP_CACHE_SIZE = 256
 _FULL_COMMIT = 40
 
 BoardPaths = tuple[Path, Path]
@@ -226,7 +230,9 @@ class _Gathering:
 
     def unseen(self, occurrences: Iterable[Mapping[str, Any]]) -> tuple[Callable[[str, str], bool], set[str]] | None:
         """Which connectors' pins the caller may not see, and the occurrences that hold them; None when they see all."""
-        held = [o for o in occurrences if not self.sees_all([o])]
+        items = list(occurrences)
+        self.preload(items)
+        held = [o for o in items if not self.sees_all([o])]
         if not held:
             return None
         ids, known = {o["id"] for o in held}, dict[tuple[str, str], bool]()
@@ -240,9 +246,24 @@ class _Gathering:
 
         return hidden, ids
 
+    def preload(self, occurrences: Iterable[Mapping[str, Any]]) -> None:
+        """Batch-fetch folder visibility for all boards and packages reachable from ``occurrences``."""
+        boards: set[str] = set()
+        systems: set[str] = set()
+        for occ in occurrences:
+            source = occ.get("source") or {}
+            if occ.get("kind") == "board" and source.get("projectId"):
+                boards.add(str(source["projectId"]))
+            elif occ.get("kind") == "package" and source.get("systemId"):
+                systems.add(str(source["systemId"]))
+        if boards or systems:
+            self.reader.preload(boards, systems)
+
     def sees_all(self, occurrences: Iterable[Mapping[str, Any]]) -> bool:
         """Whether the caller may see every board under ``occurrences``, at any depth."""
-        for occ in occurrences:
+        items = list(occurrences)
+        self.preload(items)
+        for occ in items:
             source = occ["source"]
             if occ["kind"] == "board" and not self.reader.board(source["projectId"]):
                 return False
@@ -262,7 +283,9 @@ class Engine:
                  read_catalog: Callable[[list[str], list[tuple[str, str]], list[str] | None], dict[str, Any]],
                  read_board_tip: Callable[[str], str | None] = lambda project_id: None,
                  connect: Callable[[], ContextManager[Any]] = workspace_connection,
-                 worker: SystemWorker | None = None) -> None:
+                 worker: SystemWorker | None = None,
+                 view_cache_ttl: float = 0.0,
+                 view_cache_max: int = 32) -> None:
         self.read_board_paths = read_board_paths
         self.worker = worker or default_worker()
         self._read_catalog = read_catalog
@@ -270,6 +293,56 @@ class Engine:
         self._connect = connect
         self._kept_revisions: OrderedDict[tuple[str, int], dict[str, Any]] = OrderedDict()
         self._revisions_lock = threading.Lock()
+        self._view_cache_ttl = float(view_cache_ttl)
+        self._view_cache_max = max(1, int(view_cache_max))
+        self._view_cache: OrderedDict[tuple[Any, ...], tuple[float, dict[str, Any]]] = OrderedDict()
+        self._view_cache_lock = threading.Lock()
+
+    def invalidate_view_cache(self, system_id: str | None = None) -> None:
+        with self._view_cache_lock:
+            if system_id is None:
+                self._view_cache.clear()
+                return
+            for key in [k for k in self._view_cache if k[0] == system_id]:
+                self._view_cache.pop(key, None)
+
+    def _visibility_key(self, occurrences: Iterable[Mapping[str, Any]], role: Role) -> tuple[Any, ...]:
+        """Compute the live visibility key for ``role`` across ``occurrences`` and nested packages."""
+        if role == "admin":
+            return ("admin",)
+        reader = self.reader(role)
+        boards: set[str] = set()
+        systems: set[str] = set()
+        seen_revs: set[tuple[str, int]] = set()
+        waiting = list(occurrences)
+        while waiting:
+            chunk = waiting
+            waiting = []
+            chunk_boards: set[str] = set()
+            chunk_systems: set[str] = set()
+            for occ in chunk:
+                source = occ.get("source") or {}
+                if occ.get("kind") == "board" and source.get("projectId"):
+                    chunk_boards.add(str(source["projectId"]))
+                elif occ.get("kind") == "package" and source.get("systemId"):
+                    chunk_systems.add(str(source["systemId"]))
+            boards |= chunk_boards
+            systems |= chunk_systems
+            reader.preload(chunk_boards, chunk_systems)
+            for occ in chunk:
+                source = occ.get("source") or {}
+                if occ.get("kind") == "package" and source.get("systemId"):
+                    sid = str(source["systemId"])
+                    rev = int(source.get("revision") or 0)
+                    if reader.system(sid) and (sid, rev) not in seen_revs:
+                        seen_revs.add((sid, rev))
+                        inner = self.read_revision(sid, rev)
+                        if inner is not None:
+                            waiting.extend(inner["view"].get("occurrences") or [])
+        return (
+            tuple(sorted((pid, reader.board(pid)) for pid in boards)),
+            tuple(sorted((sid, reader.system(sid)) for sid in systems)),
+        )
 
     def reader(self, role: Role) -> Reader:
         return Reader(role, self._connect)
@@ -313,6 +386,7 @@ class Engine:
         commit, and with ``candidates`` each newer source: a followed board's tip, a device's latest released
         revision, a package's latest revision. ``harness`` is ``harness_parts``."""
         gathering = _Gathering(self, role)
+        gathering.preload(occurrences)
         tips: dict[str, str] = {}
         branch_tips: dict[str, str | None] = {}
         revisions: dict[str, dict[str, Any]] = {}
@@ -413,15 +487,27 @@ class Engine:
         return json.loads(result["document"])
 
     def view(self, document: Mapping[str, Any], *, role: Role, filter: Mapping[str, Any] | None = None,
-             baseline: Mapping[str, Any] | None = None) -> dict[str, Any]:
+             baseline: Mapping[str, Any] | None = None, system_id: str | None = None,
+             etag: str | None = None) -> dict[str, Any]:
         """The derived view. With ``baseline``, its ``delta`` says what changed from that document."""
+        wanted = {k: v for k, v in (filter or {}).items() if v}
         occurrences = [*(document.get("occurrences") or []), *((baseline or {}).get("occurrences") or [])]
+        cache_key: tuple[Any, ...] | None = None
+        if self._view_cache_ttl > 0 and baseline is None and system_id and etag:
+            vis_key = self._visibility_key(occurrences, role)
+            filter_key = tuple(sorted(wanted.items()))
+            cache_key = (system_id, etag, vis_key, filter_key)
+            now = time.monotonic()
+            with self._view_cache_lock:
+                cached = self._view_cache.get(cache_key)
+                if cached is not None and cached[0] > now:
+                    self._view_cache.move_to_end(cache_key)
+                    return cached[1]
         named = [parts for parts in (harness_parts(document), harness_parts(baseline or {})) if parts is not None]
         sources, gathering = self._gather(occurrences, role, harness=set().union(*named) if named else None, newer=True)
         operation: dict[str, Any] = {"kind": "view", "document": _text(document), "sources": sources}
         if baseline is not None:
             operation["baseline"] = _text(baseline)
-        wanted = {k: v for k, v in (filter or {}).items() if v}
         if wanted:
             operation["filter"] = wanted
         result = self._ask(operation, gathering.paths)
@@ -429,6 +515,11 @@ class Engine:
         view["retryAfterSeconds"] = _retry_after(view["status"])
         if "delta" in result:
             view["delta"] = result["delta"]
+        if cache_key is not None and view["status"] == "ready":
+            with self._view_cache_lock:
+                self._view_cache[cache_key] = (time.monotonic() + self._view_cache_ttl, view)
+                while len(self._view_cache) > self._view_cache_max:
+                    self._view_cache.popitem(last=False)
         return view
 
     def changes(self, document: Mapping[str, Any], *, role: Role, occurrence: str | None = None) -> list[dict[str, Any]]:
@@ -506,13 +597,33 @@ class Engine:
         return {"occurrence": occurrence_id, "status": status, "items": items}
 
 
+_tip_cache: OrderedDict[str, tuple[float, str | None]] = OrderedDict()
+_tip_cache_lock = threading.Lock()
+
+
+def _cached_board_tip(project_id: str) -> str | None:
+    now = time.monotonic()
+    with _tip_cache_lock:
+        entry = _tip_cache.get(project_id)
+        if entry is not None and entry[0] > now:
+            _tip_cache.move_to_end(project_id)
+            return entry[1]
+    tip = board_tip(project_id)
+    with _tip_cache_lock:
+        _tip_cache[project_id] = (time.monotonic() + _TIP_TTL_SECONDS, tip)
+        while len(_tip_cache) > _TIP_CACHE_SIZE:
+            _tip_cache.popitem(last=False)
+    return tip
+
+
 def default_engine() -> Engine:
     """The engine wired to the bundle store, the catalog and the workspace."""
     from app.services.component_catalog_service import catalog_service
 
-    return Engine(read_board_paths=load_board_paths, read_board_tip=board_tip,
+    return Engine(read_board_paths=load_board_paths, read_board_tip=_cached_board_tip,
                   read_catalog=lambda mpns, devices, harness: catalog_service.part_relations.system_parts(
-                      mpns, devices, harness))
+                      mpns, devices, harness),
+                  view_cache_ttl=5.0, view_cache_max=32)
 
 
 def resolved(document: Mapping[str, Any], resolve_commit: Callable[[str, str], str | None]) -> dict[str, Any]:

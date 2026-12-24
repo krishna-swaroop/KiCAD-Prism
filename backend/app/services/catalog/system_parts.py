@@ -94,7 +94,11 @@ def _contacts(conn: Any, parts: dict[str, dict[str, Any]]) -> dict[str, dict[str
     families = {family(p) for p in parts.values()} - {""}
     if not families:
         return {}
-    rows = conn.execute(_PART_SELECT.format(where="r.extra_fields LIKE %s"), ("%harness_contact_family%",)).fetchall()
+    patterns = [f"%{fam}%" for fam in sorted(families)]
+    rows = conn.execute(
+        _PART_SELECT.format(where="r.extra_fields LIKE %s AND r.extra_fields ILIKE ANY(%s)"),
+        ("%harness_contact_family%", patterns),
+    ).fetchall()
     return {key: part for key, part in _unique(rows).items()
             if part.get("harness", {}).get("role") == "contact" and family(part) in families}
 

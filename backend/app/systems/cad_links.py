@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Any, Callable, ContextManager, Mapping
 
 from psycopg.types.json import Jsonb
@@ -14,6 +16,11 @@ LIVE_SECONDS = 10
 
 #: The harness id of the design the whole system is placed in.
 PLACEMENT = ""
+
+
+def _link_hash(link: Mapping[str, Any]) -> str:
+    payload = json.dumps(dict(link), sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.md5(payload).hexdigest()
 
 
 class LinkedElsewhere(errors.Conflict):
@@ -36,20 +43,22 @@ class CadLinks:
     def live(self, system_id: str) -> dict[str, str]:
         """The harnesses whose design is open now, each with a key that changes when the design does."""
         with self._connect() as conn:
-            rows = conn.execute("SELECT harness_id, md5(link::text) AS key FROM ws_system_cad_links"
+            rows = conn.execute("SELECT harness_id, link_hash AS key FROM ws_system_cad_links"
                                 " WHERE system_id = %s AND harness_id <> %s AND seen_at > now() - make_interval(secs => %s)",
                                 (system_id, PLACEMENT, LIVE_SECONDS)).fetchall()
         return {row["harness_id"]: row["key"] for row in rows}
 
     def write(self, system_id: str, harness_id: str, link: Mapping[str, Any], *, actor: str) -> None:
         """Keep ``link`` as the harness's design. Refused while another design is live on it."""
+        digest = _link_hash(link)
         with self._connect() as conn:
             stored = conn.execute(
-                "INSERT INTO ws_system_cad_links AS l (system_id, harness_id, design_id, link, linked_by)"
-                " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (system_id, harness_id) DO UPDATE"
-                " SET design_id = excluded.design_id, link = excluded.link, linked_by = excluded.linked_by, seen_at = now()"
+                "INSERT INTO ws_system_cad_links AS l (system_id, harness_id, design_id, link, link_hash, linked_by)"
+                " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (system_id, harness_id) DO UPDATE"
+                " SET design_id = excluded.design_id, link = excluded.link, link_hash = excluded.link_hash,"
+                " linked_by = excluded.linked_by, seen_at = now()"
                 " WHERE l.design_id = excluded.design_id OR l.seen_at <= now() - make_interval(secs => %s) RETURNING 1",
-                (system_id, harness_id, link["design"]["id"], Jsonb(dict(link)), actor, LIVE_SECONDS)).fetchone()
+                (system_id, harness_id, link["design"]["id"], Jsonb(dict(link)), digest, actor, LIVE_SECONDS)).fetchone()
             conn.commit()
         if stored is None:
             raise LinkedElsewhere("Another CAD design is linked to this " + ("harness" if harness_id else "system"))
