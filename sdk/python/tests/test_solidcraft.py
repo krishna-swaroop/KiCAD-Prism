@@ -34,8 +34,17 @@ for line in sys.stdin:
         if name == "file.export_step":
             open(params["arguments"]["params"]["path"], "w").write(f"HEADER;FILE_NAME('{params['arguments']['params']['path']}','now');ENDSEC;")
         SKETCHES = [{"id": 3, "name": "B9", "wires": [{"id": "w1", "start": [0, 0, 0], "end": [9, 0, 0]}]}, {"id": 4, "name": "Outline", "wires": []}]
-        data = {"revision": 7, "sketches": SKETCHES} if params["name"] == "inspect_design" else {
-            "items": [{"length_mm": 12.5}]} if params["name"] == "measure" else {"document.list": DESIGNS, "route.list": ROUTES, "file.export_step": {}}[name]
+        if params["name"] == "inspect_design":
+            data = {"revision": 7, "sketches": SKETCHES}
+        elif params["name"] == "measure":
+            data = {"items": [{"length_mm": 12.5} for _ in params["arguments"]["items"]]}
+        elif params["name"] == "batch":
+            data = {"ok": True, "results": [
+                {"items": [{"length_mm": 12.5}]} if (step.get("command") or step.get("id")) == "inspect.measure" else {}
+                for step in params["arguments"]["commands"]
+            ]}
+        else:
+            data = {"document.list": DESIGNS, "document.revision": {"revision": 7}, "route.list": ROUTES, "file.export_step": {}}[name]
         result = {"content": [{"type": "text", "text": json.dumps(data)}] + EXTRA}
     print(json.dumps({"jsonrpc": "2.0", "method": "notifications/progress"}))
     print(json.dumps({"jsonrpc": "2.0", "id": ask["id"], "result": result}), flush=True)
@@ -92,6 +101,15 @@ class SolidCraftTests(unittest.TestCase):
         self.assertEqual((method, url.split("/systems/")[1]), ("PUT", "sys_1/harnesses/h1/cad"))
         self.assertEqual((body["design"], len(body["routes"])), ({"id": "/cad/sat.sc", "name": "Sat"}, 2))
         self.assertIn("Sat: 0 agree, 1 differ, 1 not routed; cannot be measured: B2", error.getvalue())
+
+    def test_batched_curves_skip_set_and_batch_helper(self) -> None:
+        cad = solidcraft.SolidCraft(self.command())
+        self.addCleanup(cad.close)
+        measured = cad.curves("d2", 3, [{"id": "w1", "start": [0, 0, 0], "end": [9, 0, 0]},
+                                        {"id": "w2", "start": [9, 0, 0], "end": [9, 5, 0]}])
+        self.assertEqual(sorted(measured), ["w1", "w2"])
+        self.assertEqual(len(cad.routes("d2", skip={3})), 1)
+        self.assertEqual(len(cad.batch([{"id": "a"}, {"command": "b"}], "d2")), 2)
 
     def test_the_open_design_is_sent_as_an_assembly_without_what_differs_each_time(self) -> None:
         sent = []

@@ -16,9 +16,11 @@ The transport is injectable so tests (and unusual deployments) can replace
 
 from __future__ import annotations
 
+import gzip
 import http.client
 import json
 import os
+import re
 import ssl
 import time
 import uuid
@@ -39,6 +41,14 @@ Transport = Callable[
 
 #: The job statuses after which polling stops.
 TERMINAL_JOB_STATUSES = frozenset({"completed", "failed", "cancelled"})
+_CAD_HEARTBEAT_RE = re.compile(r"/api/systems/[^/]+(?:/harnesses/[^/]+)?/cad$")
+
+
+def _maybe_gunzip(headers: Mapping[str, str], body: bytes) -> bytes:
+    encoding = next((v for k, v in headers.items() if k.lower() == "content-encoding"), "")
+    if "gzip" in encoding.lower() and body[:2] == b"\x1f\x8b":
+        return gzip.decompress(body)
+    return body
 
 
 class PrismError(Exception):
@@ -119,9 +129,11 @@ class Client(GeneratedClient):
             request = urllib_request.Request(url, data=body, headers=headers, method=method)
             try:
                 with urllib_request.urlopen(request, timeout=self.timeout) as response:
-                    return response.status, dict(response.headers.items()), response.read()
+                    resp_headers = dict(response.headers.items())
+                    return response.status, resp_headers, _maybe_gunzip(resp_headers, response.read())
             except urllib_error.HTTPError as error:
-                return error.code, dict((error.headers or {}).items()), error.read()
+                resp_headers = dict((error.headers or {}).items())
+                return error.code, resp_headers, _maybe_gunzip(resp_headers, error.read())
 
         return send
 
@@ -155,7 +167,8 @@ class Client(GeneratedClient):
                 try:
                     connection.request(method, url[len(f"{scheme}://{host}"):], body, headers)
                     response = connection.getresponse()
-                    found = response.status, dict(response.getheaders()), response.read()
+                    resp_headers = dict(response.getheaders())
+                    found = response.status, resp_headers, _maybe_gunzip(resp_headers, response.read())
                     break
                 except (ConnectionError, http.client.HTTPException, OSError) as failure:
                     connection.close()
@@ -174,10 +187,12 @@ class Client(GeneratedClient):
         query: Mapping[str, Any] | None = None,
         body: Any = None,
         if_match: str | None = None,
+        if_none_match: str | None = None,
     ) -> Any:
         """Send one request; generated methods call this and return its JSON.
 
         ``if_match`` is the ETag a guarded write was read at; a stale one is refused (412).
+        ``if_none_match`` returns ``None`` on HTTP 304.
         """
 
         url = self.base_url + path
@@ -197,12 +212,14 @@ class Client(GeneratedClient):
         if parameters:
             url += "?" + urlencode(parameters)
 
-        headers = {"Accept": "application/json"}
+        headers = {"Accept": "application/json", "Accept-Encoding": "gzip"}
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
 
         if if_match:
             headers["If-Match"] = if_match
+        if if_none_match:
+            headers["If-None-Match"] = if_none_match
 
         payload: bytes | None = None
         if body is not None:
@@ -210,17 +227,28 @@ class Client(GeneratedClient):
             payload = body if raw else json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/octet-stream" if raw else "application/json"
 
-        if method.upper() not in ("GET", "HEAD", "OPTIONS"):
+        resolved_path = urlsplit(url).path
+        is_cad_heartbeat = method.upper() == "PUT" and _CAD_HEARTBEAT_RE.search(resolved_path) is not None
+        if method.upper() not in ("GET", "HEAD", "OPTIONS") and not is_cad_heartbeat:
             headers["Idempotency-Key"] = str(uuid.uuid4())
 
         status, _response_headers, response_body = self._transport(
             method.upper(), url, headers, payload
         )
+        if status == 304 and if_none_match:
+            return None
         decoded = _decode(response_body)
         if status >= 400:
             detail, code = _error_parts(decoded, status)
             raise PrismError(status, code, detail)
         return decoded
+
+    def get_system_if_changed(self, system_id: str, etag: str | None) -> dict[str, Any] | None:
+        """Return the system document when it changed since ``etag``, else ``None`` (HTTP 304)."""
+        if not etag:
+            return self.get_system(system_id)
+        return self._request("GET", "/api/systems/{system_id}", path_params={"system_id": system_id},
+                             if_none_match=etag)
 
     # -- helpers ---------------------------------------------------------
 

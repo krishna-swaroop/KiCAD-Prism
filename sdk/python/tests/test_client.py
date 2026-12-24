@@ -203,5 +203,22 @@ class JobTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, "timeout")
 
 
+class PerfTransportTests(unittest.TestCase):
+    def test_cad_heartbeat_omits_idempotency_key(self) -> None:
+        transport = FakeTransport(response({}), response({}))
+        client = Client("https://prism.example", transport=transport)
+        client._request("PUT", "/api/systems/sys_1/cad", body={"items": []})
+        self.assertNotIn("Idempotency-Key", transport.call["headers"])
+        client._request("PUT", "/api/systems/sys_1/harnesses/h1/cad", body={"routes": []})
+        self.assertNotIn("Idempotency-Key", transport.call["headers"])
+
+    def test_if_none_match_returns_none_on_304(self) -> None:
+        transport = FakeTransport((304, {"ETag": '"system:sys_1:2"'}, b""))
+        client = Client("https://prism.example", transport=transport)
+        self.assertIsNone(client.get_system_if_changed("sys_1", '"system:sys_1:2"'))
+        self.assertEqual(transport.call["headers"]["If-None-Match"], '"system:sys_1:2"')
+        self.assertEqual(transport.call["headers"]["Accept-Encoding"], "gzip")
+
+
 if __name__ == "__main__":
     unittest.main()

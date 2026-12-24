@@ -74,6 +74,12 @@ class Design:
                 del self.occurrences[key]
         if name == "file.export":
             Path(p["path"]).write_bytes(exported(p["bodies"]))
+        if name == "occurrence.copy":
+            self.count += 1
+            self.occurrences[self.count] = {"component": p["component"], "parent": 0, "at": columns([0, 0, 0])}
+            return {"component": p["component"], "occurrence": self.count}
+        if name == "occurrence.delete":
+            self.occurrences.pop(p["occurrence"], None)
         return {}
 
 
@@ -219,6 +225,18 @@ class PlacementTests(unittest.TestCase):
         self.assertTrue(self.placement.busy())
         self.cad.sketch, self.cad.active = None, False
         self.assertTrue(self.placement.busy())
+
+    def test_identical_boards_instance_one_component_and_replace_splits_safely(self) -> None:
+        self.assertEqual(self.placement.apply(scene(item("a", 0, asset="proj@c1"), item("b", 50, asset="proj@c1"))), ["added A, B"])
+        placed = self.placement._placed(self.placement._components())
+        self.assertEqual(placed["a"]["component"], placed["b"]["component"])
+        self.assertNotEqual(placed["a"]["occurrence"], placed["b"]["occurrence"])
+        # Updating only "b" must detach it instead of mutating "a"'s shared component.
+        self.assertEqual(self.placement.apply(scene(item("a", 0, asset="proj@c1"), item("b", 50, asset="proj@c2"))), ["added B"])
+        after = self.placement._placed(self.placement._components())
+        self.assertNotEqual(after["a"]["component"], after["b"]["component"])
+        self.assertEqual(after["a"]["source"], "board:proj@c1")
+        self.assertEqual(after["b"]["source"], "board:proj@c2")
 
 
 class FrameTests(unittest.TestCase):

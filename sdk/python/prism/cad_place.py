@@ -16,6 +16,7 @@ import json
 import math
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
@@ -24,6 +25,7 @@ from .solidcraft import SolidCraft, SolidCraftError
 SYSTEM, ITEMS, SOURCE, INSIDE = "prism.system", "prism.items", "prism.source", "prism.inside"
 #: How long a design must hold still before its own parts are read again.
 QUIET_S = 1.0
+MAX_CACHE_BYTES = 500 * 1024 * 1024
 Pose = dict[str, Any]
 
 
@@ -89,7 +91,8 @@ class Placement:
             for occurrence in here:
                 item = ids.get(str(occurrence["id"]))
                 if item:
-                    found[item] = {"component": number, "occurrence": occurrence["id"], "source": source, "bodies": bodies, "inside": json.loads(tags.get(INSIDE) or "[]"),
+                    found[item] = {"component": number, "occurrence": occurrence["id"], "source": source, "bodies": bodies,
+                                   "inside": json.loads(tags.get(INSIDE) or "[]"), "ids": dict(ids),
                                    "name": component["name"] if len(here) == 1 else occurrence["name"],
                                    "pose": pose_of(occurrence["transform"])}
         return found
@@ -110,6 +113,11 @@ class Placement:
         """Bring the design up to the system. Says what was done and what was not."""
         placed = self._placed(self._components())
         items = {i["path"]: i for i in scene["items"]}
+        by_source: dict[str, tuple[int, dict[str, str], list[int]]] = {}
+        for there in placed.values():
+            if there["source"] is not None and there["source"] not in by_source:
+                by_source[there["source"]] = (there["component"], dict(there["ids"]), list(there["inside"]))
+        self._prefetch_missing(items, placed)
         said, added, moved = [], [], []
         for path, item in items.items():
             if item["parent"] is not None or item["restricted"]:
@@ -125,12 +133,22 @@ class Placement:
                     if source is None:
                         said.append(f"{item['name']} has no model")
                         continue
-                    self._insert(item, items, source, pose)
+                    if self._try_instance(item, items, source, pose, by_source):
+                        added.append(item["name"])
+                        continue
+                    made_comp, made_occ, inside = self._insert(item, items, source, pose)
+                    by_source[source] = (made_comp, {str(made_occ): item["path"]}, inside)
                     added.append(item["name"])
                     continue
                 if there["source"] is not None and there["source"] != (source := _source(item, items)) and source is not None:
-                    self._replace(item, items, source, there)
+                    shared = len(there["ids"]) > 1
+                    if shared:
+                        self._detach_and_reinsert(item, items, source, pose, there, by_source)
+                    else:
+                        self._replace(item, items, source, there)
+                        by_source[source] = (there["component"], {str(there["occurrence"]): item["path"]}, list(there["inside"]))
                     added.append(item["name"])
+                    continue
                 # Where the two differed before the link began, the design is only reported.
                 if before is None or same(before, pose) or same(pose, there["pose"]):
                     continue
@@ -149,12 +167,77 @@ class Placement:
                 said.append(f"{what} {', '.join(names)}")
         return said
 
+    def _prefetch_missing(self, items: Mapping[str, Mapping[str, Any]], placed: Mapping[str, Any]) -> None:
+        jobs: dict[Path, tuple[str, str, str]] = {}
+        for item in items.values():
+            if item["restricted"]:
+                continue
+            if item["parent"] is None and item["path"] in placed and placed[item["path"]]["source"] == _source(item, items):
+                continue
+            if item.get("model"):
+                model = item["model"]
+                path = self._cache_path("model", model["url"], model["kind"], model["key"])
+                if not path.exists():
+                    jobs[path] = ("model", model["url"], model["kind"])
+            elif item.get("asset"):
+                for name in ("board.kicad_pcb", "parts.glb"):
+                    path = self._cache_path("board", item["path"], name, item["asset"])
+                    if not path.exists():
+                        jobs[path] = ("board", item["path"], name)
+        if len(jobs) <= 1:
+            return
+        with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as pool:
+            futures = [(path, pool.submit(self._download, *spec)) for path, spec in jobs.items()]
+            for path, fut in futures:
+                try:
+                    data = fut.result()
+                except Exception:  # noqa: BLE001
+                    continue
+                if data is not None:
+                    self._write_cache(path, data)
+
+    def _try_instance(self, item: Mapping[str, Any], items: Mapping[str, Any], source: str, pose: Pose,
+                      by_source: dict[str, tuple[int, dict[str, str], list[int]]]) -> bool:
+        if source not in by_source or not (item.get("model") or item.get("asset")):
+            return False
+        if any(i["parent"] == item["path"] for i in items.values()):
+            return False
+        comp_id, ids, inside = by_source[source]
+        try:
+            copied = self._run("occurrence.copy", component=comp_id)
+        except SolidCraftError:
+            return False
+        occ_id = copied.get("occurrence")
+        if not isinstance(occ_id, int):
+            return False
+        self._move(occ_id, pose)
+        ids[str(occ_id)] = item["path"]
+        self._tag(comp_id, ids, source, inside)
+        self._seen.add(item["path"])
+        return True
+
+    def _detach_and_reinsert(self, item: Mapping[str, Any], items: Mapping[str, Any], source: str, pose: Pose,
+                             there: Mapping[str, Any],
+                             by_source: dict[str, tuple[int, dict[str, str], list[int]]]) -> None:
+        comp_id, occ_key = there["component"], str(there["occurrence"])
+        remaining = {k: v for k, v in there["ids"].items() if k != occ_key}
+        self._tag(comp_id, remaining, there["source"], there["inside"])
+        if there["source"] in by_source and by_source[there["source"]][0] == comp_id:
+            by_source[there["source"]] = (comp_id, remaining, there["inside"])
+        try:
+            self._run("occurrence.delete", occurrence=there["occurrence"])
+        except SolidCraftError:
+            pass
+        if not self._try_instance(item, items, source, pose, by_source):
+            made_comp, made_occ, inside = self._insert(item, items, source, pose)
+            by_source[source] = (made_comp, {str(made_occ): item["path"]}, inside)
+
     def _move(self, occurrence: int, pose: Pose) -> None:
         axis, angle = axis_angle(pose["rotation"])
         self._run("occurrence.move", occurrence=occurrence, move_grounded=True,
                   to={"position": pose["translationMm"], **({"axis": axis, "angle": angle} if angle else {})})
 
-    def _insert(self, item: Mapping[str, Any], items: Mapping[str, Any], source: str, pose: Pose) -> None:
+    def _insert(self, item: Mapping[str, Any], items: Mapping[str, Any], source: str, pose: Pose) -> tuple[int, int, list[int]]:
         made = None
         try:
             made = self._run("component.create", name=item["name"], grounded=False, activate=True)
@@ -169,6 +252,7 @@ class Placement:
                 self._run("component.delete", component=made["component"])
             raise
         self._seen.add(item["path"])
+        return int(made["component"]), int(made["occurrence"]), inside
 
     def _replace(self, item: Mapping[str, Any], items: Mapping[str, Any], source: str, there: Mapping[str, Any]) -> None:
         """Put another version inside the same component, so that joints to its frame stay."""
@@ -215,20 +299,54 @@ class Placement:
             inside.append(made["component"])
         return inside
 
-    def _file(self, kind: str, what: str, name: str, version: str = "") -> Path | None:
-        """A file of Prism's where SolidCraft can read it, kept for the next time."""
+    def _cache_path(self, kind: str, what: str, name: str, version: str = "") -> Path:
         # A placed board's file is named by its version, never by where it is placed.
         key = hashlib.sha256(f"{kind}/{version or what}".encode()).hexdigest()[:24]
         # SolidCraft names a body after its file.
-        path = self._cache / key / {"board.kicad_pcb": "Board.kicad_pcb", "parts.glb": "Parts.glb"}.get(name, f"Model.{name}")
+        return self._cache / key / {"board.kicad_pcb": "Board.kicad_pcb", "parts.glb": "Parts.glb"}.get(name, f"Model.{name}")
+
+    def _write_cache(self, path: Path, data: bytes) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_name(f".{uuid.uuid4().hex}")
+        part.write_bytes(data)
+        part.replace(path)
+        self._prune_cache()
+
+    def _prune_cache(self) -> None:
+        if not self._cache.exists():
+            return
+        files = []
+        total = 0
+        for entry in self._cache.rglob("*"):
+            if entry.is_file() and not entry.name.startswith("."):
+                try:
+                    stat = entry.stat()
+                except OSError:
+                    continue
+                files.append((stat.st_mtime, stat.st_size, entry))
+                total += stat.st_size
+        if total <= MAX_CACHE_BYTES:
+            return
+        for _mtime, size, entry in sorted(files):
+            if total <= MAX_CACHE_BYTES:
+                break
+            try:
+                entry.unlink(missing_ok=True)
+                total -= size
+                parent = entry.parent
+                if parent != self._cache and not any(parent.iterdir()):
+                    parent.rmdir()
+            except OSError:
+                pass
+
+    def _file(self, kind: str, what: str, name: str, version: str = "") -> Path | None:
+        """A file of Prism's where SolidCraft can read it, kept for the next time."""
+        path = self._cache_path(kind, what, name, version)
         if not path.exists():
             data = self._download(kind, what, name)
             if data is None:
                 return None
-            path.parent.mkdir(parents=True, exist_ok=True)
-            part = path.with_name(f".{uuid.uuid4().hex}")
-            part.write_bytes(data)
-            part.replace(path)
+            self._write_cache(path, data)
         return path
 
     # -- the design to Prism ---------------------------------------------
@@ -243,8 +361,6 @@ class Placement:
 
     def places(self, *, shapes: bool) -> list[dict[str, Any]]:
         """Where everything is, as Prism takes it. ``shapes`` also reads the design's own parts, which takes longer."""
-        if shapes:
-            self._tags.clear()
         placed = self._placed(self._components())
         self._seen |= placed.keys()
         if shapes:

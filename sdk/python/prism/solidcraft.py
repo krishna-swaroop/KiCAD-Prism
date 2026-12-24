@@ -10,11 +10,13 @@ from __future__ import annotations
 import json
 import math
 import os
+import select
 import shutil
 import subprocess
+import time
 import uuid
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterable, Iterator
 
 _MAC = "/Applications/SolidCraft.app/Contents/MacOS/solidcraft-cli"
 CLOSED = ("SolidCraft is not connected. Open it and turn on Preferences > Assistant > Agents through MCP > "
@@ -48,11 +50,15 @@ def _wires(node: Any) -> Iterator[list[dict[str, Any]]]:
 class SolidCraft:
     """One connection. ``headless`` accepts a session with no window, for tests."""
 
-    def __init__(self, command: list[str] | None = None, *, headless: bool = False) -> None:
+    def __init__(self, command: list[str] | None = None, *, headless: bool = False,
+                 read_timeout: float = 30.0) -> None:
         self._headless = headless
+        self._read_timeout = read_timeout
+        self._has_document_revision: bool | None = None
+        self._buf = bytearray()
         self._count = 0
-        self._process = subprocess.Popen(command or [find(), "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
+        self._process = subprocess.Popen(command or [find(), "mcp", "--compact"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.DEVNULL, bufsize=0)
         self._ask("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                  "clientInfo": {"name": "prism-link", "version": "1"}})
         self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
@@ -64,16 +70,51 @@ class SolidCraft:
     def _send(self, message: dict[str, Any]) -> None:
         assert self._process.stdin is not None
         try:
-            self._process.stdin.write(json.dumps(message) + "\n")
+            self._process.stdin.write((json.dumps(message) + "\n").encode("utf-8"))
             self._process.stdin.flush()
         except OSError as failure:
             raise SolidCraftError("SolidCraft closed the connection") from failure
 
+    def _readline(self) -> str:
+        assert self._process.stdout is not None
+        stdout = self._process.stdout
+        deadline = time.monotonic() + self._read_timeout if self._read_timeout > 0 else None
+        while True:
+            nl = self._buf.find(b"\n")
+            if nl >= 0:
+                raw = bytes(self._buf[:nl + 1])
+                del self._buf[:nl + 1]
+                return raw.decode("utf-8")
+            try:
+                fd = stdout.fileno()
+            except (AttributeError, OSError, ValueError):
+                line = stdout.readline()
+                return line.decode("utf-8") if isinstance(line, bytes) else line
+            wait = None if deadline is None else max(0.0, deadline - time.monotonic())
+            if wait == 0.0 and deadline is not None:
+                raise SolidCraftError("SolidCraft timed out")
+            ready, _, _ = select.select([fd], [], [], wait)
+            if not ready:
+                raise SolidCraftError("SolidCraft timed out")
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                if self._buf:
+                    raw = bytes(self._buf)
+                    self._buf.clear()
+                    return raw.decode("utf-8")
+                return ""
+            self._buf.extend(chunk)
+
     def _ask(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         self._count += 1
         self._send({"jsonrpc": "2.0", "id": self._count, "method": method, "params": params})
-        assert self._process.stdout is not None
-        for line in self._process.stdout:
+        deadline = time.monotonic() + self._read_timeout if self._read_timeout > 0 else None
+        while True:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise SolidCraftError("SolidCraft timed out")
+            line = self._readline()
+            if not line:
+                break
             answer = json.loads(line)
             if answer.get("id") == self._count and "method" not in answer:
                 if "error" in answer:
@@ -94,11 +135,32 @@ class SolidCraft:
     def command(self, name: str, document: str | None = None, /, **params: Any) -> dict[str, Any]:
         return self._tool("call_command", {"id": name, "params": params, **({"document": document} if document else {})})
 
+    def batch(self, commands: list[dict[str, Any]], document: str | None = None, *,
+              coalesce_parameters: bool = False) -> list[dict[str, Any]]:
+        """Run several commands in one MCP call."""
+        steps = [{"command": c.get("command") or c["id"], "params": c.get("params") or {}} for c in commands]
+        args: dict[str, Any] = {"commands": steps, "verbose": False}
+        if document:
+            args["document"] = document
+        if coalesce_parameters:
+            args["coalesce_parameters"] = True
+        reply = self._tool("batch", args)
+        return list(reply.get("results") or [])
+
     def designs(self) -> list[dict[str, Any]]:
         return self.command("document.list")["documents"]
 
     def revision(self, document: str) -> int:
         """A number that moves with every change. Costs about a millisecond."""
+        if self._has_document_revision is not False:
+            try:
+                found = self.command("document.revision", document)
+                if "revision" in found:
+                    self._has_document_revision = True
+                    return int(found["revision"])
+                self._has_document_revision = False
+            except SolidCraftError:
+                self._has_document_revision = False
         return int(self.inspect(document, sketches=False)["revision"])
 
     def assembly(self, document: str, folder: Path) -> bytes:
@@ -118,13 +180,35 @@ class SolidCraft:
         return self._tool("inspect_design", {"document": document, "measure": False, "sketches": sketches, "timeline": False,
                                              "bodies": False, "joints": False})
 
+    def _measure_items(self, document: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Measure each item independently: SolidCraft's ``measure`` treats 2+ items as a pair/circle."""
+        if not items:
+            return []
+        if len(items) == 1:
+            return list(self._tool("measure", {"document": document, "items": items})["items"])
+        results = self.batch(
+            [{"command": "inspect.measure", "params": {"items": [item]}} for item in items],
+            document,
+        )
+        return [res["items"][0] for res in results]
+
     def curve(self, document: str, sketch: int, wire: dict[str, Any]) -> dict[str, Any]:
         """A sketch's 3D curve as Prism takes it. SolidCraft measures it, so a spline's length is exact."""
-        item = {"type": "sketch_curve", "sketch": sketch, "id": wire["id"]}
-        measured = self._tool("measure", {"document": document, "items": [item]})["items"][0]
-        return {"from": wire["start"], "to": wire["end"], "lengthMm": float(measured["length_mm"])}
+        return self.curves(document, sketch, [wire])[wire["id"]]
 
-    def paths(self, document: str, sketch: int, folder: Path) -> dict[str, list[list[float]]]:
+    def curves(self, document: str, sketch: int, wires: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        """Measure all given 3D curves of a sketch in one batched MCP call."""
+        if not wires:
+            return {}
+        items = [{"type": "sketch_curve", "sketch": sketch, "id": w["id"]} for w in wires]
+        measured = self._measure_items(document, items)
+        return {
+            w["id"]: {"from": w["start"], "to": w["end"], "lengthMm": float(m["length_mm"])}
+            for w, m in zip(wires, measured)
+        }
+
+    def paths(self, document: str, sketch: int, folder: Path, *,
+              wires: list[dict[str, Any]] | None = None) -> dict[str, list[list[float]]]:
         """The points along each 3D curve of a sketch, close together.
 
         SolidCraft only tells the ends of a curve, so they are read from a copy of the design.
@@ -135,21 +219,40 @@ class SolidCraft:
             design = json.loads(path.read_text(encoding="utf-8"))
         finally:
             path.unlink(missing_ok=True)
-        ends = {w["id"]: [w["start"], w["end"]] for s in self.inspect(document, sketches=True)["sketches"] if s["id"] == sketch for w in s["wires"]}
+        if wires is None:
+            wires = [w for s in self.inspect(document, sketches=True)["sketches"] if s["id"] == sketch for w in s["wires"]]
+        ends = {w["id"]: [w["start"], w["end"]] for w in wires}
         # The copy does not number its sketches, so the one with these very curves is taken.
-        for wires in _wires(design):
-            found = {w["id"]: w["pts"] for w in wires if w.get("pts")}
+        for found_wires in _wires(design):
+            found = {w["id"]: w["pts"] for w in found_wires if w.get("pts")}
             if ends.keys() <= found.keys() and all(math.dist(p, q) < 0.01 for c, pair in ends.items() for p, q in zip(pair, (found[c][0], found[c][-1]))):
                 return found
         return {}
 
-    def routes(self, document: str, *, skip: int | None = None) -> list[dict[str, Any]]:
+    def routes(self, document: str, *, skip: int | Iterable[int] | None = None,
+               state: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         """Every 3D sketch and cable route, as Prism's CAD link takes them.
 
         SolidCraft has no way to edit a cable route by hand, so a sketch is what a person draws.
         """
-        drawn = [{"name": sketch["name"], "curves": [self.curve(document, sketch["id"], wire) for wire in sketch["wires"]]}
-                 for sketch in self.inspect(document, sketches=True).get("sketches") or [] if sketch.get("wires") and sketch["id"] != skip]
+        skips = {skip} if isinstance(skip, int) else set(skip or ())
+        inspected = state if state is not None else self.inspect(document, sketches=True)
+        sketches = [s for s in inspected.get("sketches") or [] if s.get("wires") and s["id"] not in skips]
+        items = [{"type": "sketch_curve", "sketch": s["id"], "id": w["id"]} for s in sketches for w in s["wires"]]
+        measured = self._measure_items(document, items)
+        cursor = 0
+        drawn = []
+        for sketch in sketches:
+            count = len(sketch["wires"])
+            chunk = measured[cursor:cursor + count]
+            cursor += count
+            drawn.append({
+                "name": sketch["name"],
+                "curves": [
+                    {"from": w["start"], "to": w["end"], "lengthMm": float(m["length_mm"])}
+                    for w, m in zip(sketch["wires"], chunk)
+                ],
+            })
         return drawn + [{
             "name": route["name"], "odMm": route.get("od"), "lengthsMm": route.get("lengths"),
             "anchors": [{"at": anchor.get("at"), "roundMm": anchor.get("radius") if anchor.get("round") else None}
