@@ -20,6 +20,7 @@ from app.api._helpers import (
     etag_matches,
     get_project_for_role_or_404,
     _row_to_project,
+    repository_file_headers,
     require_output_type,
     resolve_path_within_root,
     revision_cache_headers,
@@ -912,7 +913,12 @@ def _download_file_response(
         raise HTTPException(status_code=400, detail="Cannot download directory")
 
     disposition = "inline" if inline else "attachment"
-    return FileResponse(file_path, filename=file_path.name, content_disposition_type=disposition)
+    return FileResponse(
+        file_path,
+        filename=file_path.name,
+        content_disposition_type=disposition,
+        headers=repository_file_headers(file_path.name),
+    )
 
 @router.get("/{project_id}/readme", response_model=ProjectReadme, summary="The project README text")
 async def get_project_readme(
@@ -979,7 +985,7 @@ def _asset_response(
     if file_path.is_dir():
         raise HTTPException(status_code=400, detail="Cannot serve directory")
 
-    return FileResponse(file_path)
+    return FileResponse(file_path, headers=repository_file_headers(file_path.name))
 
 @router.get("/{project_id}/docs", response_model=List[file_service.FileItem], summary="List the documentation folder")
 async def get_docs_files(
@@ -1312,12 +1318,15 @@ async def get_project_ibom(
 
 
 def _ibom_response(project: project_service.Project, commit: Optional[str], request: Request):
+    # Not sandboxed: the page keeps its settings and the sourced and placed marks
+    # in this origin's localStorage, which a sandboxed document cannot reach.
     if commit:
         config = project_outputs.path_config_at(project, commit)
         commit_file = _find_commit_ibom(project, commit, config)
         return commit_file_response(
             commit_file,
             inline=True,
+            sandbox=False,
             headers=revision_cache_headers(commit),
             request=request,
         )

@@ -317,14 +317,34 @@ def attachment_disposition(filename: str, *, disposition: str = "attachment") ->
     return f'{disposition}; filename="{fallback}"; filename*=UTF-8\'\'{quote(filename)}'
 
 
+def repository_file_headers(filename: str) -> Dict[str, str]:
+    """Headers for a file from a project's repository that a browser may render.
+
+    Anyone who can push to the repository writes these files, so an HTML page or
+    an SVG served from this origin could act as the signed-in viewer. The sandbox
+    gives the document an origin of its own: an HTML report in the output folders
+    still runs its scripts, without the session. Browsers do not open a PDF in a
+    sandboxed document, and a PDF cannot script this origin.
+    """
+    if mimetypes.guess_type(filename)[0] == "application/pdf":
+        return {}
+    return {
+        "Content-Security-Policy": "sandbox allow-scripts allow-downloads allow-modals allow-popups; "
+        "frame-ancestors 'self'"
+    }
+
+
 def commit_file_response(
     commit_file: file_service.CommitFile,
     *,
     inline: bool = True,
+    sandbox: bool = True,
     headers: Optional[Dict[str, str]] = None,
     request: Optional[Request] = None,
 ) -> Response:
     """Serve a file read at a commit; a large one streams from the blob cache.
+
+    ``sandbox=False`` is only for the interactive BOM, see its route.
 
     With the ``request``, the response carries an ETag naming the file's
     content (its blob, or its bundle member digest): a matching
@@ -334,6 +354,8 @@ def commit_file_response(
     """
     media_type = mimetypes.guess_type(commit_file.name)[0] or "application/octet-stream"
     response_headers = dict(headers or {})
+    if sandbox:
+        response_headers.update(repository_file_headers(commit_file.name))
     if request is not None:
         etag = f'"{commit_file.blob_sha}"'
         response_headers["ETag"] = etag

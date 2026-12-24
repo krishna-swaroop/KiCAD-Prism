@@ -217,7 +217,9 @@ admin console, then run the installer and choose Tailscale. It offers two modes:
 
 `deploy/nginx-tls.conf.example` in the repository is a starting point for
 nginx. With several proxies in a row, set `PUBLIC_BASE_URL`; it wins over any
-forwarded header.
+forwarded header. Also set `TRUSTED_PROXY_COUNT` to their number plus one, for
+Prism's own frontend, so sign-in limits see each client's address. Every proxy
+must add to or replace `X-Forwarded-For`.
 
 Prism sends its own security headers: `Content-Security-Policy`,
 `X-Frame-Options: SAMEORIGIN`, `Cross-Origin-Opener-Policy: same-origin`,
