@@ -12,7 +12,7 @@ import type { QuestionId } from "../types";
 import { STATE, StateBadge, StateIcon } from "./check-state";
 import { CompareDialog } from "./CompareDialog";
 import { ReportDialog } from "./ReportDialog";
-import { QUESTIONS, valueText, type CheckState, type RunAllResult, type SignoffAssumption, type SignoffCheck, type SignoffFinding, type SignoffReport } from "./signoff-model";
+import { groupAssumptions, QUESTIONS, questionOn, railName, type CheckState, type RunAllResult, type SignoffAssumption, type SignoffCheck, type SignoffFinding, type SignoffReport } from "./signoff-model";
 
 export interface SignoffPanelProps {
     projectId: string;
@@ -84,7 +84,7 @@ export function SignoffPanel(props: SignoffPanelProps) {
                         <ul className="divide-y">
                             {skipped.map((item) => (
                                 <li key={item.analysis_id} className="px-3 py-1.5 text-xs">
-                                    <span className="font-medium">{QUESTIONS[item.question].title}{item.rails.length ? ` ${item.rails.join(", ")}` : ""}</span>
+                                    <span className="font-medium">{questionOn(report, item.question, item.rails)}</span>
                                     <span className="block text-muted-foreground">{item.reason}</span>
                                 </li>
                             ))}
@@ -103,7 +103,7 @@ export function SignoffPanel(props: SignoffPanelProps) {
                                             <span className="line-clamp-3 break-words" title={item.text}>{item.text}</span>
                                             <span className="flex flex-wrap items-center gap-x-2 text-muted-foreground">
                                                 <span>{QUESTIONS[item.question].title}</span>
-                                                {item.rail && <span className="font-mono">{item.rail}</span>}
+                                                {item.rail && <span className="font-mono">{railName(report, item.rail)}</span>}
                                                 {item.stale && <span className="inline-flex items-center gap-1 text-warning"><StateIcon state="stale" className="size-3" /> Out of date</span>}
                                             </span>
                                         </span>
@@ -116,12 +116,12 @@ export function SignoffPanel(props: SignoffPanelProps) {
                 <Section title="Assumed values" count={report.assumptions.length}>
                     {report.assumptions.length === 0 ? <p className="px-3 py-3 text-xs text-muted-foreground">None</p> : (
                         <ul className="divide-y">
-                            {report.assumptions.map((item) => (
-                                <li key={item.key}>
+                            {groupAssumptions(report.assumptions).map(({ id, label, value, items: [item] }) => (
+                                <li key={id}>
                                     <button type="button" onClick={() => onAssumption(item)} title={item.note ?? undefined}
                                         className="flex w-full flex-col gap-0.5 px-3 py-1.5 text-left text-xs hover:bg-muted/50">
-                                        <span className="font-medium">{item.label}</span>
-                                        <span className="break-words tabular-nums">{valueText(item.value, item.key)}</span>
+                                        <span className="font-medium">{label}</span>
+                                        <span className="break-words tabular-nums">{value}</span>
                                         <span className="text-muted-foreground">{item.questions.map((id) => QUESTIONS[id].title).join(", ")}</span>
                                     </button>
                                 </li>

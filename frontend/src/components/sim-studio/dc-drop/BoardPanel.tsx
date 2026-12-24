@@ -86,9 +86,9 @@ function EnvironmentFields({ environment }: { environment: ThermalEnvironment })
             </Row>
             <Face name="top" label="Top" face={environment.top} vacuum={environment.medium === "vacuum"} />
             <Face name="bottom" label="Bottom" face={environment.bottom} vacuum={environment.medium === "vacuum"} />
-            <MoreFacts title="Edges and radiation" facts={[`${ENVIRONMENT}/top/emissivity`, `${ENVIRONMENT}/bottom/emissivity`, `${ENVIRONMENT}/edges`]}>
-                <FactNumber label="Emissivity, top" keys={[`${ENVIRONMENT}/top/emissivity`]} unit="0–1" min={0} max={1} />
-                <FactNumber label="Emissivity, bottom" keys={[`${ENVIRONMENT}/bottom/emissivity`]} unit="0–1" min={0} max={1} />
+            <FactNumber label="Emissivity, top" keys={[`${ENVIRONMENT}/top/emissivity`]} unit="0–1" min={0} max={1} />
+            <FactNumber label="Emissivity, bottom" keys={[`${ENVIRONMENT}/bottom/emissivity`]} unit="0–1" min={0} max={1} />
+            <MoreFacts title="Edges and radiation" facts={[`${ENVIRONMENT}/edges`]}>
                 <Row label="Radiates to">
                     <NumberInput label="Temperature of the surfaces around" value={environment.surroundings_c} unit="°C" disabled={!canEdit} placeholder={String(environment.ambient_c)}
                         onCommit={(surroundings_c) => change(({ surroundings_c: _old, ...value }) => (surroundings_c === undefined ? value : { ...value, surroundings_c }))} />
@@ -134,7 +134,7 @@ function CoolingFields({ label, draft, onFollow, onChange }: { label: string; dr
     return (
         <>
             <Row label={label}>
-                <Choice<Cooling | typeof FOLLOW> label={`${label} cooling`} value={cooling ?? (onFollow && FOLLOW)} options={onFollow ? [[FOLLOW, "As the top"], ...COOLING_OPTIONS] : COOLING_OPTIONS} disabled={!canEdit}
+                <Choice<Cooling | typeof FOLLOW> label={label === "Cooling" ? label : `${label} cooling`} value={cooling ?? (onFollow && FOLLOW)} options={onFollow ? [[FOLLOW, "As the top"], ...COOLING_OPTIONS] : COOLING_OPTIONS} disabled={!canEdit}
                     onChange={(next) => (next === FOLLOW ? onFollow?.() : onChange({ cooling: next }))} />
             </Row>
             {(cooling === "forced" || cooling === "fixed") && (

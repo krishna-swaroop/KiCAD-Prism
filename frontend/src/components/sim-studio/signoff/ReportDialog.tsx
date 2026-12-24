@@ -10,7 +10,7 @@ import type { QuestionId } from "../types";
 import "./print.css";
 
 import { STATE, StateBadge, StateIcon } from "./check-state";
-import { marginText, QUESTIONS, valueText, type SignoffCheck, type SignoffReport, type SignoffRow } from "./signoff-model";
+import { groupAssumptions, marginText, QUESTIONS, questionOn, railName, type SignoffCheck, type SignoffReport } from "./signoff-model";
 
 const COLUMNS: QuestionId[] = ["dc-drop", "impedance", "decoupling", "droop", "thermal", "converter-layout"];
 const head = "border-b px-2 py-1 text-left font-medium text-muted-foreground";
@@ -30,7 +30,7 @@ export function ReportDialog({ report, onClose }: { report: SignoffReport; onClo
                 </DialogHeader>
                 <div className="themed-scrollbar min-h-0 flex-1 space-y-5 overflow-y-auto text-xs" data-print-body>
                     <Heading report={report} />
-                    <Block title="Checks"><Checks rows={report.rows} /></Block>
+                    <Block title="Checks"><Checks report={report} /></Block>
                     <Block title={`Findings (${report.findings.length})`}>
                         {report.findings.length === 0 ? <p>None</p> : (
                             <table className="w-full border-collapse">
@@ -41,7 +41,7 @@ export function ReportDialog({ report, onClose }: { report: SignoffReport; onClo
                                             <td className={cell}><SeverityIcon severity={item.severity} /></td>
                                             <td className={cell}>{item.text}{item.stale && " (out of date)"}</td>
                                             <td className={cell}>{QUESTIONS[item.question].title}</td>
-                                            <td className={`${cell} font-mono`}>{item.rail}</td>
+                                            <td className={`${cell} font-mono`}>{item.rail && railName(report, item.rail)}</td>
                                             <td className={`${cell} whitespace-nowrap tabular-nums`}>
                                                 {item.margin_db != null ? marginText({ value: item.margin_db, unit: "dB" }) : item.margin_pct != null ? marginText({ value: item.margin_pct, unit: "%" }) : ""}
                                             </td>
@@ -56,9 +56,9 @@ export function ReportDialog({ report, onClose }: { report: SignoffReport; onClo
                             <table className="w-full border-collapse">
                                 <thead><tr>{["Value", "", "Used by", "Note"].map((title, k) => <th key={k} className={head}>{title}</th>)}</tr></thead>
                                 <tbody>
-                                    {report.assumptions.map((item) => (
-                                        <tr key={item.key}>
-                                            <td className={cell}>{item.label}</td><td className={`${cell} tabular-nums`}>{valueText(item.value, item.key)}</td>
+                                    {groupAssumptions(report.assumptions).map(({ id, label, value, items: [item] }) => (
+                                        <tr key={id}>
+                                            <td className={cell}>{label}</td><td className={`${cell} tabular-nums`}>{value}</td>
                                             <td className={cell}>{item.questions.map((id) => QUESTIONS[id].title).join(", ")}</td><td className={cell}>{item.note}</td>
                                         </tr>
                                     ))}
@@ -104,14 +104,14 @@ function Heading({ report }: { report: SignoffReport }) {
     );
 }
 
-function Checks({ rows }: { rows: SignoffRow[] }) {
+function Checks({ report }: { report: SignoffReport }) {
     return (
         <table className="w-full border-collapse">
             <thead><tr><th className={head}>Rail or part</th>{COLUMNS.map((id) => <th key={id} className={head}>{QUESTIONS[id].title}</th>)}</tr></thead>
             <tbody>
-                {rows.map((row) => (
+                {report.rows.map((row) => (
                     <tr key={row.node}>
-                        <td className={`${cell} ${row.kind === "load" || row.kind === "converter" ? "pl-5" : "font-medium"}`}>{row.label}{row.rail && row.kind !== "rail" && <span className="text-muted-foreground"> on {row.rail}</span>}</td>
+                        <td className={`${cell} ${row.kind === "load" || row.kind === "converter" ? "pl-5" : "font-medium"}`}>{row.label}{row.rail && row.kind !== "rail" && <span className="text-muted-foreground"> on {railName(report, row.rail)}</span>}</td>
                         {COLUMNS.map((id) => <td key={id} className={cell}><Verdict check={row.checks.find((item) => item.question === id)} /></td>)}
                     </tr>
                 ))}
@@ -137,7 +137,7 @@ function Runs({ report }: { report: SignoffReport }) {
             <tbody>
                 {report.analyses.map((item) => (
                     <tr key={item.analysis_id}>
-                        <td className={cell}>{QUESTIONS[item.question].title}{item.rails.length ? ` ${item.rails.join(", ")}` : ""}</td>
+                        <td className={cell}>{questionOn(report, item.question, item.rails)}</td>
                         <td className={cell}>{item.state === "done" ? "Up to date" : STATE[item.state].label}</td>
                         <td className={`${cell} tabular-nums`}>{item.revision}</td>
                         <td className={cell}>{item.finished_at ? new Date(item.finished_at).toLocaleString() : ""}</td>

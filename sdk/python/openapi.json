@@ -28179,6 +28179,20 @@
             "title": "Title",
             "type": "string"
           },
+          "typical": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Typical"
+          },
           "why": {
             "title": "Why",
             "type": "string"

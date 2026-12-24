@@ -2,7 +2,7 @@ import type { ComponentAssignment, SimSetup } from "../types";
 
 /**
  * Part models for decoupling sites. The capacitance comes from the part's
- * board value when it states one; ESR and ESL are never assumed.
+ * board value when it states one; ESR and ESL are only ever given or taken as typical by someone.
  */
 
 const PREFIX: Record<string, number> = { p: 1e-12, n: 1e-9, u: 1e-6, U: 1e-6, "µ": 1e-6, m: 1e-3 };

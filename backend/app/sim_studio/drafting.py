@@ -19,18 +19,6 @@ CATALOG: tuple[CatalogEntry, ...] = (
         summary="One power tree per board: DC drop, the impedance each load sees against its target, decoupling, droop, temperature and converter loops.",
         status="available",
     ),
-    CatalogEntry(
-        kind="decoupling",
-        display_name="Decoupling",
-        summary="Which capacitors a rail needs, and where, to meet its target impedance.",
-        status="planned",
-    ),
-    CatalogEntry(
-        kind="thermal",
-        display_name="Thermal with DC",
-        summary="Board and component temperatures with copper heating from the DC solution.",
-        status="planned",
-    ),
 )
 
 AVAILABLE_KINDS = frozenset(entry.kind for entry in CATALOG if entry.status == "available")

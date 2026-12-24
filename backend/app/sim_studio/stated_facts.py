@@ -56,6 +56,27 @@ def capacitance_f(value: str) -> Optional[float]:
     return _reactance(value, _CAP_INNER, _CAP_PLAIN)
 
 
+#: How well solder mask of any colour radiates heat.
+SOLDER_MASK_EMISSIVITY = 0.9
+
+#: Series inductance of a multilayer ceramic capacitor by its inch case code, H: it follows the length and width, hardly the value.
+_CASE_ESL = {"0201": 0.25e-9, "0402": 0.3e-9, "0603": 0.45e-9, "0805": 0.55e-9, "1206": 0.9e-9, "1210": 0.9e-9}
+_CERAMIC_CASE = re.compile(r"(?:^|:)C_?(\d{4})(?!\d)")
+
+
+def typical_ceramic(farads: Optional[float], footprint: str) -> Optional[dict[str, float]]:
+    """What a ceramic capacitor of this value and case usually has; None for one that may not be ceramic.
+
+    The series resistance at resonance falls with the capacitance (more
+    electrodes in parallel): about 25 mOhm at 100 nF and 3.5 mOhm at 10 uF.
+    """
+
+    case = _CERAMIC_CASE.search(footprint)
+    if case is None or case[1] not in _CASE_ESL or not farads or farads > 100e-6:
+        return None
+    return {"esr_ohm": float(f"{min(0.3, max(0.002, 0.009 * (1e-6 / farads) ** 0.42)):.2g}"), "esl_h": _CASE_ESL[case[1]]}
+
+
 def inductance_h(value: str) -> Optional[float]:
     """Inductance an inductor's value field states ("2.2uH", "4u7", "470nH_5A"), else ``None``."""
 

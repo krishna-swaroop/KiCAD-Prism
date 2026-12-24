@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { SimSetup } from "../types";
 
 import { checkLines } from "./check-state";
-import { checksByNode, elementOfFact, marginText, runAllText, targetOf, valueText, type SignoffCheck, type SignoffReport } from "./signoff-model";
+import { checksByNode, elementOfFact, groupAssumptions, marginText, railName, runAllText, targetOf, valueText, type SignoffCheck, type SignoffReport } from "./signoff-model";
 
 const setup = {
     rails: [{ id: "3v3" }, { id: "1v1" }],
@@ -52,6 +52,22 @@ describe("sign-off model", () => {
         expect(valueText({ amplitude_a: 2, rise_time_s: 1e-8 }, "loads/u1/step")).toBe("amplitude 2 A, rise time 10 ns");
         expect(valueText(5, "rails/3v3/tolerance_pct")).toBe("5 %");
         expect(valueText({ kind: "vacuum", ambient_c: 40 }, "thermal_environment")).toBe("kind vacuum, ambient 40 °C");
+    });
+
+    it("lists the same assumption of many parts once", () => {
+        const cap = (ref: string, esr_ohm: number) => ({
+            key: `components/main:${ref}/model`, label: `${ref} model`, value: { kind: "rlc", esr_ohm }, questions: ["impedance" as const], analyses: ["z"],
+        });
+        const groups = groupAssumptions([cap("C10", 0.02), cap("C2", 0.02), cap("C3", 0.01), cap("C4", 0.02), cap("C5", 0.02), cap("C6", 0.02)]);
+        expect(groups.map(({ label, value, items }) => [label, value, items.length])).toEqual([
+            ["C2, C4, C5, C6 +1 model", "esr 20 mΩ", 5], ["C3 model", "esr 10 mΩ", 1],
+        ]);
+    });
+
+    it("calls a rail by its net", () => {
+        const rows = [{ kind: "rail", id: "3v3", label: "/power/+3V3" }] as SignoffReport["rows"];
+        expect(railName({ rows }, "3v3")).toBe("+3V3");
+        expect(railName({ rows }, "gone")).toBe("gone");
     });
 
     it("sums up a Run all", () => {

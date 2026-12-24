@@ -778,12 +778,15 @@ function takeFacts(setup: SimSetup, tree: InferredTree, idOf: (collection: strin
 
 export const NODE_WIDTH = 220;
 const COLUMN = 290;
-const ROW = 124;
+const ROW = 136;
+/** Loads side by side, once a rail feeds more than fit in one column. */
+const LOAD_COLUMN = 250;
+const loadRows = (count: number) => Math.min(count, Math.max(8, Math.ceil(Math.sqrt(count * 1.6))));
 
 /**
  * Left to right by depth in the tree: sources, their rails, what each rail
- * feeds, the converters' rails, ... Each leaf takes the next row; a parent
- * sits at the middle of its children.
+ * feeds, the converters' rails, ... Each leaf takes the next row, a rail's
+ * loads as a block of columns; a parent sits at the middle of its children.
  */
 export function autoArrange(state: TreeState): TreeState {
     const { elements, edges } = treeOf(state);
@@ -806,7 +809,15 @@ export function autoArrange(state: TreeState): TreeState {
             row += 1;
             return positions[node].y;
         }
-        const ys = below.map((child) => place(child, depth + 1));
+        const loads = below.filter((child) => byNode.get(child)!.kind === "load");
+        const ys = below.filter((child) => byNode.get(child)!.kind !== "load").map((child) => place(child, depth + 1));
+        const rows = loadRows(loads.length);
+        loads.forEach((child, index) => {
+            const y = (row + (index % rows)) * ROW;
+            positions[child] = { x: (depth + 1) * COLUMN + Math.floor(index / rows) * LOAD_COLUMN, y };
+            ys.push(y);
+        });
+        row += rows;
         positions[node].y = (Math.min(...ys) + Math.max(...ys)) / 2;
         return positions[node].y;
     };

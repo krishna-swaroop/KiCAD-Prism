@@ -416,6 +416,13 @@ export type QuestionId = "dc-drop" | "impedance" | "decoupling" | "droop" | "the
 export type FactNeed = "answer" | "verdict" | "accuracy";
 export type ReadinessStatus = "ready" | "partial" | "blocked" | "off";
 
+export interface FactField {
+    name: string;
+    meaning: string;
+    unit?: string | null;
+    choices?: string[] | null;
+}
+
 export interface MissingFact {
     /** The fact's provenance key. */
     key: string;
@@ -426,10 +433,12 @@ export interface MissingFact {
     message: string;
     why: string;
     /** The `null` values of `patch` to fill in; empty when the patch is complete. */
-    fields: { name: string; meaning: string; unit?: string | null; choices?: string[] | null }[];
+    fields: FactField[];
     patch: { op: "add"; path: string; value: unknown }[];
     refs: string[];
     needed_for: { question: QuestionId; need: FactNeed }[];
+    /** What such a part usually has, for someone to take as `assumed`. */
+    typical?: Record<string, number> | null;
 }
 
 export interface ReadinessQuestion {
@@ -446,6 +455,8 @@ export interface SetupReadiness {
     etag: string;
     questions: ReadinessQuestion[];
     missing: MissingFact[];
+    /** What the parts named in `missing` are, by the first of each group. */
+    parts: Record<string, { value?: string | null; part_number?: string | null; package?: string | null; count: number }>;
     /** Creates the parents the patches write into; apply it first. */
     prepare: { op: "add"; path: string; value: unknown }[];
     /** Fact keys of values marked `assumed`. */

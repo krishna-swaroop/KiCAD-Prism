@@ -4897,6 +4897,7 @@ class MissingFact(TypedDict, total=False):
     path: str
     refs: list[str]
     title: str
+    typical: dict[str, float] | None
     why: str
 
 

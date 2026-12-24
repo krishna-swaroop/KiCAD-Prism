@@ -100,7 +100,7 @@ def answers(document: Mapping[str, Any], runs: Sequence[Mapping[str, Any]], now:
 
         def moved(run: Mapping[str, Any], own: str = analysis["id"], facts: concerns.Facts = facts) -> list[str]:
             keys = concerns.changed(concerns.facts_of(run["setup_document"], own, board), facts)
-            words = list(dict.fromkeys(concerns.label(key) for key in keys))
+            words = list(dict.fromkeys(concerns.label(key, document) for key in keys))
             return words if same_board(_version(run), now) else ["Board", *(word for word in words if word != "Board")]
 
         going = next((run for run in mine if run["status"] not in _ENDED), None)
@@ -303,7 +303,7 @@ class _Reader:
             own = key.removesuffix("/model") if key.startswith("components/") else key
             resting = [answer for answer in self.found if concerns.rests_on(answer.facts, own)]
             if resting:
-                out.append(Assumption(key=key, label=concerns.label(key), value=value, note=note, analyses=[a.state.analysis_id for a in resting],
+                out.append(Assumption(key=key, label=concerns.label(key, self.document), value=value, note=note, analyses=[a.state.analysis_id for a in resting],
                                       questions=[question for question in QUESTIONS if any(a.question == question for a in resting)]))
         return out
 

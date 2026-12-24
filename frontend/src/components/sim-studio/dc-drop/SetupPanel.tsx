@@ -44,7 +44,7 @@ export function SetupPanel({ tab, onTab, setup, canEdit, readiness, stale, onOpe
             </div>
             <TabsContent value="signoff" className="flex min-h-0 flex-1 flex-col"><SignoffPanel {...signoff} /></TabsContent>
             <TabsContent value="missing" className="flex min-h-0 flex-1 flex-col">
-                <MissingPanel report={readiness.report} error={readiness.error} canEdit={canEdit} stale={stale} onRetry={readiness.retry}
+                <MissingPanel report={readiness.report} error={readiness.error} stale={stale} onRetry={readiness.retry}
                     onOpen={onOpen} onAccept={onAccept} onIssue={onIssue} />
             </TabsContent>
             <TabsContent value="board" className="themed-scrollbar min-h-0 flex-1 overflow-y-auto"><BoardPanel /></TabsContent>

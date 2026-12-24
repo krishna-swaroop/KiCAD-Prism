@@ -8,11 +8,12 @@ reason. A failure stands whatever else is missing.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Iterable, Mapping, Optional
 
 from app.sim_studio.signoff_findings import hertz, share_of_db
 from app.sim_studio.signoff_models import Margin, Verdict
+from app.sim_studio.tree_names import phrase
 
 Summary = Mapping[str, Any]
 #: The engines' word for a verdict nobody could give.
@@ -37,6 +38,8 @@ class Subject:
     component: Optional[str] = None
     #: The id of the converter whose loops are asked about.
     converter: Optional[str] = None
+    #: What people call the elements that results name by id.
+    names: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -50,6 +53,7 @@ class Judgement:
 class _Tally:
     """Verdicts and margins as they are read; the worst decide."""
 
+    names: Mapping[str, str]
     verdicts: list[Verdict] = field(default_factory=list)
     margins: list[tuple[bool, Margin]] = field(default_factory=list)
     doubts: list[str] = field(default_factory=list)
@@ -66,9 +70,13 @@ class _Tally:
         absent = [ident for ident in wanted if ident not in found]
         bare = [ident for ident in wanted if ident in found and found[ident].get("verdict") not in _VERDICTS]
         if absent:
-            self.doubts.append(f"The run has no result for {_names(absent)}.")
+            self.doubts.append(f"The run has no result for {self.named(absent)}.")
         if bare:
-            self.doubts.append(f"{_names(bare)}: {unjudged}")
+            self.doubts.append(f"{self.named(bare)}: {unjudged}")
+
+    def named(self, idents: list[str]) -> str:
+        called = [self.names.get(ident, _bare(ident)) for ident in idents]
+        return ", ".join(called[:5]) + (f" and {len(called) - 5} more" if len(called) > 5 else "")
 
     def judgement(self) -> Judgement:
         # A failure's own margin says how far it is off; a comfortable one elsewhere must not hide it.
@@ -81,10 +89,6 @@ class _Tally:
         if self.doubts or not self.verdicts or any(verdict != "pass" for verdict in self.verdicts):
             return Judgement("not_judged", worst, " ".join(self.doubts) or "The run gave no verdict.")
         return Judgement("pass", worst)
-
-
-def _names(idents: list[str]) -> str:
-    return ", ".join(idents[:5]) + (f" and {len(idents) - 5} more" if len(idents) > 5 else "")
 
 
 def _number(item: Mapping[str, Any], name: str) -> Optional[float]:
@@ -107,7 +111,7 @@ def _dc_drop(summary: Summary, document: Mapping[str, Any], subject: Subject) ->
     checks = summary.get("checks")
     if not checks:
         return Judgement(reason=OLD_RESULT)
-    tally = _Tally()
+    tally = _Tally(subject.names)
     if subject.kind != "board":
         found = {item["load"]: item for item in checks.get("loads") or []}
         for ident in subject.loads:
@@ -137,7 +141,7 @@ def _dc_drop(summary: Summary, document: Mapping[str, Any], subject: Subject) ->
             tally.verdicts.append("pass")  # judged, and nothing carries enough to be listed
     stuck = [item["converter"] for item in summary.get("converters") or [] if item.get("converged") is False]
     if stuck:
-        tally.doubts.append(f"The operating point of {_names(stuck)} did not settle.")
+        tally.doubts.append(f"The operating point of {tally.named(stuck)} did not settle.")
     return tally.judgement()
 
 
@@ -151,8 +155,14 @@ def _impedance_loads(summary: Summary, subject: Subject, tally: _Tally) -> None:
         tally.add(item.get("verdict"), Margin(value=margin, unit="dB", pct=share_of_db(margin), of=ident) if margin is not None else None)
         top, band = _target_top(item), _number(summary.get("band") or {}, "f_max_hz")
         if top is not None and band is not None and top > band * (1 + 1e-9):
-            tally.doubts.append(f"{ident} has a target up to {hertz(top)}, but the run stops at {hertz(band)}.")
-    tally.expect(subject.loads, found, "no target.")
+            tally.doubts.append(f"{tally.named([ident])} has a target up to {hertz(top)}, but the run stops at {hertz(band)}.")
+    # A target that is there and has no verdict is missed only where a regulator without a model decides.
+    unheld = sorted({_bare(name) for item in summary.get("findings") or [] if item.get("kind") == "unmodelled_regulator" for name in item["objects"]})
+    aimed = {ident for ident, item in found.items() if (item.get("target") or item.get("tree_target")) and item.get("verdict") not in _VERDICTS}
+    if unheld and aimed.intersection(subject.loads):
+        tally.doubts.append(f"The regulator {', '.join(unheld)} has no output impedance, so the low frequencies it decides are not judged.")
+        found = {ident: item for ident, item in found.items() if ident not in aimed}
+    tally.expect([ident for ident in subject.loads if not unheld or ident not in aimed], found, "no target.")
 
 
 def _target_top(load: Mapping[str, Any]) -> Optional[float]:
@@ -160,13 +170,13 @@ def _target_top(load: Mapping[str, Any]) -> Optional[float]:
 
 
 def _impedance(summary: Summary, _document: Mapping[str, Any], subject: Subject) -> Judgement:
-    tally = _Tally()
+    tally = _Tally(subject.names)
     _impedance_loads(summary, subject, tally)
     return tally.judgement()
 
 
 def _decoupling(summary: Summary, analysis: Mapping[str, Any], subject: Subject) -> Judgement:
-    tally = _Tally()
+    tally = _Tally(subject.names)
     _impedance_loads(summary, subject, tally)
     if subject.kind == "rail":
         score = summary.get("score") or {}
@@ -182,7 +192,7 @@ def _decoupling(summary: Summary, analysis: Mapping[str, Any], subject: Subject)
 
 
 def _droop(summary: Summary, _analysis: Mapping[str, Any], subject: Subject) -> Judgement:
-    tally = _Tally()
+    tally = _Tally(subject.names)
     found = {item["id"]: item for item in summary.get("loads") or []}
     for ident in subject.loads:
         item = found.get(ident)
@@ -218,7 +228,7 @@ _BALANCE = 1e-6
 def _thermal(summary: Summary, document: Mapping[str, Any], subject: Subject) -> Judgement:
     """The settled board, and its hottest moment when the setup gives power over time."""
 
-    tally = _Tally()
+    tally = _Tally(subject.names)
     over_time = summary.get("over_time") or {}
     if subject.kind == "board":
         limit = _number(document.get("limits") or {}, "board_c")
@@ -256,7 +266,7 @@ def _converter_layout(summary: Summary, subject: Subject) -> Judgement:
     if all(_number(item, "limit_h") is None for item in solved):
         return Judgement(reason=NO_LIMIT)
     inductance = {item["loop"]: _number(item, "high_frequency_inductance_h") for item in summary.get("loops") or []}
-    tally = _Tally()
+    tally = _Tally(subject.names)
     for item in solved:
         limit, now = _number(item, "limit_h"), inductance.get(item["loop"])
         tally.add(item.get("verdict"), Margin(value=limit - now, unit="H", pct=_share(now, limit), of=item["loop"])
@@ -268,6 +278,8 @@ def judge(summary: Summary, analysis: Mapping[str, Any], document: Mapping[str, 
     """The verdict of one succeeded result; ``document`` is the setup it ran."""
 
     kind = summary.get("kind")
+    named = {item["id"]: phrase(document, name, item["id"]) for name in ("converters", "loads") for item in document.get(name) or []}
+    subject = replace(subject, names=named)
     if kind == "dc-drop":
         return _dc_drop(summary, document, subject)
     if kind == "pi-ac":

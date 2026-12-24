@@ -160,6 +160,46 @@ export function marginText({ value, unit }: Pick<SignoffMargin, "value" | "unit"
     return `${value > 0 ? "+" : value < 0 ? "−" : ""}${text}`;
 }
 
+/** The net of a rail as people call it (`+3V3`); the id when the report has no such rail. */
+export function railName(report: Pick<SignoffReport, "rows"> | null, id: string): string {
+    const label = report?.rows.find((row) => row.kind === "rail" && row.id === id)?.label;
+    return label ? label.slice(label.lastIndexOf("/") + 1) : id;
+}
+
+/** A question with the rails it was asked of: `Droop +5V`. */
+export const questionOn = (report: SignoffReport, question: QuestionId, rails: string[]): string =>
+    [QUESTIONS[question].title, rails.map((id) => railName(report, id)).join(", ")].filter(Boolean).join(" ");
+
+export interface AssumptionGroup {
+    id: string;
+    label: string;
+    value: string;
+    items: SignoffAssumption[];
+}
+
+/** Assumed values with like ones together: the same fact of many parts with the same value and note is one entry. */
+export function groupAssumptions(assumptions: SignoffAssumption[]): AssumptionGroup[] {
+    const groups = new Map<string, { value: string; items: SignoffAssumption[] }>();
+    for (const item of assumptions) {
+        const value = valueText(item.value, item.key);
+        const [collection, , ...field] = item.key.split("/");
+        const part = collection === "components" || collection === "part_facts";
+        const id = part ? [collection, ...field, value, item.note, item.questions].join("|") : item.key;
+        const group = groups.get(id);
+        if (group) group.items.push(item);
+        else groups.set(id, { value, items: [item] });
+    }
+    const byName = new Intl.Collator(undefined, { numeric: true }).compare;
+    return [...groups].map(([id, { value, items }]) => {
+        if (items.length === 1) return { id, value, items, label: items[0].label };
+        const ref = (item: SignoffAssumption) => item.key.split("/")[1].split(":").pop()!;
+        const refs = items.map(ref).sort(byName);
+        // The label is the part's reference and what the fact is.
+        const what = items[0].label.slice(ref(items[0]).length);
+        return { id, value, items, label: `${refs.slice(0, 4).join(", ")}${refs.length > 4 ? ` +${refs.length - 4}` : ""}${what}` };
+    });
+}
+
 /** The checks of each canvas element, without the questions that do not apply to it. */
 export function checksByNode(report: SignoffReport | null): Map<string, SignoffCheck[]> {
     return new Map((report?.rows ?? []).map((row) => [row.node, row.checks.filter((check) => check.state !== "off")]));
@@ -217,7 +257,7 @@ export function valueText(value: unknown, key: string): string {
         return unit === "%" ? `${value} %` : unit ? formatUnit(value, unit) : String(value);
     }
     if (typeof value !== "object") return String(value).replace(/_/g, " ");
-    return Object.entries(value).filter(([, item]) => item !== null).map(([name, item]) => {
+    return Object.entries(value).filter(([name, item]) => item !== null && !(name === "kind" && item === "rlc")).map(([name, item]) => {
         const parts = name.split("_");
         const title = parts.length > 1 && typeof item === "number" && UNITS[parts[parts.length - 1]] ? parts.slice(0, -1) : parts;
         return `${title.join(" ")} ${valueText(item, name)}`;

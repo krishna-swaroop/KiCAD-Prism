@@ -18,6 +18,7 @@ from app.sim_studio.model_base import Strict
 from app.sim_studio.models import Converter, Load, Rail, SimSetup
 from app.sim_studio.pi_validation import DEFAULT_REFERENCE
 from app.sim_studio.supply_currents import best_efficiency
+from app.sim_studio.tree_names import phrase
 from app.sim_studio.tree_validation import escape
 
 QuestionId = Literal["dc-drop", "impedance", "decoupling", "droop", "thermal", "converter-layout", "sign-off"]
@@ -58,6 +59,8 @@ class MissingFact(Strict):
     patch: list[PatchOperation]
     refs: list[str] = Field(default_factory=list)
     needed_for: list[NeededFor] = Field(default_factory=list)
+    #: Values of ``fields`` usual for such a part, for someone to take as ``assumed``; never entered by themselves.
+    typical: Optional[dict[str, float]] = None
 
 
 def _add(path: str, value: Any) -> PatchOperation:
@@ -120,6 +123,9 @@ class Facts:
             refs=list(refs),
         )
 
+    def _name(self, collection: str, ident: str) -> str:
+        return phrase(self.document, collection, ident)
+
     def index(self, collection: str, ident: str) -> int:
         return next(i for i, item in enumerate(self.document[collection]) if item["id"] == ident)
 
@@ -130,13 +136,13 @@ class Facts:
         return self._number(parent, f"rails/{rail.id}/limits/{name}", f"rail:{rail.id}", "Ripple limit", "%",
                             "Largest AC ripple the loads accept, in percent of the rail's voltage",
                             "With a load's current step it sets the target impedance and the allowed droop.",
-                            f"Rail {rail.id} has no ripple limit.")
+                            f"{self._name('rails', rail.id)} has no ripple limit.")
 
     def tolerance(self, rail: Rail) -> MissingFact:
         parent = f"/rails/{self.index('rails', rail.id)}"
         return self._number(parent, f"rails/{rail.id}/tolerance_pct", f"rail:{rail.id}", "Tolerance", "%",
                             "Voltage tolerance of the rail's loads, plus or minus", "The voltage at each load is judged against it.",
-                            f"Rail {rail.id} has no tolerance.")
+                            f"{self._name('rails', rail.id)} has no tolerance.")
 
     def unnamed_supply(self, note: Mapping[str, Any]) -> MissingFact | None:
         net = next((ref for ref in note["refs"] if split_ref(ref)[1] in self.board.nets), None)
@@ -165,7 +171,7 @@ class Facts:
             ident = self.document["analyses"][position]["id"]
         return MissingFact(
             key=f"analyses/{ident}/rails/{rail.id}", path=path.removesuffix("/-"), node=f"rail:{rail.id}", title="In the DC drop run",
-            message=f"The DC drop run leaves out rail {rail.id}.", why="Only the rails it names are solved.", fields=[],
+            message=f"The DC drop run leaves out {self._name('rails', rail.id)}.", why="Only the rails it names are solved.", fields=[],
             patch=[_add(path, value)],
         )
 
@@ -240,7 +246,7 @@ class Facts:
             *([_field("current_a", "Its steady current", "A")] if one == "load" else []), SOURCE,
         ]
         key = f"{collection}/{ident}"
-        message = f"Nothing on rail {rail.id} {what}."
+        message = f"Nothing on {self._name('rails', rail.id)} {what}."
         return MissingFact(
             key=key, path=f"/{collection}/-", node=f"rail:{rail.id}", title=one.capitalize(),
             message=message + (" The netlist proposes this." if suggested else ""), why=why, fields=[] if suggested else fields,
@@ -253,12 +259,12 @@ class Facts:
     def current(self, load: Load) -> MissingFact:
         return self._number(f"/loads/{self.index('loads', load.id)}", f"loads/{load.id}/current_a", f"load:{load.id}", "Current", "A",
                             "Steady current the load draws", "It sets the voltage drop and the load's heat.",
-                            f"Load {load.id} has no current.")
+                            f"{self._name('loads', load.id)} has no current.")
 
     def step(self, load: Load) -> MissingFact:
         path, key = f"/loads/{self.index('loads', load.id)}/step", f"loads/{load.id}/step"
         return MissingFact(
-            key=key, path=path, node=f"load:{load.id}", title="Current step", message=f"Load {load.id} has no current step.",
+            key=key, path=path, node=f"load:{load.id}", title="Current step", message=f"{self._name('loads', load.id)} has no current step.",
             why="It sets the target impedance, the droop and the worst case.",
             fields=[_field("amplitude_a", "Size of the largest fast change of its current; 0 when it draws steadily", "A"),
                     _field("rise_time_s", "Time the change takes, 10 to 90 %", "s"), SOURCE],
@@ -274,7 +280,7 @@ class Facts:
         rise = "Time the change takes, 10 to 90 %: about 0.35 over the bandwidth of its control loop"
         return MissingFact(
             key=key, path=path, node=f"converter:{converter.id}", title="Input current step",
-            message=f"Converter {converter.id} has no input current step.",
+            message=f"{self._name('converters', converter.id)} has no input current step.",
             why="It sets the target impedance and the droop of the rail that feeds it.",
             fields=[_field("amplitude_a", size, "A"), _field("rise_time_s", rise, "s"), SOURCE],
             patch=[_add(path, {"amplitude_a": None, "rise_time_s": None}), self._provenance(key)],
@@ -301,28 +307,28 @@ class Facts:
         return self._number(f"/converters/{self.index('converters', converter.id)}", f"converters/{converter.id}/efficiency",
                             f"converter:{converter.id}", "Efficiency", None, "Efficiency at this load, from 0 to 1; or its curves against output current, one per input voltage: "
                             '[{"input_v": 12, "points": [{"output_a": 0.1, "efficiency": 0.8}, …]}, …]',
-                            "It sets the converter's input current and its heat.", f"Converter {converter.id} has no efficiency.")
+                            "It sets the converter's input current and its heat.", f"{self._name('converters', converter.id)} has no efficiency.")
 
     def switching(self, converter: Converter) -> MissingFact:
         return self._number(f"/converters/{self.index('converters', converter.id)}", f"converters/{converter.id}/switching_hz",
                             f"converter:{converter.id}", "Switching frequency", "Hz", "Switching frequency",
-                            "The hot loop is judged at it, and the control loop is laid out from it.", f"Converter {converter.id} has no switching frequency.")
+                            "The hot loop is judged at it, and the control loop is laid out from it.", f"{self._name('converters', converter.id)} has no switching frequency.")
 
     def output_inductance(self, converter: Converter) -> MissingFact:
         return self._number(f"/converters/{self.index('converters', converter.id)}", f"converters/{converter.id}/output_inductance_h",
                             f"converter:{converter.id}", "Output inductor", "H", "Inductance of the output inductor, all phases in parallel",
                             "How fast its current can change sets how the converter holds the rail.",
-                            f"Converter {converter.id} has no output inductance.")
+                            f"{self._name('converters', converter.id)} has no output inductance.")
 
     def control_bandwidth(self, converter: Converter) -> MissingFact:
         return self._number(f"/converters/{self.index('converters', converter.id)}", f"converters/{converter.id}/control_bandwidth_hz",
                             f"converter:{converter.id}", "Control bandwidth", "Hz", "Frequency its control loop crosses over at",
-                            "Without it, a tenth of the switching frequency is assumed.", f"Converter {converter.id} has no control bandwidth.")
+                            "Without it, a tenth of the switching frequency is assumed.", f"{self._name('converters', converter.id)} has no control bandwidth.")
 
     def output_rating(self, converter: Converter) -> MissingFact:
         return self._number(f"/converters/{self.index('converters', converter.id)}", f"converters/{converter.id}/max_output_current_a",
-                            f"converter:{converter.id}", "Current rating", "A", "Highest output current the converter is rated for",
-                            "The current it has to give is compared with it.", f"Converter {converter.id} has no current rating.")
+                            f"converter:{converter.id}", "Output current rating", "A", "Highest output current the converter is rated for",
+                            "The current it has to give is compared with it.", f"{self._name('converters', converter.id)} has no output current rating.")
 
     def ground_pads(self, component: str) -> list[str]:
         board, part = split_ref(component)
@@ -387,7 +393,8 @@ class Facts:
         return _add(f"/components/{escape(ref)}", {"source": None, "model": {"kind": kind, **before, "ac": dict(ac)}})
 
     def capacitor_model(self, refs: list[str], rail: Rail) -> MissingFact:
-        text = self.board.parts.get(split_ref(refs[0])[1], {}).get("value", "")
+        info = self.board.parts.get(split_ref(refs[0])[1], {})
+        text = info.get("value", "")
         farads = stated_facts.capacitance_f(text)
         ac = {"kind": "rlc", "capacitance_f": farads, "esr_ohm": None, "esl_h": None}
         fields = [_field("esr_ohm", "Series resistance", "ohm"), _field("esl_h", "Series inductance of the part alone", "H"), MODEL_SOURCE]
@@ -398,6 +405,7 @@ class Facts:
             key=f"components/{refs[0]}/model", path=f"/components/{escape(refs[0])}", node=f"rail:{rail.id}", title="Capacitor model",
             message=f"{parts}{f' ({text})' if text else ''}: no model.", why="A capacitor without a model is left open in the run.",
             fields=fields, patch=[self._model(ref, "capacitor", ac) for ref in refs], refs=refs,
+            typical=stated_facts.typical_ceramic(farads, info.get("footprint", "")),
         )
 
     def derating(self, refs: list[str], rail: Rail) -> MissingFact:
@@ -479,6 +487,9 @@ class Facts:
         )
 
     def emissivity(self, face: str) -> MissingFact:
-        return self._number(f"/thermal_environment/{face}", f"thermal_environment/{face}/emissivity", "board", f"Emissivity, {face}", None,
-                            "Emissivity of the face, from 0 to 1", "Without it the face material's own value is used; a material without one stops the run.",
-                            f"The {face} face has no emissivity.")
+        fact = self._number(f"/thermal_environment/{face}", f"thermal_environment/{face}/emissivity", "board", "Surface emissivity", "0–1",
+                            "Emissivity of the face: solder mask about 0.9, bare copper about 0.05",
+                            "How well the face radiates heat. Without it the thermal run stops.",
+                            f"The board's {face} {'have' if face == 'edges' else 'face has'} no emissivity.")
+        fact.typical = {"emissivity": stated_facts.SOLDER_MASK_EMISSIVITY}
+        return fact

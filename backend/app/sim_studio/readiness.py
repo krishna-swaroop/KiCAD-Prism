@@ -24,6 +24,7 @@ from app.sim_studio.power_tree import _is_connector, _prefix
 from app.sim_studio.rail_links import Supplies, joins, unknown
 from app.sim_studio.readiness_facts import Facts, MissingFact, Need, NeededFor, PatchOperation, QuestionId
 from app.sim_studio.supply_currents import Overload, overloads
+from app.sim_studio.tree_names import phrase
 from app.sim_studio.tree_validation import has_heat_path
 
 #: ``ready``: nothing it needs is missing. ``partial``: it runs, but something
@@ -418,9 +419,12 @@ class _Reader:
         if environment is None:
             ledger.ask("thermal", board, "answer", facts.environment())
         elif has_heat_path(environment):
-            for name in ("top", "bottom"):
-                if getattr(environment, name).emissivity is None:
-                    ledger.ask("thermal", board, "accuracy", facts.emissivity(name))
+            # A face without its own takes its outer slice's; with neither, and always at the edges, the run stops.
+            sliced = any(item.thermal and item.thermal.emissivity is not None for item in self.setup.materials.slices.values())
+            for name in ("top", "bottom", "edges"):
+                face = getattr(environment, name)
+                if face is not None and face.emissivity is None:
+                    ledger.ask("thermal", board, "accuracy" if sliced and name != "edges" else "answer", facts.emissivity(name))
         if getattr(self.setup.limits, "board_c", None) is None:
             ledger.ask("thermal", board, "verdict", facts.board_limit("board_c"))
         # The copper's own heat comes from the DC drop run it names.
@@ -482,7 +486,7 @@ class _Reader:
             if not derivation.loop_closes(self.setup, converter, self.board):
                 ledger.ask(question, key, "answer", facts.return_pins(
                     converter.input_terminal, converter.component, f"converter:{converter.id}",
-                    f"Converter {converter.id} has no return pins on one net.", "Its hot loop closes through them."))
+                    f"{phrase(self.facts.document, 'converters', converter.id)} has no return pins on one net.", "Its hot loop closes through them."))
             if converter.switching_hz is None:
                 ledger.ask(question, key, "verdict", facts.switching(converter))
             rail = self._switched(converter)

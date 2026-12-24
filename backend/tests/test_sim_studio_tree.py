@@ -170,6 +170,12 @@ class StatedFactsTest(unittest.TestCase):
             with self.subTest(text):
                 self.assertIsNone(stated_facts.capacitance_f(text))
 
+    def test_typical_values_are_offered_for_ceramic_cases_only(self) -> None:
+        self.assertEqual(stated_facts.typical_ceramic(1e-7, "Capacitor_SMD:C_0402_1005Metric"), {"esr_ohm": 0.024, "esl_h": 0.3e-9})
+        self.assertEqual(stated_facts.typical_ceramic(1e-5, "C0805"), {"esr_ohm": 0.0034, "esl_h": 0.55e-9})
+        for farads, case in ((1e-6, "CP_Elec_6.3x7.7"), (1e-6, "C_2220_5650Metric"), (None, "C_0402_1005Metric"), (220e-6, "C_1210_3225Metric")):
+            self.assertIsNone(stated_facts.typical_ceramic(farads, case))
+
         for text, henries in (("2.2uH", 2.2e-6), ("4u7", 4.7e-6), ("470nH_5A", 4.7e-7), ("10 µH", 1e-5), ("1u", 1e-6)):
             with self.subTest(text):
                 self.assertAlmostEqual(stated_facts.inductance_h(text) or 0, henries, delta=henries * 1e-9)
@@ -396,6 +402,18 @@ class ReadinessTest(unittest.TestCase):
             drawn = {"board"} | {f"{name[:-1]}:{item['id']}" for name in ("rails", "loads", "converters", "sources")
                                  for item in document[name] if item["id"] not in outputs}
             self.assertEqual({fact.node for fact in self.read(document, on).missing} - drawn, set())
+
+    def test_a_face_that_cannot_radiate_or_not_stops_the_thermal_run(self) -> None:
+        bare = {"convection": {"kind": "natural", "orientation": "horizontal"}}
+        document = {**small_setup(), "thermal_environment": {**ENVIRONMENT, "top": bare, "edges": bare}}
+
+        def needs() -> dict[str, str]:
+            missing = self.read(document, small_board()).missing
+            return {fact.key.split("/")[1]: fact.needed_for[0].need for fact in missing if fact.title == "Surface emissivity"}
+
+        self.assertEqual(needs(), {"top": "answer", "edges": "answer"})
+        document["materials"] = {**document["materials"], "slices": {"main:F.Cu": {"thermal": {"emissivity": 0.9, "source": "datasheet"}}}}
+        self.assertEqual(needs(), {"top": "accuracy", "edges": "answer"})
 
     def test_each_question_says_what_it_lacks(self) -> None:
         report = self.read(small_setup(), small_board())

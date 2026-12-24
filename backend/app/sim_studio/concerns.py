@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any, Callable, Iterable, Mapping, Optional
 
 from app.sim_studio.board_facts import BoardFacts, split_ref
+from app.sim_studio.tree_names import element_name, rail_name
 
 Document = Mapping[str, Any]
 Facts = dict[str, Any]
@@ -316,7 +317,7 @@ _FIELDS = {
     "vrm": "regulator", "vrm_terminal": "regulator pins", "converters": "converters", "frequencies": "frequencies", "component": "part",
 }
 _OWNERS = {
-    "rails": "Rail", "loads": "Load", "sources": "Source", "converters": "Converter", "components": "", "part_facts": "",
+    "loads": "Load", "sources": "Source", "converters": "Converter", "components": "", "part_facts": "",
     "library": "Library part", "analyses": "", "targets": "Target", "stimuli": "Waveform", "ports": "Port",
 }
 _WHOLE = {
@@ -326,8 +327,8 @@ _WHOLE = {
 }
 
 
-def label(key: str) -> str:
-    """A fact's key in words: ``loads/u7/current_a`` is "Load u7 current"."""
+def label(key: str, document: Mapping[str, Any]) -> str:
+    """A fact's key in words: ``loads/u7/current_a`` is "U7 current on +3V3"."""
 
     if key in _WHOLE:
         return _WHOLE[key]
@@ -339,4 +340,8 @@ def label(key: str) -> str:
     if collection == "analyses" and field.startswith("loads/"):
         return f"{name} load {field.partition('/')[2]}"
     words = _FIELDS.get(field, field.replace("_", " ").replace("/", " "))
+    if collection == "rails":
+        return f"{rail_name(document, ident)} {words}"
+    if named := element_name(document, collection, ident):
+        return f"{named[0]} {words}" + (f" on {named[1]}" if named[1] else "")
     return " ".join(word for word in (_OWNERS.get(collection, collection), name, words) if word)

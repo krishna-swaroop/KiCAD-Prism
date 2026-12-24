@@ -61,9 +61,7 @@ class RoutingTest(unittest.TestCase):
         with mock.patch.object(settings, "PRISM_SIM_STUDIO_ENABLED", True):
             response = _request(_app(), "GET", "/api/sim/a0/catalog", user="viewer")
         self.assertEqual(response.status, 200)
-        kinds = {entry["kind"]: entry["status"] for entry in response.json["entries"]}
-        self.assertEqual(kinds["dc-drop"], "available")
-        self.assertEqual(kinds["decoupling"], "planned")
+        self.assertEqual([(entry["kind"], entry["status"]) for entry in response.json["entries"]], [("dc-drop", "available")])
 
 
 @requires_scratch_postgres("Simulation Studio API tests")

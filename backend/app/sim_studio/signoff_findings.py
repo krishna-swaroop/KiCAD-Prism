@@ -52,7 +52,7 @@ def _impedance_text(item: Mapping[str, Any], names: Mapping[str, str]) -> str:
         "redundant_part": f"{parts or 'A part'} can go without costing margin.",
         "above_validity": f"{where} is judged above the frequency the model holds to{at}.",
         "unmodelled_part": f"{parts or 'A part'} has no model and was left open.",
-        "unmodelled_regulator": f"{parts or 'The regulator'} has no model, so nothing holds the rail at low frequency.",
+        "unmodelled_regulator": f"{parts or 'The regulator'} has no output impedance, so the rail is judged from 100 kHz up.",
         "regulator_oscillates": f"The control loop of {parts or 'the regulator'} oscillates on this board: it senses beyond a resonance.",
         "sense_ignored": f"{parts or 'The regulator'} is taken to sense at its output: its sense pins are off this rail or share its own ground pins.",
         "mode_at_load": f"{where} sits on a plane resonance{at}{against}.",
@@ -95,7 +95,7 @@ def read(summary: Mapping[str, Any], analysis: Mapping[str, Any], run_id: str, r
 
     question = QUESTION_OF[str(summary["kind"])]
     parts = {**load_parts, **{load["id"]: load["part"] for load in summary.get("loads") or [] if load.get("id") and load.get("part")}}
-    load_rails = {load.get("id"): load.get("rail") for load in summary.get("loads") or []}
+    load_rails = {ident: load.get("rail") for load in summary.get("loads") or [] if (ident := load.get("id") or load.get("load"))}
     rail_of_net = {net: rail for rail, net in rail_nets.items()}
     out: list[SignoffFinding] = []
     seen: Counter[str] = Counter()

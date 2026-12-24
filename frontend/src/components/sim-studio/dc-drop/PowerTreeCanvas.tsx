@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-    Background, MarkerType, Panel, ReactFlow, ReactFlowProvider, useReactFlow,
-    type Edge, type FinalConnectionState, type Node, type NodeChange,
+    Background, BaseEdge, MarkerType, Panel, ReactFlow, ReactFlowProvider, useReactFlow,
+    type Edge, type EdgeProps, type FinalConnectionState, type Node, type NodeChange,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Info, LayoutGrid, Loader2, Plus, Sparkles } from "lucide-react";
@@ -26,7 +26,7 @@ import type { Candidates, Pick, PickContext } from "./candidates";
 import { ElementInspector } from "./ElementInspector";
 import { ElementPalette } from "./element-palette";
 import {
-    addPicked, autoArrange, connect, parseNode, removeElement, setSolved, treeOf, updateElement,
+    NODE_WIDTH, addPicked, autoArrange, connect, parseNode, removeElement, setSolved, treeOf, updateElement,
     type ElementKind, type Point, type TreeElement, type TreeState,
 } from "./power-tree-model";
 import { EDGE_STROKE, ELEMENT_STYLE, NODE_TYPES, type ElementNodeData } from "./power-tree-nodes";
@@ -63,6 +63,13 @@ const ADD: { kind: ElementKind; key: string; title: string }[] = [
     { kind: "converter", key: "c", title: "Add a converter: a switching or linear regulator between two rails" },
     { kind: "load", key: "l", title: "Add a load: a part drawing current from a rail" },
 ];
+
+/** A wire that runs along the gap above its target's row. */
+function AboveEdge({ sourceX, sourceY, targetX, targetY, data, style, markerEnd }: EdgeProps) {
+    const y = data?.above as number;
+    return <BaseEdge path={`M ${sourceX} ${sourceY} H ${sourceX + 35} V ${y} H ${targetX - 15} V ${targetY} H ${targetX}`} style={style} markerEnd={markerEnd} />;
+}
+const EDGE_TYPES = { above: AboveEdge };
 
 export function PowerTreeCanvas(props: Props) {
     return (
@@ -112,12 +119,16 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
     const flowEdges: Edge[] = useMemo(() => edges.map((edge) => {
         const lit = selected !== null && (edge.source === selected || edge.target === selected);
         const color = lit ? "hsl(var(--primary))" : EDGE_STROKE;
+        const place = (node: string) => dragging[node] ?? state.layout.positions[node] ?? fallback[node];
+        const [from, to] = [place(edge.source), place(edge.target)];
+        // Past the first column of a rail's loads the wire runs above the row, not behind the cards in front.
+        const above = from && to && edge.target.startsWith("load:") && to.x - from.x > NODE_WIDTH * 2 ? to.y - 9 : undefined;
         return {
-            id: edge.id, source: edge.source, target: edge.target, type: "smoothstep",
+            id: edge.id, source: edge.source, target: edge.target, type: above === undefined ? "smoothstep" : "above", data: { above },
             style: { stroke: color, strokeWidth: lit ? 2 : 1.5 },
             markerEnd: { type: MarkerType.ArrowClosed, color, width: 14, height: 14 },
         };
-    }), [edges, selected]);
+    }), [edges, selected, dragging, state.layout.positions, fallback]);
 
     useEffect(() => {
         if (!focus?.nodes.length) return;
@@ -228,6 +239,7 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
                 nodes={nodes}
                 edges={flowEdges}
                 nodeTypes={NODE_TYPES}
+                edgeTypes={EDGE_TYPES}
                 colorMode="light"
                 nodesConnectable={canEdit}
                 elementsSelectable

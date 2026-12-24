@@ -217,6 +217,23 @@ class StatesTest(Bench):
         self.run_of("droop-3v3", droop_summary(-0.01, fit={"passive": False}))
         self.assertEqual(self.check("rail:3v3", "droop").state, "fail")
 
+    def test_a_target_missed_only_where_an_unmodelled_regulator_decides_is_not_judged(self) -> None:
+        self.run_everything()
+        summary = pi_summary(findings=[{"check": "impedance", "kind": "unmodelled_regulator", "severity": "warn", "objects": ["U5"]}])
+        summary["loads"][0] |= {"verdict": "unjudged", "tree_target": {"z_ohm": 1.0, "f_max_hz": 1e8}}
+        self.run_of("z-3v3", summary)
+        check = self.check("rail:3v3", "impedance")
+        self.assertEqual((check.state, check.reason),
+                         ("not_judged", "The regulator U5 has no output impedance, so the low frequencies it decides are not judged."))
+
+    def test_a_finding_that_names_only_a_net_belongs_to_its_rail(self) -> None:
+        summary = dc_summary(findings=[finding("neck", "warn", 5.0, objects=["main:+12V"])])
+        for load, rail in zip(summary["checks"]["loads"], ("12v", "3v3", "3v3")):
+            load["rail"] = rail
+        self.run_of("dc", summary | {"loads": [{"load": "u1", "rail": "3v3"}]})
+        found = next(item for item in self.report().findings if item.kind == "neck")
+        self.assertEqual(found.rail, "12v")
+
     def test_a_failing_finding_outweighs_a_met_target(self) -> None:
         rated = {**finding("over-rated-voltage", "fail"), "check": "decoupling", "objects": ["main:C1"]}
         self.run_of("caps-3v3", pi_summary("decoupling", findings=[rated]))
@@ -399,7 +416,7 @@ class StalenessTest(Bench):
         self.run_everything()
         self.document["loads"][0]["current_a"] = 0.3
         found = self.check("rail:3v3", "dc-drop")
-        self.assertEqual((found.state, found.verdict, found.reason), ("stale", "pass", "Changed since the run: Load u1 current."))
+        self.assertEqual((found.state, found.verdict, found.reason), ("stale", "pass", "Changed since the run: U1 current on +3V3."))
 
     def test_undoing_the_edit_makes_the_result_current_again(self) -> None:
         self.run_everything()
