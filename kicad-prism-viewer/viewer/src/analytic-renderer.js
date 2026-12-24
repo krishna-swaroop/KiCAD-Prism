@@ -1147,6 +1147,11 @@ export class AnalyticRenderer {
       Object.assign(slice, target.uploaded);
       slice.wallsLoaded = true;
       slice.bindGroup = this.deferBindGroups ? null : this.bindGroup(slice);
+      const staleTwin = this.onTopTwins?.get(slice);
+      if (staleTwin) {
+        staleTwin.uniform.destroy();
+        this.onTopTwins.delete(slice);
+      }
       return true;
     }
     if (!lowered) return false;
@@ -1157,6 +1162,11 @@ export class AnalyticRenderer {
     Object.assign(slice, uploaded);
     slice.wallsLoaded = true;
     slice.bindGroup = this.deferBindGroups ? null : this.bindGroup(slice);
+    const staleTwin = this.onTopTwins?.get(slice);
+    if (staleTwin) {
+      staleTwin.uniform.destroy();
+      this.onTopTwins.delete(slice);
+    }
     return true;
   }
 
@@ -1249,7 +1259,11 @@ export class AnalyticRenderer {
       freed += 1;
     }
     this.detailSteps.clear();
-    if (freed) this.renderer.invalidate?.();
+    if (freed) {
+      for (const twin of this.onTopTwins?.values() || []) twin.uniform.destroy();
+      this.onTopTwins = null;
+      this.renderer.invalidate?.();
+    }
     return freed;
   }
 

@@ -926,5 +926,30 @@ test("quiet X-ray skips Tier 1 inner slices, conformal mask gates bare copper wa
   const mainSource = fs.readFileSync(new URL("./main.js", import.meta.url), "utf8");
   const showNetBody = mainSource.slice(mainSource.indexOf("function showNetLayers()"), mainSource.indexOf("function showNetLayers()") + 600);
   assert.doesNotMatch(showNetBody, /\bpreset\b/, "showNetLayers must not reference undefined preset");
+
+  // evictDetailBuffers must destroy and clear onTopTwins so stale bindGroups never reference freed edge buffers.
+  let released = 0;
+  let twinDestroyed = 0;
+  let invalidated = 0;
+  const lowered = {};
+  const edgeTag = { kind: "edges", source: lowered };
+  const evictSlice = { key: "cu", lowered, wallsLoaded: true, edges: {}, cuts: {} };
+  renderer.slices = [evictSlice];
+  renderer.twins = new Map();
+  renderer.held = new Set([edgeTag]);
+  renderer.geometry = { release() { released += 1; } };
+  renderer._edgeTag = () => edgeTag;
+  renderer.emptyEdges = {};
+  renderer.emptyCuts = {};
+  renderer.bindGroup = () => ({});
+  renderer.detailWalls = new Map([[lowered, {}]]);
+  renderer.detailSteps = new Map();
+  renderer.onTopTwins = new Map([[evictSlice, { uniform: { destroy() { twinDestroyed += 1; } } }]]);
+  renderer.renderer = { invalidate() { invalidated += 1; } };
+  assert.equal(renderer.evictDetailBuffers(), 1);
+  assert.equal(released, 1);
+  assert.equal(twinDestroyed, 1);
+  assert.equal(renderer.onTopTwins, null);
+  assert.equal(invalidated, 1);
 });
 

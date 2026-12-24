@@ -3722,6 +3722,18 @@ function manageSystemTiers(now) {
       }
     }
   }
+  if (totalGpu > detailReclaimThreshold) {
+    for (const b of [...boards].sort((a, c) => (a.analytic?.analytic?.lastInnerUseAt || 0) - (c.analytic?.analytic?.lastInnerUseAt || 0))) {
+      if (totalGpu <= detailReclaimThreshold) break;
+      const analytic = b.analytic?.analytic;
+      if (!analytic || !analytic.innerLoaded || now - (analytic.lastInnerUseAt || 0) <= 5000) continue;
+      if (boardSeparated(b) || !state.showBoard || systemXray() || b.renderer.innerCopperMode !== "none") continue;
+      if (analytic.evictInnerSlices?.()) {
+        b.gpuBytes = b.renderer.gpuMemoryBytes();
+        totalGpu = system.scene.gpuMemoryBytes();
+      }
+    }
+  }
   if (totalGpu <= budget) return;
   // Pass 1: evict idle Tier 2 deferred copper walls and conformal steps (oldest first).
   for (const b of [...boards].sort((a, c) => (a.analytic?.analytic?.lastWallUseAt || 0) - (c.analytic?.analytic?.lastWallUseAt || 0))) {
