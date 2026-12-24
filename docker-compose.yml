@@ -10,9 +10,6 @@ x-backend-build: &backend-build
     PRISM_RELEASE: ${PRISM_RELEASE:-development}
     PRISM_REVISION: ${PRISM_REVISION:-unknown}
     PRISM_BUILD_DATE: ${PRISM_BUILD_DATE:-unknown}
-  # The pinned Simulation Studio engines are a private release (backend/Dockerfile).
-  secrets:
-    - prism_sim_release_token
 
 services:
   postgres:
@@ -344,10 +341,3 @@ services:
 
 volumes:
   prism-postgres-data:
-
-secrets:
-  # A GitHub token that can read krishna-swaroop/prism-sim-studio's releases,
-  # used only while building the image (scripts/fetch_sim_engines.py). Unset,
-  # the image builds without Simulation Studio engines.
-  prism_sim_release_token:
-    environment: PRISM_SIM_RELEASE_TOKEN
