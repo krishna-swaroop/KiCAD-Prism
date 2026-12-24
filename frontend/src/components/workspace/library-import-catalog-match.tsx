@@ -13,7 +13,8 @@ export function ProposalCatalogMatch({ proposal }: { proposal: ProjectComponentI
   if (proposal.status !== "candidate" || proposal.catalog_match === undefined) return null;
   const match = proposal.catalog_match;
   if (!match) return <Badge variant="info">New part</Badge>;
-  const adds = PRESENCE_ASSETS.filter(({ type }) => match.adds.includes(type)).map(({ label }) => label);
+  const added = new Set(match.adds);
+  const adds = PRESENCE_ASSETS.flatMap(({ type, label }) => (added.has(type) ? [label] : []));
   return (
     <span className="flex min-w-0 items-center gap-1.5 text-xs">
       <Badge variant={adds.length ? "secondary" : "outline"}>{adds.length ? `Adds ${adds.join(", ")}` : "In library"}</Badge>

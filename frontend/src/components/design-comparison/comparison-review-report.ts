@@ -54,14 +54,6 @@ const COLUMNS = [
     read: (group: ChangeGroup) => string | number;
 }>;
 
-export function reviewReportRows(
-    groups: ChangeGroup[],
-): Array<Record<string, string | number>> {
-    return groups.map((group) => Object.fromEntries(
-        COLUMNS.map((column) => [column.header, column.read(group)]),
-    ));
-}
-
 export function reviewReportCsv(groups: ChangeGroup[]): string {
     const rows = groups.map((group) =>
         COLUMNS.map((column) => csvCell(column.read(group))).join(","));

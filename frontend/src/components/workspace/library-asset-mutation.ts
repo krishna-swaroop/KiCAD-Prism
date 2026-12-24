@@ -17,12 +17,3 @@ export function assetMutationRevisionId(
 export function isRevisionConflict(status: number | undefined, code?: string): boolean {
   return status === 412 && (!code || code === "revision_conflict");
 }
-
-export function releaseRetainedRevisionOnConflict<T extends { expectedRevisionId: string }>(
-  selection: T | null,
-  status: number | undefined,
-  code?: string,
-): T | null {
-  if (!selection || !isRevisionConflict(status, code)) return selection;
-  return { ...selection, expectedRevisionId: "" };
-}

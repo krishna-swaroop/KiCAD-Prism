@@ -78,8 +78,8 @@ export function useResizableWidth({
     const [viewportMax, setViewportMax] = useState(() => viewportCap(minWidth));
     const [dragging, setDragging] = useState(false);
     const panelRef: MutableRefObject<HTMLElement | null> = useRef(null);
+    // The width as the last handler left it, so events that arrive before a render still add up.
     const preferredWidthRef = useRef(preferredWidth);
-    preferredWidthRef.current = preferredWidth;
     const width = Math.round(Math.min(preferredWidth, viewportMax));
 
     const persistWidth = useCallback((nextWidth: number) => {
@@ -89,6 +89,16 @@ export function useResizableWidth({
             // Private/restricted storage must not break panel resizing.
         }
     }, [storageKey]);
+
+    const applyWidth = (nextWidth: number) => {
+        preferredWidthRef.current = nextWidth;
+        setPreferredWidth(nextWidth);
+    };
+
+    const chooseWidth = (nextWidth: number) => {
+        applyWidth(nextWidth);
+        persistWidth(nextWidth);
+    };
 
     /**
      * On a viewport too narrow to hold the panel and still show the design, the
@@ -121,7 +131,7 @@ export function useResizableWidth({
 
     const onDrag = (event: React.PointerEvent<HTMLDivElement>) => {
         if (!dragging) return;
-        setPreferredWidth(widthFrom(event.clientX));
+        applyWidth(widthFrom(event.clientX));
     };
 
     const endDrag = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -139,23 +149,13 @@ export function useResizableWidth({
         const shrink = side === "left" ? "ArrowLeft" : "ArrowRight";
         if (event.key === grow) {
             event.preventDefault();
-            setPreferredWidth((current) => {
-                const next = clamp(current + step);
-                persistWidth(next);
-                return next;
-            });
+            chooseWidth(clamp(preferredWidthRef.current + step));
         } else if (event.key === shrink) {
             event.preventDefault();
-            setPreferredWidth((current) => {
-                const next = clamp(current - step);
-                persistWidth(next);
-                return next;
-            });
+            chooseWidth(clamp(preferredWidthRef.current - step));
         } else if (event.key === "Home") {
             event.preventDefault();
-            const next = clamp(defaultWidth);
-            setPreferredWidth(next);
-            persistWidth(next);
+            chooseWidth(clamp(defaultWidth));
         }
     };
 
@@ -177,11 +177,7 @@ export function useResizableWidth({
             onPointerUp: endDrag,
             onPointerCancel: endDrag,
             onKeyDown,
-            onDoubleClick: () => {
-                const next = clamp(defaultWidth);
-                setPreferredWidth(next);
-                persistWidth(next);
-            },
+            onDoubleClick: () => chooseWidth(clamp(defaultWidth)),
         },
     };
 }

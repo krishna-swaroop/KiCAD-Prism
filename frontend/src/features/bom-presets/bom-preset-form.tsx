@@ -54,7 +54,7 @@ export function BomPresetForm({ preset, busy, onSubmit, onCancel }: BomPresetFor
     const [name, setName] = useState(preset?.name ?? "");
     const [description, setDescription] = useState(preset?.description ?? "");
     const [columns, setColumns] = useState<ColumnRow[]>(() => (preset?.columns ?? [{ field: "Reference", label: "Reference" }]).map(row));
-    const [groupBy, setGroupBy] = useState((preset?.group_by ?? ["Value", "Footprint"]).join(", "));
+    const [groupBy, setGroupBy] = useState(() => (preset?.group_by ?? ["Value", "Footprint"]).join(", "));
     const [sortField, setSortField] = useState(preset?.sort_field ?? "Reference");
     const [filter, setFilter] = useState(preset?.filter ?? "");
     const [excludeDnp, setExcludeDnp] = useState(preset?.exclude_dnp ?? false);
