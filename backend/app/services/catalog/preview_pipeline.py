@@ -11,7 +11,9 @@ from dataclasses import dataclass
 import hashlib
 import logging
 from pathlib import Path
+import re
 from typing import Any, Callable
+import zlib
 
 from app.services.catalog.asset_types import (
     PLACE_REQUIRED_ASSET_TYPES,
@@ -33,7 +35,7 @@ from app.services.catalog.preview_renderer import (
     PREVIEW_STATUS_READY,
     CatalogPreviewRenderer,
 )
-from app.services.catalog.preview_files import stored_file
+from app.services.catalog.preview_files import preview_sha256, stored_file
 from app.services.catalog.preview_store import CatalogPreviewStore
 from app.services.catalog.revision_kernel import CatalogRevisionKernel
 from app.services.catalog.runtime import CatalogRuntime
@@ -46,6 +48,9 @@ logger = logging.getLogger(__name__)
 PREVIEW_PIPELINE_VERSION = "prism-preview-a2-multi-unit"
 PREVIEW_GENERATOR_NAME = "kicad-cli"
 KICAD_CLI_TIMEOUT_SECONDS = 60
+# What ``KicadTool.version`` answers when it cannot read one.
+_UNREADABLE_VERSIONS = frozenset({"", "unavailable", "unknown"})
+_SYMBOL_UNIT = re.compile(r'\(symbol\s+"((?:[^"\\]|\\.)*_(\d+)_\d+)"')
 
 
 def run_kicad_for_catalog(kicad: KicadTool, args: list[str]) -> tuple[bool, str]:
@@ -207,6 +212,53 @@ class CatalogPreviewPipeline:
             ]
         return []
 
+    def _previews_still_valid(
+        self,
+        runtime: CatalogRuntime,
+        asset: dict[str, Any],
+        previews: list[dict[str, Any]],
+        identities: dict[str, dict[str, str]],
+    ) -> bool:
+        """Whether ``previews`` are what rendering ``asset`` now would show.
+
+        An asset's bytes are fixed by its sha256, but its backing file can be
+        damaged on disk, and a re-upload repairs it and moves ``updated_at``:
+        a preview from before the repair may show the damaged bytes.
+        """
+        if not previews or any(
+            item["generator_version"] in _UNREADABLE_VERSIONS for item in identities.values()
+        ):
+            return False
+        previews_root = (runtime.store_root / "previews").resolve()
+        try:
+            source = Path(str(asset["canonical_path"])).read_bytes()
+            if sha256_bytes(source) != str(asset["sha256"]):
+                return False
+            if {str(preview["kind"]) for preview in previews} != _expected_preview_kinds(asset, source):
+                return False
+            for preview in previews:
+                raw_path = str(preview.get("file_path") or "")
+                if not raw_path:
+                    return False
+                path = Path(raw_path).resolve()
+                path.relative_to(previews_root)
+                preview_kind_name = str(preview["kind"])
+                identity = identities.get(preview_kind_name)
+                if identity is None:
+                    identity = self.generator_identity(preview_kind_name)
+                    identities[preview_kind_name] = identity
+                if (
+                    str(preview["status"]) != PREVIEW_STATUS_READY
+                    or str(preview["created_at"]) < str(asset["updated_at"])
+                    or identity["generator_version"] in _UNREADABLE_VERSIONS
+                    or str(preview["generator_fingerprint"]) != identity["generator_fingerprint"]
+                    or preview_sha256(path) != str(preview["sha256"])
+                ):
+                    return False
+        except (OSError, ValueError, EOFError, zlib.error):  # an unreadable file, bad path, or damaged gzip
+            return False
+        return True
+
     # -- revision outputs ---------------------------------------------------
 
     def refresh_revision_preview_outputs(
@@ -216,7 +268,13 @@ class CatalogPreviewPipeline:
         revision_id: str,
         *,
         only_missing: bool = False,
+        reuse_unchanged: bool = False,
     ) -> dict[str, Any]:
+        """Render the revision's previews and attach the new ones.
+
+        ``reuse_unchanged`` keeps, without rendering, the previews of an asset
+        the parent revision already had, as long as they are still valid.
+        """
         assets = [
             asset
             for asset in self._revision_kernel.load_assets_for_revision(conn, revision_id)
@@ -228,6 +286,12 @@ class CatalogPreviewPipeline:
         existing_by_asset: dict[str, list[dict[str, Any]]] = {}
         for preview in self._read_models.load_previews_for_revision(conn, revision_id):
             existing_by_asset.setdefault(str(preview["asset_id"]), []).append(preview)
+        inherited = (
+            self._revision_kernel.parent_asset_ids(conn, revision_id)
+            if reuse_unchanged and assets
+            else set()
+        )
+        identities: dict[str, dict[str, str]] = {}
         for asset in assets:
             asset_id = str(asset["id"])
             kind = preview_kind_for_asset_type(asset["asset_type"])
@@ -240,6 +304,11 @@ class CatalogPreviewPipeline:
             if only_missing and existing_by_kind and all(
                 self.has_ready_preview(conn, runtime, asset_id, existing_kind)
                 for existing_kind in existing_by_kind
+            ):
+                skipped += 1
+                continue
+            if asset_id in inherited and self._previews_still_valid(
+                runtime, asset, existing_rows, identities
             ):
                 skipped += 1
                 continue
@@ -438,6 +507,18 @@ def replace_revision_preview_outputs(
             """,
             (revision_id, asset_id, str(preview["kind"]), str(preview["id"]), now),
         )
+
+
+def _expected_preview_kinds(asset: dict[str, Any], source: bytes) -> set[str]:
+    """The kinds a full render of ``asset`` yields: one per symbol unit, as KiCad counts them."""
+    if str(asset["asset_type"]) != "symbol":
+        return {PREVIEW_KIND_FOOTPRINT}
+    units = [
+        int(unit)
+        for name, unit in _SYMBOL_UNIT.findall(source.decode("utf-8", errors="ignore"))
+        if name != str(asset["target_name"])
+    ]
+    return {preview_kind(PREVIEW_KIND_SYMBOL, unit) for unit in range(1, max((*units, 1)) + 1)}
 
 
 def _failed_preview(asset: dict[str, Any], kind: str, error: object) -> dict[str, Any]:
