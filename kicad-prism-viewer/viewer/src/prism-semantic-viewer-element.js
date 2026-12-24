@@ -90,11 +90,11 @@ function shellHtml() {
         <svg id="harness-overlay" hidden aria-hidden="true"></svg>
         <dl id="system-help" hidden aria-label="Keyboard shortcuts">
           <h2>Keyboard</h2>
-          <dt><kbd>Home</kbd> <kbd>A</kbd></dt><dd>Frame every board</dd>
+          <dt><kbd>Home</kbd> <kbd>A</kbd> <kbd>F</kbd></dt><dd>Frame every board</dd>
           <dt><kbd>Double-click</kbd></dt><dd>Select and frame</dd>
           <dt><kbd>X</kbd> <kbd>Y</kbd> <kbd>Z</kbd></dt><dd>Look along an axis (Shift: from the other side)</dd>
           <dt><kbd>5</kbd></dt><dd>Toggle Perspective / Orthographic projection</dd>
-          <dt><kbd>F</kbd> <kbd>R</kbd></dt><dd>Flip the view, turn it a quarter</dd>
+          <dt><kbd>R</kbd></dt><dd>Turn the view a quarter</dd>
           <dt><kbd>I</kbd></dt><dd>Isolate the lit nets' copper, or back</dd>
           <dt><kbd>M</kbd></dt><dd>Move mode on or off (editors)</dd>
           <dt><kbd>L</kbd></dt><dd>Gizmo axes: world or the board's own</dd>

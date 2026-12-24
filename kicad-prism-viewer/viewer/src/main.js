@@ -6349,7 +6349,7 @@ function handleKey(event) {
   else if (key === "`") setStatsOverlay(!state.showStats);
   else if (key === "5" && state.mode === "3d") toggleProjectionMode();
   else if (["x", "y", "z"].includes(key)) camera.setAxis(key, event.shiftKey);
-  else if (key === "f") camera.flip();
+  else if (key === "f" && !system) camera.flip(); // a system's page has F for Fit
   else if (key === "r") camera.rotateZ(event.shiftKey ? -1 : 1);
   else if (key === " ") {
     event.preventDefault();
