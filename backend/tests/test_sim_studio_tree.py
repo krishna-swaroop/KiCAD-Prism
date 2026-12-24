@@ -415,6 +415,20 @@ class ReadinessTest(unittest.TestCase):
         document["materials"] = {**document["materials"], "slices": {"main:F.Cu": {"thermal": {"emissivity": 0.9, "source": "datasheet"}}}}
         self.assertEqual(needs(), {"top": "accuracy", "edges": "answer"})
 
+    def test_a_rail_only_its_open_source_holds_is_not_judged_by_its_capacitors(self) -> None:
+        facts = small_board()
+        # The 12 V comes through a diode, which has no pad on ground.
+        del facts.pad_nets["J1.2"]
+        document = small_setup()
+
+        def off(rise_time_s: float) -> set[str]:
+            document["converters"][0]["input_step"] = {"amplitude_a": 0.1, "rise_time_s": rise_time_s}
+            report = self.read(document, facts)
+            return {item.question for item in report.questions for subject in item.subjects if subject.id == "12v" and subject.status == "off"}
+
+        self.assertEqual(off(1e-5), {"impedance", "decoupling", "droop"})
+        self.assertEqual(off(1e-7), {"droop"})
+
     def test_each_question_says_what_it_lacks(self) -> None:
         report = self.read(small_setup(), small_board())
         facts = {item.key: item for item in report.missing}

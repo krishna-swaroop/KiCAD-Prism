@@ -29,3 +29,19 @@ export function factsBehind(report: SetupReadiness | null, question: QuestionId,
     const parts = new Set(finding.objects.map((item) => item.split(":").pop()));
     return (report?.missing ?? []).filter((fact) => needOf(fact, question) !== null && fact.refs.some((ref) => parts.has(ref.split(":").pop())));
 }
+
+const UNIT = /_(a|c|h|hz|k_per_w|mm|ohm|pct|s|v|w)$/;
+
+/** Facts given by key in words, those that say the same of several parts together: `U3, U4 quiescent current`. */
+export function factNames(setup: SimSetup | null, keys: string[]): string {
+    const groups = new Map<string, string[]>();
+    for (const key of keys) {
+        const [collection, id, ...field] = key.split("/");
+        const component = [...(setup?.loads ?? []), ...(setup?.converters ?? [])].find((item) => item.id === id)?.component;
+        const net = collection === "rails" ? setup?.rails.find((item) => item.id === id)?.net : undefined;
+        const what = field.join(" ").replace(UNIT, "").replace(/_/g, " ");
+        const name = (component ?? net ?? id ?? collection).split(/[:/]/).pop()!;
+        groups.set(what, [...(groups.get(what) ?? []), name]);
+    }
+    return [...groups].map(([what, names]) => `${[...new Set(names)].join(", ")} ${what}`.trim()).join("; ");
+}

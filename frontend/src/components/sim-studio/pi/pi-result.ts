@@ -197,6 +197,9 @@ export function impedanceAt(curve: Curve, hz: number): number | undefined {
 
 export const targetAt = (target: ImpedanceTarget, hz: number): number | null => targetCurve(target, [hz])[0];
 
+/** Where the run's verdicts start: above what a regulator holds, when its model is missing. The engine's rule. */
+export const judgedFrom = (summary: PiAcSummary): number => (summary.findings.some((item) => item.kind === "unmodelled_regulator") ? 1e5 : 0);
+
 /** The peaks of one load's impedance, by frequency, against the target where it holds. */
 export function peaksOf(summary: PiAcSummary, load: string): { hz: number; ohm: number; limit?: number; over: boolean }[] {
     return summary.findings

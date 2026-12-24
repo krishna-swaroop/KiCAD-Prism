@@ -5,7 +5,7 @@ import type { MissingFact, SetupReadiness, SimSetup } from "../types";
 
 import { logTicks, niceTicks, resample, spread, valueAlong } from "./curves";
 import { fixValue, rankFindings } from "./finding-list";
-import { factsBehind, gapsFor, loadNodes } from "./gaps";
+import { factNames, factsBehind, gapsFor, loadNodes } from "./gaps";
 import { nearestOn, placeTags } from "./label-places";
 import { celsius, describePi, formatFarad, formatHenry, formatTime, formatUnit } from "./quantities";
 import { factLabel } from "./verdict";
@@ -16,6 +16,15 @@ const fact = (over: Partial<MissingFact>): MissingFact => ({
 const report = (missing: MissingFact[]) => ({ missing, questions: [] }) as unknown as SetupReadiness;
 
 describe("missing facts", () => {
+    it("names assumed facts by part, like ones together", () => {
+        const setup = {
+            rails: [{ id: "3v3", net: "main:/power/+3V3" }], loads: [{ id: "ic1-3v3", component: "main:IC1" }],
+            converters: [{ id: "u3-3v3", component: "main:U3" }, { id: "u4-1v1", component: "main:U4" }],
+        } as unknown as SimSetup;
+        expect(factNames(setup, ["converters/u3-3v3/quiescent_current_a", "converters/u4-1v1/quiescent_current_a", "rails/3v3/voltage_v", "part_facts/main:J1/max_current_a"]))
+            .toBe("U3, U4 quiescent current; +3V3 voltage; J1 max current");
+    });
+
     const step = fact({ key: "a", node: "load:u1-core", refs: ["main:U1"] });
     const accuracy = fact({ key: "b", node: "load:u1-core", needed_for: [{ question: "droop", need: "accuracy" }] });
     const model = fact({ key: "c", node: "source:s", refs: ["main:U9"], needed_for: [{ question: "impedance", need: "accuracy" }] });

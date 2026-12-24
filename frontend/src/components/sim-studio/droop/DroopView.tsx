@@ -32,7 +32,7 @@ export function DroopView(props: SuiteViewProps) {
     const impedance = piAnalyses(setup);
     const analyses = setup.analyses.filter((item): item is PdnTransientAnalysis => item.kind === "pdn-transient");
     const rows = useAnalysisRows<PdnTransientAnalysis, DroopResult>(projectId, setupId, analyses, runs);
-    const row = rows.find((item) => item.analysis.impedance === rail) ?? rows[0] ?? null;
+    const row = rows.find((item) => item.analysis.impedance === rail) ?? rows.find((item) => item.run) ?? rows[0] ?? null;
     const [picked, setPicked] = useState<string | null>(null);
     const checkOf = (id: string) => impedance.find((item) => item.id === id);
     if (!row) {

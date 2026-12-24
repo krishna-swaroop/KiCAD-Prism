@@ -33,6 +33,7 @@ export function SignoffPanel(props: SignoffPanelProps) {
     const { projectId, signoff: { report, error, retry }, canRun, starting, skipped, onRunAll, onCheck, onFinding, onAssumption } = props;
     const [open, setOpen] = useState<"compare" | "report" | null>(null);
     const [question, setQuestion] = useState<QuestionId | null>(null);
+    const [notes, setNotes] = useState(false);
     if (error && !report) {
         return (
             <div className="p-4">
@@ -47,7 +48,10 @@ export function SignoffPanel(props: SignoffPanelProps) {
     if (!report) {
         return <div className="flex flex-1 items-center justify-center"><Loader2 className="size-5 animate-spin text-muted-foreground" aria-label="Loading" /></div>;
     }
-    const findings = report.findings.filter((item) => !question || item.question === question);
+    const asked = report.findings.filter((item) => !question || item.question === question);
+    const problems = asked.filter((item) => item.severity !== "info");
+    const findings = notes ? asked : problems;
+    const hidden = asked.length - problems.length;
     const board = report.rows.find((row) => row.kind === "board")?.checks.filter((check) => check.state !== "off") ?? [];
     return (
         <div className="flex min-h-0 flex-1 flex-col">
@@ -91,7 +95,7 @@ export function SignoffPanel(props: SignoffPanelProps) {
                         </ul>
                     </Section>
                 )}
-                <Section title="Findings" count={report.findings.length}>
+                <Section title="Findings" count={report.findings.filter((item) => item.severity !== "info").length}>
                     <QuestionFilter findings={report.findings} value={question} onChange={setQuestion} />
                     {findings.length === 0 ? <p className="px-3 py-3 text-xs text-muted-foreground">No findings</p> : (
                         <ul className="divide-y">
@@ -111,6 +115,12 @@ export function SignoffPanel(props: SignoffPanelProps) {
                                 </li>
                             ))}
                         </ul>
+                    )}
+                    {hidden > 0 && (
+                        <button type="button" aria-expanded={notes} onClick={() => setNotes(!notes)}
+                            className="w-full border-t px-3 py-1.5 text-left text-xs text-muted-foreground hover:bg-muted/50 hover:text-foreground">
+                            {notes ? "Hide notes" : `Show ${hidden} note${hidden > 1 ? "s" : ""}`}
+                        </button>
                     )}
                 </Section>
                 <Section title="Assumed values" count={report.assumptions.length}>

@@ -144,7 +144,14 @@ class _Reader:
         self.findings = sorted([*self.over_rated, *(
             item for answer in found if answer.result
             for item in signoff_findings.read(answer.summary, {"id": answer.state.analysis_id, "rails": answer.rails},
-                                              str(answer.result["run_id"]), nets, parts, not answer.current, converters))], key=signoff_findings.rank)
+                                              str(answer.result["run_id"]), nets, parts, not answer.current, converters)
+            if not self._off(item))], key=signoff_findings.rank)
+
+    def _off(self, item: SignoffFinding) -> bool:
+        """Whether the question does not apply to the finding's rail, whatever an earlier run said."""
+
+        asked = self.asked.get((item.question, "rail", item.rail or ""))
+        return asked is not None and asked.status == "off"
 
     # --------------------------------------------------------------- one check
 
@@ -222,7 +229,8 @@ class _Reader:
             if subject.kind == "board":
                 return item.load is None or answer.question == "thermal"
             if subject.component and answer.question == "thermal":
-                return any(name.partition(".")[0] == subject.component for name in item.objects)
+                # A finding on the board's own temperature names the part that heats it most.
+                return not item.kind.startswith("board-") and any(name.partition(".")[0] == subject.component for name in item.objects)
             if subject.converter:
                 return item.load == subject.converter
             return item.load in subject.loads if subject.kind == "part" else item.rail == subject.rail

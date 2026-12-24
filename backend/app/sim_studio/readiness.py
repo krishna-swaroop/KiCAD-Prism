@@ -19,7 +19,7 @@ from app.sim_studio import derivation, validation
 from app.sim_studio.board_facts import BoardFacts, split_pin_ref, split_ref
 from app.sim_studio.model_base import Strict
 from app.sim_studio.models import Converter, Load, PiAcAnalysis, Rail, SetupIssue, SimSetup, Source
-from app.sim_studio.pi_validation import DEFAULT_REFERENCE, judged, sites, steps
+from app.sim_studio.pi_validation import DEFAULT_REFERENCE, judged, only_regulated, sites, steps
 from app.sim_studio.power_tree import _is_connector, _prefix
 from app.sim_studio.rail_links import Supplies, joins, unknown
 from app.sim_studio.readiness_facts import Facts, MissingFact, Need, NeededFor, PatchOperation, QuestionId
@@ -330,6 +330,10 @@ class _Reader:
                 self.ledger.subject(question, ("rail", rail.id), why)
             # Without a regulator, what the rail settles to after a step is unknown.
             self.ledger.subject("droop", ("rail", rail.id), why, off=True)
+            if only_regulated(self.setup, [load for load in analysis.loads if load.rail == rail.id]):
+                slow = "Its loads change so slowly that only its source holds the voltage, and that has no model: its capacitors have nothing to be judged by."
+                for question in ("impedance", "decoupling"):
+                    self.ledger.subject(question, ("rail", rail.id), slow, off=True)
         else:
             ref = f"{self.board.board_id}:{analysis.vrm}"
             item = self.setup.components.get(ref)

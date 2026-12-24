@@ -13,7 +13,7 @@ import { gridField } from "../suite/board-cursors";
 import type { BoardMarker } from "../suite/board-markers";
 import { Disclosure } from "../suite/disclosure";
 import { FindingList, RunNotes } from "../suite/finding-list";
-import { factsBehind, gapsFor } from "../suite/gaps";
+import { factNames, factsBehind, gapsFor } from "../suite/gaps";
 import { MapLegend, MapSelect } from "../suite/map-controls";
 import { celsius, kelvin, layerName, type ShownFinding } from "../suite/quantities";
 import { ResultBoard } from "../suite/result-board";
@@ -151,7 +151,7 @@ function BoardResult({ projectId, revision, commit, canMutate, visible, report, 
                     {findings.length > 0 && (
                         <section className="space-y-1">
                             <h3 className="font-semibold">Findings</h3>
-                            <FindingList findings={findings} onShow={show} onFact={onFact} factsOf={(finding) => factsBehind(report, "thermal", finding)} />
+                            <FindingList findings={findings} onShow={show} onFact={onFact} factsOf={(finding) => factsBehind(report, "thermal", finding)} factNames={(keys) => factNames(frozen, keys)} />
                         </section>
                     )}
                     {timed ? <Phases over={timed} /> : <HeatOut summary={summary} setup={frozen} />}

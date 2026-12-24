@@ -36,7 +36,7 @@ export function RunNotes({ warnings }: { warnings: ResultWarning[] | undefined }
 const link = "rounded tabular-nums text-primary underline-offset-2 hover:underline";
 
 /** What a check found, worst first: the cause, the value against its limit, and what would help. */
-export function FindingList({ findings, onShow, onFrequency, factsOf, onFact }: {
+export function FindingList({ findings, onShow, onFrequency, factsOf, onFact, factNames }: {
     findings: ShownFinding[];
     /** Point at it on the board; offered for findings that name a place or an object. */
     onShow?: (finding: ShownFinding) => void;
@@ -44,6 +44,8 @@ export function FindingList({ findings, onShow, onFrequency, factsOf, onFact }: 
     /** Missing facts a finding comes from. */
     factsOf?: (finding: ShownFinding) => MissingFact[];
     onFact?: (fact: MissingFact) => void;
+    /** The assumed facts, given by key, in words. */
+    factNames?: (keys: string[]) => string;
 }) {
     if (!findings.length) return <p className="py-1 text-xs text-muted-foreground">No findings</p>;
     return (
@@ -70,7 +72,7 @@ export function FindingList({ findings, onShow, onFrequency, factsOf, onFact }: 
                             </ul>
                         )}
                         {!!item.assumptions?.length && (
-                            <p className="text-muted-foreground">Assumed: <span className="break-all font-mono">{item.assumptions.join(", ")}</span></p>
+                            <p className="text-muted-foreground">Assumed: {factNames ? factNames(item.assumptions) : item.assumptions.join(", ")}</p>
                         )}
                         {factsOf && onFact && <MissingLinks facts={factsOf(item)} onFact={onFact} />}
                     </div>

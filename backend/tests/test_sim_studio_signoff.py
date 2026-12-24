@@ -234,6 +234,18 @@ class StatesTest(Bench):
         found = next(item for item in self.report().findings if item.kind == "neck")
         self.assertEqual(found.rail, "12v")
 
+    def test_findings_of_a_question_that_does_not_apply_are_left_out(self) -> None:
+        missed = finding("over_target", "fail", -5.0, load="u5", rail="12v")
+        self.run_of("z-12v", on_the_input(pi_summary(findings=[missed])))
+        self.assertIn("over_target", {item.kind for item in self.report().findings})
+        del self.board.pad_nets["J1.2"]  # its source has no pad on ground, and U5's current changes slowly
+        self.assertNotIn("over_target", {item.kind for item in self.report().findings})
+
+    def test_a_board_that_is_too_hot_does_not_fail_the_part_that_heats_it(self) -> None:
+        hot = finding("board-too-hot", "fail", -20.0, check="thermal", objects=["main:U5"])
+        self.run_of("thermal", {**thermal_summary(), "max_temperature_c": 110.0, "findings": [hot]})
+        self.assertEqual([self.check(node, "thermal").state for node in ("board", "converter:u5")], ["fail", "pass"])
+
     def test_a_failing_finding_outweighs_a_met_target(self) -> None:
         rated = {**finding("over-rated-voltage", "fail"), "check": "decoupling", "objects": ["main:C1"]}
         self.run_of("caps-3v3", pi_summary("decoupling", findings=[rated]))

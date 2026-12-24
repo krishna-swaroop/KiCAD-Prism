@@ -17,9 +17,11 @@ export interface Pin { hz: number; ohm: number; bad?: boolean }
 const NONE: Pin[] = [];
 
 /** Impedance against frequency, both logarithmic. The first curve is what the chart is about: where it is over the target is shaded, and its peaks are named. */
-export function ImpedanceChart({ series, target, pins = NONE, frequency, onFrequency }: {
+export function ImpedanceChart({ series, target, judgedFrom = 0, pins = NONE, frequency, onFrequency }: {
     series: ImpedanceSeries[];
     target: ImpedanceTarget | null;
+    /** Below this frequency nothing is judged, so nothing there is shaded. */
+    judgedFrom?: number;
     pins?: Pin[];
     frequency: number | null;
     onFrequency: (hz: number | null) => void;
@@ -34,7 +36,7 @@ export function ImpedanceChart({ series, target, pins = NONE, frequency, onFrequ
         const rows = f.map((hz, k) => {
             const [max, z] = [limit[k] ?? null, columns[0][k]];
             return {
-                hz, target: max, over: max !== null && z !== null ? [max, Math.max(max, z)] : null,
+                hz, target: max, over: max !== null && z !== null && hz >= judgedFrom ? [max, Math.max(max, z)] : null,
                 ...Object.fromEntries(series.map((item, n) => [item.key, columns[n][k]])),
             };
         });
@@ -42,7 +44,7 @@ export function ImpedanceChart({ series, target, pins = NONE, frequency, onFrequ
         const low = values.reduce((a, b) => Math.min(a, b), Infinity) * 0.7;
         const high = values.reduce((a, b) => Math.max(a, b), 0) * 1.6;
         return { rows, xTicks: logTicks(f[0], f[f.length - 1]), yTicks: logTicks(low, high), yDomain: [low, high] };
-    }, [series, target]);
+    }, [series, target, judgedFrom]);
     if (!rows.length) return <div className="flex h-full items-center justify-center text-sm text-muted-foreground">No curve</div>;
     const [first, last] = [rows[0], rows[rows.length - 1]] as unknown as Record<string, number | null>[];
     const marks = pins.map((pin): Mark => ({

@@ -21,8 +21,8 @@ export function runState(run: SimRun | null) {
 }
 
 /** A margin against a target, dB: how far below it, or in red how far over. */
-export function MarginDb({ db }: { db: number | undefined }) {
-    if (db === undefined) return <span className="text-muted-foreground">No target</span>;
+export function MarginDb({ db, aimed }: { db: number | undefined; /** The load has a target, only not one that can be judged. */ aimed?: boolean }) {
+    if (db === undefined) return <span className="text-muted-foreground">{aimed ? "Not judged" : "No target"}</span>;
     const size = `${Math.abs(db).toFixed(1)} dB`;
     return db < 0 ? <span className="font-medium text-destructive">{size} over</span> : <span>{size}</span>;
 }

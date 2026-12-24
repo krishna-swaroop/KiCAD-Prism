@@ -43,7 +43,7 @@ export function DecouplingView(props: SuiteViewProps) {
     const analyses = setup.analyses.filter((item): item is DecouplingAnalysis => item.kind === "decoupling");
     const rows = useAnalysisRows<DecouplingAnalysis, DecouplingResult>(projectId, setupId, analyses, runs);
     const [picked, setPicked] = useState<Picked | null>(null);
-    const row = rows.find((item) => item.analysis.impedance === rail) ?? rows[0] ?? null;
+    const row = rows.find((item) => item.analysis.impedance === rail) ?? rows.find((item) => item.run) ?? rows[0] ?? null;
     if (!row) {
         return (
             <div className="flex flex-1 items-center justify-center">

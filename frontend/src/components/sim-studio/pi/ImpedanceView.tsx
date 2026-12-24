@@ -19,7 +19,7 @@ import type { ImpedanceTarget, MissingFact, PiAcAnalysis, SetupReadiness, SimRun
 
 import { FieldBoard } from "./field-board";
 import { PartsPanel } from "./parts-panel";
-import { formatHz, formatOhm, impedanceAt, loadCurve, loadTarget, peaksOf, piAnalyses, runTarget, targetAt, type PiAcSummary, type PiResult } from "./pi-result";
+import { formatHz, formatOhm, impedanceAt, judgedFrom, loadCurve, loadTarget, peaksOf, piAnalyses, runTarget, targetAt, type PiAcSummary, type PiResult } from "./pi-result";
 import { MarginDb, railName, railVolts, runState } from "./rail-list";
 import { useFieldRuns } from "./use-pi-run";
 
@@ -107,7 +107,7 @@ export function ImpedanceView(props: PiViewProps) {
                 {curve ? (
                     <div className="min-h-0 flex-[3]">
                         <ImpedanceChart series={[{ key: "own", name: load.part, color: SERIES.board, curve }, ...others.filter((item) => compared.includes(item.key as Compared))]}
-                            target={target} frequency={frequency} onFrequency={onFrequency}
+                            target={target} judgedFrom={judgedFrom(result!.summary)} frequency={frequency} onFrequency={onFrequency}
                             pins={[...(worst?.ohm && worst.limit && worst.ohm > worst.limit ? [{ hz: worst.hz, ohm: worst.ohm, bad: true }] : []), ...peaks.filter((peak) => peak.hz !== worst?.hz).map(({ hz, ohm, over }) => ({ hz, ohm, bad: over }))]} />
                     </div>
                 ) : <NoRunYet run={row.run} facts={[]} onFact={onFact} />}
@@ -125,7 +125,7 @@ export function ImpedanceView(props: PiViewProps) {
                             rows: item.analysis.loads.map(({ id, part }) => {
                                 const own = item.result?.summary.loads.find((entry) => entry.id === id);
                                 return {
-                                    id, name: part, mono: true, cells: own ? [own.worst_f_hz === undefined ? "–" : formatHz(own.worst_f_hz), <MarginDb db={own.worst_margin_db} />] : ["–", "–"],
+                                    id, name: part, mono: true, cells: own ? [own.worst_f_hz === undefined ? "–" : formatHz(own.worst_f_hz), <MarginDb db={own.worst_margin_db} aimed={!!(own.tree_target ?? own.target)} />] : ["–", "–"],
                                 };
                             }),
                         }))} />

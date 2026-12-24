@@ -478,7 +478,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                         <ArrowLeft className="size-4" aria-hidden />
                     </Button>
                 )}
-                <span className="hidden shrink-0 items-center gap-1.5 text-sm font-semibold 2xl:flex"><Zap className="size-4 text-primary" aria-hidden /> Power integrity <span className="font-normal text-muted-foreground">/</span></span>
+                <span className={cn("hidden shrink-0 items-center gap-1.5 text-sm font-semibold", tab === "results" ? "min-[1800px]:flex" : "2xl:flex")}><Zap className="size-4 text-primary" aria-hidden /> Power integrity <span className="font-normal text-muted-foreground">/</span></span>
                 <SetupSwitcher setups={setups} current={record ?? null} canMutate={canMutate}
                     onPick={onSetupChange} onNew={() => setCreating(true)} />
                 <Tabs value={tab} onValueChange={(value) => onTabChange(value as StudioTab)} className="shrink-0">
@@ -497,7 +497,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                 </Tabs>
                 {tab === "results" && <RunSwitcher runs={setupRuns} current={shownRun} onPick={setViewedRun} />}
                 <span className="min-w-0 flex-1" />
-                <div className="hidden w-64 min-w-[8rem] shrink min-[1400px]:block">
+                <div className={cn("hidden w-64 min-w-[10rem] shrink", tab === "results" ? "min-[1500px]:block" : "min-[1400px]:block")}>
                     <DesignSearchField inline semanticIndex={semanticIndex} active={active} onPick={pickSearch} loading={!semanticIndex && !!tree} />
                 </div>
                 <ChecksButton validated={validated} preflighted={preflighted} busy={checking === "validate" || checking === "preflight"} disabled={!record}
@@ -506,7 +506,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                     <Button size="sm" className="h-8 shrink-0" disabled={!canMutate || !preflighted?.ok || checking !== null} onClick={() => void submit()}
                         title={preflighted?.ok ? "Run the DC drop analysis of this revision" : "Fix what the checks found first"}>
                         {checking === "run" ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" aria-hidden />}
-                        Run DC drop
+                        {tab === "setup" ? "Run DC drop" : "Run"}
                     </Button>
                 )}
             </header>
@@ -769,7 +769,7 @@ function RunSwitcher({ runs, current, onPick }: { runs: SimRun[]; current: SimRu
             <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="sm" className="h-8 shrink-0 gap-1.5 px-2">
                     {current ? <RunStatus run={current} /> : null}
-                    <span className="text-xs">{current ? <>rev {current.setup_revision}<span className="hidden xl:inline"> · {runTime(current)}</span></> : "Pick a run"}</span>
+                    <span className="text-xs">{current ? <>rev {current.setup_revision}<span className="hidden min-[1800px]:inline"> · {runTime(current)}</span></> : "Pick a run"}</span>
                     <ChevronDown className="size-3.5" aria-hidden />
                 </Button>
             </DropdownMenuTrigger>

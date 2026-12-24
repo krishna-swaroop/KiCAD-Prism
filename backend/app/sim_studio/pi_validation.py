@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from app.sim_studio.board_facts import BoardFacts, split_ref
-from app.sim_studio.models import PiAcAnalysis, SimSetup
+from app.sim_studio.models import LoadStep, PiAcAnalysis, SimSetup
 from app.sim_studio.pi_models import PiAcLoad
 
 Report = Callable[..., None]
@@ -105,12 +105,24 @@ def judged(setup: SimSetup, load: PiAcLoad) -> bool:
     return bool(steps(setup, load) and rail and rail.limits and rail.limits.ripple_pct)
 
 
-def steps(setup: SimSetup, load: PiAcLoad) -> bool:
-    """Whether the tree gives a load's part a current step on its rail, as a load or as a converter's input."""
+#: A regulator holds its rail up to about here (Hz), the capacitors above: where the engine judges a rail from whose regulator has no model.
+REGULATOR_REACH_HZ = 1e5
+
+
+def only_regulated(setup: SimSetup, loads: list[PiAcLoad]) -> bool:
+    """Whether every target of ``loads`` ends where the regulator and not the capacitors holds the rail."""
+
+    # A ramp's content reaches to 0.35 over its rise time.
+    tops = [0.35 / step.rise_time_s for load in loads for step in steps(setup, load)]
+    return bool(tops) and max(tops) < REGULATOR_REACH_HZ and not any(load.target for load in loads)
+
+
+def steps(setup: SimSetup, load: PiAcLoad) -> list[LoadStep]:
+    """The current steps the tree gives a load's part on its rail, as a load or as a converter's input."""
 
     drawn = [(item.component, item.rail, item.step) for item in setup.loads]
     drawn += [(item.component, item.input_rail, item.input_step) for item in setup.converters]
-    return any(step and component and split_ref(component)[1] == load.part and rail == load.rail for component, rail, step in drawn)
+    return [step for component, rail, step in drawn if step and component and split_ref(component)[1] == load.part and rail == load.rail]
 
 
 def preflight(setup: SimSetup, analysis: PiAcAnalysis, path: str, rail_nets: dict[str, str], facts: BoardFacts,
