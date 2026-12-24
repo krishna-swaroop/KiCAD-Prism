@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import sys
@@ -117,6 +118,17 @@ class KeptConnectionTests(unittest.TestCase):
         client.keep_connection()
         client.list_projects()
         self.assertEqual(len(transport.calls), 1)
+
+
+class CompressionTests(unittest.TestCase):
+    def test_a_given_transport_may_return_the_body_compressed(self) -> None:
+        status, headers, body = response([{"id": "p1"}])
+        packed = {**headers, "Content-Encoding": "gzip"}
+        # As sent, and as a library that unpacks it but keeps the header.
+        transport = FakeTransport((status, packed, gzip.compress(body)), (status, packed, body))
+        client = Client("https://prism.example", transport=transport)
+        self.assertEqual(client._request("GET", "/x"), [{"id": "p1"}])
+        self.assertEqual(client._request("GET", "/x"), [{"id": "p1"}])
 
 
 class IdempotencyTests(unittest.TestCase):

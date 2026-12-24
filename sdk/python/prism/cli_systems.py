@@ -236,10 +236,9 @@ def _assembly(client: Any, args: argparse.Namespace) -> int:
         path = Path(args.file)
         return _show_assembly(args, _send_assembly(client, args.system, path.name, path.read_bytes()))
     from .client import PrismError
-    from .solidcraft import SolidCraft, SolidCraftError, find
+    from .solidcraft import SolidCraft, SolidCraftError, cache_folder, find
 
-    cache = Path.home() / ".cache" / "prism" / "cad"
-    cache.mkdir(parents=True, exist_ok=True)
+    cache = cache_folder()
     cad = found = None
     wanted = (args.design,) if args.design else ()
     sent = seen = key = None
@@ -363,14 +362,13 @@ def _link(client: Any, args: argparse.Namespace) -> int:
         return _link_places(client, args)
     from .cad_link import Drawing
     from .client import PrismError
-    from .solidcraft import SolidCraft, SolidCraftError, find
+    from .solidcraft import SolidCraft, SolidCraftError, cache_folder, find
 
     if args.unlink:
         client.delete_harness_cad(args.system, args.harness)
         return 0
     client.keep_connection()
-    cache = Path.home() / ".cache" / "prism" / "cad"
-    cache.mkdir(parents=True, exist_ok=True)
+    cache = cache_folder()
     cad = drawing = None
     # After the first connection only the same design will do, whichever tab is in front.
     wanted = (args.design,) if args.design else ()
@@ -497,9 +495,9 @@ def _model_file(client: Any, url: str, suffix: str) -> Any:
 
 def _link_places(client: Any, args: argparse.Namespace) -> int:
     """Keep where a system's boards and parts sit in step with a design, until interrupted."""
-    from .cad_place import Placement, with_poses
+    from .cad_place import NotYet, Placement, with_poses
     from .client import PrismError
-    from .solidcraft import SolidCraft, SolidCraftError, find
+    from .solidcraft import SolidCraft, SolidCraftError, cache_folder, find
 
     if args.redraw:
         raise SystemExit("--redraw is for a harness")
@@ -507,8 +505,7 @@ def _link_places(client: Any, args: argparse.Namespace) -> int:
         client.delete_system_cad(args.system)
         return 0
     client.keep_connection()
-    cache = Path.home() / ".cache" / "prism" / "cad"
-    cache.mkdir(parents=True, exist_ok=True)
+    cache = cache_folder()
 
     import threading
 
@@ -531,6 +528,8 @@ def _link_places(client: Any, args: argparse.Namespace) -> int:
         except PrismError as failure:
             if failure.status == 404:
                 return None
+            if failure.code == "system_board_file_pending":
+                raise NotYet("waiting for its board and parts to be built") from failure
             raise
         return found if isinstance(found, bytes) else str(found).encode("utf-8")
 
@@ -567,7 +566,7 @@ def _link_places(client: Any, args: argparse.Namespace) -> int:
                         system = updated
                 if system["etag"] != caught_up and not args.read_only and time.monotonic() >= asked:
                     if design.busy():
-                        say(f"Waiting: finish the sketch or bring {name} to the front")
+                        say(f"Waiting: finish the sketch or component, or bring {name} to the front")
                     else:
                         if scene is not None:
                             # Where someone put a thing needs no working out; what follows it comes with the scene.
@@ -578,7 +577,9 @@ def _link_places(client: Any, args: argparse.Namespace) -> int:
                             asked = time.monotonic() + (scene.get("retryAfterSeconds") or 1)
                         for line in design.apply(scene):
                             say(f"{name}: {line}")
-                        caught_up = scene["etag"] if scene["status"] == "ready" else None
+                        if design.waiting:
+                            asked = time.monotonic() + 1
+                        caught_up = scene["etag"] if scene["status"] == "ready" and not design.waiting else None
                         sent = 0.0
                 if args.read_only:
                     # Nothing is put in the design: where its parts are now is what they are compared from.
@@ -589,8 +590,8 @@ def _link_places(client: Any, args: argparse.Namespace) -> int:
                 shapes = args.once or design.settled()
                 if now != revision or shapes:
                     items = design.places(shapes=shapes)
-                    # Naming a new part in the design is itself a change.
-                    revision, sent = cad.revision(design.document), 0.0
+                    # What was changed while it was read, naming a new part included, is read again.
+                    revision, sent = now, 0.0
                 if time.monotonic() - sent >= 3 or not sent:
                     client.put_system_cad(args.system, body={
                         "tool": "solidcraft", "design": {"id": design.design.get("path") or design.document, "name": name},

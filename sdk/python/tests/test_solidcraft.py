@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -13,7 +15,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from prism import Client, cli, solidcraft  # noqa: E402
+from prism import Client, PrismError, cli, solidcraft  # noqa: E402
 
 STAND_IN = '''
 import json, sys
@@ -125,6 +127,105 @@ class SolidCraftTests(unittest.TestCase):
             self.assertEqual(cli.main(["systems", "assembly", "sys_1"]), 0)
         self.assertEqual(sent, [("POST", "sys_1/assemblies?name=Sat.step", b"HEADER;FILE_NAME('','',(''),(''),'','','');ENDSEC;")])
         self.assertEqual(list((self.folder / ".cache" / "prism" / "cad").iterdir()), [])
+
+    def test_only_a_question_is_given_up_on_soon(self) -> None:
+        cad = solidcraft.SolidCraft(self.command())
+        self.addCleanup(cad.close)
+        waits = {}
+        with patch.object(cad, "_ask", lambda _method, params, *, longest: waits.update({params["arguments"].get("id", params["name"]): longest})
+                          or {"content": [{"type": "text", "text": "{}"}]}):
+            for name in ("document.revision", "file.export_step", "file.insert_mesh", "sketch.finish"):
+                cad.command(name, "d2")
+            cad.inspect("d2", sketches=True)
+        self.assertEqual({name for name, longest in waits.items() if longest}, {"file.export_step", "file.insert_mesh", "sketch.finish"})
+
+    def test_a_change_may_take_longer_than_a_question(self) -> None:
+        slow = STAND_IN.replace("    params = ask", "    import time; time.sleep(0.6 if ask['method'] != 'initialize' else 0)\n    params = ask")
+        script = self.folder / "slow.py"
+        script.write_text(f"EXTRA = []\n{slow}")
+        cad = solidcraft.SolidCraft([sys.executable, str(script)], read_timeout=30)
+        self.addCleanup(cad.close)
+        cad._read_timeout = 0.2
+        with self.assertRaisesRegex(solidcraft.SolidCraftError, "timed out"):
+            cad.designs()
+        cad.command("file.export_step", "d2", path=str(self.folder / "x.step"))
+
+    def test_ctrl_c_does_not_reach_solidcraft(self) -> None:
+        cad = solidcraft.SolidCraft(self.command())
+        self.addCleanup(cad.close)
+        self.assertNotEqual(os.getpgid(cad._process.pid), os.getpgid(0))
+
+    def test_designs_kept_between_the_two_are_only_their_owners(self) -> None:
+        folder = self.folder / ".cache" / "prism" / "cad"
+        (folder / "board").mkdir(parents=True)
+        (folder / "out-1").mkdir()
+        folder.chmod(0o755)
+        kept, new = folder / "board" / "Board.kicad_pcb", folder / "design-2.json"
+        left = [folder / "board" / ".half", folder / "design-1.json", folder / "assembly-1.step", folder / "out-1" / "part.glb"]
+        for file in (kept, new, *left):
+            file.write_text("x")
+        for file in (kept, *left):
+            os.utime(file, (time.time() - 90_000,) * 2)
+        with patch.object(Path, "home", lambda: self.folder):
+            self.assertEqual(solidcraft.cache_folder(), folder)
+        self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+        self.assertEqual({f for f in folder.rglob("*") if f.is_file()}, {kept, new})
+
+    def test_an_edit_made_while_the_design_is_read_is_read_too(self) -> None:
+        from test_cad_place import Design, columns, item, scene
+
+        class Edited(Design):
+            revision_now = 1
+
+            def revision(self, _document):
+                return self.revision_now
+
+            def close(self):
+                pass
+
+            def command(self, name, document, /, **params):
+                answer = super().command(name, document, **params)
+                if name == "component.list" and self.revision_now == 1 and "component.create" in self.calls:
+                    self.revision_now = 2
+                    for at in self.occurrences.values():
+                        at["at"] = columns([500, 0, 0]) if at["parent"] == 0 else at["at"]
+                return answer
+
+        sent, waits = [], [NotImplementedError]
+
+        class Server:
+            base_url, token, timeout = "", "", 1
+
+            def keep_connection(self):
+                pass
+
+            def get_system_if_changed(self, _system, etag):
+                return None if etag else {"etag": "e1", "document": {}}
+
+            def get_system_scene(self, _system):
+                return {"status": "ready", "etag": "e1", **scene(item("a"))}
+
+            def get_system_board_file(self, _system, *, at, file):
+                if file == "parts.glb" and waits:
+                    waits.pop()
+                    raise PrismError(409, "system_board_file_pending", "still being made")
+                return b"data"
+
+            def put_system_cad(self, _system, body):
+                sent.append(body)
+                if len(sent) > 5:
+                    raise KeyboardInterrupt
+
+        design = Edited()
+        with (patch.object(solidcraft, "SolidCraft", lambda command: design), patch.object(solidcraft, "find", lambda: "x"),
+              patch.object(Path, "home", lambda: self.folder), patch.object(cli, "Client", Server), patch.object(time, "sleep", lambda _s: None),
+              redirect_stderr(io.StringIO()) as error):
+            self.assertEqual(cli.main(["systems", "link", "sys_1"]), 0)
+        self.assertEqual(sent[-1]["items"][0]["translationMm"], [500, 0, 0])
+        # Its parts were not there yet the first time.
+        self.assertIsNone(sent[0]["caughtUp"])
+        self.assertEqual(sent[-1]["caughtUp"], "e1")
+        self.assertEqual(error.getvalue().count("waiting for its board"), 1)
 
 
 if __name__ == "__main__":

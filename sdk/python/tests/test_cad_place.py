@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from prism.cad_place import Placement, at_origin, axis_angle, pose_of, same, with_poses  # noqa: E402
+from prism.cad_place import NotYet, Placement, at_origin, axis_angle, pose_of, same, with_poses  # noqa: E402
 from prism.solidcraft import SolidCraftError  # noqa: E402
 
 STILL = [0.0, 0.0, 0.0, 1.0]
@@ -51,7 +51,7 @@ class Design:
         if name == "component.list":
             rows = [{"id": k, "component": o["component"], "parent": o["parent"], "transform": o["at"], "grounded": False,
                      "name": f"{self.components[o['component']]['name']}:{k}"} for k, o in self.occurrences.items()]
-            return {"components": [{"id": n, "name": c["name"], "bodies": c["bodies"], "children": [r for r in rows if r["parent"] == n],
+            return {"active": self.into, "components": [{"id": n, "name": c["name"], "bodies": c["bodies"], "children": [r for r in rows if r["parent"] == n],
                                     "occurrences": [r for r in rows if r["component"] == n]} for n, c in self.components.items()]}
         if name == "component.create":
             made = self.add(p["name"])
@@ -225,6 +225,9 @@ class PlacementTests(unittest.TestCase):
         self.assertTrue(self.placement.busy())
         self.cad.sketch, self.cad.active = None, False
         self.assertTrue(self.placement.busy())
+        # What is brought in goes into the component someone has open.
+        self.cad.active, self.cad.into = True, self.cad.add("Bracket")["component"]
+        self.assertTrue(self.placement.busy())
 
     def test_identical_boards_instance_one_component_and_replace_splits_safely(self) -> None:
         self.assertEqual(self.placement.apply(scene(item("a", 0, asset="proj@c1"), item("b", 50, asset="proj@c1"))), ["added A, B"])
@@ -237,6 +240,104 @@ class PlacementTests(unittest.TestCase):
         self.assertNotEqual(after["a"]["component"], after["b"]["component"])
         self.assertEqual(after["a"]["source"], "board:proj@c1")
         self.assertEqual(after["b"]["source"], "board:proj@c2")
+
+    def test_a_board_that_cannot_be_renewed_yet_stays_in(self) -> None:
+        self.placement.apply(scene(item("a"), item("b", 50)))
+        self.drag("b", 99)
+        was, download = self.places(), self.placement._download
+
+        def pending(*_what):
+            raise NotYet("still being made")
+
+        self.placement._download = pending
+        # Only one of the two has a newer version, then both.
+        for newer in (scene(item("a"), item("b", 50, asset="proj@c2")), scene(item("a", asset="proj@c2"), item("b", 50, asset="proj@c2"))):
+            self.placement.apply(newer)
+            self.assertEqual((self.places(), self.placement.waiting), (was, True))
+        self.assertEqual(self.placement.apply(newer), [])
+        self.placement._download = download
+        there = {o["component"] for o in self.cad.occurrences.values() if o["parent"] == 0}
+        self.assertEqual(self.placement.apply(newer), ["added A, B"])
+        # Both go to it where they are, so whatever is joined to them stays.
+        self.assertEqual((self.places(), self.placement.waiting), (was, False))
+        self.assertEqual({o["component"] for o in self.cad.occurrences.values() if o["parent"] == 0}, there)
+
+    def test_a_board_that_leaves_its_twin_goes_where_the_design_has_it(self) -> None:
+        self.placement.apply(scene(item("a"), item("b", 50)))
+        self.drag("b", 99)
+        newer = scene(item("a"), item("b", 50, asset="proj@c2"))
+        self.cad.refuse = "file.insert_gerber"
+        self.assertEqual(self.placement.apply(newer), ["B: no room"])
+        self.assertEqual(self.places()["b"]["translationMm"], [99, 0, 0])
+        self.cad.refuse = None
+        self.assertEqual(self.placement.apply(newer), ["added B"])
+        self.assertEqual({k: p["translationMm"][0] for k, p in self.places().items()}, {"a": 0, "b": 99})
+        self.assertEqual(sum(o["parent"] == 0 for o in self.cad.occurrences.values()), 2)
+
+    def test_twins_in_components_of_their_own_are_both_renewed(self) -> None:
+        self.cad.refuse = "occurrence.copy"
+        self.placement.apply(scene(item("a"), item("b", 50)))
+        self.assertEqual(self.placement.apply(scene(item("a", asset="proj@c2"), item("b", 50, asset="proj@c2"))), ["added A, B"])
+        self.assertEqual({t["source"] for t in self.placement._placed(self.placement._components()).values()}, {"board:proj@c2"})
+
+    def test_a_board_waits_for_its_parts(self) -> None:
+        def pending(kind, what, name):
+            if name == "parts.glb":
+                raise NotYet("still being made")
+            return b"data"
+
+        download, self.placement._download = self.placement._download, pending
+        self.assertEqual(self.placement.apply(scene(item("a"))), ["A: still being made"])
+        self.assertEqual((self.placement.apply(scene(item("a"))), self.placement.waiting), ([], True))
+        self.assertEqual(list(self.cad.components), [0])
+        self.placement._download = download
+        self.assertEqual((self.placement.apply(scene(item("a"))), self.placement.waiting), (["added A"], False))
+        self.assertIn("Parts", {c["name"] for c in self.cad.components.values()})
+
+    def test_a_newer_board_goes_to_its_new_place(self) -> None:
+        self.placement.apply(scene(item("a", 0)))
+        self.assertEqual(self.placement.apply(scene(item("a", 30, asset="proj@c2"))), ["added A", "moved A"])
+        self.assertEqual(self.places()["a"]["translationMm"], [30, 0, 0])
+
+    def test_a_small_turn_counts(self) -> None:
+        self.placement.apply(scene(item("a")))
+        half = math.radians(0.1) / 2
+        self.assertEqual(self.placement.apply(scene(item("a", rotation=[0, 0, math.sin(half), math.cos(half)]))), ["moved A"])
+
+    def stopped(self, act, *, answers):
+        """Stop the link while parts go in, with SolidCraft still there or not."""
+        command = self.cad.command
+
+        def stop(name, document, /, **params):
+            if self.cad.command is not stop or name != "file.insert_mesh":
+                return command(name, document, **params)
+            command(name, document, **params)
+            self.cad.command = command if answers else gone
+            raise KeyboardInterrupt
+
+        def gone(*_args, **_params):
+            raise SolidCraftError("closed")
+
+        self.cad.command = stop
+        with self.assertRaises(KeyboardInterrupt):
+            act()
+        self.cad.command = command
+
+    def test_stopping_the_link_takes_back_what_is_half_in(self) -> None:
+        self.stopped(lambda: self.placement.apply(scene(item("a"))), answers=True)
+        self.assertEqual((self.cad.occurrences, self.cad.into), ({}, 0))
+        self.placement.apply(scene(item("a")))
+        before = set(self.cad.occurrences)
+        self.stopped(lambda: self.placement.apply(scene(item("a", asset="proj@c2"))), answers=True)
+        self.assertEqual(set(self.cad.occurrences), before)
+
+    def test_what_a_cut_off_link_left_half_in_is_not_someones_part(self) -> None:
+        self.stopped(lambda: self.placement.apply(scene(item("a"))), answers=False)
+        self.cad.into = 0
+        again = self.link()
+        self.assertEqual(again.apply(scene(item("a"))), ["A was left half done; delete it in SolidCraft", "added A"])
+        self.assertEqual(again.apply(scene(item("a"))), [])
+        self.assertEqual((set(self.places(again)), self.uploads), ({"a"}, []))
 
 
 class FrameTests(unittest.TestCase):

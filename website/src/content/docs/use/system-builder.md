@@ -126,7 +126,8 @@ To work beside a CAD program, link the system to an open SolidCraft design:
 prism systems link <system>
 ```
 
-Moving a board in one program then moves it in the other. The [command
+Moving a board in Prism then moves it in SolidCraft. A move in SolidCraft shows in the
+**3D** tab for you to accept. The [command
 reference](/KiCAD-Prism/automate/sdk-and-cli/) says how to turn the connection on
 in SolidCraft.
 

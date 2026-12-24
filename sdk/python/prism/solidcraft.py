@@ -23,6 +23,13 @@ CLOSED = ("SolidCraft is not connected. Open it and turn on Preferences > Assist
           "Let AI agents connect")
 
 
+#: What only asks. Anything else may still be done after it is given up on, so it gets as long as the largest design takes.
+_QUESTIONS = {"document.list", "document.revision", "document.inspect", "component.list", "component.metadata", "route.list", "timeline.inspect"}
+_LONGEST_S = 3600.0
+#: How old something half written must be before no link can still be writing it.
+_LEFT_BEHIND_S = 24 * 3600
+
+
 class SolidCraftError(Exception):
     """SolidCraft cannot be reached or refused a read."""
 
@@ -33,6 +40,23 @@ def find() -> str:
     if not found:
         raise SolidCraftError("solidcraft-cli was not found; set SOLIDCRAFT_CLI to its path")
     return found
+
+
+def cache_folder() -> Path:
+    """Where files pass between Prism and SolidCraft. They hold whole designs, so only their owner may read them."""
+    folder = Path.home() / ".cache" / "prism" / "cad"
+    folder.mkdir(parents=True, exist_ok=True)
+    folder.chmod(0o700)
+    # What a link that was cut off left half written.
+    for entry in [*folder.glob("*.json"), *folder.glob("*.step"), *folder.glob("out-*/*"), *folder.glob("*/.*")]:
+        try:
+            if time.time() - entry.stat().st_mtime > _LEFT_BEHIND_S:
+                entry.unlink()
+                if entry.parent != folder:
+                    entry.parent.rmdir()
+        except OSError:
+            continue
+    return folder
 
 
 def _wires(node: Any) -> Iterator[list[dict[str, Any]]]:
@@ -58,7 +82,9 @@ class SolidCraft:
         self._buf = bytearray()
         self._count = 0
         self._process = subprocess.Popen(command or [find(), "mcp", "--compact"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=subprocess.DEVNULL, bufsize=0)
+                                         stderr=subprocess.DEVNULL, bufsize=0,
+                                         # Ctrl-C stops the link, which still has to tidy up through this.
+                                         start_new_session=True)
         self._ask("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                  "clientInfo": {"name": "prism-link", "version": "1"}})
         self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
@@ -75,10 +101,9 @@ class SolidCraft:
         except OSError as failure:
             raise SolidCraftError("SolidCraft closed the connection") from failure
 
-    def _readline(self) -> str:
+    def _readline(self, deadline: float | None) -> str:
         assert self._process.stdout is not None
         stdout = self._process.stdout
-        deadline = time.monotonic() + self._read_timeout if self._read_timeout > 0 else None
         while True:
             nl = self._buf.find(b"\n")
             if nl >= 0:
@@ -105,14 +130,14 @@ class SolidCraft:
                 return ""
             self._buf.extend(chunk)
 
-    def _ask(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    def _ask(self, method: str, params: dict[str, Any], *, longest: float = 0.0) -> dict[str, Any]:
         self._count += 1
         self._send({"jsonrpc": "2.0", "id": self._count, "method": method, "params": params})
-        deadline = time.monotonic() + self._read_timeout if self._read_timeout > 0 else None
+        deadline = time.monotonic() + max(self._read_timeout, longest) if self._read_timeout > 0 else None
         while True:
             if deadline is not None and time.monotonic() >= deadline:
                 raise SolidCraftError("SolidCraft timed out")
-            line = self._readline()
+            line = self._readline(deadline)
             if not line:
                 break
             answer = json.loads(line)
@@ -123,7 +148,8 @@ class SolidCraft:
         raise SolidCraftError("SolidCraft closed the connection")
 
     def _tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        result = self._ask("tools/call", {"name": name, "arguments": arguments})
+        asks = name in ("inspect_design", "measure") or arguments.get("id") in _QUESTIONS
+        result = self._ask("tools/call", {"name": name, "arguments": arguments}, longest=0.0 if asks else _LONGEST_S)
         texts = [part.get("text", "") for part in result.get("content") or []]
         if result.get("isError"):
             raise SolidCraftError(f"{arguments.get('id', name)}: {texts[0] if texts else 'failed'}")

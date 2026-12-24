@@ -23,10 +23,16 @@ from typing import Any, Callable, Iterable, Mapping
 from .solidcraft import SolidCraft, SolidCraftError
 
 SYSTEM, ITEMS, SOURCE, INSIDE = "prism.system", "prism.items", "prism.source", "prism.inside"
+#: The source of a component Prism is still filling.
+UNFINISHED = "unfinished"
 #: How long a design must hold still before its own parts are read again.
 QUIET_S = 1.0
 MAX_CACHE_BYTES = 500 * 1024 * 1024
 Pose = dict[str, Any]
+
+
+class NotYet(SolidCraftError):
+    """Prism is still making a file."""
 
 
 class Placement:
@@ -46,6 +52,12 @@ class Placement:
         self._reported: dict[str, Pose] = {}
         #: What has been in the design since the link began: one deleted there is not put back.
         self._seen: set[str] = set()
+        #: Whether something is not in yet because Prism is still making its files.
+        self.waiting = False
+        #: What stopped things from going in, said once.
+        self._noted: list[str] = []
+        #: What a link that was cut off left unfinished, by name. Someone may have worked in it since, so it stays.
+        self._halves: list[str] = []
         self._shapes: dict[int, tuple[str, str]] = {}
         #: Each component's tags. The open app answers one call a frame, so they are read again only when it is quiet.
         self._tags: dict[int, dict[str, str]] = {}
@@ -56,9 +68,10 @@ class Placement:
         return self.cad.command(name, self.document, **params)
 
     def busy(self) -> bool:
-        """Whether someone is in a sketch or another design, where a change would get in their way."""
+        """Whether someone is in a sketch, a component or another design, where a change would get in their way or land."""
         active = any(d["document_id"] == self.document and d.get("active") for d in self.cad.designs())
-        return not active or self.cad.inspect(self.document, sketches=False).get("active_sketch") is not None
+        return (not active or self.cad.inspect(self.document, sketches=False).get("active_sketch") is not None
+                or bool(self._run("component.list").get("active")))
 
     # -- the design ------------------------------------------------------
 
@@ -69,6 +82,7 @@ class Placement:
         """What sits at the top of the design, by item id. A part met for the first time is given one,
         unless the design may only be read."""
         found: dict[str, dict[str, Any]] = {}
+        self._halves = []
         self._tags = {number: tags for number, tags in self._tags.items() if number in components}
         for number, component in components.items():
             here = [o for o in component["occurrences"] if o.get("parent") == 0]
@@ -81,6 +95,9 @@ class Placement:
                 continue
             ids = json.loads(tags.get(ITEMS) or "{}")
             source = tags.get(SOURCE)
+            if source == UNFINISHED:
+                self._halves.append(component["name"])
+                continue
             bodies = _bodies(components, number) if source is None else []
             if source is None and not bodies:
                 continue
@@ -113,59 +130,53 @@ class Placement:
         """Bring the design up to the system. Says what was done and what was not."""
         placed = self._placed(self._components())
         items = {i["path"]: i for i in scene["items"]}
-        by_source: dict[str, tuple[int, dict[str, str], list[int]]] = {}
+        # Occurrences of one component share its ids.
+        by_source: dict[str, dict[str, Any]] = {}
+        ids: dict[int, dict[str, str]] = {}
         for there in placed.values():
-            if there["source"] is not None and there["source"] not in by_source:
-                by_source[there["source"]] = (there["component"], dict(there["ids"]), list(there["inside"]))
+            there["ids"] = ids.setdefault(there["component"], there["ids"])
+            if there["source"] is not None:
+                by_source.setdefault(there["source"], there)
         self._prefetch_missing(items, placed)
-        said, added, moved = [], [], []
+        self.waiting = False
+        notes = [f"{name} was left half done; delete it in SolidCraft" for name in self._halves]
+        added, moved = [], []
         for path, item in items.items():
             if item["parent"] is not None or item["restricted"]:
                 continue
             pose = {"translationMm": list(item["translationMm"]), "rotation": list(item["rotation"])}
-            before, self._prism[path] = self._prism.get(path), pose
-            there = placed.get(path)
+            before, there, source = self._prism.get(path), placed.get(path), _source(item, items)
             try:
                 if there is None:
-                    if path in self._seen:
-                        continue
-                    source = _source(item, items)
-                    if source is None:
-                        said.append(f"{item['name']} has no model")
-                        continue
-                    if self._try_instance(item, items, source, pose, by_source):
-                        added.append(item["name"])
-                        continue
-                    made_comp, made_occ, inside = self._insert(item, items, source, pose)
-                    by_source[source] = (made_comp, {str(made_occ): item["path"]}, inside)
-                    added.append(item["name"])
-                    continue
-                if there["source"] is not None and there["source"] != (source := _source(item, items)) and source is not None:
-                    shared = len(there["ids"]) > 1
-                    if shared:
-                        self._detach_and_reinsert(item, items, source, pose, there, by_source)
-                    else:
-                        self._replace(item, items, source, there)
-                        by_source[source] = (there["component"], {str(there["occurrence"]): item["path"]}, list(there["inside"]))
-                    added.append(item["name"])
-                    continue
-                # Where the two differed before the link began, the design is only reported.
-                if before is None or same(before, pose) or same(pose, there["pose"]):
-                    continue
-                # Accepted from the design, which has moved on since.
-                if same(pose, self._reported.get(path)):
-                    continue
-                self._move(there["occurrence"], pose)
-                moved.append(item["name"])
+                    if path not in self._seen:
+                        if source is None:
+                            notes.append(f"{item['name']} has no model")
+                        else:
+                            placed[path] = self._put(item, items, source, pose, by_source)
+                            added.append(item["name"])
+                else:
+                    if there["source"] is not None and source is not None and there["source"] != source:
+                        added += self._renew(item, items, source, placed, by_source)
+                        there = placed[path]
+                    # Where the two differed before the link began, the design is only reported. A place accepted
+                    # from the design, which has moved on since, is left too.
+                    if before is not None and not any(same(pose, p) for p in (before, there["pose"], self._reported.get(path))):
+                        self._move(there["occurrence"], pose)
+                        moved.append(item["name"])
+                self._prism[path] = pose
+            except NotYet as failure:
+                self.waiting = True
+                notes.append(f"{item['name']}: {failure}")
             except SolidCraftError as failure:
-                self._prism[path] = before or pose
-                said.append(f"{item['name']}: {failure}")
+                self._prism.setdefault(path, pose)
+                notes.append(f"{item['name']}: {failure}")
         gone = [t["name"] for i, t in placed.items() if t["source"] is not None and i not in items]
         self._seen |= placed.keys()
-        for what, names in (("added", added), ("moved", moved), ("no longer in Prism:", gone)):
-            if names:
-                said.append(f"{what} {', '.join(names)}")
-        return said
+        if gone:
+            notes.append(f"no longer in Prism: {', '.join(gone)}")
+        said = [note for note in notes if note not in self._noted]
+        self._noted = notes
+        return said + [f"{what} {', '.join(names)}" for what, names in (("added", added), ("moved", moved)) if names]
 
     def _prefetch_missing(self, items: Mapping[str, Mapping[str, Any]], placed: Mapping[str, Any]) -> None:
         jobs: dict[Path, tuple[str, str, str]] = {}
@@ -196,75 +207,128 @@ class Placement:
                 if data is not None:
                     self._write_cache(path, data)
 
-    def _try_instance(self, item: Mapping[str, Any], items: Mapping[str, Any], source: str, pose: Pose,
-                      by_source: dict[str, tuple[int, dict[str, str], list[int]]]) -> bool:
-        if source not in by_source or not (item.get("model") or item.get("asset")):
-            return False
-        if any(i["parent"] == item["path"] for i in items.values()):
-            return False
-        comp_id, ids, inside = by_source[source]
-        try:
-            copied = self._run("occurrence.copy", component=comp_id)
-        except SolidCraftError:
-            return False
-        occ_id = copied.get("occurrence")
-        if not isinstance(occ_id, int):
-            return False
-        self._move(occ_id, pose)
-        ids[str(occ_id)] = item["path"]
-        self._tag(comp_id, ids, source, inside)
+    def _put(self, item: Mapping[str, Any], items: Mapping[str, Any], source: str, pose: Pose,
+             by_source: dict[str, dict[str, Any]]) -> dict[str, Any]:
+        """Put an item in: another occurrence of what is there already, else a component of its own."""
+        made = self._try_instance(item, items, source, pose, by_source) or self._insert(item, items, source, pose)
+        by_source[source] = made
         self._seen.add(item["path"])
-        return True
+        return made
 
-    def _detach_and_reinsert(self, item: Mapping[str, Any], items: Mapping[str, Any], source: str, pose: Pose,
-                             there: Mapping[str, Any],
-                             by_source: dict[str, tuple[int, dict[str, str], list[int]]]) -> None:
-        comp_id, occ_key = there["component"], str(there["occurrence"])
-        remaining = {k: v for k, v in there["ids"].items() if k != occ_key}
-        self._tag(comp_id, remaining, there["source"], there["inside"])
-        if there["source"] in by_source and by_source[there["source"]][0] == comp_id:
-            by_source[there["source"]] = (comp_id, remaining, there["inside"])
+    def _try_instance(self, item: Mapping[str, Any], items: Mapping[str, Any], source: str, pose: Pose,
+                      by_source: Mapping[str, dict[str, Any]]) -> dict[str, Any] | None:
+        if source not in by_source or not (item.get("model") or item.get("asset")):
+            return None
+        if any(i["parent"] == item["path"] for i in items.values()):
+            return None
+        there = by_source[source]
         try:
-            self._run("occurrence.delete", occurrence=there["occurrence"])
+            occurrence = self._run("occurrence.copy", component=there["component"]).get("occurrence")
+        except SolidCraftError:
+            return None
+        if not isinstance(occurrence, int):
+            return None
+        try:
+            self._move(occurrence, pose)
+            self._tag(there["component"], {**there["ids"], str(occurrence): item["path"]}, source, there["inside"])
+        except BaseException:
+            self._undo("occurrence.delete", occurrence=occurrence)
+            raise
+        there["ids"][str(occurrence)] = item["path"]
+        return {**there, "occurrence": occurrence, "pose": pose, "name": item["name"]}
+
+    def _renew(self, item: Mapping[str, Any], items: Mapping[str, Any], source: str, placed: dict[str, dict[str, Any]],
+               by_source: dict[str, dict[str, Any]]) -> list[str]:
+        """Show another version of an item, where the design has it. Says what has it now.
+
+        Joints hold on to an occurrence, so it is kept, unless others that share the component stay as they are.
+        """
+        path = item["path"]
+        there = placed[path]
+        alike = [p for p, t in placed.items() if t["component"] == there["component"]]
+        if all(p in items and _source(items[p], items) == source for p in alike):
+            inside = self._replace(item, items, source, there)
+            if by_source.get(there["source"], {}).get("component") == there["component"]:
+                del by_source[there["source"]]
+            for p in alike:
+                placed[p] = {**placed[p], "source": source, "inside": inside}
+            by_source[source] = placed[path]
+            return [items[p]["name"] for p in alike]
+        # The new one is in before the old one goes.
+        placed[path] = self._put(item, items, source, there["pose"], by_source)
+        del there["ids"][str(there["occurrence"])]
+        self._tag(there["component"], there["ids"], there["source"], there["inside"])
+        self._run("occurrence.delete", occurrence=there["occurrence"])
+        return [item["name"]]
+
+    def _undo(self, name: str, /, **params: Any) -> None:
+        """Take back part of a change that failed, if SolidCraft still answers."""
+        try:
+            self._run(name, **params)
         except SolidCraftError:
             pass
-        if not self._try_instance(item, items, source, pose, by_source):
-            made_comp, made_occ, inside = self._insert(item, items, source, pose)
-            by_source[source] = (made_comp, {str(made_occ): item["path"]}, inside)
 
     def _move(self, occurrence: int, pose: Pose) -> None:
         axis, angle = axis_angle(pose["rotation"])
         self._run("occurrence.move", occurrence=occurrence, move_grounded=True,
                   to={"position": pose["translationMm"], **({"axis": axis, "angle": angle} if angle else {})})
 
-    def _insert(self, item: Mapping[str, Any], items: Mapping[str, Any], source: str, pose: Pose) -> tuple[int, int, list[int]]:
+    def _insert(self, item: Mapping[str, Any], items: Mapping[str, Any], source: str, pose: Pose) -> dict[str, Any]:
+        self._fetch(item, items)
         made = None
         try:
             made = self._run("component.create", name=item["name"], grounded=False, activate=True)
+            # If the link is cut off now, this is not to be taken for someone's own part.
+            self._tag(made["component"], {}, UNFINISHED)
             inside = self._fill(item, items, made["component"])
             self._run("component.activate", component=0)
             self._move(made["occurrence"], pose)
-            self._tag(made["component"], {str(made["occurrence"]): item["path"]}, source, inside)
-        except Exception:
+            ids = {str(made["occurrence"]): item["path"]}
+            self._tag(made["component"], ids, source, inside)
+        except BaseException:
             # Half a board is worse than none, and this one is Prism's own.
-            self._run("component.activate", component=0)
+            self._undo("component.activate", component=0)
             if made is not None:
-                self._run("component.delete", component=made["component"])
+                self._undo("component.delete", component=made["component"])
             raise
-        self._seen.add(item["path"])
-        return int(made["component"]), int(made["occurrence"]), inside
+        return {**made, "source": source, "ids": ids, "inside": inside, "pose": pose, "name": item["name"], "bodies": []}
 
-    def _replace(self, item: Mapping[str, Any], items: Mapping[str, Any], source: str, there: Mapping[str, Any]) -> None:
+    def _replace(self, item: Mapping[str, Any], items: Mapping[str, Any], source: str, there: Mapping[str, Any]) -> list[int]:
         """Put another version inside the same component, so that joints to its frame stay."""
-        old = self._components().keys() & set(there["inside"])
-        self._run("component.activate", component=there["component"])
+        self._fetch(item, items)
+        number = there["component"]
+
+        def held() -> set[int]:
+            return {c["component"] for c in self._components()[number]["children"]}
+
+        before = held()
+        self._run("component.activate", component=number)
         try:
-            inside = self._fill(item, items, there["component"])
-        finally:
-            self._run("component.activate", component=0)
-        for component in old:
+            inside = self._fill(item, items, number)
+        except BaseException:
+            self._undo("component.activate", component=0)
+            try:
+                for component in held() - before:
+                    self._undo("component.delete", component=component)
+            except SolidCraftError:
+                pass
+            raise
+        self._run("component.activate", component=0)
+        # Noted first: cut off here, the old version is left beside the new one, and is not filled in again.
+        self._tag(number, there["ids"], source, inside)
+        for component in self._components().keys() & set(there["inside"]):
             self._run("component.delete", component=component)
-        self._tag(there["component"], {str(there["occurrence"]): item["path"]}, source, inside)
+        return inside
+
+    def _fetch(self, item: Mapping[str, Any], items: Mapping[str, Any]) -> None:
+        """Have every file of an item before the design is touched. Refused while Prism is still making one."""
+        if item["model"]:
+            self._file("model", item["model"]["url"], item["model"]["kind"], item["model"]["key"])
+        elif item["asset"]:
+            for name in ("board.kicad_pcb", "parts.glb"):
+                self._file("board", item["path"], name, item["asset"])
+        for child in (i for i in items.values() if i["parent"] == item["path"] and not i["restricted"]):
+            self._fetch(child, items)
 
     def _fill(self, item: Mapping[str, Any], items: Mapping[str, Any], component: int) -> list[int]:
         """Bring the item's shape into its component, which is the active one. Answers the components that hold it."""
@@ -409,11 +473,11 @@ def _source(item: Mapping[str, Any], items: Mapping[str, Any]) -> str | None:
 
 
 def same(a: Mapping[str, Any] | None, b: Mapping[str, Any] | None) -> bool:
-    """Whether two poses are the same, to a hundredth of a millimetre."""
+    """Whether two poses are the same, to a hundredth of a millimetre and two of a degree."""
     if a is None or b is None:
         return False
     near = all(abs(p - q) <= 0.01 for p, q in zip(a["translationMm"], b["translationMm"]))
-    return near and 1 - abs(sum(p * q for p, q in zip(a["rotation"], b["rotation"]))) <= 1e-5
+    return near and 1 - abs(sum(p * q for p, q in zip(a["rotation"], b["rotation"]))) <= 1e-8
 
 
 def with_poses(scene: Mapping[str, Any], poses: Mapping[str, Any]) -> dict[str, Any]:

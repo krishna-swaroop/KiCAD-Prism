@@ -189,7 +189,7 @@ class DrawingTests(unittest.TestCase):
         self.cad.refuse = "sketch.spline3d"
         with self.assertRaises(SolidCraftError):
             self.drawing.draw(view(("b1", "c1", "c2")), {})
-        self.assertEqual((self.cad.calls[-1], self.cad.notes), ("sketch.cancel", {}))
+        self.assertEqual((self.cad.calls[-2], self.cad.notes), ("sketch.cancel", {KEY: {}}))
 
     def test_it_waits_while_someone_is_drawing_or_elsewhere(self) -> None:
         self.assertFalse(self.drawing.busy())
@@ -327,7 +327,66 @@ class SeatTests(unittest.TestCase):
         self.cad.refuse = "sketch.move3d"
         with self.assertRaises(SolidCraftError):
             self.drawing.follow(self.see({**self.AT, "c1": [0, 0, 5]}), {})
-        self.assertEqual((self.cad.calls[-1], self.cad.notes), ("sketch.cancel", noted))
+        self.assertEqual((self.cad.calls[-2], self.cad.notes), ("sketch.cancel", noted))
+
+    def cut_off(self, name, act, failure=SolidCraftError):
+        """Do something whose connection is lost once SolidCraft has done ``name``, and link again."""
+        command = self.cad.command
+
+        def lost(called, document, /, **params):
+            answer = command(called, document, **params)
+            if called == name:
+                self.cad.command = gone
+                raise failure("lost")
+            return answer
+
+        def gone(*_args, **_params):
+            raise SolidCraftError("closed")
+
+        self.cad.command = lost
+        with self.assertRaises(failure):
+            act()
+        self.cad.command = command
+        self.drawing = Drawing(self.cad, {"document_id": "d1", "name": "Sat"}, "sys_1", "h1", cache=Path("."))
+
+    def test_a_move_that_was_never_noted_is_not_taken_for_a_length(self) -> None:
+        self.drawing.draw(self.see(), {})
+        moved = self.see({**self.AT, "c1": [30, 0, 60]})
+        self.cut_off("sketch.finish", lambda: self.drawing.follow(moved, {}))
+        self.assertEqual(self.drawing.routes(), [])
+        self.assertEqual(self.drawing.draw(moved, {}), [])
+        self.assertNotIn("doing", self.cad.notes[KEY]["sys_1/h1"])
+        # It follows its connector still, and someone's own change to it counts.
+        self.assertEqual(self.drawing.draw(self.see({**self.AT, "c1": [90, 0, 60]}), {}), ["moved the ends of Main at c1 J1"])
+        w1, w2, _ = self.cad.wires
+        self.assertEqual((self.cad.points[w1][0], self.drawing.routes()), ([90, 0, 70], []))
+        self.cad.command("sketch.move3d", "d1", wire=w2, index=2, to=[7, 8, 9])
+        self.cad.wires[w2]["end"] = [250, 0, 0]
+        self.assertEqual([r["name"] for r in self.drawing.routes()], ["h1/b2"])
+
+    def test_a_shape_given_after_the_link_was_cut_off_is_never_drawn_over(self) -> None:
+        self.drawing.draw(self.see(), {})
+        moved = self.see({**self.AT, "c1": [30, 0, 60]})
+        self.cut_off("sketch.finish", lambda: self.drawing.follow(moved, {}))
+        w1 = next(iter(self.cad.wires))
+        self.cad.command("sketch.move3d", "d1", wire=w1, index=2, to=[7, 8, 9])
+        self.drawing.draw(moved, {})
+        self.drawing.draw(self.see({**self.AT, "c1": [90, 0, 60]}), {})
+        self.assertEqual((self.cad.points[w1][0], self.cad.points[w1][2]), ([90, 0, 70], [7, 8, 9]))
+
+    def test_a_drawing_that_was_never_noted_is_found_again(self) -> None:
+        self.cut_off("sketch.finish", lambda: self.drawing.draw(self.see(), {}))
+        self.assertEqual(self.drawing.draw(self.see(), {}), ["sized B3"])
+        self.assertEqual((self.cad.calls.count("sketch.create3d"), len(self.cad.wires), self.drawing.routes()), (1, 3, []))
+
+    def test_stopping_the_link_while_it_draws_stops_it(self) -> None:
+        self.cut_off("sketch.spline3d", lambda: self.drawing.draw(self.see(), {}), KeyboardInterrupt)
+
+    def test_someones_open_sketch_is_not_cancelled(self) -> None:
+        self.cad.refuse = "sketch.create3d"
+        with self.assertRaises(SolidCraftError):
+            self.drawing.draw(self.see(), {})
+        self.assertNotIn("sketch.cancel", self.cad.calls)
 
 
 if __name__ == "__main__":

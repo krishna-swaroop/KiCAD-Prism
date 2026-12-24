@@ -228,10 +228,11 @@ class Client(GeneratedClient):
         if method.upper() not in ("GET", "HEAD", "OPTIONS") and not is_cad_heartbeat:
             headers["Idempotency-Key"] = str(uuid.uuid4())
 
-        status, _response_headers, response_body = self._transport(
+        status, response_headers, response_body = self._transport(
             method.upper(), url, headers, payload
         )
-        decoded = _decode(response_body)
+        # A given transport may hand the body over as sent.
+        decoded = _decode(_maybe_gunzip(response_headers, response_body))
         if status >= 400:
             detail, code = _error_parts(decoded, status)
             raise PrismError(status, code, detail)
