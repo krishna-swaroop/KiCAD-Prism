@@ -274,3 +274,9 @@ export function runAllText(result: RunAllResult): string {
     if (skipped.length) parts.push(`${skipped.length} skipped`);
     return `${parts.join(", ")}.`;
 }
+
+/** By run, what has changed since it answered; only the runs that no longer answer for the setup. */
+export function outdatedRuns(report: SignoffReport | null): Map<string, string[]> {
+    const stale = (report?.analyses ?? []).filter((item) => item.state === "stale" && item.run_id);
+    return new Map(stale.map((item) => [item.run_id!, item.changed]));
+}

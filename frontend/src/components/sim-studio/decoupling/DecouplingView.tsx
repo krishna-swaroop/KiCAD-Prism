@@ -40,7 +40,7 @@ interface Picked { analysis: string; load: string | null }
 
 /** Which of a rail's capacitors matter, what to change, and the smallest set that meets the loads' targets. */
 export function DecouplingView(props: SuiteViewProps) {
-    const { projectId, setupId, setup, runs, revision, canMutate, running, rail, onRail, onRun, onRefresh, report, onFact } = props;
+    const { projectId, setupId, setup, runs, outdated, canMutate, running, rail, onRail, onRun, onRefresh, report, onFact } = props;
     const impedance = piAnalyses(setup);
     const analyses = setup.analyses.filter((item): item is DecouplingAnalysis => item.kind === "decoupling");
     const rows = useAnalysisRows<DecouplingAnalysis, DecouplingResult>(projectId, setupId, analyses, runs);
@@ -79,7 +79,7 @@ export function DecouplingView(props: SuiteViewProps) {
     return (
         <div className="flex min-h-0 flex-1">
             <div className="flex min-w-0 flex-1 flex-col">
-                <RunBar title={title} shown={row.shown} revision={revision} busy={running || isBusy(row.run)} canRun={canMutate} onRun={() => void onRun(row.analysis.id)} />
+                <RunBar title={title} shown={row.shown} outdated={outdated} busy={running || isBusy(row.run)} canRun={canMutate} onRun={() => void onRun(row.analysis.id)} />
                 <NoRunYet run={row.run} facts={subject?.status === "blocked" ? gapsFor(report, "decoupling", nodes) : []}
                     reason={subject?.status === "off" ? subject.reason : null} onFact={onFact} />
             </div>
@@ -94,7 +94,7 @@ const Side = ({ children }: { children: React.ReactNode }) => (
     </ResizablePanel>
 );
 
-function RailResult({ projectId, setup, revision, commit, canMutate, visible, report, running, onFact, onRun, onSetup, row, title, load, list }: SuiteViewProps & {
+function RailResult({ projectId, setup, outdated, commit, canMutate, visible, report, running, onFact, onRun, onSetup, row, title, load, list }: SuiteViewProps & {
     row: Row; title: string; load: PiLoadSummary | null; list: React.ReactNode;
 }) {
     const result = row.result!;
@@ -163,7 +163,7 @@ function RailResult({ projectId, setup, revision, commit, canMutate, visible, re
     return (
         <div className="flex min-h-0 flex-1">
             <div className="flex min-w-0 flex-1 flex-col">
-                <RunBar title={load ? <>{title} at <span className="font-mono">{load.part}</span></> : title} shown={run} revision={revision} busy={busy} canRun={canMutate} onRun={() => void onRun(row.analysis.id)}>
+                <RunBar title={load ? <>{title} at <span className="font-mono">{load.part}</span></> : title} shown={run} outdated={outdated} busy={busy} canRun={canMutate} onRun={() => void onRun(row.analysis.id)}>
                     {load && <VerdictBadge verdict={load.verdict ?? "unjudged"} />}
                 </RunBar>
                 {row.run?.status === "failed" && <div className="p-2"><RunFailure run={row.run} /></div>}

@@ -37,7 +37,7 @@ const TITLE = "Converter layout";
 
 /** How tight each switching converter's hot loop is, which capacitor carries it, and what change helps most. */
 export function ConverterLayoutView(props: SuiteViewProps) {
-    const { projectId, setupId, setup, runs, revision, canMutate, running, onRun, onRefresh, report, onFact } = props;
+    const { projectId, setupId, setup, runs, outdated, canMutate, running, onRun, onRefresh, report, onFact } = props;
     const rows = useAnalysisRows<LoopInductanceAnalysis, LoopResult>(projectId, setupId, setup.analyses.filter((item): item is LoopInductanceAnalysis => item.kind === "loop-inductance"), runs);
     const row = rows[0] ?? null;
     const question = report?.questions.find((item) => item.question === QUESTION);
@@ -52,14 +52,14 @@ export function ConverterLayoutView(props: SuiteViewProps) {
     }
     return (
         <div className="flex min-w-0 flex-1 flex-col">
-            <RunBar title={TITLE} shown={null} revision={revision} busy={running || isBusy(row?.run)} canRun={canMutate && !!row} onRun={() => { if (row) void onRun(row.analysis.id); }} />
+            <RunBar title={TITLE} shown={null} outdated={outdated} busy={running || isBusy(row?.run)} canRun={canMutate && !!row} onRun={() => { if (row) void onRun(row.analysis.id); }} />
             <NoRunYet run={row?.run ?? null} facts={blockers} reason={question?.subjects.find((item) => item.status === "off")?.reason} onFact={onFact} />
         </div>
     );
 }
 
 function LoopsResult(props: SuiteViewProps & { row: Row }) {
-    const { projectId, setup, revision, canMutate, report, running, onFact, onRun, row } = props;
+    const { projectId, setup, outdated, canMutate, report, running, onFact, onRun, row } = props;
     const result = row.result!;
     const run = row.shown!;
     const ran = useRunSetup(projectId, run) ?? setup;
@@ -86,7 +86,7 @@ function LoopsResult(props: SuiteViewProps & { row: Row }) {
     return (
         <div className="flex min-h-0 min-w-0 flex-1">
             <div className="flex min-w-0 flex-1 flex-col">
-                <RunBar title={shown?.name ?? TITLE} shown={run} revision={revision} busy={running || isBusy(row.run)} canRun={canMutate} onRun={() => void onRun(row.analysis.id)} />
+                <RunBar title={shown?.name ?? TITLE} shown={run} outdated={outdated} busy={running || isBusy(row.run)} canRun={canMutate} onRun={() => void onRun(row.analysis.id)} />
                 {row.run?.status === "failed" && <div className="p-2"><RunFailure run={row.run} /></div>}
                 {shown && (
                     <div className="w-full max-w-xl space-y-3 p-4 text-xs">
@@ -131,7 +131,7 @@ function useFrame(viewer: PrismSemanticViewerElement | null, ready: boolean, rou
     }, [ready, route, viewer]);
 }
 
-function LoopPane({ projectId, commit, revision, running, canMutate, visible, report, onFact, onRun, row, result, ran, shown, loop, list }: SuiteViewProps & {
+function LoopPane({ projectId, commit, outdated, running, canMutate, visible, report, onFact, onRun, row, result, ran, shown, loop, list }: SuiteViewProps & {
     list: ReactNode; row: Row; result: LoopResult; ran: SimSetup; shown: LoopRow; loop: ConverterLoop;
 }) {
     const run = row.shown!;
@@ -184,7 +184,7 @@ function LoopPane({ projectId, commit, revision, running, canMutate, visible, re
     return (
         <div className="flex min-h-0 min-w-0 flex-1">
             <div className="flex min-w-0 flex-1 flex-col">
-                <RunBar title={<>Hot loop of <span className="font-mono">{shown.name}</span></>} shown={run} revision={revision} busy={running || isBusy(row.run)} canRun={canMutate} onRun={() => void onRun(row.analysis.id)}>
+                <RunBar title={<>Hot loop of <span className="font-mono">{shown.name}</span></>} shown={run} outdated={outdated} busy={running || isBusy(row.run)} canRun={canMutate} onRun={() => void onRun(row.analysis.id)}>
                     {loop.verdict && loop.verdict !== "unjudged" && <VerdictBadge verdict={loop.verdict} />}
                 </RunBar>
                 {row.run?.status === "failed" && <div className="p-2"><RunFailure run={row.run} /></div>}

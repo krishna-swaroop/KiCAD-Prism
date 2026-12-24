@@ -13,8 +13,8 @@ export interface SuiteViewProps {
     projectId: string;
     setupId: string;
     setup: SimSetup;
-    /** The setup's saved revision; a result of an older one says so. */
-    revision: number;
+    /** By run, what changed since; only runs whose answer that puts in doubt. */
+    outdated: ReadonlyMap<string, string[]>;
     runs: SimRun[];
     commit: string | undefined;
     canMutate: boolean;
@@ -33,24 +33,23 @@ export interface SuiteViewProps {
     onImpedance: (analysisId: string, hz: number) => void;
 }
 
-/** A view's bar: what is shown, its controls, the revision it was run on when the setup has moved on, and Run. */
-export function RunBar({ title, children, shown, revision, busy, canRun, onRun }: {
+/** A view's bar: what is shown, its controls, what has changed since when that matters, and Run. */
+export function RunBar({ title, children, shown, outdated, busy, canRun, onRun }: {
     title: ReactNode;
     children?: ReactNode;
     shown: SimRun | null;
-    revision: number;
+    outdated: SuiteViewProps["outdated"];
     busy: boolean;
     canRun: boolean;
     onRun: () => void;
 }) {
+    const changed = shown && outdated.get(shown.run_id);
     return (
         <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-1 text-xs">
             <span className="font-semibold">{title}</span>
             {children}
             <span className="ml-auto" />
-            {shown && shown.setup_revision < revision && (
-                <span className="text-warning" title={`The setup is at rev ${revision}`}>Result of rev {shown.setup_revision}</span>
-            )}
+            {changed && <span className="text-warning" title={changed.length ? `Changed since: ${changed.join(", ")}` : undefined}>Out of date</span>}
             <Button size="xs" disabled={!canRun || busy} onClick={onRun}>
                 {busy ? <Loader2 className="size-3 animate-spin" aria-hidden /> : <Play className="size-3" aria-hidden />} Run
             </Button>

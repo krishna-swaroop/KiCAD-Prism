@@ -20,7 +20,7 @@ import type { PrismSemanticIndex } from "@/types/prism-selection";
 import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 import { runAll } from "../signoff/signoff-api";
-import { checksByNode, elementOfFact, elementOfPart, runAllText, targetOf, type RunAllResult, type SignoffAssumption, type SignoffCheck, type SignoffFinding } from "../signoff/signoff-model";
+import { checksByNode, elementOfFact, elementOfPart, outdatedRuns, runAllText, targetOf, type RunAllResult, type SignoffAssumption, type SignoffCheck, type SignoffFinding } from "../signoff/signoff-model";
 import { useSignoff } from "../signoff/use-signoff";
 import { useLatest } from "../use-latest";
 import * as api from "../api";
@@ -363,7 +363,8 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
     const gaps = useMemo(() => gapsByNode(report), [report]);
     const missing = useMemo(() => missingKeys(report), [report]);
 
-    const signoff = useSignoff(projectId, record?.setup_id ?? null, record?.revision, boardCommit, allSetupRuns, active && tab === "setup");
+    const signoff = useSignoff(projectId, record?.setup_id ?? null, record?.revision, boardCommit, allSetupRuns, active);
+    const outdated = useMemo(() => outdatedRuns(signoff.report), [signoff.report]);
     const signoffChecks = useMemo(() => checksByNode(signoff.report), [signoff.report]);
 
     /** Open the field that holds a missing fact, or put the element it needs on the canvas. */
@@ -550,14 +551,14 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                 </FactProvider>
                 )}
                 {tab === "impedance" && record && (
-                    <ImpedanceView projectId={projectId} setupId={record.setup_id} setup={record.setup} revision={record.revision} runs={allSetupRuns} commit={boardCommit}
+                    <ImpedanceView projectId={projectId} setupId={record.setup_id} setup={record.setup} outdated={outdated} runs={allSetupRuns} commit={boardCommit}
                         canMutate={canMutate} visible={active} onRefresh={refreshImpedance} onRun={runAnalysis}
                         running={submitting} rail={piRail} onRail={showRail} frequency={piHz} onFrequency={setPiHz} report={report} onFact={openFact} onElement={(node) => { onTabChange("setup"); selectNodes([node]); }} />
                 )}
                 {(tab === "decoupling" || tab === "droop" || tab === "thermal" || tab === "converter-layout") && record && (() => {
                     const View = SUITE_VIEWS[tab];
                     return (
-                        <View projectId={projectId} setupId={record.setup_id} setup={record.setup} revision={record.revision} runs={allSetupRuns} commit={boardCommit}
+                        <View projectId={projectId} setupId={record.setup_id} setup={record.setup} outdated={outdated} runs={allSetupRuns} commit={boardCommit}
                             canMutate={canMutate} visible={active} report={report} onFact={openFact} onSetup={editSetup} onRefresh={refreshImpedance}
                             onRun={runAnalysis} running={submitting} rail={piRail} onRail={showRail}
                             onImpedance={(analysisId, hz) => { setPiRail(analysisId); setPiHz(hz); onTabChange("impedance"); }} />

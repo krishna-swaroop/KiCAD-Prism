@@ -29,8 +29,8 @@ export type PiViewProps = {
     projectId: string;
     setupId: string;
     setup: SimSetup;
-    /** The setup's saved revision; a result of an older one says so. */
-    revision: number;
+    /** By run, what changed since; only runs whose answer that puts in doubt. */
+    outdated: ReadonlyMap<string, string[]>;
     runs: SimRun[];
     commit: string | undefined;
     canMutate: boolean;
@@ -57,7 +57,7 @@ type Compared = (typeof COMPARED)[number][0];
 
 /** Each rail's impedance at its loads against their targets, the peaks in it, and the board at one frequency. */
 export function ImpedanceView(props: PiViewProps) {
-    const { projectId, setupId, setup, revision, runs, commit, canMutate, visible, onRefresh, onRun, running, onElement, rail, onRail, frequency, onFrequency, report, onFact } = props;
+    const { projectId, setupId, setup, outdated, runs, commit, canMutate, visible, onRefresh, onRun, running, onElement, rail, onRail, frequency, onFrequency, report, onFact } = props;
     const rows = useAnalysisRows<PiAcAnalysis, PiResult>(projectId, setupId, piAnalyses(setup), runs);
     const row = rows.find((item) => item.analysis.id === rail) ?? rows.find((item) => item.result?.summary.loads.some(hasMargin)) ?? rows[0] ?? null;
     const [loadId, setLoadId] = useState<string | null>(null);
@@ -94,7 +94,7 @@ export function ImpedanceView(props: PiViewProps) {
     return (
         <div className="flex min-h-0 flex-1">
             <div className="flex min-w-0 flex-1 flex-col">
-                <RunBar title={<>{railName(setup, row.analysis)} at <span className="font-mono">{load.part}</span></>} shown={row.shown} revision={revision}
+                <RunBar title={<>{railName(setup, row.analysis)} at <span className="font-mono">{load.part}</span></>} shown={row.shown} outdated={outdated}
                     busy={running || isBusy(row.run)} canRun={canMutate} onRun={() => void onRun(row.analysis.id)}>
                     {result && <VerdictBadge verdict={judged?.verdict ?? "unjudged"} />}
                     {others.map(({ key, name }) => {

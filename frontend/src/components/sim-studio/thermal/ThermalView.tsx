@@ -36,7 +36,7 @@ type Mode = "settled" | "time";
 
 /** How hot the parts and the board get, against what each may take, and where on the board. */
 export function ThermalView(props: SuiteViewProps) {
-    const { projectId, setupId, setup, runs, revision, canMutate, running, onRun, onRefresh, report, onFact } = props;
+    const { projectId, setupId, setup, runs, outdated, canMutate, running, onRun, onRefresh, report, onFact } = props;
     const rows = useAnalysisRows<ThermalAnalysis, ThermalResult>(projectId, setupId, setup.analyses.filter((item): item is ThermalAnalysis => item.kind === "thermal"), runs);
     const row = rows[0] ?? null;
     if (!row) {
@@ -52,13 +52,13 @@ export function ThermalView(props: SuiteViewProps) {
         .filter((fact) => fact.needed_for.some((item) => item.question === "thermal" && item.need === "answer")) : [];
     return (
         <div className="flex min-w-0 flex-1 flex-col">
-            <RunBar title="Thermal" shown={null} revision={revision} busy={running || isBusy(row.run)} canRun={canMutate} onRun={() => void onRun(row.analysis.id)} />
+            <RunBar title="Thermal" shown={null} outdated={outdated} busy={running || isBusy(row.run)} canRun={canMutate} onRun={() => void onRun(row.analysis.id)} />
             <NoRunYet run={row.run} facts={blockers} onFact={onFact} />
         </div>
     );
 }
 
-function BoardResult({ projectId, revision, commit, canMutate, visible, report, running, onFact, onRun, row }: SuiteViewProps & { row: Row }) {
+function BoardResult({ projectId, outdated, commit, canMutate, visible, report, running, onFact, onRun, row }: SuiteViewProps & { row: Row }) {
     const result = row.result!;
     const run = row.shown!;
     const { summary } = result;
@@ -105,7 +105,7 @@ function BoardResult({ projectId, revision, commit, canMutate, visible, report, 
     return (
         <div className="flex min-h-0 flex-1">
             <div className="flex min-w-0 flex-1 flex-col">
-                <RunBar title="Thermal" shown={run} revision={revision} busy={running || isBusy(row.run)} canRun={canMutate} onRun={() => void onRun(row.analysis.id)}>
+                <RunBar title="Thermal" shown={run} outdated={outdated} busy={running || isBusy(row.run)} canRun={canMutate} onRun={() => void onRun(row.analysis.id)}>
                     {over && (
                         <div className={SEGMENT_GROUP} role="group" aria-label="Temperatures">
                             {([["settled", "Settled"], ["time", "Over time"]] as const).map(([id, label]) => (

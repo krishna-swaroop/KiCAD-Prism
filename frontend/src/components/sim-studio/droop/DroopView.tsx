@@ -29,7 +29,7 @@ const WaveChart = lazy(() => import("./wave-chart").then((module) => ({ default:
 
 /** What a rail's voltage does when its loads step and fall back: the swing at each load against its limit, the waveforms, and the resonances behind it. */
 export function DroopView(props: SuiteViewProps) {
-    const { projectId, setupId, setup, runs, revision, canMutate, running, rail, onRail, onRun, onRefresh, report, onFact, onImpedance } = props;
+    const { projectId, setupId, setup, runs, outdated, canMutate, running, rail, onRail, onRun, onRefresh, report, onFact, onImpedance } = props;
     const impedance = piAnalyses(setup);
     const analyses = setup.analyses.filter((item): item is PdnTransientAnalysis => item.kind === "pdn-transient");
     const rows = useAnalysisRows<PdnTransientAnalysis, DroopResult>(projectId, setupId, analyses, runs);
@@ -53,7 +53,7 @@ export function DroopView(props: SuiteViewProps) {
     return (
         <div className="flex min-h-0 flex-1">
             <div className="flex min-w-0 flex-1 flex-col">
-                <RunBar title={load ? <>{title} at <span className="font-mono">{load.part}</span></> : title} shown={row.shown} revision={revision}
+                <RunBar title={load ? <>{title} at <span className="font-mono">{load.part}</span></> : title} shown={row.shown} outdated={outdated}
                     busy={running || isBusy(row.run)} canRun={canMutate} onRun={() => void onRun(row.analysis.id)}>
                     {load && <VerdictBadge verdict={load.verdict} />}
                 </RunBar>

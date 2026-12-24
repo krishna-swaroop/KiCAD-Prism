@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { SimSetup } from "../types";
 
 import { checkLines } from "./check-state";
-import { checksByNode, elementOfFact, groupAssumptions, marginText, railName, runAllText, targetOf, valueText, type SignoffCheck, type SignoffReport } from "./signoff-model";
+import { checksByNode, elementOfFact, groupAssumptions, marginText, outdatedRuns, railName, runAllText, targetOf, valueText, type SignoffCheck, type SignoffReport } from "./signoff-model";
 
 const setup = {
     rails: [{ id: "3v3" }, { id: "1v1" }],
@@ -19,6 +19,13 @@ const setup = {
 const check = (fields: Partial<SignoffCheck>): SignoffCheck => ({ question: "impedance", state: "pass", missing: [], ...fields });
 
 describe("sign-off model", () => {
+    it("calls a run out of date only when what it read has changed", () => {
+        const ran = (analysis_id: string, state: "done" | "stale", changed: string[]) => ({ analysis_id, question: "impedance" as const, rails: ["3v3"], state, run_id: `run_${analysis_id}`, revision: 1, changed });
+        const report = { analyses: [ran("a", "done", []), ran("b", "stale", ["C4 model"])] } as unknown as SignoffReport;
+        expect([...outdatedRuns(report)]).toEqual([["run_b", ["C4 model"]]]);
+        expect(outdatedRuns(null).size).toBe(0);
+    });
+
     it("opens each check on its tab, rail and run", () => {
         expect(targetOf(setup, check({ question: "dc-drop", run_id: "run_1" }), "3v3")).toEqual({ tab: "results", rail: null, run: "run_1" });
         expect(targetOf(setup, check({ analysis_id: "z-3v3" }), "3v3")).toEqual({ tab: "impedance", rail: "z-3v3", run: null });
