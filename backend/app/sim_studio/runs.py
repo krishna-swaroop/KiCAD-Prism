@@ -15,6 +15,7 @@ import hashlib
 import json
 import queue
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -314,6 +315,12 @@ def _run_engine(workspace: Path, context: JobContext, log: list[str]) -> Optiona
         process.kill()
         process.wait()
         raise
+    if (last or {}).get("event") not in {"completed", "failed"}:
+        # The engine died: its last word was progress, not a reason.
+        message = f"The engine stopped before it finished (exit status {process.returncode})"
+        if process.returncode == -signal.SIGKILL:
+            message += ". It was killed, most likely because the machine ran out of memory"
+        return {"event": "failed", "message": message}
     return last
 
 

@@ -262,6 +262,19 @@ class RunPipelineTest(unittest.TestCase):
         self.assertEqual(stored["status"], "failed")
         self.assertIn("ran past 1 s", stored["message"])
 
+    def test_an_engine_that_dies_is_not_explained_by_its_progress(self) -> None:
+        _script(Path(settings.PRISM_SIM_BIN_DIR) / "sim-worker",
+                "\n".join(FAKE_WORKER.split("\n")[:2])
+                + "\necho '{\"event\":\"progress\",\"fraction\":0.5,\"message\":\"sweep\"}'\nkill -9 $$\n")
+        row = self._setup(single_net_setup())
+        run = self.service.submit(PROJECT, row["setup_id"], 1, "dc", "d@example.com")
+        with self.assertRaises(RuntimeError):
+            runs_module.run_sim_job(FakeContext({"run_id": run["run_id"]}), runs=self.runs)
+        stored = self.runs.read(run["run_id"])
+        self.assertEqual(stored["status"], "failed")
+        self.assertIn("stopped before it finished (exit status -9)", stored["message"])
+        self.assertIn("ran out of memory", stored["message"])
+
     def test_engines_come_from_the_installed_worker(self) -> None:
         self.assertEqual(runs_module.engine_descriptors()[0]["id"], "dc-drop-synthetic")
         with mock.patch.object(settings, "PRISM_SIM_BIN_DIR", str(self.tmp / "missing")):
