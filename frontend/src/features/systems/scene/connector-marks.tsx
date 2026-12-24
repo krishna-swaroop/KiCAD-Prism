@@ -48,26 +48,58 @@ export function ConnectorMarks({ viewer, host, document, poses, models, selected
   const latest = useCommittedRef({ document, poses, pointing, onPlaced, onStop });
 
   const shown = useShown();
-  // The viewer does not say when its camera moves, so the marks follow it every frame while there are any.
   useEffect(() => {
-    if (!viewer || !marks.length || !shown) return undefined;
+    const area = host.current;
+    if (!viewer || !marks.length || !shown || !area) return undefined;
+    let rect: DOMRect | null = area.getBoundingClientRect();
     let frame = 0;
+    let activeUntil = performance.now() + 250;
+    const lastPos = new Map<string, string>();
+    const invalidateRect = () => {
+      rect = area.getBoundingClientRect();
+      lastPos.clear();
+      kick(100);
+    };
     const draw = () => {
-      frame = requestAnimationFrame(draw);
-      const box = host.current?.getBoundingClientRect();
-      if (!box || typeof viewer.projectPoint !== "function") return;
+      frame = 0;
+      const box = rect ?? (rect = area.getBoundingClientRect());
+      if (typeof viewer.projectPoint !== "function") return;
       for (const mark of marks) {
         const dot = dots.current.get(mark.key);
-        const at = viewer.projectPoint(mark.point, mark.id);
         if (!dot) continue;
+        const at = viewer.projectPoint(mark.point, mark.id);
+        const key = at ? `${(at.x - box.left).toFixed(1)},${(at.y - box.top).toFixed(1)}` : "hidden";
+        if (lastPos.get(mark.key) === key) continue;
+        lastPos.set(mark.key, key);
         dot.style.visibility = at ? "visible" : "hidden";
         if (at) dot.style.transform = `translate(${at.x - box.left}px, ${at.y - box.top}px)`;
       }
+      if (performance.now() < activeUntil) frame = requestAnimationFrame(draw);
     };
+    const kick = (ms = 400) => {
+      activeUntil = Math.max(activeUntil, performance.now() + ms);
+      if (!frame) frame = requestAnimationFrame(draw);
+    };
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(invalidateRect) : null;
+    ro?.observe(area);
+    const onMove = (e: PointerEvent) => { if (e.buttons) kick(250); };
+    const onWheel = () => kick(400);
+    const onKey = () => kick(400);
+    area.addEventListener("pointermove", onMove, { passive: true });
+    area.addEventListener("pointerup", onWheel, { passive: true });
+    area.addEventListener("wheel", onWheel, { passive: true });
+    window.addEventListener("resize", invalidateRect, { passive: true });
+    window.addEventListener("keydown", onKey, { passive: true });
     draw();
     const drawn = dots.current;
     return () => {
-      cancelAnimationFrame(frame);
+      if (frame) cancelAnimationFrame(frame);
+      ro?.disconnect();
+      area.removeEventListener("pointermove", onMove);
+      area.removeEventListener("pointerup", onWheel);
+      area.removeEventListener("wheel", onWheel);
+      window.removeEventListener("resize", invalidateRect);
+      window.removeEventListener("keydown", onKey);
       // Each says for itself whether it shows, so it would show through a hidden view.
       for (const dot of drawn.values()) dot.style.visibility = "hidden";
     };

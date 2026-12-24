@@ -40,15 +40,24 @@ export function fitView(view: SystemView | undefined, document: SystemDocument):
   const dismissed = new Set([...(document.dismissedSuggestions ?? []), ...(document.dismissedSubportSuggestions ?? [])]);
   const busy = new Set((document.connections ?? []).flatMap((c) => [c.a, c.b].map((e) => `${e.occ}/${e.conn}`)));
   const free = (e: { occ: string; conn: string }) => placed.has(e.occ) && !busy.has(`${e.occ}/${e.conn}`);
+  const harnessesByLink = new Map<string, string[]>();
+  for (const h of document.harnesses ?? []) {
+    for (const s of h.links) {
+      let list = harnessesByLink.get(s.link);
+      if (!list) harnessesByLink.set(s.link, (list = []));
+      list.push(h.id);
+    }
+  }
+  const viewHarnessesById = new Map((view?.harnesses ?? []).map((x) => [x.id, x]));
   return {
     etag: "", status: "pending", retryAfterSeconds: null, exports: [], findings: [], counts: {}, places: [], ...view,
     occurrences: (document.occurrences ?? []).map((o) => ({ connectors: [], status: "pending", ...occurrences.get(o.id), id: o.id, name: o.name, kind: o.kind, source: o.source })),
     connections: (document.connections ?? []).map((c) => {
       const derived = connections.get(c.id);
       return { status: "pending", basis: null, pair: null, pins: [], unpaired: [], proposed: [], stretches: [], wired: 0, ...derived, ...(derived ? joinedAs(derived, c) : {}), id: c.id, kind: c.kind, a: c.a, b: c.b,
-        through: c.through, testOnly: c.testOnly, harnesses: (document.harnesses ?? []).filter((h) => h.links.some((s) => s.link === c.id)).map((h) => h.id) };
+        through: c.through, testOnly: c.testOnly, harnesses: harnessesByLink.get(c.id) ?? [] };
     }),
-    harnesses: (document.harnesses ?? []).map((h) => fitHarness(view?.harnesses?.find((x) => x.id === h.id), h, document)),
+    harnesses: (document.harnesses ?? []).map((h) => fitHarness(viewHarnessesById.get(h.id), h, document)),
     patches: fitPatches(view?.patches, document),
     bom: view?.bom ?? [],
     suggestions: (view?.suggestions ?? []).filter((s) => !dismissed.has(s.key) && free(s.a) && free(s.b)),
@@ -58,12 +67,34 @@ export function fitView(view: SystemView | undefined, document: SystemDocument):
 
 /** The patch connectors as the document has them, with the names the engine last gave their nets. */
 function fitPatches(derived: ViewPatch[] | undefined, document: SystemDocument): ViewPatch[] {
+  const derivedById = new Map((derived ?? []).map((x) => [x.id, x]));
+  const endsByPatchSide = new Map<string, { h: DocumentHarness; end: HarnessEnd }[]>();
+  const wiresByEndCavity = new Map<string, string[]>();
+  for (const h of document.harnesses ?? []) {
+    for (const end of h.ends ?? []) {
+      if (end.patch && (end.half === "a" || end.half === "b")) {
+        const key = `${end.patch}\u0000${end.half}`;
+        let list = endsByPatchSide.get(key);
+        if (!list) endsByPatchSide.set(key, (list = []));
+        list.push({ h, end });
+      }
+    }
+    for (const w of h.wires ?? []) {
+      for (const e of [w.a, w.b]) {
+        if (!e.cavity) continue;
+        const key = `${h.id}\u0000${e.at}\u0000${e.cavity}`;
+        let list = wiresByEndCavity.get(key);
+        if (!list) wiresByEndCavity.set(key, (list = []));
+        list.push(`${h.id}/${w.id}`);
+      }
+    }
+  }
   return (document.patches ?? []).map((p) => {
-    const known = new Map(derived?.find((x) => x.id === p.id)?.pins.map((x) => [JSON.stringify(x.on), x.net]));
-    const on = (half: "a" | "b") => (document.harnesses ?? []).flatMap((h) => (h.ends ?? []).filter((e) => e.patch === p.id && e.half === half).map((end) => ({ h, end })));
-    const [a, b] = [on("a"), on("b")];
-    const wires = (side: typeof a, cavity: string) => side.flatMap(({ h, end }) => (h.wires ?? [])
-      .filter((w) => [w.a, w.b].some((e) => e.at === end.id && e.cavity === cavity)).map((w) => `${h.id}/${w.id}`));
+    const known = new Map(derivedById.get(p.id)?.pins.map((x) => [JSON.stringify(x.on), x.net]));
+    const a = endsByPatchSide.get(`${p.id}\u0000a`) ?? [];
+    const b = endsByPatchSide.get(`${p.id}\u0000b`) ?? [];
+    const wires = (side: { h: DocumentHarness; end: HarnessEnd }[], cavity: string) =>
+      side.flatMap(({ h, end }) => wiresByEndCavity.get(`${h.id}\u0000${end.id}\u0000${cavity}`) ?? []);
     return {
       kind: "plug-socket", mounting: "loose", ...p, part: p.part ?? null, harnesses: [a.map(({ h }) => h.id), b.map(({ h }) => h.id)],
       pins: Array.from({ length: p.pinCount }, (_, i) => {
@@ -87,10 +118,32 @@ export function fitHarness(derived: ViewHarness | undefined, own: DocumentHarnes
     designator: "", signal: null, net: null, gauge: null, cutFrom: null, diameterMm: null, cutMm: null, lengthBasis: null, route: [], assembly: 0,
   });
   const on = new Map<string, string[]>();
+  const wiresByBundle = new Map<string, string[]>();
+  const wiresByCable = new Map<string, string[]>();
   const route = routes(own.bundles ?? []);
   for (const w of wires) {
     w.route = route(w.a.at, w.b.at);
-    for (const e of [w.a, w.b]) if (e.cavity) on.set(`${e.at}/${e.cavity}`, [...(on.get(`${e.at}/${e.cavity}`) ?? []), w.id]);
+    for (const bId of w.route) {
+      let list = wiresByBundle.get(bId);
+      if (!list) wiresByBundle.set(bId, (list = []));
+      list.push(w.id);
+    }
+    if (w.cable) {
+      let list = wiresByCable.get(w.cable);
+      if (!list) wiresByCable.set(w.cable, (list = []));
+      list.push(w.id);
+    }
+    if (w.twist && w.twist !== w.cable) {
+      let list = wiresByCable.get(w.twist);
+      if (!list) wiresByCable.set(w.twist, (list = []));
+      list.push(w.id);
+    }
+    for (const e of [w.a, w.b]) if (e.cavity) {
+      const key = `${e.at}/${e.cavity}`;
+      let list = on.get(key);
+      if (!list) on.set(key, (list = []));
+      list.push(w.id);
+    }
   }
   const ends = fit<HarnessEnd, ViewEnd>(own.ends, derived?.ends, { designator: "", name: null, at: null, assembly: 0, pins: [], proposedParts: [], proposedContacts: [], proposedBackshell: null });
   const wired = (e: { at: string; cavity?: string }) => on.has(`${e.at}/${e.cavity}`);
@@ -108,10 +161,10 @@ export function fitHarness(derived: ViewHarness | undefined, own: DocumentHarnes
     ends: ends.map((e) => ({ ...e, name: patches.get(e.patch ?? "")?.name ?? e.name, pins: pinsOf(e).map((p) => ({ ...p, wires: on.get(`${e.id}/${p.number}`) ?? [] })) })),
     nodes: fit<HarnessNode, ViewNode>(own.nodes, derived?.nodes, { designator: "", assembly: 0 }),
     bundles: fit<Bundle, ViewBundle>(own.bundles, derived?.bundles, { designator: "", wires: [], diameterMm: null, minBendMm: null, run: null })
-      .map((b) => ({ ...b, wires: wires.filter((w) => w.route.includes(b.id)).map((w) => w.id) })),
+      .map((b) => ({ ...b, wires: wiresByBundle.get(b.id) ?? [] })),
     wires,
     cables: fit<Cable, ViewCable>(own.cables, derived?.cables, { designator: "", wires: [], cutMm: null })
-      .map((c) => ({ ...c, wires: wires.filter((w) => w.cable === c.id || w.twist === c.id).map((w) => w.id) })),
+      .map((c) => ({ ...c, wires: wiresByCable.get(c.id) ?? [] })),
     ...(derived ? { proposed: derived.proposed.filter((p) => !wired(p.a) && !wired(p.b)) } : {}),
   };
 }
@@ -145,8 +198,8 @@ export function useSystem(id: string) {
   const read = useServerState(["systems", "one", id], (signal) => readSystem(id, signal), { pollMs: POLL_MS, whileVisible: true });
   useEffect(() => { if (read.data) copy.load(read.data); }, [copy, read.data]);
 
-  const { record } = state;
-  const etag = record?.etag ?? null;
+  const { record, contentEtag } = state;
+  const etag = contentEtag ?? record?.etag ?? null;
   const derived = useServerState(etag ? ["systems", "view", id, etag] : null, (signal) => readView(id, signal), {
     keepPrevious: true, retainMs: 60_000,
   });

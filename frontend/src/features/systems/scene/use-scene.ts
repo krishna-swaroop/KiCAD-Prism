@@ -17,13 +17,15 @@ export interface SceneState {
 }
 
 /** The 3D scene and the CAD design it is linked to, followed closely while the view is open. */
-export function useScene(systemId: string, record: SystemRecord | null, open: boolean): SceneState {
-  const etag = open ? record?.etag ?? null : null;
+export function useScene(systemId: string, record: SystemRecord | null, open: boolean, contentEtag: string | null = record?.etag ?? null): SceneState {
+  const sceneEtag = contentEtag ?? record?.etag ?? null;
+  const pollEtag = open ? sceneEtag : null;
   const document: SystemDocument | undefined = record?.document;
-  const read = useServerState(etag ? ["systems", "scene", systemId, etag] : null, (signal) => readScene(systemId, signal), { keepPrevious: true, retainMs: 60_000 });
+  // Keep scene data retained across tab switches so returning to 3D shows immediately.
+  const read = useServerState(sceneEtag ? ["systems", "scene", systemId, sceneEtag] : null, (signal) => readScene(systemId, signal), { keepPrevious: true, retainMs: 60_000 });
   useRetry(read.data, read.refresh);
   const [live, setLive] = useState(false);
-  const link = useServerState(etag ? ["systems", "cad", systemId] : null, (signal) => readCad(systemId, signal), {
+  const link = useServerState(pollEtag ? ["systems", "cad", systemId] : null, (signal) => readCad(systemId, signal), {
     keepPrevious: true, pollMs: live ? 100 : 4000, whileVisible: true,
   });
   const cad = link.data?.link ? link.data : null;
@@ -33,7 +35,7 @@ export function useScene(systemId: string, record: SystemRecord | null, open: bo
 
   // Read again only when a design changes, or what it is compared with.
   const drawn = JSON.stringify(Object.entries(designs ?? {}).sort());
-  const paths = useServerState(etag && drawn !== "[]" ? ["systems", "cad-harnesses", systemId, etag, drawn] : null, (signal) =>
+  const paths = useServerState(pollEtag && drawn !== "[]" ? ["systems", "cad-harnesses", systemId, pollEtag, drawn] : null, (signal) =>
     Promise.all((JSON.parse(drawn) as [string, string][]).map(async ([id]) => [id, await readHarnessCad(systemId, id, signal)] as const)), { keepPrevious: true });
   const shaping = useMemo(() => new Map(drawn === "[]" ? [] : paths.data), [drawn, paths.data]);
 

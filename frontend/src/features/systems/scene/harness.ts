@@ -111,13 +111,21 @@ function rowsIn({ atMm, key, sizeMm: [w, tall], normal }: Housing & { normal: Po
 
 /** The connectors of a harness as boxes, but for the `modelled` ones. */
 export function harnessBodies(h: Drawn, modelled: ReadonlySet<string> = new Set()) {
+  const wiresByEnd = new Map<string, string[]>();
+  for (const w of h.wires) {
+    for (const endId of w.at ?? []) {
+      let list = wiresByEnd.get(endId);
+      if (!list) wiresByEnd.set(endId, (list = []));
+      list.push(w.id);
+    }
+  }
   return [...h.housings].flatMap(([id, { atMm, key, sizeMm: [w, tall, out], normal }]) => {
     if (modelled.has(id)) return [];
     const front = along(atMm, normal, -Math.min(INSERT_MM, out * 0.4));
     const on = h.inside ?? h.holders.get(id) ?? null;
     return [{
       id, samplesMm: [...front, ...along(atMm, normal, out)], radiusMm: w / 2, box: { halfMm: tall / 2, acrossMm: along(front, key, 1) }, color: HOUSING,
-      nodes: [], ends: [on, on], wires: h.wires.filter((x) => x.at?.includes(id)).map((x) => x.id), strands: [],
+      nodes: [], ends: [on, on], wires: wiresByEnd.get(id) ?? [], strands: [],
     }];
   });
 }
@@ -126,8 +134,31 @@ export function harnessSegments(h: Drawn) {
   const wires = new Map(h.wires.map((w) => [w.id, w]));
   const cables = new Map(h.cables.map((c) => [c.id, c]));
   const nodes = new Map(h.nodes.map((n) => [n.id, n]));
+  const wiresByEnd = new Map<string, string[]>();
+  const wiresByGroup = new Map<string, string[]>();
+  const allWiresByGroup = new Map<string, string[]>();
+  for (const w of h.wires) {
+    const groupId = w.cable ?? w.twist;
+    if (groupId) {
+      let allList = allWiresByGroup.get(groupId);
+      if (!allList) allWiresByGroup.set(groupId, (allList = []));
+      allList.push(w.id);
+      if (w.core !== SHIELD) {
+        let gList = wiresByGroup.get(groupId);
+        if (!gList) wiresByGroup.set(groupId, (gList = []));
+        gList.push(w.id);
+      }
+    }
+    if (w.core !== SHIELD) {
+      for (const endId of w.at ?? []) {
+        let eList = wiresByEnd.get(endId);
+        if (!eList) wiresByEnd.set(endId, (eList = []));
+        eList.push(w.id);
+      }
+    }
+  }
   const rows = new Map([...h.housings].map(([id, body]) => {
-    const wired = h.wires.filter((w) => w.at?.includes(id) && w.core !== SHIELD).map((w) => w.id);
+    const wired = wiresByEnd.get(id) ?? [];
     return [id, wired.some((w) => h.contacts.has(`${id} ${w}`)) ? new Map<string, Point3>() : rowsIn(body, wired)];
   }));
   return h.bundles.flatMap((bundle) => {
@@ -153,7 +184,7 @@ export function harnessSegments(h: Drawn) {
         wire(member.id, { xMm: member.x, yMm: member.y, radiusMm: member.d / 2 });
         continue;
       }
-      const ids = h.wires.filter((w) => (w.cable ?? w.twist) === group.id && w.core !== SHIELD).map((w) => w.id);
+      const ids = wiresByGroup.get(group.id) ?? [];
       const jacketed = group.kind === "cable";
       const inner = member.d - (jacketed || group.shielded ? 0.8 : 0);
       const { radiusMm, ringMm, phase } = turning(ids, Math.max(inner, member.d * 0.6));
@@ -174,9 +205,17 @@ export function harnessSegments(h: Drawn) {
       const over = node?.coverings?.map((c) => c.kind) ?? (node && node.kind !== "branch" ? ["heat-shrink"] : []);
       over.forEach((kind, i) => cover(kind, { x: 0, y: 0 }, radius + THICK_MM * (i + 1), [0, 0], { reachMm: end ? [0, COLLAR_MM] : [COLLAR_MM, 0] }));
     });
+    const bundleWires: string[] = [];
+    for (const m of run.section) {
+      if (wires.has(m.id)) bundleWires.push(m.id);
+      else if (cables.has(m.id)) {
+        const groupWires = allWiresByGroup.get(m.id);
+        if (groupWires) bundleWires.push(...groupWires);
+      }
+    }
     return [{
       id: bundle.id, samplesMm: points.flat(), radiusMm: Math.max(0.3, run.diameterMm / 2), color: UNSET,
-      nodes: ends, wires: h.wires.filter((w) => run.section.some((m) => m.id === w.id || m.id === (w.cable ?? w.twist))).map((w) => w.id),
+      nodes: ends, wires: bundleWires,
       leadMm: ends.map((id) => h.housings.get(id)?.sizeMm[2] ?? 0),
       ends: ends.map((id) => h.inside ?? h.holders.get(id) ?? null), strands,
     }];
@@ -187,13 +226,14 @@ export function harnessSegments(h: Drawn) {
 export function ownHarnesses(harnesses: readonly ViewHarness[], cad: ReadonlyMap<string, HarnessCad> = new Map()): Drawn[] {
   return harnesses.map((h) => {
     const live = new Map(cad.get(h.id)?.shape?.bundles.flatMap((b) => (b.id && b.kept && b.path ? [[b.id, b.path] as const] : [])));
+    const endsById = new Map(h.ends.map((e) => [e.id, e]));
     return {
       key: h.id, cables: h.cables, wires: h.wires.map((w) => ({ ...w, at: [w.a.at, w.b.at] })), nodes: h.nodes, inside: null,
       housings: new Map(h.ends.flatMap((e) => (e.at?.housing ? [[e.id, { ...e.at.housing, normal: e.at.normal }] as const] : []))),
       bundles: h.bundles.map((b) => (b.run && live.has(b.id) ? { ...b, run: { ...b.run, points: live.get(b.id)!, source: "cad" as const } } : b)),
       holders: new Map(h.ends.flatMap((e) => (e.occ ?? e.patch ? [[e.id, (e.occ ?? e.patch)!] as const] : []))),
       contacts: new Map(h.wires.flatMap((w) => [w.a, w.b].flatMap((end) => {
-        const at = end.cavity === undefined ? undefined : h.ends.find((e) => e.id === end.at)?.at?.pins?.[end.cavity];
+        const at = end.cavity === undefined ? undefined : endsById.get(end.at)?.at?.pins?.[end.cavity];
         return at ? [[`${end.at} ${w.id}`, at] as const] : [];
       }))),
     };

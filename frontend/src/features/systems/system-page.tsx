@@ -108,13 +108,13 @@ export function SystemPage({ user }: { user: User | null }) {
     return next;
   }, { replace }), [setParams]);
   const select = useCallback((id: string | null) => change({ select: id }, true), [change]);
-  const { copy, record, view, saving, failure, notice, canUndo, canRedo, error, changes, reread } = useSystem(systemId);
+  const { copy, record, contentEtag, view, saving, failure, notice, canUndo, canRedo, error, changes, reread } = useSystem(systemId);
   const request = useMemo(() => readTraceParams(params), [params]);
   const follow = useCallback((next: TraceRequest | null) => setParams((now) => withTrace(now, next)), [setParams]);
   // In 3D a selected wire lights its net too, however it was selected.
   const wire = params.get("view") === "3d" && !params.get("harness") && isWire(record?.document, selected) ? selected : null;
   const wired = useMemo(() => (wire ? { start: wireStart(wire), through: [] } : null), [wire]);
-  const { trace, error: untraced } = useTrace(systemId, record?.etag ?? null, request ?? wired);
+  const { trace, error: untraced } = useTrace(systemId, contentEtag ?? record?.etag ?? null, request ?? wired);
   const [finding, setFinding] = useState(false);
   const [tool, setTool] = useState<SheetTool>("select");
   const [adding, setAdding] = useState(false);
@@ -138,18 +138,19 @@ export function SystemPage({ user }: { user: User | null }) {
   const lit = useMemo(() => (trace && document ? sheetTrace(trace.segments, document) : null), [trace, document]);
 
   const open = params.get("harness");
-  const pins = useMemo(() => (view ? linkPins(view) : new Map<string, LinkPin[]>()), [view]);
-  const model = useMemo(() => (document ? wiringModel(document, pins, view ? unreadLinks(view) : undefined) : null), [document, pins, view]);
   const harness = view?.harnesses.find((h) => h.id === open) ?? null;
   const in3d = !harness && params.get("view") === "3d";
   const inAll = !harness && params.get("view") === "wiring";
-  const scene = useScene(systemId, record, in3d);
+  const scene = useScene(systemId, record, in3d, contentEtag ?? record?.etag ?? null);
   // In 3D a wire or bundle is selected without leaving the view.
   const railed = harness ?? (in3d ? view?.harnesses.find((h) => h.id === selected?.split("/")[0]) ?? null : null);
+  const needWiring = Boolean(harness || inAll || railed);
+  const pins = useMemo(() => (needWiring && view ? linkPins(view) : new Map<string, LinkPin[]>()), [needWiring, view]);
+  const model = useMemo(() => (needWiring && document ? wiringModel(document, pins, view ? unreadLinks(view) : undefined) : null), [needWiring, document, pins, view]);
   const mates = scene.scene?.mates;
   const shapes = useMemo(() => (in3d && railed ? new Map((mates ?? []).flatMap((m) => (m.harness === railed.id ? [[m.end, m.model.name] as const] : []))) : undefined), [in3d, railed, mates]);
-  const cad = useHarnessCad(systemId, railed?.id ?? null, record?.etag ?? null);
-  const missing = useMemo(() => (document && railed && model ? missingIn(document, railed, model.runs, pins) : []), [document, railed, model, pins]);
+  const cad = useHarnessCad(systemId, railed?.id ?? null, contentEtag ?? record?.etag ?? null);
+  const missing = useMemo(() => (needWiring && document && railed && model ? missingIn(document, railed, model.runs, pins) : []), [needWiring, document, railed, model, pins]);
   const picked = railed ? selectedItems(selected, railed.id) : [];
   const wiresLit = useMemo(() => (trace && harness ? harnessTrace(trace.segments, harness.id) ?? new Set<string>() : null), [trace, harness]);
 
@@ -309,7 +310,7 @@ export function SystemPage({ user }: { user: User | null }) {
         <h1 className="min-w-20 truncate text-sm font-semibold" title={record.name}>{record.name}</h1>
         <span className="shrink-0 text-xs text-muted-foreground max-[1000px]:hidden">{revision}</span>
         <Tabs className="ml-3 shrink-0" value={harness || inAll ? "harness" : in3d ? "3d" : "sheet"} onValueChange={(tab) => {
-          if (tab === "harness") openAll(selected && pins.has(selected) ? selected : null);
+          if (tab === "harness") openAll(selected && (needWiring ? pins : linkPins(view)).has(selected) ? selected : null);
           else if (tab === "3d") change({ harness: null, hview: null, view: "3d", ...(harness ? { select: null } : {}) });
           else closeHarness(harness || (inAll && !pins.has(selected ?? "")) ? null : selected);
         }}>

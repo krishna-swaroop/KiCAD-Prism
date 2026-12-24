@@ -25,11 +25,34 @@ interface Change {
 }
 
 const LISTS: ListName[] = ["occurrences", "subports", "patches", "connections", "exports"];
-const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
+const same = (a: unknown, b: unknown) => deepEqual(a, b);
 
-function canonical(value: unknown): string {
-  return JSON.stringify(value, (_key, v: unknown) => (v && typeof v === "object" && !Array.isArray(v)
-    ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v)) ?? "undefined";
+/** Fast structural equality matching JSON.stringify object-key semantics without full-doc stringification. */
+function deepEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+  const aArr = Array.isArray(a);
+  if (aArr !== Array.isArray(b)) return false;
+  if (aArr) {
+    const ba = b as unknown[];
+    if (a.length !== ba.length) return false;
+    for (let i = 0; i < a.length; i += 1) if (!deepEqual(a[i], ba[i])) return false;
+    return true;
+  }
+  const ao = a as Record<string, unknown>;
+  const bo = b as Record<string, unknown>;
+  const aKeys = Object.keys(ao);
+  const bKeys = Object.keys(bo);
+  let aDefined = 0;
+  for (let i = 0; i < aKeys.length; i += 1) {
+    const k = aKeys[i];
+    if (ao[k] === undefined) continue;
+    aDefined += 1;
+    if (bo[k] === undefined || !deepEqual(ao[k], bo[k])) return false;
+  }
+  let bDefined = 0;
+  for (let i = 0; i < bKeys.length; i += 1) if (bo[bKeys[i]] !== undefined) bDefined += 1;
+  return aDefined === bDefined;
 }
 
 /** Every changeable thing in the document, by list and id. */
@@ -286,6 +309,8 @@ type Edit = { ops: Op[]; step?: undefined } | { step: "undo" | "redo"; ops?: und
 export interface WorkingCopyState {
   /** What to show: the server's record with unsaved edits on top. */
   record: SystemRecord | null;
+  /** Etag advancing only on non-layout changes (so 2D Sheet/Layout drags skip /view, /changes, /scene, /trace refetches). */
+  contentEtag: string | null;
   saving: boolean;
   /** Why the oldest unsaved edit is not stored; `refused` when sending it again cannot help. */
   failure: { message: string; refused: boolean } | null;
@@ -304,6 +329,11 @@ const RETRY_MS = 5000;
 
 export class WorkingCopy {
   private server: SystemRecord | null = null;
+  private contentEtag: string | null = null;
+  private seenEtags = new Set<string>();
+  private lastPublishedServer: SystemRecord | null = null;
+  private lastPublishedPendingKey = "";
+  private lastPublishedRecord: SystemRecord | null = null;
   private queue: Edit[] = [];
   private undoable: Change[][] = [];
   private redoable: Change[][] = [];
@@ -312,7 +342,7 @@ export class WorkingCopy {
   private notice: WorkingCopyState["notice"] = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private listeners = new Set<() => void>();
-  private state: WorkingCopyState = { record: null, saving: false, failure: null, notice: null, canUndo: false, canRedo: false };
+  private state: WorkingCopyState = { record: null, contentEtag: null, saving: false, failure: null, notice: null, canUndo: false, canRedo: false };
 
   constructor(readonly id: string, private readonly api: Server = { apply: applyOps, read: readSystem }) {}
 
@@ -323,11 +353,21 @@ export class WorkingCopy {
 
   snapshot = () => this.state;
 
-  /** A fresh read. Ignored while an edit is on its way: that answer is newer. */
+  /** A fresh read. Ignored while an edit is on its way or if a stale poll echoes an already-superseded etag. */
   load(record: SystemRecord) {
     // An export changes the record but not the document's etag.
-    if (this.busy || (this.server && same(this.server, record))) return;
-    if (this.server && this.server.etag !== record.etag) this.moveOnto(record); else this.server = record;
+    if (this.busy) return;
+    if (this.server && record.etag !== this.server.etag && this.seenEtags.has(record.etag)) return;
+    if (this.server && same(this.server, record)) return;
+    if (this.server && this.server.etag !== record.etag) {
+      this.seenEtags.add(this.server.etag);
+      const changed = changesBetween(this.server.document, record.document);
+      if (changed.some((c) => c.list !== "layout")) this.contentEtag = record.etag;
+      this.moveOnto(record);
+    } else {
+      this.server = record;
+      this.contentEtag ??= record.etag;
+    }
     this.publish();
   }
 
@@ -362,8 +402,19 @@ export class WorkingCopy {
   private publish() {
     const pending = this.queue.flatMap((e) => e.ops ?? []);
     const steps = this.queue.filter((e) => e.step);
+    const pendingKey = pending.length ? String(pending.length) + ":" + pending.map((o) => o.op).join(",") : "";
+    let record = this.lastPublishedRecord;
+    if (this.server !== this.lastPublishedServer || pendingKey !== this.lastPublishedPendingKey || pending.length > 0) {
+      record = this.server
+        ? { ...this.server, document: pending.length ? preview(this.server.document, pending) : this.server.document }
+        : null;
+      this.lastPublishedServer = this.server;
+      this.lastPublishedPendingKey = pendingKey;
+      this.lastPublishedRecord = record;
+    }
     this.state = {
-      record: this.server && { ...this.server, document: pending.length ? preview(this.server.document, pending) : this.server.document },
+      record,
+      contentEtag: this.contentEtag ?? this.server?.etag ?? null,
       saving: this.busy,
       failure: this.failure,
       notice: this.notice,
@@ -378,12 +429,12 @@ export class WorkingCopy {
     clearTimeout(this.timer);
     this.busy = true;
     this.publish();
-    while (this.queue.length && !this.failure) await this.send(this.queue[0]);
+    while (this.queue.length && !this.failure) await this.send(this.queue[0], this.queue.length > 1);
     this.busy = false;
     this.publish();
   }
 
-  private async send(edit: Edit) {
+  private async send(edit: Edit, moreQueued = false) {
     const server = this.server!;
     const from = edit.step === "redo" ? this.redoable : this.undoable;
     const ops = edit.ops ?? undoOps(server.document, from.at(-1) ?? []);
@@ -393,17 +444,26 @@ export class WorkingCopy {
     }
     try {
       const { document, ...rest } = ops.length ? await this.api.apply(this.id, server.etag, ops) : server;
-      this.server = { ...rest, document };
       const changes = changesBetween(server.document, document);
+      if (rest.etag !== server.etag) {
+        this.seenEtags.add(server.etag);
+        if (changes.some((c) => c.list !== "layout")) this.contentEtag = rest.etag;
+      }
+      this.server = { ...rest, document };
       if (edit.step) from.pop(); else this.redoable = [];
       if (changes.length) (edit.step === "undo" ? this.redoable : this.undoable).push(changes);
       this.queue.shift();
-      this.publish();
+      // Coalesce publish when this was the last queued edit (run() publishes immediately after setting busy = false).
+      if (moreQueued && !this.failure) this.publish();
     } catch (error) {
       const status = error instanceof ApiHttpError ? error.status : 0;
       if (status === 412) {
         try {
-          this.moveOnto(await this.api.read(this.id));
+          const fresh = await this.api.read(this.id);
+          const changed = changesBetween(server.document, fresh.document);
+          this.seenEtags.add(server.etag);
+          if (changed.some((c) => c.list !== "layout")) this.contentEtag = fresh.etag;
+          this.moveOnto(fresh);
           this.publish();
           return;
         } catch (caught) {

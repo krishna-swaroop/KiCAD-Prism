@@ -74,14 +74,20 @@ export function System3d({ systemId, document, view, state, below, selected, tra
   const unrouted = harnesses.flatMap((h) => (h.inside ? [] : h.bundles.filter((b) => b.run?.source !== "cad"))).length;
   const models = useMemo(() => new Map((scene?.items ?? []).flatMap((i) => { const model = changes.reshaped.get(i.path) ?? i.model; return model ? [[i.path, model] as const] : []; })), [scene, changes]);
   const drawn = useMemo(() => new Map([...own].map(([id, pose]) => [id, changes.moved.get(id) ?? pose])), [own, changes]);
-  // Polls of an unchanged design must not rebuild the scene.
-  const text = useMemo(() => JSON.stringify(made), [made]);
+  const lastSent = useRef<typeof made>(null);
   const latest = useCommittedRef({ onSelect, onItem, onPick, onApply });
   // What the viewer last had selected, so that its own click is not sent back to it.
   const inView = useRef<string | null>(null);
 
-  // A drag in progress keeps the scene it started in.
-  useEffect(() => { if (!dragging && text !== "null") whenReady(element, (v) => v.setSystemScene(JSON.parse(text))); }, [element, text, dragging]);
+  // A drag in progress keeps the scene it started in; pass descriptor directly without JSON round-trip.
+  useEffect(() => {
+    if (!element || dragging || !made || lastSent.current === made) return;
+    lastSent.current = made;
+    whenReady(element, (v) => v.setSystemScene(made));
+  }, [element, made, dragging]);
+  useEffect(() => {
+    if (onScreen) whenReady(element, (v) => (v as unknown as { wake?: () => void }).wake?.());
+  }, [element, onScreen]);
   useEffect(() => whenReady(element, (v) => v.setMoveMode(moving && canEdit)), [element, moving, canEdit]);
   useEffect(() => whenReady(element, (v) => v.setLabelsVisible(labels)), [element, labels]);
   useEffect(() => { if (fitRequest) whenReady(element, (v) => v.frameAll()); }, [element, fitRequest]);
