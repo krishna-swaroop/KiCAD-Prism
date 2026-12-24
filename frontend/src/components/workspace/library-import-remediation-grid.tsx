@@ -149,6 +149,56 @@ function hasOwnAsset(proposal: ProjectComponentImportProposal, assetType: string
   return proposal.assets.some((asset) => asset.asset_type === assetType);
 }
 
+/** Merge staged edits onto each proposal's saved draft, since PUT replaces draft_json whole. */
+export function buildProposalDrafts(
+  proposals: readonly ProjectComponentImportProposal[],
+  edits: RowEdits
+): Record<string, ImportProposalDraft> {
+  const drafts: Record<string, ImportProposalDraft> = {};
+  const byId = new Map(proposals.map((proposal) => [proposal.id, proposal]));
+  for (const [proposalId, edit] of Object.entries(edits)) {
+    const proposal = byId.get(proposalId);
+    const existingDraft = proposal ? draftOf(proposal) : {};
+    const draft: ImportProposalDraft = {};
+
+    if (existingDraft.asset_selections) {
+      draft.asset_selections = existingDraft.asset_selections;
+    }
+
+    const existingOverrides = existingDraft.metadata_overrides ?? {};
+    const { extra_fields: existingExtraFields, ...existingBuiltinOverrides } = existingOverrides;
+    const mergedExtraFields =
+      existingExtraFields || edit.extraFields
+        ? { ...existingExtraFields, ...edit.extraFields }
+        : undefined;
+    const overrides: ImportMetadataOverrides = {
+      ...existingBuiltinOverrides,
+      ...edit.metadata,
+      ...(mergedExtraFields && Object.keys(mergedExtraFields).length > 0
+        ? { extra_fields: mergedExtraFields }
+        : {}),
+    };
+    if (Object.keys(overrides).length > 0) {
+      draft.metadata_overrides = overrides;
+    }
+
+    if (edit.footprintAssetId !== undefined) {
+      const mergedLinks = { ...existingDraft.asset_links };
+      if (edit.footprintAssetId) {
+        mergedLinks.footprint = edit.footprintAssetId;
+      } else {
+        delete mergedLinks.footprint;
+      }
+      draft.asset_links = mergedLinks;
+    } else if (existingDraft.asset_links && Object.keys(existingDraft.asset_links).length > 0) {
+      draft.asset_links = { ...existingDraft.asset_links };
+    }
+
+    drafts[proposalId] = draft;
+  }
+  return drafts;
+}
+
 /**
  * Identity a row will import as.
  *
@@ -359,7 +409,7 @@ export function LibraryImportRemediationGrid({
       commitEdits((current) => {
         const next = { ...current };
         for (const member of group.members) {
-          next[member.id] = { ...next[member.id], footprintAssetId: assetId };
+          next[member.id] = { metadata: {}, ...next[member.id], footprintAssetId: assetId };
         }
         return next;
       });
@@ -382,25 +432,10 @@ export function LibraryImportRemediationGrid({
     [edits, fillGroups, selected, visibleRows]
   );
 
-  const buildDrafts = useCallback(() => {
-    const drafts: Record<string, ImportProposalDraft> = {};
-    const byId = new Map(proposals.map((proposal) => [proposal.id, proposal]));
-    for (const [proposalId, edit] of Object.entries(edits)) {
-      const draft: ImportProposalDraft = {};
-      const overrides: ImportMetadataOverrides = { ...edit.metadata };
-      if (edit.extraFields) {
-        // A saved draft is replaced whole, so keep the custom values drafted earlier.
-        const proposal = byId.get(proposalId);
-        overrides.extra_fields = proposal ? editedExtraFields(proposal, edits) : edit.extraFields;
-      }
-      if (Object.keys(overrides).length > 0) draft.metadata_overrides = overrides;
-      if (edit.footprintAssetId !== undefined) {
-        draft.asset_links = edit.footprintAssetId ? { footprint: edit.footprintAssetId } : {};
-      }
-      drafts[proposalId] = draft;
-    }
-    return drafts;
-  }, [edits, proposals]);
+  const buildDrafts = useCallback(
+    () => buildProposalDrafts(proposals, edits),
+    [edits, proposals]
+  );
 
   const saveDrafts = useCallback(async () => {
     if (dirtyCount === 0) return;
