@@ -521,7 +521,7 @@ export function ProjectDetailPage({ user }: { user: User | null }) {
                     items={navItems}
                     active={activeSection}
                     onSelect={handleSectionChange}
-                    railByDefault={activeSection === "visualizers"}
+                    railByDefault={activeSection === "visualizers" || activeSection === "simulation-studio"}
                 />
 
                 <main className="min-h-0 min-w-0 flex-1 overflow-hidden">

@@ -78,6 +78,11 @@ export function FieldBoard({ projectId, commit, run, net, canMutate, visible }: 
             viewer.setViewMode?.("3d");
             viewer.setShowBoard?.(false);
             viewer.setHiddenComponents?.(viewer.getComponentReferences?.() ?? []);
+            // the other nets' copper wears its layer's colour, which reads as a voltage
+            if (net) {
+                viewer.setHighlightedNets?.([{ netName: net }]);
+                viewer.setNetIsolation?.(true);
+            }
             const camera = viewer.cameraState?.();
             if (camera) viewer.setCameraState?.({ ...camera, azimuth: 0, polar: 0 });
             setShown({ runId: run.run_id, keys, layers });
@@ -89,6 +94,8 @@ export function FieldBoard({ projectId, commit, run, net, canMutate, visible }: 
         return () => {
             cancelled = true;
             viewer.setMeshPack?.(null);
+            viewer.setNetIsolation?.(false);
+            viewer.setHighlightedNets?.([]);
             for (const key of keys) viewer.unloadMeshPack?.(key);
         };
     }, [net, projectId, ready, run.run_id, run.status, viewer]);

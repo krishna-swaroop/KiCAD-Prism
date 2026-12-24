@@ -3,7 +3,7 @@ import { RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { ResizablePanel } from "@/components/ui/resizable-panel";
-import { SEGMENT_GROUP, segmentItem } from "@/components/ui/studio-tabs";
+import { cn } from "@/lib/utils";
 
 import { SERIES } from "../suite/chart-parts";
 import { Disclosure } from "../suite/disclosure";
@@ -90,15 +90,11 @@ export function ImpedanceView(props: PiViewProps) {
                 <RunBar title={<>{railName(setup, row.analysis)} at <span className="font-mono">{load.part}</span></>} shown={row.shown} revision={revision}
                     busy={running || isBusy(row.run)} canRun={canMutate} onRun={() => void onRun(row.analysis.id)}>
                     {result && <VerdictBadge verdict={judged?.verdict ?? "unjudged"} />}
-                    {others.length > 0 && (
-                        <div className={SEGMENT_GROUP} role="group" aria-label="Compare with">
-                            {others.map(({ key, name }) => {
-                                const on = compared.includes(key as Compared);
-                                return <button key={key} type="button" aria-pressed={on} className={segmentItem(on)}
-                                    onClick={() => setCompared((current) => (on ? current.filter((item) => item !== key) : [...current, key as Compared]))}>{name}</button>;
-                            })}
-                        </div>
-                    )}
+                    {others.map(({ key, name }) => {
+                        const on = compared.includes(key as Compared);
+                        return <Button key={key} variant="outline" size="xs" aria-pressed={on} title={`Compare with ${name.toLowerCase()}`} className={cn(on ? "bg-accent text-accent-foreground" : "text-muted-foreground")}
+                            onClick={() => setCompared((current) => (on ? current.filter((item) => item !== key) : [...current, key as Compared]))}>{name}</Button>;
+                    })}
                     {boardHz !== null && parent && (
                         <Button variant="outline" size="xs" onClick={() => void field(boardHz, load.part)} title="Voltage between the planes at this frequency, 1 A into the load">Board at {formatHz(boardHz)}</Button>
                     )}
