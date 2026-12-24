@@ -19,17 +19,20 @@ const START = {
 } as unknown as SystemDocument;
 
 /** A server that stores ops the way the engine does, as far as these tests need. */
-function server() {
-  const at = { document: START, version: 1 };
+function server(start = START, stored = (document: SystemDocument) => document) {
+  const at = { document: start, version: 1 };
   const fail: unknown[] = [];
+  /** How many of the next saves are stored though their answer never comes. */
+  const lose = { next: 0 };
   const api = {
     apply: vi.fn(async (_id: string, etag: string, ops: Op[]) => {
       await Promise.resolve();
       const error = fail.shift();
       if (error) throw error;
       if (etag !== `v${at.version}`) throw new ApiHttpError(412, "changed", {});
-      at.document = preview(at.document, ops);
+      at.document = stored(preview(at.document, ops));
       at.version += 1;
+      if (lose.next) { lose.next -= 1; throw new Error("offline"); }
       return record(at.document, at.version);
     }),
     read: vi.fn(async () => record(at.document, at.version)),
@@ -38,7 +41,7 @@ function server() {
   const other = (ops: Op[]) => { at.document = preview(at.document, ops); at.version += 1; };
   const copy = new WorkingCopy("s", api);
   copy.load(record(at.document, at.version));
-  return { at, api, fail, other, copy };
+  return { at, api, fail, lose, other, copy };
 }
 
 const ids = (copy: WorkingCopy) => copy.snapshot().record!.document.connections!.map((c) => c.id);
@@ -210,6 +213,131 @@ describe("WorkingCopy", () => {
     await settled(copy);
     expect(copy.snapshot().failure).toBeNull();
     expect(ids(copy)).toEqual(["l2"]);
+  });
+
+  it("discards the undo of a refused edit with it, and never undoes the one before", async () => {
+    const { at, fail, copy } = server();
+    copy.apply([connect("l1")]);
+    await settled(copy);
+    fail.push(new ApiHttpError(409, "no", {}));
+    copy.apply([connect("l2", "J2")]);
+    copy.apply([{ op: "set-mapping", id: "l2", mapping: { kind: "by-number" } }]);
+    copy.undo();
+    copy.undo();
+    copy.apply([connect("l3", "J3")]);
+    await settled(copy);
+    copy.discard();
+    await settled(copy);
+    expect(at.document.connections!.map((c) => c.id)).toEqual(["l1", "l3"]);
+  });
+
+  it("undoes a given edit only while it is the last", async () => {
+    const { copy } = server();
+    const passed = vi.fn();
+    const first = copy.apply([connect("l1")], passed);
+    expect(passed).not.toHaveBeenCalled();
+    const second = copy.apply([connect("l2", "J2")]);
+    expect(passed).toHaveBeenCalledOnce();
+    first();
+    await settled(copy);
+    expect(ids(copy)).toEqual(["l1", "l2"]);
+    second();
+    second();
+    await settled(copy);
+    expect(ids(copy)).toEqual(["l1"]);
+  });
+
+  const HARNESS = { ...START, connections: [link("l1"), link("l2", "J2")], harnesses: [{ id: "h1", name: "H", links: [], wires: [] }] } as unknown as SystemDocument;
+  // The engine writes its defaults into what it stores.
+  const filled = (document: SystemDocument) => ({
+    ...document, patches: document.patches?.map((p) => ({ kind: "plug-socket" as const, mounting: "loose" as const, ...p })),
+    harnesses: document.harnesses?.map((h) => ({ ...h, defaults: h.defaults ?? {}, ends: h.ends?.map((e) => ({ label: "", ...e })) })),
+  }) as SystemDocument;
+
+  it.each<[string, Op[]]>([
+    ["a patch connector", [{ op: "add-patch", id: "pc1", name: "P1", pinCount: 4 }]],
+    ["a splice", [{ op: "add-harness-items", harness: "h1", list: "nodes", items: [{ kind: "splice" }] }]],
+    ["a harness with links", [{ op: "add-harness", id: "h2", name: "New", links: [{ link: "l1" }] }, { op: "set-layout", items: { h2: { x: 1, y: 2 } } }]],
+    ["a removal", [{ op: "disconnect", id: "l2" }]],
+    ["a new name", [{ op: "rename-occurrence", id: "a", name: "X" }]],
+  ])("stores %s once when the answer was lost, and undoes it first", async (_, ops) => {
+    const { at, api, lose, other, copy } = server(HARNESS, filled);
+    copy.apply([connect("l9", "J9")]);
+    await settled(copy);
+    const before = at.document;
+    lose.next = 1;
+    copy.apply(ops);
+    await settled(copy);
+    const once = at.document;
+    other([{ op: "rename-occurrence", id: "b", name: "Theirs" }]);
+    copy.retry();
+    await settled(copy);
+    expect(copy.snapshot()).toMatchObject({ failure: null, waiting: 0, renamed: null });
+    expect(at.document).toEqual({ ...once, occurrences: at.document.occurrences });
+    // Sent, answered with a conflict, and not sent again.
+    expect(api.apply).toHaveBeenCalledTimes(3);
+    copy.undo();
+    await settled(copy);
+    expect(copy.snapshot().notice).toBeNull();
+    expect(at.document.connections!.map((c) => c.id).sort()).toEqual(["l1", "l2", "l9"]);
+    expect(at.document.harnesses!.map((h) => [h.id, h.nodes?.length ?? 0])).toEqual([["h1", 0]]);
+    expect(at.document.patches ?? []).toEqual(before.patches ?? []);
+    expect(at.document.occurrences!.map((o) => o.name)).toEqual(["A", "Theirs"]);
+  });
+
+  it("sends again an edit that never arrived, on top of someone else's", async () => {
+    const { at, fail, other, copy } = server(HARNESS);
+    copy.apply([joins({ 1: "1", 2: "2" })]);
+    await settled(copy);
+    fail.push(new Error("offline"));
+    copy.apply([joins({ 1: "1" })]);
+    await settled(copy);
+    other([{ op: "rename-occurrence", id: "b", name: "Theirs" }]);
+    copy.retry();
+    await settled(copy);
+    expect(at.document.connections![0].mapping).toMatchObject({ pinMap: { 1: "1" } });
+    expect((at.document.connections![0].mapping as { pinMap: object }).pinMap).not.toHaveProperty("2");
+  });
+
+  it("does not take the next edit for a clash with a stored one whose answer was lost", async () => {
+    const { at, lose, copy } = server();
+    lose.next = 1;
+    copy.apply([{ op: "rename-occurrence", id: "a", name: "X" }]);
+    copy.apply([{ op: "rename-occurrence", id: "a", name: "Y" }]);
+    await settled(copy);
+    copy.retry();
+    await settled(copy);
+    expect(copy.snapshot().failure).toBeNull();
+    expect(at.document.occurrences![0].name).toBe("Y");
+  });
+
+  it("undoes once when the answer to the undo was lost, and can do it again", async () => {
+    const { at, lose, copy } = server();
+    copy.apply([connect("l1")]);
+    copy.apply([connect("l2", "J2")]);
+    await settled(copy);
+    lose.next = 1;
+    copy.undo();
+    await settled(copy);
+    copy.retry();
+    await settled(copy);
+    expect(copy.snapshot().notice).toBeNull();
+    expect(at.document.connections!.map((c) => c.id)).toEqual(["l1"]);
+    copy.redo();
+    await settled(copy);
+    expect(at.document.connections!.map((c) => c.id)).toEqual(["l1", "l2"]);
+  });
+
+  it("asks before a harness goes with wires someone else has just added", async () => {
+    const { at, other, copy } = server(HARNESS);
+    other([{ op: "add-harness-items", harness: "h1", list: "wires", items: [{ a: { at: "c1", cavity: "1" }, b: { at: "c2", cavity: "1" } }] }]);
+    copy.apply([{ op: "remove-harness", id: "h1" }]);
+    await settled(copy);
+    expect(copy.snapshot().failure).toMatchObject({ clash: true });
+    expect(at.document.harnesses![0].wires).toHaveLength(1);
+    copy.retry();
+    await settled(copy);
+    expect(at.document.harnesses).toEqual([]);
   });
 
   it("says which new thing got another id, once", async () => {

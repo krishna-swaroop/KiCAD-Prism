@@ -101,9 +101,14 @@ function leaveField(pressed: Element) {
   }
 }
 
-/** A system: its sheet, what is selected, and what is wrong. */
+/** Another system starts afresh: nothing read or begun in one belongs to the next. */
 export function SystemPage({ user }: { user: User | null }) {
   const { systemId = "" } = useParams();
+  return <OpenSystem key={systemId} systemId={systemId} user={user} />;
+}
+
+/** A system: its sheet, what is selected, and what is wrong. */
+function OpenSystem({ systemId, user }: { systemId: string; user: User | null }) {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const change = useCallback((patch: Record<string, string | null>, replace = false) => setParams((now) => {
@@ -204,7 +209,6 @@ export function SystemPage({ user }: { user: User | null }) {
       const next = new URLSearchParams(before);
       for (const key of ["select", "harness"]) { const value = now(before.get(key)); if (value) next.set(key, value); }
       return next;
-      return next;
     }, { replace: true });
   }, [renamed, copy, params, setParams]);
   // The open harness went while it was open: by someone else, or by an undo.
@@ -223,8 +227,9 @@ export function SystemPage({ user }: { user: User | null }) {
   const applySaying = (ops: Op[], chosen: string[] = []) => {
     if (!document || !ops.length) return;
     const also = losses(document, preview(document, ops), chosen);
-    copy.apply(ops);
-    if (also) toast(`Also removed ${also}`, { action: { label: "Undo", onClick: copy.undo } });
+    let shown: string | number | undefined;
+    const undo = copy.apply(ops, () => { if (shown !== undefined) toast.dismiss(shown); });
+    if (also) shown = toast(`Also removed ${also}`, { action: { label: "Undo", onClick: undo } });
   };
   const remove = (ids: string[]) => {
     const ops = document ? deleteAllOps(document, ids) : [];

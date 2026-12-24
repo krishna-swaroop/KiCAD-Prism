@@ -26,7 +26,7 @@ interface Change {
 }
 
 const LISTS: ListName[] = ["occurrences", "subports", "patches", "connections", "exports"];
-const same = (a: unknown, b: unknown) => deepEqual(a, b);
+export const same = (a: unknown, b: unknown) => deepEqual(a, b);
 
 /** Fast structural equality matching JSON.stringify object-key semantics without full-doc stringification. */
 function deepEqual(a: unknown, b: unknown): boolean {
@@ -304,7 +304,8 @@ export function rebase(edits: Op[][], document: SystemDocument, /** Filled with 
   })), document);
 }
 
-type Edit = { ops: Op[]; step?: undefined; /** Who changed the same thing meanwhile. */ clash?: string } | { step: "undo" | "redo"; ops?: undefined; clash?: undefined };
+type Edit = ({ ops: Op[]; step?: undefined; /** Who changed the same thing meanwhile. */ clash?: string } | { step: "undo" | "redo"; ops?: undefined; clash?: undefined })
+  & { /** What was sent and never answered: it may be stored. */ sent?: Op[]; /** Called once it is no longer the last thing asked for. */ passed?: () => void };
 
 /** What of an item a change touched: its fields, or all of it. */
 function touched({ before, after }: Change): string[] | null {
@@ -313,11 +314,41 @@ function touched({ before, after }: Change): string[] | null {
   return Object.keys({ ...before, ...after }).filter((k) => !same(before[k], after[k]));
 }
 
+const blank = (v: unknown) => v === undefined || v === null || v === false || (typeof v === "object" && !Object.keys(v).length);
+const keyOf = (c: Pick<Change, "list" | "id">) => `${c.list}\u0000${c.id}`;
+
+/** What `ops`, sent on top of `before` and never answered, changed if `now` has all of it; else null. */
+function landed(before: SystemDocument, ops: Op[], now: SystemDocument): Change[] | null {
+  const mine = changesBetween(before, preview(before, ops));
+  const have = parts(now);
+  // The engine may lay things out in its own way, so that alone does not tell.
+  const telling = mine.some((c) => c.list !== "layout") ? mine.filter((c) => c.list !== "layout") : mine;
+  const found = telling.length > 0 && telling.every((c) => {
+    const value = have.get(keyOf(c))?.value;
+    if (c.after === undefined || value === undefined) return value === c.after;
+    // A new item is stored with the engine's defaults besides what was sent.
+    const sent = c.before === undefined && typeof c.after === "object" ? Object.keys(c.after as object) : touched(c);
+    if (!sent) return same(value, c.after);
+    const [x, y] = [value, c.after] as Record<string, unknown>[];
+    return sent.every((k) => same(x[k], y[k]) || (blank(x[k]) && blank(y[k])));
+  });
+  if (!found) return null;
+  return mine.flatMap((c) => {
+    const after = have.get(keyOf(c))?.value;
+    const own = after === undefined ? null : touched(c);
+    // Another field someone else has changed since is not this edit's to undo.
+    const was = own ? { ...(after as object), ...Object.fromEntries(own.map((k) => [k, (c.before as Item)[k]])) } : c.before;
+    return same(was, after) ? [] : [{ ...c, before: was, after }];
+  });
+}
+
 /** Whether someone else's save changed the very thing this edit changes, to something else. New things never clash: they get another id. */
 export function clashes(mine: Change[], theirs: Change[]): boolean {
-  const other = new Map(theirs.map((c) => [`${c.list}\u0000${c.id}`, c]));
+  const other = new Map(theirs.map((c) => [keyOf(c), c]));
   return mine.some((c) => {
-    const their = other.get(`${c.list}\u0000${c.id}`);
+    // What they added to a harness goes with it, though this edit never saw it.
+    if (c.list === "harnesses" && c.after === undefined && theirs.some((t) => t.before === undefined && t.list.startsWith(`harness:${c.id}/`))) return true;
+    const their = other.get(keyOf(c));
     if (!their || c.list === "layout" || c.before === undefined || same(c.after, their.after)) return false;
     const [a, b] = [touched(c), touched(their)];
     return !a || !b || a.some((k) => b.includes(k));
@@ -370,6 +401,8 @@ export class WorkingCopy {
   private failure: WorkingCopyState["failure"] = null;
   private notice: WorkingCopyState["notice"] = null;
   private renamed: WorkingCopyState["renamed"] = null;
+  /** The last thing asked for here, while it can still be taken back on its own. */
+  private latest: Edit | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private listeners = new Set<() => void>();
   private state: WorkingCopyState = { record: null, contentEtag: null, saving: false, failure: null, waiting: 0, renamed: null, notice: null, canUndo: false, canRedo: false };
@@ -404,6 +437,15 @@ export class WorkingCopy {
   /** Someone else has saved: the edits still waiting go on top of theirs. */
   private moveOnto(record: SystemRecord, theirs: Change[]) {
     let shown = this.server!.document;
+    const [head] = this.queue;
+    const stored = head?.sent && landed(shown, head.sent, record.document);
+    if (stored) {
+      shown = preview(shown, head.sent!);
+      const mine = new Set(stored.map(keyOf));
+      theirs = theirs.filter((c) => !mine.has(keyOf(c)));
+      this.done(head, stored);
+      if (!this.queue.length) { this.failure = null; clearTimeout(this.timer); }
+    }
     const clash = this.queue.map((e) => {
       if (!e.ops) return undefined;
       const before = shown;
@@ -414,15 +456,21 @@ export class WorkingCopy {
     const renamed = new Map<string, string>();
     const next = rebase(this.queue.flatMap((e) => (e.ops ? [e.ops] : [])), record.document, renamed);
     if (renamed.size) this.renamed = renamed;
-    this.queue = this.queue.map((e, i) => (e.ops ? { ops: next.shift()!, clash: clash[i] } : e));
+    this.queue = this.queue.map((e, i) => (e.ops ? { ops: next.shift()!, clash: clash[i] } : { step: e.step }));
   }
 
-  apply = (ops: Op[]) => this.push({ ops });
+  /** Makes an edit; what it returns undoes that one, until anything comes after it and `passed` is called. */
+  apply = (ops: Op[], passed?: () => void): (() => void) => {
+    const edit: Edit = { ops, passed };
+    this.push(edit);
+    return () => { if (this.latest === edit) this.undo(); };
+  };
   undo = () => {
     if (!this.state.canUndo) return;
     // What could not be saved is on screen only: undoing it takes it off again.
     if (this.failure && this.queue.at(-1)?.ops) {
       this.queue.pop();
+      this.newest(null);
       if (!this.queue.length) { this.failure = null; clearTimeout(this.timer); }
       this.publish();
       return;
@@ -437,14 +485,19 @@ export class WorkingCopy {
     void this.run();
   };
 
-  /** Give up the edit that cannot be stored, with those that need what it added, and send the rest. */
+  /** Give up the edit that cannot be stored, with those that need what it added and any undo of them, and send the rest. */
   discard = () => {
-    const lost = new Set((this.queue.shift()?.ops ?? []).flatMap((op) => (LIST_OF.has(op.op) ? [String(op.id)] : [])));
-    if (lost.size) this.queue = this.queue.filter((e) => {
-      const needs = e.ops?.some((op) => names(op, lost));
-      if (needs) for (const op of e.ops!) if (LIST_OF.has(op.op)) lost.add(String(op.id));
-      return !needs;
+    const lost = new Set<string>();
+    // The edits before each undo, the one it takes back last, and whether they go.
+    const made: boolean[] = [];
+    this.queue = this.queue.filter((e, i) => {
+      if (e.step === "undo" && i > 0) return !made.pop();
+      const goes = i === 0 || Boolean(e.ops?.some((op) => names(op, lost)));
+      if (goes) for (const op of e.ops ?? []) if (LIST_OF.has(op.op)) lost.add(String(op.id));
+      if (e.step !== "undo") made.push(goes);
+      return !goes;
     });
+    this.newest(null);
     this.retry();
   };
 
@@ -465,8 +518,15 @@ export class WorkingCopy {
     this.publish();
   }
 
+  private newest(edit: Edit | null) {
+    const before = this.latest;
+    this.latest = edit;
+    before?.passed?.();
+  }
+
   private push(edit: Edit) {
     this.queue.push(edit);
+    this.newest(edit);
     if (this.failure) this.publish(); else void this.run();
   }
 
@@ -530,9 +590,7 @@ export class WorkingCopy {
         if (changes.some((c) => c.list !== "layout")) this.contentEtag = rest.etag;
       }
       this.server = { ...rest, document };
-      if (edit.step) from.pop(); else this.redoable = [];
-      if (changes.length) (edit.step === "undo" ? this.redoable : this.undoable).push(changes);
-      this.queue.shift();
+      this.done(edit, changes);
       // Coalesce publish when this was the last queued edit (run() publishes immediately after setting busy = false).
       if (moreQueued && !this.failure) this.publish();
     } catch (error) {
@@ -552,8 +610,16 @@ export class WorkingCopy {
         }
       }
       const refused = status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429;
+      if (!refused) edit.sent = ops;
       if (edit.step && refused) this.giveUp(from, messageOf(error)); else this.fail(messageOf(error), refused);
     }
+  }
+
+  /** The oldest edit is stored: `changes` are what undoing it, or doing it again, puts back. */
+  private done(edit: Edit, changes: Change[]) {
+    if (edit.step) (edit.step === "redo" ? this.redoable : this.undoable).pop(); else this.redoable = [];
+    if (changes.length) (edit.step === "undo" ? this.redoable : this.undoable).push(changes);
+    this.queue.shift();
   }
 
   /** An undo or redo that cannot be done is dropped: nothing the author made is lost with it. */

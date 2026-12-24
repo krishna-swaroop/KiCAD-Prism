@@ -10,7 +10,8 @@ const Y_UP: Matrix = [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1];
 /** The engine's size for something whose own is not known, mm. */
 const UNKNOWN = { minMm: [0, 0, 0], maxMm: [50, 50, 1.6] };
 const NEAR_MM = 0.01;
-const NEAR_TURN = 1e-5;
+/** As `1 - |q·r|`: two hundredths of a degree. The link compares the same way. */
+const NEAR_TURN = 1e-8;
 
 /** Column-major. */
 export function matrixOf({ translationMm: t, rotation: [x, y, z, w] }: Pose): Matrix {

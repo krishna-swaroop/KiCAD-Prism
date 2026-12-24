@@ -13,7 +13,8 @@ import { cn } from "@/lib/utils";
 
 import type { Op, SystemDocument, TypedConnector, TypedPin } from "./api";
 import { PickList } from "./harness/pick-list";
-import { MAX_NAME, MAX_NUMBER, applyPinList, join, joinedTo, parsePinList, pinProblem, pinsOf, takePins, tidyJoins, usedPins, type PinAt } from "./pin-list";
+import { MAX_NAME, MAX_NUMBER, applyPinList, join, joinedTo, mergeConnectors, parsePinList, pinProblem, pinsOf, takePins, tidyJoins, usedPins, type PinAt } from "./pin-list";
+import { same } from "./working-copy";
 
 const MAX_FILE = 2_000_000;
 const counted = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
@@ -47,11 +48,14 @@ export function PinListDialog({ id, document, start, onOpenChange, onApply }: {
 }) {
   const units = useMemo(() => (document.occurrences ?? []).filter((o) => o.kind === "device" && o.connectors), [document]);
   const unit = units.find((o) => o.id === id)!;
-  const [draft, setDraft] = useState<TypedConnector[]>(unit.connectors!);
+  // Someone else may change the unit while this is open.
+  const [base] = useState<TypedConnector[]>(unit.connectors!);
+  const [draft, setDraft] = useState(base);
   const [current, setCurrent] = useState<string | null>(start ?? unit.connectors![0]?.name ?? null);
   const [notes, setNotes] = useState<string[]>([]);
   const [also, setAlso] = useState<string[]>([]);
   const [leaving, setLeaving] = useState(false);
+  const [asking, setAsking] = useState(false);
   const file = useRef<HTMLInputElement>(null);
 
   const at = draft.findIndex((c) => c.name === current);
@@ -92,10 +96,17 @@ export function PinListDialog({ id, document, start, onOpenChange, onApply }: {
     });
   });
   const problem = draft.map(pinProblem).find(Boolean) ?? null;
-  const changed = JSON.stringify(draft) !== JSON.stringify(unit.connectors) || also.length > 0;
-  const save = () => {
-    const tidy = draft.map((c) => (c.pins ? { ...c, pins: c.pins.map((p) => { const name = p.name?.trim(); return { ...(p.joined ? { joined: p.joined } : {}), ...(p.noConnect ? { noConnect: true } : {}), number: p.number.trim(), ...(name ? { name } : {}) }; }) } : c));
-    onApply([id, ...also].map((o) => ({ op: "set-connectors", id: o, connectors: o === id ? tidy : takePins(units.find((u) => u.id === o)!.connectors!, tidy) })));
+  const changed = JSON.stringify(draft) !== JSON.stringify(base) || also.length > 0;
+  const tidy = draft.map((c) => (c.pins ? { ...c, pins: c.pins.map((p) => { const name = p.name?.trim(); return { ...(p.joined ? { joined: p.joined } : {}), ...(p.noConnect ? { noConnect: true } : {}), number: p.number.trim(), ...(name ? { name } : {}) }; }) } : c));
+  const { clash, keep } = mergeConnectors(base, tidy, unit.connectors!);
+  const save = (side: "mine" | "theirs") => {
+    const made = keep(side);
+    const ops = [id, ...also].flatMap((o): Op[] => {
+      const own = units.find((u) => u.id === o)?.connectors;
+      const connectors = o === id ? made : own && takePins(own, made);
+      return connectors && !same(connectors, own) ? [{ op: "set-connectors", id: o, connectors }] : [];
+    });
+    if (ops.length) onApply(ops);
     onOpenChange(false);
   };
   const warnings = [...(problem ? [problem] : []), ...notes, ...lost];
@@ -170,13 +181,19 @@ export function PinListDialog({ id, document, start, onOpenChange, onApply }: {
         ) : null}
         <DialogFooter className={cn("items-center")}>
           <span className="mr-auto text-xs text-muted-foreground">{counted(draft.length, "connector")} · {counted(draft.reduce((n, c) => n + pinsOf(c).filter((p) => p.name?.trim()).length, 0), "pin")} named</span>
-          {leaving ? (
+          {asking && clash.length ? (
+            <>
+              <span role="alert" className="text-xs text-destructive-text">{`Someone else changed ${listed(clash)}`}</span>
+              <Button variant="outline" disabled={problem !== null} onClick={() => save("mine")}>Keep mine</Button>
+              <Button variant="outline" disabled={problem !== null} onClick={() => save("theirs")}>Keep theirs</Button>
+            </>
+          ) : leaving ? (
             <>
               <Button variant="outline" onClick={() => setLeaving(false)}>Keep editing</Button>
               <Button variant="destructive" onClick={() => onOpenChange(false)}>Discard changes</Button>
             </>
           ) : <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>}
-          <Button disabled={!changed || problem !== null} onClick={save}>Save</Button>
+          {asking && clash.length ? null : <Button disabled={!changed || problem !== null} onClick={() => { if (clash.length) setAsking(true); else save("mine"); }}>Save</Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>

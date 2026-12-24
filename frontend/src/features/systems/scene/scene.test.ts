@@ -29,6 +29,9 @@ describe("poses", () => {
   it("treats a quaternion and its negative as one", () => {
     expect(samePose(at(1), { translationMm: [1.005, 0, 0], rotation: [0, 0, 0, -1] })).toBe(true);
     expect(samePose(at(1), at(1.02))).toBe(false);
+    const turned = (degrees: number): Pose => ({ ...at(1), rotation: [0, 0, Math.sin((degrees * Math.PI) / 360), Math.cos((degrees * Math.PI) / 360)] });
+    expect(samePose(at(1), turned(0.005))).toBe(true);
+    expect(samePose(at(1), turned(0.1))).toBe(false);
   });
 
   it("shows a pose just set before the scene is read again, and leaves out what was deleted", () => {

@@ -1,5 +1,6 @@
 /** A unit's pin list: what a table pasted from a spreadsheet or a CSV file says, and what it does to the unit's connectors. */
 import type { SystemDocument, TypedConnector, TypedPin } from "./api";
+import { same } from "./working-copy";
 
 /** A pin of the list. No connector where the list names none, no number where it only gives names in order. */
 interface ListedPin { conn: string | null; number: string | null; name: string; noConnect?: boolean }
@@ -143,6 +144,21 @@ export function takePins(own: TypedConnector[], from: TypedConnector[]): TypedCo
     const pins = from.find((f) => f.name === c.name)?.pins;
     return pins ? { ...c, pinCount: pins.length, pins } : c;
   }));
+}
+
+/** Both changes to the connectors of `base`. `clash` names those both changed, which `keep` takes from one side. */
+export function mergeConnectors(base: TypedConnector[], mine: TypedConnector[], theirs: TypedConnector[]) {
+  const of = (all: TypedConnector[], name: string) => all.find((c) => c.name === name);
+  const joins = (all: TypedConnector[], name: string) => of(all, name)?.pins?.flatMap((p) => (p.joined ? [[p.number, p.joined]] : [])) ?? [];
+  const names = [...new Set([...theirs, ...mine, ...base].map((c) => c.name))];
+  const changed = (all: TypedConnector[]) => names.filter((n) => !same(of(base, n), of(all, n)));
+  const joined = (all: TypedConnector[]) => names.filter((n) => !same(joins(base, n), joins(all, n)));
+  const [own, other, ownJoins, otherJoins] = [changed(mine), changed(theirs), joined(mine), joined(theirs)];
+  // A join's label is the whole unit's, so two joins made apart could run into one.
+  const both = ownJoins.length && otherJoins.length ? [...ownJoins, ...otherJoins] : [];
+  const clash = names.filter((n) => (both.includes(n) || (own.includes(n) && other.includes(n))) && !same(of(mine, n), of(theirs, n)));
+  const keep = (side: "mine" | "theirs") => tidyJoins(names.flatMap((n) => of(clash.includes(n) ? (side === "mine" ? mine : theirs) : own.includes(n) ? mine : theirs, n) ?? []));
+  return { clash, keep };
 }
 
 /** What keeps the pins of a connector from being stored, or null. */

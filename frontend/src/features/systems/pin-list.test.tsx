@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { SystemDocument, TypedConnector } from "./api";
-import { applyPinList, join, joinedTo, parsePinList } from "./pin-list";
+import { applyPinList, join, joinedTo, mergeConnectors, parsePinList } from "./pin-list";
 import { PinListDialog } from "./pin-list-dialog";
 
 afterEach(cleanup);
@@ -96,4 +96,48 @@ it("joins a pin to another from a list, and a pin to leave open is joined to non
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   const pins = [{ number: "1", joined: "N1" }, { number: "2", joined: "N1" }, { number: "3", noConnect: true }];
   expect(onApply).toHaveBeenCalledWith([{ op: "set-connectors", id: "u1", connectors: [{ ...J1, pins }] }]);
+});
+
+describe("when someone else changes the unit meanwhile", () => {
+  const J2: TypedConnector = { name: "J2", pinCount: 2 };
+  const unit = (...connectors: TypedConnector[]) => ({ occurrences: [{ id: "u1", name: "Wheel 1", kind: "device", source: {}, connectors }] }) as unknown as SystemDocument;
+  const named = { ...J1, pins: [{ number: "1", name: "VBUS" }, { number: "2" }, { number: "3" }] };
+  /** Names pin 1 of J1 here, while the unit becomes `theirs`, and saves. */
+  function change(...theirs: TypedConnector[]) {
+    const onApply = vi.fn();
+    const dialog = (document: SystemDocument) => <PinListDialog id="u1" document={document} onOpenChange={vi.fn()} onApply={onApply} />;
+    const { rerender } = render(dialog(unit(J1, J2)));
+    fireEvent.change(screen.getByLabelText("Name of pin 1"), { target: { value: "VBUS" } });
+    rerender(dialog(unit(...theirs)));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    return onApply;
+  }
+  const stores = (...connectors: TypedConnector[]) => [{ op: "set-connectors", id: "u1", connectors }];
+
+  it("keeps their other connectors", () => {
+    const [part, J3] = [{ ...J2, part: "ABC-2" }, { name: "J3", pinCount: 1 }];
+    expect(change(J1, part, J3)).toHaveBeenCalledWith(stores(named, part, J3));
+  });
+
+  it("asks when both changed the same one", () => {
+    const [theirs, part] = [{ ...J1, part: "ABC-9" }, { ...J2, part: "ABC-2" }];
+    const mine = change(theirs, part);
+    expect(mine).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toBe("Someone else changed J1");
+    fireEvent.click(screen.getByRole("button", { name: "Keep mine" }));
+    expect(mine).toHaveBeenCalledWith(stores(named, part));
+    cleanup();
+    const other = change(theirs, part);
+    fireEvent.click(screen.getByRole("button", { name: "Keep theirs" }));
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it("never runs joins made apart into one", () => {
+    const pair = (name: string) => [{ name, pinCount: 2 }, { name, pinCount: 2, pins: [{ number: "1", joined: "N1" }, { number: "2", joined: "N1" }] }];
+    const [[a, joinedA], [b, joinedB]] = [pair("J1"), pair("J2")];
+    const { clash, keep } = mergeConnectors([a, b], [joinedA, b], [a, joinedB]);
+    expect(clash).toEqual(["J1", "J2"]);
+    expect(keep("mine")).toEqual([joinedA, b]);
+    expect(keep("theirs")).toEqual([a, joinedB]);
+  });
 });
