@@ -213,7 +213,7 @@ export function createSimStudioScriptApi(projectId: string, hooks: Hooks): SimSt
         catalog: api.readCatalog,
         list: () => api.listSetups(projectId),
         draft: async (name, options = {}) =>
-            changed(await api.draftSetup(projectId, options.kind ?? "dc-drop", name, options.commit ?? commit)),
+            changed(await api.draftSetup(projectId, options.kind ?? "dc-drop", name, { commit: options.commit ?? commit })),
         read: (setupId) => api.readSetup(projectId, setupId),
         patch,
         replace: async (setupId, setup) => {

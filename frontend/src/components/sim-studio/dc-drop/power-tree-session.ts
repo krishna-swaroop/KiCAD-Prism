@@ -2,13 +2,11 @@ import * as api from "../api";
 import { registerModuleCacheReset } from "@/lib/module-caches";
 import type { PrismSemanticIndex } from "@/types/prism-selection";
 
-import type { SetupRecord, SimSetup } from "../types";
+import type { SetupRecord } from "../types";
 
 import { BoardIndex } from "./board-index";
 import { NO_CANDIDATES, type Candidates } from "./candidates";
-import { asLayout, autoArrange, emptyLayout, mergeInferred, type CanvasLayout, type TreeState } from "./power-tree-model";
-import { editDcAnalysis, withSetting } from "./settings";
-import { withoutFacts } from "./tree-facts";
+import { asLayout, autoArrange, emptyLayout, type CanvasLayout, type TreeState } from "./power-tree-model";
 
 /** The workspace's views: the tree (Overview), and what each analysis of it answers. */
 export const STUDIO_TABS = ["setup", "results", "impedance", "decoupling", "droop", "thermal", "converter-layout"] as const;
@@ -93,16 +91,10 @@ export function forgetSimStudioCaches(): void {
 
 registerModuleCacheReset(forgetSimStudioCaches);
 
-/** A new setup as the canvas expects one: adaptive mesh on, and blank or the inferred tree. */
+/** A new setup, its tree read from the netlist by the server or blank, laid out on the canvas. */
 export async function createSetup(projectId: string, name: string, seed: "inferred" | "blank", commit?: string): Promise<TreeRecord> {
-    const record = await api.draftSetup(projectId, "dc-drop", name, commit);
-    let setup: SimSetup = withSetting(record.setup, "mesh", "adaptive", true);
-    let state: TreeState = { setup, layout: emptyLayout() };
-    if (seed === "inferred") {
-        state = autoArrange(mergeInferred(state, await api.readPowerTree(projectId, commit), "replace"));
-    } else {
-        setup = withoutFacts({ ...setup, rails: [], analyses: [{ ...editDcAnalysis(setup), rails: [] }] }, "rails/");
-        state = { setup, layout: emptyLayout() };
-    }
-    return saveTree(projectId, { record, layout: emptyLayout() }, state);
+    const record = await api.draftSetup(projectId, "dc-drop", name, { commit, seed });
+    if (seed === "blank") return { record, layout: emptyLayout() };
+    const layout = asLayout(await api.readLayout(projectId, record.setup_id));
+    return saveTree(projectId, { record, layout }, autoArrange({ setup: record.setup, layout }));
 }

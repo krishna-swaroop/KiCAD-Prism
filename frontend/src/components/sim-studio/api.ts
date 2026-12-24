@@ -47,8 +47,11 @@ export function listSetups(projectId: string): Promise<SetupRecordSummary[]> {
     return fetchJson(setups(projectId), undefined, "Could not load setups");
 }
 
-export function draftSetup(projectId: string, kind: string, name: string, commit?: string): Promise<SetupRecord> {
-    return fetchJson(setups(projectId), json("POST", { kind, name, ...(commit ? { commit } : {}) }), "Could not draft the setup");
+/** A new setup. `seed` fills its power tree from the netlist, or leaves it blank; without one it has the netlist's rails only. */
+export function draftSetup(
+    projectId: string, kind: string, name: string, options: { commit?: string; seed?: "inferred" | "blank" } = {},
+): Promise<SetupRecord> {
+    return fetchJson(setups(projectId), json("POST", { kind, name, ...options }), "Could not draft the setup");
 }
 
 export function readSetup(projectId: string, setupId: string): Promise<SetupRecord> {
