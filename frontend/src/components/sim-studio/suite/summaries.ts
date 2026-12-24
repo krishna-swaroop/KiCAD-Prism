@@ -205,7 +205,7 @@ export interface DroopLoad {
     step?: DroopExtreme;
     /** Every load falls back together after its step has settled. */
     release?: DroopExtreme;
-    /** The least the rail rises on release: what the converter's output inductor still delivers, however fast it reacts. */
+    /** The least the rail rises above its voltage before the step on release: what the converter's output inductor still delivers, however fast it reacts. */
     inductor_rise_v?: number;
     worst_case?: DroopExtreme;
     verdict: Verdict;

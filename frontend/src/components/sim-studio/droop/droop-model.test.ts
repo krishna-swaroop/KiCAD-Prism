@@ -3,11 +3,11 @@ import { describe, expect, it } from "vitest";
 import droop from "../suite/fixtures/droop.json";
 import type { SimSetup } from "../types";
 
-import { about, cut, extremesOf, limitsOf, marginOf, valueAt, voltageRange, waveform, windowOf, withLead, type DroopResult } from "./droop-model";
+import { cut, extremesOf, limitsOf, marginOf, originOf, pulseOf, turnsOf, valueAt, voltageRange, waveform, windowOf, worstOf, type DroopResult } from "./droop-model";
 
 const result = droop as unknown as DroopResult;
 const setup = { rails: [{ id: "1v1", net: "main:+1V1", voltage_v: 1.1, tolerance_pct: 5, limits: { ripple_pct: 3 } }] } as unknown as SimSetup;
-const [voltage, current] = [waveform(result, "v-l-ic1")!, waveform(result, "i-l-ic1")!];
+const voltage = waveform(result, "v-l-ic1")!;
 
 describe("waveforms", () => {
     it("reads a series by its id and says so when there is none", () => {
@@ -29,23 +29,48 @@ describe("waveforms", () => {
         expect(points).toContainEqual({ t: 12345, v: -7 });
     });
 
+    it("keeps every sample of a slow stretch beside a crowded one", () => {
+        const fast = Array.from({ length: 5000 }, (_, k) => k / 5000);
+        const slow = Array.from({ length: 99 }, (_, k) => k + 1);
+        const wave = { t: [...fast, ...slow], v: [...fast, ...slow].map(Math.sin) };
+        const points = cut(wave, { from: 0, to: 100 }, 200);
+        expect(points.filter((p) => p.t >= 1).length).toBeGreaterThanOrEqual(99);
+        expect(points.length).toBeLessThan(120);
+    });
+
     it("keeps both sides of a step at the window's start", () => {
         expect(cut({ t: [0, 0, 2], v: [1, 3, 3] }, { from: 0, to: 1 })).toEqual([{ t: 0, v: 1 }, { t: 0, v: 3 }, { t: 1, v: 3 }]);
     });
 });
 
-describe("a voltage as its change", () => {
-    it("holds the starting level before the loads change", () => {
-        const wave = withLead(about({ t: [0, 0, 5, 10], v: [3, 3, 2.5, 2.9] }, 3), 10)!;
-        expect(wave.t[0]).toBeLessThan(0);
-        expect(valueAt(wave, wave.t[0] / 2)).toBe(0);
-        expect(valueAt(wave, 5)).toBeCloseTo(-0.5);
+describe("a load pulse", () => {
+    const ramp = { t: [0, 0, 5, 10, 100], v: [3, 3, 2.5, 2.9, 2.9] };
+    const back = { t: [0, 0, 5, 10, 100], v: [2.9, 2.9, 3.4, 3, 3] };
+    const series = (id: string, { t, v }: typeof ramp) => ({ id, axes: [{ values: t }], values: { type: "real", values: v } });
+    const both = { ...result, fields: [series("v-x", ramp), series("v-x-release", back), series("i-x", { t: [0, 0, 1], v: [0, 0, 2] }), series("i-x-release", { t: [0, 0, 1], v: [2, 2, 0] })] } as unknown as DroopResult;
+
+    it("steps up, holds until the voltage settles, and comes back down", () => {
+        const { voltage: v, current: i, edges, start, end } = pulseOf(both, "x")!;
+        const [up, down] = edges;
+        expect([up, start]).toEqual([0, 3]);
+        expect(down).toBeGreaterThan(9);
+        expect(down).toBeLessThan(20);
+        expect(end).toBeCloseTo(2 * down);
+        // before, on the dip, held, on the rise, and settled again
+        expect([-1e-3, 5, down - 1e-3, down + 5, end].map((t) => +valueAt(v, t)!.toFixed(2))).toEqual([0, -0.5, -0.1, 0.4, 0]);
+        expect([-1e-3, 5, down + 5].map((t) => valueAt(i!, t))).toEqual([0, 2, 0]);
     });
 
-    it("names the lowest and the highest point, not a trace of ripple", () => {
-        expect(extremesOf({ t: [0, 1, 2, 3], v: [0, -5, 3, 0] })).toEqual([{ t: 1, v: -5 }, { t: 2, v: 3 }]);
-        expect(extremesOf({ t: [0, 1, 2, 3], v: [0, -5, 0.2, 0] })).toEqual([{ t: 1, v: -5 }]);
-        expect(extremesOf({ t: [0, 1], v: [0, 0] })).toEqual([]);
+    it("names the dip after the step and the rise after the release", () => {
+        const pulse = pulseOf(both, "x")!;
+        expect(turnsOf(pulse).map(({ t, v, edge }) => [+(t - edge).toFixed(6), +v.toFixed(3)])).toEqual([[5, -0.5], [5, 0.4]]);
+    });
+
+    it("only steps where nothing says how the loads fall back", () => {
+        const pulse = pulseOf({ ...both, fields: both.fields!.slice(0, 1) }, "x")!;
+        expect(pulse.edges).toEqual([0]);
+        expect(pulse.current).toBeNull();
+        expect(pulseOf(both, "y")).toBeNull();
     });
 
     it("counts the loads falling back among a load's margins", () => {
@@ -57,22 +82,28 @@ describe("a voltage as its change", () => {
 });
 
 describe("time windows", () => {
-    it("opens the edge on nanoseconds and the settling on microseconds", () => {
-        const [edge, settle, all] = (["edge", "settle", "all"] as const).map((view) => windowOf(view, voltage, current));
+    it("opens an edge on nanoseconds and the pulse on microseconds", () => {
+        const pulse = pulseOf(result, "l-ic1")!;
+        const [all, step] = (["all", "step"] as const).map((view) => windowOf(view, pulse));
         // the change itself is inside the window
-        for (const window of [edge, settle, all]) expect(window.from).toBeCloseTo(-0.12 * window.to, 12);
-        expect(edge.to).toBeLessThan(1e-7);
-        expect(settle.to).toBeGreaterThan(100 * edge.to);
-        expect(all.to).toBeGreaterThanOrEqual(settle.to);
+        for (const window of [all, step]) expect(window.from).toBeCloseTo(-0.08 * window.to, 12);
+        expect(step.to).toBeLessThan(1e-7);
+        expect(all.to).toBeGreaterThan(100 * step.to);
     });
 
-    it("centres a pattern of steps on its deepest dip", () => {
-        const [v, i] = [waveform(result, "v-l-ic1-worst")!, waveform(result, "i-l-ic1-worst")!];
-        const dip = v.t[v.v.indexOf(Math.min(...v.v))];
-        const window = windowOf("edge", v, i);
+    it("counts times from the change a narrow window shows", () => {
+        expect(originOf({ from: -1, to: 25 }, [0, 12])).toBe(0);
+        expect(originOf({ from: 11, to: 14 }, [0, 12])).toBe(12);
+        expect(originOf({ from: 0, to: 3 }, [0, 12])).toBe(0);
+    });
+
+    it("centres the worst pattern on its deepest dip", () => {
+        const worst = worstOf(result, "l-ic1")!;
+        const dip = worst.voltage.t[extremesOf(worst.voltage).low];
+        const window = windowOf("dip", worst);
         expect(window.from).toBeLessThan(dip);
         expect(window.to).toBeGreaterThan(dip);
-        expect(window.to - window.from).toBeLessThan(v.t[v.t.length - 1] / 10);
+        expect(window.to - window.from).toBeLessThan(worst.end / 10);
     });
 });
 

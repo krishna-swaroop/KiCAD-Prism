@@ -9,12 +9,13 @@ export const celsius = (value?: number) => (value === undefined || !Number.isFin
 /** A change of temperature. */
 export const kelvin = (change: number) => { const size = Math.round(Math.abs(change)); return `${size === 0 ? "" : change > 0 ? "+" : "−"}${size} K`; };
 
-/** Seconds as ns, µs or ms. */
-export function formatTime(seconds: number): string {
+/** Seconds as ns, µs or ms: to three digits, or to as many as tell times `resolution` apart. */
+export function formatTime(seconds: number, resolution = Infinity): string {
     const size = Math.abs(seconds);
     if (size === 0) return "0 s";
     const [scale, unit] = size < 1e-9 ? [1e-12, "ps"] : size < 1e-6 ? [1e-9, "ns"] : size < 1e-3 ? [1e-6, "µs"] : size < 1 ? [1e-3, "ms"] : [1, "s"];
-    return `${Number((seconds / scale).toPrecision(3))} ${unit}`;
+    const digits = Math.ceil(Math.log10(size / resolution) - 1e-9) + 1;
+    return `${Number((seconds / scale).toPrecision(Math.min(9, Math.max(3, digits))))} ${unit}`;
 }
 
 export const formatFarad = (farad: number) => scaled(farad, [[1e-3, "mF"], [1e-6, "µF"], [1e-9, "nF"], [1e-12, "pF"]]);

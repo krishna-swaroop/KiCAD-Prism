@@ -10,7 +10,7 @@ import { formatHz, piAnalyses } from "../pi/pi-result";
 import { railName, railVolts, runState } from "../pi/rail-list";
 import { Bar } from "../suite/bar";
 import { SERIES } from "../suite/chart-parts";
-import { CursorReadout, signed, useCursors, type ReadLine } from "../suite/cursors";
+import { CursorReadout, signed, useCursors, type Cursors, type ReadLine } from "../suite/cursors";
 import { Disclosure } from "../suite/disclosure";
 import { FindingList, RunNotes } from "../suite/finding-list";
 import { factsBehind, gapsFor, loadNodes, subjectOf } from "../suite/gaps";
@@ -23,10 +23,8 @@ import { useRunSetup } from "../suite/use-run-setup";
 import { MissingLinks, VerdictBadge } from "../suite/verdict";
 import type { PdnTransientAnalysis, SimRun } from "../types";
 
-import { about, endOf, extremesOf, limitsOf, marginOf, valueAt, waveform, windowOf, withLead, type DroopResult, type TimeWindow, type View } from "./droop-model";
+import { limitsOf, marginOf, originOf, pulseOf, turnsOf, valueAt, windowOf, worstOf, type DroopResult, type Played, type TimeWindow, type View } from "./droop-model";
 import { WaveChart } from "./wave-chart";
-
-type Case = "step" | "release" | "worst";
 
 /** What a rail's voltage does when its loads step and fall back: the swing at each load against its limit, the waveforms, and the resonances behind it. */
 export function DroopView(props: SuiteViewProps) {
@@ -132,76 +130,76 @@ function Extremes({ load }: { load: DroopLoad }) {
     );
 }
 
-const VIEWS: { id: View; label: string; title: string }[] = [
-    { id: "edge", label: "Edge", title: "The fast change and the first swing" },
-    { id: "settle", label: "Settle", title: "Until the voltage settles" },
-    { id: "all", label: "All", title: "Every sample" },
-];
-
-const SUFFIX: Record<Case, string> = { step: "", release: "-release", worst: "-worst" };
+const VIEWS: Record<View, string> = { all: "Whole", step: "Step", release: "Release", dip: "Deepest dip" };
 
 const signedVolts = (value: number) => signed(value, volts);
 
 function Waveforms({ projectId, result, load, run }: { projectId: string; result: DroopResult; load: DroopLoad; run: SimRun }) {
     const frozen = useRunSetup(projectId, run);
     const cursors = useCursors();
-    const [mode, setMode] = useState<Case>(load.step ? "step" : "worst");
-    const [view, setView] = useState<View>("settle");
+    const [pulse, worst] = useMemo(() => [pulseOf(result, load.id), worstOf(result, load.id)], [load.id, result]);
+    const [atWorst, setAtWorst] = useState(!pulse);
+    const [view, setView] = useState<View>("all");
     const [zoom, setZoom] = useState<TimeWindow | null>(null);
-    const id = `${load.id}${SUFFIX[mode]}`;
-    // The voltage as its change from where it starts: millivolts on a rail of volts.
-    const raw = useMemo(() => waveform(result, `v-${id}`), [id, result]);
-    const start = raw?.v[0] ?? load.start_v;
-    const drawn = useMemo(() => waveform(result, `i-${id}`), [id, result]);
-    const [voltage, current] = useMemo(() => [withLead(about(raw, start), endOf(raw, drawn)), withLead(drawn, endOf(raw, drawn))], [drawn, raw, start]);
-    const window = useMemo(() => zoom ?? (raw ? windowOf(view, about(raw, start)!, drawn) : { from: 0, to: 1 }), [drawn, raw, start, view, zoom]);
-    const limits = useMemo(() => { const own = limitsOf(frozen, { rail: load.rail, start_v: start }); return own && { low: own.low - start, high: own.high - start }; }, [frozen, load.rail, start]);
-    const marks = useMemo(() => (voltage ? extremesOf(voltage).map(({ t, v }) => ({
-        key: `${t}`, x: t, y: v, name: signedVolts(v), value: `at ${formatTime(t)}`, below: v < 0, tone: limits && (v < limits.low || v > limits.high) ? "bad" as const : "plain" as const,
-    })) : []), [limits, voltage]);
-    const rise = mode === "release" ? load.inductor_rise_v : undefined;
-    const floor = useMemo(() => (rise ? { value: rise, name: `At least ${signedVolts(rise)}: the output inductor` } : null), [rise]);
-    const lines = useMemo(() => [
-        ...(voltage ? [{ key: "v", name: "Voltage", color: SERIES.board, wave: voltage, format: signedVolts, change: (a: number, b: number) => signedVolts(b - a) }] : []),
-        ...(current ? [{ key: "i", name: "Current", color: SERIES.other, wave: current, format: amps }] : []),
-    ].map(({ wave, ...line }): ReadLine => ({ ...line, at: (t) => valueAt(wave, t) })), [current, voltage]);
-    const small = !!voltage && Math.max(...voltage.v.map(Math.abs)) < 1e-3;
-    const [scale, unit] = small ? [1e6, "µV"] : [1e3, "mV"];
+    const shown = atWorst ? worst : pulse;
+    if (!shown) return <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">No waveform</div>;
+    const views: View[] = atWorst ? ["all", "dip"] : shown.edges.length > 1 ? ["all", "step", "release"] : ["all", "step"];
+    const pick = (next: { worst?: boolean; view?: View }) => {
+        setAtWorst(next.worst ?? atWorst);
+        setView(next.view ?? "all");
+        setZoom(null);
+    };
     return (
         <>
             <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 py-2 text-xs">
                 <div className={SEGMENT_GROUP} role="group" aria-label="Load pattern">
-                    {([["step", "Load step", load.step], ["release", "Load release", load.release], ["worst", "Worst case", load.worst_case]] as const).map(([id, label, found]) => (
-                        <button key={id} type="button" aria-pressed={mode === id} disabled={!found}
-                            onClick={() => { setMode(id); setZoom(null); }} className={segmentItem(mode === id)}>{label}</button>
+                    {([[false, "Load pulse", pulse], [true, "Worst case", worst]] as const).map(([id, label, found]) => (
+                        <button key={label} type="button" aria-pressed={atWorst === id} disabled={!found} onClick={() => pick({ worst: id })} className={segmentItem(atWorst === id)}>{label}</button>
                     ))}
                 </div>
                 <div className={SEGMENT_GROUP} role="group" aria-label="Time window">
-                    {VIEWS.map((item) => {
-                        const label = item.id === "edge" && mode === "worst" ? "Deepest dip" : item.label;
-                        return (
-                            <button key={item.id} type="button" title={item.title} aria-pressed={!zoom && view === item.id}
-                                onClick={() => { setView(item.id); setZoom(null); }} className={segmentItem(!zoom && view === item.id)}>{label}</button>
-                        );
-                    })}
+                    {views.map((id) => <button key={id} type="button" aria-pressed={!zoom && view === id} onClick={() => pick({ view: id })} className={segmentItem(!zoom && view === id)}>{VIEWS[id]}</button>)}
                 </div>
                 {zoom && <Button variant="ghost" size="xs" onClick={() => setZoom(null)}><RotateCcw className="size-3" aria-hidden /> Reset zoom</Button>}
             </div>
-            {voltage ? (
-                <div className="flex min-h-0 flex-1 flex-col">
-                    <div className="min-h-0 flex-[4]">
-                        <WaveChart wave={voltage} line={lines[0]} lines={lines} name="Voltage" window={window} zero limits={limits} limitText={signedVolts} marks={marks} floor={floor} cursors={cursors}
-                            tick={(value) => (Math.abs(value) < 1e-12 ? `${+start.toPrecision(4)} V` : `${value < 0 ? "−" : "+"}${+(Math.abs(value) * scale).toPrecision(3)} ${unit}`)} onWindow={setZoom} showTime={!current} />
-                    </div>
-                    {current && (
-                        <div className="min-h-0 flex-1 basis-0">
-                            <WaveChart wave={current} line={lines[1]} lines={lines} name="Current" window={window} cursors={cursors} tick={(value) => amps(value)} onWindow={setZoom} strip showTime />
-                        </div>
-                    )}
-                    <CursorReadout cursors={cursors} name="Time" format={formatTime} apart={(a, b) => `${formatTime(Math.abs(b - a))}${a === b ? "" : `, ${formatHz(1 / Math.abs(b - a))}`}`} lines={lines} range={{ low: window.from, high: window.to }} />
-                </div>
-            ) : <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">No waveform</div>}
+            <Waves shown={shown} window={zoom ?? windowOf(view, shown)} limits={limitsOf(frozen, { rail: load.rail, start_v: shown.start })}
+                rise={atWorst ? undefined : load.inductor_rise_v} cursors={cursors} onWindow={setZoom} />
         </>
+    );
+}
+
+/** A case's voltage over its current, on one time axis. */
+function Waves({ shown, window: { from, to }, limits: bounds, rise, cursors, onWindow }: {
+    shown: Played; window: TimeWindow; limits: { low: number; high: number } | null; rise: number | undefined; cursors: Cursors; onWindow: (window: TimeWindow) => void;
+}) {
+    const { voltage, current, start, edges } = shown;
+    const window = useMemo(() => ({ from, to }), [from, to]);
+    const [low, high] = [bounds && bounds.low - start, bounds && bounds.high - start];
+    const limits = useMemo(() => (low === null || high === null ? null : { low, high }), [high, low]);
+    const marks = useMemo(() => turnsOf(shown).map(({ t, v, edge }) => ({
+        key: `${t}`, x: t, y: v, name: signedVolts(v), value: `after ${formatTime(t - edge)}`, below: v < 0, tone: limits && (v < limits.low || v > limits.high) ? "bad" as const : "plain" as const,
+    })), [limits, shown]);
+    const floor = useMemo(() => (rise && edges.length > 1 ? { value: rise, from: edges[1], name: `At least ${signedVolts(rise)}: the output inductor` } : null), [edges, rise]);
+    const lines = useMemo(() => [
+        { key: "v", name: "Voltage", color: SERIES.board, wave: voltage, format: signedVolts, change: (a: number, b: number) => signedVolts(b - a) },
+        ...(current ? [{ key: "i", name: "Current", color: SERIES.other, wave: current, format: amps }] : []),
+    ].map(({ wave, ...line }): ReadLine => ({ ...line, at: (t) => valueAt(wave, t) })), [current, voltage]);
+    const origin = originOf(window, edges);
+    const time = (t: number) => formatTime(t - origin, (to - from) / 500);
+    const [scale, unit] = Math.max(...voltage.v.map(Math.abs)) < 1e-3 ? [1e6, "µV"] : [1e3, "mV"];
+    return (
+        <div className="flex min-h-0 flex-1 flex-col">
+            <div className="min-h-0 flex-[4]">
+                <WaveChart wave={voltage} line={lines[0]} lines={lines} name="Voltage" window={window} edges={edges} origin={origin} zero limits={limits} limitText={signedVolts} marks={marks} floor={floor} cursors={cursors}
+                    tick={(value) => (Math.abs(value) < 1e-12 ? `${+start.toPrecision(4)} V` : `${value < 0 ? "−" : "+"}${+(Math.abs(value) * scale).toPrecision(3)} ${unit}`)} onWindow={onWindow} showTime={!current} />
+            </div>
+            {current && (
+                <div className="min-h-0 flex-1 basis-0">
+                    <WaveChart wave={current} line={lines[1]} lines={lines} name="Current" window={window} edges={edges} origin={origin} cursors={cursors} tick={(value) => amps(value)} onWindow={onWindow} strip showTime />
+                </div>
+            )}
+            <CursorReadout cursors={cursors} name={origin ? "After the release" : "Time"} format={time} apart={(a, b) => `${formatTime(Math.abs(b - a))}${a === b ? "" : `, ${formatHz(1 / Math.abs(b - a))}`}`} lines={lines} range={{ low: from, high: to }} />
+        </div>
     );
 }
 

@@ -14,25 +14,9 @@ export function waveform(result: DroopResult, id: string): Waveform | null {
     return { t: field.axes[0]?.values ?? [], v: field.values.values };
 }
 
-/** A waveform as its change from `start`. */
-export const about = (wave: Waveform | null, start: number): Waveform | null => wave && { t: wave.t, v: wave.v.map((v) => v - start) };
-
-/** The share of a window that shows the time before the loads change. */
-const LEAD = 0.12;
-
-/** A waveform with the level it starts from before time zero, so that the change is inside the plot of a run that lasts until `end`. */
-export const withLead = (wave: Waveform | null, end: number): Waveform | null =>
-    wave && { t: [-LEAD * end, ...wave.t], v: [wave.v[0], ...wave.v] };
-
-/** When the last sample of any of the waveforms is. */
-export const endOf = (...waves: (Waveform | null)[]) => Math.max(0, ...waves.map((wave) => wave?.t[wave.t.length - 1] ?? 0));
-
-/** The lowest point of a change, and its highest when that is worth a word beside it. */
-export function extremesOf(wave: Waveform): { t: number; v: number }[] {
-    const at = (pick: (a: number, b: number) => boolean) => wave.v.reduce((held, v, k) => (pick(v, wave.v[held]) ? k : held), 0);
-    const [low, high] = [at((a, b) => a < b), at((a, b) => a > b)];
-    const swing = wave.v[high] - wave.v[low];
-    return [low, high].filter((k) => swing > 0 && Math.abs(wave.v[k]) > 0.1 * swing).map((k) => ({ t: wave.t[k], v: wave.v[k] }));
+/** The samples of a waveform's lowest and highest points. */
+export function extremesOf(wave: Waveform): { low: number; high: number } {
+    return wave.v.reduce(({ low, high }, v, k) => ({ low: v < wave.v[low] ? k : low, high: v > wave.v[high] ? k : high }), { low: 0, high: 0 });
 }
 
 /** What a load has left to its limit, at the worst of its patterns. */
@@ -58,25 +42,33 @@ export function valueAt(wave: Waveform, t: number): number | null {
 export interface TimeWindow { from: number; to: number }
 
 /**
- * The samples inside a window, with its ends, thinned to `limit` buckets that
- * each keep their first, lowest and highest sample, so no dip is lost. Two
- * samples at one instant (a step) both stay.
+ * The samples inside a window, with its ends. A window with more of them than
+ * the plot has room for is split into `columns` equal stretches of time that
+ * each keep their first, lowest and highest sample, so no dip is lost and a
+ * slow stretch beside a fast one keeps every sample. Two samples at one instant
+ * (a step) both stay.
  */
-export function cut(wave: Waveform, window: TimeWindow, limit = 500): { t: number; v: number }[] {
-    const inside: { t: number; v: number }[] = [];
-    for (let k = 0; k < wave.t.length; k += 1) if (wave.t[k] > window.from && wave.t[k] < window.to) inside.push({ t: wave.t[k], v: wave.v[k] });
-    let kept = inside;
-    if (inside.length > 3 * limit) {
-        kept = [];
-        const size = inside.length / limit;
-        for (let b = 0; b < limit; b += 1) {
-            const part = inside.slice(Math.floor(b * size), Math.floor((b + 1) * size));
-            if (!part.length) continue;
-            const low = part.reduce((a, p) => (p.v < a.v ? p : a));
-            const high = part.reduce((a, p) => (p.v > a.v ? p : a));
-            kept.push(...[...new Set([part[0], low, high])].sort((a, p) => a.t - p.t));
+export function cut(wave: Waveform, window: TimeWindow, columns = 800): { t: number; v: number }[] {
+    const kept: { t: number; v: number }[] = [];
+    let column: { t: number; v: number }[] = [];
+    let at = -1;
+    const close = () => {
+        if (column.length <= 3) kept.push(...column);
+        else {
+            const low = column.reduce((a, p) => (p.v < a.v ? p : a));
+            const high = column.reduce((a, p) => (p.v > a.v ? p : a));
+            kept.push(...[...new Set([column[0], low, high])].sort((a, p) => a.t - p.t));
         }
+        column = [];
+    };
+    for (let k = 0; k < wave.t.length; k += 1) {
+        if (wave.t[k] <= window.from || wave.t[k] >= window.to) continue;
+        const own = Math.floor(((wave.t[k] - window.from) / (window.to - window.from)) * columns);
+        if (own !== at) close();
+        at = own;
+        column.push({ t: wave.t[k], v: wave.v[k] });
     }
+    close();
     const end = (t: number) => { const v = valueAt(wave, t); return v === null ? [] : [{ t, v }]; };
     // a step at the window's start shows from its first value
     const first = wave.t.findIndex((t) => t >= window.from);
@@ -85,35 +77,96 @@ export function cut(wave: Waveform, window: TimeWindow, limit = 500): { t: numbe
     return [...start, ...kept, ...end(window.to)];
 }
 
-export type View = "edge" | "settle" | "all";
+/** The share of a window that shows the time before the loads change. */
+const LEAD = 0.08;
 
-/** How long after the last change a waveform still moves by more than `share` of its swing. */
-function settled(wave: Waveform, share = 0.02): number {
+/** When a waveform stays within `share` of its swing from where it ends. */
+function settled(wave: Waveform, share = 0.005): number {
     const last = wave.v[wave.v.length - 1];
     const swing = Math.max(...wave.v.map((v) => Math.abs(v - last)));
-    for (let k = wave.t.length - 1; k >= 0; k -= 1) if (Math.abs(wave.v[k] - last) > share * swing) return wave.t[k];
-    return wave.t[wave.t.length - 1];
+    for (let k = wave.t.length - 1; k >= 0; k -= 1) if (Math.abs(wave.v[k] - last) > share * swing) return wave.t[Math.min(k + 1, wave.t.length - 1)];
+    return 0;
 }
+
+/** One case as it is plotted: the voltage as its change from where it starts, and the load's own current. */
+export interface Played {
+    voltage: Waveform;
+    current: Waveform | null;
+    /** The voltage it starts from. */
+    start: number;
+    /** When the loads step (zero) and, where they do, when they fall back. */
+    edges: number[];
+    /** How long the current's fast change takes. */
+    ramp: number;
+    end: number;
+}
+
+/** A waveform until `end`, held from its last sample if that comes sooner. */
+function until(wave: Waveform, end: number): Waveform {
+    const cutAt = wave.t.findIndex((t) => t >= end);
+    const kept = cutAt < 0 ? wave.t.length : cutAt;
+    return { t: [...wave.t.slice(0, kept), end], v: [...wave.v.slice(0, kept), valueAt(wave, end)!] };
+}
+
+/** A waveform about `start`, with the level it starts at before time zero, so that the change is inside the plot. */
+const withLead = (wave: Waveform, start: number, end: number): Waveform =>
+    ({ t: [-LEAD * end, ...wave.t], v: [wave.v[0], ...wave.v].map((v) => v - start) });
 
 /**
- * The windows worth opening on: `edge` the current's fast change and the first
- * swing (for a pattern of steps, the stretch around the deepest dip), `settle`
- * until the voltage stays within 2 % of its swing, `all` every sample. Each
- * opens a little before the loads change.
+ * A load's step and its release as one pulse: up at zero, held until the
+ * voltage has settled, and down again for as long. Loads with no way back
+ * (named stimuli) only step.
  */
-export function windowOf(view: View, voltage: Waveform, current: Waveform | null): TimeWindow {
-    const end = endOf(voltage, current);
-    const opening = (to: number) => ({ from: -LEAD * to, to });
-    if (view === "all") return opening(end);
-    if (view === "settle") return opening(Math.min(end, settled(voltage) * 1.1 || end));
-    const stop = current?.t[current.t.length - 1] ?? 0;
-    if (current && current.t.length <= 3) return opening(Math.min(end, stop > 0 ? stop * 12 : end / 50));
-    const dip = voltage.t[voltage.v.indexOf(Math.min(...voltage.v))];
-    const half = end / 40;
-    return { from: Math.max(-LEAD * end, dip - 1.5 * half), to: Math.min(end, dip + half) };
+export function pulseOf(result: DroopResult, load: string): Played | null {
+    const [up, down, rise, fall] = [`v-${load}`, `v-${load}-release`, `i-${load}`, `i-${load}-release`].map((id) => waveform(result, id));
+    if (!up) return null;
+    const ramp = rise?.t[rise.t.length - 1] ?? 0;
+    const hold = Math.max(1.1 * settled(up), down ? 1.1 * settled(down) : 0, 2 * ramp);
+    const end = down ? 2 * hold : hold;
+    const join = (first: Waveform, then: Waveform | null, start: number) => {
+        const [a, b] = [until(first, hold), then && until(then, hold)];
+        return withLead(b ? { t: [...a.t, ...b.t.map((t) => t + hold)], v: [...a.v, ...b.v] } : a, start, end);
+    };
+    return { voltage: join(up, down, up.v[0]), current: rise && join(rise, fall, 0), start: up.v[0], edges: down ? [0, hold] : [0], ramp, end };
 }
 
-/** The lowest and highest voltage a load may see: the rail's ripple limit about the voltage before the change, inside the rail's own band. */
+/** The worst pattern the loads' limits allow. */
+export function worstOf(result: DroopResult, load: string): Played | null {
+    const [voltage, current] = [waveform(result, `v-${load}-worst`), waveform(result, `i-${load}-worst`)];
+    if (!voltage) return null;
+    const end = 1.15 * Math.max(settled(voltage), current?.t[current.t.length - 1] ?? 0);
+    return { voltage: withLead(until(voltage, end), voltage.v[0], end), current: current && withLead(until(current, end), 0, end), start: voltage.v[0], edges: [0], ramp: 0, end };
+}
+
+/** The points of a case worth a word, each with the change it follows: the dip, and where the loads fall back the rise after it. */
+export function turnsOf({ voltage, edges }: Played): { t: number; v: number; edge: number }[] {
+    const back = edges[1] ?? Infinity;
+    const only = (keep: (t: number) => boolean): Waveform => ({ t: voltage.t, v: voltage.v.map((v, k) => (keep(voltage.t[k]) ? v : 0)) });
+    const turns = [{ k: extremesOf(only((t) => t < back)).low, edge: 0 }, ...(edges.length > 1 ? [{ k: extremesOf(only((t) => t >= back)).high, edge: back }] : [])];
+    return turns.filter(({ k }) => voltage.v[k] !== 0).map(({ k, edge }) => ({ t: voltage.t[k], v: voltage.v[k], edge }));
+}
+
+/** `all` of a case, the fast part of one of its changes, or the stretch around its deepest dip. */
+export type View = "all" | "step" | "release" | "dip";
+
+/** The window a view opens on: a little before the change it shows. */
+export function windowOf(view: View, { voltage, edges, ramp, end }: Played): TimeWindow {
+    if (view === "dip") {
+        const dip = voltage.t[extremesOf(voltage).low];
+        return { from: Math.max(-LEAD * end, dip - 0.0375 * end), to: Math.min(end, dip + 0.025 * end) };
+    }
+    const from = view === "release" ? edges[1] ?? 0 : 0;
+    const lasts = view === "all" ? end : Math.min(edges[1] ?? end, ramp > 0 ? 12 * ramp : end / 50);
+    return { from: from - LEAD * lasts, to: from + lasts };
+}
+
+/** The change a window's times count from: the last one before its middle if the window is short beside that, else the first. */
+export function originOf({ from, to }: TimeWindow, edges: number[]): number {
+    const last = edges.filter((edge) => edge <= (from + to) / 2).pop() ?? 0;
+    return to - from < last ? last : 0;
+}
+
+/** The lowest and highest voltage a load may see: the rail's ripple limit about the voltage before the step, inside the rail's own band. */
 export function limitsOf(setup: SimSetup | null, load: Pick<DroopLoad, "rail" | "start_v">): { low: number; high: number } | null {
     const rail = setup?.rails.find((item) => item.id === load.rail);
     if (!rail) return null;

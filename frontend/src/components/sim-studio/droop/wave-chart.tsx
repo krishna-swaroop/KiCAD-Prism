@@ -18,7 +18,7 @@ const at = (state: { activeLabel?: string | number } | null) => {
 };
 
 /** One quantity against time over a window. Dragging picks a narrower window; the pointer and the cursors are shared with the chart beside it. */
-export function WaveChart({ wave, line, name, window, tick, limits, limitText, marks, floor, cursors, lines, zero, strip, showTime, onWindow }: {
+export function WaveChart({ wave, line, name, window, tick, limits, limitText, marks, floor, cursors, lines, zero, edges, origin, strip, showTime, onWindow }: {
     wave: Waveform;
     /** How the wave is drawn and read. */
     line: ReadLine;
@@ -29,22 +29,28 @@ export function WaveChart({ wave, line, name, window, tick, limits, limitText, m
     limitText?: (value: number) => string;
     marks?: Mark[];
     /** A level the wave is held against that is not a limit, with its name. */
-    floor?: { value: number; name: string } | null;
+    floor?: { value: number; from: number; name: string } | null;
     cursors: Cursors;
     /** Every wave the cursors read, for the points on this one. */
     lines: ReadLine[];
     /** A line at zero: where the wave starts from. */
     zero?: boolean;
+    /** When the loads change. */
+    edges: number[];
+    /** The one the times shown count from. */
+    origin: number;
     /** A low plot under another: fewer ticks, and room for its name above the wave. */
     strip?: boolean;
     showTime?: boolean;
     onWindow: (window: TimeWindow) => void;
 }) {
+    const shownFloor = !!floor && floor.from < window.to;
     const points = useMemo(() => cut(wave, window), [wave, window]);
-    const { range: domain, limitsShown } = useMemo(() => voltageRange([...points.map((p) => p.v), ...(floor ? [floor.value] : [])], limits ?? null, strip ? 0.6 : undefined), [floor, points, limits, strip]);
+    const { range: domain, limitsShown } = useMemo(() => voltageRange([...points.map((p) => p.v), ...(shownFloor ? [floor.value] : [])], limits ?? null, strip ? 0.6 : undefined), [floor, shownFloor, points, limits, strip]);
     const data = useMemo(() => points.map(({ t, v }) => ({
         t, v, ...(limits && limitsShown ? { under: [Math.min(v, limits.low), limits.low], over: [limits.high, Math.max(v, limits.high)] } : {}),
     })), [limits, limitsShown, points]);
+    const times = niceTicks(window.from - origin, window.to - origin, 6);
     const [drag, setDrag] = useState<{ a: number; b: number } | null>(null);
     const finish = () => {
         if (drag && Math.abs(drag.b - drag.a) > (window.to - window.from) / 100) onWindow({ from: Math.min(drag.a, drag.b), to: Math.max(drag.a, drag.b) });
@@ -63,24 +69,24 @@ export function WaveChart({ wave, line, name, window, tick, limits, limitText, m
                 onMouseMove={(state) => { const t = at(state); if (drag && t !== null) setDrag({ ...drag, b: t }); }}
                 onMouseUp={finish} onMouseLeave={() => setDrag(null)}>
                 <CartesianGrid {...GRID} vertical={false} />
-                <XAxis dataKey="t" type="number" domain={[window.from, window.to]} ticks={niceTicks(window.from, window.to, 6)} allowDataOverflow
-                    tick={showTime ? TICK : false} height={showTime ? 24 : 6} tickLine={false} axisLine={showTime ? GRID : false} tickFormatter={formatTime} />
+                <XAxis dataKey="t" type="number" domain={[window.from, window.to]} ticks={times.map((t) => t + origin)} allowDataOverflow
+                    tick={showTime ? TICK : false} height={showTime ? 24 : 6} tickLine={false} axisLine={showTime ? GRID : false} tickFormatter={(t) => formatTime(t - origin, times[1] - times[0])} />
                 <YAxis domain={domain} ticks={ticks} allowDataOverflow tick={TICK} width={60} tickLine={false} axisLine={false} tickFormatter={tick} />
                 {limits && limitsShown && [["under", limits.low], ["over", limits.high]].map(([key, value]) => (
                     <Area key={key} type="linear" dataKey={key as string} baseValue={value as number} stroke="none" fill={BAD} fillOpacity={0.22} isAnimationActive={false} activeDot={false} />
                 ))}
                 {limits && limitsShown && [limits.low, limits.high].map((value) => <ReferenceLine key={value} y={value} stroke={BAD} strokeWidth={1} />)}
-                {window.from < 0 && window.to > 0 && <ReferenceLine x={0} stroke={SERIES.quiet} strokeWidth={1} strokeOpacity={0.7} />}
+                {edges.filter((edge) => edge > window.from && edge < window.to).map((edge) => <ReferenceLine key={edge} x={edge} stroke={SERIES.quiet} strokeWidth={1} strokeOpacity={0.7} />)}
                 {zero && <ReferenceLine y={0} stroke={SERIES.quiet} strokeWidth={1} strokeOpacity={0.7} />}
-                {floor && <ReferenceLine segment={[{ x: 0, y: floor.value }, { x: window.to, y: floor.value }]} stroke={SERIES.other} strokeWidth={1.5} strokeDasharray="5 4" />}
+                {shownFloor && <ReferenceLine segment={[{ x: Math.max(floor.from, window.from), y: floor.value }, { x: window.to, y: floor.value }]} stroke={SERIES.other} strokeWidth={1.5} strokeDasharray="5 4" />}
                 <Line type="linear" dataKey="v" stroke={line.color} strokeWidth={2} dot={false} activeDot={{ r: 3 }} isAnimationActive={false} />
                 <Tooltip isAnimationActive={false} cursor={{ stroke: SERIES.quiet, strokeOpacity: 0.5 }} content={({ active, label }) => {
                     const value = active && label !== undefined ? valueAt(wave, Number(label)) : null;
-                    return value === null ? null : <ChartTip title={formatTime(Number(label))} rows={[{ key: "v", name: line.name, color: line.color, value: line.format(value) }]} />;
+                    return value === null ? null : <ChartTip title={formatTime(Number(label) - origin, (window.to - window.from) / 500)} rows={[{ key: "v", name: line.name, color: line.color, value: line.format(value) }]} />;
                 }} />
                 {limits && limitsShown && limitText && <LimitName value={limits.low} text={`Limit ${limitText(limits.low)}`} side="below" />}
                 {limits && limitsShown && limitText && <LimitName value={limits.high} text={`Limit ${limitText(limits.high)}`} side="above" />}
-                {floor && <LevelName value={floor.value} text={floor.name} />}
+                {shownFloor && <LevelName value={floor.value} text={floor.name} />}
                 {marks && <Marks marks={marks.filter((mark) => mark.x >= window.from && mark.x <= window.to)} />}
                 <PlotName note={limits && !limitsShown && limitText ? `Limits ${limitText(limits.low)} and ${limitText(limits.high)}` : undefined}>{name}</PlotName>
                 {drag && drag.a !== drag.b && <ReferenceArea x1={Math.min(drag.a, drag.b)} x2={Math.max(drag.a, drag.b)} fill="hsl(var(--primary))" fillOpacity={0.12} />}
