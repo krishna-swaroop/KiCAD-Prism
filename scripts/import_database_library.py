@@ -8,9 +8,10 @@ import re
 import sqlite3
 import sys
 import time
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -342,6 +343,36 @@ def _row_get_cached(row: sqlite3.Row, column_map: dict[str, str], *names: str) -
 def _record_error(stats: ImportStats, message: str) -> None:
     if len(stats.errors) < MAX_REPORTED_ERRORS:
         stats.errors.append(message)
+
+
+class _SavepointRecoveryError(RuntimeError):
+    """Raised when a savepoint cannot be created, rolled back, or released."""
+
+
+@contextmanager
+def _savepoint(conn: Any, name: str) -> Iterator[None]:
+    try:
+        conn.execute(f"SAVEPOINT {name}")
+    except Exception as exc:
+        raise _SavepointRecoveryError(f"Failed to create savepoint {name}: {exc}") from exc
+    try:
+        yield
+    except Exception:
+        try:
+            conn.execute(f"ROLLBACK TO SAVEPOINT {name}")
+            conn.execute(f"RELEASE SAVEPOINT {name}")
+        except Exception as rollback_exc:
+            raise _SavepointRecoveryError(
+                f"Failed to roll back savepoint {name}: {rollback_exc}"
+            ) from rollback_exc
+        raise
+    else:
+        try:
+            conn.execute(f"RELEASE SAVEPOINT {name}")
+        except Exception as release_exc:
+            raise _SavepointRecoveryError(
+                f"Failed to release savepoint {name}: {release_exc}"
+            ) from release_exc
 
 
 def _symbol_payload_cached(
@@ -713,51 +744,67 @@ def _register_planned_assets(
         key = (target_library, symbol_name)
         if key in symbol_asset_cache:
             continue
-        payload = _symbol_payload_cached(symbol_payload_cache, library, symbol_name)
-        destination = service.asset_files.symbol_destination(service.runtime, target_library, symbol_name)
-        canonical = _write_or_copy(service, destination, None, payload, overwrite=overwrite_assets)
-        asset = writer.register_asset(
-            target_conn,
-            asset_type="symbol",
-            canonical_path=canonical,
-            target_library=target_library,
-            target_name=symbol_name,
-            source_group=library.path.name,
-            runtime_store_root=runtime_store_root,
-        )
-        if generate_previews:
-            preview_asset = dict(asset)
-            preview_asset["canonical_path"] = str(canonical)
-            service.previews.ensure_asset_previews(target_conn, service.runtime, preview_asset)
-        symbol_asset_cache[key] = asset
-        stats.symbol_assets_registered += 1
-        pending += 1
-        if pending >= commit_batch:
+        registered = False
+        try:
+            payload = _symbol_payload_cached(symbol_payload_cache, library, symbol_name)
+            destination = service.asset_files.symbol_destination(service.runtime, target_library, symbol_name)
+            canonical = _write_or_copy(service, destination, None, payload, overwrite=overwrite_assets)
+            with _savepoint(target_conn, "register_symbol_asset"):
+                asset = writer.register_asset(
+                    target_conn,
+                    asset_type="symbol",
+                    canonical_path=canonical,
+                    target_library=target_library,
+                    target_name=symbol_name,
+                    source_group=library.path.name,
+                    runtime_store_root=runtime_store_root,
+                )
+                if generate_previews:
+                    preview_asset = dict(asset)
+                    preview_asset["canonical_path"] = str(canonical)
+                    service.previews.ensure_asset_previews(target_conn, service.runtime, preview_asset)
+            symbol_asset_cache[key] = asset
+            stats.symbol_assets_registered += 1
+            pending += 1
+            registered = True
+        except _SavepointRecoveryError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            _record_error(stats, f"{library.path.name}::{symbol_name}: {exc}")
+        if registered and pending >= commit_batch:
             _commit_asset_batch("Asset batch")
 
     for (target_library, target_name), footprint in sorted(footprint_jobs.items()):
         key = (target_library, target_name)
         if key in footprint_asset_cache:
             continue
-        destination = service.asset_files.footprint_destination(service.runtime, target_library, target_name)
-        canonical = _write_or_copy(service, destination, footprint.path, None, overwrite=overwrite_assets)
-        asset = writer.register_asset(
-            target_conn,
-            asset_type="footprint",
-            canonical_path=canonical,
-            target_library=target_library,
-            target_name=target_name,
-            source_group=footprint.path.parent.name,
-            runtime_store_root=runtime_store_root,
-        )
-        if generate_previews:
-            preview_asset = dict(asset)
-            preview_asset["canonical_path"] = str(canonical)
-            service.previews.ensure_asset_previews(target_conn, service.runtime, preview_asset)
-        footprint_asset_cache[key] = asset
-        stats.footprint_assets_registered += 1
-        pending += 1
-        if pending >= commit_batch:
+        registered = False
+        try:
+            destination = service.asset_files.footprint_destination(service.runtime, target_library, target_name)
+            canonical = _write_or_copy(service, destination, footprint.path, None, overwrite=overwrite_assets)
+            with _savepoint(target_conn, "register_footprint_asset"):
+                asset = writer.register_asset(
+                    target_conn,
+                    asset_type="footprint",
+                    canonical_path=canonical,
+                    target_library=target_library,
+                    target_name=target_name,
+                    source_group=footprint.path.parent.name,
+                    runtime_store_root=runtime_store_root,
+                )
+                if generate_previews:
+                    preview_asset = dict(asset)
+                    preview_asset["canonical_path"] = str(canonical)
+                    service.previews.ensure_asset_previews(target_conn, service.runtime, preview_asset)
+            footprint_asset_cache[key] = asset
+            stats.footprint_assets_registered += 1
+            pending += 1
+            registered = True
+        except _SavepointRecoveryError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            _record_error(stats, f"{footprint.path.name}::{target_name}: {exc}")
+        if registered and pending >= commit_batch:
             _commit_asset_batch("Asset batch")
 
     _commit_asset_batch("Asset registration complete")
@@ -792,105 +839,134 @@ def _import_groups(
             flush=True,
         )
 
-    def _recover_import_transaction() -> None:
-        nonlocal imported_since_commit
-        target_conn.rollback()
-        writer.begin_batch(target_conn)
-        imported_since_commit = 0
-
-    # Register the preserved database columns once up front so they appear as
-    # labelled fields rather than as opaque keys in the extra-fields blob.
+    # Register the preserved database columns once up front and commit them so
+    # they stay outside per-group savepoints and rollbacks.
     discovered_keys = {key for group in groups for key in group.metadata.get("extra_fields", {})}
     if discovered_keys:
         writer.register_extra_fields(target_conn, discovered_keys, actor=DATABASE_LIBRARY_IMPORT_ACTOR)
+        target_conn.commit()
+        writer.begin_batch(target_conn)
 
     for group in groups:
+        succeeded = False
         try:
-            # A custom required field the row leaves blank skips it, as import acceptance refuses it.
-            if missing := writer.missing_custom_fields(target_conn, group.metadata):
-                stats.skipped_rows += 1
-                stats.skipped_missing_fields.append({"key": list(group.key), "missing": missing})
-                continue
-            now = _utc_now_iso()
-            component_id, revision_id = writer.insert_component(
-                target_conn,
-                group.metadata,
-                slug_base=group.metadata["mpn"] or group.metadata["name"] or group.metadata["value"],
-                now=now,
-                actor=DATABASE_LIBRARY_IMPORT_ACTOR,
-                change_summary="Imported from database library",
-                external_source=CERN_EXTERNAL_SOURCE,
-                external_id=group.metadata["import_source_namespace"],
-            )
-            stats.components_created += 1
+            missing: list[str] = []
+            symbol_links = 0
+            footprint_links = 0
+            released = False
+            release_refused_reason: str | None = None
 
-            default_complete = False
-            for display_order, representation in enumerate(group.representations):
-                symbol_asset = None
-                footprint_asset = None
-                if representation.symbol_library and representation.symbol_name:
-                    symbol_asset = symbol_asset_cache[
-                        (representation.symbol_library.target_library, representation.symbol_name)
-                    ]
-                    writer.link_asset(
-                        target_conn, revision_id, symbol_asset, required=True, now=now, bind_ready_previews=True
+            with _savepoint(target_conn, "import_group"):
+                # A custom required field the row leaves blank skips it, as import acceptance refuses it.
+                missing = writer.missing_custom_fields(target_conn, group.metadata)
+                if not missing:
+                    now = _utc_now_iso()
+                    component_id, revision_id = writer.insert_component(
+                        target_conn,
+                        group.metadata,
+                        slug_base=group.metadata["mpn"] or group.metadata["name"] or group.metadata["value"],
+                        now=now,
+                        actor=DATABASE_LIBRARY_IMPORT_ACTOR,
+                        change_summary="Imported from database library",
+                        external_source=CERN_EXTERNAL_SOURCE,
+                        external_id=group.metadata["import_source_namespace"],
                     )
-                    stats.symbol_links_created += 1
-                if representation.footprint_asset:
-                    footprint_asset = footprint_asset_cache[
-                        (
-                            representation.footprint_asset.target_library,
-                            representation.footprint_asset.target_name,
+
+                    default_complete = False
+                    for display_order, representation in enumerate(group.representations):
+                        symbol_asset = None
+                        footprint_asset = None
+                        if representation.symbol_library and representation.symbol_name:
+                            symbol_key = (representation.symbol_library.target_library, representation.symbol_name)
+                            symbol_asset = symbol_asset_cache.get(symbol_key)
+                            if symbol_asset is None:
+                                raise ValueError(
+                                    f"Symbol asset was not registered: {symbol_key[0]}:{symbol_key[1]}"
+                                )
+                            writer.link_asset(
+                                target_conn, revision_id, symbol_asset, required=True, now=now, bind_ready_previews=True
+                            )
+                            symbol_links += 1
+                        if representation.footprint_asset:
+                            footprint_key = (
+                                representation.footprint_asset.target_library,
+                                representation.footprint_asset.target_name,
+                            )
+                            footprint_asset = footprint_asset_cache.get(footprint_key)
+                            if footprint_asset is None:
+                                raise ValueError(
+                                    f"Footprint asset was not registered: {footprint_key[0]}:{footprint_key[1]}"
+                                )
+                            writer.link_asset(
+                                target_conn,
+                                revision_id,
+                                footprint_asset,
+                                required=True,
+                                now=now,
+                                bind_ready_previews=True,
+                            )
+                            footprint_links += 1
+                        writer.add_representation(
+                            target_conn,
+                            revision_id,
+                            label=representation.label,
+                            symbol_asset_id=symbol_asset["id"] if symbol_asset else None,
+                            footprint_asset_id=footprint_asset["id"] if footprint_asset else None,
+                            is_default=representation.is_default,
+                            display_order=display_order,
+                            source_internal_part_number=representation.source_ipns[0] if representation.source_ipns else "",
+                            provenance={"source_ipns": representation.source_ipns, "rows": representation.provenance},
+                            now=now,
                         )
-                    ]
-                    writer.link_asset(
-                        target_conn, revision_id, footprint_asset, required=True, now=now, bind_ready_previews=True
-                    )
-                    stats.footprint_links_created += 1
-                writer.add_representation(
-                    target_conn,
-                    revision_id,
-                    label=representation.label,
-                    symbol_asset_id=symbol_asset["id"] if symbol_asset else None,
-                    footprint_asset_id=footprint_asset["id"] if footprint_asset else None,
-                    is_default=representation.is_default,
-                    display_order=display_order,
-                    source_internal_part_number=representation.source_ipns[0] if representation.source_ipns else "",
-                    provenance={"source_ipns": representation.source_ipns, "rows": representation.provenance},
-                    now=now,
-                )
-                if representation.is_default:
-                    default_complete = bool(symbol_asset and footprint_asset)
+                        if representation.is_default:
+                            default_complete = bool(symbol_asset and footprint_asset)
 
-            writer.seal(
-                target_conn,
-                component_id=component_id,
-                revision_id=revision_id,
-                now=now,
-                actor=DATABASE_LIBRARY_IMPORT_ACTOR,
-                change_summary="Imported grouped database-library component",
-            )
-
-            if release_imported and group.identity_kind == "mpn" and default_complete:
-                try:
-                    writer.release_trusted(
+                    writer.seal(
                         target_conn,
                         component_id=component_id,
                         revision_id=revision_id,
                         now=now,
                         actor=DATABASE_LIBRARY_IMPORT_ACTOR,
-                        release_label="database-library-import",
+                        change_summary="Imported grouped database-library component",
                     )
-                    stats.components_released += 1
-                except ValueError as exc:
-                    stats.release_refused.append({"key": list(group.key), "reason": str(exc)})
+
+                    if release_imported and group.identity_kind == "mpn" and default_complete:
+                        try:
+                            writer.release_trusted(
+                                target_conn,
+                                component_id=component_id,
+                                revision_id=revision_id,
+                                now=now,
+                                actor=DATABASE_LIBRARY_IMPORT_ACTOR,
+                                release_label="database-library-import",
+                            )
+                            released = True
+                        except ValueError as exc:
+                            release_refused_reason = str(exc)
+
+            if missing:
+                stats.skipped_rows += 1
+                stats.skipped_missing_fields.append({"key": list(group.key), "missing": missing})
+                continue
+
+            stats.components_created += 1
+            stats.symbol_links_created += symbol_links
+            stats.footprint_links_created += footprint_links
+            if released:
+                stats.components_released += 1
+            if release_refused_reason is not None:
+                stats.release_refused.append({"key": list(group.key), "reason": release_refused_reason})
 
             imported_since_commit += 1
-            _commit_import_batch()
+            succeeded = True
+        except _SavepointRecoveryError:
+            raise
         except Exception as exc:  # noqa: BLE001
             stats.skipped_rows += 1
             _record_error(stats, f"{group.key}: {exc}")
-            _recover_import_transaction()
+
+        if succeeded:
+            _commit_import_batch()
 
     _commit_import_batch(force=True)
 
@@ -959,10 +1035,24 @@ def _symbol_payload_from_index(library: SymbolLibrary, selected_symbol: str) -> 
     base_block = library.blocks.get(selected_symbol)
     if not base_block:
         raise ValueError(f"Selected symbol was not found in {library.path.name}: {selected_symbol}")
-    escaped_name = re.escape(selected_symbol)
-    unit_pattern = re.compile(rf"^{escaped_name}_\d+_\d+$")
-    unit_blocks = [block for name, block in library.block_items if unit_pattern.match(name)]
-    all_blocks_text = "\n  ".join([base_block] + unit_blocks)
+    flattened: str | None = None
+    if "(extends" in base_block:
+        from app.services.project_component_bundle_assets import (  # noqa: PLC0415
+            flatten_symbol_definition,
+        )
+
+        flattened = flatten_symbol_definition(library.text, selected_symbol)
+        if flattened is None:
+            raise ValueError(
+                f"Symbol {selected_symbol} extends a symbol that is not in {library.path.name}"
+            )
+    if flattened is not None and flattened != base_block:
+        all_blocks_text = flattened
+    else:
+        escaped_name = re.escape(selected_symbol)
+        unit_pattern = re.compile(rf"^{escaped_name}_\d+_\d+$")
+        unit_blocks = [block for name, block in library.block_items if unit_pattern.match(name)]
+        all_blocks_text = "\n  ".join([base_block] + unit_blocks)
     return (
         f"(kicad_symbol_lib (version {library.version}) (generator {library.generator})\n"
         f"  {all_blocks_text}\n"

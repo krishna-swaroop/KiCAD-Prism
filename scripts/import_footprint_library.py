@@ -29,9 +29,10 @@ import os
 import re
 import sys
 import time
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -154,6 +155,36 @@ class FootprintPlan:
 def _record_error(stats: ImportStats, message: str) -> None:
     if len(stats.errors) < MAX_REPORTED_ERRORS:
         stats.errors.append(message)
+
+
+class _SavepointRecoveryError(RuntimeError):
+    """Raised when a savepoint cannot be created, rolled back, or released."""
+
+
+@contextmanager
+def _savepoint(conn: Any, name: str) -> Iterator[None]:
+    try:
+        conn.execute(f"SAVEPOINT {name}")
+    except Exception as exc:
+        raise _SavepointRecoveryError(f"Failed to create savepoint {name}: {exc}") from exc
+    try:
+        yield
+    except Exception:
+        try:
+            conn.execute(f"ROLLBACK TO SAVEPOINT {name}")
+            conn.execute(f"RELEASE SAVEPOINT {name}")
+        except Exception as rollback_exc:
+            raise _SavepointRecoveryError(
+                f"Failed to roll back savepoint {name}: {rollback_exc}"
+            ) from rollback_exc
+        raise
+    else:
+        try:
+            conn.execute(f"RELEASE SAVEPOINT {name}")
+        except Exception as release_exc:
+            raise _SavepointRecoveryError(
+                f"Failed to release savepoint {name}: {release_exc}"
+            ) from release_exc
 
 
 def _resolve_child_dir(root: Path, name: str) -> Path | None:
@@ -429,131 +460,155 @@ def _import_plans(
             flush=True,
         )
 
-    def recover() -> None:
-        nonlocal pending
-        conn.rollback()
-        writer.begin_batch(conn)
-        pending = 0
-        footprint_assets.clear()
-        model_assets.clear()
-
     for plan in plans:
+        succeeded = False
         try:
             metadata = normalize_metadata(plan.metadata)
-            if writer.identity_holder(conn, metadata):
+            skipped_existing = False
+            missing: list[str] = []
+            new_footprint: tuple[tuple[str, str], tuple[dict[str, Any], Path]] | None = None
+            new_model: tuple[Path, dict[str, Any]] | None = None
+            model_unresolved = False
+            preview_generated = False
+            preview_failed_error: str | None = None
+
+            with _savepoint(conn, "import_footprint_plan"):
+                if writer.identity_holder(conn, metadata):
+                    skipped_existing = True
+                elif missing := writer.missing_custom_fields(conn, metadata):
+                    pass
+                else:
+                    now = _utc_now_iso()
+                    footprint_key = (plan.target_library, plan.target_name)
+                    cached = footprint_assets.get(footprint_key)
+                    if cached is None:
+                        destination = service.asset_files.footprint_destination(service.runtime, *footprint_key)
+                        local_footprint = _write_or_copy(
+                            service, destination, plan.source_path, overwrite=overwrite_assets
+                        )
+                        footprint_asset = writer.register_asset(
+                            conn,
+                            asset_type="footprint",
+                            canonical_path=local_footprint,
+                            target_library=plan.target_library,
+                            target_name=plan.target_name,
+                            source_group=plan.source_path.parent.name,
+                            runtime_store_root=runtime_store_root,
+                        )
+                        new_footprint = (footprint_key, (footprint_asset, local_footprint))
+                    else:
+                        footprint_asset, local_footprint = cached
+
+                    model_asset = None
+                    if plan.model_path is not None:
+                        model_asset = model_assets.get(plan.model_path)
+                        if model_asset is None:
+                            destination = service.asset_files.aux_destination(
+                                service.runtime, "3dmodel", plan.target_library, plan.model_path.name
+                            )
+                            canonical = _write_or_copy(
+                                service, destination, plan.model_path, overwrite=overwrite_assets
+                            )
+                            model_asset = writer.register_asset(
+                                conn,
+                                asset_type="3dmodel",
+                                canonical_path=canonical,
+                                target_library=plan.target_library,
+                                target_name=plan.model_path.stem,
+                                source_group=plan.model_path.parent.name,
+                                runtime_store_root=runtime_store_root,
+                            )
+                            new_model = (plan.model_path, model_asset)
+                    elif plan.model_reference:
+                        model_unresolved = True
+
+                    component_id, revision_id = writer.insert_component(
+                        conn,
+                        metadata,
+                        slug_base=f"{metadata['mpn']} {metadata['package_name']}".strip() or plan.target_name,
+                        now=now,
+                        actor=IMPORT_ACTOR,
+                        change_summary="Imported from footprint library",
+                    )
+
+                    writer.link_asset(conn, revision_id, footprint_asset, required=True, now=now)
+                    if model_asset is not None:
+                        writer.link_asset(conn, revision_id, model_asset, required=False, now=now)
+                    writer.add_representation(
+                        conn,
+                        revision_id,
+                        label=plan.target_name,
+                        symbol_asset_id=None,
+                        footprint_asset_id=footprint_asset["id"],
+                        is_default=True,
+                        display_order=0,
+                        source_internal_part_number=metadata["name"],
+                        provenance={"source": plan.relative_path},
+                        now=now,
+                    )
+
+                    if generate_previews:
+                        preview_asset = dict(footprint_asset)
+                        preview_asset["canonical_path"] = str(local_footprint)
+                        previews = service.previews.ensure_asset_previews(conn, service.runtime, preview_asset)
+                        preview = previews[0] if previews else {}
+                        if preview and str(preview.get("status") or "") == "ready" and preview.get("id"):
+                            writer.bind_preview(conn, revision_id, str(footprint_asset["id"]), preview, now)
+                            preview_generated = True
+                        else:
+                            preview_failed_error = (
+                                f"{plan.relative_path}: footprint preview failed: "
+                                f"{(preview or {}).get('generation_error') or 'no preview produced'}"
+                            )
+
+                    writer.seal(
+                        conn,
+                        component_id=component_id,
+                        revision_id=revision_id,
+                        now=now,
+                        actor=IMPORT_ACTOR,
+                        change_summary="Imported incomplete footprint-only representation",
+                    )
+                    _ = release_imported
+
+            if skipped_existing:
                 stats.components_skipped_existing += 1
                 continue
-            # Custom required fields live in the catalog, so they are checked here rather than at plan time.
-            if missing := writer.missing_custom_fields(conn, metadata):
+            if missing:
                 stats.skipped_files += 1
                 stats.skipped_missing_fields.append({"footprint": plan.relative_path, "missing": missing})
                 continue
 
-            now = _utc_now_iso()
-            footprint_key = (plan.target_library, plan.target_name)
-            cached = footprint_assets.get(footprint_key)
-            if cached is None:
-                destination = service.asset_files.footprint_destination(service.runtime, *footprint_key)
-                local_footprint = _write_or_copy(service, destination, plan.source_path, overwrite=overwrite_assets)
-                footprint_asset = writer.register_asset(
-                    conn,
-                    asset_type="footprint",
-                    canonical_path=local_footprint,
-                    target_library=plan.target_library,
-                    target_name=plan.target_name,
-                    source_group=plan.source_path.parent.name,
-                    runtime_store_root=runtime_store_root,
-                )
-                footprint_assets[footprint_key] = (footprint_asset, local_footprint)
+            if new_footprint is not None:
+                footprint_assets[new_footprint[0]] = new_footprint[1]
                 stats.footprints_registered += 1
-            else:
-                footprint_asset, local_footprint = cached
-
-            model_asset = None
-            if plan.model_path is not None:
-                model_asset = model_assets.get(plan.model_path)
-                if model_asset is None:
-                    destination = service.asset_files.aux_destination(
-                        service.runtime, "3dmodel", plan.target_library, plan.model_path.name
-                    )
-                    canonical = _write_or_copy(service, destination, plan.model_path, overwrite=overwrite_assets)
-                    model_asset = writer.register_asset(
-                        conn,
-                        asset_type="3dmodel",
-                        canonical_path=canonical,
-                        target_library=plan.target_library,
-                        target_name=plan.model_path.stem,
-                        source_group=plan.model_path.parent.name,
-                        runtime_store_root=runtime_store_root,
-                    )
-                    model_assets[plan.model_path] = model_asset
-                    stats.models_registered += 1
-            elif plan.model_reference:
+            if new_model is not None:
+                model_assets[new_model[0]] = new_model[1]
+                stats.models_registered += 1
+            if model_unresolved:
                 stats.models_unresolved += 1
                 _record_error(
                     stats,
                     f"{plan.relative_path}: 3D model reference not found in the model directory: "
                     f"{plan.model_reference}",
                 )
-
-            component_id, revision_id = writer.insert_component(
-                conn,
-                metadata,
-                slug_base=f"{metadata['mpn']} {metadata['package_name']}".strip() or plan.target_name,
-                now=now,
-                actor=IMPORT_ACTOR,
-                change_summary="Imported from footprint library",
-            )
             stats.components_created += 1
-
-            writer.link_asset(conn, revision_id, footprint_asset, required=True, now=now)
-            if model_asset is not None:
-                writer.link_asset(conn, revision_id, model_asset, required=False, now=now)
-            writer.add_representation(
-                conn,
-                revision_id,
-                label=plan.target_name,
-                symbol_asset_id=None,
-                footprint_asset_id=footprint_asset["id"],
-                is_default=True,
-                display_order=0,
-                source_internal_part_number=metadata["name"],
-                provenance={"source": plan.relative_path},
-                now=now,
-            )
-
-            if generate_previews:
-                preview_asset = dict(footprint_asset)
-                preview_asset["canonical_path"] = str(local_footprint)
-                previews = service.previews.ensure_asset_previews(conn, service.runtime, preview_asset)
-                preview = previews[0] if previews else {}
-                if preview and str(preview.get("status") or "") == "ready" and preview.get("id"):
-                    writer.bind_preview(conn, revision_id, str(footprint_asset["id"]), preview, now)
-                    stats.previews_generated += 1
-                else:
-                    stats.previews_failed += 1
-                    _record_error(
-                        stats,
-                        f"{plan.relative_path}: footprint preview failed: "
-                        f"{(preview or {}).get('generation_error') or 'no preview produced'}",
-                    )
-
-            writer.seal(
-                conn,
-                component_id=component_id,
-                revision_id=revision_id,
-                now=now,
-                actor=IMPORT_ACTOR,
-                change_summary="Imported incomplete footprint-only representation",
-            )
-            _ = release_imported
+            if preview_generated:
+                stats.previews_generated += 1
+            elif preview_failed_error is not None:
+                stats.previews_failed += 1
+                _record_error(stats, preview_failed_error)
 
             pending += 1
-            commit_batch_now()
+            succeeded = True
+        except _SavepointRecoveryError:
+            raise
         except Exception as exc:  # noqa: BLE001
             stats.skipped_files += 1
             _record_error(stats, f"{plan.relative_path}: {exc}")
-            recover()
+
+        if succeeded:
+            commit_batch_now()
 
     commit_batch_now(force=True)
 
