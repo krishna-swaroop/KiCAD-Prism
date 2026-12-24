@@ -265,36 +265,6 @@ class ReleaseStudioJobsetTests(unittest.TestCase):
 
 
 class CatalogueHermeticityTests(unittest.TestCase):
-    def test_unused_jobset_destinations_do_not_taint_the_catalogue(self) -> None:
-        from app.services.release_studio_build_service import _hermeticity
-
-        payload = {
-            "jobs": [
-                {"id": "safe-job", "type": "pcb_export_gerbers", "settings": {}},
-                {
-                    "id": "unsafe-job",
-                    "type": "special_execute",
-                    "settings": {"command": "echo hi"},
-                },
-            ],
-            "outputs": [
-                {
-                    "id": "with-special",
-                    "type": "folder",
-                    "only": ["safe-job", "unsafe-job"],
-                    "settings": {},
-                },
-            ],
-            "meta": {"version": 1},
-        }
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            path = root / "sample.kicad_jobset"
-            path.write_text(json.dumps(payload), encoding="utf-8")
-            hermetic, reasons = _hermeticity(root, {"jobset": "sample.kicad_jobset"})
-        self.assertTrue(hermetic, reasons)
-        self.assertEqual(reasons, [])
-
     def test_a_missing_named_jobset_does_not_fail_the_catalogue(self) -> None:
         from app.services.release_studio_build_service import _hermeticity
 

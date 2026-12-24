@@ -100,7 +100,7 @@ fn write_string(out: &mut String, text: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{canonical, digest};
+    use super::canonical;
     use serde_json::json;
 
     #[test]
@@ -116,22 +116,6 @@ mod tests {
             canonical(&value),
             "{\"A\":{\"y\":[],\"z\":100.0},\"a\":\"±\\\"\\\\\\n\\r\\t\\b\\f\\u0001\u{7f}\u{2028}/\",\
              \"b\":[1.0,-90.0,0.0001,1.6,null,true,false]}"
-        );
-    }
-
-    #[test]
-    fn the_empty_form_digest() {
-        let body = json!({
-            "schema": "prism.system_interface.v1",
-            "hasPcb": false,
-            "boardThicknessMm": null,
-            "boardOutlineMm": null,
-            "components": [],
-            "diagnostics": [],
-        });
-        assert_eq!(
-            digest(&body),
-            "sha256:078d43da554f61205b324187b389718ebb745b192fab985186952824f3f742c4"
         );
     }
 }

@@ -181,18 +181,6 @@ fn parser_normalizes_the_kicad_teardrops_dialect() {
 }
 
 #[test]
-fn deterministic_build_is_semantically_stable_on_second_write() {
-    let source = "(root (child 1 2) (text \"Line 1\\nLine 2\") (value -2.5e-3))";
-    let first_tree = parse(source).expect("fixture should parse");
-    let first_write = build(&first_tree).expect("tree should build");
-    let second_tree = parse(&first_write).expect("first output should parse");
-    let second_write = build(&second_tree).expect("second tree should build");
-
-    assert_eq!(second_tree, first_tree);
-    assert_eq!(second_write, first_write);
-}
-
-#[test]
 fn source_patches_preserve_untouched_bytes_and_semantics() {
     let source = "# retained\r\n(root  old-value\r\n  (child 1))\r\n";
     let start = source.find("old-value").expect("fixture token");

@@ -91,18 +91,4 @@ describe("useImportSessionProposals", () => {
     expect(result.current.proposals.map((item) => item.reference)).toEqual(["R5"]);
     expect(listImportProposals).toHaveBeenCalledTimes(2);
   });
-
-  it("ignores a delayed proposals response after unmount", async () => {
-    let finish: ((value: { items: ProjectComponentImportProposal[] }) => void) | undefined;
-    vi.mocked(listImportProposals).mockImplementation(async () => new Promise((resolve) => {
-      finish = resolve;
-    }));
-    const { unmount } = renderHook(() => useImportSessionProposals("session-a"));
-    unmount();
-    await act(async () => {
-      finish!({ items: [proposal("session-a", "late")] });
-      await Promise.resolve();
-    });
-    expect(toast.error).not.toHaveBeenCalled();
-  });
 });

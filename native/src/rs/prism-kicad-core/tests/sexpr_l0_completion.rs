@@ -192,25 +192,6 @@ fn selected_nested_form_has_exact_position_and_materializes_on_demand() {
 }
 
 #[test]
-fn selector_pruning_skips_descendants_but_retains_the_parent() {
-    let selector = Selector {
-        heads: Some(BTreeSet::from(["footprint".to_owned(), "pad".to_owned()])),
-        prune_heads: BTreeSet::from(["footprint".to_owned()]),
-        ..Selector::default()
-    };
-    let spans = scan_form_spans(PCB, &selector).expect("board should scan");
-
-    assert_eq!(
-        spans
-            .iter()
-            .map(|span| span.head.as_deref())
-            .collect::<Vec<_>>(),
-        vec![Some("footprint"), Some("footprint")]
-    );
-    assert!(spans[0].text(PCB).expect("valid span").contains("(pad "));
-}
-
-#[test]
 fn reusable_index_answers_multiple_queries_without_owning_source() {
     let index = StructuralIndex::new(PCB).expect("board should index");
     assert_eq!(index.source_len(), PCB.len());

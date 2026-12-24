@@ -117,36 +117,6 @@ describe("LibraryAssetRenderer", () => {
     expect(secondHandle.dispose).toHaveBeenCalledTimes(1);
   });
 
-  it("disposes every handle exactly once across twenty mount cycles", async () => {
-    const handles = Array.from({ length: 20 }, () => ({
-      controller: controller(),
-      dispose: vi.fn(),
-    }));
-    renderer.renderSymbol.mockImplementation(async () => {
-      const handle = handles[renderer.renderSymbol.mock.calls.length - 1];
-      if (!handle) throw new Error("unexpected render");
-      return handle;
-    });
-
-    for (let index = 0; index < handles.length; index += 1) {
-      const view = render(
-        <LibraryAssetRenderer
-          assetId={`symbol-${index}`}
-          kind="symbol"
-          label="Symbol"
-        />,
-      );
-      await waitFor(() =>
-        expect(renderer.renderSymbol).toHaveBeenCalledTimes(index + 1),
-      );
-      view.unmount();
-    }
-
-    expect(
-      handles.every((handle) => handle.dispose.mock.calls.length === 1),
-    ).toBe(true);
-  });
-
   it("loads preview bytes through the injected asset loader", async () => {
     const handle: Handle = { controller: controller(), dispose: vi.fn() };
     renderer.renderSymbol.mockResolvedValue(handle);

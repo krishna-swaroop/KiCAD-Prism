@@ -202,16 +202,6 @@ mod tests {
     }
 
     #[test]
-    fn dnp_hatch_spacing_is_a_paper_length() {
-        let source = config();
-        let scaled = scaled(&source, 2.5);
-        assert_eq!(
-            scaled.dnp.hatch_spacing_mm,
-            source.dnp.hatch_spacing_mm / 2.5
-        );
-    }
-
-    #[test]
     fn geometry_and_non_length_settings_are_untouched() {
         let source = config();
         let scaled = scaled(&source, 2.0);

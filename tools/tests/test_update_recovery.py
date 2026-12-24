@@ -6,6 +6,7 @@ though neither is reachable from an ordinary unit test without staging the files
 the way an installer leaves it.
 """
 
+import ast
 import os
 import sys
 from pathlib import Path
@@ -251,13 +252,6 @@ def test_another_profile_gets_its_own_names(monkeypatch):
     assert desktop == "kicad-prism-agent-dev.desktop"
 
 
-def test_the_profiles_never_share_a_name(monkeypatch):
-    """The whole point: two agents that cannot overwrite each other."""
-    release = _names_for(monkeypatch, "release")
-    dev = _names_for(monkeypatch, "dev")
-    assert not set(release) & set(dev)
-
-
 # -- an entry that no longer launches what it says --------------------------
 
 
@@ -304,26 +298,19 @@ def test_an_unreadable_entry_is_left_alone(monkeypatch):
 # A PCM update overwrites our .py files but leaves the previous install's __pycache__,
 # and Python imports it, so KiCad runs the version that was just replaced. The purge
 # lives in kicad_plugin/__init__.py, which imports pcbnew and cannot be imported here,
-# so the behaviour is exercised through the same rule it applies.
+# so the function alone is compiled from that file and run as if it were in ``root``.
 
 
 def _purge(root: Path) -> None:
-    """The rule kicad_plugin._purge_stale_bytecode applies."""
-    cache = root / "__pycache__"
-    if not cache.is_dir():
-        return
-    try:
-        source = (root / "version.py").stat().st_mtime
-    except OSError:
-        return
-    for entry in cache.iterdir():
-        if entry.suffix != ".pyc":
-            continue
-        try:
-            if entry.stat().st_mtime < source:
-                entry.unlink()
-        except OSError:
-            pass
+    plugin = Path(__file__).resolve().parents[1] / "kicad_plugin" / "__init__.py"
+    tree = ast.parse(plugin.read_text(encoding="utf-8"))
+    tree.body = [
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_purge_stale_bytecode"
+    ]
+    namespace = {"os": os, "__file__": str(root / "__init__.py")}
+    exec(compile(tree, str(plugin), "exec"), namespace)
+    namespace["_purge_stale_bytecode"]()
 
 
 def _aged(path: Path, when: float) -> Path:

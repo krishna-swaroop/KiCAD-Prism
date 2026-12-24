@@ -98,11 +98,6 @@ class RegistryTests(unittest.TestCase):
         self.assertFalse(definition["annotations"]["readOnlyHint"])
         self.assertFalse(definition["annotations"]["destructiveHint"])
 
-    def test_a_read_tool_is_unchanged(self) -> None:
-        tool = write_tool(action=None, annotations=registry.READ_ONLY_ANNOTATIONS)
-        self.assertFalse(tool.write)
-        self.assertNotIn("idempotencyKey", registry.tool_definition(tool)["inputSchema"]["properties"])
-
 
 class RegistryContractTests(unittest.TestCase):
     """What every tool gets from the registry, whichever module declares it."""

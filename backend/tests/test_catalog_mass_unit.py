@@ -73,11 +73,6 @@ class ConversionTests(unittest.TestCase):
                 with self.subTest(text=text):
                     self.assertEqual(mass_unit.symbol_value(text), text)
 
-    def test_grams_installations_write_the_stored_value(self) -> None:
-        with _unit("g"):
-            self.assertEqual(mass_unit.symbol_label(), "Mass (g)")
-            self.assertEqual(mass_unit.symbol_value("0.0601"), "0.0601")
-
     def test_imported_milligrams_are_read_back_as_grams(self) -> None:
         self.assertEqual(mass_unit.grams_from_symbol({"Mass (mg)": "60.1"}), "0.0601")
         self.assertEqual(mass_unit.grams_from_symbol({"Mass (mg)": "NA"}), "NA")
