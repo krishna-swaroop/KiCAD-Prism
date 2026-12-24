@@ -83,6 +83,7 @@ so.
 | `DEFAULT_VIEWER_DOMAINS_STR` | empty | Comma-separated email domains whose users get `viewer` when no role is assigned. |
 | `AUTH_LOGIN_RATE_LIMIT` | `10` | Sign-in attempts allowed per client in one window. |
 | `AUTH_LOGIN_RATE_LIMIT_WINDOW_SECONDS` | `300` | Length of that window. |
+| `TRUSTED_PROXY_COUNT` | unset | Reverse proxies in front of the backend, counting Prism's own frontend. Sign-in limits use it to find the client address. Unset, it is `2` when the session cookie is `Secure` (one HTTPS proxy in front) and `1` otherwise. |
 | `DEV_MODE` | `true` | Verbose errors and a development hint on the sign-in page. Both Compose files force `false`. It does not turn off sign-in. |
 
 `ALLOWED_USERS_STR` and `ALLOWED_DOMAINS_STR` apply to OIDC and password

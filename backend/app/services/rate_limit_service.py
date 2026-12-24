@@ -13,6 +13,7 @@ from typing import Any
 
 from fastapi import HTTPException, Request
 
+from app.core.config import settings
 from app.services.auth_schema_migrations import AUTH_LEDGER
 from app.services.postgres_database import database
 
@@ -36,14 +37,14 @@ def initialize_rate_limit_store() -> None:
 def client_fingerprint(request: Request) -> str:
     """Identify the caller for limiting purposes.
 
-    Prism runs behind its own reverse proxy, so the left-most X-Forwarded-For entry
-    is the closest available thing to a client address. It is spoofable by anyone
-    who can reach the backend directly, which is why this is defence in depth
-    rather than an access control.
+    Each proxy appends the address it was reached from to X-Forwarded-For, and
+    everything to the left of the trusted proxies' entries is whatever the caller
+    sent. So the address is counted from the right, one entry per trusted proxy;
+    reading it from the left would let a caller pick a fresh limit per attempt.
     """
-    forwarded = request.headers.get("x-forwarded-for", "")
-    if forwarded:
-        return forwarded.split(",")[0].strip()[:128]
+    entries = [entry.strip() for entry in request.headers.get("x-forwarded-for", "").split(",") if entry.strip()]
+    if entries:
+        return entries[-min(settings.TRUSTED_PROXY_COUNT, len(entries))][:128]
     return (request.client.host if request.client else "unknown")[:128]
 
 

@@ -15,7 +15,7 @@ from app.core.config import settings
 STATIC_SECURITY_HEADERS: Mapping[str, str] = {
     "X-Content-Type-Options": "nosniff",
     # Prism frames its own content: the Assembly Assistant renders the generated
-    # interactive BOM from /api/projects/{id}/ibom inside a same-origin iframe.
+    # interactive BOM from /api/projects/{id}/ibom inside an iframe.
     # DENY blocked that and broke the tab, so the policy is same-origin rather
     # than none. frame-ancestors is the directive browsers actually enforce
     # today; X-Frame-Options stays for anything that still only understands it.

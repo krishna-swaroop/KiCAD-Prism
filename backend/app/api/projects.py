@@ -20,10 +20,12 @@ from app.api._helpers import (
     etag_matches,
     get_project_for_role_or_404,
     _row_to_project,
+    repository_file_headers,
     require_output_type,
     resolve_path_within_root,
     revision_cache_headers,
 )
+from app.api.ibom_page import ibom_page_response
 from app.api.projects_models import (
     CommitDistance,
     DetectedPaths,
@@ -912,7 +914,12 @@ def _download_file_response(
         raise HTTPException(status_code=400, detail="Cannot download directory")
 
     disposition = "inline" if inline else "attachment"
-    return FileResponse(file_path, filename=file_path.name, content_disposition_type=disposition)
+    return FileResponse(
+        file_path,
+        filename=file_path.name,
+        content_disposition_type=disposition,
+        headers=repository_file_headers(file_path.name),
+    )
 
 @router.get("/{project_id}/readme", response_model=ProjectReadme, summary="The project README text")
 async def get_project_readme(
@@ -979,7 +986,7 @@ def _asset_response(
     if file_path.is_dir():
         raise HTTPException(status_code=400, detail="Cannot serve directory")
 
-    return FileResponse(file_path)
+    return FileResponse(file_path, headers=repository_file_headers(file_path.name))
 
 @router.get("/{project_id}/docs", response_model=List[file_service.FileItem], summary="List the documentation folder")
 async def get_docs_files(
@@ -1315,17 +1322,18 @@ def _ibom_response(project: project_service.Project, commit: Optional[str], requ
     if commit:
         config = project_outputs.path_config_at(project, commit)
         commit_file = _find_commit_ibom(project, commit, config)
-        return commit_file_response(
-            commit_file,
-            inline=True,
-            headers=revision_cache_headers(commit),
-            request=request,
+        return ibom_page_response(
+            request, lambda: commit_file.content, commit_file.blob_sha, revision_cache_headers(commit)
         )
 
     path = project_service.find_ibom_file(project.path)
     if not path:
         raise HTTPException(status_code=404, detail="iBoM not found")
-    return FileResponse(path, headers={"Cache-Control": "public, max-age=60"})
+    page = Path(path)
+    stat = page.stat()
+    return ibom_page_response(
+        request, page.read_bytes, f"{stat.st_mtime_ns}-{stat.st_size}", {"Cache-Control": "private, max-age=60"}
+    )
 
 
 # Path Configuration Endpoints
