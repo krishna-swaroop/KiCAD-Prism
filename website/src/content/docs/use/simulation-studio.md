@@ -150,6 +150,24 @@ limit, and converters that cannot take current back from the rail. If you
 have a measured output impedance, enter it under **Measured output impedance**;
 it is used instead.
 
+### Rails joined by a shunt, a fuse or a 0 Ω resistor
+
+A current-sense shunt, a fuse, a 0 Ω resistor, a net tie or a ferrite bead that
+joins two rails stands on the tree as a converter that passes its current on.
+Prism needs its **Resistance**:
+
+- A shunt's or a 0 Ω resistor's is read from its value, such as `0R01` or
+  `10m`, and marked **Assumed** together with 0.5 nH for its body. Correct
+  either on the element.
+- A fuse's, a bead's or an inductor's is asked for under **Missing**. Until you
+  enter it, the rail behind the part counts as held at its own voltage, and the
+  part as giving off no heat.
+
+The rails it joins are then one supply. The voltage behind the part, its heat,
+and the impedance and droop of the loads there all include its resistance, and
+the regulator and capacitors of both rails count for both. The rails share one
+impedance check, named after the rail the supply feeds.
+
 ## Check and run
 
 The header has three steps, left to right:
@@ -273,7 +291,7 @@ The **Impedance** tab checks each rail with loads. The first time, select
 them. Prism also keeps the checks in step with the tree at every save, and
 keeps the targets you set.
 
-Prism solves the bare board once per rail, with a port at each load, at the
+Prism solves the bare board once per supply, with a port at each load, at the
 regulator and at every two-pin footprint between the rail and ground, fitted
 or not. Each part's model is then attached to that solution, so changing a
 part reruns in seconds.
