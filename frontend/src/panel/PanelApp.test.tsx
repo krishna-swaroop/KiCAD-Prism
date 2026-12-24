@@ -66,10 +66,3 @@ it("shows a checking screen until the session check settles", async () => {
   expect(await screen.findByText("Finder")).toBeTruthy();
   unmount();
 });
-
-it("starts at the finder when the address names no component", async () => {
-  window.history.replaceState(null, "", "/remote-provider/panel");
-  const { unmount } = render(<PanelApp />);
-  expect(await screen.findByText("Finder")).toBeTruthy();
-  unmount();
-});

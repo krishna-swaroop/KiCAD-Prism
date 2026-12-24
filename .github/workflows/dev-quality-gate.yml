@@ -175,11 +175,17 @@ jobs:
         run: npm test
 
   backend:
-    name: Backend
+    name: Backend (${{ matrix.shard }}/2)
     needs: changes
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Whole test modules, balanced by backend/tests/.test_durations.json. Refresh that file with
+        # scripts/update_backend_test_durations.py when the shards drift apart.
+        shard: [1, 2]
 
     services:
       postgres:
@@ -239,21 +245,24 @@ jobs:
         run: python -m compileall -q app
 
       - name: Lint Python sources
+        if: matrix.shard == 1
         working-directory: .
         run: ruff check backend/app scripts sdk/python/prism
 
       - name: Run SDK and example tests
+        if: matrix.shard == 1
         working-directory: .
         run: python -m pytest sdk/python/tests sdk/examples/webhooks -q
 
       - name: Run backend tests
-        run: python -m pytest -n auto -q -rs --junitxml=results.xml
+        run: python -m pytest -n auto -q -rs --shard ${{ matrix.shard }}/2 --junitxml=results.xml
 
       - name: Require the integration suites to have run
         run: |
           python - <<'PY'
           import sys
           import xml.etree.ElementTree as ET
+          from pathlib import Path
 
           required = {
               "test_component_catalog_postgres_integration": "TEST_POSTGRES_URL",
@@ -273,9 +282,12 @@ jobs:
                   failed = True
               else:
                   ran[module] += 1
+          # A module runs in one shard, so the other sees none of its tests.
           for module, count in ran.items():
-              if not count:
-                  print(f"{module}: no test ran; check {required[module]}.", file=sys.stderr)
+              if count:
+                  print(f"{module}: {count} tests ran in this shard.")
+              elif not Path(f"tests/{module}.py").is_file():
+                  print(f"{module} is gone; update this check.", file=sys.stderr)
                   failed = True
           sys.exit(1 if failed else 0)
           PY

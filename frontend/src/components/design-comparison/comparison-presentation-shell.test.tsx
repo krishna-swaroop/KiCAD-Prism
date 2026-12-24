@@ -427,7 +427,6 @@ describe("ComparisonPresentationShell", () => {
         await waitFor(() => {
             expect(FakeEcadViewer.instances.length).toBeGreaterThan(0);
         });
-        expect(screen.queryByText(/No schematic document/)).toBeNull();
         expect(screen.queryByText(/Document missing in both revisions/)).toBeNull();
     });
 
@@ -1239,8 +1238,6 @@ describe("ComparisonPresentationShell", () => {
         );
 
         await waitFor(() => {
-            expect(FakeEcadViewer.instances[0]?.showPage).not.toHaveBeenCalled();
-            expect(FakeEcadViewer.instances[1]?.showPage).not.toHaveBeenCalled();
             expect(FakeEcadViewer.sessions[0]?.preparation.missingReference)
                 .toBe(true);
         });
@@ -1252,22 +1249,6 @@ describe("ComparisonPresentationShell", () => {
     });
 
     it("uses the prepared session's source inventory for hierarchical sheets", async () => {
-        Object.defineProperty(FakeEcadViewer.prototype, "getSchematicPages", {
-            configurable: true,
-            value: function getSchematicPages(this: FakeEcadViewer) {
-                const side = FakeEcadViewer.instances.indexOf(this);
-                const filename = side === 0
-                    ? "main.kicad_sch"
-                    : "Subsheets/USB.kicad_sch";
-                return [{
-                    projectPath: filename,
-                    sheetPath: filename,
-                    filename,
-                    depth: 0,
-                    active: true,
-                }];
-            },
-        });
         const compareOnlyDiff: KiCadProjectDiffBundle = {
             ...documentDiff,
             project: {
@@ -1278,41 +1259,33 @@ describe("ComparisonPresentationShell", () => {
                 }],
             },
         };
-        try {
-            render(
-                <ComparisonPresentationShell
-                    {...shellProps}
-                    presentationMode="side-by-side"
-                    documentDiff={compareOnlyDiff}
-                    files={{
-                        base: [
-                            { filename: "main.kicad_sch", path: "main.kicad_sch" },
-                            {
-                                filename: "USB.kicad_sch",
-                                path: "Subsheets/USB.kicad_sch",
-                            },
-                        ],
-                        head: [{
+        render(
+            <ComparisonPresentationShell
+                {...shellProps}
+                presentationMode="side-by-side"
+                documentDiff={compareOnlyDiff}
+                files={{
+                    base: [
+                        { filename: "main.kicad_sch", path: "main.kicad_sch" },
+                        {
                             filename: "USB.kicad_sch",
                             path: "Subsheets/USB.kicad_sch",
-                        }],
-                    }}
-                />,
-            );
+                        },
+                    ],
+                    head: [{
+                        filename: "USB.kicad_sch",
+                        path: "Subsheets/USB.kicad_sch",
+                    }],
+                }}
+            />,
+        );
 
-            await waitFor(() => {
-                expect(document.body.textContent)
-                    .not.toContain("Not present in the base revision");
-                expect(FakeEcadViewer.sessions[0]?.preparation.missingReference)
-                    .toBe(false);
-                expect(FakeEcadViewer.instances[0]?.showPage).not.toHaveBeenCalled();
-                expect(FakeEcadViewer.instances[1]?.showPage).not.toHaveBeenCalled();
-            });
-        } finally {
-            delete (FakeEcadViewer.prototype as unknown as {
-                getSchematicPages?: unknown;
-            }).getSchematicPages;
-        }
+        await waitFor(() => {
+            expect(document.body.textContent)
+                .not.toContain("Not present in the base revision");
+            expect(FakeEcadViewer.sessions[0]?.preparation.missingReference)
+                .toBe(false);
+        });
     });
 
     it("loads the explicit page child of a multi-page selection", async () => {

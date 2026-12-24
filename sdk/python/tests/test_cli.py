@@ -398,7 +398,8 @@ class SyncCommandTests(unittest.TestCase):
             {"job_id": "j1", "status": "running"},
             {"job_id": "j1", "status": "completed", "kind": "project_sync"},
         )
-        code, stdout, _stderr = run(["sync", "p1", "--wait", "--json"], transport)
+        with patch("prism.client.time.sleep"):
+            code, stdout, _stderr = run(["sync", "p1", "--wait", "--json"], transport)
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(stdout)["status"], "completed")
         self.assertEqual(transport.calls[0]["method"], "POST")

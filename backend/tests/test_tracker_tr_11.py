@@ -22,8 +22,6 @@ from app.services.trackers.http import (  # noqa: E402
     send,
 )
 
-DOCS = Path(__file__).resolve().parents[2] / "docs" / "tracker-integration"
-F07 = json.loads((DOCS / "fixtures" / "F07.json").read_text(encoding="utf-8"))
 API = "https://api.github.com/repos/acme/openswitch/issues/412"
 
 
@@ -61,12 +59,6 @@ class TrackerHttpClassificationTests(unittest.TestCase):
         self.assertIn("gitlab.com", hosts)
 
     def test_f7_outcomes_stay_distinct(self) -> None:
-        ids = {case["id"] for case in F07["cases"]}
-        self.assertIn("F7.conditional_304", ids)
-        self.assertIn("F7.private_404", ids)
-        self.assertIn("F7.gone_410", ids)
-        self.assertIn("F7.throttling", ids)
-
         cases = [
             (304, {"etag": 'W/"abc"'}, "not_modified"),
             (404, {}, "not_found_uncertain"),

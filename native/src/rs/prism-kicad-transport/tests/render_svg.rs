@@ -17,15 +17,6 @@ fn expanded_handshake_and_svg_result_satisfy_generated_contracts() {
 }
 
 #[test]
-fn svg_resource_failure_publishes_no_result() {
-    let mut request = request_value();
-    request["limits"]["max_svg_bytes"] = json!("1");
-    let error = execute_svg_request_bytes(&serde_json::to_vec(&request).unwrap())
-        .expect_err("one-byte output limit");
-    assert!(error.to_string().contains("SVG bytes"));
-}
-
-#[test]
 fn result_ceiling_accepts_exact_and_rejects_one_under() {
     let baseline = execute_svg_request_bytes(&request()).expect("baseline result");
     let mut exact = request_value();

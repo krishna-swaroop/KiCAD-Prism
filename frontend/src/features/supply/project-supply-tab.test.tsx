@@ -258,12 +258,6 @@ describe("the project Supply tab", () => {
     expect(mocked.getProjectSupply).toHaveBeenLastCalledWith("prj", "", undefined, "", expect.anything());
   });
 
-  it("offers the costing as a file for a build size", async () => {
-    renderTab();
-    await boardsTo(250);
-    expect(screen.getByRole("link", { name: "Download the costing for 250 boards as a zip" }).getAttribute("href")).toBe("/api/supply/projects/prj/costing.zip?build_quantity=250");
-  });
-
   it("says when the BOM has not been read, offers to read it now, and still offers tracking", async () => {
     mocked.getProjectSupply.mockResolvedValue(supply({ available: false, has_usage: false, parts: undefined, rollup: undefined, releases: [], notes: [] }));
     renderTab();

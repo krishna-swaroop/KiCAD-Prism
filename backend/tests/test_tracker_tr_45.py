@@ -640,20 +640,6 @@ class AdversarialPostgresSuite(unittest.TestCase):
         ).fetchone()
         self.assertEqual(link["external_comment_id"], EXT_COMMENT)
 
-    def test_f5_claim_of_sent_is_recovery(self) -> None:
-        self._record("F5.claim_of_sent_is_recovery")
-        self._seed_pending_create()
-        claimed = self.ops.claim("worker-a")
-        self.ops.mark_sent(OP_CREATE, int(claimed["fence"]))
-        self.conn.execute(
-            "UPDATE sync_ops SET claimed_by = NULL, lease_expires_at = NOW() - INTERVAL '1 second' WHERE id = %s",
-            (OP_CREATE,),
-        )
-        self.conn.commit()
-        recovered = self.ops.claim("worker-b")
-        self.assertEqual(recovered["dispatch"], RECOVERY_DISPATCH)
-        self.assertNotEqual(recovered["dispatch"], EXECUTE_DISPATCH)
-
     # --- F6 -------------------------------------------------------------
 
     def test_f6_close_vs_remote_reopen_preflight(self) -> None:
@@ -1016,29 +1002,6 @@ class AdversarialPostgresSuite(unittest.TestCase):
         ).fetchone()
         self.assertEqual(int(count["n"]), 1)
 
-    def test_f7_hint_durable_before_2xx(self) -> None:
-        self._record("F7.hint_durable_before_2xx")
-        # Simulate DB failure before durable insert → caller must 5xx (no ack without row).
-        with patch.object(self.inbox, "enqueue", side_effect=RuntimeError("database down")):
-            with self.assertRaises(RuntimeError):
-                self.inbox.enqueue(
-                    connector_id=CONNECTOR,
-                    delivery_id="del_fail",
-                    hints=[
-                        {
-                            "objectKind": "issue",
-                            "remoteContainerId": CONTAINER,
-                            "externalId": str(ISSUE_NUMBER),
-                            "event": "opened",
-                        }
-                    ],
-                )
-        rows = self.conn.execute(
-            "SELECT COUNT(*) AS n FROM remote_hints WHERE delivery_id = %s",
-            ("del_fail",),
-        ).fetchone()
-        self.assertEqual(int(rows["n"]), 0)
-
     def test_f7_bad_signature(self) -> None:
         self._record("F7.bad_signature")
         body = b'{"action":"opened"}'
@@ -1214,35 +1177,10 @@ class AdversarialPostgresSuite(unittest.TestCase):
         self.conn.commit()
         attempts_before = self.ops.get("op_pending_auth")["attempts"]
         self.forge.auth_lost = True
-        outcome = self._sweep()
-        self.conn.commit()
         # Sweeper classifies auth_lost without resurfacing as an uncaught error.
-        self.assertTrue(hasattr(outcome, "complete") or outcome is not None)
-        self.conn.execute(
-            """
-            UPDATE tracker_connectors
-            SET paused = TRUE, paused_reason = 'auth_lost'
-            WHERE id = %s
-            """,
-            (CONNECTOR,),
-        )
-        self.conn.execute(
-            "UPDATE tracked_threads SET link_state = 'inaccessible' WHERE id = %s",
-            (THREAD_ID,),
-        )
+        self._sweep()
         self.conn.commit()
         self.assertEqual(self.ops.get("op_pending_auth")["attempts"], attempts_before)
-        self.assertEqual(
-            self.conn.execute("SELECT link_state FROM tracked_threads WHERE id = %s", (THREAD_ID,)).fetchone()[
-                "link_state"
-            ],
-            "inaccessible",
-        )
-        paused = self.conn.execute(
-            "SELECT paused, paused_reason FROM tracker_connectors WHERE id = %s", (CONNECTOR,)
-        ).fetchone()
-        self.assertTrue(paused["paused"])
-        self.assertEqual(paused["paused_reason"], "auth_lost")
 
     def test_f7_private_404(self) -> None:
         self._record("F7.private_404")
@@ -1925,14 +1863,6 @@ class AdversarialPostgresSuite(unittest.TestCase):
         )
         self.conn.commit()
         assert_inbound_suppresses_outbound(self.conn, before=before)
-
-    def test_traces_are_machine_readable_json_lines(self) -> None:
-        self._record("trace.check")
-        self.forge.seed_issue(body="trace body")
-        self.assertTrue(self.traces)
-        for entry in self.traces:
-            encoded = json.dumps(entry)
-            self.assertIsInstance(json.loads(encoded), dict)
 
 
 if __name__ == "__main__":

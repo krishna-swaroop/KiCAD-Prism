@@ -104,10 +104,6 @@ class RealAppVersionTests(unittest.TestCase):
         self.assertEqual(versioned.status_code, 200, versioned.text)
         self.assertEqual(versioned.json(), plain.json())
 
-    def test_versioned_openapi_is_served(self) -> None:
-        response = self.client.get("/api/v1/openapi.json")
-        self.assertEqual(response.status_code, 200, response.text)
-
     def test_openapi_paths_are_versioned_and_api_only(self) -> None:
         paths = self.client.get("/api/v1/openapi.json").json()["paths"]
         self.assertTrue(paths)

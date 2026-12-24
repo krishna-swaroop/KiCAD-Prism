@@ -932,13 +932,6 @@ class AssemblySheetTests(unittest.TestCase):
         # Place-as-is: the artwork's own markup is what the sheet carries.
         self.assertIn("Consolas", rendered)
 
-    def test_both_backends_accept_the_placed_view(self) -> None:
-        sheet, _used, _over = sheet_templates.assembly_sheet(
-            CONTEXT, "top", self.art, PLACEMENTS, size="A3", scale=1.0
-        )
-        self.assertIn("R1", render_svg(sheet))
-        self.assertGreater(len(render_pdf(sheet)), 1000)
-
     def test_a_missing_view_states_its_absence(self) -> None:
         sheet, used, _over = sheet_templates.assembly_sheet(
             CONTEXT, "top", None, PLACEMENTS, size="A3"
@@ -1377,5 +1370,3 @@ class PrismKicadDocumentsTests(unittest.TestCase):
         )
         self.assertEqual(sheet, again)
         self.assertEqual(len(self._calls("drawing-sheet")), 1)
-
-

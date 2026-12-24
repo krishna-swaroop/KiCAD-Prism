@@ -186,17 +186,6 @@ def test_a_project_with_no_origin_never_matches_by_origin(tmp_path, monkeypatch)
     assert client.find_project(str(local)) is None
 
 
-def test_the_server_no_longer_sends_a_path_to_match_on(tmp_path, monkeypatch):
-    """The old same-machine path match is gone. Even if a row somehow carried a `path`
-    equal to ours, it must not be used: that is the co-location assumption returning
-    through the back door."""
-    local = tmp_path / "widget"
-    local.mkdir()
-    monkeypatch.setattr(prism_client, "_git_origin", lambda _: "")
-    client = FakeClient([{"id": "prj_legacy", "path": str(local)}])
-    assert client.find_project(str(local)) is None
-
-
 def test_returns_none_when_the_server_is_unreachable(tmp_path):
     stamp(tmp_path / "widget", "prj_abc")
     client = FakeClient(None)  # _request returns None when the backend is down

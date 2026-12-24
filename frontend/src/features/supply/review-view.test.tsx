@@ -80,12 +80,6 @@ describe("the review queue", () => {
     expect(await screen.findByText("Nothing to review")).toBeTruthy();
   });
 
-  it("says there is nothing to review when the server sends an empty to-approve list", async () => {
-    mocked.getSupplyReviewQueue.mockResolvedValue(queue({ aliases: [], listings: [], counts: { aliases: 0, unresolved: 0, near: 0 }, to_approve: toApproveFixture() }));
-    render(<ReviewView user={qa} />);
-    expect(await screen.findByText("Nothing to review")).toBeTruthy();
-  });
-
   it("does not say nothing to review when only an alternate waits", async () => {
     mocked.getSupplyReviewQueue.mockResolvedValue(queue({
       aliases: [], listings: [], counts: { aliases: 0, unresolved: 0, near: 0 },

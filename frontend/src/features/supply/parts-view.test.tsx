@@ -202,7 +202,6 @@ describe("the parts list", () => {
   });
 
   it("explains an empty list for each case", async () => {
-    mocked.listSupplyParts.mockResolvedValue({ items: [], total: 0, limit: 100, offset: 0, next_offset: null, forecast_state: {} });
     mocked.listSupplyParts.mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0, next_offset: null, forecast_state: {} });
     renderView();
     expect(await screen.findByText("No tracked parts yet")).toBeTruthy();
@@ -659,16 +658,6 @@ describe("the watch settings", () => {
     fireEvent.click(await screen.findByRole("option", { name: "Texas Instruments" }));
     expect((screen.getByLabelText("Manufacturer (optional)") as HTMLInputElement).value).toBe("Texas Instruments");
     expect(container).toBeTruthy();
-  });
-
-  it("shows the server's reason when a manufacturer is not known", async () => {
-    tracking.followNumber.mockRejectedValue(new ApiHttpError(400, "Prism does not know the manufacturer \"TI\". Pick one from the list.", "unknown_manufacturer"));
-    renderView();
-    fireEvent.click((await screen.findAllByRole("button", { name: "Track a part" }))[0]);
-    fireEvent.change(await screen.findByLabelText("Manufacturer (optional)"), { target: { value: "TI" } });
-    fireEvent.change(screen.getByLabelText("Part number"), { target: { value: "TPS1" } });
-    fireEvent.click(screen.getByRole("button", { name: "Watch part" }));
-    expect(await screen.findByText(/does not know the manufacturer/)).toBeTruthy();
   });
 
   it("offers to watch a part that is not watched", async () => {
