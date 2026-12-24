@@ -65,13 +65,17 @@ export function Head({ type, name, of, mark, note, action, onDelete, deleteLabel
   action?: ReactNode; /** Absent when it cannot be deleted. */ onDelete?: () => void; deleteLabel?: string; /** Takes it out of its harness; it stays in the system. */ onTakeOut?: () => void;
 }) {
   const [word, Icon, tint] = TYPES[type];
+  // What it is part of keeps its name; the note after it gives way first.
+  const within = note ? "max-w-[65%] shrink-0" : "min-w-0";
   return (
     <header className="sticky top-0 z-10 flex items-center gap-3 border-b bg-card px-4 py-3">
       <span aria-hidden className={cn("flex size-9 shrink-0 items-center justify-center rounded-md", TINT[tint])}>{mark ?? <Icon className="size-[18px]" />}</span>
       <div className="min-w-0 flex-1">
         {typeof name === "string" ? <h2 className="truncate text-sm font-semibold leading-5" title={name}>{name}</h2> : name}
-        <div className="truncate text-xs leading-4 text-muted-foreground">
-          {word}{of ? <>{` ${of.word} `}{of.onSelect ? <button type="button" className="text-foreground hover:underline" onClick={of.onSelect}>{of.name}</button> : <span className="text-foreground">{of.name}</span>}</> : null}{note ? <> · {note}</> : null}
+        <div className="flex text-xs leading-4 text-muted-foreground">
+          <span className="shrink-0 whitespace-pre">{of ? `${word} ${of.word} ` : word}</span>
+          {of?.onSelect ? <button type="button" className={cn("truncate text-foreground hover:underline", within)} onClick={of.onSelect}>{of.name}</button> : of ? <span className={cn("truncate text-foreground", within)}>{of.name}</span> : null}
+          {note ? <span className="min-w-0 truncate whitespace-pre"> · {note}</span> : null}
         </div>
       </div>
       <div className="-mr-1.5 flex shrink-0 items-center gap-0.5">

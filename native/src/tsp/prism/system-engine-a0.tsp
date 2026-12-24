@@ -2167,7 +2167,7 @@ model SystemConnectorChange {
   /** The DNP flag change; null when it is the same. */
   dnpChanged?: SystemBoolChange | null;
 
-  /** Whether the datum or a pad moved. */
+  /** Whether the datum, a pad or its place on a package moved or turned. */
   datumMoved: boolean;
 }
 

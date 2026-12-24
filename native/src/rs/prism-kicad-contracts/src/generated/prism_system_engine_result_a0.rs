@@ -2331,7 +2331,7 @@ pub struct SystemConnector {
 ///  ],
 ///  "properties": {
 ///    "datumMoved": {
-///      "description": "Whether the datum or a pad moved.",
+///      "description": "Whether the datum, a pad or its place on a package moved or turned.",
 ///      "type": "boolean"
 ///    },
 ///    "dnpChanged": {
@@ -2449,7 +2449,7 @@ pub struct SystemConnectorChange {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub dnp_changed: ::std::option::Option<::std::option::Option<SystemBoolChange>>,
-    ///Whether the datum or a pad moved.
+    ///Whether the datum, a pad or its place on a package moved or turned.
     #[serde(rename = "datumMoved")]
     pub datum_moved: bool,
 }

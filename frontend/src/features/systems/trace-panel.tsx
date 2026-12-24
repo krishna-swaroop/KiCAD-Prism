@@ -99,7 +99,12 @@ function SegmentView({ row, known, request, onSelect, onTrace }: {
       ) : null}
       <div className="flex min-h-6 items-center gap-1">
         <button type="button" className="min-w-0 flex-1 text-left text-[13px] font-semibold [overflow-wrap:anywhere] hover:underline" onClick={() => onSelect(own)}>
-          {segment.within.length ? <span className="font-normal text-muted-foreground">{`${segment.within.map((w) => (w.revision === null ? w.name : `${w.name} (rev ${w.revision})`)).join(" › ")} › `}</span> : null}{segment.name}
+          {segment.within.length ? (
+            <span className="block truncate text-xs font-normal leading-4 text-muted-foreground" title={segment.within.map((w) => w.name).join(" › ")}>
+              {`${segment.within.map((w) => (w.revision === null ? w.name : `${w.name} (rev ${w.revision})`)).join(" › ")} › `}
+            </span>
+          ) : null}
+          {segment.name}
         </button>
         {sch ? <Button asChild variant="ghost" size="icon-xs"><Link to={sch} title="Schematic" aria-label={`Open ${segment.name} schematic`}><FileText /></Link></Button> : null}
         {pcb ? <Button asChild variant="ghost" size="icon-xs"><Link to={pcb} title="PCB" aria-label={`Open ${segment.name} PCB`}><CircuitBoard /></Link></Button> : null}

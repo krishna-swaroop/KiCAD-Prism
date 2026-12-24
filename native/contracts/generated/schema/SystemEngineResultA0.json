@@ -3937,7 +3937,7 @@
                 },
                 "datumMoved": {
                     "type": "boolean",
-                    "description": "Whether the datum or a pad moved."
+                    "description": "Whether the datum, a pad or its place on a package moved or turned."
                 }
             },
             "required": [

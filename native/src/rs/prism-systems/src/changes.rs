@@ -9,6 +9,7 @@
 use crate::connector::{Connector, Datum};
 use crate::derive::{change_fields, derive};
 use crate::document::{Document, Source};
+use crate::out::Seat;
 use crate::sources::{self, Sources, Status};
 use crate::view::{Delta, delta};
 use serde::Serialize;
@@ -140,8 +141,20 @@ fn pads_moved(a: &Connector, b: &Connector) -> bool {
         .any(|(p, q)| (p.1 - q.1).hypot(p.2 - q.2) > MOVE_TOLERANCE_MM)
 }
 
+/// Whether a package's connector sits elsewhere or faces another way: all it says of where it is.
+fn seat_moved(a: Option<&Seat>, b: Option<&Seat>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => {
+            dist(a.point_mm, b.point_mm) > MOVE_TOLERANCE_MM || dist(a.normal, b.normal) > 1e-6
+        }
+        (a, b) => a.is_some() != b.is_some(),
+    }
+}
+
 fn connector_datum_moved(a: &Connector, b: &Connector) -> bool {
-    datum_moved(a.datum.as_ref(), b.datum.as_ref()) || pads_moved(a, b)
+    datum_moved(a.datum.as_ref(), b.datum.as_ref())
+        || pads_moved(a, b)
+        || seat_moved(a.seat.as_ref(), b.seat.as_ref())
 }
 
 fn has_connector_change(entry: &ConnectorChange) -> bool {

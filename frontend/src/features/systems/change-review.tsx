@@ -49,7 +49,7 @@ function ConnectorDiff({ change }: { change: ConnectorChange }) {
       {(change.pinJoinsChanged ?? []).map((p) => <Row key={`j${p.pin}`} label={`Joined · ${p.pin}`}>{arrow(p.from, p.to)}</Row>)}
       {change.mpnChanged ? <Row label="Part">{arrow(change.mpnChanged.from, change.mpnChanged.to)}</Row> : null}
       {change.dnpChanged ? <Row label="Fitted">{arrow(change.dnpChanged.from ? "No" : "Yes", change.dnpChanged.to ? "No" : "Yes")}</Row> : null}
-      {change.datumMoved ? <Row label="Position">Moved</Row> : null}
+      {change.datumMoved ? <Row label="Position">Changed</Row> : null}
     </div>
   );
 }

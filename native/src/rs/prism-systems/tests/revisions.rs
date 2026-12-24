@@ -4,6 +4,7 @@
 mod common;
 
 use common::{case, document};
+use prism_systems::changes;
 use prism_systems::ops::{self, Nesting};
 use prism_systems::request;
 use prism_systems::revision::revision;
@@ -190,4 +191,27 @@ fn boards_in_a_package_that_reuse_a_net_name_stay_apart() {
     assert_eq!(view["connections"][0]["pins"][0]["a"]["net"], "/CLK");
     let groups = [0, 1].map(|i| &view["exports"][i]["pins"][0]["group"]);
     assert_ne!(groups[0], groups[1]);
+}
+
+#[test]
+fn a_package_whose_connector_now_faces_another_way_says_so() {
+    let (mut doc, _, _) = case("package");
+    doc["occurrences"] = json!([{"id": "p", "kind": "package", "name": "p", "source": {"systemId": "sys_p", "revision": 1}}]);
+    for part in ["connections", "exports", "subports", "acceptedFindings"] {
+        doc[part] = json!([]);
+    }
+    let port = |normal: [f64; 3]| {
+        json!({"exports": [{"id": "X1", "name": "X1", "end": {"occ": "a", "conn": "J1"}, "path": ["a"],
+            "pins": [{"number": "1", "name": null, "type": null, "net": "S1"}],
+            "connector": {"at": {"pointMm": [1.0, 2.0, 3.0], "normal": normal, "source": "body"}}}]})
+    };
+    let moved = |to: [f64; 3]| {
+        let sources = serde_json::from_value(json!({"latestRevisions": {"sys_p": 2},
+            "revisions": {"sys_p@1": port([0.0, 0.0, 1.0]), "sys_p@2": port(to)}}))
+        .unwrap();
+        let review = json!(changes::review(&document(&doc), &sources, None));
+        review[0]["interface"]["connectorsChanged"].clone()
+    };
+    assert_eq!(moved([0.0, 0.0, 1.0]), json!([]));
+    assert_eq!(moved([1.0, 0.0, 0.0])[0]["datumMoved"], true);
 }
