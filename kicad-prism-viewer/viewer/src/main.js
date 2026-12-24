@@ -376,6 +376,49 @@ let suppressSelectionChange = false;
 // The selection the viewer last emitted (a click), until the host echoes it back.
 let emittedSelection = null;
 let viewerIsActive = () => true;
+let cachedCanvasRect = null;
+let canvasResizeObserver = null;
+let visibilityObserver = null;
+let lastGizmoSignature = "";
+let lastHarnessOverlayKey = "";
+
+function invalidateCanvasRect() {
+  cachedCanvasRect = null;
+  lastGizmoSignature = "";
+  lastHarnessOverlayKey = "";
+}
+
+function canvasRect() {
+  if (!cachedCanvasRect && canvas) cachedCanvasRect = canvas.getBoundingClientRect();
+  return cachedCanvasRect;
+}
+
+function bindCanvasObservers(token) {
+  canvasResizeObserver?.disconnect();
+  visibilityObserver?.disconnect();
+  canvasResizeObserver = null;
+  visibilityObserver = null;
+  cachedCanvasRect = null;
+  lastGizmoSignature = "";
+  lastHarnessOverlayKey = "";
+  if (!canvas) return;
+  if (typeof ResizeObserver === "function") {
+    canvasResizeObserver = new ResizeObserver(() => invalidateCanvasRect());
+    canvasResizeObserver.observe(canvas);
+  }
+  window.addEventListener("resize", invalidateCanvasRect, { passive: true });
+  window.addEventListener("scroll", invalidateCanvasRect, { passive: true, capture: true });
+  const hiddenHost = canvas.closest?.("[aria-hidden]");
+  if (hiddenHost && typeof MutationObserver === "function") {
+    visibilityObserver = new MutationObserver(() => {
+      if (token === activeViewerToken && viewerIsActive()) {
+        invalidateCanvasRect();
+        scheduleFrame(token);
+      }
+    });
+    visibilityObserver.observe(hiddenHost, { attributes: true, attributeFilter: ["aria-hidden", "class", "style"] });
+  }
+}
 let legacyWorkspacesEnabled = true;
 
 function buildNetDetails(topo) {
@@ -435,6 +478,15 @@ function disposeRuntimeResources() {
     cancelAnimationFrame(animationFrameId);
     animationFrameId = 0;
   }
+  canvasResizeObserver?.disconnect();
+  visibilityObserver?.disconnect();
+  canvasResizeObserver = null;
+  visibilityObserver = null;
+  cachedCanvasRect = null;
+  lastGizmoSignature = "";
+  lastHarnessOverlayKey = "";
+  window.removeEventListener("resize", invalidateCanvasRect);
+  window.removeEventListener("scroll", invalidateCanvasRect, true);
   window.removeEventListener("keydown", handleKey);
   if (system) {
     for (const b of system.boards.values()) {
@@ -1072,6 +1124,7 @@ export async function mountSystemViewer(options = {}) {
   bindPanelTabs();
   bindGizmoInteraction();
   bindHarnessOverlay();
+  bindCanvasObservers(token);
   statusEl.textContent = "System scene";
   scheduleFrame(token);
   // The system scene port (AC-30): SystemModeController in viewer-controllers.js drives it.
@@ -1100,7 +1153,13 @@ export async function mountSystemViewer(options = {}) {
     frameBoard,
     frameParts,
     resize() {
+      invalidateCanvasRect();
       system?.scene.resize();
+      if (viewerIsActive()) scheduleFrame(token);
+    },
+    wake() {
+      invalidateCanvasRect();
+      scheduleFrame(token);
     },
     setLodOverride(lod) {
       for (const b of systemBoards()) b.renderer.setLodOverride(lod);
@@ -1240,7 +1299,7 @@ async function loadSystemBoardNow(b, token) {
 }
 
 /** Place every drawn occurrence: at its board's renderer, or as a stand-in box. */
-function placeSystem({ relabel = true } = {}) {
+function placeSystem({ relabel = true, poseOnly = false } = {}) {
   const descriptor = system?.descriptor;
   if (!descriptor) return;
   const selectedKey = selectedPlacementKey();
@@ -1352,6 +1411,12 @@ function placeSystem({ relabel = true } = {}) {
       system.snapped = true;
       if (!placed.some((item) => item.standIn === "loading")) system.framed = true;
     }
+  }
+  if (poseOnly) {
+    // Fast pose-only drag path: skip drawStateCache invalidation and 60 fps React view-state churn.
+    lastGizmoSignature = "";
+    lastHarnessOverlayKey = "";
+    return;
   }
   for (const b of systemBoards()) refreshBoardLayers(b);
   // The selection follows its placement to its new slot, or goes with it.
@@ -1481,9 +1546,9 @@ function frameSystem(now, token) {
   const dt = Math.min(0.05, (now - lastFrame) / 1000);
   lastFrame = now;
   if (!camera) return;
-  // Hidden behind another view: what it shows is kept, and nothing is drawn.
+  // Hidden behind another view: pause rAF completely until visibilityObserver/wake resumes it.
   if (!viewerIsActive()) {
-    scheduleFrame(token);
+    if (!visibilityObserver) scheduleFrame(token);
     return;
   }
   if (system.move.stale) refreshPreview();
@@ -2053,14 +2118,14 @@ function shownDescriptor() {
   return moveDescriptor(base, system.move.target, system.move.preview);
 }
 
-/** Re-place everything after the preview changed (geometry only; boards stay loaded). */
+/** Re-place everything after the preview changed (pose-only fast path while dragging). */
 function refreshPreview() {
   system.move.stale = false;
   // While something is dragged the view draws as lightly as while it turns.
   if (system.move.drag) lastSystemRender.dragged = true;
   if (!system.baseDescriptor) return;
   system.descriptor = shownDescriptor();
-  placeSystem({ relabel: false });
+  placeSystem({ relabel: false, poseOnly: Boolean(system.move.drag) });
   syncSystemHarnesses();
 }
 
@@ -2184,7 +2249,7 @@ function screenOfMm(pointMm) {
   if (!panel) return null;
   const pixel = projectToViewport(panel.matrix, scale(pointMm, MOVE_MM), panel.viewport);
   if (!pixel) return null;
-  const rect = canvas.getBoundingClientRect();
+  const rect = canvasRect();
   return [pixel.x * rect.width / canvas.width, pixel.y * rect.height / canvas.height];
 }
 
@@ -2193,6 +2258,13 @@ function updateMoveGizmo() {
   const svg = moveGizmoEl;
   if (!svg) return;
   const target = system?.move.enabled ? moveTargetOccurrence() : null;
+  const rect = target ? canvasRect() : null;
+  const preview = system?.move.preview;
+  const gizmoSig = target && panel
+    ? `${target.path}|${system.move.space}|${rect?.width || 0}x${rect?.height || 0}|${preview ? preview.translationMm.join(",") + ":" + (preview.rotationDeg || []).join(",") : ""}|${panel.matrix.join(",")}`
+    : "hidden";
+  if (gizmoSig === lastGizmoSignature) return;
+  lastGizmoSignature = gizmoSig;
   // An occurrence may limit its gizmo (SB2-48b): `move: {translate, rotate, rotateSnapDeg, pivot}`, in its own axes.
   const limits = target && typeof target.move === "object" ? target.move : null;
   const limitPose = limits ? system.move.preview ?? target.pose : null;
@@ -2635,6 +2707,10 @@ function updateHarnessOverlay() {
   const items = system.harnessOverlay.items;
   svg.toggleAttribute("hidden", !items.length);
   if (!items.length || !panel) return;
+  const rect = canvasRect();
+  const overlayKey = `${system.harnessOverlay.signature}|${rect?.width || 0}x${rect?.height || 0}|${panel.matrix.join(",")}`;
+  if (overlayKey === lastHarnessOverlayKey) return;
+  lastHarnessOverlayKey = overlayKey;
   for (const item of items) {
     const at = screenOfMm(item.atMm);
     item.node.style.display = at ? "" : "none";
@@ -3854,7 +3930,7 @@ function frame(now, token = activeViewerToken) {
   // zero GPU and negligible CPU.
   if (!viewerIsActive() && lastFrameInputs) {
     lastFrame = now;
-    scheduleFrame(token);
+    if (!visibilityObserver) scheduleFrame(token);
     return;
   }
   const frameStarted = performance.now();
@@ -6132,10 +6208,11 @@ function projectBoardPoint(local, model) {
  */
 function pickSurfaceAt(clientX, clientY) {
   if (!system || !canvas) return null;
-  const rect = canvas.getBoundingClientRect();
+  const rect = canvasRect() || canvas.getBoundingClientRect();
   const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
   const ndcY = 1 - ((clientY - rect.top) / rect.height) * 2;
-  const ray = cameraRay(camera, ndcX, ndcY, rect.width / Math.max(rect.height, 1));
+  const ray = (panel?.matrix ? matrixRay(panel.matrix, ndcX, ndcY) : null)
+    || cameraRay(camera, ndcX, ndcY, rect.width / Math.max(rect.height, 1));
   const models = system.placed
     .filter((item) => item.primitives && item.occurrence.pickSurface)
     .map((item) => ({ key: item.occurrence.path, matrix: item.matrix, primitives: item.primitives }));

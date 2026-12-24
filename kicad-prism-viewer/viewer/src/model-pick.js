@@ -83,10 +83,97 @@ function hitsBox(origin, dir, b) {
   return far >= Math.max(near, 0);
 }
 
+const BVH_CACHE = new WeakMap();
+const BVH_MIN_TRIS = 32;
+const BVH_LEAF_MAX = 16;
+
+function buildPrimitiveBvh(primitive) {
+  const p = primitive.position;
+  const indices = primitive.indices;
+  const triCount = Math.floor((indices ? indices.length : p.length / 3) / 3);
+  if (triCount <= BVH_MIN_TRIS) return null;
+  const triOrder = new Uint32Array(triCount);
+  const tMinX = new Float32Array(triCount), tMinY = new Float32Array(triCount), tMinZ = new Float32Array(triCount);
+  const tMaxX = new Float32Array(triCount), tMaxY = new Float32Array(triCount), tMaxZ = new Float32Array(triCount);
+  const cx = new Float32Array(triCount), cy = new Float32Array(triCount), cz = new Float32Array(triCount);
+  for (let t = 0; t < triCount; t += 1) {
+    triOrder[t] = t;
+    const base = t * 3;
+    const a = (indices ? indices[base] : base) * 3;
+    const b = (indices ? indices[base + 1] : base + 1) * 3;
+    const c = (indices ? indices[base + 2] : base + 2) * 3;
+    const loX = Math.min(p[a], p[b], p[c]), hiX = Math.max(p[a], p[b], p[c]);
+    const loY = Math.min(p[a + 1], p[b + 1], p[c + 1]), hiY = Math.max(p[a + 1], p[b + 1], p[c + 1]);
+    const loZ = Math.min(p[a + 2], p[b + 2], p[c + 2]), hiZ = Math.max(p[a + 2], p[b + 2], p[c + 2]);
+    tMinX[t] = loX; tMinY[t] = loY; tMinZ[t] = loZ;
+    tMaxX[t] = hiX; tMaxY[t] = hiY; tMaxZ[t] = hiZ;
+    cx[t] = (loX + hiX) * 0.5;
+    cy[t] = (loY + hiY) * 0.5;
+    cz[t] = (loZ + hiZ) * 0.5;
+  }
+  const nodes = [];
+  const build = (start, end) => {
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+    let cx0 = Infinity, cy0 = Infinity, cz0 = Infinity, cx1 = -Infinity, cy1 = -Infinity, cz1 = -Infinity;
+    for (let i = start; i < end; i += 1) {
+      const t = triOrder[i];
+      if (tMinX[t] < x0) x0 = tMinX[t]; if (tMaxX[t] > x1) x1 = tMaxX[t];
+      if (tMinY[t] < y0) y0 = tMinY[t]; if (tMaxY[t] > y1) y1 = tMaxY[t];
+      if (tMinZ[t] < z0) z0 = tMinZ[t]; if (tMaxZ[t] > z1) z1 = tMaxZ[t];
+      if (cx[t] < cx0) cx0 = cx[t]; if (cx[t] > cx1) cx1 = cx[t];
+      if (cy[t] < cy0) cy0 = cy[t]; if (cy[t] > cy1) cy1 = cy[t];
+      if (cz[t] < cz0) cz0 = cz[t]; if (cz[t] > cz1) cz1 = cz[t];
+    }
+    const nodeIndex = nodes.length;
+    const node = { box: [x0, y0, z0, x1, y1, z1], start, end, left: -1, right: -1 };
+    nodes.push(node);
+    const count = end - start;
+    if (count <= BVH_LEAF_MAX) return nodeIndex;
+    const dx = cx1 - cx0, dy = cy1 - cy0, dz = cz1 - cz0;
+    const axis = dx >= dy && dx >= dz ? cx : dy >= dz ? cy : cz;
+    const mid = (start + end) >> 1;
+    const slice = Array.from(triOrder.subarray(start, end)).sort((a, b) => axis[a] - axis[b]);
+    triOrder.set(slice, start);
+    node.left = build(start, mid);
+    node.right = build(mid, end);
+    return nodeIndex;
+  };
+  build(0, triCount);
+  return { nodes, triOrder };
+}
+
+function bvhFor(primitive) {
+  if (BVH_CACHE.has(primitive)) return BVH_CACHE.get(primitive);
+  const bvh = buildPrimitiveBvh(primitive);
+  BVH_CACHE.set(primitive, bvh);
+  return bvh;
+}
+
+function intersectTri(p, indices, triIndex, origin, dir, best) {
+  const base = triIndex * 3;
+  const a = (indices ? indices[base] : base) * 3;
+  const b = (indices ? indices[base + 1] : base + 1) * 3;
+  const c = (indices ? indices[base + 2] : base + 2) * 3;
+  const e1 = [p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2]];
+  const e2 = [p[c] - p[a], p[c + 1] - p[a + 1], p[c + 2] - p[a + 2]];
+  const h = cross(dir, e2);
+  const det = dot(e1, h);
+  if (Math.abs(det) < 1e-18) return best;
+  const s = [origin[0] - p[a], origin[1] - p[a + 1], origin[2] - p[a + 2]];
+  const u = dot(s, h) / det;
+  if (u < 0 || u > 1) return best;
+  const q = cross(s, e1);
+  const v = dot(dir, q) / det;
+  if (v < 0 || u + v > 1) return best;
+  const t = dot(e2, q) / det;
+  if (t > 1e-12 && (!best || t < best.t)) return { t, normal: cross(e1, e2) };
+  return best;
+}
+
 /**
- * The nearest triangle a local-space ray meets (Möller–Trumbore), as the ray parameter and the
- * triangle's geometric normal; null without a hit. Primitives are `loadGltf`'s: `position`, `indices`
- * (or none: a triangle list), `bounds`.
+ * The nearest triangle a local-space ray meets (Möller–Trumbore with lazy
+ * median-split BVH for larger meshes), as the ray parameter and geometric
+ * normal; null without a hit.
  */
 export function rayTriangles(primitives, origin, dir) {
   let best = null;
@@ -94,24 +181,23 @@ export function rayTriangles(primitives, origin, dir) {
     if (primitive.bounds && !hitsBox(origin, dir, primitive.bounds)) continue;
     const p = primitive.position;
     const indices = primitive.indices;
-    const count = indices ? indices.length : p.length / 3;
-    for (let i = 0; i + 2 < count; i += 3) {
-      const a = (indices ? indices[i] : i) * 3;
-      const b = (indices ? indices[i + 1] : i + 1) * 3;
-      const c = (indices ? indices[i + 2] : i + 2) * 3;
-      const e1 = [p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2]];
-      const e2 = [p[c] - p[a], p[c + 1] - p[a + 1], p[c + 2] - p[a + 2]];
-      const h = cross(dir, e2);
-      const det = dot(e1, h);
-      if (Math.abs(det) < 1e-18) continue;
-      const s = [origin[0] - p[a], origin[1] - p[a + 1], origin[2] - p[a + 2]];
-      const u = dot(s, h) / det;
-      if (u < 0 || u > 1) continue;
-      const q = cross(s, e1);
-      const v = dot(dir, q) / det;
-      if (v < 0 || u + v > 1) continue;
-      const t = dot(e2, q) / det;
-      if (t > 1e-12 && (!best || t < best.t)) best = { t, normal: cross(e1, e2) };
+    const bvh = bvhFor(primitive);
+    if (!bvh) {
+      const triCount = Math.floor((indices ? indices.length : p.length / 3) / 3);
+      for (let t = 0; t < triCount; t += 1) best = intersectTri(p, indices, t, origin, dir, best);
+      continue;
+    }
+    const stack = [0];
+    while (stack.length) {
+      const node = bvh.nodes[stack.pop()];
+      if (!hitsBox(origin, dir, node.box)) continue;
+      if (node.left < 0) {
+        for (let i = node.start; i < node.end; i += 1) {
+          best = intersectTri(p, indices, bvh.triOrder[i], origin, dir, best);
+        }
+      } else {
+        stack.push(node.left, node.right);
+      }
     }
   }
   return best;
