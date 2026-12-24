@@ -1,6 +1,6 @@
 import type { SupplyAlert, SupplyConnector, SupplyDashboard, SupplyPartDetail, SupplyPartRow, SupplyProvider } from "@/types/supply";
 import type {
-  PartPrice, ProjectSupplyPart, SupplyReviewListing, SupplyReviewQueue, SupplyToApprove, ReleaseCheckLine, RowDistributor, SupplyBomBuy, SupplyBomLineResult, SupplyBomRollup, SupplyComponentStanding, SupplyHeadlinePrice, SupplyInsight, SupplyListing, SupplyRowOffer,
+  PartPrice, ProjectSupplyPart, SupplyReviewListing, SupplyReviewQueue, SupplyToApprove, SupplyBomBuy, SupplyBomLineResult, SupplyBomRollup, SupplyHeadlinePrice, SupplyInsight, SupplyListing,
 } from "@/types/supply.generated";
 
 export function connectorFixture(overrides: Partial<SupplyConnector> = {}): SupplyConnector {
@@ -187,18 +187,6 @@ export function insightFixture(overrides: Partial<SupplyInsight> = {}): SupplyIn
   };
 }
 
-export function rowOfferFixture(overrides: Partial<SupplyRowOffer> = {}): SupplyRowOffer {
-  return {
-    connector_id: "c1", provider: "mouser", name: "Mouser EU", sku: "595-LM358D", skus: ["595-LM358D"], also_packaging: [], followed: false,
-    stock: 0, moq: 1, packaging: "cut_tape", reel_size: null, packaging_inferred: false, product_url: "", currency: "EUR", price_breaks: [],
-    base_currency: "EUR", base_price_breaks: null, ...overrides,
-  };
-}
-
-export function distributorFixture(overrides: Partial<RowDistributor> = {}): RowDistributor {
-  return { connector_id: "c1", provider: "mouser", name: "Mouser EU", stock: 0, price: null, currency: "", ...overrides };
-}
-
 export function alertFixture(overrides: Partial<SupplyAlert> = {}): SupplyAlert {
   return {
     id: 1,
@@ -266,22 +254,11 @@ export function bomRollupFixture(overrides: Partial<SupplyBomRollup> = {}): Supp
   };
 }
 
-export function standingFixture(overrides: Partial<SupplyComponentStanding> = {}): SupplyComponentStanding {
-  return { status: "unknown", stock: null, watched: false, unit_price: null, currency: "", restriction: null, ...overrides };
-}
-
 export function projectLineFixture(overrides: Partial<ProjectSupplyPart> = {}): ProjectSupplyPart {
   return {
     key: "k1", manufacturer: "Acme", mpn: "MPN-1", quantity: 1, references: "R1", part_id: "p1", state: "tracked", status: "ok", stock: 0,
     lifecycle: "active", short: false, unit_price: null, unit_currency: null, unit_price_in_total: null, buy_quantity: null, test_data: false,
     notes: 0, need: 1, line_cost: null, alerts: 0, prism_id: "", in_library: true, alternates: [], status_from: null, stores: null, ...overrides,
-  };
-}
-
-export function releaseLineFixture(overrides: Partial<ReleaseCheckLine> = {}): ReleaseCheckLine {
-  return {
-    manufacturer: "Acme", mpn: "MPN-1", quantity: 1, state: "tracked", part_id: "p1", health: 10, status: "ok", findings: [], waived: 0,
-    alternates: [], status_from: null, ...overrides,
   };
 }
 
