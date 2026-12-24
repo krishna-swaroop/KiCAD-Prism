@@ -79,9 +79,9 @@ export function ProblemsPanel({ of, findings, canEdit, onShow, onApply }: {
         <ul className="max-h-56 overflow-y-auto border-t py-1">
           {rows.map((f) => (
             <li key={f.key} className="flex items-center gap-2 px-3 py-0.5 text-xs hover:bg-accent">
-              <button type="button" disabled={!f.items.length} onClick={() => onShow(f.items)} className="min-w-0 flex-1 truncate py-1 text-left" title={readable(f)}>
-                {readable(f)}
-                {f.accepted ? <span className="ml-2 text-muted-foreground">{acceptedBy(f.accepted)}</span> : null}
+              <button type="button" disabled={!f.items.length} onClick={() => onShow(f.items)} className="flex min-w-0 flex-1 gap-3 py-1 text-left">
+                <span className="min-w-0 truncate" title={readable(f)}>{readable(f)}</span>
+                {f.accepted ? <span className="max-w-[50%] shrink-0 truncate text-muted-foreground" title={acceptedBy(f.accepted)}>{acceptedBy(f.accepted)}</span> : null}
               </button>
               {accepting === f.key ? (
                 <Input autoFocus className="h-6 w-64" aria-label="Reason" placeholder="Reason" value={note} onChange={(event) => setNote(event.target.value)}

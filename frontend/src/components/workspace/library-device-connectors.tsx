@@ -129,7 +129,7 @@ export function DeviceConnectors({ component, canMutate, draft, onDraft, onSaved
                 <TextField label="Name" mono value={current.name} disabled={!canMutate} onSave={rename} />
                 <PartField label="Part" missing="No part" value={current.part || undefined} disabled={!canMutate} onSave={(part) => set({ part: part ?? "" })} />
                 <Row label="Pins">
-                  <Button size="xs" variant="outline" disabled={!canMutate} className={current.pins.length ? "h-7 font-normal" : "h-7 font-normal text-warning-text"} aria-label={`Pins of ${current.name}`} onClick={() => setListing(true)}>
+                  <Button size="xs" variant="outline" className={current.pins.length ? "h-7 font-normal" : "h-7 font-normal text-warning-text"} aria-label={`Pins of ${current.name}`} onClick={() => setListing(true)}>
                     {current.pins.length ? `${current.pins.length} · ${current.pins.filter((p) => p.name).length} named` : "No pins"}
                   </Button>
                 </Row>
@@ -158,7 +158,7 @@ export function DeviceConnectors({ component, canMutate, draft, onDraft, onSaved
         ) : null}
       </aside>
       {listing && current ? (
-        <PinListDialog id={DEVICE} document={asDocument(component.name, connectors)} start={current.name} onOpenChange={() => setListing(false)} onApply={(ops) => put(withOps(connectors, ops))} />
+        <PinListDialog canEdit={canMutate} id={DEVICE} document={asDocument(component.name, connectors)} start={current.name} onOpenChange={() => setListing(false)} onApply={(ops) => put(withOps(connectors, ops))} />
       ) : null}
     </div>
   );

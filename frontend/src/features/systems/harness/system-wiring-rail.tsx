@@ -59,12 +59,12 @@ function FreePanel(props: RailProps) {
   return (
     <>
       <Head type="harnesses" name="All harnesses" of={{ word: "in", name: props.system }} />
-      <Figure>
+      {links.size ? <Figure>
         <Progress rows={[
           { label: "Links in harness", done: links.size - free.length, of: links.size, onNext: () => onSelect(free) },
           { label: "Pins wired", ...wiredIn(wanted) },
         ]} />
-      </Figure>
+      </Figure> : null}
       {free.length ? (
         <Section title="Without a harness" count={free.length} action={free.length > 1 ? <Button size="xs" variant="ghost" onClick={() => onSelect(free)}>Select all</Button> : null}>
           {free.map((link) => (

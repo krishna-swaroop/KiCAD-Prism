@@ -19,7 +19,7 @@ pub struct Hit {
     pub board: Vec<String>,
     /// Every other name the net goes by.
     pub names: Vec<String>,
-    /// The boards it reaches, that one included.
+    /// The boards it reaches, that one included; devices are not counted.
     pub boards: usize,
     /// The connector pins on it.
     pub pins: usize,
@@ -238,8 +238,10 @@ fn hit(graph: &Graph, segment: usize, found: Match, members: &[usize]) -> Hit {
                 names.push(name);
             }
         }
-        boards.insert(s.unit);
         let on = &graph.units[s.unit];
+        if on.kind == "board" {
+            boards.insert(s.unit);
+        }
         pins += s
             .pins
             .iter()

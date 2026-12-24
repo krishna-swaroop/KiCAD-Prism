@@ -272,7 +272,7 @@ fn a_bus_goes_on_through_the_pins_a_unit_joins_and_only_those() {
         pin: Some("9".into()),
         ..Start::default()
     };
-    for (joined, units, nets) in [(true, 3, 1), (false, 2, 2)] {
+    for (joined, units, nets, pins) in [(true, 3, 1, 5), (false, 2, 2, 2)] {
         let doc = chained(joined).expect("it applies");
         let none = BTreeMap::new();
         let way = trace(&doc, &Sources::default(), &none, &start, &[]).unwrap();
@@ -280,7 +280,8 @@ fn a_bus_goes_on_through_the_pins_a_unit_joins_and_only_those() {
         let view = prism_systems::view(&doc, &Sources::default());
         assert_eq!(view.nets.len(), nets, "joined: {joined}");
         let found = search(&doc, &Sources::default(), &none, "can_p", 10);
-        assert_eq!(found.nets[0].boards, units, "joined: {joined}");
+        assert_eq!(found.nets[0].pins, pins, "joined: {joined}");
+        assert_eq!(found.nets[0].boards, 0, "devices are not boards");
     }
     let way = trace(
         &chained(true).unwrap(),

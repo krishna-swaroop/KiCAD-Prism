@@ -43,8 +43,8 @@ function JoinedPick({ connectors, at, disabled, onPick }: { connectors: TypedCon
   );
 }
 
-export function PinListDialog({ id, document, start, onOpenChange, onApply }: {
-  id: string; document: SystemDocument; /** The connector to open on. */ start?: string; onOpenChange: (open: boolean) => void; onApply: (ops: Op[]) => void;
+export function PinListDialog({ id, document, start, canEdit = true, onOpenChange, onApply }: {
+  id: string; /** Otherwise it is there to be read. */ canEdit?: boolean; document: SystemDocument; /** The connector to open on. */ start?: string; onOpenChange: (open: boolean) => void; onApply: (ops: Op[]) => void;
 }) {
   const units = useMemo(() => (document.occurrences ?? []).filter((o) => o.kind === "device" && o.connectors), [document]);
   const unit = units.find((o) => o.id === id)!;
@@ -122,6 +122,7 @@ export function PinListDialog({ id, document, start, onOpenChange, onApply }: {
               <SelectContent>{draft.map((c) => <SelectItem key={c.name} value={c.name}>{c.name}</SelectItem>)}</SelectContent>
             </Select>
           ) : null}
+          {canEdit ? <>
           <Input className="h-8 min-w-0 flex-1" aria-label="Paste pins" placeholder="Paste from a spreadsheet" value="" onChange={() => undefined}
             onPaste={(event) => { event.preventDefault(); take(event.clipboardData.getData("text/plain")); }} />
           <Button size="sm" variant="outline" onClick={() => file.current?.click()}><FileUp /> CSV</Button>
@@ -135,6 +136,7 @@ export function PinListDialog({ id, document, start, onOpenChange, onApply }: {
               </DropdownMenuContent>
             </DropdownMenu>
           ) : null}
+          </> : null}
         </div>
         {at >= 0 ? (
           <div className="max-h-[50vh] overflow-y-auto rounded-md border">
@@ -147,20 +149,20 @@ export function PinListDialog({ id, document, start, onOpenChange, onApply }: {
                   const set = (patch: Partial<TypedPin>) => put(pins.map((p, j) => (j === i ? { ...p, ...patch } : p)));
                   return (
                     <tr key={i} className="border-t">
-                      <td className="px-1"><Input className="h-7 border-transparent bg-transparent font-mono shadow-none dark:bg-transparent" aria-label={`Number of pin ${i + 1}`} maxLength={MAX_NUMBER} value={pin.number} onChange={(event) => set({ number: event.target.value })} /></td>
-                      <td className="px-1"><Input className="h-7 border-transparent bg-transparent shadow-none dark:bg-transparent" aria-label={`Name of pin ${pin.number}`} maxLength={MAX_NAME} value={pin.name ?? ""} onChange={(event) => set({ name: event.target.value })} /></td>
-                      <td><JoinedPick connectors={draft} at={{ conn: current!, number: pin.number }} disabled={!pin.number.trim() || Boolean(pin.noConnect)} onPick={(to) => setDraft(join(draft, { conn: current!, number: pin.number }, to))} /></td>
+                      <td className="px-1"><Input className="h-7 border-transparent bg-transparent font-mono shadow-none dark:bg-transparent" readOnly={!canEdit} aria-label={`Number of pin ${i + 1}`} maxLength={MAX_NUMBER} value={pin.number} onChange={(event) => set({ number: event.target.value })} /></td>
+                      <td className="px-1"><Input className="h-7 border-transparent bg-transparent shadow-none dark:bg-transparent" readOnly={!canEdit} aria-label={`Name of pin ${pin.number}`} maxLength={MAX_NAME} value={pin.name ?? ""} onChange={(event) => set({ name: event.target.value })} /></td>
+                      <td><JoinedPick connectors={draft} at={{ conn: current!, number: pin.number }} disabled={!canEdit || !pin.number.trim() || Boolean(pin.noConnect)} onPick={(to) => setDraft(join(draft, { conn: current!, number: pin.number }, to))} /></td>
                       <td className="whitespace-nowrap">
-                        <Button size="icon-xs" variant="ghost" title="Do not connect" aria-label={`Do not connect pin ${pin.number}`} aria-pressed={Boolean(pin.noConnect)}
+                        <Button size="icon-xs" variant="ghost" title="Do not connect" disabled={!canEdit} aria-label={`Do not connect pin ${pin.number}`} aria-pressed={Boolean(pin.noConnect)}
                           className={pin.noConnect ? "text-warning-text" : "text-muted-foreground/50"} onClick={() => set({ noConnect: pin.noConnect ? undefined : true })}><Ban /></Button>
-                        <Button size="icon-xs" variant="ghost" title="Remove" aria-label={`Remove pin ${pin.number}`} disabled={pins.length === 1} onClick={() => put(pins.filter((_, j) => j !== i))}><X /></Button>
+                        {canEdit ? <Button size="icon-xs" variant="ghost" title="Remove" aria-label={`Remove pin ${pin.number}`} disabled={pins.length === 1} onClick={() => put(pins.filter((_, j) => j !== i))}><X /></Button> : null}
                       </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
-            <Button size="xs" variant="ghost" className="m-1" onClick={() => { let n = pins.length + 1; while (pins.some((p) => p.number === String(n))) n += 1; put([...pins, { number: String(n) }]); }}><Plus /> Pin</Button>
+            {canEdit ? <Button size="xs" variant="ghost" className="m-1" onClick={() => { let n = pins.length + 1; while (pins.some((p) => p.number === String(n))) n += 1; put([...pins, { number: String(n) }]); }}><Plus /> Pin</Button> : null}
           </div>
         ) : null}
         {warnings.length ? (
@@ -168,7 +170,7 @@ export function PinListDialog({ id, document, start, onOpenChange, onApply }: {
             {warnings.map((text) => <li key={text} className="flex items-start gap-1.5"><TriangleAlert className="mt-0.5 size-3 shrink-0 text-warning-text" aria-hidden />{text}</li>)}
           </ul>
         ) : null}
-        {alike.length ? (
+        {canEdit && alike.length ? (
           <fieldset className="max-h-32 overflow-y-auto">
             <legend className="mb-1 text-xs font-medium">Also for</legend>
             {alike.map((o) => (
@@ -192,8 +194,8 @@ export function PinListDialog({ id, document, start, onOpenChange, onApply }: {
               <Button variant="outline" onClick={() => setLeaving(false)}>Keep editing</Button>
               <Button variant="destructive" onClick={() => onOpenChange(false)}>Discard changes</Button>
             </>
-          ) : <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>}
-          {asking && clash.length ? null : <Button disabled={!changed || problem !== null} onClick={() => { if (clash.length) setAsking(true); else save("mine"); }}>Save</Button>}
+          ) : <Button variant="outline" onClick={() => onOpenChange(false)}>{canEdit ? "Cancel" : "Close"}</Button>}
+          {!canEdit || (asking && clash.length) ? null : <Button disabled={!changed || problem !== null} onClick={() => { if (clash.length) setAsking(true); else save("mine"); }}>Save</Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>

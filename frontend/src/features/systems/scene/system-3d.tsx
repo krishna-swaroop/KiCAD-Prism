@@ -219,8 +219,8 @@ export function System3d({ systemId, document, view, state, below, selected, tra
           </>
         ) : null}
         <span className="ml-auto flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-          {unrouted ? <button type="button" className="shrink-0 hover:text-foreground hover:underline" onClick={showUnrouted}>{`${unrouted} ${unrouted === 1 ? "bundle" : "bundles"} not routed`}</button> : null}
-          {loose.length ? <button type="button" className="shrink-0 hover:text-foreground hover:underline" onClick={() => onSelect(loose[0].path)}>{`${loose.length} not placed`}</button> : null}
+          {unrouted ? <Button size="xs" variant="ghost" className="text-warning-text" onClick={showUnrouted}>{`${unrouted} ${unrouted === 1 ? "bundle" : "bundles"} not routed`}</Button> : null}
+          {loose.length ? <Button size="xs" variant="ghost" className="text-warning-text" onClick={() => onSelect(loose[0].path)}>{`${loose.length} not placed`}</Button> : null}
           {failed ? <span className="shrink-0 text-destructive-text">{`${failed} ${failed === 1 ? "board" : "boards"} failed`}</span> : null}
           {scene && state.error ? <span role="alert" className="flex min-w-0 items-center gap-1.5 text-destructive-text"><span className="truncate" title={state.error}>Out of date</span><Button size="xs" variant="outline" onClick={() => void state.again()}>Retry</Button></span> : null}
           {building ? <span className="flex items-center gap-1.5"><Loader2 className="size-3 animate-spin" />{`${building} ${building === 1 ? "board" : "boards"}`}</span> : null}

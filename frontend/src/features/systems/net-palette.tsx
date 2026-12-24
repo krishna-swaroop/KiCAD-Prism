@@ -54,7 +54,7 @@ export function NetPalette({ open, onOpenChange, systemId, etag, document, view,
         key: "nets", icon: Network, title: data && q && data.total > nets.length ? `${nets.length} of ${data.total}` : undefined,
         rows: nets.map((net) => ({
           key: JSON.stringify(net.start), name: name(net.label, [net.board.join(" › "), ...net.names]),
-          detail: net.boards === 1 ? "1 board" : `${net.boards} boards`, value: net.start,
+          detail: !net.boards ? "Device" : net.boards === 1 ? "1 board" : `${net.boards} boards`, value: net.start,
         })),
       }]} />
   );

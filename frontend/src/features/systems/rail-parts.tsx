@@ -98,7 +98,7 @@ export function shortly({ code, message }: Pick<ViewFinding, "code" | "message">
 
 /** Wrong because of what is joined to what, so said on the join too. Their keys end in the net. */
 const JOINING = ["electrical.ground", "electrical.voltage", "electrical.supply-on-signal", "electrical.outputs-joined", "electrical.pair-swapped"];
-const joins = ({ code, key }: ViewFinding, nets: ReadonlySet<string | null>) => JOINING.includes(code) && nets.has(`net:${key.slice(code.length + 1)}`);
+export const joins = ({ code, key }: ViewFinding, nets: ReadonlySet<string | null>) => JOINING.includes(code) && nets.has(`net:${key.slice(code.length + 1)}`);
 
 /** What is wrong with what is shown, the worst first. Notes stay in the list at the bottom of the page. */
 export function Issues({ findings, about, nets, skip = [] }: { findings: readonly ViewFinding[]; /** Whether a finding's item is what the panel shows. */ about: (item: string) => boolean; /** The nets it joins. */ nets?: ReadonlySet<string | null>; /** Codes the panel says in another way. */ skip?: string[] }) {

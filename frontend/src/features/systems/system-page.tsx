@@ -34,6 +34,7 @@ import { SystemWiringView } from "./harness/system-wiring-view";
 import { Kept } from "./kept";
 import { NetPalette } from "./net-palette";
 import { ProblemsPanel } from "./problems-panel";
+import { joins } from "./rail-parts";
 import type { Pointing } from "./scene/connector-marks";
 import { BodyList, BodyPanel, PlacedPatch, PlaceSection } from "./scene/place-section";
 import { System3d } from "./scene/system-3d";
@@ -502,7 +503,7 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
               onPick={(id, start) => setParams((now) => { const next = start === undefined ? new URLSearchParams(now) : withTrace(now, start && { start, through: [] }); next.delete("on"); if (id) next.set("select", id); else next.delete("select"); return next; }, { replace: start === undefined || (start === null && !request) })} onApply={copy.apply} />
           )}</Kept>
           </div>
-          <ProblemsPanel of={harness?.name} findings={harness ? view.findings.filter((f) => f.items.some((i) => i.split("/")[0] === harness.id)) : view.findings} canEdit={canEdit} onShow={showItems} onApply={copy.apply} />
+          <ProblemsPanel of={harness?.name} findings={harness ? view.findings.filter((f) => f.items.some((i) => i.split("/")[0] === harness.id) || joins(f, new Set(harness.wires.map((w) => w.net)))) : view.findings} canEdit={canEdit} onShow={showItems} onApply={copy.apply} />
         </div>
         <ResizablePanel side="right" storageKey="prism.system.rail" defaultWidth={340} minWidth={280} maxWidth={640} aria-label="Selection"
           className="bg-card">

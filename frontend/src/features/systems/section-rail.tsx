@@ -109,14 +109,14 @@ export function TypedConnectors({ id, document, connectors, canEdit, pointing, o
         <Button size="icon-xs" variant="ghost" title="Add connector" aria-label="Add connector" onClick={add}><Plus /></Button>
       </span>
     ) : null}>
-      {listing !== null ? <PinListDialog id={id} document={document} start={listing || undefined} onOpenChange={() => setListing(null)} onApply={onApply} /> : null}
+      {listing !== null ? <PinListDialog canEdit={canEdit} id={id} document={document} start={listing || undefined} onOpenChange={() => setListing(null)} onApply={onApply} /> : null}
       <div data-fields className="space-y-2">
         {connectors.map((c, i) => (
           <Removable key={`${i}/${c.name}`} what={c.name} disabled={!canEdit} onRemove={() => { if (!held(c.name)) save(connectors.filter((_, j) => j !== i)); }}>
             <TextField label={`Name of ${c.name}`} name="Name" mono value={c.name} disabled={!canEdit} onSave={(name) => rename(i, name)} />
             {c.pins ? (
               <Row label="Pins">
-                <button type="button" disabled={!canEdit} className="pl-2.5 text-left enabled:hover:underline" aria-label={`Pins of ${c.name}`} onClick={() => setListing(c.name)}>
+                <button type="button" className="pl-2.5 text-left hover:underline" aria-label={`Pins of ${c.name}`} onClick={() => setListing(c.name)}>
                   {`${c.pinCount} · ${c.pins.filter((p) => p.name).length} named`}
                 </button>
               </Row>

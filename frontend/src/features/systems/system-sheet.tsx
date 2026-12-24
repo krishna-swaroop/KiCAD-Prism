@@ -422,15 +422,15 @@ export function SystemSheet(props: SystemSheetProps) {
         {placing && ghost ? <PlaceGhost at={ghost} label={placing} /> : null}
       </svg>
 
-      <div data-overlay className="absolute left-3 top-3 flex gap-1 rounded-lg border bg-card p-1 shadow-sm" role="toolbar" aria-label="Tools">
+      {canEdit ? <div data-overlay className="absolute left-3 top-3 flex gap-1 rounded-lg border bg-card p-1 shadow-sm" role="toolbar" aria-label="Tools">
         {TOOLS.map(({ tool: t, label, key, icon: Icon }) => (
           <Button key={t} size="sm" variant={tool === t && !placing ? "default" : "ghost"} title={key} aria-pressed={tool === t}
-            disabled={t !== "select" && !canEdit} onClick={() => { setDraft(null); onTool(t); }}>
+            onClick={() => { setDraft(null); onTool(t); }}>
             <Icon /> {label}
           </Button>
         ))}
-        <Button size="sm" variant={placing ? "default" : "ghost"} title="A" disabled={!canEdit} onClick={props.onAdd}><Plus /> Add</Button>
-      </div>
+        <Button size="sm" variant={placing ? "default" : "ghost"} title="A" onClick={props.onAdd}><Plus /> Add</Button>
+      </div> : null}
       <ZoomButtons onZoom={zoomBy} onFit={props.onFit} onSelectAll={geometry.items.length ? () => onSelectSeveral([...geometry.items, ...geometry.wires].map((i) => i.id)) : undefined} />
 
       {view.occurrences.length === 0 && canEdit && !placing ? (

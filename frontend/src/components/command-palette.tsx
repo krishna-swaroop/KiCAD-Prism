@@ -10,6 +10,7 @@ import {
 import { useNavigate } from "react-router-dom";
 import Fuse from "fuse.js";
 import {
+  Boxes,
   Bug,
   CircuitBoard,
   Database,
@@ -35,7 +36,9 @@ import {
   subscribeToPaletteCommands,
   type PaletteCommand,
 } from "@/lib/command-registry";
-import { canOpenLibraryManager, canOpenSupply } from "@/lib/roles";
+import { listSystems, SYSTEMS_KEY } from "@/features/systems/api";
+import { canOpenLibraryManager, canOpenSupply, systemsAvailable } from "@/lib/roles";
+import { useServerState } from "@/lib/server-state";
 import { shortcutKeys } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { componentWorkspacePath } from "@/lib/workspace-paths";
@@ -103,6 +106,7 @@ export function CommandPalette({ open, onOpenChange, user, onShowShortcuts, onLo
   const [query, setQuery] = useState("");
   const [rawActiveIndex, setActiveIndex] = useState(0);
   const projects = useWorkspaceProjects(user, open);
+  const { data: systems } = useServerState(open && systemsAvailable() ? SYSTEMS_KEY : null, listSystems);
   const listRef = useRef<HTMLDivElement>(null);
 
   const screenCommands = useSyncExternalStore(subscribeToPaletteCommands, getPaletteCommands);
@@ -146,6 +150,8 @@ export function CommandPalette({ open, onOpenChange, user, onShowShortcuts, onLo
       },
     ];
 
+    if (systemsAvailable()) items.push({ id: "go:systems", label: "Systems", group: "Go to", icon: Boxes, run: goToWorkspace("?section=systems") });
+
     if (canSearchCatalog) {
       for (const entry of LIBRARY_VIEWS) {
         items.push({
@@ -172,6 +178,10 @@ export function CommandPalette({ open, onOpenChange, user, onShowShortcuts, onLo
         run: run(() => navigate(`/project/${project.id}`)),
       });
       items.push(...projectSupplyCommand({ id: project.id, name: project.display_name || project.name }, user?.role, (path) => run(() => navigate(path))()));
+    }
+
+    for (const system of systems?.items ?? []) {
+      items.push({ id: `system:${system.id}`, label: system.name, group: "Systems", icon: Boxes, run: run(() => navigate(`/system/${system.id}`)) });
     }
 
     items.push(...screenCommands.map((command) => ({ ...command, run: run(command.run) })));
@@ -201,7 +211,7 @@ export function CommandPalette({ open, onOpenChange, user, onShowShortcuts, onLo
     }
 
     return items;
-  }, [canSearchCatalog, close, navigate, onLogout, onShowShortcuts, projects, screenCommands, user]);
+  }, [canSearchCatalog, close, navigate, onLogout, onShowShortcuts, projects, screenCommands, systems, user]);
 
   /**
    * Part hits are kept out of the fuzzy pass. The server already ranked them against the same query, and re-scoring
