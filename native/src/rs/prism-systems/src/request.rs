@@ -355,8 +355,15 @@ pub fn run_with_cache(request: Value, cache: &mut BoardCache) -> Result<Value, R
 
 /// Run one raw JSON request directly against a shared [`BoardCache`], holding the write lock
 /// only while hydrating board `Arc`s and trimming the cache so requests execute in parallel.
+/// Parses via [`Value`] first because `Operation` uses `#[serde(tag = "kind")]` and the
+/// workspace enables `serde_json`'s `arbitrary_precision` feature, which breaks direct
+/// `from_str` buffering of `f64` fields inside internally tagged enums.
 pub fn run_raw_with_shared_cache(raw: &str, cache: &RwLock<BoardCache>) -> Result<Value, RunError> {
-    let mut request: Request = serde_json::from_str(raw).map_err(|e| InputError {
+    let value: Value = serde_json::from_str(raw).map_err(|e| InputError {
+        field: "operation",
+        message: e.to_string(),
+    })?;
+    let mut request: Request = serde_json::from_value(value).map_err(|e| InputError {
         field: "operation",
         message: e.to_string(),
     })?;
@@ -541,5 +548,34 @@ mod tests {
         capped.trim();
         assert!(capped.get("x").is_none());
         assert!(capped.get("y").is_some());
+    }
+
+    #[test]
+    fn run_raw_with_shared_cache_handles_floats_inside_tagged_operation() {
+        let cache = RwLock::new(BoardCache::new(4));
+        let raw = json!({
+            "schema": REQUEST_SCHEMA,
+            "operation": {
+                "kind": "view",
+                "document": r#"{"schema":"prism.system.v5","occurrences":[],"connections":[],"exports":[],"harnesses":[],"patches":[],"bodies":[],"acceptedFindings":[],"dismissedSuggestions":[],"dismissedSubportSuggestions":[],"subports":[],"savers":{},"assemblyParts":{},"layout":{},"poses":{}}"#,
+                "sources": {
+                    "boards": {},
+                    "revisions": {
+                        "sys_x@1": {
+                            "restricted": false,
+                            "exports": [],
+                            "contains": [],
+                            "places": [{ "translationMm": [58.4, -18.1482, 5.0205], "rotation": [0.0, 0.0, 0.0, 1.0] }]
+                        }
+                    },
+                    "catalog": { "parts": {}, "devices": {}, "pairs": {} },
+                    "tips": {},
+                    "latestRevisions": {}
+                }
+            }
+        })
+        .to_string();
+        let out = run_raw_with_shared_cache(&raw, &cache).expect("view with floats succeeds");
+        assert_eq!(out["result"]["kind"], "view");
     }
 }
