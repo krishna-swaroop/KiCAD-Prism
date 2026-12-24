@@ -201,6 +201,28 @@ class TreeChecksTest(unittest.TestCase):
         self.assertEqual(self.errors({"thermal_environment": {**ENVIRONMENT, "top": upright}}), {"vertical-without-up"})
         self.assertEqual(self.errors({"thermal_environment": {**ENVIRONMENT, "medium": "vacuum"}}), {"convection-in-vacuum"})
 
+    def test_phases_name_what_the_setup_has(self) -> None:
+        screws = {"id": "screws", "region": {"holes": [{"component": "main:J1", "contact_diameter_m": 6e-3}]},
+                  "temperature_c": 40, "resistance_k_per_w": 1}
+        environment = {**ENVIRONMENT, "mounts": [screws]}
+
+        def errors(*phases: dict[str, Any]) -> set[str]:
+            over_time = {"phases": [{"id": f"p{index}", "duration_s": 1, **phase} for index, phase in enumerate(phases)]}
+            return self.errors({"thermal_environment": environment, "analyses": [{"id": "a", "kind": "thermal", "over_time": over_time}]})
+
+        load = small_setup()["loads"][0]["id"]
+        self.assertEqual(errors({"loads": [{"load": load, "current_a": 3}], "held": [{"mount": "screws", "temperature_c": 60}]}), set())
+        for phase, code in (
+            ({"loads": [{"load": "nope", "current_a": 3}]}, "unknown-load"),
+            ({"part_power": [{"component": "main:U99", "power_w": 1}]}, "unknown-component"),
+            ({"held": [{"mount": "nope", "temperature_c": 60}]}, "unknown-mount"),
+            ({"held": [{"component": "main:J1", "temperature_c": 60}]}, "unknown-heatsink"),
+            ({"held": [{"temperature_c": 60}]}, "held-by-one"),
+        ):
+            with self.subTest(code):
+                self.assertEqual(errors(phase), {code})
+        self.assertEqual(errors({"id": "x"}, {"id": "x"}), {"duplicate-id"})
+
     def test_names_resolve(self) -> None:
         dc = small_setup()["analyses"][0]
         for analysis, code in (

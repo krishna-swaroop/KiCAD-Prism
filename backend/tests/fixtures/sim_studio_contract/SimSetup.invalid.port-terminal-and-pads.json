@@ -184,49 +184,6 @@
       }
     },
     {
-      "id": "pdn",
-      "kind": "ac-pdn",
-      "rails": [
-        "3v3"
-      ],
-      "ports": [
-        "mcu",
-        "c4"
-      ],
-      "targets": [
-        "mcu-mask"
-      ],
-      "settings": {
-        "sweep": {
-          "f_min_hz": 1000.0,
-          "f_max_hz": 1000000000.0,
-          "points_per_decade": 60
-        },
-        "mesh": {
-          "adaptive": true,
-          "max_adaptive_passes": 3
-        },
-        "vias": {
-          "form": "auto"
-        },
-        "outputs": {
-          "s_parameters": {
-            "reference_impedance_ohm": 1.0
-          },
-          "touchstone": true,
-          "field_frequencies_hz": [
-            100000000.0
-          ],
-          "field_excitation_port": "mcu",
-          "fields": [
-            "gap-voltage",
-            "mode-shape"
-          ],
-          "sensitivity": true
-        }
-      }
-    },
-    {
       "id": "decap",
       "kind": "decoupling",
       "rails": [
@@ -379,37 +336,7 @@
     {
       "id": "hot-loop",
       "kind": "loop-inductance",
-      "loops": [
-        {
-          "id": "input",
-          "port": "c4",
-          "closures": [
-            {
-              "component": "main:Q1",
-              "kind": "short",
-              "pads": [
-                "2",
-                "3"
-              ]
-            },
-            {
-              "component": "main:L1",
-              "kind": "series-rl",
-              "r_ohm": 0.002,
-              "l_h": 1e-09
-            },
-            {
-              "component": "main:Q2",
-              "kind": "open"
-            }
-          ]
-        }
-      ],
       "region": {
-        "nets": [
-          "main:+12V",
-          "main:GND"
-        ],
         "margin_m": 0.005
       },
       "frequencies": {
@@ -419,8 +346,11 @@
         "points_per_decade": 5
       },
       "settings": {
-        "skin_refinement": true
-      }
+        "dense_max_branches": 6000
+      },
+      "converters": [
+        "buck"
+      ]
     }
   ],
   "ports": [

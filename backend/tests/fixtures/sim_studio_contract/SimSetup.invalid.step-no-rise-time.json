@@ -248,51 +248,6 @@
       }
     },
     {
-      "id": "pdn",
-      "kind": "ac-pdn",
-      "rails": [
-        "3v3"
-      ],
-      "ports": [
-        "mcu",
-        "c4"
-      ],
-      "targets": [
-        "mcu-mask"
-      ],
-      "settings": {
-        "sweep": {
-          "f_min_hz": 1000.0,
-          "f_max_hz": 1000000000.0,
-          "points": 200,
-          "reduced_tolerance": 1e-06
-        },
-        "mesh": {
-          "h_max_m": 0.00035,
-          "h_near_m": 0.00025,
-          "adaptive": {
-            "passes": 4,
-            "tolerance_db": 0.1
-          }
-        },
-        "physics": {
-          "thick_planes": false,
-          "coupled_gaps": true,
-          "board_temperature_c": 45.0
-        },
-        "outputs": {
-          "s_parameters": {
-            "reference_impedance_ohm": 1.0
-          },
-          "touchstone": true,
-          "current_field": {
-            "frequency_hz": 100000000.0,
-            "port": "mcu"
-          }
-        }
-      }
-    },
-    {
       "id": "z",
       "kind": "pi-ac",
       "rails": [
@@ -382,37 +337,7 @@
     {
       "id": "hot-loop",
       "kind": "loop-inductance",
-      "loops": [
-        {
-          "id": "input",
-          "port": "c4",
-          "closures": [
-            {
-              "component": "main:Q1",
-              "kind": "short",
-              "pads": [
-                "2",
-                "3"
-              ]
-            },
-            {
-              "component": "main:L1",
-              "kind": "series-rl",
-              "r_ohm": 0.002,
-              "l_h": 1e-09
-            },
-            {
-              "component": "main:Q2",
-              "kind": "open"
-            }
-          ]
-        }
-      ],
       "region": {
-        "nets": [
-          "main:+12V",
-          "main:GND"
-        ],
         "margin_m": 0.005
       },
       "frequencies": {
@@ -422,7 +347,7 @@
         "points_per_decade": 5
       },
       "settings": {
-        "skin_refinement": true
+        "dense_max_branches": 6000
       },
       "converters": [
         "buck"

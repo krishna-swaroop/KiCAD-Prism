@@ -30,7 +30,7 @@ _KEPT = {
     "pi-ac": ("reference", "probes", "settings"),
     "decoupling": ("settings",),
     "pdn-transient": ("stimuli", "settings"),
-    "thermal": ("heat_sources", "settings"),
+    "thermal": ("heat_sources", "over_time", "settings"),
     "loop-inductance": ("region", "frequencies", "settings"),
 }
 

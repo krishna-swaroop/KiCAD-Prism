@@ -1,7 +1,7 @@
 """Checks of the power tree's facts and of the analyses that ask questions of it.
 
 Rails, limits, part facts, the capacitor library, how heat leaves the board,
-and the names a ``decoupling``, ``pdn-transient``, ``thermal``, ``ac-pdn`` or
+and the names a ``decoupling``, ``pdn-transient``, ``thermal`` or
 ``loop-inductance`` analysis uses. What the contract's schema states is
 checked when the document is parsed; this is what it only says in words.
 """
@@ -14,8 +14,8 @@ from typing import Any, Callable, Iterable
 from app.sim_studio.board_facts import BoardFacts, split_pin_ref, split_ref
 from app.sim_studio.models import SimSetup
 from app.sim_studio.pi_models import (
-    AcPdnAnalysis, DecouplingAnalysis, FaceBoundary, LoopInductanceAnalysis, PdnTransientAnalysis, ThermalAnalysis,
-    ThermalEnvironment,
+    DecouplingAnalysis, FaceBoundary, LoopInductanceAnalysis, PdnTransientAnalysis, ThermalAnalysis,
+    ThermalEnvironment, ThermalOverTime,
 )
 
 Report = Callable[..., None]
@@ -59,18 +59,17 @@ def _pins(refs: Iterable[str], path: str, facts: BoardFacts, error: Report) -> N
             error("unknown-pin", f"{path}/{index}", f"{ref} is not a pad on the board.", ref)
 
 
-def _loses_heat(face: FaceBoundary | None) -> bool:
+def _loses_heat(face: FaceBoundary) -> bool:
     """Whether a face can lose heat. Absent emissivity is the face material's, so it may radiate."""
 
-    if face is None:
-        return False
     convection = face.convection
     moves_air = convection.kind != "none" and not (convection.kind == "fixed" and convection.h_w_per_m2k == 0)
     return moves_air or face.emissivity != 0
 
 
 def has_heat_path(environment: ThermalEnvironment) -> bool:
-    faces = (environment.top, environment.bottom, environment.edges)
+    # Edges that are not given are as the top face.
+    faces = (environment.top, environment.bottom, environment.edges or environment.top)
     return bool(environment.mounts or environment.attachments) or any(_loses_heat(face) for face in faces)
 
 
@@ -93,10 +92,11 @@ def _environment(environment: ThermalEnvironment, facts: BoardFacts, error: Repo
         if counts[mount.id] > 1:
             error("duplicate-id", f"{at}/id", f"Mount id {mount.id!r} is used more than once.")
         region = mount.region
-        if not (region.pads or region.components or region.polygon):
-            error("empty-region", f"{at}/region", f"Mount {mount.id!r} touches nothing: name its pads, parts or outline.")
+        if not (region.pads or region.components or region.holes or region.polygon):
+            error("empty-region", f"{at}/region", f"Mount {mount.id!r} touches nothing: name its screws, pads, parts or outline.")
         _pins(region.pads or [], f"{at}/region/pads", facts, error)
         _parts(region.components or [], f"{at}/region/components", facts, error)
+        _parts([hole.component for hole in region.holes or []], f"{at}/region/holes", facts, error)
     for position, sink in enumerate(environment.attachments or []):
         _parts([sink.component], f"{root}/attachments/{position}/component", facts, error)
 
@@ -131,14 +131,33 @@ def _analyses(setup: SimSetup, facts: BoardFacts, error: Report) -> None:
             if setup.thermal_environment is None:
                 error("no-thermal-environment", "/thermal_environment", "The board needs its surroundings: air or vacuum, and how it is cooled.")
             _parts([source.component for source in analysis.heat_sources or []], f"{path}/heat_sources", facts, error)
-        elif isinstance(analysis, AcPdnAnalysis):
-            known("port", analysis.ports, f"{path}/ports")
-            known("target", analysis.targets, f"{path}/targets")
+            if analysis.over_time:
+                _over_time(analysis.over_time, setup, f"{path}/over_time", facts, error)
         elif isinstance(analysis, LoopInductanceAnalysis):
             known("converter", analysis.converters, f"{path}/converters")
-            for index, loop in enumerate(analysis.loops or []):
-                if loop.port not in names["port"]:
-                    error("unknown-port", f"{path}/loops/{index}/port", f"{loop.port!r} is not a port of the setup.")
+
+
+def _over_time(over_time: ThermalOverTime, setup: SimSetup, path: str, facts: BoardFacts, error: Report) -> None:
+    environment = setup.thermal_environment
+    mounts = {mount.id for mount in (environment.mounts if environment else None) or []}
+    sinks = {sink.component for sink in (environment.attachments if environment else None) or []}
+    loads = {load.id for load in setup.loads}
+    counts = Counter(phase.id for phase in over_time.phases)
+    for position, phase in enumerate(over_time.phases):
+        at = f"{path}/phases/{position}"
+        if counts[phase.id] > 1:
+            error("duplicate-id", f"{at}/id", f"Phase id {phase.id!r} is used more than once.")
+        for index, load in enumerate(phase.loads or []):
+            if load.load not in loads:
+                error("unknown-load", f"{at}/loads/{index}/load", f"{load.load!r} is not a load of the setup.")
+        _parts([part.component for part in phase.part_power or []], f"{at}/part_power", facts, error)
+        for index, held in enumerate(phase.held or []):
+            if (held.mount is None) == (held.component is None):
+                error("held-by-one", f"{at}/held/{index}", "Name either a mount or a part with a heatsink, not both.")
+            elif held.mount is not None and held.mount not in mounts:
+                error("unknown-mount", f"{at}/held/{index}/mount", f"{held.mount!r} is not a mount of the setup.")
+            elif held.component is not None and held.component not in sinks:
+                error("unknown-heatsink", f"{at}/held/{index}/component", f"{held.component!r} has no heatsink in the setup.")
 
 
 def _decoupling(analysis: DecouplingAnalysis, path: str, library: set[str], known: Any, error: Report) -> None:

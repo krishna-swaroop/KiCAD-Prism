@@ -12,7 +12,6 @@ from typing import Any, Iterable
 from app.sim_studio import model_files, pi_validation, tree_validation
 from app.sim_studio.board_facts import BoardFacts, split_pin_ref, split_ref
 from app.sim_studio.models import DcDropAnalysis, PiAcAnalysis, SetupIssue, SimSetup
-from app.sim_studio.pi_models import AcPdnAnalysis
 from app.sim_studio.tree_validation import escape as _escape
 
 
@@ -200,7 +199,7 @@ def _check_analyses(setup: SimSetup, issues: _Issues) -> None:
     for position, analysis in enumerate(setup.analyses):
         path = f"/analyses/{position}"
         # The other kinds name an analysis or the whole board, not rails.
-        if not isinstance(analysis, (DcDropAnalysis, PiAcAnalysis, AcPdnAnalysis)):
+        if not isinstance(analysis, (DcDropAnalysis, PiAcAnalysis)):
             continue
         if not analysis.rails:
             issues.error("analysis-without-rails", f"{path}/rails", f"Analysis {analysis.id!r} solves no rails yet; pick at least one.")
@@ -275,9 +274,9 @@ _ONLY_FOR: tuple[tuple[str, frozenset[str], frozenset[str]], ...] = (
     ("/thermal_environment", frozenset(), frozenset({"thermal"})),
     ("/part_facts/", frozenset(), frozenset({"thermal"})),
     ("/library/", frozenset(), frozenset({"decoupling"})),
-    ("/targets/", frozenset(), frozenset({"pi-ac", "ac-pdn", "decoupling"})),
+    ("/targets/", frozenset(), frozenset({"pi-ac", "decoupling"})),
     ("/stimuli/", frozenset(), frozenset({"pdn-transient"})),
-    ("/ports/", frozenset(), frozenset({"ac-pdn", "loop-inductance"})),
+    ("/ports/", frozenset(), frozenset({"dc-drop"})),
 )
 
 

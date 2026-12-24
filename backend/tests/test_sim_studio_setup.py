@@ -153,7 +153,7 @@ class DraftingTest(unittest.TestCase):
 
     def test_other_kinds_have_no_flow_yet(self) -> None:
         with self.assertRaises(ValueError):
-            drafting.draft("ac-pdn", "x", facts())
+            drafting.draft("pi-ac", "x", facts())
 
 
 class ValidationTest(unittest.TestCase):

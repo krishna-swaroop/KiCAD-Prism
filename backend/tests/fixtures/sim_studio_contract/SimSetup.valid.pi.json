@@ -187,7 +187,7 @@
       "max_loop_inductance_h": 1.5e-09,
       "input_step": {
         "amplitude_a": 0.4,
-        "rise_time_s": 0.00002
+        "rise_time_s": 2e-05
       }
     }
   ],
@@ -268,51 +268,6 @@
       }
     },
     {
-      "id": "pdn",
-      "kind": "ac-pdn",
-      "rails": [
-        "3v3"
-      ],
-      "ports": [
-        "mcu",
-        "c4"
-      ],
-      "targets": [
-        "mcu-mask"
-      ],
-      "settings": {
-        "sweep": {
-          "f_min_hz": 1000.0,
-          "f_max_hz": 1000000000.0,
-          "points": 200,
-          "reduced_tolerance": 1e-06
-        },
-        "mesh": {
-          "h_max_m": 0.00035,
-          "h_near_m": 0.00025,
-          "adaptive": {
-            "passes": 4,
-            "tolerance_db": 0.1
-          }
-        },
-        "physics": {
-          "thick_planes": false,
-          "coupled_gaps": true,
-          "board_temperature_c": 45.0
-        },
-        "outputs": {
-          "s_parameters": {
-            "reference_impedance_ohm": 1.0
-          },
-          "touchstone": true,
-          "current_field": {
-            "frequency_hz": 100000000.0,
-            "port": "mcu"
-          }
-        }
-      }
-    },
-    {
       "id": "z",
       "kind": "pi-ac",
       "rails": [
@@ -385,6 +340,39 @@
           "power_w": 0.1
         }
       ],
+      "over_time": {
+        "start": "steady",
+        "phases": [
+          {
+            "id": "overload",
+            "duration_s": 30,
+            "loads": [
+              {
+                "load": "mcu",
+                "current_a": 1.2
+              }
+            ],
+            "part_power": [
+              {
+                "component": "main:R12",
+                "power_w": 0.4
+              }
+            ],
+            "ambient_c": 40,
+            "held": [
+              {
+                "mount": "mh1",
+                "temperature_c": 45
+              }
+            ]
+          },
+          {
+            "id": "rest",
+            "duration_s": 120
+          }
+        ],
+        "repeat": 3
+      },
       "settings": {
         "mesh": {
           "source_power_fraction": 0.05,
@@ -392,6 +380,9 @@
         },
         "nonlinear": {
           "max_iterations": 30
+        },
+        "over_time": {
+          "tolerance_k": 0.1
         },
         "coupling": {
           "mode": "two-way",
@@ -402,32 +393,6 @@
     {
       "id": "hot-loop",
       "kind": "loop-inductance",
-      "loops": [
-        {
-          "id": "input",
-          "port": "c4",
-          "closures": [
-            {
-              "component": "main:Q1",
-              "kind": "short",
-              "pads": [
-                "2",
-                "3"
-              ]
-            },
-            {
-              "component": "main:L1",
-              "kind": "series-rl",
-              "r_ohm": 0.002,
-              "l_h": 1e-09
-            },
-            {
-              "component": "main:Q2",
-              "kind": "open"
-            }
-          ]
-        }
-      ],
       "region": {
         "nets": [
           "main:+12V",
@@ -442,7 +407,7 @@
         "points_per_decade": 5
       },
       "settings": {
-        "skin_refinement": true
+        "dense_max_branches": 6000
       },
       "converters": [
         "buck"
@@ -596,7 +561,27 @@
           "face": "bottom"
         },
         "temperature_c": 30,
-        "resistance_k_per_w": 0
+        "resistance_k_per_w": 0,
+        "contact_k_m2_per_w": 0.0003
+      },
+      {
+        "id": "screw",
+        "region": {
+          "holes": [
+            {
+              "component": "main:H2",
+              "contact_diameter_m": 0.0055,
+              "face": "top"
+            },
+            {
+              "component": "main:H2",
+              "contact_diameter_m": 0.006,
+              "face": "bottom"
+            }
+          ]
+        },
+        "temperature_c": 30,
+        "resistance_k_per_w": 1.5
       }
     ],
     "attachments": [
@@ -614,6 +599,13 @@
         "theta_jc_k_per_w": 12,
         "theta_jb_k_per_w": 20
       },
+      "body": {
+        "x_mm": 6,
+        "y_mm": 5,
+        "height_mm": 1.1
+      },
+      "emissivity": 0.2,
+      "heat_capacity_j_per_k": 0.35,
       "max_junction_c": 105
     },
     "main:U5": {

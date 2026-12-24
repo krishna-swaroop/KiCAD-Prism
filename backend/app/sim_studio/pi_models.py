@@ -3,7 +3,7 @@
 The facts the power tree holds beside rails and currents (part heat and
 thermal models, how heat leaves the board) and the analyses that ask
 questions of it. An analysis never holds a fact about the board; ``targets``,
-``stimuli``, ``heat_sources`` and ``loops`` are explicit overrides.
+``stimuli`` and ``heat_sources`` are explicit overrides.
 """
 
 from __future__ import annotations
@@ -143,11 +143,21 @@ class FaceBoundary(Strict):
     emissivity: Optional[Share] = None
 
 
+class HoleContact(Strict):
+    """A screw or standoff through a part's hole, touching the board in a ring round it."""
+
+    component: ComponentRef
+    contact_diameter_m: PositiveFloat
+    #: Absent means both faces.
+    face: Optional[Literal["top", "bottom"]] = None
+
+
 class ThermalRegion(Strict):
     pads: Optional[list[PinRef]] = None
     components: Optional[list[ComponentRef]] = None
+    holes: Optional[Annotated[list[HoleContact], Field(min_length=1)]] = None
     polygon: Optional[Annotated[list[BoardPoint], Field(min_length=3)]] = None
-    #: The face a polygon lies on; absent means bottom.
+    #: The face it is held on. Absent: the bottom for a polygon, else wherever the pads show.
     face: Optional[Literal["top", "bottom"]] = None
 
 
@@ -156,6 +166,8 @@ class ThermalMount(Strict):
     region: ThermalRegion
     temperature_c: float
     resistance_k_per_w: NonNegativeFloat
+    #: Of the contact by area, in series: a gap pad's thickness over its conductivity.
+    contact_k_m2_per_w: Optional[NonNegativeFloat] = None
 
 
 class ComponentSink(Strict):
@@ -193,9 +205,18 @@ class PadGroupResistance(Strict):
 class PadResolvedModel(Strict):
     kind: Literal["pad-resolved"]
     groups: Annotated[list[PadGroupResistance], Field(min_length=1)]
+    theta_jc_k_per_w: Optional[PositiveFloat] = None
 
 
 CompactThermalModel = Annotated[Union[TwoResistorModel, PadResolvedModel], Field(discriminator="kind")]
+
+
+class PartBody(Strict):
+    """The box round a part's body as it sits on the board."""
+
+    x_mm: PositiveFloat
+    y_mm: PositiveFloat
+    height_mm: PositiveFloat
 
 
 class PartFacts(Strict):
@@ -203,81 +224,14 @@ class PartFacts(Strict):
 
     dissipation_w: Optional[NonNegativeFloat] = None
     thermal: Optional[CompactThermalModel] = None
+    body: Optional[PartBody] = None
+    emissivity: Optional[Share] = None
+    heat_capacity_j_per_k: Optional[PositiveFloat] = None
     max_junction_c: Optional[float] = None
     max_case_c: Optional[float] = None
     max_voltage_v: Optional[PositiveFloat] = None
     max_current_a: Optional[PositiveFloat] = None
     max_ripple_current_a: Optional[PositiveFloat] = None
-
-
-# ---------------------------------------------------------------- ac-pdn
-
-
-class AcSweepSettings(Strict):
-    f_min_hz: Optional[PositiveFloat] = None
-    f_max_hz: Optional[PositiveFloat] = None
-    points: Optional[AtLeastTwo] = None
-    reduced_tolerance: Optional[PositiveFloat] = None
-    full: Optional[bool] = None
-
-
-class AcAdaptiveSettings(Strict):
-    passes: Optional[NonNegativeInt] = None
-    tolerance_db: Optional[PositiveFloat] = None
-    dorfler: Optional[Fraction] = None
-    max_unknowns: Optional[PositiveInt] = None
-    prune_after: Optional[PositiveInt] = None
-
-
-class AcMeshSettings(Strict):
-    h_max_m: Optional[PositiveFloat] = None
-    h_near_m: Optional[PositiveFloat] = None
-    min_hole_m: Optional[PositiveFloat] = None
-    crop_margin_m: Optional[PositiveFloat] = None
-    adaptive: Optional[AcAdaptiveSettings] = None
-
-
-class AcPhysicsSettings(Strict):
-    thick_planes: Optional[bool] = None
-    coupled_gaps: Optional[bool] = None
-    floating_planes: Optional[bool] = None
-    causal_dielectric: Optional[bool] = None
-    board_temperature_c: Optional[float] = None
-
-
-class SParameterSettings(Strict):
-    reference_impedance_ohm: PositiveFloat
-
-
-class AcCurrentField(Strict):
-    frequency_hz: PositiveFloat
-    port: Slug
-
-
-class AcOutputSettings(Strict):
-    s_parameters: Optional[SParameterSettings] = None
-    touchstone: Optional[bool] = None
-    mesh_pack: Optional[bool] = None
-    current_field: Optional[AcCurrentField] = None
-
-
-class AcPdnSettings(Strict):
-    lowering: Optional[LoweringSettings] = None
-    linear_solver: Optional[LinearSolverSettings] = None
-    sweep: Optional[AcSweepSettings] = None
-    mesh: Optional[AcMeshSettings] = None
-    physics: Optional[AcPhysicsSettings] = None
-    outputs: Optional[AcOutputSettings] = None
-    engine_options: Optional[dict[str, Any]] = None
-
-
-class AcPdnAnalysis(Strict):
-    id: Slug
-    kind: Literal["ac-pdn"]
-    rails: list[Slug]
-    ports: list[Slug]
-    targets: Optional[list[Slug]] = None
-    settings: AcPdnSettings
 
 
 # ----------------------------------------------------------------- pi-ac
@@ -376,16 +330,10 @@ class PdnTransientAnalysis(Strict):
 # --------------------------------------------------------------- thermal
 
 
-class PowerPoint(Strict):
-    t_s: NonNegativeFloat
-    power_w: NonNegativeFloat
-
-
 class HeatSource(Strict):
     component: ComponentRef
     power_w: NonNegativeFloat
     compact_model: Optional[CompactThermalModel] = None
-    profile: Optional[list[PowerPoint]] = None
 
 
 class ThermalMeshSettings(Strict):
@@ -404,10 +352,8 @@ class ThermalNonlinearSettings(Strict):
     max_iterations: Optional[PositiveInt] = None
 
 
-class ThermalTransientSettings(Strict):
-    t_stop_s: PositiveFloat
-    error_tolerance_k: PositiveFloat
-    initial: Literal["ambient", "steady"]
+class ThermalOverTimeSettings(Strict):
+    tolerance_k: Optional[PositiveFloat] = None
 
 
 class CouplingSettings(Strict):
@@ -422,8 +368,44 @@ class ThermalSettings(Strict):
     mesh: Optional[ThermalMeshSettings] = None
     nonlinear: Optional[ThermalNonlinearSettings] = None
     coupling: Optional[CouplingSettings] = None
-    transient: Optional[ThermalTransientSettings] = None
+    over_time: Optional[ThermalOverTimeSettings] = None
     engine_options: Optional[dict[str, Any]] = None
+
+
+class PhaseLoad(Strict):
+    load: Slug
+    current_a: NonNegativeFloat
+
+
+class PhasePower(Strict):
+    component: ComponentRef
+    power_w: NonNegativeFloat
+
+
+class PhaseHold(Strict):
+    """What a mount or a part's heatsink is held at; exactly one of the two is given."""
+
+    mount: Optional[Slug] = None
+    component: Optional[ComponentRef] = None
+    temperature_c: float
+
+
+class ThermalPhase(Strict):
+    """A stretch of time with the same loads and surroundings; what it leaves out is as the setup has it."""
+
+    id: Slug
+    duration_s: PositiveFloat
+    loads: Optional[Annotated[list[PhaseLoad], Field(min_length=1)]] = None
+    part_power: Optional[Annotated[list[PhasePower], Field(min_length=1)]] = None
+    ambient_c: Optional[float] = None
+    surroundings_c: Optional[float] = None
+    held: Optional[Annotated[list[PhaseHold], Field(min_length=1)]] = None
+
+
+class ThermalOverTime(Strict):
+    start: Optional[Literal["ambient", "steady", "average"]] = None
+    phases: Annotated[list[ThermalPhase], Field(min_length=1)]
+    repeat: Optional[PositiveInt] = None
 
 
 class ThermalAnalysis(Strict):
@@ -432,44 +414,15 @@ class ThermalAnalysis(Strict):
     #: The dc-drop analysis whose copper loss heats the board.
     dc: Optional[Slug] = None
     heat_sources: Optional[list[HeatSource]] = None
+    over_time: Optional[ThermalOverTime] = None
     settings: Optional[ThermalSettings] = None
 
 
 # ------------------------------------------------------- loop-inductance
 
 
-class ShortClosure(Strict):
-    component: ComponentRef
-    kind: Literal["short"]
-    pads: Optional[list[str]] = None
-
-
-class SeriesRlClosure(Strict):
-    component: ComponentRef
-    kind: Literal["series-rl"]
-    pads: Optional[list[str]] = None
-    r_ohm: NonNegativeFloat
-    l_h: NonNegativeFloat
-
-
-class OpenClosure(Strict):
-    component: ComponentRef
-    kind: Literal["open"]
-    pads: Optional[list[str]] = None
-
-
-Closure = Annotated[Union[ShortClosure, SeriesRlClosure, OpenClosure], Field(discriminator="kind")]
-
-
-class InductanceLoop(Strict):
-    id: Slug
-    port: Slug
-    closures: list[Closure]
-
-
 class LoopRegion(Strict):
     nets: Optional[list[NetRef]] = None
-    polygon: Optional[Annotated[list[BoardPoint], Field(min_length=3)]] = None
     margin_m: Optional[NonNegativeFloat] = None
 
 
@@ -486,20 +439,13 @@ class FrequencyLogSweep(Strict):
 
 
 class LoopInductanceSettings(Strict):
-    linear_solver: Optional[LinearSolverSettings] = None
-    skin_refinement: Optional[bool] = None
-    arc_max_angle_deg: Optional[PositiveFloat] = None
     dense_max_branches: Optional[PositiveInt] = None
-    far_field_ratio: Optional[PositiveFloat] = None
-    quadrature_points: Optional[PositiveInt] = None
-    engine_options: Optional[dict[str, Any]] = None
 
 
 class LoopInductanceAnalysis(Strict):
     id: Slug
     kind: Literal["loop-inductance"]
-    converters: Optional[list[Slug]] = None
-    loops: Optional[list[InductanceLoop]] = None
+    converters: Annotated[list[Slug], Field(min_length=1)]
     region: Optional[LoopRegion] = None
     frequencies: Optional[Annotated[Union[FrequencyList, FrequencyLogSweep], Field(discriminator="kind")]] = None
     switching_frequency_hz: Optional[PositiveFloat] = None

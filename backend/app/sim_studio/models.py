@@ -17,7 +17,7 @@ from app.sim_studio.model_base import (
     PositiveFloat, PositiveInt, Sha256, SliceRef, Slug, Strict,
 )
 from app.sim_studio.pi_models import (
-    AcPdnAnalysis, DecouplingAnalysis, LoopInductanceAnalysis, PartFacts, PdnTransientAnalysis, PiAcAnalysis, Port,
+    DecouplingAnalysis, LoopInductanceAnalysis, PartFacts, PdnTransientAnalysis, PiAcAnalysis, Port,
     Stimulus, Target, ThermalAnalysis, ThermalEnvironment,
 )
 
@@ -348,7 +348,7 @@ class DcDropAnalysis(Strict):
 
 Analysis = Annotated[
     Union[
-        DcDropAnalysis, AcPdnAnalysis, PiAcAnalysis, DecouplingAnalysis, PdnTransientAnalysis, ThermalAnalysis,
+        DcDropAnalysis, PiAcAnalysis, DecouplingAnalysis, PdnTransientAnalysis, ThermalAnalysis,
         LoopInductanceAnalysis,
     ],
     Field(discriminator="kind"),

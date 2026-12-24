@@ -196,7 +196,8 @@ class _Reader:
         if dc is not None:
             self.dc_drop(dc)
         self.common(analysis)
-        self.put(f"analyses/{analysis['id']}/heat_sources", analysis.get("heat_sources") or None)
+        for name in ("heat_sources", "over_time"):
+            self.put(f"analyses/{analysis['id']}/{name}", analysis.get(name) or None)
         # A part's heat comes from its load power or its converter's loss, on any rail.
         self.currents(self.rails)
         for load in self.document.get("loads") or []:
@@ -205,9 +206,8 @@ class _Reader:
             self.put(f"thermal_environment/{name}", value)
         self.put("limits/board_c", _value(self.document, "limits/board_c"))
         for ref, item in (self.document.get("part_facts") or {}).items():
-            for name in ("dissipation_w", "thermal", "max_junction_c", "max_case_c"):
+            for name in ("dissipation_w", "thermal", "body", "emissivity", "heat_capacity_j_per_k", "max_junction_c", "max_case_c"):
                 self.put(f"part_facts/{ref}/{name}", item.get(name))
-
 
     def loops(self, analysis: Mapping[str, Any]) -> None:
         """Each converter's loop: its part and nets, how fast it switches, and the capacitors that can carry it."""
@@ -284,7 +284,8 @@ _FIELDS = {
     "efficiency": "efficiency", "quiescent_current_a": "quiescent current", "switching_hz": "switching frequency",
     "max_loop_inductance_h": "loop inductance limit",
     "input_rail": "input rail", "output_source": "output", "net": "net", "pins": "pins", "sense": "sense pins", "kind": "type",
-    "model": "model", "dc": "resistance", "dissipation_w": "heat", "thermal": "thermal model", "max_junction_c": "junction limit",
+    "model": "model", "dc": "resistance", "dissipation_w": "heat", "thermal": "thermal model", "body": "body size",
+    "emissivity": "case emissivity", "heat_capacity_j_per_k": "heat capacity", "over_time": "phases", "max_junction_c": "junction limit",
     "max_case_c": "case limit", "max_ripple_current_a": "ripple current rating", "max_voltage_v": "voltage rating",
     "max_current_a": "current rating", "settings": "settings",
     "vrm": "regulator", "vrm_terminal": "regulator pins", "converters": "converters", "frequencies": "frequencies", "component": "part",

@@ -329,10 +329,10 @@ class BoardSourceTest(unittest.TestCase):
         self.assertEqual((state.state, state.cross_check, state.first_error), ("ready", "failed", "net-mismatch: R1.1"))
 
     def test_the_engine_is_the_one_that_runs_the_analysis_kind(self) -> None:
-        engines = [{"id": "ac-pdn-peec", "analyses": ["ac-pdn"]}, {"id": "dc-drop-synthetic", "analyses": ["dc-drop"]},
+        engines = [{"id": "ac-cell", "analyses": ["pi-ac"]}, {"id": "dc-drop-synthetic", "analyses": ["dc-drop"]},
                    {"id": "dc-drop-grid", "analyses": ["dc-drop"]}]
         self.assertEqual(runs_module.engine_for("dc-drop", engines), "dc-drop-grid")  # the preferred one
-        self.assertEqual(runs_module.engine_for("ac-pdn", engines), "ac-pdn-peec")
+        self.assertEqual(runs_module.engine_for("pi-ac", engines), "ac-cell")
         with mock.patch.object(settings, "PRISM_SIM_ENGINE", "missing"):
             self.assertEqual(runs_module.engine_for("dc-drop", engines), "dc-drop-synthetic")
         with self.assertRaises(RuntimeError):
