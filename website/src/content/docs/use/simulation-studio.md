@@ -70,8 +70,8 @@ The **Overview** tab shows the power tree as a canvas.
   - a load: its **Steady** current, its fastest current step and rise time, its
     heat and its highest temperatures;
   - a converter: its rails, type (**Switching (efficiency)** or **Linear
-    (passes its current)**), efficiency, switching frequency, output impedance
-    and heat;
+    (passes its current)**), efficiency, switching frequency, current rating,
+    output impedance and heat;
   - a source: its output impedance and current rating.
 - The word beside a value says where it came from: **User**, **Datasheet**,
   **Measured**, **Project** or **Assumed**. Select it to change the source or
@@ -162,8 +162,10 @@ The **Sign-off** panel holds the rest:
   it as a PDF.
 
 Sign-off also compares each part's voltage rating with the highest voltage of
-its rail. It does not compare current ratings yet, and it does not check fault
-currents, fabrication tolerances or assembly variants. The report says so.
+its rail. The DC drop and thermal analyses compare the current each converter
+has to give with its **Current rating**, and the DC drop analysis does the same
+for connectors and output inductors. Nothing checks fault currents, fabrication
+tolerances or assembly variants. The report says so.
 
 ## Read the results
 
@@ -317,17 +319,18 @@ worst pattern of steps the rail can meet.
 
 The **Thermal** tab shows how hot each part and the board get.
 
-- The table compares each part's junction and case with their limits.
 - The board shows the temperature of the copper on all layers or on one, with
-  the heated parts and the hot spots marked on it.
-- **Details** shows the cooling of each face and whether the heat that goes in
-  comes out again.
-
-- **Findings** names what is over its limit and what heats it. **Heated by**
-  splits the selected part's rise into its own heat, its neighbours', the
-  copper's and the mounts'.
+  the heated parts marked on it.
+- The list has the parts nearest their limits first, then the board. Select a
+  row or a mark for that part's junction, case and board temperatures.
+- **Heated by** splits the selected part's rise into its own heat, its
+  neighbours', the copper's and the mounts'.
 - **Heat leaves by** gives the watts that go to the air, by radiation, and out
   through each mount and heatsink.
+- **Findings** appears when the run found something else, such as a converter
+  over its current rating.
+- **Assumed or left out** lists what the run took for granted. **Details** shows
+  the cooling of each face and whether the heat that goes in comes out again.
 
 It needs the board's surroundings, entered under **Board** on the **Overview**
 tab. A part's heat comes from the tree: its load's current, its converter's loss
@@ -355,9 +358,10 @@ and the rest after it. Each phase has a length and the currents, heat or
 temperatures that differ from the power tree. The phases can start from a cold
 or a settled board and repeat.
 
-**Over time** in the **Thermal** tab then shows the selected part's temperatures
-through the phases, the board at the time you pick, how hot each part gets, and
-when it first passes its limit. Sign-off uses the hottest moment.
+**Over time** in the **Thermal** tab then shows how hot each part gets and when it
+first passes its limit. The plot follows the selected part and the board under it
+through the phases, with the time over the limit shaded. Click the plot to see the
+board at the nearest saved time. Sign-off uses the hottest moment.
 
 In a phase shorter than 0.1 s the junction depends on what is inside the part,
 which is not modelled: it reads too hot, and the run says so.

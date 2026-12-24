@@ -22,6 +22,17 @@ export interface PartRow {
     overFromS?: number;
 }
 
+/** The temperature a part is judged by: the one nearest its limit, else the innermost one known. */
+export function decisive(part: PartRow): { node: Node; valueC?: number; limitC?: number } {
+    const nodes = ([["junction", part.junctionC, part.junctionLimitC], ["case", part.caseC, part.caseLimitC], ["board", part.boardC, undefined]] as const)
+        .map(([node, valueC, limitC]) => ({ node, valueC, limitC }));
+    const known = nodes.filter((item) => item.valueC !== undefined);
+    const limited = known.filter((item) => item.limitC !== undefined).sort((a, b) => a.limitC! - a.valueC! - (b.limitC! - b.valueC!));
+    const held = limited[0] ?? known[0] ?? nodes[2];
+    // A limit nothing could be held to still says what the part may take.
+    return { ...held, limitC: held.limitC ?? part.junctionLimitC ?? part.caseLimitC };
+}
+
 const RANK: Record<Verdict, number> = { fail: 0, unjudged: 1, pass: 2 };
 const hottest = (part: PartTemperature | PartPeak) => part.junction_c ?? part.case_c ?? part.board_c ?? -Infinity;
 
@@ -42,10 +53,10 @@ export function partRows(summary: ThermalSummary, setup: SimSetup | null, peaks?
         });
 }
 
-/** The worst verdict among the parts; nothing is judged when no part is heated. */
-export function partsVerdict(parts: PartRow[]): { passing: number; verdict: Verdict } {
-    const worst = parts.reduce<Verdict>((held, part) => (RANK[part.verdict] < RANK[held] ? part.verdict : held), parts.length ? "pass" : "unjudged");
-    return { passing: parts.filter((part) => part.verdict === "pass").length, verdict: worst };
+/** How many of the parts and the board are over a limit, and what that makes of the whole. */
+export function verdictOf(parts: PartRow[], board: Verdict): { over: number; verdict: Verdict } {
+    const all = [...parts.map((part) => part.verdict), board];
+    return { over: all.filter((item) => item === "fail").length, verdict: all.reduce((held, item) => (RANK[item] < RANK[held] ? item : held)) };
 }
 
 /** The hottest places of the board, hottest first. */
@@ -54,13 +65,15 @@ export function hotSpots(result: ThermalResult): FieldPoint[] {
     return [...(field?.points ?? [])].sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
 }
 
-const ONLY_SETTLED = new Set(["part-too-hot", "board-too-hot", "board-hottest", "load-fails-hot", "part-unjudged"]);
-const ONLY_TIMED = new Set(["part-too-hot-over-time", "board-too-hot-over-time", "board-hottest-over-time", "cycle-not-settled"]);
+/** What the list of parts already shows. */
+const LISTED = new Set(["part-too-hot", "board-too-hot", "board-hottest", "part-unjudged", "part-too-hot-over-time", "board-too-hot-over-time", "board-hottest-over-time"]);
+const ONLY_SETTLED = new Set(["load-fails-hot"]);
+const ONLY_TIMED = new Set(["cycle-not-settled"]);
 
-/** Findings of the settled board, or of the way through the phases; what the setup lacks is in both. */
+/** What a run found besides the temperatures themselves, of the settled board or of the way through the phases. */
 export function findingsOf(summary: ThermalSummary, timed: boolean): NonNullable<ThermalSummary["findings"]> {
     const others = timed ? ONLY_SETTLED : ONLY_TIMED;
-    return (summary.findings ?? []).filter(({ kind }) => !others.has(kind));
+    return (summary.findings ?? []).filter(({ kind }) => !LISTED.has(kind) && !others.has(kind));
 }
 
 /** What raises one part above ambient, largest first; `component` is absent for what is not a part. */
@@ -100,26 +113,29 @@ export function sinkName(sink: SinkHeat, setup: SimSetup | null): string {
     return `Mount ${(mount && regionText(mount.region)) || sink.mount}`;
 }
 
-/** Temperatures at the same instants. */
-export interface Timeline {
+type Node = "junction" | "case" | "board";
+
+/** Temperatures through the phases, all at the instants `t`. */
+export interface Curves {
     t: number[];
-    lines: { key: "junction" | "case" | "board" | "hottest"; name: string; values: number[] }[];
+    /** The hottest copper of the board. */
+    board: number[];
+    parts: Map<string, Partial<Record<Node, number[]>>>;
 }
 
-const LINES = [["junction", "Junction"], ["case", "Case"], ["board", "Board under it"]] as const;
-
-/** One part's temperatures through the phases beside the board's highest. */
-export function timeline(result: ThermalResult, component: string | null): Timeline | null {
+export function curvesOf(result: ThermalResult): Curves | null {
     const all = (result.fields ?? []).filter((item): item is SeriesField => "axes" in item && item.id.startsWith("over-time."));
     const read = (field: SeriesField | undefined) => (field?.values.type === "real" ? field.values.values : null);
-    const board = all.find((item) => item.id === "over-time.board");
-    const hottest = read(board);
-    if (!board || !hottest) return null;
-    const lines = LINES.flatMap(([key, name]) => {
-        const values = component ? read(all.find((item) => item.refs?.[0] === component && item.refs[1] === key)) : null;
-        return values ? [{ key, name, values }] : [];
-    });
-    return { t: board.axes[0]?.values ?? [], lines: [...lines, { key: "hottest", name: "Hottest board copper", values: hottest }] };
+    const whole = all.find((item) => item.id === "over-time.board");
+    const board = read(whole);
+    if (!whole || !board) return null;
+    const parts: Curves["parts"] = new Map();
+    for (const field of all) {
+        const [component, node] = field.refs ?? [];
+        const values = read(field);
+        if (field !== whole && component && values) parts.set(component, { ...parts.get(component), [node as Node]: values });
+    }
+    return { t: whole.axes[0]?.values ?? [], board, parts };
 }
 
 /** When each phase ran, from the setup the run froze. */

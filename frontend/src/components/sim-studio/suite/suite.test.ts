@@ -58,7 +58,7 @@ describe("findings", () => {
     it("gives a fix's value once", () => {
         const fix = { kind: "add", objects: [], estimate: false };
         expect(fixValue({ ...fix, text: "Change C1: worst margin becomes -7.9 dB.", value: -7.93 }, "dB")).toBe("");
-        expect(fixValue({ ...fix, text: "Add vias.", value: 118 }, "degC")).toBe("to 118.0 °C");
+        expect(fixValue({ ...fix, text: "Add vias.", value: 118 }, "degC")).toBe("to 118 °C");
         expect(fixValue({ ...fix, text: "Add vias." }, "degC")).toBe("");
     });
 });

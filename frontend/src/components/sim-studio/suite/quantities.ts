@@ -3,7 +3,8 @@ import { amps, volts, watts } from "../dc-drop/results/results-model";
 
 import type { Finding, Fix } from "./summaries";
 
-export const celsius = (value?: number) => (value === undefined || !Number.isFinite(value) ? "–" : `${value.toFixed(1)} °C`);
+/** Whole degrees: a board model is not good to tenths. */
+export const celsius = (value?: number) => (value === undefined || !Number.isFinite(value) ? "–" : `${Math.round(value)} °C`);
 
 /** Seconds as ns, µs or ms. */
 export function formatTime(seconds: number): string {
