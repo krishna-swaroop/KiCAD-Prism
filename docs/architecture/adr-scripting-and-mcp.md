@@ -425,7 +425,7 @@ The PI tools sit on the Simulation Studio routes and answer only while it is on.
 | D37 | **A what-if never changes the saved tree.** `pi_what_if` queues a child run on the parent's frozen setup with other facts, given as `pi_set_facts` takes them. Keeping a change is a `pi_set_facts` call. |
 | D38 | **No field images yet.** Board views of the plane voltage stay in the workspace until a render route can return them (`pi_view` waits for it). |
 | D39 | **A fact is entered with its source.** `pi_set_facts` requires one, for the call or on a value, so an agent's fact passes the page's validation and carries provenance; a guess is `assumed` and the sign-off report lists it. |
-| D41 | **What repeats is written once.** Filling in a tree takes many calls, so `pi_readiness` and `pi_power_tree` print one row per set of values with every id that shares it, a key may name several ids (`loads/u7,u8/step`), and an edit answers only with new ids, the state of the questions and the count still missing. |
+| D41 | **What repeats is written once.** Filling in a tree takes many calls, so `pi_readiness` and `pi_power_tree` print one row per set of values with every id that shares it, a key may name several ids (`loads/u7,u8/step`), and an edit answers only with new ids, the state of the questions, supplies the loads now overload and the counts still missing. |
 
 ### 14.2 Tools
 

@@ -163,7 +163,7 @@ With the PI tools an assistant can take a board from its netlist to a signed-off
 
 1. `pi_create_setup` reads the rails, supplies and loads from the netlist and says what it couldn't settle.
 2. `pi_power_candidates` and `pi_edit_power_tree` settle the rest. A change is one line, such as `add load U7 +3V3`, `add converter U5 +12V +3V3 switching sense=R12` or `remove load:j5-3v3`. If one line is wrong, none is applied.
-3. `pi_readiness` lists the missing facts. The assistant finds each value and enters it with `pi_set_facts` under the same key: `{"loads/u7-3v3": {"current_a": 0.4, "step": {"amplitude_a": 0.2, "rise_time_s": 5e-9}}}`. A key can name several elements, as in `part_facts/C1,C2/max_voltage_v`. A value that doesn't fit is refused by name, and the others are entered.
+3. `pi_readiness` lists the missing facts. The assistant finds each value and enters it with `pi_set_facts` under the same key: `{"loads/u7-3v3": {"current_a": 0.4, "step": {"amplitude_a": 0.2, "rise_time_s": 5e-9}}}`. A key can name several elements, as in `part_facts/C1,C2/max_voltage_v`. A value that doesn't fit is refused by name, and the others are entered. A step with an `amplitude_a` of 0 says that the current doesn't change. The answer warns when the loads entered so far draw more than a regulator's or connector's rating.
 4. `pi_run` runs every analysis that is ready, and `pi_signoff` and `pi_findings` give the verdict.
 
 Every fact has a source: the user, a datasheet, a measurement, a vendor tool, the project, or `assumed` for a guess. The sign-off report lists every assumed value, so you can see what a verdict rests on.

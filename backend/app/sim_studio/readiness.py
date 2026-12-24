@@ -22,6 +22,7 @@ from app.sim_studio.models import Converter, Load, PiAcAnalysis, Rail, SetupIssu
 from app.sim_studio.pi_validation import DEFAULT_REFERENCE, judged, sites, steps
 from app.sim_studio.power_tree import _is_connector, _prefix
 from app.sim_studio.readiness_facts import Facts, MissingFact, Need, NeededFor, PatchOperation, QuestionId
+from app.sim_studio.supply_currents import Overload, overloads
 from app.sim_studio.tree_validation import has_heat_path
 
 #: ``ready``: nothing it needs is missing. ``partial``: it runs, but something
@@ -72,6 +73,14 @@ class SetupReadiness(Strict):
     prepare: list[PatchOperation]
     #: Provenance keys of values marked ``assumed``.
     unconfirmed: list[str]
+    #: Supplies whose loads already draw more than their rating.
+    overloads: list[Overload] = Field(default_factory=list)
+
+    def lacking(self) -> dict[Need, int]:
+        """How many facts are missing, by what each is needed for at most."""
+
+        worst = [min((need.need for need in fact.needed_for), key=_RANK.__getitem__) for fact in self.missing]
+        return {need: worst.count(need) for need in ("answer", "verdict", "accuracy") if need in worst}
 
 
 class PartName(Strict):
@@ -96,9 +105,11 @@ class TreeUpdate(Strict):
     #: The elements (``load:u7``) or facts (``loads/u7/step``) it wrote or removed.
     changed: list[str]
     questions: dict[QuestionId, Status]
-    #: How many facts are still missing.
-    missing: int
+    #: How many facts are still missing, by what they are needed for.
+    missing: dict[Need, int]
     problems: list[str]
+    #: Supplies whose loads already draw more than their rating.
+    overloads: list[str] = Field(default_factory=list)
     #: Facts that could not be entered, by the key they were given at, and why. The others were.
     refused: dict[str, str] = Field(default_factory=dict)
 
@@ -301,7 +312,8 @@ class _Reader:
         if source is None:
             wanted.append(("answer", self.facts.element("sources", rail)))
         elif analysis.vrm is None:
-            why = "The rail's source has no ground pad, so its regulator is left open."
+            why = (f"Its source, {split_ref(source.component)[1] if source.component else source.id}, has no pad on ground, so its regulator is left open. "
+                   "Droop here needs a source that has pads on both the rail and ground.")
             for question in questions:
                 self.ledger.subject(question, ("rail", rail.id), why)
             # Without a regulator, what the rail settles to after a step is unknown.
@@ -326,13 +338,21 @@ class _Reader:
         stepping = [load for load in ports if load.id in tree]
         any_target = any(judged(self.setup, load) for load in ports)
         explicit = {load.id for load in ports if load.target}
-        silent = [load.id for load in stepping if not steps(self.setup, load)]
+        still = [load.id for load in stepping if not steps(self.setup, load)]
+        # A step of 0 is held as a source without a value: someone said this current does not change.
+        silent = [ident for ident in still if tree[ident].key not in self.provenance]
+        if stepping and len(still) == len(stepping) and not silent and not any_target and not own_waveforms:
+            why = "Nothing on this rail steps its current, so there is no target to judge it by."
+            self.ledger.subject("impedance", key, why)
+            for question in ("decoupling", "droop"):
+                self.ledger.subject(question, key, why, off=True)
+            return
         for ident in silent:
             if ident not in explicit:
                 self.ledger.ask("impedance", key, "verdict", tree[ident])
                 self.ledger.ask("decoupling", key, "verdict" if any_target else "answer", tree[ident])
             if not own_waveforms:
-                self.ledger.ask("droop", key, "answer" if len(silent) == len(stepping) else "verdict", tree[ident])
+                self.ledger.ask("droop", key, "answer" if len(still) == len(stepping) else "verdict", tree[ident])
         if not (rail.limits and rail.limits.ripple_pct):
             fact = self.facts.rail_limit(rail, "ripple_pct")
             if set(tree) & {load.id for load in ports} - explicit:
@@ -417,17 +437,19 @@ class _Reader:
                     ledger.ask("thermal", key, "answer", facts.efficiency(converter))
         elif heat == 0:
             return
-        junction = self.part_fact(ref, "max_junction_c")
-        if junction is None and self.part_fact(ref, "max_case_c") is None:
+        by_case = self.part_fact(ref, "max_junction_c") is None and self.part_fact(ref, "max_case_c") is not None
+        if self.part_fact(ref, "max_junction_c") is None and not by_case:
             ledger.ask("thermal", key, "verdict", facts.part([ref], "max_junction_c", node))
         if self.part_fact(ref, "thermal") is None:
-            ledger.ask("thermal", key, "accuracy" if junction is None else "verdict", facts.thermal_model(ref, node))
-        elif self.part_fact(ref, "body") is None and self._has_case(ref):
+            ledger.ask("thermal", key, "accuracy" if by_case else "verdict", facts.thermal_model(ref, node))
+        if self.part_fact(ref, "body") is None and self._has_case(ref):
             ledger.ask("thermal", key, "accuracy", facts.body(ref, node))
 
     def _has_case(self, ref: str) -> bool:
+        """Whether the part's model gives off heat from its case; one still to be entered will."""
+
         model = self.part_fact(ref, "thermal")
-        return model.kind == "two-resistor" or model.theta_jc_k_per_w is not None
+        return model is None or model.kind == "two-resistor" or model.theta_jc_k_per_w is not None
 
     def converter_layout(self) -> None:
         """The hot loop of each switching converter: where its current returns, how fast it switches, what its capacitors are."""
@@ -566,4 +588,5 @@ def read(document: Mapping[str, Any], board: BoardFacts, inferred: Mapping[str, 
     return SetupReadiness(
         setup_id=setup_id, revision=revision, etag=etag, questions=questions, missing=list(ledger.facts.values()), parts=_parts(ledger.facts.values(), board),
         prepare=reader.facts.prepare(), unconfirmed=sorted(key for key, item in reader.provenance.items() if item.source == "assumed"),
+        overloads=overloads(reader.setup),
     )

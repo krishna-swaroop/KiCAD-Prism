@@ -137,10 +137,10 @@
       "bytes": 1350
     },
     "pi_edit_power_tree": {
-      "bytes": 700
+      "bytes": 800
     },
     "pi_fact_guide": {
-      "bytes": 3750
+      "bytes": 3800
     },
     "pi_finding": {
       "bytes": 1250
@@ -170,7 +170,7 @@
       "bytes": 1550
     },
     "pi_set_facts": {
-      "bytes": 250
+      "bytes": 350
     },
     "pi_signoff": {
       "bytes": 4150

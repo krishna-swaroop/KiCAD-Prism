@@ -450,4 +450,6 @@ export interface SetupReadiness {
     prepare: { op: "add"; path: string; value: unknown }[];
     /** Fact keys of values marked `assumed`. */
     unconfirmed: string[];
+    /** Supplies whose loads already draw more than their rating. */
+    overloads?: { node: string; current_a: number; rating_a: number; message: string }[];
 }

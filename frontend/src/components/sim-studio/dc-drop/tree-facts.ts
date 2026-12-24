@@ -70,6 +70,16 @@ export function withFact(setup: SimSetup, key: string, value: unknown, provenanc
     return next;
 }
 
+/** The setup with a current said not to change: no step, and who said so. */
+export function withSteadyCurrent(setup: SimSetup, key: string): SimSetup {
+    const next = withFact(setup, key, undefined);
+    putProvenance(next, key, { source: "user" });
+    return next;
+}
+
+/** Whether someone said a current does not change, instead of nobody having said how it does. */
+export const isSteady = (setup: SimSetup, key: string): boolean => factAt(setup, key) === undefined && setup.provenance?.[key] !== undefined;
+
 /** The setup with the same fact set at several keys (like parts share a datasheet). */
 export function withFacts(setup: SimSetup, keys: string[], value: unknown, provenance?: Provenance): SimSetup {
     const next = structuredClone(setup);
@@ -77,10 +87,10 @@ export function withFacts(setup: SimSetup, keys: string[], value: unknown, prove
     return next;
 }
 
-/** The setup with where the values at `keys` came from; keys without a value are left alone. */
+/** The setup with where the values at `keys` came from; keys nobody answered are left alone. */
 export function withSourceOf(setup: SimSetup, keys: string[], provenance: Provenance): SimSetup {
     const next = structuredClone(setup);
-    for (const key of keys) if (factAt(next, key) !== undefined) putProvenance(next, key, provenance);
+    for (const key of keys) if (factAt(next, key) !== undefined || isSteady(next, key)) putProvenance(next, key, provenance);
     return next;
 }
 

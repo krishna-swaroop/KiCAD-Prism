@@ -121,7 +121,7 @@ class PiToolsTest(SignoffBench):
 
     def test_what_does_not_fit_is_refused_by_name_and_the_rest_is_entered(self) -> None:
         self.call_tool("pi_set_facts", setup_id=self.setup_id, source="user", facts={
-            "loads/u1/current_a": 0.6, "loads/j2/step": {"amplitude_a": 0, "rise_time_s": 1e-9}, "loads/u9/current_a": 1})
+            "loads/u1/current_a": 0.6, "loads/j2/step": {"amplitude_a": -1, "rise_time_s": 1e-9}, "loads/u9/current_a": 1})
         self.assertRegex(self.text, r"\nset: 1\nrefused 2\nloads/j2/step: .*loads/j2/step/amplitude_a: Input should be greater than 0")
         self.assertIn("\nloads/u9/current_a: ", self.text)
         self.assertEqual(self.setup()["loads"][0]["current_a"], 0.6)
@@ -132,6 +132,26 @@ class PiToolsTest(SignoffBench):
         self.assertIn("missing: 0", self.text)
         impedance = next(item for item in self.setup()["analyses"] if item["id"] == "z-3v3")
         self.assertEqual([load["id"] for load in impedance["loads"]], ["u1"])
+
+    def test_a_current_that_does_not_change_is_an_answer(self) -> None:
+        steady = {"amplitude_a": 0}
+        self.call_tool("pi_set_facts", setup_id=self.setup_id, source="user", facts={"loads/j2/step": steady})
+        self.assertNotIn("step", self.setup()["loads"][1])
+        report = self.call_tool("pi_readiness", setup_id=self.setup_id)
+        self.assertNotIn("loads/j2/step", [item["key"] for item in report["missing"]])
+        self.assertEqual({item["question"]: item["status"] for item in report["questions"]}["droop"], "ready")
+        self.call_tool("pi_set_facts", setup_id=self.setup_id, source="user", facts={"loads/u1/step": steady})
+        self.call_tool("pi_readiness", setup_id=self.setup_id)
+        self.assertIn("3v3|decoupling droop|Nothing on this rail steps its current", self.text)
+
+    def test_an_edit_answers_with_what_is_new_and_what_is_overloaded(self) -> None:
+        converter = self.setup()["converters"][0]["id"]
+        self.call_tool("pi_set_facts", setup_id=self.setup_id, source="user", facts={f"converters/{converter}/max_output_current_a": 0.5, "loads/u1/current_a": 0.7})
+        self.assertRegex(self.text, r"\noverload: U5 has to give [\d.]+ A to 3v3; it is rated 0.5 A\.\n")
+        self.call_tool("pi_edit_power_tree", setup_id=self.setup_id, changes=["remove j2", "remove loads/u1", "add load U1 +3V3"])
+        self.assertIn("\nadded: load:u1-3v3\n", self.text)
+        self.assertNotIn("overload", self.text)
+        self.assertRegex(self.text, r"\nmissing: (answer|verdict):\d")
 
     def test_an_edit_is_a_line(self) -> None:
         self.assertEqual(edit_line('add converter U5 "/Power In/VBUS" +3V3 switching sense=R1'), {

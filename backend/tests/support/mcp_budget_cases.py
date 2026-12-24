@@ -378,7 +378,7 @@ def _pi_building(loads: int, readiness: dict[str, Any]) -> dict[tuple[str, str],
 
     notes = [{"message": f"U{index}: its input net N{index} is not a rail Prism recognises; add it by hand."} for index in range(loads)]
     update = lambda faker, request: {  # noqa: E731
-        "setup_id": SETUP, "revision": 8, "etag": '"x"', "changed": [f"load:load{index}" for index in range(loads * 3)], "missing": loads, "problems": [],
+        "setup_id": SETUP, "revision": 8, "etag": '"x"', "changed": [f"load:load{index}" for index in range(loads * 3)], "missing": {"answer": loads, "accuracy": 3}, "problems": [], "overloads": ["U5 has to give 2.1 A to 3v3; it is rated 1 A."],
         "questions": {item["question"]: item["status"] for item in readiness["questions"]}}
     part = lambda index, **more: {"component": f"U{index}", "value": "TPS62130", "reason": f"Its pins on +{index}V are named VCC.", **more}  # noqa: E731
     return {

@@ -9,7 +9,7 @@ import type { LoadStep, PartBody, ThermalModel } from "../types";
 import { useFacts } from "./fact-context";
 import { Choice, FactNumber, FactSection, MoreFacts, NumberInput, Row, SourceTag, TextInput, useShared } from "./fact-fields";
 import { partModelDraft, partModelOf, type PartModelDraft } from "./thermal-model";
-import { withFact } from "./tree-facts";
+import { isSteady, withFact, withSteadyCurrent } from "./tree-facts";
 
 /** Facts of a part on the tree: its current step, its heat and temperatures, its rating. */
 
@@ -25,20 +25,25 @@ function useDraft<T, D>(saved: T | undefined, draftOf: (saved: T | undefined) =>
     return [draft, setDraft];
 }
 
-/** A current step, of a load or a converter's input; saved once it has both a size and a rise time. */
+/** A current step, of a load or a converter's input; saved once it has both a size and a rise time, or a size of 0: a steady current. */
 export function StepFields({ step, factKey: key, label = "Step", rise = "ns" }: { step?: LoadStep; factKey: string; label?: string; rise?: "ns" | "µs" }) {
-    const { canEdit, onSetup, missing } = useFacts();
-    const [draft, setDraft] = useDraft<LoadStep, Partial<LoadStep>>(step, (value) => value ?? {});
+    const { canEdit, setup, onSetup, missing } = useFacts();
+    const steady = isSteady(setup, key);
+    const [draft, setDraft] = useDraft<Partial<LoadStep>, Partial<LoadStep>>(step ?? (steady ? { amplitude_a: 0 } : undefined), (value) => value ?? {});
     const set = (field: keyof LoadStep, value: number | undefined) => {
         const { [field]: _old, ...rest } = draft;
         const next: Partial<LoadStep> = value === undefined ? rest : { ...rest, [field]: value };
         setDraft(next);
+        if (next.amplitude_a === 0) {
+            onSetup((current) => withSteadyCurrent(current, key));
+            return;
+        }
         const complete = next.amplitude_a && next.rise_time_s;
-        if (complete || step) onSetup((setup) => withFact(setup, key, complete ? next : undefined));
+        if (complete || step || steady) onSetup((setup) => withFact(setup, key, complete ? next : undefined));
     };
     const field = (name: keyof LoadStep, title: string, unit: string, scale = 1, min = 0) => (
         <Row label={title} facts={name === "from_a" ? [`${key}/from_a`] : [key]} missing={name !== "from_a" && draft[name] === undefined && missing.has(key)}
-            aside={name === "amplitude_a" && step && <SourceTag keys={[key]} />}>
+            aside={name === "amplitude_a" && (step || steady) && <SourceTag keys={[key]} />}>
             <NumberInput label={title} value={draft[name]} scale={scale} min={min} unit={unit} disabled={!canEdit} placeholder="Not set"
                 onCommit={(value) => set(name, value)} />
         </Row>

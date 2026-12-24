@@ -8,7 +8,7 @@ import type { PrismSemanticIndex } from "@/types/prism-selection";
 import { BoardIndex } from "./board-index";
 import { acceptProposal, elementFor, gapsByNode, isProposal, missingFor, missingKeys } from "./readiness";
 import { convectionOf, draftOf, newEnvironment, padRefs, putEnvironment, regionOf, regionText, withEnvironment } from "./thermal-model";
-import { factAt, withFact, withFacts, withoutFacts, withSourceOf } from "./tree-facts";
+import { factAt, isSteady, withFact, withFacts, withoutFacts, withSourceOf, withSteadyCurrent } from "./tree-facts";
 
 const CHECK: PiAcAnalysis = { id: "z-3v3", kind: "pi-ac", rails: ["3v3"], loads: [{ id: "u7", part: "U7", rail: "3v3" }] };
 
@@ -46,6 +46,15 @@ describe("facts by key", () => {
         expect(next.provenance?.["rails/3v3/limits/ripple_pct"]).toEqual({ source: "datasheet" });
         for (const key of ["rails/3v3/limits/ripple_pct", "part_facts/main:U7/max_junction_c", "limits/board_c"]) next = withFact(next, key, undefined);
         expect(next).toEqual(setup());
+    });
+
+    it("holds a current that does not change as a source without a step", () => {
+        const key = "loads/u7/step";
+        expect(isSteady(setup(), key)).toBe(false);
+        const stepping = withFact(setup(), key, { amplitude_a: 1, rise_time_s: 1e-9 });
+        const steady = withSourceOf(withSteadyCurrent(stepping, key), [key], { source: "datasheet" });
+        expect([isSteady(stepping, key), isSteady(steady, key), factAt(steady, key), steady.provenance]).toEqual([false, true, undefined, { [key]: { source: "datasheet" } }]);
+        expect(withFact(steady, key, undefined)).toEqual(setup());
     });
 
     it("refuses an element that is not there", () => {

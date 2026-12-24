@@ -211,7 +211,9 @@ def _signoff(arguments: dict[str, Any], report: dict[str, Any]) -> Output:
     if ran:
         out.table("runs", ["analysis", "state", "run_id", "message"], [[item["analysis_id"], item["state"], item["run_id"], item.get("message")] for item in ran])
     if not rail:
-        out.scalar("assumed", long_text(grouped(item["key"] for item in report["assumptions"]), _ID_BYTES) if report["assumptions"] else None)
+        assumed = report["assumptions"]
+        # What a verdict rests on; before there is one, how many is enough.
+        out.scalar("assumed", (long_text(grouped(item["key"] for item in assumed), _ID_BYTES) if shown else len(assumed)) if assumed else None)
         out.scalar("missing", long_text(grouped(item["key"] for item in report["missing"]), _ID_BYTES) if report["missing"] else None)
         for note in report["not_covered"]:
             out.line(f"not covered: {note}")

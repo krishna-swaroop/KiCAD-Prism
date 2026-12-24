@@ -7,7 +7,7 @@ import json
 import unittest
 from typing import Any
 
-from app.sim_studio import derivation, fact_edit, fact_guide, model_base, models, pi_models, power_tree, readiness, tree_edit, validation
+from app.sim_studio import derivation, fact_edit, fact_guide, model_base, models, pi_models, power_tree, readiness, supply_currents, tree_edit, validation
 from app.sim_studio.fact_edit import FactEntry, FactError
 from app.sim_studio.json_patch import apply_patch
 from app.sim_studio.models import SimSetup
@@ -246,6 +246,37 @@ class GuideTest(unittest.TestCase):
                 setup, _ = fact_edit.apply(setup, [FactEntry.model_validate(json.loads(text))], report, facts)
                 setup = derivation.derive(setup, facts)
                 self.assertEqual(errors(setup, facts), [])
+
+
+class SupplyCurrentsTest(unittest.TestCase):
+    """12 V to 5 V (switching) to 3.3 V (linear), 1 A at the end."""
+
+    def overloads(self, **ratings: float) -> list[tuple[str, float]]:
+        supply = lambda name, rail: {"id": name, "rail": rail, "terminal": "t"}  # noqa: E731
+        buck: dict[str, Any] = {"id": "buck", "component": "main:U1", "input_rail": "12v", "input_terminal": "t", "output_source": "five", "kind": "switching"}
+        ldo: dict[str, Any] = {"id": "ldo", "component": "main:U2", "input_rail": "5v", "input_terminal": "t", "output_source": "three", "kind": "linear", "quiescent_current_a": 0.01}
+        for converter in (buck, ldo):
+            if converter["id"] in ratings:
+                converter["max_output_current_a"] = ratings[converter["id"]]
+        if "efficiency" in ratings:
+            buck["efficiency"] = [{"input_v": 12, "points": [{"output_a": 0.1, "efficiency": 0.5}, {"output_a": 2, "efficiency": ratings["efficiency"]}]}]
+        document = {
+            **BLANK, "rails": [{"id": name, "net": f"main:{name}", "voltage_v": volts} for name, volts in (("12v", 12.0), ("5v", 5.0), ("3v3", 3.3))],
+            "terminals": [{"id": "t", "positive": ["main:J1.1"], "reference": ["main:J1.2"]}],
+            "sources": [{**supply("in", "12v"), "component": "main:J1"}, supply("five", "5v"), supply("three", "3v3")],
+            "converters": [buck, ldo], "loads": [{"id": "u3", "rail": "3v3", "terminal": "t", "current_a": 1.0, "distribution": "uniform"}],
+            "part_facts": {"main:J1": {"max_current_a": ratings["j1"]}} if "j1" in ratings else {},
+        }
+        return [(item.node, round(item.current_a, 4)) for item in supply_currents.overloads(SimSetup.model_validate(document))]
+
+    def test_a_supply_gives_what_everything_below_it_draws(self) -> None:
+        self.assertEqual(self.overloads(ldo=1.0, buck=1.02, j1=1.0), [])
+        self.assertEqual(self.overloads(ldo=0.9, buck=1.0), [("converter:buck", 1.01), ("converter:ldo", 1.0)])
+
+    def test_an_unknown_efficiency_counts_as_no_loss(self) -> None:
+        self.assertEqual(self.overloads(j1=0.4), [("source:in", 0.4208)])
+        self.assertEqual(self.overloads(j1=0.45), [])
+        self.assertEqual(self.overloads(j1=0.45, efficiency=0.9), [("source:in", 0.4676)])
 
 
 if __name__ == "__main__":

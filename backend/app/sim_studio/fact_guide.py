@@ -35,7 +35,7 @@ def _topic(topic: Topic, key: str, about: str, example: str, *fields: tuple[str,
 
 
 _STEP = ("the largest fast change of the current: amplitude_a, rise_time_s (10 to 90 %), and optionally from_a, the current before it "
-         "(the steady current less the amplitude when left out)")
+         "(the steady current less the amplitude when left out). amplitude_a 0 states that the current does not change")
 
 GUIDE: tuple[GuideTopic, ...] = (
     _topic(
@@ -64,7 +64,7 @@ GUIDE: tuple[GuideTopic, ...] = (
         ("control_bandwidth_hz", "Hz", "where its control loop crosses over; a tenth of switching_hz when left out"),
         ("max_output_current_a", "A", "rated output current"),
         ("quiescent_current_a", "A", "linear only: current it takes for itself"),
-        ("input_step", None, "how its input current changes when its loads step, as step of a load; rise time is about 0.35 over its control bandwidth"),
+        ("input_step", None, "how its input current changes when its loads step, as step of a load; a linear one passes the size of its loads' steps, a switching one that times Vout/(Vin efficiency); rise time is about 0.35 over its control bandwidth"),
         ("max_loop_inductance_h", "H", "optional: the most inductance its hot loop may have; without it the loop is not judged"),
     ),
     _topic(
@@ -84,8 +84,8 @@ GUIDE: tuple[GuideTopic, ...] = (
     ),
     _topic(
         "models", "components/<ref>/model", "The electrical model of a capacitor or a supply. For a linear regulator r0_ohm is its load regulation (dV/dI), and the "
-        "rest fits its output impedance curve. Readiness asks once for all capacitors of one value and "
-        "footprint, and an answer there holds for them all.",
+        "rest fits its output impedance curve. Readiness asks once per rail for its like capacitors, "
+        "and an answer to one holds for those; name one of each rail to answer for all rails.",
         '{"key":"components/C12/model","value":{"esr_ohm":0.004,"esl_h":3e-10,"dc_bias":[{"v":0,"c_ratio":1},{"v":3.3,"c_ratio":0.62}]},"source":"datasheet"}',
         ("capacitance_f", "F", "nominal; read from the part's value when left out"),
         ("esr_ohm", "ohm", "series resistance at its lowest impedance"),

@@ -17,6 +17,7 @@ from app.sim_studio.board_facts import BoardFacts, split_ref
 from app.sim_studio.model_base import Strict
 from app.sim_studio.models import Converter, Load, Rail, SimSetup
 from app.sim_studio.pi_validation import DEFAULT_REFERENCE
+from app.sim_studio.supply_currents import best_efficiency
 from app.sim_studio.tree_validation import escape
 
 QuestionId = Literal["dc-drop", "impedance", "decoupling", "droop", "thermal", "converter-layout", "sign-off"]
@@ -259,7 +260,7 @@ class Facts:
         return MissingFact(
             key=key, path=path, node=f"load:{load.id}", title="Current step", message=f"Load {load.id} has no current step.",
             why="It sets the target impedance, the droop and the worst case.",
-            fields=[_field("amplitude_a", "Size of the largest fast change of its current", "A"),
+            fields=[_field("amplitude_a", "Size of the largest fast change of its current; 0 when it draws steadily", "A"),
                     _field("rise_time_s", "Time the change takes, 10 to 90 %", "s"), SOURCE],
             patch=[_add(path, {"amplitude_a": None, "rise_time_s": None}), self._provenance(key)],
         )
@@ -291,10 +292,7 @@ class Facts:
             return None
         if converter.kind == "linear":
             return amps, amps
-        efficiency = converter.efficiency
-        if isinstance(efficiency, list):  # near enough for a hint: the best the nearest curve gets to
-            nearest = min(efficiency, key=lambda curve: abs(curve.input_v - rails[converter.input_rail]))
-            efficiency = max(point.efficiency for point in nearest.points)
+        efficiency = best_efficiency(converter, rails[converter.input_rail])
         if efficiency is None:
             return None
         return amps, amps * rails[out] / (efficiency * rails[converter.input_rail])

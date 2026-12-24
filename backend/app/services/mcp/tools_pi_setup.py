@@ -65,7 +65,19 @@ def _left(out: Output, update: dict[str, Any]) -> Output:
         out.table("refused", [], [[f"{long_text(key, 200)}: {unboarded(why)}"] for key, why in refused.items()])
     out.scalar("questions", _statuses((update.get("questions") or {}).items()))
     _problems(out, update.get("problems") or [])
-    return out.scalar("missing", update.get("missing"))
+    _overloads(out, update.get("overloads") or [])
+    return _missing(out, update.get("missing") or {})
+
+
+def _overloads(out: Output, messages: Iterable[str]) -> None:
+    for message in messages:
+        out.line(f"overload: {message}")
+
+
+def _missing(out: Output, counts: dict[str, int]) -> Output:
+    """``answer:3 accuracy:16``."""
+
+    return out.scalar("missing", " ".join(f"{need}:{counts[need]}" for need in NEEDS if counts.get(need)) or 0)
 
 
 # ------------------------------------------------------------- a new setup
@@ -86,11 +98,13 @@ async def pi_create_setup(app: Any, arguments: dict[str, Any], authorization: st
         return failed
     layout, failed = _ok(*await request(app, "get", f"{path}/layout", "", authorization, None))
     setup = record["setup"]
+    outputs = {item["output_source"] for item in setup.get("converters") or []}  # these come with their converter
+    tree = {**setup, "sources": [item for item in setup.get("sources") or [] if item["id"] not in outputs]}
     return invoke.success_result({
         "setup_id": record["setup_id"], "revision": record["revision"], "link": _link(project_id, "setup"),
-        "tree": {name: len(setup.get(name) or []) for name in _KINDS},
+        "tree": {name: len(tree.get(name) or []) for name in _KINDS},
         "notes": [] if failed else [item["message"] for item in layout.get("notes") or []],
-        "questions": {item["question"]: item["status"] for item in readiness["questions"]}, "missing": len(readiness["missing"]),
+        "questions": {item["question"]: item["status"] for item in readiness["questions"]}, "missing": _counted(readiness["missing"]),
         "problems": list(dict.fromkeys(item["message"] for question in readiness["questions"] for item in question["problems"])),
     })
 
@@ -163,7 +177,7 @@ def _candidates(arguments: dict[str, Any], tree: dict[str, Any]) -> Output:
 
     def rows(kind: str) -> list[dict[str, Any]]:
         return [row for row in (tree.get("candidates") or {}).get(kind) or []
-                if any(wanted in str(row.get(name) or "").casefold() for name in ("component", "value", "net", "input_net", "output_net"))]
+                if any(wanted in str(row.get(name) or "").casefold() for name in ("component", "value", "part_number", "net", "input_net", "output_net"))]
 
     for kind in [arguments["kind"]] if arguments.get("kind") else _KINDS:
         if kind == "loads":
@@ -172,8 +186,8 @@ def _candidates(arguments: dict[str, Any], tree: dict[str, Any]) -> Output:
                 by_net.setdefault(row["net"], []).append(" ".join(filter(None, (row["component"], row.get("value")))))
             out.table("loads", ["net", "parts"], [[net, long_text(", ".join(parts), 2000)] for net, parts in by_net.items()])
             continue
-        columns = {"rails": ["net", "voltage_v", "reason"], "sources": ["component", "value", "net", "reason"],
-                   "converters": ["component", "value", "input_net", "output_net", "kind"]}[kind]
+        columns = {"rails": ["net", "voltage_v", "reason"], "sources": ["component", "value", "part_number", "net", "reason"],
+                   "converters": ["component", "value", "part_number", "input_net", "output_net", "kind"]}[kind]
         out.table(kind, [{"component": "part", "kind": "type", "reason": "why"}.get(name, name) for name in columns],
                   [[row.get(name) for name in columns] for row in rows(kind)])
     out.more = "narrow with kind or match"
@@ -266,8 +280,8 @@ register(
 def _edited(arguments: dict[str, Any], update: dict[str, Any]) -> Output:
     """Only the ids the call could not know: those of new elements."""
 
-    named = {word.replace("/", ":", 1) for line in arguments.get("changes") or [] for word in line.split()[1:2]}
-    new = [node for node in update.get("changed") or [] if node not in named]
+    named = {re.split("[:/]", word)[-1] for line in arguments.get("changes") or [] if not line.startswith("add") for word in line.split()[1:2]}
+    new = [node for node in update.get("changed") or [] if node.partition(":")[2] not in named]
     return _left(Output().scalar("added", long_text(" ".join(new), 4000) if new else None), update)
 
 
@@ -319,6 +333,11 @@ def _worst_need(fact: dict[str, Any], question: str | None) -> str:
     return next((need for need in NEEDS if need in needs), NEEDS[-1])
 
 
+def _counted(missing: Iterable[dict[str, Any]], question: str | None = None) -> dict[str, int]:
+    worst = [_worst_need(fact, question) for fact in missing]
+    return {need: worst.count(need) for need in NEEDS}
+
+
 def _reasons(out: Output, questions: Iterable[dict[str, Any]]) -> None:
     """Where a question cannot be answered, or only in part, whatever facts are entered."""
 
@@ -341,12 +360,12 @@ def _readiness(arguments: dict[str, Any], report: dict[str, Any]) -> Output:
     alike: dict[tuple[Any, ...], list[str]] = {}
     single: list[list[Any]] = []
     parts: dict[str, list[Any]] = {}
-    count = 0
+    counts = dict.fromkeys(NEEDS, 0)
     for fact in sorted(report["missing"], key=lambda item: NEEDS.index(_worst_need(item, question))):
         key, rank = unboarded(fact["key"]), _worst_need(fact, question)
         if not key.startswith(under) or need not in (None, rank) or question and all(item["question"] != question for item in fact["needed_for"]):
             continue
-        count += 1
+        counts[rank] += 1
         asks = _asks(fact)
         purpose = None if question else " ".join(dict.fromkeys(item["question"] for item in fact["needed_for"] if item["question"] != "sign-off"))
         collection, _, rest = key.partition("/")
@@ -371,7 +390,8 @@ def _readiness(arguments: dict[str, Any], report: dict[str, Any]) -> Output:
         out.scalar("blocked", " ".join(subject["id"] for item in listed for subject in item["subjects"] if subject["status"] == "blocked"))
     _reasons(out, listed)
     _problems(out, dict.fromkeys(item["message"] for entry in listed for item in entry["problems"]))
-    out.scalar("missing", count)
+    _overloads(out, (item["message"] for item in report.get("overloads") or []))
+    _missing(out, counts)
     if alike:
         out.table("facts", ["need", "key", "value", "for", "ID"], [[*row, long_text(",".join(idents), 2000)] for row, idents in alike.items()])
     if single:

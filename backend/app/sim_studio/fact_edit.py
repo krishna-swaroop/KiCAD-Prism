@@ -162,7 +162,9 @@ def _enter(document: dict[str, Any], entry: FactEntry, fact: MissingFact | None,
             written.append(key)
             continue
         for name, value in _fields(key, _shaped(key, entry.value)):
-            _put(document, name, value)
+            steady = name.endswith(("/step", "/input_step")) and isinstance(value, dict) and value.get("amplitude_a") == 0
+            # A step of 0 is no step, and that someone said so.
+            _put(document, name, None if steady else value)
             _record(document, name, None if value is None else _said(entry))
             written.append(name)
     return written

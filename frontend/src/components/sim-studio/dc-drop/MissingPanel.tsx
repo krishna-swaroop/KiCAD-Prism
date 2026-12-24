@@ -60,6 +60,15 @@ export function MissingPanel({ report, error, canEdit, stale, onRetry, onOpen, o
                         onPick={() => setQuestion((current) => (current === item.question ? null : item.question))} />
                 ))}
             </ul>
+            {!!report.overloads?.length && (
+                <ul className="space-y-1.5 border-b px-4 py-2 text-xs" aria-label="Overloaded supplies">
+                    {report.overloads.map((item) => (
+                        <li key={item.node} className="flex items-start gap-2">
+                            <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />{item.message}
+                        </li>
+                    ))}
+                </ul>
+            )}
             {picked && <Reasons item={picked} onIssue={onIssue} />}
             {facts.length === 0 ? (
                 <div className="flex flex-col items-center gap-2 p-6 text-sm text-muted-foreground">

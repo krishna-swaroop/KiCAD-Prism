@@ -30,6 +30,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
+from app.services.supply.bom_fields import identity_of as part_identity
 from app.sim_studio.board_facts import BoardFacts, split_pin_ref, split_ref
 from app.sim_studio import stated_facts
 from app.sim_studio.drafting import _CONTROL, _GROUND, _SIGNAL, _slug, rail_voltage
@@ -640,7 +641,8 @@ def candidates(facts: BoardFacts) -> dict[str, list[dict[str, Any]]]:
 
     def part_row(ref: str) -> dict[str, Any]:
         part = facts.parts.get(ref, {})
-        return {"component": ref, "value": part.get("value", ""), "library_ref": part.get("library_ref", "")}
+        return {"component": ref, "value": part.get("value", ""), "library_ref": part.get("library_ref", ""),
+                "part_number": part_identity(facts.fields.get(ref, {}))[1]}
 
     converters = [
         {**part_row(conv["ref"]), "input_net": conv["input_net"], "output_net": conv["output_net"], "kind": conv["kind"],

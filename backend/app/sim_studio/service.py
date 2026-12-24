@@ -369,7 +369,8 @@ class SimStudioService:
         problems = {item.message: None for question in report.questions for item in question.problems}
         return TreeUpdate(
             setup_id=setup_id, revision=report.revision, etag=report.etag, changed=changed,
-            questions={item.question: item.status for item in report.questions}, missing=len(report.missing), problems=list(problems),
+            questions={item.question: item.status for item in report.questions}, missing=report.lacking(), problems=list(problems),
+            overloads=[item.message for item in report.overloads],
         )
 
     def power_tree(self, project: Any, commit: Optional[str]) -> dict[str, Any]:

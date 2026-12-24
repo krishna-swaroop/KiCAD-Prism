@@ -14392,6 +14392,21 @@
             "minLength": 1,
             "title": "Name",
             "type": "string"
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "enum": [
+                  "inferred",
+                  "blank"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seed"
           }
         },
         "required": [
@@ -15229,6 +15244,74 @@
           "drill"
         ],
         "title": "FabricationView",
+        "type": "object"
+      },
+      "FactEntries": {
+        "additionalProperties": false,
+        "properties": {
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/FactEntry"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Facts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "facts"
+        ],
+        "title": "FactEntries",
+        "type": "object"
+      },
+      "FactEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "accept": {
+            "default": false,
+            "title": "Accept",
+            "type": "boolean"
+          },
+          "key": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Key",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "source": {
+            "default": "user",
+            "enum": [
+              "user",
+              "datasheet",
+              "measurement",
+              "vendor-tool",
+              "project",
+              "assumed"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "title": "FactEntry",
         "type": "object"
       },
       "FactField": {
@@ -17339,6 +17422,86 @@
           "since"
         ],
         "title": "GroupWarning",
+        "type": "object"
+      },
+      "GuideField": {
+        "additionalProperties": false,
+        "properties": {
+          "meaning": {
+            "title": "Meaning",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "name",
+          "meaning"
+        ],
+        "title": "GuideField",
+        "type": "object"
+      },
+      "GuideTopic": {
+        "additionalProperties": false,
+        "properties": {
+          "about": {
+            "title": "About",
+            "type": "string"
+          },
+          "example": {
+            "title": "Example",
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/GuideField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "topic": {
+            "enum": [
+              "rails",
+              "loads",
+              "converters",
+              "parts",
+              "models",
+              "library",
+              "limits",
+              "cooling",
+              "phases",
+              "analyses",
+              "sources"
+            ],
+            "title": "Topic",
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic",
+          "about",
+          "key",
+          "example",
+          "fields"
+        ],
+        "title": "GuideTopic",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -29406,6 +29569,36 @@
         "title": "OutlookSignal",
         "type": "object"
       },
+      "Overload": {
+        "additionalProperties": false,
+        "description": "A supply whose loads draw more than its rating.",
+        "properties": {
+          "current_a": {
+            "title": "Current A",
+            "type": "number"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "node": {
+            "title": "Node",
+            "type": "string"
+          },
+          "rating_a": {
+            "title": "Rating A",
+            "type": "number"
+          }
+        },
+        "required": [
+          "node",
+          "current_a",
+          "rating_a",
+          "message"
+        ],
+        "title": "Overload",
+        "type": "object"
+      },
       "PackagingListing": {
         "additionalProperties": true,
         "properties": {
@@ -30413,42 +30606,6 @@
           "assets"
         ],
         "title": "PartManifest",
-        "type": "object"
-      },
-      "PartName": {
-        "additionalProperties": true,
-        "properties": {
-          "first_seen": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "First Seen"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "manufacturer": {
-            "title": "Manufacturer",
-            "type": "string"
-          },
-          "mpn": {
-            "title": "Mpn",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "mpn",
-          "manufacturer",
-          "first_seen"
-        ],
-        "title": "PartName",
         "type": "object"
       },
       "PartPackaging": {
@@ -39839,6 +39996,20 @@
             "title": "Missing",
             "type": "array"
           },
+          "overloads": {
+            "items": {
+              "$ref": "#/components/schemas/Overload"
+            },
+            "title": "Overloads",
+            "type": "array"
+          },
+          "parts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/app__sim_studio__readiness__PartName"
+            },
+            "title": "Parts",
+            "type": "object"
+          },
           "prepare": {
             "items": {
               "$ref": "#/components/schemas/PatchOperation"
@@ -39875,6 +40046,7 @@
           "etag",
           "questions",
           "missing",
+          "parts",
           "prepare",
           "unconfirmed"
         ],
@@ -45202,7 +45374,7 @@
             "type": "array"
           },
           "part": {
-            "$ref": "#/components/schemas/PartName"
+            "$ref": "#/components/schemas/app__api__supply_parts_models__PartName"
           },
           "preferred_connector_id": {
             "anyOf": [
@@ -48398,6 +48570,286 @@
         "title": "TradeMarkIn",
         "type": "object"
       },
+      "TreeChange": {
+        "additionalProperties": false,
+        "description": "One change. A net is named as on the board (``+3V3``) or by its rail's id.",
+        "properties": {
+          "element": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Element"
+          },
+          "in_dc_drop": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "In Dc Drop"
+          },
+          "input_net": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Net"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "rail",
+                  "source",
+                  "converter",
+                  "load"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "net": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "op": {
+            "enum": [
+              "add",
+              "change",
+              "remove"
+            ],
+            "title": "Op",
+            "type": "string"
+          },
+          "output_net": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Net"
+          },
+          "part": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Part"
+          },
+          "sense_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sense At"
+          },
+          "source": {
+            "default": "user",
+            "enum": [
+              "user",
+              "datasheet",
+              "measurement",
+              "vendor-tool",
+              "project",
+              "assumed"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "switching",
+                  "linear"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          },
+          "voltage_v": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voltage V"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "title": "TreeChange",
+        "type": "object"
+      },
+      "TreeEdits": {
+        "additionalProperties": false,
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/TreeChange"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Changes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "changes"
+        ],
+        "title": "TreeEdits",
+        "type": "object"
+      },
+      "TreeUpdate": {
+        "additionalProperties": false,
+        "description": "What an edit of the tree or its facts left behind.",
+        "properties": {
+          "changed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Changed",
+            "type": "array"
+          },
+          "etag": {
+            "title": "Etag",
+            "type": "string"
+          },
+          "missing": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "answer",
+                "verdict",
+                "accuracy"
+              ]
+            },
+            "title": "Missing",
+            "type": "object"
+          },
+          "overloads": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Overloads",
+            "type": "array"
+          },
+          "problems": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Problems",
+            "type": "array"
+          },
+          "questions": {
+            "additionalProperties": {
+              "enum": [
+                "ready",
+                "partial",
+                "blocked",
+                "off"
+              ],
+              "type": "string"
+            },
+            "propertyNames": {
+              "enum": [
+                "dc-drop",
+                "impedance",
+                "decoupling",
+                "droop",
+                "thermal",
+                "converter-layout",
+                "sign-off"
+              ]
+            },
+            "title": "Questions",
+            "type": "object"
+          },
+          "refused": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Refused",
+            "type": "object"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "setup_id": {
+            "title": "Setup Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "setup_id",
+          "revision",
+          "etag",
+          "changed",
+          "questions",
+          "missing",
+          "problems"
+        ],
+        "title": "TreeUpdate",
+        "type": "object"
+      },
       "UnmatchedChanged": {
         "properties": {
           "changed": {
@@ -51127,24 +51579,27 @@
         "title": "WebhookView",
         "type": "object"
       },
-      "WhatIfRequest": {
+      "WhatIfFacts": {
         "additionalProperties": false,
-        "description": "JSON Patch on the parent run's frozen setup (part models, targets, settings).",
         "properties": {
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/FactEntry"
+            },
+            "maxItems": 500,
+            "title": "Facts",
+            "type": "array"
+          },
           "operations": {
             "items": {
               "$ref": "#/components/schemas/JsonPatchOperation"
             },
             "maxItems": 500,
-            "minItems": 1,
             "title": "Operations",
             "type": "array"
           }
         },
-        "required": [
-          "operations"
-        ],
-        "title": "WhatIfRequest",
+        "title": "WhatIfFacts",
         "type": "object"
       },
       "WorkItemChange": {
@@ -51740,6 +52195,98 @@
           "created_at"
         ],
         "title": "JobEvent",
+        "type": "object"
+      },
+      "app__api__supply_parts_models__PartName": {
+        "additionalProperties": true,
+        "properties": {
+          "first_seen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Seen"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "manufacturer": {
+            "title": "Manufacturer",
+            "type": "string"
+          },
+          "mpn": {
+            "title": "Mpn",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "mpn",
+          "manufacturer",
+          "first_seen"
+        ],
+        "title": "PartName",
+        "type": "object"
+      },
+      "app__sim_studio__readiness__PartName": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "default": 1,
+            "title": "Count",
+            "type": "integer"
+          },
+          "package": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package"
+          },
+          "part_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Part Number"
+          },
+          "rail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rail"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "title": "PartName",
         "type": "object"
       }
     }
@@ -68202,7 +68749,7 @@
     },
     "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/what-if": {
       "post": {
-        "description": "Queue a pi-ac or decoupling run's frozen setup with a JSON Patch applied; the saved setup is not changed.",
+        "description": "Queue a pi-ac or decoupling run's frozen setup with a JSON Patch, then facts by key, applied; the saved setup is not changed.",
         "operationId": "submit_what_if",
         "parameters": [
           {
@@ -68228,7 +68775,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/WhatIfRequest"
+                "$ref": "#/components/schemas/WhatIfFacts"
               }
             }
           },
@@ -68576,6 +69123,130 @@
           }
         },
         "summary": "Replace Setup",
+        "tags": [
+          "sim-studio"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/elements": {
+      "post": {
+        "description": "By part and net: Prism finds the pads. The changes apply in order, all or none.",
+        "operationId": "edit_elements",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "setup_id",
+            "required": true,
+            "schema": {
+              "title": "Setup Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TreeEdits"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TreeUpdate"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add, change and remove elements of the power tree",
+        "tags": [
+          "sim-studio"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/facts": {
+      "post": {
+        "description": "Each with where it came from; all of them or none. ``/sim/a0/facts`` says what every key takes.",
+        "operationId": "enter_facts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "setup_id",
+            "required": true,
+            "schema": {
+              "title": "Setup Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FactEntries"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TreeUpdate"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Enter facts of the power tree by key",
         "tags": [
           "sim-studio"
         ]
@@ -72457,6 +73128,31 @@
           }
         },
         "summary": "List Engines",
+        "tags": [
+          "sim-studio"
+        ]
+      }
+    },
+    "/api/v1/sim/a0/facts": {
+      "get": {
+        "operationId": "read_fact_guide",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/GuideTopic"
+                  },
+                  "title": "Response Read Fact Guide",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Every fact a power tree can hold, with its unit and form",
         "tags": [
           "sim-studio"
         ]

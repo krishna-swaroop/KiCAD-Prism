@@ -2566,6 +2566,7 @@ class DraftSetupRequest(TypedDict, total=False):
     commit: str | None
     kind: str
     name: str
+    seed: str | None
 
 
 class DraftSummary(TypedDict, total=True):
@@ -2714,6 +2715,18 @@ class FabricationView(TypedDict, total=True):
     present: bool
     renderVersion: int
     size: BoardSize | None
+
+
+class FactEntries(TypedDict, total=True):
+    facts: list[FactEntry]
+
+
+class FactEntry(TypedDict, total=False):
+    accept: bool
+    key: str
+    note: str | None
+    source: str
+    value: Any
 
 
 class FactField(TypedDict, total=False):
@@ -3141,6 +3154,20 @@ class GroupWarning(TypedDict, total=True):
     metric: str
     scope: str
     since: str
+
+
+class GuideField(TypedDict, total=False):
+    meaning: str
+    name: str
+    unit: str | None
+
+
+class GuideTopic(TypedDict, total=True):
+    about: str
+    example: str
+    fields: list[GuideField]
+    key: str
+    topic: str
 
 
 class HTTPValidationError(TypedDict, total=False):
@@ -5131,6 +5158,14 @@ class OutlookSignal(TypedDict, total=True):
     weight: str
 
 
+class Overload(TypedDict, total=True):
+    """A supply whose loads draw more than its rating."""
+    current_a: float
+    message: str
+    node: str
+    rating_a: float
+
+
 class PackagingListing(TypedDict, total=True):
     currency: str
     fetched_at: str | None
@@ -5293,13 +5328,6 @@ class PartManifest(TypedDict, total=True):
     representation_id: str
     summary: str
     symbol_name: str
-
-
-class PartName(TypedDict, total=True):
-    first_seen: str | None
-    id: str
-    manufacturer: str
-    mpn: str
 
 
 class PartPackaging(TypedDict, total=True):
@@ -7036,9 +7064,11 @@ class SetupIssue(TypedDict, total=False):
     severity: str
 
 
-class SetupReadiness(TypedDict, total=True):
+class SetupReadiness(TypedDict, total=False):
     etag: str
     missing: list[MissingFact]
+    overloads: list[Overload]
+    parts: dict[str, app__sim_studio__readiness__PartName]
     prepare: list[PatchOperation]
     questions: list[Question]
     revision: int
@@ -7911,7 +7941,7 @@ class SupplyPartDetail(TypedDict, total=True):
     outlook: SupplyOutlook
     packaging: PartPackaging
     parameters: list[SupplyParameter]
-    part: PartName
+    part: app__api__supply_parts_models__PartName
     preferred_connector_id: str | None
     price: PartPrice
     problem: str | None
@@ -8425,6 +8455,40 @@ class TradeMarkIn(TypedDict, total=False):
     eccn: str
 
 
+class TreeChange(TypedDict, total=False):
+    """One change. A net is named as on the board (``+3V3``) or by its rail's id."""
+    element: str | None
+    in_dc_drop: bool | None
+    input_net: str | None
+    kind: str | None
+    net: str | None
+    note: str | None
+    op: str
+    output_net: str | None
+    part: str | None
+    sense_at: str | None
+    source: str
+    type: str | None
+    voltage_v: float | None
+
+
+class TreeEdits(TypedDict, total=True):
+    changes: list[TreeChange]
+
+
+class TreeUpdate(TypedDict, total=False):
+    """What an edit of the tree or its facts left behind."""
+    changed: list[str]
+    etag: str
+    missing: dict[str, int]
+    overloads: list[str]
+    problems: list[str]
+    questions: dict[str, str]
+    refused: dict[str, str]
+    revision: int
+    setup_id: str
+
+
 class UnmatchedChanged(TypedDict, total=True):
     changed: int
 
@@ -8890,8 +8954,8 @@ class WebhookView(TypedDict, total=False):
     url: str
 
 
-class WhatIfRequest(TypedDict, total=True):
-    """JSON Patch on the parent run's frozen setup (part models, targets, settings)."""
+class WhatIfFacts(TypedDict, total=False):
+    facts: list[FactEntry]
     operations: list[dict[str, Any]]
 
 
@@ -9005,6 +9069,21 @@ class app__api__jobs__JobEvent(TypedDict, total=True):
     id: int
     percent: float | None
     stage: str | None
+
+
+class app__api__supply_parts_models__PartName(TypedDict, total=True):
+    first_seen: str | None
+    id: str
+    manufacturer: str
+    mpn: str
+
+
+class app__sim_studio__readiness__PartName(TypedDict, total=False):
+    count: int
+    package: str | None
+    part_number: str | None
+    rail: str | None
+    value: str | None
 
 
 class GeneratedClient:
@@ -10066,6 +10145,24 @@ class GeneratedClient:
             "POST",
             "/api/v1/projects/{project_id}/sim/a0/setups",
             path_params={"project_id": project_id},
+            body=body,
+        )
+
+    def edit_elements(self, project_id: str, setup_id: str, *, body: dict[str, Any] | None = None) -> TreeUpdate:
+        """Add, change and remove elements of the power tree"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/elements",
+            path_params={"project_id": project_id, "setup_id": setup_id},
+            body=body,
+        )
+
+    def enter_facts(self, project_id: str, setup_id: str, *, body: dict[str, Any] | None = None) -> TreeUpdate:
+        """Enter facts of the power tree by key"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/facts",
+            path_params={"project_id": project_id, "setup_id": setup_id},
             body=body,
         )
 
@@ -12379,6 +12476,13 @@ class GeneratedClient:
         return self._request(
             "GET",
             "/api/v1/sim/a0/catalog",
+        )
+
+    def read_fact_guide(self) -> list[GuideTopic]:
+        """Every fact a power tree can hold, with its unit and form"""
+        return self._request(
+            "GET",
+            "/api/v1/sim/a0/facts",
         )
 
     def read_impedance_sites(self, project_id: str, setup_id: str) -> list[dict[str, Any]]:
