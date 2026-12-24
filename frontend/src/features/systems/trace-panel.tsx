@@ -171,12 +171,14 @@ export function TracePanel({ request, patches, trace, error, onSelect, onTrace, 
   const { start } = request;
   const item = start.item ? itemName(start.item, start.at ? undefined : patches) : null;
   const names = trace?.names ?? [];
-  const boards = new Set(trace?.segments.map((s) => s.at)).size;
+  const count = (n: number, one: string) => (n ? [`${n} ${n === 1 ? one : `${one}s`}`] : []);
+  const reached = [...new Map(trace?.segments.map((s) => [s.at, s.source])).values()];
+  const boards = reached.filter((s) => s.commit).length;
   const pins = trace?.segments.reduce((n, s) => n + s.pins.length, 0) ?? 0;
   return (
     <section aria-label="Trace">
       <Head type="net" name={names[0] ?? (start.net && spelt(start.net)) ?? item ?? `${start.conn}.${start.pin}`}
-        note={trace ? `${boards} ${boards === 1 ? "board" : "boards"}, ${pins} ${pins === 1 ? "pin" : "pins"}` : undefined}
+        note={trace ? [...count(boards, "board"), ...count(reached.length - boards, "device"), ...count(pins, "pin")].join(", ") : undefined}
         action={<Button variant="ghost" size="icon-sm" title="Close (Esc)" aria-label="Close trace" onClick={onClose}><X /></Button>} />
       {names.length > 1 || (item && names.length) ? (
         <Section>

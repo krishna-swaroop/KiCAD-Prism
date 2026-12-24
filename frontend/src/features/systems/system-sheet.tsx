@@ -467,7 +467,8 @@ export function SystemSheet(props: SystemSheetProps) {
       {menu ? (
         <DropdownMenu open onOpenChange={(open) => { if (!open) setMenu(null); }}>
           <DropdownMenuTrigger asChild><span data-overlay className="absolute size-0" style={{ left: menu.x, top: menu.y }} /></DropdownMenuTrigger>
-          <DropdownMenuContent align="start">
+          {/* A press in it reaches the sheet through React, though it is drawn elsewhere. */}
+          <DropdownMenuContent data-overlay align="start">
             {menuActions(menu.id, props, setExporting).map((a) => (
               <DropdownMenuItem key={a.label} variant={a.destructive ? "destructive" : "default"} onSelect={a.run}>{a.label}</DropdownMenuItem>
             ))}

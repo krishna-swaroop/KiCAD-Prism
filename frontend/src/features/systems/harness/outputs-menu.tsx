@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
+import { WIDE } from "./harness-bar";
 import { downloadHarnessOutput, type FormboardPaper, type HarnessOutput, type LabelKind } from "../api";
 
 const FILES: { file: HarnessOutput; name: string; kind: string }[] = [
@@ -52,7 +53,7 @@ export function OutputsMenu({ harness, source, toScale = false }: { harness: str
     <>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button size="sm" variant="outline" title="Download" disabled={busy}>{busy ? <Loader2 className="animate-spin" /> : <Download />} <span className="max-[1400px]:sr-only">Download</span> <ChevronDown /></Button>
+        <Button size="sm" variant="outline" title="Download" disabled={busy}>{busy ? <Loader2 className="animate-spin" /> : <Download />} <span className={WIDE}>Download</span> <ChevronDown /></Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         {revision !== null ? group(`Revision ${revision}`, revision) : null}
