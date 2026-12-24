@@ -99,10 +99,12 @@ TOOL_ORDER = [
     "pi_list_runs",
     "pi_power_tree",
     "pi_results",
-    "pi_readiness",
     "pi_signoff",
     "pi_findings",
     "pi_finding",
+    "pi_power_candidates",
+    "pi_readiness",
+    "pi_fact_guide",
     "sync_project",
     "start_release_build",
     "request_release_approval",
@@ -123,11 +125,12 @@ TOOL_ORDER = [
     "request_catalog_approval",
     "watch_component",
     "refresh_component_supply",
-    "pi_update_power_tree",
     "pi_run",
     "pi_what_if",
-    "pi_set_fact",
     "pi_try_capacitors",
+    "pi_create_setup",
+    "pi_edit_power_tree",
+    "pi_set_facts",
 ]
 
 #: The one place the client-visible tool order is written down: a change to it

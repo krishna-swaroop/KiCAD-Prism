@@ -1,6 +1,6 @@
 """Power integrity tools: the setup's power tree with its facts, runs of its
-analyses, their results, and what-ifs (p1 tooling design §7). Readiness, facts,
-sign-off and findings are in ``tools_pi_signoff``.
+analyses, their results, and what-ifs (p1 tooling design §7). Making and filling
+in a tree is in ``tools_pi_setup``; sign-off and findings in ``tools_pi_signoff``.
 
 Each tool is one call (or a short sequence) over the Simulation Studio's own
 ``/api/v1`` routes with the caller's token. Results cite the project's PI
@@ -27,16 +27,6 @@ _RESULT = "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/result"
 _PROJECT_ID = {"type": "string", "minLength": 1}
 _SETUP_ID = {"type": "string", "minLength": 1}
 _RUN_ID = {"type": "string", "minLength": 1, "description": "From pi_run."}
-_OPERATIONS = {
-    "type": "array",
-    "minItems": 1,
-    "maxItems": 500,
-    "items": {"type": "object"},
-    "description": (
-        'RFC 6902 ops on the setup, e.g. {"op":"replace","path":"/components/main:C12/model/ac/capacitance_f",'
-        '"value":2.2e-6}.'
-    ),
-}
 #: Parts listed per load in a result, the ones whose removal costs the most first.
 MAX_PARTS = 15
 #: Runs in one ``pi_list_runs`` page (the route lists a project's newest 50).
@@ -61,6 +51,18 @@ def _ok(status: int, raw: bytes) -> tuple[Any, dict[str, Any] | None]:
 
 def _etag(setup_id: str, revision: Any) -> str:
     return f'"simsetup:{setup_id}:{int(revision)}"'
+
+
+def fact_entries(facts: dict[str, Any], said: dict[str, Any]) -> list[dict[str, Any]]:
+    """The entries the facts route takes, from values by key; an object may carry a ``source`` and ``note`` of its own."""
+
+    entries = []
+    for key, value in facts.items():
+        own = {name: value[name] for name in ("source", "note") if name in value} if isinstance(value, dict) else {}
+        if own:
+            value = {name: item for name, item in value.items() if name not in own}
+        entries.append({"key": key, **said, **own, **({"accept": True} if value == "accept" else {"value": value})})
+    return entries
 
 
 # ---------------------------------------------------------------- reads
@@ -107,7 +109,7 @@ register(
         title="List a project's PI setups",
         description=(
             "A project's Simulation Studio setups: id, name, revision, and each one's newest run and its status. "
-            "Start here for the setup_id that pi_power_tree and pi_run need."
+            "Start here for the setup_id the other tools need; pi_create_setup makes one."
         ),
         input_schema=_object({"project_id": _PROJECT_ID}, ("project_id",)),
         route=("get", _SETUPS),
@@ -158,62 +160,19 @@ def readable(node: Any, name: str = "") -> Any:
     return f"{node:.4g}" if isinstance(node, float) and 0 < abs(node) < 1e-2 else node
 
 
-def _source(provenance: dict[str, Any], prefix: str) -> str | None:
-    """Where an element's values came from, one word per fact: ``current_a:assumed step:datasheet``."""
-
-    found = [f"{key[len(prefix):]}:{item.get('source')}" for key, item in sorted(provenance.items()) if key.startswith(prefix)]
-    return " ".join(found) or None
-
-
-def _present_tree(arguments: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
-    """Every fact of the power tree with where it came from: elements, limits, part facts and models, cooling, library, analyses."""
-
-    record = result.get("structuredContent")
-    if result.get("isError") or not isinstance(record, dict) or "setup" not in record:
-        return result
-    setup = record["setup"]
-    provenance = setup.get("provenance") or {}
-
-    def rows(collection: str, *fields: str) -> list[dict[str, Any]]:
-        return [{**{key: item.get(key) for key in fields}, "sources": _source(provenance, f"{collection}/{item.get('id')}/")}
-                for item in setup.get(collection) or []]
-
-    shaped: dict[str, Any] = {
-        "setup_id": record.get("setup_id"),
-        "revision": record.get("revision"),
-        "rails": rows("rails", "id", "net", "voltage_v", "tolerance_pct", "limits"),
-        "sources": rows("sources", "id", "rail", "component", "sense_terminal"),
-        "loads": rows("loads", "id", "rail", "component", "current_a", "step"),
-        "converters": rows("converters", "id", "component", "input_rail", "output_source", "kind", "efficiency", "quiescent_current_a", "max_output_current_a", "switching_hz", "max_loop_inductance_h", "output_inductance_h", "control_bandwidth_hz", "input_step"),
-        "parts": [
-            {"component": ref, "source": item.get("source"), "ac": (item.get("model") or {}).get("ac"),
-             "derating": (item.get("model") or {}).get("derating")}
-            for ref, item in (setup.get("components") or {}).items()
-            if (item.get("model") or {}).get("ac")
-        ],
-        "part_facts": [{"component": ref, **facts, "sources": _source(provenance, f"part_facts/{ref}/")}
-                       for ref, facts in (setup.get("part_facts") or {}).items()],
-        "limits": setup.get("limits"),
-        "thermal_environment": setup.get("thermal_environment"),
-        "library": setup.get("library"),
-        "targets": setup.get("targets"),
-        "stimuli": setup.get("stimuli"),
-        "analyses": setup.get("analyses") or [],
-    }
-    if link := _link(str(arguments["project_id"]), "setup"):
-        shaped["link"] = link
-    return invoke.success_result(readable({key: value for key, value in shaped.items() if value is not None}))
-
-
 register(
     Tool(
         name="pi_power_tree",
         title="Read a power tree",
         description=(
-            "A setup's power tree with every fact and its source: rails, loads, steps, converters, part models and ratings, "
-            "limits, cooling, library, analyses. Gives the revision writes need; pi_readiness lists what is missing."
+            "A setup's power tree: rails, sources, converters, loads, and every fact with its source, keyed as pi_set_facts takes it. "
+            "pi_readiness lists what is missing."
         ),
-        input_schema=_object({"project_id": _PROJECT_ID, "setup_id": _SETUP_ID}, ("project_id", "setup_id")),
+        input_schema=_object(
+            {"project_id": _PROJECT_ID, "setup_id": _SETUP_ID,
+             "under": {"type": "string", "minLength": 1, "description": "Only facts with this key prefix, such as loads/."}},
+            ("project_id", "setup_id"),
+        ),
         route=("get", _SETUP),
         args=lambda arguments: ({"project_id": arguments["project_id"], "setup_id": arguments["setup_id"]}, {}),
         annotations=dict(READ_ONLY_ANNOTATIONS),
@@ -354,44 +313,6 @@ register(
 # --------------------------------------------------------------- writes
 
 
-async def pi_update_power_tree(app: Any, arguments: dict[str, Any], authorization: str, request: RouteRequest) -> dict[str, Any]:
-    """JSON Patch on the setup at the revision the caller read."""
-
-    path = _path(_SETUP, project_id=str(arguments["project_id"]), setup_id=str(arguments["setup_id"]))
-    status, raw = await request(app, "patch", path, "", authorization, arguments["operations"],
-                                if_match=_etag(str(arguments["setup_id"]), arguments["revision"]))
-    record, failed = _ok(status, raw)
-    if failed:
-        return failed
-    return invoke.success_result({"setup_id": record["setup_id"], "revision": record["revision"]})
-
-
-register(
-    Tool(
-        name="pi_update_power_tree",
-        title="Change a power tree",
-        description=(
-            "Apply a JSON Patch to a setup at `revision` (from pi_power_tree): elements, part models, targets, settings. "
-            "For one fact with its source use pi_set_fact. Refused if a newer revision exists."
-        ),
-        input_schema=_object(
-            {
-                "project_id": _PROJECT_ID,
-                "setup_id": _SETUP_ID,
-                "revision": {"type": "integer", "minimum": 1, "description": "From pi_power_tree."},
-                "operations": _OPERATIONS,
-            },
-            ("project_id", "setup_id", "revision", "operations"),
-        ),
-        route=("patch", _SETUP),
-        args=lambda arguments: ({"project_id": arguments["project_id"], "setup_id": arguments["setup_id"]}, {}),
-        execute=pi_update_power_tree,
-        annotations=write_annotations(),
-        action="design",
-    )
-)
-
-
 async def pi_run(app: Any, arguments: dict[str, Any], authorization: str, request: RouteRequest) -> dict[str, Any]:
     """Queue one analysis, or everything that is ready and has no current result."""
 
@@ -457,16 +378,16 @@ register(
         name="pi_what_if",
         title="Try a change on a PI run",
         description=(
-            "Re-queue a finished impedance or decoupling run with a JSON Patch on its frozen setup (swap or remove "
-            "parts, change targets); the saved tree is unchanged. Returns the new run id."
+            "Run a finished impedance or decoupling run again with other facts, such as a part's model or a load's step; the saved tree is "
+            "unchanged. Returns the new run id. pi_try_capacitors swaps parts."
         ),
         input_schema=_object(
-            {"project_id": _PROJECT_ID, "run_id": _RUN_ID, "operations": _OPERATIONS},
-            ("project_id", "run_id", "operations"),
+            {"project_id": _PROJECT_ID, "run_id": _RUN_ID, "facts": {"type": "object", "minProperties": 1, "description": "As pi_set_facts takes them."}},
+            ("project_id", "run_id", "facts"),
         ),
         route=("post", "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/what-if"),
         args=lambda arguments: (
-            {"project_id": arguments["project_id"], "run_id": arguments["run_id"]}, {}, {"operations": arguments["operations"]},
+            {"project_id": arguments["project_id"], "run_id": arguments["run_id"]}, {}, {"facts": fact_entries(arguments["facts"], {})},
         ),
         annotations=write_annotations(),
         action="design",
@@ -475,6 +396,5 @@ register(
 
 
 # Presenters bind to tools already registered.
-presenter("pi_power_tree")(_present_tree)
 presenter("pi_results")(_present_results)
 presenter("pi_what_if")(_present_what_if)

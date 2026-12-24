@@ -273,8 +273,11 @@ class BoardLimits(Strict):
     board_c: Optional[float] = None
 
 
+FactSource = Literal["user", "datasheet", "measurement", "vendor-tool", "project", "assumed"]
+
+
 class Provenance(Strict):
-    source: Literal["user", "datasheet", "measurement", "vendor-tool", "project", "assumed"]
+    source: FactSource
     note: Optional[str] = None
 
 
@@ -433,6 +436,8 @@ class DraftSetupRequest(Strict):
     kind: Slug
     name: Annotated[str, Field(min_length=1, max_length=200)]
     commit: Optional[CommitSha] = None
+    #: What the power tree starts from: what the netlist proposes, or nothing. Absent: the rails alone.
+    seed: Optional[Literal["inferred", "blank"]] = None
 
 
 class JsonPatchOperation(Strict):
@@ -458,4 +463,4 @@ class FieldRunRequest(Strict):
 class WhatIfRequest(Strict):
     """JSON Patch on the parent run's frozen setup (part models, targets, settings)."""
 
-    operations: Annotated[list[JsonPatchOperation], Field(min_length=1, max_length=500)]
+    operations: Annotated[list[JsonPatchOperation], Field(max_length=500)] = Field(default_factory=list)

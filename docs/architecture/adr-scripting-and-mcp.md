@@ -415,16 +415,17 @@ The tools live in `backend/app/services/mcp/tools_supply.py`.
 
 ## 14. Power integrity: the power tree, its checks and what-ifs
 
-The PI tools sit on the Simulation Studio routes and answer only while it is on. An agent reads and edits the power tree's PI fields (part AC models, derating, targets), runs the impedance checks, and reads verdicts and findings. It never sees the curves: a result is the worst margin per load, the parts whose removal costs most, modes, couplings and findings (p1 tooling design §7).
+The PI tools sit on the Simulation Studio routes and answer only while it is on. An agent makes the power tree, fills in its facts, runs the checks, and reads verdicts and findings. It never sees the curves: a result is the worst margin per load, the parts whose removal costs most, modes, couplings and findings (p1 tooling design §7).
 
 ### 14.1 Decisions
 
 | # | Decision |
 | --- | --- |
-| D36 | **Edits are JSON Patch at a revision.** `pi_update_power_tree` patches the setup with `If-Match` from the revision the agent read, so it never overwrites a person's newer edit. |
-| D37 | **A what-if never changes the saved tree.** `pi_what_if` queues a child run on the parent's frozen setup with the patch applied. Keeping a change is a `pi_update_power_tree` call. |
+| D36 | **Edits name parts, nets and facts, never JSON paths.** `pi_edit_power_tree` takes a line per change (`add load U7 +3V3`) and `pi_set_facts` a map of values by fact key. The setup's `elements` and `facts` routes find the pads, apply the whole call or none of it to the newest revision, and answer with what is left to do. Both replace the JSON Patch tool, whose paths counted list positions an agent had to read the whole setup for. |
+| D37 | **A what-if never changes the saved tree.** `pi_what_if` queues a child run on the parent's frozen setup with other facts, given as `pi_set_facts` takes them. Keeping a change is a `pi_set_facts` call. |
 | D38 | **No field images yet.** Board views of the plane voltage stay in the workspace until a render route can return them (`pi_view` waits for it). |
-| D39 | **A fact is entered with its source.** `pi_set_fact` fills in the patch the readiness report offers, so an agent's fact passes the page's validation and carries provenance; a guess is `assumed` and the sign-off report lists it. |
+| D39 | **A fact is entered with its source.** `pi_set_facts` requires one, for the call or on a value, so an agent's fact passes the page's validation and carries provenance; a guess is `assumed` and the sign-off report lists it. |
+| D41 | **What repeats is written once.** Filling in a tree takes many calls, so `pi_readiness` and `pi_power_tree` print one row per set of values with every id that shares it, a key may name several ids (`loads/u7,u8/step`), and an edit answers only with new ids, the state of the questions and the count still missing. |
 
 ### 14.2 Tools
 
@@ -432,19 +433,22 @@ The PI tools sit on the Simulation Studio routes and answer only while it is on.
 | --- | --- | --- |
 | `pi_list_setups` | read | `GET /projects/{id}/sim/a0/setups` and `GET /projects/{id}/sim/a0/runs`: each setup with its newest run |
 | `pi_list_runs` | read | `GET /projects/{id}/sim/a0/runs`, filtered and paged |
-| `pi_power_tree` | read | `GET /projects/{id}/sim/a0/setups/{setup}`, shaped to every fact and its source |
+| `pi_power_tree` | read | `GET /projects/{id}/sim/a0/setups/{setup}`, shaped to the elements and every fact by key (D41) |
 | `pi_results` | read | `GET /projects/{id}/sim/a0/runs/{run}/result`, shaped per kind to verdicts and worst values, without curves |
-| `pi_readiness` | read | `GET /projects/{id}/sim/a0/setups/{setup}/readiness` |
+| `pi_power_candidates` | read | `GET /projects/{id}/sim/a0/power-tree` |
+| `pi_readiness` | read | `GET /projects/{id}/sim/a0/setups/{setup}/readiness`, like gaps in one row (D41) |
+| `pi_fact_guide` | read | `GET /sim/a0/facts` |
 | `pi_signoff` | read | `GET /projects/{id}/sim/a0/setups/{setup}/signoff` |
 | `pi_findings` | read | the sign-off route, findings filtered by rail, check, load and severity |
 | `pi_finding` | read | the sign-off route, then `GET /projects/{id}/sim/a0/runs/{run}/result` for the evidence |
-| `pi_update_power_tree` | write, `design` | `PATCH /projects/{id}/sim/a0/setups/{setup}` with `If-Match` (D36) |
+| `pi_create_setup` | write, `design` | `POST /projects/{id}/sim/a0/setups` with a `seed`, then its readiness and layout notes |
+| `pi_edit_power_tree` | write, `design` | `POST /projects/{id}/sim/a0/setups/{setup}/elements` (D36) |
 | `pi_run` | write, `design` | `GET .../setups/{setup}`, then `POST .../setups/{setup}/submit` for one analysis or `POST .../setups/{setup}/run-all` |
 | `pi_what_if` | write, `design` | `POST /projects/{id}/sim/a0/runs/{run}/what-if` (D37) |
-| `pi_set_fact` | write, `design` | the readiness route, then `PATCH /projects/{id}/sim/a0/setups/{setup}` with the patch it offers (D36, D39) |
+| `pi_set_facts` | write, `design` | `POST /projects/{id}/sim/a0/setups/{setup}/facts` (D36, D39) |
 | `pi_try_capacitors` | write, `design` | the what-if route with `settings.changes` on a decoupling run, then its result (D37) |
 
-The tools live in `backend/app/services/mcp/tools_pi.py` and `tools_pi_signoff.py`.
+The tools live in `backend/app/services/mcp/tools_pi.py`, `tools_pi_setup.py` and `tools_pi_signoff.py`.
 
 ## 15. Importing repositories: the dialog's flow, for an agent
 

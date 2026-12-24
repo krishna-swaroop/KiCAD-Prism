@@ -105,9 +105,11 @@ These tools change nothing in Prism.
 | `find_part_alternatives` | parts distributors list as alternatives to a component's main part, closest first, and the alternates already approved |
 | `pi_list_setups` | a project's Simulation Studio setups, each with its id, revision and newest run and status. It needs Simulation Studio. |
 | `pi_list_runs` | a project's newest 50 simulation runs, filtered by setup or status, 25 to a page (`limit`, then the `cursor` in the `more:` line). It needs Simulation Studio. |
-| `pi_power_tree` | a power tree with every fact and where it came from: rails, loads with their current steps, converters, part models and ratings, limits, cooling, the capacitor library and the analyses, and the revision to edit it at. It needs Simulation Studio. |
+| `pi_power_tree` | a power tree: its rails, sources, converters and loads, then every fact with where it came from, under the key `pi_set_facts` takes. Parts with the same values share a row, and `under` reads one kind of fact. It needs Simulation Studio. |
 | `pi_results` | a finished run of any analysis (DC drop, impedance, decoupling, droop, thermal): the verdict and worst margin per load or part and what decides them. It returns no curves. |
-| `pi_readiness` | which questions a power tree can answer, and every missing fact with its key and the values `pi_set_fact` takes |
+| `pi_power_candidates` | what a project's board offers a power tree: its power nets, its regulators with their input and output, the connectors that feed a rail, and the parts that draw from each net |
+| `pi_readiness` | which questions a power tree can answer, and every missing fact: its key, the value `pi_set_facts` takes, what it is for and which elements lack it. Filter by question, by need or by key. |
+| `pi_fact_guide` | what each fact means, its unit and an example, by topic: ratings, models, cooling, phases over time, the capacitor library and analysis settings |
 | `pi_signoff` | the sign-off report: per rail, part and question whether it passes, fails, isn't judged, hasn't run or is out of date, with the worst margin, and the assumptions the verdict rests on |
 | `pi_findings` | the findings of the latest run of every analysis in a setup, worst first, for one rail, check, load or severity if you choose |
 | `pi_finding` | one finding in full: where it is, the value against its limit, fixes, assumptions, and what the run measured there |
@@ -140,10 +142,11 @@ To check a revision before a release, an assistant calls `run_design_checks` and
 | `resolve_comment` | changes nothing: returns the Prism page where you resolve the thread yourself | `comments:write` |
 | `watch_component` | puts a component's main part on watch, in the packaging you choose, so Prism reads its stock and price on a schedule. Watching again changes only the packaging. | `supply:write` |
 | `refresh_component_supply` | reads a component's main part from its distributors now. It needs a supply role (designer, QA or administrator), and runs once every 15 minutes per person and part. | `supply:write` |
-| `pi_update_power_tree` | changes a power tree (an element, a part's model, a target, a setting) with a JSON Patch at the revision it read. It is refused if someone saved a newer revision. | `design:write` |
+| `pi_create_setup` | creates a setup with the power tree read from the netlist, or an empty one, and lists what the netlist left unsettled | `design:write` |
+| `pi_edit_power_tree` | adds, changes and removes rails, sources, converters and loads by part and net, one change per line. Prism finds the pads. | `design:write` |
 | `pi_run` | runs one analysis, or without a name every one that is ready and has no current result; lists what it skipped and the facts it lacks | `design:write` |
-| `pi_what_if` | runs a finished impedance or decoupling run again with a change applied, such as a part removed or swapped. The saved power tree doesn't change. | `design:write` |
-| `pi_set_fact` | enters or changes one fact on the power tree and records where it came from | `design:write` |
+| `pi_what_if` | runs a finished impedance or decoupling run again with other facts, such as a part's model or a load's current step. The saved power tree doesn't change. | `design:write` |
+| `pi_set_facts` | enters, changes or removes facts by key, many at once, and records where each came from | `design:write` |
 | `pi_try_capacitors` | scores capacitor changes against a finished decoupling run and returns the score before and after. The saved power tree doesn't change. | `design:write` |
 
 `resolve_comment`, `request_release_approval` and `request_catalog_approval` hand the step back to you as a link. Your client opens it, and you act in Prism.
@@ -153,6 +156,17 @@ To check a revision before a release, an assistant calls `run_design_checks` and
 With the catalog tools an assistant can take a new part from an empty record to QA Review: create it, fill its fields, check and attach a symbol and footprint (or reuse a stored footprint), attach a STEP model, validate, and move it to QA Review. Prism doesn't make the files. The assistant brings them, and Prism checks and stores them. Prism embeds an attached 3D model in the footprint it serves.
 
 A corrected file attached later adds a representation. The assistant then replaces the old one with `update_catalog_representation` and `remove_catalog_representation`. Approving the part stays with a QA reviewer.
+
+### Set up a power tree
+
+With the PI tools an assistant can take a board from its netlist to a signed-off power tree:
+
+1. `pi_create_setup` reads the rails, supplies and loads from the netlist and says what it couldn't settle.
+2. `pi_power_candidates` and `pi_edit_power_tree` settle the rest. A change is one line, such as `add load U7 +3V3`, `add converter U5 +12V +3V3 switching sense=R12` or `remove load:j5-3v3`. If one line is wrong, none is applied.
+3. `pi_readiness` lists the missing facts. The assistant finds each value and enters it with `pi_set_facts` under the same key: `{"loads/u7-3v3": {"current_a": 0.4, "step": {"amplitude_a": 0.2, "rise_time_s": 5e-9}}}`. A key can name several elements, as in `part_facts/C1,C2/max_voltage_v`.
+4. `pi_run` runs every analysis that is ready, and `pi_signoff` and `pi_findings` give the verdict.
+
+Every fact has a source: the user, a datasheet, a measurement, a vendor tool, the project, or `assumed` for a guess. The sign-off report lists every assumed value, so you can see what a verdict rests on.
 
 Every write tool takes an optional `idempotencyKey`. A client that retries a write with the same key gets the first result back, not a second comment.
 

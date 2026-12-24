@@ -14,13 +14,15 @@ from pydantic import ValidationError
 
 from app.core import errors, preconditions
 from app.services.design_bundle.errors import DesignDataFailed, DesignDataPending
-from app.sim_studio import derivation, drafting, part_bodies, power_tree, readiness, validation
+from app.sim_studio import derivation, drafting, fact_edit, part_bodies, power_tree, readiness, tree_edit, validation
 from app.sim_studio.board_facts import BoardFacts, from_semantic_index
 from app.sim_studio.json_patch import PatchError, apply_patch
 from app.sim_studio.models import DraftSetupRequest, SimSetup
-from app.sim_studio.readiness import SetupReadiness
+from app.sim_studio.fact_edit import FactEntry
+from app.sim_studio.readiness import SetupReadiness, TreeUpdate
 from app.sim_studio.run_store import RunStore, public as public_run
 from app.sim_studio.store import ETAG_KIND, LayoutStore, SetupStore
+from app.sim_studio.tree_edit import TreeChange
 
 if TYPE_CHECKING:
     from app.services.design_bundle.reader import OpenedRevision
@@ -247,11 +249,17 @@ class SimStudioService:
         if request.kind not in drafting.AVAILABLE_KINDS:
             raise errors.Invalid(f"{request.kind!r} cannot be set up yet.", code="sim_kind_unavailable")
         facts = self._facts(project, request.commit)
-        document = parse_setup(drafting.draft(request.kind, request.name, facts)).document()
+        drafted = drafting.draft(request.kind, request.name, facts, request.seed)
+        if request.seed == "inferred":
+            drafted = derivation.derive(drafted, facts)
+        document = parse_setup(drafted).document()
         row = self.store.create(
             project_id=str(project.id), kind=request.kind, name=request.name, source_commit=request.commit,
             project_path=project_path, document=document, created_by=actor,
         )
+        if request.seed == "inferred" and (notes := self.power_tree(project, request.commit)["notes"]):
+            # What the netlist could not settle: the canvas shows it, whoever made the setup.
+            self.layouts.write(row["setup_id"], {"version": 1, "positions": {}, "pending": [], "notes": notes})
         return record(row)
 
     def _board(self, project: Any, setup_id: str) -> BoardFacts | None:
@@ -271,7 +279,7 @@ class SimStudioService:
         board = self._board(project, setup_id)
 
         def derived(current: dict[str, Any]) -> dict[str, Any]:
-            document = parse_setup(change(current)).document()
+            document = parse_setup(fact_edit.forget_replaced_models(current, change(current))).document()
             return document if board is None else parse_setup(derivation.derive(document, board)).document()
 
         return record(self.store.update(str(project.id), setup_id, expected_revision=expected_revision, change=derived))
@@ -292,6 +300,43 @@ class SimStudioService:
                 raise InvalidSetup(f"The patch does not apply: {exc}", code="sim_setup_patch_failed") from exc
 
         return self._save(project, setup_id, expected_revision, change)
+
+    def edit_tree(self, project: Any, setup_id: str, expected_revision: Optional[int], changes: list[TreeChange]) -> TreeUpdate:
+        """Add, change and remove elements by part and net; all of the changes or none."""
+
+        board = self._facts(project, self.store.read(str(project.id), setup_id).get("source_commit"))
+        touched: list[str] = []
+
+        def change(current: dict[str, Any]) -> dict[str, Any]:
+            document, touched[:] = tree_edit.apply(current, changes, board)
+            return document
+
+        self._save(project, setup_id, expected_revision, change)
+        return self._updated(project, setup_id, touched)
+
+    def enter_facts(self, project: Any, setup_id: str, expected_revision: Optional[int], entries: list[FactEntry]) -> TreeUpdate:
+        """Enter facts by key with where they came from; all of them or none."""
+
+        commit = self.store.read(str(project.id), setup_id).get("source_commit")
+        board, inferred = self._facts(project, commit), self.power_tree(project, commit)
+        written: list[str] = []
+
+        def change(current: dict[str, Any]) -> dict[str, Any]:
+            document, written[:] = fact_edit.apply(current, entries, readiness.read(current, board, inferred), board)
+            return document
+
+        self._save(project, setup_id, expected_revision, change)
+        return self._updated(project, setup_id, written)
+
+    def _updated(self, project: Any, setup_id: str, changed: list[str]) -> TreeUpdate:
+        """What an edit left: the questions it opened, and what is wrong with the tree now."""
+
+        report = self.readiness(project, setup_id)
+        problems = {item.message: None for question in report.questions for item in question.problems}
+        return TreeUpdate(
+            setup_id=setup_id, revision=report.revision, etag=report.etag, changed=changed,
+            questions={item.question: item.status for item in report.questions}, missing=len(report.missing), problems=list(problems),
+        )
 
     def power_tree(self, project: Any, commit: Optional[str]) -> dict[str, Any]:
         """The power tree Prism infers from the netlist, as setup fragments plus notes,
@@ -343,6 +388,18 @@ class SimStudioService:
         from app.sim_studio import runs
 
         return runs.submit_child(project, run_id, variant, actor, self._facts, runs=self.runs)
+
+    def submit_what_if(self, project: Any, run_id: str, operations: list[dict[str, Any]], entries: list[FactEntry], actor: str) -> dict[str, Any]:
+        """The run again with ``operations``, then ``entries``, on the setup it froze."""
+
+        if entries:
+            row = self.runs.read(run_id, str(project.id))
+            commit = row.get("source_commit")
+            board, frozen = self._facts(project, commit), row["setup_document"]
+            patched = apply_patch(frozen, operations)
+            changed, _ = fact_edit.apply(patched, entries, readiness.read(patched, board, self.power_tree(project, commit)), board)
+            operations = fact_edit.patch_between(frozen, parse_setup(changed).document())
+        return self.submit_child(project, run_id, {"what_if": operations}, actor)
 
     def list_children(self, project_id: str, run_id: str) -> list[dict[str, Any]]:
         self.runs.read(run_id, project_id)

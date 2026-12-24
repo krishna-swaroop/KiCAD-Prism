@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import copy
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.sim_studio.board_facts import BoardFacts, split_ref
 from app.sim_studio.models import CatalogEntry
+
+if TYPE_CHECKING:
+    from app.sim_studio.power_tree import Draft
 
 CATALOG: tuple[CatalogEntry, ...] = (
     CatalogEntry(
@@ -96,16 +100,32 @@ def inferred_rails(facts: BoardFacts) -> list[dict[str, Any]]:
     return rails
 
 
-def draft(kind: str, name: str, facts: BoardFacts) -> dict[str, Any]:
-    """A first setup for ``kind``: everything Prism can propose, nothing it cannot."""
+def draft(kind: str, name: str, facts: BoardFacts, seed: str | None = None) -> dict[str, Any]:
+    """A first setup for ``kind``: everything Prism can propose, nothing it cannot.
+
+    ``seed`` picks its tree: ``inferred`` takes all the netlist proposes,
+    ``blank`` nothing, and without one the rails alone.
+    """
 
     if kind != "dc-drop":
         raise ValueError(f"No setup flow for {kind!r} yet")
     from app.sim_studio.power_tree import infer
 
-    rails = inferred_rails(facts)
     # What the project states about its parts holds whatever tree the user builds.
     inferred = infer(facts)
+    document = _document(name, facts, inferred_rails(facts) if seed is None else [], inferred)
+    if seed is None:
+        return document
+    document["analyses"][0]["settings"] = {"mesh": {"adaptive": True}}
+    if seed == "blank":
+        return document
+    for collection in ("rails", "terminals", "sources", "loads", "converters", "provenance"):
+        document[collection] = copy.deepcopy(getattr(inferred, collection))
+    document["analyses"][0]["rails"] = list(inferred.analysis_rails)
+    return document
+
+
+def _document(name: str, facts: BoardFacts, rails: list[dict[str, Any]], inferred: Draft) -> dict[str, Any]:
     return {
         "schema": "prism.sim.setup",
         "version": "a0",

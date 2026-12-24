@@ -74,6 +74,20 @@ class SetupReadiness(Strict):
 Key = tuple[str, str]
 
 
+class TreeUpdate(Strict):
+    """What an edit of the tree or its facts left behind."""
+
+    setup_id: str
+    revision: int
+    etag: str
+    #: The elements (``load:u7``) or facts (``loads/u7/step``) it wrote or removed.
+    changed: list[str]
+    questions: dict[QuestionId, Status]
+    #: How many facts are still missing.
+    missing: int
+    problems: list[str]
+
+
 class _Ledger:
     """What each question's subjects lack."""
 

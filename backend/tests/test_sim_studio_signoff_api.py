@@ -17,7 +17,7 @@ from app.services.workspace_schema_migrations import WORKSPACE_LEDGER
 from app.sim_studio import board_source, runs as runs_module, service as sim_service
 from app.sim_studio.run_store import RunStore
 from app.sim_studio.service import SimStudioService
-from app.sim_studio.store import SetupStore
+from app.sim_studio.store import LayoutStore, SetupStore
 from support.asgi import request as _request
 from support.postgres import requires_scratch_postgres, scratch_schema, seed_project, seed_repository
 from test_sim_studio_api import OTHER_SETUPS, PROJECT, SETUPS, _app, _visible
@@ -39,7 +39,8 @@ class SignoffBench(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.setups, self.runs = SetupStore(scratch.connection), RunStore(scratch.connection)
         self.board = small_board()
-        self.service = SimStudioService(self.setups, facts=lambda project, commit: self.board, runs=self.runs)
+        self.service = SimStudioService(self.setups, facts=lambda project, commit: self.board, runs=self.runs,
+                                        layouts=LayoutStore(scratch.connection))
         self.version: tuple[str | None, str | None] = (HEAD, "copper")
         self.board_state = board_source.BoardState("ready", cross_check="passed")
         self.queued: list[str] = []

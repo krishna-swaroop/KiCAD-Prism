@@ -7,8 +7,10 @@ import json
 import unittest
 from typing import Any
 from unittest import mock
+from urllib.parse import urlencode
 
 from app.services.mcp import registry, tools, tools_pi, tools_pi_signoff  # noqa: F401 - registers the tools
+from app.services.mcp.tools_pi_setup import edit_line
 from support.asgi import request as _request
 from support.postgres import requires_scratch_postgres
 from test_sim_studio_api import PROJECT, _app
@@ -18,7 +20,7 @@ from test_sim_studio_signoff_api import SignoffBench
 
 @requires_scratch_postgres("PI agent tool tests")
 class PiToolsTest(SignoffBench):
-    def call_tool(self, name: str, user: str = "designer", **arguments: Any) -> dict[str, Any]:
+    def call_tool(self, name: str, /, user: str = "designer", **arguments: Any) -> dict[str, Any]:
         """The structured answer (or the refusal's text) of a tool called as ``user``."""
 
         async def route(app: Any, method: str, path: str, query: str, authorization: str, body: Any, *, if_match: str | None = None) -> tuple[int, bytes]:
@@ -35,45 +37,111 @@ class PiToolsTest(SignoffBench):
         else:
             parts = tool.args(arguments)
             path = tool.route[1].format(**parts[0])
-            status, raw = asyncio.run(route(None, tool.route[0], path, "", "Bearer t", parts[2] if len(parts) > 2 else None))
+            query = urlencode({key: value for key, value in parts[1].items() if value is not None})
+            status, raw = asyncio.run(route(None, tool.route[0], path, query, "Bearer t", parts[2] if len(parts) > 2 else None))
             body = json.loads(raw)
             result = {"structuredContent": body if isinstance(body, dict) else {"result": body}, "isError": status >= 300, "content": [{"type": "text", "text": raw.decode()}]}
-            result = {"pi_readiness": tools_pi_signoff._present_readiness, "pi_signoff": tools_pi_signoff._present_signoff}[name](arguments, result)
+            if name == "pi_signoff":
+                result = tools_pi_signoff._present_signoff(arguments, result)
         if result.get("isError"):
             return {"error": result["content"][0]["text"]}
+        self.text = registry.present(tool, arguments, result)["content"][0]["text"]
         return result["structuredContent"]
 
     def setup(self) -> dict[str, Any]:
         return self.setups.read(PROJECT.id, self.setup_id)["document"]
 
-    def test_readiness_names_a_fact_and_set_fact_enters_it(self) -> None:
-        self.edit({"op": "remove", "path": "/loads/0/step"})
-        report = self.call_tool("pi_readiness", user="viewer", setup_id=self.setup_id, question="droop")
-        item = next(item for item in report["missing"] if item["key"] == "loads/u1/step")
-        self.assertIn("amplitude_a[A]", item["values"])
-        short = self.call_tool("pi_set_fact", setup_id=self.setup_id, key="loads/u1/step", values={"amplitude_a": 0.2}, source="datasheet")
-        self.assertIn("rise_time_s", short["error"])
-        wrong = self.call_tool("pi_set_fact", setup_id=self.setup_id, key="loads/u1/step", values={"amps": 1}, source="datasheet")
-        self.assertIn("does not take amps", wrong["error"])
-        done = self.call_tool("pi_set_fact", setup_id=self.setup_id, key="loads/u1/step", values={"amplitude_a": 0.2, "rise_time_s": 5e-9},
-                              source="datasheet", note="Table 5")
-        self.assertEqual(done["key"], "loads/u1/step", done)
-        self.assertEqual(self.setup()["loads"][0]["step"], {"amplitude_a": 0.2, "rise_time_s": 5e-9})
-        self.assertEqual(self.setup()["provenance"]["loads/u1/step"], {"source": "datasheet", "note": "Table 5"})
+    def test_a_tree_is_made_from_the_netlist_and_filled_in(self) -> None:
+        made = self.call_tool("pi_create_setup", name="Full load")
+        self.setup_id = made["setup_id"]
+        self.assertEqual((made["tree"]["rails"], made["revision"]), (len(self.setup()["rails"]), self.setups.read(PROJECT.id, self.setup_id)["revision"]))
+        self.assertRegex(self.text, r"\ntree: \d+ rails .*\nquestions: .*blocked:")
+        self.call_tool("pi_readiness", user="viewer", setup_id=self.setup_id, need="answer")
+        self.assertRegex(self.text, r"\nanswer\|loads/3v3-load\|pi_edit_power_tree\|")
+        self.call_tool("pi_edit_power_tree", setup_id=self.setup_id, changes=["add load U1 +3V3"])
+        self.call_tool("pi_readiness", user="viewer", setup_id=self.setup_id, question="droop")
+        self.assertIn("answer|loads/ID/step|{amplitude_a,rise_time_s}|u1-3v3", self.text)
+        done = self.call_tool("pi_set_facts", setup_id=self.setup_id, source="assumed", facts={
+            "loads/u1-3v3": {"current_a": 0.4, "step": {"amplitude_a": 0.2, "rise_time_s": 5e-9}, "source": "datasheet", "note": "Table 5"},
+            "limits/board_c": 105})
+        self.assertEqual(done["changed"], ["loads/u1-3v3/current_a", "loads/u1-3v3/step", "limits/board_c"])
+        load = next(item for item in self.setup()["loads"] if item["id"] == "u1-3v3")
+        self.assertEqual((load["current_a"], load["step"]), (0.4, {"amplitude_a": 0.2, "rise_time_s": 5e-9}))
+        self.assertEqual(self.setup()["provenance"]["loads/u1-3v3/step"], {"source": "datasheet", "note": "Table 5"})
+        self.call_tool("pi_readiness", user="viewer", setup_id=self.setup_id, under="loads/u1")
+        self.assertNotIn("/step", self.text)
+        self.assertIn("assumed: limits/board_c", self.text)
 
-    def test_set_fact_changes_a_stated_fact_through_the_same_validation(self) -> None:
-        done = self.call_tool("pi_set_fact", setup_id=self.setup_id, key="loads/u1/current_a", values={"current_a": 0.4}, source="assumed")
-        self.assertEqual((self.setup()["loads"][0]["current_a"], done["source"]), (0.4, "assumed"))
-        self.assertIn("error", self.call_tool("pi_set_fact", setup_id=self.setup_id, key="loads/u1/current_a", values={"current_a": -1}, source="user"))
-        self.assertIn("states no", self.call_tool("pi_set_fact", setup_id=self.setup_id, key="loads/nope/current_a", values={"current_a": 1}, source="user")["error"])
-        self.assertEqual(self.setup()["loads"][0]["current_a"], 0.4)
+    def test_a_tree_is_made_by_hand(self) -> None:
+        made = self.call_tool("pi_create_setup", name="By hand", start_from="nothing")
+        self.assertEqual(set(made["tree"].values()), {0})
+        self.call_tool("pi_power_candidates", user="viewer", kind="loads", match="u1")
+        self.assertRegex(self.text, r"\+3V3\|U1")
+        self.assertNotIn("rails", self.text)
+        done = self.call_tool("pi_edit_power_tree", setup_id=made["setup_id"], source="project", changes=[
+            "add source J1 +12V", "add converter U5 +12V +3V3 linear", "add load U1 +3V3"])
+        self.assertEqual(done["changed"], ["rail:12v", "source:j1-12v", "rail:3v3", "converter:u5-3v3", "load:u1-3v3"])
+        self.assertRegex(self.text, r"added: rail:12v .*load:u1-3v3")
+        refused = self.call_tool("pi_edit_power_tree", setup_id=made["setup_id"], changes=["remove loads/u1-3v3", "add load U99 +3V3"])
+        self.assertIn("U99 is not a part", refused["error"])
+        self.assertEqual(len(self.setups.read(PROJECT.id, made["setup_id"])["document"]["loads"]), 1)
+
+    def test_facts_pass_the_same_validation(self) -> None:
+        enter = lambda source, **facts: self.call_tool("pi_set_facts", setup_id=self.setup_id, source=source, facts=facts)  # noqa: E731
+        self.assertIn("current_a", enter("user", **{"loads/u1/current_a": -1})["error"])
+        self.assertIn("no load", enter("user", **{"loads/nope/current_a": 1})["error"])
+        self.assertIn("readiness proposes nothing", enter("user", **{"loads/u1/current_a": "accept"})["error"])
+        self.assertEqual(self.setup()["loads"][0]["current_a"], 0.2)
+        enter("assumed", **{"loads/u1,j2/current_a": 0.4, "part_facts/C1,C2": {"max_voltage_v": 25}})
+        self.assertIn("set: 4", self.text)
+        self.assertEqual([load["current_a"] for load in self.setup()["loads"]], [0.4, 0.4])
+        self.assertIn("source", registry.tool_named("pi_set_facts").input_schema["required"])  # type: ignore[union-attr]
+
+    def test_the_tree_reads_in_the_keys_facts_are_entered_by(self) -> None:
+        self.call_tool("pi_set_facts", setup_id=self.setup_id, source="datasheet", facts={
+            "components/C1,C2/model": {"capacitance_f": 1e-7, "esr_ohm": 0.02, "esl_h": 3e-10}, "loads/u1,j2/current_a": 0.4})
+        self.call_tool("pi_power_tree", user="viewer", setup_id=self.setup_id)
+        self.assertIn("\n12v|+12V|12\n", self.text)
+        self.assertIn("\ncomponents/C1,C2/model|{capacitance_f:1e-07,dielectric:\"x7r\",esl_h:3e-10,esr_ohm:0.02}|datasheet\n", self.text)
+        self.assertRegex(self.text, r"\nloads/(u1,j2|j2,u1)\|\{current_a:0.4\}\|datasheet\n")
+        self.assertNotIn("main:", self.text)
+        self.call_tool("pi_power_tree", user="viewer", setup_id=self.setup_id, under="loads/")
+        self.assertNotIn("components/", self.text)
+        self.assertNotIn("rails", self.text)
+
+    def test_a_what_if_takes_the_same_facts_and_leaves_the_tree(self) -> None:
+        parent, before = self.stored("z-3v3", pi_summary()), self.setup()
+        out = self.call_tool("pi_what_if", run_id=parent, facts={"loads/u1/step": {"amplitude_a": 0.9, "rise_time_s": 2e-9}})
+        document = self.runs.read(out["run_id"])["setup_document"]
+        self.assertEqual(next(load for load in document["loads"] if load["id"] == "u1")["step"]["amplitude_a"], 0.9)
+        self.assertEqual((out["parent_run_id"], self.setup()), (parent, before))
+        self.assertIn("no load", self.call_tool("pi_what_if", run_id=parent, facts={"loads/u9/current_a": 1})["error"])
+
+    def test_an_edit_is_a_line(self) -> None:
+        self.assertEqual(edit_line('add converter U5 "/Power In/VBUS" +3V3 switching sense=R1'), {
+            "op": "add", "kind": "converter", "part": "U5", "input_net": "/Power In/VBUS", "output_net": "+3V3", "type": "switching", "sense_at": "R1"})
+        self.assertEqual(edit_line("add rail Net-(U5-FB) 0.85V dc=no"), {"op": "add", "kind": "rail", "net": "Net-(U5-FB)", "voltage_v": 0.85, "in_dc_drop": False})
+        self.assertEqual(edit_line("change converter:u5 type=linear in=+5V"), {"op": "change", "element": "converter:u5", "type": "linear", "input_net": "+5V"})
+        for line, said in (("add load U7", "write add load PART NET"), ("add load U7 /My Sheet/VDD", "quote a name with spaces"), ("move load:u7", "is none of"),
+                           ("add rail VDD x", "not a voltage"), ('add load "U7', "No closing quotation"), ("", "is none of")):
+            with self.subTest(line), self.assertRaisesRegex(ValueError, said):
+                edit_line(line)
+
+    def test_the_guide_explains_every_topic_it_lists(self) -> None:
+        topics = [item["topic"] for item in self.call_tool("pi_fact_guide", user="viewer")["result"]]
+        self.assertEqual(topics, registry.tool_named("pi_fact_guide").input_schema["properties"]["topic"]["enum"])  # type: ignore[union-attr]
+        self.assertIn("cooling|", self.text)
+        for topic in topics:
+            self.call_tool("pi_fact_guide", user="viewer", topic=topic)
+            self.assertRegex(self.text, r'\nfacts: \{".*\}\n')
 
     def test_a_viewer_reads_and_writes_nothing(self) -> None:
-        for name, arguments in (("pi_set_fact", {"key": "loads/u1/current_a", "values": {"current_a": 1}, "source": "user"}), ("pi_run", {})):
+        for name, arguments in (("pi_set_facts", {"facts": {"loads/u1/current_a": 1}, "source": "user"}),
+                                ("pi_edit_power_tree", {"changes": ["remove load:u1"]}), ("pi_run", {})):
             with self.subTest(name):
                 self.assertIn("error", self.call_tool(name, user="viewer", setup_id=self.setup_id, **arguments))
         self.assertEqual((self.queued, self.setup()["loads"][0]["current_a"]), ([], 0.2))
-        for name in ("pi_set_fact", "pi_run", "pi_try_capacitors"):
+        for name in ("pi_create_setup", "pi_edit_power_tree", "pi_set_facts", "pi_run", "pi_try_capacitors"):
             self.assertEqual(registry.tool_named(name).action, "design")  # type: ignore[union-attr]
 
     def test_run_one_or_everything_that_is_needed(self) -> None:

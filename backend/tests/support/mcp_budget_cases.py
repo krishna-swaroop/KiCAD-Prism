@@ -31,7 +31,8 @@ COMPONENT = "cmp-resistor-0001"
 REPRESENTATION = "rep-default-0001"
 RUN = "run-2c4e6a8b"
 SETUP = "setup-main"
-SETUP_ROUTE = "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}"
+SETUPS_ROUTE = "/api/v1/projects/{project_id}/sim/a0/setups"
+SETUP_ROUTE = SETUPS_ROUTE + "/{setup_id}"
 RUN_ROUTE = "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}"
 WORST_FILL = 1.0
 TYPICAL_FILL = 0.6
@@ -365,7 +366,31 @@ def _pi_signoff(loads: int) -> dict[tuple[str, str], Any]:
         ("GET", RUN_ROUTE + "/result"): lambda faker, request: {"summary": {
             "kind": "dc-drop", "checks": {"loads": [{"load": "load0", "margin_v": -0.012, "limit_drop_v": 0.033, "verdict": "fail"}],
                                           "budgets": [{"load": "load0", "items": [{"kind": "copper", "name": "copper.f", "drop_v": 0.02, "share": 0.4}] * 8}]}}},
-        ("PATCH", SETUP_ROUTE): lambda faker, request: {"setup_id": SETUP, "revision": 8},
+        **_pi_building(loads, readiness),
+    }
+
+
+def _pi_building(loads: int, readiness: dict[str, Any]) -> dict[tuple[str, str], Any]:
+    """A setup made from a netlist, what the board offers it, and edits of its elements and facts."""
+
+    from app.sim_studio.fact_guide import GUIDE
+
+    notes = [{"message": f"U{index}: its input net N{index} is not a rail Prism recognises; add it by hand."} for index in range(loads)]
+    update = lambda faker, request: {  # noqa: E731
+        "setup_id": SETUP, "revision": 8, "etag": '"x"', "changed": [f"load:load{index}" for index in range(loads * 3)], "missing": loads, "problems": [],
+        "questions": {item["question"]: item["status"] for item in readiness["questions"]}}
+    part = lambda index, **more: {"component": f"U{index}", "value": "TPS62130", "reason": f"Its pins on +{index}V are named VCC.", **more}  # noqa: E731
+    return {
+        ("POST", SETUPS_ROUTE): lambda faker, request: {"setup_id": SETUP, "revision": 1, "setup": _setup_document(loads)},
+        ("GET", SETUP_ROUTE + "/layout"): lambda faker, request: {"version": 1, "positions": {}, "notes": notes},
+        ("GET", "/api/v1/projects/{project_id}/sim/a0/power-tree"): lambda faker, request: {"notes": notes, "candidates": {
+            "rails": [{"net": f"+{index}V", "voltage_v": 3.3, "pads": 40, "reason": "Its name states a voltage."} for index in range(loads)],
+            "converters": [part(index, kind="switching", input_net="+12V", output_net=f"+{index}V") for index in range(loads)],
+            "sources": [part(index, net="+12V", pads=4) for index in range(3)],
+            "loads": [part(index, net=f"+{index % 4}V", pads=6) for index in range(loads * 6)]}},
+        ("POST", SETUP_ROUTE + "/elements"): update,
+        ("POST", SETUP_ROUTE + "/facts"): update,
+        ("GET", "/api/v1/sim/a0/facts"): lambda faker, request: [topic.model_dump() for topic in GUIDE],
     }
 
 
@@ -482,14 +507,18 @@ def other_cases() -> list[Case]:
             Case("pi_signoff", label, {**project, "setup_id": SETUP}, fill=fill, overrides=_pi_signoff(loads)),
             Case("pi_findings", label, {**project, "setup_id": SETUP}, fill=fill, overrides=_pi_signoff(loads)),
             Case("pi_finding", label, {**project, "setup_id": SETUP, "finding_id": "run-00-2c4e6a8b:0"}, fill=fill, overrides=_pi_signoff(loads)),
-            Case("pi_set_fact", label, {**project, "setup_id": SETUP, "key": "loads/load0/step", "values": {"amplitude_a": 0.4, "rise_time_s": 5e-9},
-                                        "source": "datasheet"}, fill=fill, overrides=_pi_signoff(loads)),
+            Case("pi_create_setup", label, {**project, "name": "Full load"}, fill=fill, overrides=_pi_signoff(loads)),
+            Case("pi_power_candidates", label, dict(project), fill=fill, overrides=_pi_signoff(loads)),
+            Case("pi_edit_power_tree", label, {**project, "setup_id": SETUP, "changes": ["add load U7 +3V3"]},
+                 fill=fill, overrides=_pi_signoff(loads)),
+            Case("pi_set_facts", label, {**project, "setup_id": SETUP, "source": "datasheet",
+                                         "facts": {"loads/load0/step": {"amplitude_a": 0.4, "rise_time_s": 5e-9}}},
+                 fill=fill, overrides=_pi_signoff(loads)),
+            Case("pi_fact_guide", label, {} if label == "typical" else {"topic": "cooling"}, fill=fill, overrides=_pi_signoff(loads)),
             Case("pi_try_capacitors", label, {**project, "run_id": RUN, "changes": [{"site": "C13", "part": "c4u7-0402"}, {"site": "C9"}]}, fill=fill,
                  overrides=_pi_capacitors(loads)),
             Case("pi_run", label, {**project, "setup_id": SETUP}, fill=fill, overrides=_pi_check_chain(loads)),
-            Case("pi_update_power_tree", label, {**project, "setup_id": SETUP, "revision": 7, "operations": [{"op": "replace", "path": "/components/main:C12/model/ac/capacitance_f", "value": 2.2e-6}]},
-                 fill=fill, overrides={("PATCH", SETUP_ROUTE): lambda faker, request: {"setup_id": SETUP, "revision": 8}}),
-            Case("pi_what_if", label, {**project, "run_id": RUN, "operations": [{"op": "remove", "path": "/components/main:C12"}]}, fill=fill,
+            Case("pi_what_if", label, {**project, "run_id": RUN, "facts": {"components/C12/model": {"esr_ohm": 0.02}}}, fill=fill,
                  overrides={("POST", "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/what-if"): lambda faker, request: {"run_id": "run-9d8c7b6a", "parent_run_id": RUN, "status": "queued", "setup": {"ignored": "x"}}}),
         ]
     for label, setups, runs in (("typical", 3, 8), ("worst", 20, 50)):

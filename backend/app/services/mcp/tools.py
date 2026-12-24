@@ -844,6 +844,7 @@ from app.services.mcp import tools_catalog_writes as _tools_catalog_writes  # no
 from app.services.mcp import tools_supply as _tools_supply  # noqa: E402, F401
 from app.services.mcp import tools_pi as _tools_pi  # noqa: E402, F401
 from app.services.mcp import tools_pi_signoff as _tools_pi_signoff  # noqa: E402, F401
+from app.services.mcp import tools_pi_setup as _tools_pi_setup  # noqa: E402, F401
 from app.services.mcp import tools_ops_jobs as _tools_ops_jobs  # noqa: E402, F401
 from app.services.mcp import tools_ops_runtime as _tools_ops_runtime  # noqa: E402, F401
 from app.services.mcp import tools_ops_profile as _tools_ops_profile  # noqa: E402, F401
@@ -852,6 +853,7 @@ from app.services.mcp import tools_ops_actions as _tools_ops_actions  # noqa: E4
 from app.services.mcp import text_design as _text_design  # noqa: E402, F401
 from app.services.mcp import text_layout as _text_layout  # noqa: E402, F401
 from app.services.mcp import text_pi as _text_pi  # noqa: E402, F401
+from app.services.mcp import text_pi_tree as _text_pi_tree  # noqa: E402, F401
 from app.services.mcp import text_comments as _text_comments  # noqa: E402, F401
 from app.services.mcp import text_compare as _text_compare  # noqa: E402, F401
 from app.services.mcp import text_catalog as _text_catalog  # noqa: E402, F401
