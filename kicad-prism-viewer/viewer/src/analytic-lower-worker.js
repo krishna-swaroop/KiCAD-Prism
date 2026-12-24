@@ -70,12 +70,14 @@ async function storeAll(store, copies) {
 }
 
 const ANSWERS = {
-  lower({ keys, toleranceNm, store }) {
+  lower({ keys, toleranceNm, store, edgeKeys }) {
+    const wantEdges = Array.isArray(edgeKeys) ? new Set(edgeKeys) : null;
     const lowered = {};
     const transfer = [];
     for (const key of keys) {
       const slice = lowerPackSlice(pack, key, toleranceNm);
-      lowered[key] = encodeLowered(Object.assign(slice, packEdges(slice)));
+      const packed = !wantEdges || wantEdges.has(key) ? Object.assign(slice, packEdges(slice)) : slice;
+      lowered[key] = encodeLowered(packed);
       transfer.push(lowered[key].buffer);
     }
     // Copies to store once the answer is sent (sending moves the originals).

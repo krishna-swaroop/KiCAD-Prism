@@ -191,7 +191,7 @@ export class LowerPool {
    * they wrote, and `writes` gets a promise per worker that settles when its
    * writes are done.
    */
-  async lower(keys, toleranceNm, weights = new Map(), store = null) {
+  async lower(keys, toleranceNm, weights = new Map(), store = null, edgeKeys = null) {
     if (!keys.length) return new Map();
     const opened = await Promise.all(this.members.map((member) => member.opened));
     const live = this.members.filter((member, index) => opened[index] && member.alive);
@@ -202,7 +202,8 @@ export class LowerPool {
       const id = this.nextId++;
       if (store) store.writes.push(this.stored(member, id, store));
       member.pending.set(id, (data) => resolve(data.error ? null : new Map(Object.entries(data.lowered))));
-      member.worker.postMessage({ type: "lower", id, keys: group, toleranceNm, store: store?.identity ?? null });
+      const groupEdges = edgeKeys ? group.filter((k) => edgeKeys.has(k)) : undefined;
+      member.worker.postMessage({ type: "lower", id, keys: group, toleranceNm, store: store?.identity ?? null, ...(groupEdges ? { edgeKeys: groupEdges } : {}) });
     })));
     if (results.every((result) => result === null)) return null;
     const lowered = new Map();
@@ -284,12 +285,12 @@ export function storedPack(record, pool) {
  * of key to each slice's bytes (see `LowerPool.lower`) with whatever the workers gave, or null when no
  * worker could start (the caller then lowers on the main thread).
  */
-export async function lowerSlicesInWorkers(bytes, keys, toleranceNm, wasmUrl, { weights = new Map(), workers } = {}) {
+export async function lowerSlicesInWorkers(bytes, keys, toleranceNm, wasmUrl, { weights = new Map(), workers, edgeKeys = null } = {}) {
   if (!keys.length) return new Map();
   const pool = LowerPool.start(bytes, wasmUrl, workers ?? workerCount(keys.length));
   if (!pool) return null;
   try {
-    return await pool.lower(keys, toleranceNm, weights);
+    return await pool.lower(keys, toleranceNm, weights, null, edgeKeys);
   } finally {
     pool.close();
   }

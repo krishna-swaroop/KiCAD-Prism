@@ -584,6 +584,7 @@ test("bucketEdgeRange and bucketBarrels preserve all records in tight spatial ti
   }
 });
 
+
 test("slabBackFace culls only the occluded opposite face of a paired copper slab", () => {
   const top = { pairedSlab: true, faceDown: false, layerId: 0, zTop: 0.0008, zBottom: 0.000765 };
   const bot = { pairedSlab: true, faceDown: true, layerId: 0, zTop: 0.0008, zBottom: 0.000765 };
@@ -686,3 +687,67 @@ test("bucketShapeRange preserves all shape records, bijection map, and tight wor
     }
   }
 });
+
+test("uploadSlice skips edge buffers for non-copper slices and evicts deferred walls cleanly", () => {
+  const prevUsage = globalThis.GPUBufferUsage;
+  globalThis.GPUBufferUsage = { STORAGE: 128, UNIFORM: 64, COPY_DST: 8, VERTEX: 32 };
+  try {
+  const created = [];
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  renderer.device = {
+    createBuffer: (d) => { const b = { label: d.label, size: d.size, destroy() {} }; created.push(b); return b; },
+    createBindGroup: () => ({}),
+    queue: { writeBuffer() {} },
+  };
+  renderer.renderer = { netMaskBuffer: {}, invalidate() {} };
+  renderer.geometry = {
+    entries: new Map(),
+    take: (k, u) => { const e = renderer.geometry.entries.get(k); if (e) { e.users += 1; return e.uploaded; } const v = u(); renderer.geometry.entries.set(k, { uploaded: v, users: 1 }); return v; },
+    release: (k) => { const e = renderer.geometry.entries.get(k); if (!e) return; e.users -= 1; if (!e.users) renderer.geometry.entries.delete(k); },
+    bytes: () => 0,
+  };
+  renderer.held = new Set();
+  renderer.emptyEdges = { size: 28, label: "analytic-edges-empty" };
+  renderer.emptyCuts = { size: 16, label: "analytic-cuts-empty" };
+  renderer.emptyField = { createView: () => ({}) };
+  renderer.emptyClip = { createView: () => ({}) };
+  renderer.valuesBuffer = { size: 16 };
+  renderer.netsBuffer = { size: 16 };
+  renderer.palette = { size: 16 };
+  renderer.layout = {};
+  renderer.deferWalls = true;
+  renderer.deferBindGroups = false;
+  renderer.detailWalls = new Map();
+  renderer.detailSteps = new Map();
+  renderer.twins = new Map();
+  renderer.globals = () => ({});
+  const lowered = {
+    shapes: new Uint32Array(0),
+    subtractShapes: 0,
+    fanVertices: new Float32Array(0),
+    covers: new Uint32Array(6),
+    batches: new Uint32Array(0),
+    edgeWords: new Uint32Array(700),
+    cutWords: new Uint32Array(100),
+    regionEdges: 100,
+    skirtEdges: 0,
+  };
+  const silk = renderer.uploadSlice({ key: "silk", role: "silk", layerId: 1, z: 0, bounds: [0, 0, 1, 1], lowered });
+  assert.equal(silk.edges, renderer.emptyEdges);
+  assert.equal(created.some((b) => b.label === "analytic-edges-silk"), false);
+  const cu = renderer.uploadSlice({ key: "cu", role: "copper", layerId: 1, z: 0, bounds: [0, 0, 1, 1], lowered });
+  assert.equal(cu.wallsLoaded, false);
+  assert.equal(cu.edges, renderer.emptyEdges);
+  renderer.slices = [silk, cu];
+  assert.equal(renderer.ensureSliceWalls(cu), true);
+  assert.equal(cu.wallsLoaded, true);
+  assert.equal(cu.regionEdges, 100);
+  assert.equal(renderer.evictDetailBuffers(), 1);
+  assert.equal(cu.wallsLoaded, false);
+  assert.equal(cu.edges, renderer.emptyEdges);
+  } finally {
+    if (prevUsage === undefined) delete globalThis.GPUBufferUsage;
+    else globalThis.GPUBufferUsage = prevUsage;
+  }
+});
+

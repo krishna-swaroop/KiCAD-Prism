@@ -17,7 +17,7 @@ import {
 import { lowerSlicesInWorkers, sliceWeights } from "./analytic-lower-client.js";
 import { BOARD_RECORD_KEY, boardRecord, decodeLowered, loweredSliceKey, markLoweringCached, readLowered, writeLowered } from "./analytic-lower-cache.js";
 import { rasterizeBoardClip } from "./analytic-clip.js";
-import { maskSteps, stepKey } from "./analytic-prepare.js";
+import { maskSteps, planOpenings, stepKey } from "./analytic-prepare.js";
 import { ANALYTIC_OPERATION_FEATURES } from "./analytic-scene.js";
 import { AnalyticRenderer } from "./analytic-renderer.js";
 
@@ -115,9 +115,10 @@ export async function attachAnalyticPack({
       },
     }
     : null;
+  const edgeKeys = new Set(planned.filter((slice) => slice.role === undefined || slice.role === "copper").map((slice) => slice.key));
   const fromWorkers = !missing.length ? new Map()
-    : pool ? await pool.lower(missing, tolerance, weights, store)
-    : await lowerSlicesInWorkers(bytes, missing, tolerance, wasm ?? analyticWasmUrl(), { weights });
+    : pool ? await pool.lower(missing, tolerance, weights, store, edgeKeys)
+    : await lowerSlicesInWorkers(bytes, missing, tolerance, wasm ?? analyticWasmUrl(), { weights, edgeKeys });
   timings.lowerIn = !missing.length ? "none" : fromWorkers ? "workers" : "main";
   // Workers send each slice's cache bytes: views over them draw, and the same bytes are stored.
   const fresh = new Map();
@@ -131,12 +132,13 @@ export async function attachAnalyticPack({
     color: slice.role === "copper" ? colorFor(byId.get(slice.layerId)) : slice.color || [1, 1, 1, 1],
     lowered: lowered.get(slice.key),
   }));
-  // The conformal masks' steps, planned in the workers and cached with the slices.
+  // The conformal masks' steps, planned lazily when zoomed in (avoiding >100 MB VRAM at overview).
+  const deferWalls = true;
   const steps = maskSteps(slices);
   const stepKeys = steps.map(([mask, copper]) => stepKey(mask, copper));
   const storedSteps = new Map(copyOf?.steps);
-  if (cacheIdentity) for (const [key, value] of await readLowered(cache.store, cacheIdentity, stepKeys.filter((key) => !storedSteps.has(key)))) storedSteps.set(key, value);
-  const unplanned = steps.filter((_, index) => !storedSteps.has(stepKeys[index]));
+  if (cacheIdentity && !deferWalls) for (const [key, value] of await readLowered(cache.store, cacheIdentity, stepKeys.filter((key) => !storedSteps.has(key)))) storedSteps.set(key, value);
+  const unplanned = deferWalls ? [] : steps.filter((_, index) => !storedSteps.has(stepKeys[index]));
   const fromPool = unplanned.length && pool
     ? await pool.steps(unplanned.map(([mask, copper]) => [copper.lowered, mask.lowered]), store, unplanned.map(([mask, copper]) => stepKey(mask, copper)))
     : [];
@@ -146,7 +148,7 @@ export async function attachAnalyticPack({
     const sent = freshSteps.get(stepKeys[index]);
     mask.step = storedSteps.get(stepKeys[index]) || (sent && decodeLowered(sent)) || null;
   });
-  timings.steps = `${storedSteps.size} cached, ${freshSteps.size} in workers, ${steps.length - storedSteps.size - freshSteps.size} here`;
+  timings.steps = deferWalls ? "deferred" : `${storedSteps.size} cached, ${freshSteps.size} in workers, ${steps.length - storedSteps.size - freshSteps.size} here`;
   // With a store the workers cache what they lowered and planned; this thread, what it lowered itself.
   const fromWorker = (key) => Boolean(fromWorkers?.get(key)) || freshSteps.has(key);
   const toWrite = new Map([...fresh, ...freshSteps].filter(([key]) => !(store && fromWorker(key))));
@@ -155,7 +157,25 @@ export async function attachAnalyticPack({
   lap("lower");
   // Compiled off the frame since boot (main.js); a no-op once they are cached.
   await AnalyticRenderer.prewarm(renderer);
+  const sharedSteps = copyOf?.steps || new Map();
   const analytic = new AnalyticRenderer(renderer);
+  analytic.deferWalls = deferWalls;
+  analytic.onRequestStep = async (mask, copper) => {
+    const key = stepKey(mask, copper);
+    const known = sharedSteps.get(key);
+    if (known) return known;
+    if (cacheIdentity) {
+      const hit = (await readLowered(cache.store, cacheIdentity, [key])).get(key);
+      if (hit) {
+        sharedSteps.set(key, hit);
+        return hit;
+      }
+    }
+    const plannedStep = planOpenings(copper.lowered, mask.lowered);
+    sharedSteps.set(key, plannedStep);
+    if (cacheIdentity) void writeLowered(cache.store, cacheIdentity, new Map([[key, plannedStep]]));
+    return plannedStep;
+  };
   analytic.setSlices(slices);
   lap("slices");
   // Barrels and drill walls from the pack's holes replace the bundle's mesh barrels.
@@ -198,8 +218,11 @@ export async function attachAnalyticPack({
   }
   lap("features");
   if (local && local !== pack) local.free();
+  steps.forEach(([mask], index) => {
+    if (mask.step) sharedSteps.set(stepKeys[index], mask.step);
+  });
   // `cacheWrites` settles once the cache holds this board (the workers' writes included).
-  return { cacheWrites, pack, analytic, unmatched, lowerMs, timings, zOffset, operations: operationCount(pack.header), overlay: null, netIds, featuresBySource, barrelOperations, lowered, steps: new Map(steps.flatMap(([mask], index) => (mask.step ? [[stepKeys[index], mask.step]] : []))) };
+  return { cacheWrites, pack, analytic, unmatched, lowerMs, timings, zOffset, operations: operationCount(pack.header), overlay: null, netIds, featuresBySource, barrelOperations, lowered, steps: sharedSteps };
 }
 
 /**

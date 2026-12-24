@@ -586,6 +586,8 @@ const SHARED = new WeakMap();
 const PIPELINES = new WeakMap();
 // Each dielectric's plain slab (see `makePlainSlabs`), made once for a design's copies.
 const PLAIN_SLABS = new WeakMap();
+// Shared deferred edge-buffer keys per `lowered` slice so board copies share GPU buffers.
+const EDGE_TAGS = new WeakMap();
 
 function sharedFor(device) {
   let shared = SHARED.get(device);
@@ -843,7 +845,13 @@ export class AnalyticRenderer {
     });
     this.emptyValues = this.buffer(new Float32Array([ABSENT_VALUE]), GPUBufferUsage.STORAGE, "analytic-values-empty");
     this.valuesBuffer = this.emptyValues;
+    this.emptyEdges = this.buffer(new Uint32Array(EDGE_WORDS), GPUBufferUsage.STORAGE, "analytic-edges-empty");
+    this.emptyCuts = this.buffer(new Uint32Array(1), GPUBufferUsage.STORAGE, "analytic-cuts-empty");
     this.emptyField = this.fieldTexture(1, 1, new Float32Array([ABSENT_VALUE]));
+    this.detailWalls = new Map();
+    this.detailSteps = new Map();
+    this.lastWallUseAt = 0;
+    this.deferBindGroups = false;
     this.uniformScratch = new ArrayBuffer(SLICE_UNIFORM_BYTES);
     this.uniformF32 = new Float32Array(this.uniformScratch);
     this.uniformU32 = new Uint32Array(this.uniformScratch);
@@ -1331,7 +1339,8 @@ export class AnalyticRenderer {
    * its slice's buffers with a uniform of its own: per mask, its face over
    * laminate (`low`) and its side's outer copper at the mask's face, grown
    * by the coat (`foot`, the footprint the mask rises over); per silkscreen,
-   * its face over laminate.
+   * its face over laminate. Step openings and edges upload lazily when walls
+   * become visible on screen (saving >100 MB on zoomed-out multi-board views).
    */
   makeTwins() {
     const twin = (slice, changes) => {
@@ -1341,7 +1350,7 @@ export class AnalyticRenderer {
         uniform: this.device.createBuffer({ label: `analytic-twin-${slice.key}`, size: SLICE_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
         field: null,
       };
-      gpu.bindGroup = this.bindGroup(gpu);
+      gpu.bindGroup = this.deferBindGroups ? null : this.bindGroup(gpu);
       return gpu;
     };
     this.twins = new Map();
@@ -1350,20 +1359,144 @@ export class AnalyticRenderer {
       const entry = { low: twin(slice, { z: slice.zLow }) };
       const copper = slice.role === "mask" && this.slices.find((other) => other.role === "copper" && other.mark && other.faceDown === slice.faceDown);
       if (copper) {
-        // Its slab runs from the laminate to the mask's outer face, so its step
-        // covers the copper's whole coated wall; its cuts are the mask's
-        // openings. It stands a hair off the copper (STEP_CLEARANCE_MM), not a
-        // coat's width: the raised mask then lies exactly over the copper,
-        // with no translucent band to see the bare wall through.
-        const openings = this.uploadOpenings(copper, slice, slice.step);
+        // Defer uploading step shapes/edges/cuts until walls are large enough to draw.
         const laminate = slice.faceDown ? copper.zTop : copper.zBottom;
+        entry.copper = copper;
+        entry.stepLoaded = false;
+        entry.stepPending = false;
         entry.foot = twin(copper, {
           role: "footprint", z: slice.z, dilate: STEP_CLEARANCE_MM, mark: false, walls: false,
-          zTop: Math.max(slice.z, laminate), zBottom: Math.min(slice.z, laminate), ...openings,
+          zTop: Math.max(slice.z, laminate), zBottom: Math.min(slice.z, laminate),
+          edges: this.emptyEdges, cuts: this.emptyCuts, regionEdges: 0, skirtEdges: 0,
+          regionTiles: null, skirtTiles: null,
         });
+        // If the step was already supplied inline and we are NOT deferring walls, upload immediately.
+        if (slice.step && !this.deferWalls) {
+          this.applyMaskStep(slice, entry, slice.step);
+        }
       }
       this.twins.set(slice, entry);
     }
+  }
+
+  /**
+   * Ensure a copper slice's wall edge/cut buffers are uploaded on the GPU.
+   * Returns true if ready to draw, false if still absent/loading.
+   */
+  ensureSliceWalls(slice) {
+    if (!slice || (slice.role !== undefined && slice.role !== "copper")) return false;
+    this.lastWallUseAt = performance.now();
+    if (slice.wallsLoaded) return true;
+    const lowered = slice.lowered;
+    const target = this.detailWalls.get(lowered);
+    if (target) {
+      Object.assign(slice, target.uploaded);
+      slice.wallsLoaded = true;
+      slice.bindGroup = this.deferBindGroups ? null : this.bindGroup(slice);
+      return true;
+    }
+    if (!lowered) return false;
+    const uploaded = this.hold(lowered, () => this.uploadEdges(lowered, slice.key, {
+      subMap: slice.subMap, addMap: slice.addMap, addCount: slice.addCount,
+    }), "edges");
+    this.detailWalls.set(lowered, { uploaded });
+    Object.assign(slice, uploaded);
+    slice.wallsLoaded = true;
+    slice.bindGroup = this.deferBindGroups ? null : this.bindGroup(slice);
+    return true;
+  }
+
+  /**
+   * Attach prepared step openings/edges/cuts onto a conformal mask's `foot` twin.
+   */
+  applyMaskStep(mask, entry, step) {
+    if (!entry?.foot || entry.stepLoaded || !step) return false;
+    const copper = entry.copper;
+    const openings = this.uploadOpenings(copper, mask, step);
+    Object.assign(entry.foot, openings);
+    entry.foot.bindGroup = this.deferBindGroups ? null : this.bindGroup(entry.foot);
+    entry.stepLoaded = true;
+    entry.stepPending = false;
+    this.detailSteps.set(mask, step);
+    this.lastWallUseAt = performance.now();
+    this.renderer.invalidate?.();
+    return true;
+  }
+
+  /**
+   * Ensure conformal mask step buffers are uploaded (from pre-planned `mask.step`
+   * or synchronous fallback `planOpenings`). Returns true when ready.
+   */
+  ensureMaskStep(mask, entry) {
+    if (!entry?.foot) return false;
+    this.lastWallUseAt = performance.now();
+    if (entry.stepLoaded) return true;
+    const copper = entry.copper;
+    if (!copper) return false;
+    const existing = mask.step || this.detailSteps.get(mask);
+    if (existing) return this.applyMaskStep(mask, entry, existing);
+    if (entry.stepPending) return false;
+    if (typeof this.onRequestStep === "function") {
+      entry.stepPending = true;
+      void this.onRequestStep(mask, copper).then((step) => {
+        if (step && this.twins?.get(mask) === entry) this.applyMaskStep(mask, entry, step);
+        else entry.stepPending = false;
+      }, () => { entry.stepPending = false; });
+      return false;
+    }
+    if (!copper.lowered || !mask.lowered) return false;
+    return this.applyMaskStep(mask, entry, planOpenings(copper.lowered, mask.lowered));
+  }
+
+  /**
+   * Drop idle copper wall edge/cut buffers and conformal mask step buffers
+   * (restoring lightweight empty placeholders so they reload seamlessly on zoom).
+   */
+  evictDetailBuffers() {
+    let freed = 0;
+    for (const slice of this.slices) {
+      if (slice.wallsLoaded && slice.lowered) {
+        const tag = this._edgeTag(slice.lowered);
+        if (this.held.has(tag)) {
+          this.geometry.release(tag);
+          this.held.delete(tag);
+        }
+        slice.edges = this.emptyEdges;
+        slice.cuts = this.emptyCuts;
+        slice.regionEdges = 0;
+        slice.skirtEdges = 0;
+        slice.regionTiles = null;
+        slice.skirtTiles = null;
+        slice.wallsLoaded = false;
+        slice.bindGroup = this.bindGroup(slice);
+        freed += 1;
+      }
+    }
+    this.detailWalls.clear();
+    for (const [mask, entry] of this.twins || []) {
+      if (!entry.stepLoaded || !entry.copper) continue;
+      const step = this.detailSteps.get(mask) || mask.step;
+      if (step && this.held.has(step)) {
+        this.geometry.release(step);
+        this.held.delete(step);
+      }
+      entry.foot.shapes = entry.copper.shapes;
+      entry.foot.edges = this.emptyEdges;
+      entry.foot.cuts = this.emptyCuts;
+      entry.foot.regionEdges = 0;
+      entry.foot.skirtEdges = 0;
+      entry.foot.regionTiles = null;
+      entry.foot.skirtTiles = null;
+      entry.foot.subtractShapeTiles = entry.copper.subtractShapeTiles;
+      entry.foot.addShapeTiles = entry.copper.addShapeTiles;
+      entry.foot.bindGroup = this.bindGroup(entry.foot);
+      entry.stepLoaded = false;
+      entry.stepPending = false;
+      freed += 1;
+    }
+    this.detailSteps.clear();
+    if (freed) this.renderer.invalidate?.();
+    return freed;
   }
 
   /**
@@ -1381,15 +1514,30 @@ export class AnalyticRenderer {
     }));
   }
 
+  /**
+   * Release idle edge/cut buffers for a slice or the base fill buffers when
+   * `part` is specified (matching `hold(source, upload, part)`).
+   */
   /** What is on the graphics card for `source`, held until `releaseSlices`. */
-  hold(source, upload) {
-    if (this.held.has(source)) return this.geometry.entries.get(source).uploaded;
-    this.held.add(source);
-    return this.geometry.take(source, upload);
+  hold(source, upload, part = "fill") {
+    const key = part === "fill" ? source : this._edgeTag(source);
+    if (this.held.has(key)) return this.geometry.entries.get(key).uploaded;
+    this.held.add(key);
+    return this.geometry.take(key, upload);
+  }
+
+  _edgeTag(source) {
+    let tag = EDGE_TAGS.get(source);
+    if (!tag) {
+      tag = { kind: "edges", source };
+      EDGE_TAGS.set(source, tag);
+    }
+    return tag;
   }
 
   uploadSlice(slice) {
     const { lowered } = slice;
+    const isCopper = slice.role === undefined || slice.role === "copper";
     const usage = GPUBufferUsage.STORAGE;
     // Slices lowered once (a dielectric's two faces, a design's copies) share their buffers.
     const uploaded = this.hold(lowered, () => {
@@ -1436,18 +1584,32 @@ export class AnalyticRenderer {
         covers: this.buffer(lowered.covers, usage, `analytic-covers-${slice.key}`),
         fans: fanData.length ? this.buffer(fanData, GPUBufferUsage.VERTEX, `analytic-fans-${slice.key}`) : null,
         batches,
-        ...this.uploadEdges(lowered, slice.key, { subMap, addMap, addCount }),
+        subMap,
+        addMap,
+        addCount,
       };
     });
+    // Non-copper slices NEVER read edges/cuts in WGSL shaders — bind tiny empty stand-ins.
+    let wallFields = {
+      edges: this.emptyEdges, cuts: this.emptyCuts,
+      regionEdges: 0, skirtEdges: 0, regionTiles: null, skirtTiles: null, wallsLoaded: false,
+    };
+    if (isCopper && !this.deferWalls) {
+      const edgeRes = this.hold(lowered, () => this.uploadEdges(lowered, slice.key, {
+        subMap: uploaded.subMap, addMap: uploaded.addMap, addCount: uploaded.addCount,
+      }), "edges");
+      wallFields = { ...edgeRes, wallsLoaded: true };
+    }
     const gpu = {
       ...slice,
       ...uploaded,
+      ...wallFields,
       uniform: this.device.createBuffer({ label: `analytic-slice-${slice.key}`, size: SLICE_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
       shapeCount: lowered.shapes.length / SHAPE_WORDS,
       subtractShapes: lowered.subtractShapes,
       field: null,
     };
-    gpu.bindGroup = this.bindGroup(gpu);
+    gpu.bindGroup = this.deferBindGroups ? null : this.bindGroup(gpu);
     return gpu;
   }
 
@@ -1635,7 +1797,10 @@ export class AnalyticRenderer {
       slice.bindGroup = this.bindGroup(slice);
       if (slice.plain) slice.plain.bindGroup = this.bindGroup(slice.plain);
     }
-    for (const entry of this.twins?.values() || []) for (const twin of Object.values(entry)) twin.bindGroup = this.bindGroup(twin);
+    for (const entry of this.twins?.values() || []) {
+      if (entry.low) entry.low.bindGroup = this.bindGroup(entry.low);
+      if (entry.foot) entry.foot.bindGroup = this.bindGroup(entry.foot);
+    }
     if (this.barrels) this.barrels.bindGroup = this.barrelBindGroup();
     if (this.walls) this.walls.bindGroup = this.wallBindGroup();
     this.renderer.invalidate?.();
@@ -2279,7 +2444,15 @@ export class AnalyticRenderer {
     const height = z1 - z0;
     const regionMin = this.wallMinPixels("region");
     const skirtMin = this.wallMinPixels("skirt");
-    if (!slice.regionTiles && !slice.skirtTiles && this.wallPixels(height) < Math.min(regionMin, skirtMin)) return;
+    const minNeeded = Math.min(regionMin, skirtMin);
+    const maxPx = this.wallPixels(height);
+    if (slice.wallsLoaded === false) {
+      if (maxPx < minNeeded * 0.65) return;
+      if (!this.ensureSliceWalls(slice)) return;
+      pass.setBindGroup(0, slice.bindGroup);
+    }
+    if (!slice.regionTiles && !slice.skirtTiles && maxPx < minNeeded) return;
+    this.lastWallUseAt = performance.now();
     if (this.stencil) pass.setStencilReference(0);
     if (slice.regionEdges && Number.isFinite(regionMin)) {
       pass.setPipeline(pipelines.regionWall);
@@ -2422,12 +2595,21 @@ export class AnalyticRenderer {
     const footZ1 = (foot.zTop ?? foot.z ?? 0) + footLift;
     const regionMin = this.wallMinPixels("region");
     const skirtMin = this.wallMinPixels("skirt");
-    if (foot.regionEdges && Number.isFinite(regionMin)) {
+    const minNeeded = Math.min(regionMin, skirtMin);
+    const footEntry = this.twins.get(mask);
+    const footHeight = footZ1 - footZ0;
+    const footMaxPx = this.wallPixels(footHeight);
+    let stepReady = !footEntry || footEntry.stepLoaded !== false;
+    if (footEntry && footEntry.stepLoaded === false && footMaxPx >= minNeeded * 0.65) {
+      stepReady = this.ensureMaskStep(mask, footEntry);
+      if (stepReady) pass.setBindGroup(0, foot.bindGroup);
+    }
+    if (stepReady && foot.regionEdges && Number.isFinite(regionMin)) {
       step("regionStep");
       this.drawWallTiles(pass, 6, foot.regionTiles, 0, foot.regionEdges, footZ0, footZ1, foot.regionTiles ? regionMin : 0);
     }
-    if (foot.skirtEdges && Number.isFinite(skirtMin)) {
-      if (foot.skirtTiles || this.wallPixels(footZ1 - footZ0) >= skirtMin) {
+    if (stepReady && foot.skirtEdges && Number.isFinite(skirtMin)) {
+      if (foot.skirtTiles || footMaxPx >= skirtMin) {
         step("step");
         this.drawWallTiles(pass, 12, foot.skirtTiles, foot.regionEdges, foot.skirtEdges, footZ0, footZ1, skirtMin);
       }
@@ -2566,6 +2748,7 @@ export class AnalyticRenderer {
    * draws in its place. Faces lowered once share theirs, as they share
    * their buffers.
    */
+  /** A dielectric slice's plain slab shares empty edge buffers (never draws slab walls). */
   makePlainSlabs() {
     for (const slice of this.slices) {
       if (slice.role !== "dielectric" || !slice.lowered) continue;
@@ -2583,7 +2766,10 @@ export class AnalyticRenderer {
   releaseSlices() {
     for (const twin of this.onTopTwins?.values() || []) twin.uniform.destroy();
     this.onTopTwins = null;
-    for (const entry of this.twins?.values() || []) for (const twin of Object.values(entry)) twin.uniform.destroy();
+    for (const entry of this.twins?.values() || []) {
+      entry.low?.uniform?.destroy();
+      entry.foot?.uniform?.destroy();
+    }
     this.twins = new Map();
     for (const slice of this.slices) {
       slice.uniform.destroy();
@@ -2591,6 +2777,8 @@ export class AnalyticRenderer {
     }
     for (const source of this.held) this.geometry.release(source);
     this.held.clear();
+    this.detailWalls?.clear();
+    this.detailSteps?.clear();
     this.fieldCache?.clear();
     this.slices = [];
   }
@@ -2607,6 +2795,8 @@ export class AnalyticRenderer {
     this.layerOffsets?.destroy();
     if (this.valuesBuffer && this.valuesBuffer !== this.emptyValues) this.valuesBuffer.destroy();
     this.emptyValues?.destroy();
+    this.emptyEdges?.destroy();
+    this.emptyCuts?.destroy();
     this.emptyField?.destroy();
     this.boardClip?.texture.destroy();
     this.emptyClip?.destroy();
