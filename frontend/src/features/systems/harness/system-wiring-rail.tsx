@@ -202,11 +202,13 @@ function ConnectorPanel(props: RailProps & { id: string }) {
   const ends = view.harnesses.flatMap((h) => h.ends.filter((e) => e.occ === occ && e.conn === conn).map((end) => ({ h, end })));
   const all = view.occurrences.find((o) => o.id === occ)?.connectors.find((c) => c.name === conn)?.pins ?? [];
   const used = new Set(ends.flatMap(({ end }) => end.pins.filter((p) => p.wires.length).map((p) => p.number)));
+  const asked = new Set(ends.flatMap(({ h, end }) => missingIn(document, h, model.runs, pins).flatMap((m) => [m.a, m.b]).filter((e) => e.at === end.id).map((e) => e.cavity)));
+  const toWire = all.filter((p) => used.has(p.number) || asked.has(p.number)).length;
   return (
     <>
       <Head type="connector" name={conn} of={{ word: "on", name: view.occurrences.find((o) => o.id === occ)?.name ?? occ }} />
       <Figure>
-        <Progress rows={[{ label: "Pins wired", done: all.filter((p) => used.has(p.number)).length, of: all.length }]} />
+        {toWire ? <Progress rows={[{ label: "Pins wired", done: all.filter((p) => used.has(p.number)).length, of: toWire }]} /> : null}
         <Fact label="Part"><span className="font-mono">{boardPart(view, occ, conn) ?? "—"}</span></Fact>
       </Figure>
       {links.length ? <Section title="Links" count={links.length}>{links.map((link) => <LinkItem key={link} {...props} link={link} />)}</Section> : null}

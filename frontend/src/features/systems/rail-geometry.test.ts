@@ -47,6 +47,21 @@ it("cuts a bundle through with a cable's cores inside its jacket and its shield 
   expect(sectionOf(harness, [])).toBeNull();
 });
 
+it("draws a twisted pair once, inside the cable it runs in", () => {
+  const pair = {
+    wires: ["w1", "w2", "w3", "w4"].map((id) => wire(id)),
+    cables: [{ id: "tw1", kind: "twist", wires: ["w3", "w4"] }, { id: "cb1", kind: "cable", wires: ["w1", "w2", "w3", "w4"], odMm: 5 }],
+  } as unknown as Pick<ViewHarness, "wires" | "cables">;
+  const cut = sectionOf(pair, ["w1", "w2", "w3", "w4"])!;
+  expect(cut.discs.map((d) => d.id).sort()).toEqual(["cb1", "tw1", "w1", "w2", "w3", "w4"]);
+  const inside = (id: string, of: string) => {
+    const [a, b] = [id, of].map((x) => cut.discs.find((d) => d.id === x)!);
+    expect(Math.hypot(a.x - b.x, a.y - b.y) + a.d / 2).toBeLessThanOrEqual(b.d / 2 + 1e-9);
+  };
+  for (const id of ["tw1", "w1", "w2", "w3", "w4"]) inside(id, "cb1");
+  for (const id of ["w3", "w4"]) inside(id, "tw1");
+});
+
 it("keeps a net's last way on in its lane and turns the others off it", () => {
   const from = (segment: number) => ({ from: { segment } });
   const rows = traceRows([{ from: null }, from(0), from(1), from(0)] as never);

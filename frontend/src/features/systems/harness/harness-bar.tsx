@@ -10,8 +10,8 @@ import type { ViewHarness } from "../api";
 import { designator } from "./model";
 
 export type HarnessTab = "wiring" | "layout" | "parts";
-/** For a button's label that a narrow window has no room for; its icon and title stay. */
-export const WIDE = "max-[1400px]:sr-only";
+/** For a button's label that a narrow bar has no room for; its icon and title stay. */
+export const WIDE = "[@container(max-width:1200px)]:sr-only";
 export const harnessTab = (value: string | null): HarnessTab => (value === "formboard" ? "layout" : value === "layout" || value === "parts" ? value : "wiring");
 
 const Named = ({ harness }: { harness: ViewHarness }) => <><span className="font-mono font-normal text-muted-foreground">{designator(harness.id)}</span><span className="max-w-48 truncate">{harness.name}</span></>;
@@ -30,23 +30,25 @@ export function HarnessBar({ harness, harnesses, tab, canEdit, onOpen, onAll, on
   children: ReactNode;
 }) {
   return (
-    <div className="flex h-11 shrink-0 items-center gap-1.5 overflow-x-auto border-b px-3 [scrollbar-width:none] [&>*]:shrink-0">
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild><Button variant="ghost" size="sm" className="font-semibold">{harness ? <Named harness={harness} /> : "All harnesses"}<ChevronDown /></Button></DropdownMenuTrigger>
-        <DropdownMenuContent align="start">
-          {onAll ? <><DropdownMenuItem onSelect={onAll}>All harnesses</DropdownMenuItem><DropdownMenuSeparator /></> : null}
-          {harnesses.map((h) => <DropdownMenuItem key={h.id} onSelect={() => onOpen(h.id)}><Named harness={h} /></DropdownMenuItem>)}
-        </DropdownMenuContent>
-      </DropdownMenu>
-      {canEdit ? <Button size="sm" variant="outline" className="mr-2" title="New harness" onClick={onNew}><Plus /> <span className="max-[1100px]:sr-only">New harness</span></Button> : null}
-      <Tabs value={tab} onValueChange={(v) => onTab(harnessTab(v))}>
-        <StudioTabsList aria-label="Harness view">
-          <StudioTabsTrigger value="wiring">Wiring</StudioTabsTrigger>
-          <StudioTabsTrigger value="layout" disabled={!harnesses.length}>Layout</StudioTabsTrigger>
-          <StudioTabsTrigger value="parts">Parts</StudioTabsTrigger>
-        </StudioTabsList>
-      </Tabs>
-      {children}
+    <div className="shrink-0 [container-type:inline-size]">
+      <div className="flex h-11 items-center gap-1.5 overflow-x-auto border-b px-3 [scrollbar-width:none] [&>*]:shrink-0">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild><Button variant="ghost" size="sm" className="font-semibold">{harness ? <Named harness={harness} /> : "All harnesses"}<ChevronDown /></Button></DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            {onAll ? <><DropdownMenuItem onSelect={onAll}>All harnesses</DropdownMenuItem><DropdownMenuSeparator /></> : null}
+            {harnesses.map((h) => <DropdownMenuItem key={h.id} onSelect={() => onOpen(h.id)}><Named harness={h} /></DropdownMenuItem>)}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        {canEdit ? <Button size="sm" variant="outline" className="mr-2" title="New harness" onClick={onNew}><Plus /> <span className="[@container(max-width:900px)]:sr-only">New harness</span></Button> : null}
+        <Tabs value={tab} onValueChange={(v) => onTab(harnessTab(v))}>
+          <StudioTabsList aria-label="Harness view">
+            <StudioTabsTrigger value="wiring">Wiring</StudioTabsTrigger>
+            <StudioTabsTrigger value="layout" disabled={!harnesses.length}>Layout</StudioTabsTrigger>
+            <StudioTabsTrigger value="parts">Parts</StudioTabsTrigger>
+          </StudioTabsList>
+        </Tabs>
+        {children}
+      </div>
     </div>
   );
 }

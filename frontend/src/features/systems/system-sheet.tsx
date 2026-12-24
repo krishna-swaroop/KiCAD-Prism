@@ -161,7 +161,10 @@ export function SystemSheet(props: SystemSheetProps) {
   const grab = camera ? Math.min(2.54, Math.max(1.27, GRAB / camera.zoom)) : 1.27;
   const wiring = canEdit && !placing && (tool === "link" || tool === "mate") ? tool : null;
   const drawKind = draft?.kind ?? wiring;
-  const hover = cursor && !placing ? sourceAt(geometry, cursor, grab) : null;
+  // While a connector is being chosen, its name picks it as its pin does; otherwise a name moves its block.
+  const choosing = canEdit && (tool !== "select" || draft !== null);
+  const endAt = (at: Point): Source | null => sourceAt(geometry, at, grab) ?? (choosing ? nameAt(geometry, at) : null);
+  const hover = cursor && !placing ? endAt(cursor) : null;
   // Until the pointer is over the sheet, what is being placed shows in its middle.
   const ghost = cursor ?? (camera && { x: camera.cx, y: camera.cy });
   const hoverRefusal = hover && drawKind ? refusal(drawKind, hover, draft?.from ?? null, rules) : null;
@@ -225,7 +228,7 @@ export function SystemSheet(props: SystemSheetProps) {
       props.onPlace({ x: snap(at.x), y: snap(at.y) });
       return;
     }
-    const source = sourceAt(geometry, at, grab);
+    const source = endAt(at);
     if (tool !== "select" && canEdit) {
       if (source) {
         pressEnd(source, source, at);
@@ -343,12 +346,12 @@ export function SystemSheet(props: SystemSheetProps) {
       setDragged(null);
     }
     if (g?.kind === "wire" && g.moved && at) {
-      const end = sourceAt(geometry, at, grab);
+      const end = endAt(at);
       if (end) finish(end, at);
       setDraft(null);
     } else if (!g && draft && at && drawKind) {
       // Dragging with the tool, rather than click and click.
-      const end = sourceAt(geometry, at, grab);
+      const end = endAt(at);
       if (end && endKey(end) !== endKey(draft.from)) finish(end, at);
     }
   };

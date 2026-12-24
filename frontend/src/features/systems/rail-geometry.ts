@@ -55,6 +55,14 @@ function ringed(ids: readonly string[], { x, y, d }: Disc): Disc[] {
   });
 }
 
+/** The same circles moved and scaled to fill `room`. */
+function within(discs: readonly Disc[], room: Disc): Disc[] {
+  const edge = (axis: "x" | "y", way: 1 | -1) => way * Math.max(...discs.map((c) => way * c[axis] + c.d / 2));
+  const [x, y] = [(edge("x", 1) + edge("x", -1)) / 2, (edge("y", 1) + edge("y", -1)) / 2];
+  const by = room.d / (2 * Math.max(...discs.map((c) => Math.hypot(c.x - x, c.y - y) + c.d / 2)));
+  return discs.map((c) => ({ ...c, d: c.d * by, x: room.x + (c.x - x) * by, y: room.y + (c.y - y) * by }));
+}
+
 const UNKNOWN_MM = 1;
 /** Above this many the drawing says nothing a count does not. */
 const MOST = 160;
@@ -64,16 +72,24 @@ export function sectionOf(harness: Pick<ViewHarness, "wires" | "cables">, wires:
   if (!wires.length || wires.length > MOST) return null;
   const inside = new Set(wires);
   const groups = harness.cables.map((c) => ({ ...c, own: c.wires.filter((id) => inside.has(id) && harness.wires.find((w) => w.id === id)?.core !== "S") })).filter((c) => c.own.length > 1 || (c.kind === "cable" && c.own.length));
+  // A twist within a cable is drawn in the cable, not beside it.
+  const jacketed = new Set(groups.filter((g) => g.kind === "cable").flatMap((g) => g.own));
+  const outer = groups.filter((g) => g.kind === "cable" || !g.own.some((id) => jacketed.has(id)));
   const grouped = new Set(groups.flatMap((g) => harness.cables.find((c) => c.id === g.id)!.wires));
   const size = (id: string) => harness.wires.find((w) => w.id === id)?.diameterMm ?? UNKNOWN_MM;
   const across = (own: string[]) => Math.max(...own.map(size)) * (own.length > 1 ? 1 + 1 / Math.sin(Math.PI / own.length) : 1.25);
-  const known = laid && [...groups.map((g) => g.id), ...wires.filter((id) => !grouped.has(id))].every((id) => laid.some((l) => l.id === id));
-  const top = known ? laid.map((l) => ({ ...l })) : packed([...groups.map((g) => ({ id: g.id, d: g.kind === "cable" ? g.odMm ?? across(g.own) * 1.15 : across(g.own) })), ...wires.filter((id) => !grouped.has(id)).map((id) => ({ id, d: size(id) }))]);
-  const discs = top.flatMap((disc) => {
+  const known = laid && [...outer.map((g) => g.id), ...wires.filter((id) => !grouped.has(id))].every((id) => laid.some((l) => l.id === id));
+  const top = known ? laid.map((l) => ({ ...l })) : packed([...outer.map((g) => ({ id: g.id, d: g.kind === "cable" ? g.odMm ?? across(g.own) * 1.15 : across(g.own) })), ...wires.filter((id) => !grouped.has(id)).map((id) => ({ id, d: size(id) }))]);
+  const filled = (disc: Disc): Disc[] => {
     const group = groups.find((g) => g.id === disc.id);
     if (!group) return [disc];
-    const kind = group.kind === "cable" ? "cable" as const : "twist" as const;
-    return [{ ...disc, group: kind }, ...ringed(group.own, kind === "cable" ? { ...disc, d: disc.d * 0.88 } : disc)];
-  });
+    if (group.kind !== "cable") return [{ ...disc, group: "twist" }, ...ringed(group.own, disc)];
+    const room = { ...disc, d: disc.d * 0.88 };
+    const twists = groups.filter((g) => g.kind !== "cable" && g.own.every((id) => group.own.includes(id)));
+    const loose = group.own.filter((id) => !twists.some((t) => t.own.includes(id)));
+    const cores = twists.length ? within(packed([...twists.map((t) => ({ id: t.id, d: across(t.own) })), ...loose.map((id) => ({ id, d: size(id) }))]), room).flatMap(filled) : ringed(loose, room);
+    return [{ ...disc, group: "cable" }, ...cores];
+  };
+  const discs = top.flatMap(filled);
   return { discs, diameterMm: 2 * Math.max(...discs.map((c) => Math.hypot(c.x, c.y) + c.d / 2)) };
 }

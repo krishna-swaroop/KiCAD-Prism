@@ -256,7 +256,10 @@ function EndFace({ harness, end, missing, picked, title, onPin }: Pick<RailProps
   const face = faceOf(end.at, end.pins.map((p) => p.number));
   const wires = new Map(harness.wires.map((w) => [w.id, w]));
   const asked = new Set(missing.flatMap((m) => [m.a, m.b].filter((e) => e.at === end.id).map((e) => e.cavity)));
-  if (picked !== undefined && !face) return null;
+  // What is to be wired: a pin no link asks for is not work left over.
+  const wired = end.pins.filter((p) => p.wires.length).length;
+  const open = end.pins.filter((p) => !p.wires.length && asked.has(p.number)).length;
+  if (picked === undefined ? !face && !wired && !open : !face) return null;
   return (
     <Figure className="space-y-2">
       {title ? <div className="text-xs font-medium [overflow-wrap:anywhere]">{title}</div> : null}
@@ -267,7 +270,7 @@ function EndFace({ harness, end, missing, picked, title, onPin }: Pick<RailProps
           return { ...c, title: [pinText(c.number), pinTitle(pin)].filter(Boolean).join(" "), look: wire, asked: asked.has(c.number) };
         })} />
       ) : null}
-      {picked === undefined ? <Progress rows={[{ label: "Pins wired", done: end.pins.filter((p) => p.wires.length).length, of: end.pins.length }]} /> : null}
+      {picked === undefined && wired + open ? <Progress rows={[{ label: "Pins wired", done: wired, of: wired + open }]} /> : null}
     </Figure>
   );
 }
