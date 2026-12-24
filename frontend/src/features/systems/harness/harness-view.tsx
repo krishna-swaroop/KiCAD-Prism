@@ -8,6 +8,7 @@ import { Switch } from "@/components/ui/switch";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 
 import type { HarnessCad, Op, SystemDocument, ViewHarness, ViewOccurrence, WireEnd } from "../api";
+import { useRemembered } from "../remembered";
 import { AutowireDialog } from "./autowire-dialog";
 import { CadStatus, takeShape } from "./cad";
 import { AddConnectorDialog } from "./connector-pick";
@@ -29,7 +30,7 @@ import { WiringCanvas } from "./wiring-canvas";
 export const atScale = (params: URLSearchParams) => params.get("scale") === "1" || params.get("hview") === "formboard";
 
 /** A harness: its wiring with the table under it, its layout, drawn freely or to scale, or its parts. */
-export function HarnessView({ document, harness, harnesses, reading, tab, onTab, toScale, onToScale, selected, pin, lit, canEdit, source, cad, fitRequest, cancelled, onSelect, onPin, onApply, onFit, onOpen, onAll, onHold, onNew, occurrences, missing }: {
+export function HarnessView({ document, harness, harnesses, reading, tab, onTab, toScale, onToScale, selected, pin, lit, canEdit, source, cad, fitRequest, reveal, cancelled, onSelect, onPin, onApply, onFit, onOpen, onAll, onHold, onNew, occurrences, missing }: {
   document: SystemDocument;
   harness: ViewHarness;
   /** The wires its links still ask for. */
@@ -49,6 +50,8 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
   /** Null while no CAD design is linked. */
   cad: HarnessCad | null;
   fitRequest: number;
+  /** Bumped to bring what is selected into view. */
+  reveal: number;
   cancelled: number;
   onSelect: (ids: string[]) => void;
   onPin: (point: WireEnd | null) => void;
@@ -62,7 +65,8 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
   onNew: () => void;
   occurrences: ViewOccurrence[];
 }) {
-  const [table, setTable] = useState(false);
+  const [table, setTable] = useRemembered("wire table", false);
+  const place = `${source.systemId} ${harness.id}`;
   const [proposing, setProposing] = useState(false);
   const [adding, setAdding] = useState(false);
   const wires = harness.wires.filter((w) => selected.includes(w.id));
@@ -73,9 +77,9 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
   const holding = tool !== "select" && tab === "layout";
   useEffect(() => { onHold(holding); return () => onHold(false); }, [onHold, holding]);
   const wiring = tab === "wiring";
-  useHotkeys([{ combo: "d", handler: () => { if (wiring) setTable((on) => !on); } }, ...(tab === "parts" ? [] : [{ combo: "mod+a", handler: () => onSelect(wiring ? harness.wires.map((w) => w.id) : everything(harness)) }])]);
+  useHotkeys([{ combo: "d", handler: () => { if (wiring) setTable(!table); } }, ...(tab === "parts" ? [] : [{ combo: "mod+a", handler: () => onSelect(wiring ? harness.wires.map((w) => w.id) : everything(harness)) }])]);
 
-  const place = (id: string, patch: object) => onApply([{ op: "set-layout", items: { [`${harness.id}/${id}`]: { ...document.layout?.[`${harness.id}/${id}`], ...patch } } }]);
+  const moveTo = (id: string, patch: object) => onApply([{ op: "set-layout", items: { [`${harness.id}/${id}`]: { ...document.layout?.[`${harness.id}/${id}`], ...patch } } }]);
   const run = ({ ops, id }: { ops: Op[]; id: string }) => { onApply(ops); onSelect([id]); };
   const patch = () => { const made = patchWires(document, harness, wires); if ("error" in made) toast.warning(made.error); else run(made); };
   const insert = (what: "splice" | "resistor" | "diode") => {
@@ -134,10 +138,10 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
   };
 
   const canvas = (
-    <WiringCanvas key={harness.id} document={document} harness={harness} missing={missing} selected={selected} pin={pin} lit={lit} canEdit={canEdit} fitRequest={fitRequest} cancelled={cancelled} onHold={onHold}
+    <WiringCanvas key={harness.id} document={document} harness={harness} missing={missing} selected={selected} pin={pin} lit={lit} canEdit={canEdit} fitRequest={fitRequest} reveal={reveal} place={place} cancelled={cancelled} onHold={onHold}
       onSelect={onSelect} onPin={onPin} onWire={addWire} onMoveWires={moveWires}
       onRetarget={(id, side, to, extra) => { onApply([setItems(harness, "wires", [id], { [side]: to, ...extra })]); onSelect([id]); }}
-      onRemove={(ids) => { const gone = deleteOps(harness, ids); if ("error" in gone) toast.warning(gone.error); else onApply(gone.ops); }} onPlace={(id, at) => place(id, at)} onFit={onFit} />
+      onRemove={(ids) => { const gone = deleteOps(harness, ids); if ("error" in gone) toast.warning(gone.error); else onApply(gone.ops); }} onPlace={moveTo} onFit={onFit} />
   );
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -182,7 +186,7 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
         </div>
       </HarnessBar>
       {wiring ? canvas : tab === "layout" ? (
-        <LayoutCanvas cad={cad} proposal={shaped} reviewing={reviewing} key={`${harness.id} ${toScale}`} toScale={toScale} document={document} harness={harness} selected={selected} lit={lit} canEdit={canEdit} fitRequest={fitRequest} cancelled={cancelled}
+        <LayoutCanvas cad={cad} proposal={shaped} reviewing={reviewing} key={`${harness.id} ${toScale}`} toScale={toScale} document={document} harness={harness} selected={selected} lit={lit} canEdit={canEdit} fitRequest={fitRequest} reveal={reveal} place={place} cancelled={cancelled}
           tool={tool} onTool={setTool} onSelect={onSelect} onPlan={run} onFit={onFit}
           onMove={(to) => onApply([{ op: "set-layout", items: Object.fromEntries(Object.entries(to).map(([id, at]) => [`${harness.id}/${id}`, { ...document.layout?.[`${harness.id}/${id}`], lx: at.x, ly: at.y }])) }])}
           onSwing={(turns) => onApply([{ op: "set-layout", items: Object.fromEntries(Object.entries(turns).map(([id, turn]) => [`${harness.id}/${id}`, { ...document.layout?.[`${harness.id}/${id}`], turn }])) }])}

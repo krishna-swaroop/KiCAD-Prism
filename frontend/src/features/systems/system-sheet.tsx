@@ -129,8 +129,12 @@ export function SystemSheet(props: SystemSheetProps) {
   const frameKey = `${props.fitRequest}:${loaded}`;
   const [frame, setFrame] = useState({ key: frameKey, bounds: contentBounds(geometry) });
   if (frame.key !== frameKey) setFrame({ key: frameKey, bounds: contentBounds(geometry) });
-  const { host, size, camera, setCamera, zoomBy, world, viewBox, pan, panning } = useSvgViewport(frame.bounds, {
+  const { host, size, camera, zoomBy, world, viewBox, pan, panning } = useSvgViewport(frame.bounds, {
     fitRequest: props.fitRequest * 2 + Number(loaded), minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM, fitPadding: 0.92, maxFitZoom: 9, onMenu: (event) => openMenu(event),
+    place: `${systemId} sheet`, reveal: { request: props.zoomRequest, at: () => {
+      const box = selectionBox(geometry, several.length ? several : [selected]);
+      return box && { x: box.x - 16, y: box.y - 16, w: box.w + 32, h: box.h + 32 };
+    } },
   });
 
   useEffect(() => { gesture.current = null; }, [props.cancelled]);
@@ -143,18 +147,6 @@ export function SystemSheet(props: SystemSheetProps) {
     setPartsOf(null);
     setExporting(null);
     grouping.clear();
-  }
-
-  const [zoomed, setZoomed] = useState(props.zoomRequest);
-  if (zoomed !== props.zoomRequest) {
-    setZoomed(props.zoomRequest);
-    const box = selectionBox(geometry, several.length ? several : [selected]);
-    if (box && size.w) {
-      setCamera({
-        cx: box.x + box.w / 2, cy: box.y + box.h / 2,
-        zoom: Math.max(MIN_ZOOM, Math.min(6, (size.w / (box.w + 50)) * 0.9, (size.h / (box.h + 50)) * 0.9)),
-      });
-    }
   }
 
   useEffect(() => {

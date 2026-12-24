@@ -6,6 +6,7 @@ import { useHotkeys } from "@/hooks/use-hotkeys";
 import { cn } from "@/lib/utils";
 
 import type { Op, SystemBomLine, SystemDocument, ViewHarness } from "../api";
+import { useRemembered } from "../remembered";
 import { HarnessBar, WIDE, type HarnessTab } from "./harness-bar";
 import { OutputsMenu, type OutputSource } from "./outputs-menu";
 import { PartsTable } from "./parts-table";
@@ -14,13 +15,13 @@ import { SystemWiring } from "./system-wiring";
 import { arranged, placeCards, type WiringModel } from "./system-wiring-geometry";
 
 /** Every harness at once: the wiring, with how much of the system is wired, or the parts. */
-export function SystemWiringView({ tab, bom, reading, source, document, model, pins, harnesses, selected, lit, canEdit, fitRequest, cancelled, onSelect, onOpen, onTab, onNew, onApply, onFit, onHold }: {
+export function SystemWiringView({ tab, bom, reading, source, document, model, pins, harnesses, selected, lit, canEdit, fitRequest, reveal, cancelled, onSelect, onOpen, onTab, onNew, onApply, onFit, onHold }: {
   tab: "wiring" | "parts"; bom: SystemBomLine[]; reading: boolean; source: OutputSource; document: SystemDocument; model: WiringModel; pins: LinkPins; harnesses: ViewHarness[]; selected: string[]; lit: ReadonlyMap<string, ReadonlySet<string>> | null; canEdit: boolean;
-  fitRequest: number; cancelled: number; onSelect: (ids: string[]) => void; onOpen: (harness: string, items?: string[]) => void; onTab: (tab: HarnessTab) => void; onNew: () => void; onApply: (ops: Op[]) => void; onFit: () => void;
+  fitRequest: number; /** Bumped to bring what is selected into view. */ reveal: number; cancelled: number; onSelect: (ids: string[]) => void; onOpen: (harness: string, items?: string[]) => void; onTab: (tab: HarnessTab) => void; onNew: () => void; onApply: (ops: Op[]) => void; onFit: () => void;
   /** Whether Escape has something here to put away first. */
   onHold: (held: boolean) => void;
 }) {
-  const [missing, setMissing] = useState(false);
+  const [missing, setMissing] = useRemembered(`${source.systemId} missing only`, false);
   // Escape puts it down.
   const [held, setHeld] = useState<number | null>(null);
   const patching = held === cancelled;
@@ -54,7 +55,7 @@ export function SystemWiringView({ tab, bom, reading, source, document, model, p
           ) : null}
         </div>
       </HarnessBar>
-      {tab === "parts" ? <PartsTable lines={bom} reading={reading} names={new Map(harnesses.map((h) => [h.id, h.name]))} onOpen={(harness, ids) => { if (harness) onOpen(harness, ids); else onSelect(ids); }} /> : <SystemWiring document={document} model={model} pins={pins} selected={selected} lit={lit} missing={missing} patching={patching} canEdit={canEdit} fitRequest={fitRequest} cancelled={cancelled}
+      {tab === "parts" ? <PartsTable lines={bom} reading={reading} names={new Map(harnesses.map((h) => [h.id, h.name]))} onOpen={(harness, ids) => { if (harness) onOpen(harness, ids); else onSelect(ids); }} /> : <SystemWiring document={document} model={model} pins={pins} selected={selected} lit={lit} missing={missing} patching={patching} canEdit={canEdit} fitRequest={fitRequest} reveal={reveal} place={source.systemId} cancelled={cancelled}
         onSelect={onSelect} onOpen={onOpen} onPatched={() => setHeld(null)} onApply={onApply} onFit={onFit} />}
     </div>
   );

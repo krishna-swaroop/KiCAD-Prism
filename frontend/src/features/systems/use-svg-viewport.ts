@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useCommittedRef } from "@/hooks/use-committed-ref";
 
+import { recall, remember } from "./remembered";
+
 export interface SvgCamera { cx: number; cy: number; zoom: number }
-interface SvgBounds { x: number; y: number; w: number; h: number }
+export interface SvgBounds { x: number; y: number; w: number; h: number }
 
 interface SvgViewportOptions {
   fitRequest: number;
@@ -15,11 +17,20 @@ interface SvgViewportOptions {
   maxFitZoom?: number;
   /** Ignore wheel events inside elements matching this CSS selector. */
   ignoreWheelSelector?: string;
+  /** What this draws, which finds the view where it was left. */
+  place?: string;
+  /** Bumped to bring something into view, once it is drawn: what matches a selector, or a place worked out. */
+  reveal?: { request: number; at: string | (() => SvgBounds | null) };
   /** The right button pressed and let go in one place; dragging with it moves the view. */
   onMenu?: (event: MouseEvent) => void;
 }
 
 const ZOOM_SPEED = 0.005;
+/** The last request to bring something into view that a drawing has met: the one asked may only just be opening. */
+let revealed = 0;
+let asked = 0;
+/** A request no drawing has met yet. */
+export const nextReveal = () => (asked += 1);
 /** Pixels a press may wander and still count as a click. */
 const SLOP = 4;
 
@@ -32,10 +43,13 @@ const SLOP = 4;
  * right or middle button pans. The left button is the drawing's own.
  */
 export function useSvgViewport(bounds: SvgBounds | null, options: SvgViewportOptions) {
-  const { fitRequest, minZoom, maxZoom, fitPadding, maxFitZoom, ignoreWheelSelector } = options;
+  const { fitRequest, minZoom, maxZoom, fitPadding, maxFitZoom, ignoreWheelSelector, place, reveal } = options;
   const host = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
-  const [moved, setMoved] = useState<{ camera: SvgCamera; fit: number } | null>(null);
+  const [moved, setMoved] = useState<{ camera: SvgCamera; fit: number } | null>(() => {
+    const camera = place ? recall<SvgCamera>(place) : undefined;
+    return camera ? { camera, fit: fitRequest } : null;
+  });
 
   const fitted: SvgCamera | null = bounds && size.w > 0 && size.h > 0
     ? {
@@ -46,6 +60,7 @@ export function useSvgViewport(bounds: SvgBounds | null, options: SvgViewportOpt
     : null;
   const camera = moved && moved.fit === fitRequest ? moved.camera : fitted;
   const current = useCommittedRef({ camera, fitRequest });
+  useEffect(() => { if (place && size.w) remember(place, moved?.fit === fitRequest ? moved.camera : null); }, [place, moved, fitRequest, size.w]);
 
   useEffect(() => {
     const element = host.current;
@@ -109,6 +124,8 @@ export function useSvgViewport(bounds: SvgBounds | null, options: SvgViewportOpt
     let right = false;
     const onDown = (event: PointerEvent) => {
       if (over(event)) return;
+      // Once it is worked in, what is drawn growing no longer moves it.
+      setMoved((prev) => { const { camera: cam, fitRequest: fit } = current.current; return prev?.fit === fit || !cam ? prev : { camera: cam, fit }; });
       right = event.button === 2;
       // After the browser's own menu event, which would open over ours.
       if (event.button === 1 || right) pan(event, (moved, last) => { if (last.button === 2 && !moved) setTimeout(() => menu.current?.(last)); });
@@ -124,10 +141,7 @@ export function useSvgViewport(bounds: SvgBounds | null, options: SvgViewportOpt
     element.addEventListener("mousedown", onMouseDown);
     element.addEventListener("contextmenu", onContextMenu);
     return () => { element.removeEventListener("pointerdown", onDown); element.removeEventListener("mousedown", onMouseDown); element.removeEventListener("contextmenu", onContextMenu); };
-  }, [menu, pan]);
-
-  const setCamera = (value: SvgCamera) => setMoved({ camera: value, fit: fitRequest });
-  const zoomBy = (by: number) => { if (camera) setCamera({ ...camera, zoom: Math.min(maxZoom, Math.max(minZoom, camera.zoom * by)) }); };
+  }, [current, menu, pan]);
 
   const world = (event: { clientX: number; clientY: number }, cam = camera): { x: number; y: number } | null => {
     const box = host.current?.getBoundingClientRect();
@@ -137,6 +151,27 @@ export function useSvgViewport(bounds: SvgBounds | null, options: SvgViewportOpt
       y: cam.cy + (event.clientY - box.top - box.height / 2) / cam.zoom,
     };
   };
+
+  /** Where everything that matches `selector` is drawn. */
+  const drawnBox = (element: HTMLElement, selector: string): SvgBounds | null => {
+    const boxes = [...element.querySelectorAll(selector)].map((x) => x.getBoundingClientRect()).filter((b) => b.width || b.height);
+    if (!boxes.length) return null;
+    const [p, q] = [world({ clientX: Math.min(...boxes.map((b) => b.left)), clientY: Math.min(...boxes.map((b) => b.top)) }), world({ clientX: Math.max(...boxes.map((b) => b.right)), clientY: Math.max(...boxes.map((b) => b.bottom)) })];
+    return p && q && { x: p.x, y: p.y, w: q.x - p.x, h: q.y - p.y };
+  };
+
+  const setCamera = (value: SvgCamera) => setMoved({ camera: value, fit: fitRequest });
+  // After every change to the drawing, until what was asked for is in it.
+  useEffect(() => {
+    if (!reveal || reveal.request <= revealed || !host.current || !camera || !size.w) return;
+    const box = typeof reveal.at === "string" ? drawnBox(host.current, reveal.at) : reveal.at();
+    if (!box) return;
+    revealed = reveal.request;
+    const zoom = Math.max(minZoom, Math.min(maxFitZoom ?? maxZoom, (size.w / (box.w * 1.6)) || Infinity, (size.h / (box.h * 1.6)) || Infinity));
+    setCamera({ cx: box.x + box.w / 2, cy: box.y + box.h / 2, zoom });
+  });
+
+  const zoomBy = (by: number) => { if (camera) setCamera({ ...camera, zoom: Math.min(maxZoom, Math.max(minZoom, camera.zoom * by)) }); };
 
   const fallback = useCommittedRef({ fitted, fitRequest, minZoom, maxZoom, ignoreWheelSelector });
   useEffect(() => {

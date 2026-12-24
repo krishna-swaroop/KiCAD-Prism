@@ -9,10 +9,10 @@ export interface TraceRequest {
   through: string[];
 }
 
-const KEYS = ["at", "net", "conn", "pin", "item", "through"] as const;
+export const TRACE_KEYS = ["at", "net", "conn", "pin", "item", "through"] as const;
 
 export function readTraceParams(params: URLSearchParams): TraceRequest | null {
-  const [at, net, conn, pin, item] = KEYS.map((key) => params.get(key));
+  const [at, net, conn, pin, item] = TRACE_KEYS.map((key) => params.get(key));
   const through = params.getAll("through");
   if (item) return { start: { at: at ?? "", item }, through };
   if (!at) return null;
@@ -23,7 +23,7 @@ export function readTraceParams(params: URLSearchParams): TraceRequest | null {
 /** `params` with the trace replaced, or dropped. */
 export function withTrace(params: URLSearchParams, request: TraceRequest | null): URLSearchParams {
   const next = new URLSearchParams(params);
-  for (const key of KEYS) next.delete(key);
+  for (const key of TRACE_KEYS) next.delete(key);
   if (!request) return next;
   for (const key of ["at", "net", "conn", "pin", "item"] as const) {
     const value = request.start[key];

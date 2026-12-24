@@ -31,6 +31,10 @@ interface SystemWiringProps {
   patching: boolean;
   canEdit: boolean;
   fitRequest: number;
+  /** Bumped to bring what is selected into view. */
+  reveal: number;
+  /** Whose drawing it is, to find it where it was left. */
+  place: string;
   /** Bumped by Escape. */
   cancelled: number;
   onSelect: (ids: string[]) => void;
@@ -378,7 +382,8 @@ export function SystemWiring(props: SystemWiringProps) {
   const shown = useMemo(() => (cards ? new Map([...places, ...[...cards.from].map(([key, at]): [CardKey, Point] => [key, { x: at.x + cards.dx, y: at.y + cards.dy }])]) : places), [places, cards]);
   const g = useMemo(() => systemGeometry(model, shown), [model, shown]);
   const settled = useMemo(() => systemGeometry(model, places).bounds, [model, places]);
-  const { host, size, camera, setCamera, zoomBy, world, viewBox, pan, panning } = useSvgViewport(settled, { fitRequest: props.fitRequest, minZoom: 0.08, maxZoom: 5, fitPadding: 0.94, maxFitZoom: 1.25 });
+  const { host, size, camera, setCamera, zoomBy, world, viewBox, pan, panning } = useSvgViewport(settled, { fitRequest: props.fitRequest, minZoom: 0.08, maxZoom: 5, fitPadding: 0.94, maxFitZoom: 1.25,
+    place: `${props.place} all`, reveal: { request: props.reveal, at: selected.flatMap((id) => [`[data-run="${id}"]`, `[data-run^="${id}/"]`, `[data-area="${id}"]`, `[data-card="p:${id}"]`]).join() || "none" } });
 
   const byHarness = useMemo(() => {
     const out = new Map<string, Run[]>();

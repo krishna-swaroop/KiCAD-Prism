@@ -35,6 +35,10 @@ interface WiringCanvasProps {
   lit: ReadonlySet<string> | null;
   canEdit: boolean;
   fitRequest: number;
+  /** Bumped to bring what is selected into view. */
+  reveal: number;
+  /** Whose drawing it is, to find it where it was left. */
+  place: string;
   /** Bumped by Escape. */
   cancelled: number;
   /** Whether Escape has something here to put away first. */
@@ -326,6 +330,7 @@ export function WiringCanvas(props: WiringCanvasProps) {
   const settled = useMemo(() => wiringGeometry(document, harness, open, missing).bounds, [document, harness, open, missing]);
   const { host, size, camera, setCamera, zoomBy, world, viewBox, pan, panning } = useSvgViewport(settled, {
     fitRequest: props.fitRequest, minZoom: 0.1, maxZoom: 4, fitPadding: 0.95, maxFitZoom: 1.2, ignoreWheelSelector: "[data-overlay]",
+    place: `${props.place} wiring`, reveal: { request: props.reveal, at: selected.map((id) => `[data-item="${id}"]`).join() || "none" },
   });
   const from = live?.kind === "wire" ? live.from : null;
   const moving = useMemo(() => (live?.kind === "wire" ? live.moving : []), [live]);

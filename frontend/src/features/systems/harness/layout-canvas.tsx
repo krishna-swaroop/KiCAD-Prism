@@ -52,8 +52,8 @@ const about = (p: Point, at: Point) => (Math.atan2(at.y - p.y, at.x - p.x) * 180
 
 /** The harness as laid out. Runs are drawn from anything to anything; what they would make shows while they are drawn.
  *  To scale it has true lengths, and what is dragged turns about its joint. */
-export function LayoutCanvas({ document, harness, cad, proposal, reviewing, selected, lit, canEdit, toScale, fitRequest, cancelled, tool, actions, onTool, onSelect, onMove, onPlan, onLength, onSwing, onFit }: {
-  document: SystemDocument; harness: ViewHarness; cad: HarnessCad | null; /** The shape drawn in CAD, and whether to show the harness as if it were taken. */ proposal: Plan | null; reviewing: boolean; selected: string[]; lit: ReadonlySet<string> | null; canEdit: boolean; toScale: boolean; fitRequest: number; cancelled: number;
+export function LayoutCanvas({ document, harness, cad, proposal, reviewing, selected, lit, canEdit, toScale, fitRequest, reveal, place, cancelled, tool, actions, onTool, onSelect, onMove, onPlan, onLength, onSwing, onFit }: {
+  document: SystemDocument; harness: ViewHarness; cad: HarnessCad | null; /** The shape drawn in CAD, and whether to show the harness as if it were taken. */ proposal: Plan | null; reviewing: boolean; selected: string[]; lit: ReadonlySet<string> | null; canEdit: boolean; toScale: boolean; fitRequest: number; /** Bumped to bring what is selected into view. */ reveal: number; /** Whose drawing it is, to find it where it was left. */ place: string; cancelled: number;
   tool: LayoutTool; /** Beside the tools: what can be done with the selection. */ actions: ReactNode;
   onTool: (tool: LayoutTool) => void; onSelect: (ids: string[]) => void; onMove: (to: Record<string, Point>) => void;
   onPlan: (plan: { ops: Op[]; id: string }) => void; onSwing: (turns: Turns) => void; onLength: (bundle: string, mm: number | null) => void; onFit: () => void;
@@ -82,7 +82,8 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
   const bounds = settled.length ? {
     x: Math.min(...xs) - 160, y: Math.min(...ys) - 110, w: Math.max(...xs) - Math.min(...xs) + 320, h: Math.max(...ys) - Math.min(...ys) + 200,
   } : null;
-  const { host, size, camera, setCamera, zoomBy, world, viewBox, pan, panning } = useSvgViewport(bounds, { fitRequest, minZoom: flat ? 0.02 : 0.1, maxZoom: 4, fitPadding: 0.92, maxFitZoom: 1.5 });
+  const { host, size, camera, setCamera, zoomBy, world, viewBox, pan, panning } = useSvgViewport(bounds, { fitRequest, minZoom: flat ? 0.02 : 0.1, maxZoom: 4, fitPadding: 0.92, maxFitZoom: 1.5,
+    place: `${place} layout${toScale ? " to scale" : ""}`, reveal: { request: reveal, at: selected.flatMap((id) => [id, ...(harness.wires.find((w) => w.id === id)?.route ?? [])]).map((id) => `[data-item="${id}"]`).join() || "none" } });
   // Zero is where the 1:1 print has it: the leftmost and topmost points a length is measured to.
   const grid = flat && camera && xs.length ? { scale: flat.scale, origin: { x: Math.min(...xs), y: Math.min(...ys) }, camera, size } : null;
   const slack = 10 / (camera?.zoom ?? 1);
