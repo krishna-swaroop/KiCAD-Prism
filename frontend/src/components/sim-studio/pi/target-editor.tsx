@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/button";
 import { DraftNumber, Row } from "../dc-drop/fact-fields";
 import type { ImpedanceTarget, PiAcAnalysis, SimSetup } from "../types";
 
+const positive = (value: number | undefined) => value === undefined || value > 0;
+
 /** A load's own target, in place of the one the tree gives: impedance and, optionally, a band. */
 export function TargetEditor({ analysis, loadId, target, canEdit, onSetup }: {
     analysis: PiAcAnalysis;
@@ -40,7 +42,6 @@ export function TargetEditor({ analysis, loadId, target, canEdit, onSetup }: {
             })),
         };
     });
-    const positive = (value: number | undefined) => value === undefined || value > 0;
     const valid = !!ohm && ohm > 0 && positive(from) && positive(top) && (!from || !top || from < top);
     return (
         <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); if (valid) save(); }}>

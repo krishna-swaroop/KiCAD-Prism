@@ -22,7 +22,7 @@ import type { BoardIndex } from "./board-index";
 import type { Candidates, Pick, PickContext } from "./candidates";
 import { ElementInspector } from "./ElementInspector";
 import { ElementPalette } from "./element-palette";
-import { channelsOf, flowsOf, railLinks } from "./power-tree-flow";
+import { channelsOf, flowsOf, railLinks, voltsOf } from "./power-tree-flow";
 import { arrange, foldLoads, linkTap, railSpans, SIZE } from "./power-tree-layout";
 import {
     addPicked, autoArrange, connect, nodeId, parseNode, removeElement, setSolved, treeOf, updateElement,
@@ -92,7 +92,7 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
         const foldOf = new Map([...folds.values()].flatMap(({ fold }) => fold?.loads.map((load) => [load.node, fold.node] as const) ?? []));
         const { positions: places, away } = arrange(elements, links, folds, flows);
         const wires = [
-            ...edges.filter((edge) => !foldOf.has(edge.target) && !away.has(edge.source)).map((edge) => ({ ...edge, part: undefined as string | undefined })),
+            ...edges.flatMap((edge) => (foldOf.has(edge.target) || away.has(edge.source) ? [] : [{ ...edge, part: undefined as string | undefined }])),
             ...links.map(({ from, to, part }) => ({ id: `${from}->${to}`, source: nodeId("rail", from), target: nodeId("rail", to), part })),
             ...[...folds.values()].flatMap(({ fold }) => (fold ? [{ id: fold.node, source: nodeId("rail", fold.rail), target: fold.node, part: undefined }] : [])),
         ];
@@ -118,7 +118,7 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
         (node) => node.startsWith("rail:")), [wires, placeOf]);
 
     const nodes: Node[] = useMemo(() => {
-        const volts = new Map(elements.filter((item) => item.kind === "rail").map((item) => [item.id, item.values.voltage_v]));
+        const volts = voltsOf(elements);
         const dataOf = (element: TreeElement): ElementNodeData => ({
             element, canEdit, onCheck: openCheck,
             part: (element.component && board?.parts.get(element.component)?.value) || "",
@@ -133,12 +133,13 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
         });
         const common = (id: string) => ({ id, draggable: canEdit, ...(measured[id] ? { measured: measured[id] } : {}) });
         return [
-            ...elements.filter((element) => !foldOf.has(element.node)).map((element) => {
+            ...elements.flatMap((element) => {
+                if (foldOf.has(element.node)) return [];
                 const { x, y } = placeOf(element.node);
-                return {
+                return [{
                     ...common(element.node), type: element.kind, data: dataOf(element), selected: element.node === selected,
                     position: { x, y: spans.get(element.node)?.top ?? y },
-                };
+                }];
             }),
             ...[...folds.values()].flatMap(({ fold }) => (fold ? [{
                 ...common(fold.node), type: "fold", position: placeOf(fold.node),
@@ -150,7 +151,7 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
     const flowEdges: Edge[] = useMemo(() => {
         const picked = selected && (foldOf.get(selected) ?? selected);
         // The selection's supply path, and what it feeds itself.
-        const lit = new Set(wires.filter((wire) => wire.source === picked).map((wire) => wire.id));
+        const lit = new Set(wires.flatMap((wire) => (wire.source === picked ? [wire.id] : [])));
         const path = picked ? [picked] : [];
         for (const node of path) {
             for (const wire of wires) {

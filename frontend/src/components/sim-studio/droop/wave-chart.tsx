@@ -1,9 +1,11 @@
 import { useMemo, useState } from "react";
+// react-doctor-disable-next-line prefer-dynamic-import - the whole module is loaded with React.lazy (see DroopView)
 import { Area, CartesianGrid, ComposedChart, Line, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { ChartTip, GRID, SERIES, TICK } from "../suite/chart-parts";
 import { niceTicks } from "../suite/curves";
-import { CursorLines, type Cursors, type ReadLine } from "../suite/cursors";
+import { CursorLines } from "../suite/cursor-lines";
+import type { Cursors, ReadLine } from "../suite/cursors";
 import { BAD, EndNames, LimitName, Marks, PlotName, type Mark } from "../suite/plot";
 import { formatTime } from "../suite/quantities";
 
@@ -45,10 +47,10 @@ export function WaveChart({ waves, name, window, tick, limits, limitText, marks,
         const [first, ...rest] = waves.map(({ wave }) => cut(wave, window));
         const known = new Set(first.map((p) => p.t));
         // every wave has a value at each instant one of them has a sample
-        const more = rest.flat().filter((p) => !known.has(p.t)).map(({ t }) => ({ t, v: valueAt(waves[0].wave, t) ?? first[0].v }));
+        const more = rest.flatMap((samples) => samples.flatMap(({ t }) => (known.has(t) ? [] : [{ t, v: valueAt(waves[0].wave, t) ?? first[0].v }])));
         return [...first, ...more].sort((a, b) => a.t - b.t).map(({ t, v }) => ({ t, values: [v, ...waves.slice(1).map(({ wave }) => valueAt(wave, t))] }));
     }, [waves, window]);
-    const values = useMemo(() => points.flatMap((p) => p.values).filter((v): v is number => v !== null), [points]);
+    const values = useMemo(() => points.flatMap((p) => p.values.flatMap((v) => (v === null ? [] : [v]))), [points]);
     const { range: domain, limitsShown } = useMemo(() => voltageRange(values, limits ?? null, strip ? 0.6 : undefined), [values, limits, strip]);
     const data = useMemo(() => points.map(({ t, values: [v, ...rest] }) => ({
         t, values: [v, ...rest], ...(limits && limitsShown ? { under: [Math.min(v!, limits.low), limits.low], over: [limits.high, Math.max(v!, limits.high)] } : {}),
@@ -80,7 +82,7 @@ export function WaveChart({ waves, name, window, tick, limits, limitText, marks,
                     <Area key={key} type="linear" dataKey={key as string} baseValue={value as number} stroke="none" fill={BAD} fillOpacity={0.22} isAnimationActive={false} activeDot={false} />
                 ))}
                 {limits && limitsShown && [limits.low, limits.high].map((value) => <ReferenceLine key={value} y={value} stroke={BAD} strokeWidth={1} />)}
-                {edges.filter((edge) => edge > window.from && edge < window.to).map((edge) => <ReferenceLine key={edge} x={edge} stroke={SERIES.quiet} strokeWidth={1} strokeOpacity={0.7} />)}
+                {edges.map((edge) => edge > window.from && edge < window.to && <ReferenceLine key={edge} x={edge} stroke={SERIES.quiet} strokeWidth={1} strokeOpacity={0.7} />)}
                 {zero && <ReferenceLine y={0} stroke={SERIES.quiet} strokeWidth={1} strokeOpacity={0.7} />}
                 {waves.map(({ line }, k) => <Line key={line.key} type="linear" dataKey={(row: { values: (number | null)[] }) => row.values[k]} stroke={line.color} strokeWidth={2} dot={false} activeDot={{ r: 3 }} isAnimationActive={false} />).reverse()}
                 <Tooltip isAnimationActive={false} cursor={{ stroke: SERIES.quiet, strokeOpacity: 0.5 }} content={({ active, label }) => {

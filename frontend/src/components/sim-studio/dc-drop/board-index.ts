@@ -195,9 +195,8 @@ function push<T>(map: Map<string, T[]>, key: string, value: T) {
     else map.set(key, [value]);
 }
 
-export function compareNatural(a: string, b: string): number {
-    return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
-}
+/** Names in the order people count: R2 before R10. */
+export const compareNatural = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
 
 /**
  * The pin a converter gives a rail from, by name: its own at the rail, or the
@@ -210,8 +209,8 @@ export function outputPin(board: BoardIndex, component: string, pads: string[]):
         const [reference, pin] = [at.slice(0, dot), at.slice(dot + 1)];
         const own = board.padsOf(reference).find((item) => item.pin === pin);
         if (!own || reference === component) { if (own) return own; continue; }
-        const across = board.padsOf(reference).filter((item) => item.net !== own.net).map((item) => item.net);
-        const found = board.padsOf(component).find((item) => across.includes(item.net));
+        const across = new Set(board.padsOf(reference).flatMap((item) => (item.net === own.net ? [] : [item.net])));
+        const found = board.padsOf(component).find((item) => across.has(item.net));
         if (found) return found;
     }
     return undefined;

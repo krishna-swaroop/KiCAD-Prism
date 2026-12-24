@@ -68,6 +68,8 @@ function Left({ load: { marginV } }: { load: LoadRow }) {
     return marginV < 0 ? <span className="font-medium text-destructive">{volts(-marginV)} over</span> : <span>{volts(marginV)}</span>;
 }
 
+const budgetLabel = ({ path, label }: Pick<ReturnType<typeof budgetRows>[number], "path" | "label">) => (path === "return" ? `Return, ${label.charAt(0).toLowerCase()}${label.slice(1)}` : label);
+
 /** Where the millivolts go on the way to the load and back: each layer's copper, the vias together, each part in series. */
 function Budget({ budget, onFocus }: { budget: DropBudget; onFocus: (focus: Focus) => void }) {
     const rows = budgetRows(budget);
@@ -78,8 +80,8 @@ function Budget({ budget, onFocus }: { budget: DropBudget; onFocus: (focus: Focu
             <table className="w-full tabular-nums">
                 <tbody>
                     {rows.map((row) => (
-                        <tr key={row.key} onClick={row.reference ? () => onFocus({ component: row.reference }) : undefined} className={cn(row.reference && "cursor-pointer hover:bg-muted/60")}>
-                            <td className="py-0.5 pr-2">{row.path === "return" ? `Return, ${row.label.charAt(0).toLowerCase()}${row.label.slice(1)}` : row.label}</td>
+                        <tr key={row.key} className={cn(row.reference && "relative hover:bg-muted/60")}>
+                            <td className="py-0.5 pr-2">{row.reference ? <button type="button" className="after:absolute after:inset-0" onClick={() => onFocus({ component: row.reference })}>{budgetLabel(row)}</button> : budgetLabel(row)}</td>
                             <td className="w-20 pr-2"><Bar share={row.share / top} tone={row.path === "return" ? "quiet" : "plain"} /></td>
                             <td className="pr-2 text-right">{volts(row.drop_v)}</td>
                             <td className="text-right text-muted-foreground">{percent(row.share, 0)}</td>

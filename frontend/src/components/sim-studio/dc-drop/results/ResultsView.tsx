@@ -6,11 +6,13 @@ import { fetchJson } from "@/lib/api";
 import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 import { runBase, useRunOverlay, type RunResult } from "../../run-overlay";
+import type { Spot } from "../../suite/board-cursors";
+import { useCursors } from "../../suite/cursors";
 import type { ShownFinding } from "../../suite/quantities";
 import type { MissingFact, SetupReadiness, SimRun, SimSetup } from "../../types";
 import { useViewerBoard, useViewerReady } from "../../viewer-board";
 
-import { BoardPane, type BoardState, type ProfilePoint } from "./board-pane";
+import { BoardPane, type BoardState } from "./board-pane";
 import { checkMarkers, leaf, markOf, spotId, viaId } from "./checks-model";
 import { Drawer, type DrawerTab } from "./drawer";
 import { LoadPanel } from "./load-panel";
@@ -75,7 +77,9 @@ export function ResultsView({ projectId, run, canMutate, onViewer, visible = tru
 
     const [board, setBoard] = useState<BoardState>({ quantity: "voltage_v", net: null, arrows: false });
     const changeBoard = useCallback((change: Partial<BoardState>) => setBoard((current) => ({ ...current, ...change })), []);
-    const [points, setPoints] = useState<[ProfilePoint, ProfilePoint] | null>(null);
+    const cursors = useCursors<Spot>();
+    const { a, b } = cursors;
+    const points = useMemo((): [Spot, Spot] | null => a && b && [a, b], [a, b]);
     const [tab, setTab] = useState<DrawerTab>("rails");
     const [open, setOpen] = useState(storedOpen);
     const openDrawer = useCallback((next: boolean) => {
@@ -152,7 +156,7 @@ export function ResultsView({ projectId, run, canMutate, onViewer, visible = tru
                         canMutate={canMutate}
                         board={board}
                         onBoard={changeBoard}
-                        onLine={setPoints}
+                        cursors={cursors}
                         onProfile={() => showTab("profile")}
                         viewer={viewer}
                         attachViewer={registerViewer}

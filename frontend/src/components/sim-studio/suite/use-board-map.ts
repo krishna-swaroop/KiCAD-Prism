@@ -65,6 +65,7 @@ export function useBoardMap(viewer: PrismSemanticViewerElement | null, projectId
     useEffect(() => {
         if (!viewer || !ready) return;
         for (const item of viewer.getViewState?.()?.layers ?? []) {
+            // react-doctor-disable-next-line no-pass-data-to-parent, no-pass-live-state-to-parent - `viewer` is the element adapter, not a parent callback
             if (item.name.endsWith(".Cu")) viewer.setLayerVisible?.(item.id, layer === null || item.name === layer);
         }
     }, [layer, ready, viewer]);

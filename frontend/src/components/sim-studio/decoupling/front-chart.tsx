@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+// react-doctor-disable-next-line prefer-dynamic-import - the whole module is loaded with React.lazy (see DecouplingView)
 import { CartesianGrid, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis } from "recharts";
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";

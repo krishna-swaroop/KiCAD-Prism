@@ -87,7 +87,7 @@ export function MissingPanel({ report, error, stale, onRetry, onOpen, onAccept, 
             ) : (
                 <ul className="divide-y" aria-label="Missing facts">
                     {groups.map((group, index) => (
-                        <Group key={`${question}|${group.id}`} group={group} report={report} question={question} startsOpen={index === 0 || groups.length < 4} stale={stale}
+                        <Group key={`${question}|${group.id}`} group={group} report={report} question={question} defaultOpen={index === 0 || groups.length < 4} stale={stale}
                             onOpen={onOpen} onAccept={onAccept} onAnswer={answer}
                             onTypical={(facts) => { keep(facts); onSetup((setup) => withTypical(setup, facts)); }} />
                     ))}
@@ -131,11 +131,11 @@ function Reasons({ item, onIssue }: { item: ReadinessQuestion; onIssue: (issue: 
 }
 
 /** Every fact that asks the same thing: a row per part, with the value typed right there when a few numbers answer it. */
-function Group({ group, report, question, startsOpen, stale, onOpen, onAccept, onAnswer, onTypical }: {
+function Group({ group, report, question, defaultOpen, stale, onOpen, onAccept, onAnswer, onTypical }: {
     group: FactGroup;
     report: SetupReadiness;
     question: QuestionId | null;
-    startsOpen: boolean;
+    defaultOpen: boolean;
     stale: boolean;
     onOpen: (fact: MissingFact) => void;
     onAccept: (fact: MissingFact) => void;
@@ -143,7 +143,7 @@ function Group({ group, report, question, startsOpen, stale, onOpen, onAccept, o
     onTypical: (facts: MissingFact[]) => void;
 }) {
     const { setup, canEdit, missing } = useFacts();
-    const [open, setOpen] = useState(startsOpen);
+    const [open, setOpen] = useState(defaultOpen);
     const need = NEEDS[group.need];
     const fields = canEdit ? inlineFields(group.facts[0]) : null;
     const left = group.facts.filter((fact) => missing.has(fact.key));

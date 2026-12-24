@@ -50,9 +50,9 @@ export function checkMarkers(checks: DcChecks, net: string | null, selected: str
             id: spotId(k), at: spot.at, tone: spot.verdict === "fail" ? "bad" : "plain", sign: String(k + 1),
             title: `Hot spot ${k + 1}: ${spot.peak_a_per_mm2.toFixed(1)} A/mm² on ${leaf(spot.net)}, ${layerName(spot.slice_key)}`,
         }])),
-        ...checks.vias.filter((via) => shown(via.net, viaId(via.operation_index)) && (via.verdict === "fail" || viaId(via.operation_index) === selected)).map((via): BoardMarker => ({
+        ...checks.vias.flatMap((via): BoardMarker[] => (!shown(via.net, viaId(via.operation_index)) || (via.verdict !== "fail" && viaId(via.operation_index) !== selected) ? [] : [{
             id: viaId(via.operation_index), at: via.at, tone: via.verdict === "fail" ? "bad" : "plain", name: "Via", value: amps(via.current_a), title: `Via ${via.operation_index} on ${leaf(via.net)}: ${amps(via.current_a)}`,
-        })),
+        }])),
     ];
 }
 

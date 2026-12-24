@@ -90,10 +90,10 @@ export function BoardCursors({ viewer, host, active, field, cursors }: {
     const value = useRef<HTMLDivElement>(null);
     const where = useRef<HTMLDivElement>(null);
     const line = useRef<SVGGElement>(null);
-    const flags = { a: useRef<HTMLButtonElement>(null), b: useRef<HTMLButtonElement>(null) };
+    const flags = useRef<Record<Which, HTMLButtonElement | null>>({ a: null, b: null });
     // The next click places B, for hands without Shift.
     const [armed, setArmed] = useState(false);
-    const latest = useLatest({ field, cursors, flags, armed });
+    const latest = useLatest({ field, cursors, armed });
     const redrawFlags = useRef<() => void>(() => undefined);
     const live = active && !!field;
 
@@ -132,11 +132,11 @@ export function BoardCursors({ viewer, host, active, field, cursors }: {
         };
         const drawFlags = () => {
             const box = host.getBoundingClientRect();
-            const { cursors: held, flags: buttons } = latest.current;
+            const { cursors: held } = latest.current;
             const [a, b] = (["a", "b"] as const).map((which) => {
                 const spot = held[which];
                 const at = spot ? viewer.projectPoint(spot.world) : null;
-                const button = buttons[which].current;
+                const button = flags.current[which];
                 if (button) {
                     button.style.display = at ? "" : "none";
                     if (at) button.style.transform = `translate(${at.x - box.left}px, ${at.y - box.top}px) translate(-50%, -100%)`;
@@ -186,7 +186,7 @@ export function BoardCursors({ viewer, host, active, field, cursors }: {
             const which = event.shiftKey || latest.current.armed ? "b" : "a";
             latest.current.cursors.set(which, hit);
             setArmed(false);
-            window.requestAnimationFrame(() => latest.current.flags[which].current?.focus({ preventScroll: true }));
+            window.requestAnimationFrame(() => flags.current[which]?.focus({ preventScroll: true }));
         };
         host.addEventListener("pointermove", move);
         host.addEventListener("pointerleave", leave);
@@ -245,7 +245,7 @@ export function BoardCursors({ viewer, host, active, field, cursors }: {
                 </g>
             </svg>
             {(["a", "b"] as const).map((which) => cursors[which] && (
-                <button key={which} ref={flags[which]} type="button" aria-label={`Cursor ${which.toUpperCase()}`} onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)}
+                <button key={which} ref={(button) => { flags.current[which] = button; }} type="button" aria-label={`Cursor ${which.toUpperCase()}`} onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)}
                     onPointerMove={drag(which)} onKeyDown={onKey(which)} style={{ display: "none" }}
                     className="group absolute left-0 top-0 z-20 flex cursor-grab touch-none flex-col items-center outline-none active:cursor-grabbing">
                     <span className="flex size-[18px] items-center justify-center rounded-sm bg-foreground text-[11px] font-semibold leading-none text-background ring-1 ring-background group-focus-visible:ring-2 group-focus-visible:ring-ring">{which.toUpperCase()}</span>

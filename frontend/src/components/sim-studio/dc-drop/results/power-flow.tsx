@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+// react-doctor-disable-next-line prefer-dynamic-import - the whole module is loaded with React.lazy (see drawer)
 import { ResponsiveContainer, Sankey, Tooltip } from "recharts";
 
 import { percent, watts } from "./format";
@@ -100,24 +101,16 @@ export function PowerFlow({ model, onFocus }: { model: ResultsModel; onFocus: (f
             inflow.set(item.target, (inflow.get(item.target) ?? 0) + item.value);
         }
         const flowOf = (name: string) => Math.max(inflow.get(name) ?? 0, outflow.get(name) ?? 0);
-        const nodeList: FlowNode[] = [...nodes.values()]
-            .filter((item) => used.has(item.name))
-            .map((item) => {
-                const flow = flowOf(item.name);
-                return {
-                    ...item,
-                    flow,
-                    showLabel: flow >= SMALL_SHARE * total || item.name.startsWith("loss:") || item.name === "other",
-                };
-            });
+        const nodeList = [...nodes.values()].flatMap((item): FlowNode[] => {
+            if (!used.has(item.name)) return [];
+            const flow = flowOf(item.name);
+            return [{ ...item, flow, showLabel: flow >= SMALL_SHARE * total || item.name.startsWith("loss:") || item.name === "other" }];
+        });
         const indexOf = new Map(nodeList.map((item, idx) => [item.name, idx]));
-        const links = rawLinks
-            .filter((item) => indexOf.has(item.source) && indexOf.has(item.target))
-            .map((item) => ({
-                source: indexOf.get(item.source)!,
-                target: indexOf.get(item.target)!,
-                value: item.value,
-            }));
+        const links = rawLinks.flatMap(({ source: from, target: to, value }) => {
+            const [source, target] = [indexOf.get(from), indexOf.get(to)];
+            return source === undefined || target === undefined ? [] : [{ source, target, value }];
+        });
         return { nodes: nodeList, links, total };
     }, [model]);
 

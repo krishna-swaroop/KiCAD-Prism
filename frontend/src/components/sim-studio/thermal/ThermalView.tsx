@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { ResizablePanel } from "@/components/ui/resizable-panel";
@@ -28,7 +28,8 @@ import type { ThermalAnalysis } from "../types";
 import { HeatedBy, HeatOut } from "./heat-panel";
 import { PartFacts, PartList } from "./part-list";
 import { curvesOf, decisive, findingsOf, hotSpots, partRows, phaseSpans, verdictOf, type ThermalResult } from "./thermal-model";
-import { TimeChart } from "./time-chart";
+
+const TimeChart = lazy(() => import("./time-chart").then((module) => ({ default: module.TimeChart })));
 
 type Row = AnalysisRow<ThermalAnalysis, ThermalResult>;
 type Mode = "settled" | "time";
@@ -83,10 +84,11 @@ function BoardResult({ projectId, revision, commit, canMutate, visible, report, 
     const whole = verdictOf(parts, board.verdict ?? "unjudged");
     const analysis = frozen?.analyses.find((item): item is ThermalAnalysis => item.kind === "thermal" && item.id === run.analysis_id);
     const spans = useMemo(() => phaseSpans(analysis?.over_time), [analysis]);
-    const heated = useMemo(() => new Set(summary.components.filter((part) => part.power_w).map((part) => part.component)), [summary]);
-    const markers = useMemo<BoardMarker[]>(() => parts.filter((part) => heated.has(part.component) || part.verdict === "fail").map((part): BoardMarker => {
+    const heated = useMemo(() => new Set(summary.components.flatMap((part) => (part.power_w ? [part.component] : []))), [summary]);
+    const markers = useMemo<BoardMarker[]>(() => parts.flatMap((part): BoardMarker[] => {
+        if (!heated.has(part.component) && part.verdict !== "fail") return [];
         const { valueC } = decisive(part);
-        return { id: part.component, reference: part.name, tone: part.verdict === "fail" ? "bad" : "plain", name: part.name, value: celsius(valueC), title: `${part.name}: ${celsius(valueC)}` };
+        return [{ id: part.component, reference: part.name, tone: part.verdict === "fail" ? "bad" : "plain", name: part.name, value: celsius(valueC), title: `${part.name}: ${celsius(valueC)}` }];
     }), [heated, parts]);
     const pick = (component: string | null) => {
         setPicked(component);
@@ -132,8 +134,8 @@ function BoardResult({ projectId, revision, commit, canMutate, visible, report, 
                 </div>
                 {timed && curves && (
                     <div className="min-h-0 flex-[2] border-t">
-                        <TimeChart curves={curves} parts={parts} focus={focus} boardLimitC={boardLimit} spans={spans} times={map.phase === "ready" ? map.axis : []}
-                            at={map.phase === "ready" ? map.axis[plane] ?? null : null} onSelect={pick} onAt={setMoment} />
+                        <Suspense fallback={null}><TimeChart curves={curves} parts={parts} focus={focus} boardLimitC={boardLimit} spans={spans} times={map.phase === "ready" ? map.axis : []}
+                            at={map.phase === "ready" ? map.axis[plane] ?? null : null} onSelect={pick} onAt={setMoment} /></Suspense>
                     </div>
                 )}
             </div>

@@ -124,10 +124,11 @@ export function targetCurve(target: ImpedanceTarget, f: number[]): (number | nul
 
 /** The steps of a part on a rail, as a load and as a converter's input, taken as one. */
 function partStep(setup: SimSetup, part: string, rail: string): { amplitude_a: number; rise_time_s: number } | null {
+    const isPart = (component: string | undefined) => component?.slice(component.indexOf(":") + 1) === part;
     const steps = [
-        ...setup.loads.filter((item) => item.rail === rail).map((item) => ({ component: item.component, step: item.step })),
-        ...setup.converters.filter((item) => item.input_rail === rail).map((item) => ({ component: item.component, step: item.input_step })),
-    ].flatMap(({ component, step }) => (step && component?.slice(component.indexOf(":") + 1) === part ? [step] : []));
+        ...setup.loads.flatMap(({ component, step, rail: on }) => (step && on === rail && isPart(component) ? [step] : [])),
+        ...setup.converters.flatMap(({ component, input_step: step, input_rail: on }) => (step && on === rail && isPart(component) ? [step] : [])),
+    ];
     if (!steps.length) return null;
     return { amplitude_a: steps.reduce((sum, step) => sum + step.amplitude_a, 0), rise_time_s: Math.min(...steps.map((step) => step.rise_time_s)) };
 }
@@ -213,7 +214,7 @@ export function closestFirst<T extends { id: string }>(loads: T[], summary: Pick
 /** The peaks of one load's impedance, by frequency, against the target where it holds. */
 export function peaksOf(summary: PiAcSummary, load: string): { hz: number; ohm: number; limit?: number; over: boolean }[] {
     return summary.findings
-        .filter((item) => (item.kind === "anti_resonance" || item.kind === "vrm_peak") && item.load === load && item.at_hz !== undefined && item.value_ohm !== undefined)
-        .map((item) => ({ hz: item.at_hz!, ohm: item.value_ohm!, limit: item.limit_ohm, over: item.limit_ohm !== undefined && item.value_ohm! > item.limit_ohm }))
+        .flatMap(({ kind, load: at, at_hz: hz, value_ohm: ohm, limit_ohm: limit }) => ((kind === "anti_resonance" || kind === "vrm_peak") && at === load && hz !== undefined && ohm !== undefined
+            ? [{ hz, ohm, limit, over: limit !== undefined && ohm > limit }] : []))
         .sort((a, b) => a.hz - b.hz);
 }

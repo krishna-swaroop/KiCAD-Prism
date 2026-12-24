@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { ResizablePanel } from "@/components/ui/resizable-panel";
@@ -27,7 +27,8 @@ import type { LoopInductanceAnalysis, MissingFact, SetupReadiness, SimSetup } fr
 
 import { LoopCapacitorFacts, LoopCapacitorList } from "./loop-capacitors";
 import { densityPath, directionPaths, findingsOf, leaf, limitFact, loopRows, mainCapacitor, mainLayer, pathOf, shareAt, viasOf, type LoopResult, type LoopRow } from "./loop-model";
-import { ShareChart } from "./share-chart";
+
+const ShareChart = lazy(() => import("./share-chart").then((module) => ({ default: module.ShareChart })));
 
 type Row = AnalysisRow<LoopInductanceAnalysis, LoopResult>;
 
@@ -110,7 +111,7 @@ const ROLE: Record<ConverterLoop["parts"][number]["role"], string> = { "high-sid
 
 /** The facts whose absence leaves a converter's loop unsolved or short of an answer. */
 const gapsOf = (report: SetupReadiness | null, row: LoopRow, setup: SimSetup) =>
-    gapsFor(report, QUESTION, [`converter:${row.converter}`], setup.converters.filter((item) => item.id === row.converter).map((item) => item.component));
+    gapsFor(report, QUESTION, [`converter:${row.converter}`], setup.converters.flatMap((item) => (item.id === row.converter ? [item.component] : [])));
 
 /** The smallest view of a loop, metres: a loop of a few millimetres still shows the parts around it. */
 const NEAREST_M = 0.012;
@@ -125,6 +126,7 @@ function useFrame(viewer: PrismSemanticViewerElement | null, ready: boolean, rou
         const size = Math.max(NEAREST_M, 2.5 * Math.max(right - left, bottom - top));
         // The viewer keeps its field of view between the two scales.
         const perDistance = camera.orthoScale ? camera.orthoScale / camera.distance : 1;
+        // react-doctor-disable-next-line no-pass-live-state-to-parent - `viewer` is the element adapter, not a parent callback
         viewer.setCameraState?.({ focus: [(left + right) / 2, -(top + bottom) / 2, 0], azimuth: 0, polar: 0, distance: size / perDistance, orthoScale: size });
     }, [ready, route, viewer]);
 }
@@ -137,7 +139,7 @@ function LoopPane({ projectId, commit, revision, running, canMutate, visible, re
     const vias = useMemo(() => viasOf(result, loop.loop), [loop, result]);
     const findings = useMemo(() => findingsOf(result.summary, shown), [result, shown]);
     const main = mainCapacitor(shown)?.component ?? null;
-    const idle = useMemo(() => new Set(findings.filter((item) => item.kind === "idle-capacitor").flatMap((item) => item.objects)), [findings]);
+    const idle = useMemo(() => new Set(findings.flatMap((item) => (item.kind === "idle-capacitor" ? item.objects : []))), [findings]);
     const [viewer, setViewer] = useState<PrismSemanticViewerElement | null>(null);
     const [layer, setLayer] = useState<string | null>(() => { const key = mainLayer(route); return key ? layerName(key) : null; });
     const [net, setNet] = useState<string | null>(() => leaf(loop.hot_net));
@@ -160,8 +162,9 @@ function LoopPane({ projectId, commit, revision, running, canMutate, visible, re
         }));
         const known = new Set([...capacitors, ...parts].map((item) => item.id));
         // A free footprint a finding proposes is not a part of the loop yet.
-        const free = [...new Set(findings.filter((item) => item.kind === "far-capacitor").flatMap((item) => item.objects))].filter((ref) => !known.has(ref))
-            .map((ref): BoardMarker => ({ id: ref, reference: leaf(ref), tone: "quiet", name: leaf(ref), value: "free", title: `Free place ${leaf(ref)}` }));
+        const proposed = new Set(findings.flatMap((item) => (item.kind === "far-capacitor" ? item.objects : [])));
+        const free = [...proposed].flatMap((ref): BoardMarker[] => (known.has(ref) ? []
+            : [{ id: ref, reference: leaf(ref), tone: "quiet", name: leaf(ref), value: "free", title: `Free place ${leaf(ref)}` }]));
         return [...parts, ...capacitors, ...free, ...vias.map((at, k): BoardMarker => ({ id: `via-${k}`, at, tone: "plain", sign: "+", title: `Add a via, ${k + 1} of ${vias.length}` }))];
     }, [findings, loop, main, vias]);
     const paths = useMemo<BoardPath[]>(() => (route.length ? [{ id: "loop", points: route }] : []), [route]);
@@ -197,7 +200,7 @@ function LoopPane({ projectId, commit, revision, running, canMutate, visible, re
                         <MapLegend map={map} title={`Current density for 1 A${loop.field_f_hz ? ` at ${formatHz(loop.field_f_hz)}` : ""} (A/mm²)`} look={look} format={(value) => String(Number((value * 1e-6).toPrecision(3)))} />
                     </ResultBoard>
                 </div>
-                <div className="min-h-0 flex-[2] border-t"><ShareChart loop={loop} selected={capacitor?.component ?? null} onSelect={pick} /></div>
+                <div className="min-h-0 flex-[2] border-t"><Suspense fallback={null}><ShareChart loop={loop} selected={capacitor?.component ?? null} onSelect={pick} /></Suspense></div>
             </div>
             <Side>
                 {list}
@@ -250,21 +253,22 @@ function NothingFound({ loop }: { loop: ConverterLoop }) {
 /** Without the capacitors' models the shares follow from the copper alone, and exchanging parts is not tried. */
 function CapacitorModels({ report, loop, onFact }: { report: SetupReadiness | null; loop: ConverterLoop; onFact: (fact: MissingFact) => void }) {
     if (loop.shares_with_parts) return null;
-    const bare = loop.capacitors.filter((item) => !item.modelled).map((item) => item.component);
-    const facts = (report?.missing ?? []).filter((fact) => fact.key.startsWith("components/") && fact.refs.some((ref) => bare.includes(ref)));
+    const bare = new Set(loop.capacitors.flatMap((item) => (item.modelled ? [] : [item.component])));
+    const facts = (report?.missing ?? []).filter((fact) => fact.key.startsWith("components/") && fact.refs.some((ref) => bare.has(ref)));
     return (
         <section className="space-y-1">
             <h3 className="font-semibold">No capacitor model</h3>
-            <p className="font-mono text-muted-foreground">{bare.map(leaf).join(", ")}</p>
+            <p className="font-mono text-muted-foreground">{[...bare].map(leaf).join(", ")}</p>
             <MissingLinks facts={facts} onFact={onFact} />
         </section>
     );
 }
 
+const mono = (ref: string) => <span className="break-all font-mono">{leaf(ref)}</span>;
+
 function LoopFacts({ loop, ran, inductanceH, top }: { loop: ConverterLoop; ran: SimSetup; inductanceH?: number; top?: number }) {
     const hz = ran.converters.find((item) => item.id === loop.converter)?.switching_hz;
     const assumed = ran.provenance?.[`converters/${loop.converter}/switching_hz`]?.source === "assumed";
-    const mono = (ref: string) => <span className="break-all font-mono">{leaf(ref)}</span>;
     return (
         <Facts items={[
             ["Loop inductance", inductanceH !== undefined && `${formatHenry(inductanceH)}${top === undefined ? "" : ` at ${formatHz(top)}`}`],

@@ -1,3 +1,4 @@
+import { compareNatural } from "../dc-drop/board-index";
 import type { QuestionId, SimSetup } from "../types";
 import { formatFarad, formatHenry, formatUnit } from "../suite/quantities";
 
@@ -194,9 +195,8 @@ export function groupAssumptions(assumptions: SignoffAssumption[]): AssumptionGr
             group.names.push(name);
         } else groups.set(id, { what, value, names: [name], items: [item] });
     }
-    const byName = new Intl.Collator(undefined, { numeric: true }).compare;
     return [...groups].map(([id, { what, value, names, items }]) => {
-        const shown = names.sort(byName).slice(0, 4).join(", ") + (names.length > 4 ? ` +${names.length - 4}` : "");
+        const shown = names.sort(compareNatural).slice(0, 4).join(", ") + (names.length > 4 ? ` +${names.length - 4}` : "");
         return { id, value, items, label: items.length > 1 ? `${shown} ${what}` : items[0].label };
     });
 }
@@ -258,10 +258,11 @@ export function valueText(value: unknown, key: string): string {
         return unit === "%" ? `${value} %` : unit ? formatUnit(value, unit) : String(value);
     }
     if (typeof value !== "object") return String(value).replace(/_/g, " ");
-    return Object.entries(value).filter(([name, item]) => item !== null && !(name === "kind" && item === "rlc")).map(([name, item]) => {
+    return Object.entries(value).flatMap(([name, item]) => {
+        if (item === null || (name === "kind" && item === "rlc")) return [];
         const parts = name.split("_");
         const title = parts.length > 1 && typeof item === "number" && UNITS[parts[parts.length - 1]] ? parts.slice(0, -1) : parts;
-        return `${title.join(" ")} ${valueText(item, name)}`;
+        return [`${title.join(" ")} ${valueText(item, name)}`];
     }).join(", ");
 }
 

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { RotateCcw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,7 @@ import { SERIES } from "../suite/chart-parts";
 import { CursorReadout, signed, useCursors, type Cursors, type ReadLine } from "../suite/cursors";
 import { Disclosure } from "../suite/disclosure";
 import { FindingList, RunNotes } from "../suite/finding-list";
-import { factsBehind, gapsFor, loadNodes, subjectOf } from "../suite/gaps";
+import { factsBehind, gapsFor, loadNodes, railNodes, subjectOf } from "../suite/gaps";
 import { Facts, ItemList } from "../suite/item-list";
 import { formatTime } from "../suite/quantities";
 import { NoRunYet, RunBar, RunFailure, type SuiteViewProps } from "../suite/run-view";
@@ -24,7 +24,8 @@ import { MissingLinks, VerdictBadge } from "../suite/verdict";
 import type { PdnTransientAnalysis, SimRun } from "../types";
 
 import { limitsOf, marginOf, originOf, pulseOf, turnsOf, valueAt, windowOf, worstOf, type DroopResult, type Played, type TimeWindow, type View, type Waveform } from "./droop-model";
-import { WaveChart } from "./wave-chart";
+
+const WaveChart = lazy(() => import("./wave-chart").then((module) => ({ default: module.WaveChart })));
 
 /** What a rail's voltage does when its loads step and fall back: the swing at each load against its limit, the waveforms, and the resonances behind it. */
 export function DroopView(props: SuiteViewProps) {
@@ -44,7 +45,7 @@ export function DroopView(props: SuiteViewProps) {
     }
     const check = checkOf(row.analysis.impedance);
     const subject = check ? subjectOf(report, "droop", check.rails[0]) : null;
-    const blockers = check ? gapsFor(report, "droop", [`rail:${check.rails[0]}`, ...setup.loads.filter((l) => l.rail === check.rails[0]).map((l) => `load:${l.id}`)]) : [];
+    const blockers = check ? gapsFor(report, "droop", railNodes(setup, check.rails[0])) : [];
     const summary = row.result?.summary ?? null;
     const loads = nearestFirst(summary?.loads ?? []);
     const load = loads.find((item) => item.id === picked) ?? loads[0] ?? null;
@@ -64,7 +65,11 @@ export function DroopView(props: SuiteViewProps) {
             <ResizablePanel side="left" storageKey="prism.sim.droop.side" defaultWidth={400} minWidth={300} maxWidth={600} aria-label="Loads" className="border-l">
                 <div className="h-full space-y-5 overflow-y-auto p-3 text-xs">
                     <ItemList head={["Load", "Step", "Release", "Worst", "Margin"]} group={row.analysis.id} selected={load?.id}
-                        onSelect={(id, group) => { onRail(rows.find((item) => item.analysis.id === group)!.analysis.impedance); setPicked(id); }}
+                        onSelect={(id, group) => {
+                            const impedance = rows.find((item) => item.analysis.id === group)?.analysis.impedance;
+                            if (impedance) onRail(impedance);
+                            setPicked(id);
+                        }}
                         groups={rows.map((item) => {
                             const own = checkOf(item.analysis.impedance);
                             return {
@@ -79,7 +84,7 @@ export function DroopView(props: SuiteViewProps) {
                             <section className="space-y-2">
                                 <h3 className="font-mono text-sm font-semibold">{load.part}</h3>
                                 <Extremes load={load} />
-                                {summary.converters.filter((item) => item.rail === load.rail).map((item) => <Converter key={item.converter} converter={item} />)}
+                                {summary.converters.flatMap((item) => (item.rail === load.rail ? [<Converter key={item.converter} converter={item} />] : []))}
                                 {load.verdict === "unjudged" && <MissingLinks facts={gapsFor(report, "droop", loadNodes(setup, load))} onFact={onFact} />}
                             </section>
                             {load.contributions.length > 0 && <Resonances load={load} onOpen={(hz) => onImpedance(row.analysis.impedance, hz)} />}
@@ -208,12 +213,12 @@ function Waves({ part, shown, window: { from, to }, limits: bounds, cursors, onW
     return (
         <div className="flex min-h-0 flex-1 flex-col">
             <div className="min-h-0 flex-[4]">
-                <WaveChart waves={volt} right={right} name="Voltage" window={window} edges={edges} origin={origin} zero limits={limits} limitText={signedVolts} marks={marks} cursors={cursors}
-                    tick={(value) => (Math.abs(value) < 1e-12 ? `${+start.toPrecision(4)} V` : `${value < 0 ? "−" : "+"}${+(Math.abs(value) * scale).toPrecision(3)} ${unit}`)} onWindow={onWindow} showTime={!current} />
+                <Suspense fallback={null}><WaveChart waves={volt} right={right} name="Voltage" window={window} edges={edges} origin={origin} zero limits={limits} limitText={signedVolts} marks={marks} cursors={cursors}
+                    tick={(value) => (Math.abs(value) < 1e-12 ? `${+start.toPrecision(4)} V` : `${value < 0 ? "−" : "+"}${+(Math.abs(value) * scale).toPrecision(3)} ${unit}`)} onWindow={onWindow} showTime={!current} /></Suspense>
             </div>
             {current && (
                 <div className="min-h-0 flex-1 basis-0">
-                    <WaveChart waves={amp} right={right} name="Current" window={window} edges={edges} origin={origin} cursors={cursors} tick={(value) => amps(value)} onWindow={onWindow} strip showTime />
+                    <Suspense fallback={null}><WaveChart waves={amp} right={right} name="Current" window={window} edges={edges} origin={origin} cursors={cursors} tick={(value) => amps(value)} onWindow={onWindow} strip showTime /></Suspense>
                 </div>
             )}
             <CursorReadout cursors={cursors} name={origin ? "After the release" : "Time"} format={time} apart={(a, b) => `${formatTime(Math.abs(b - a))}${a === b ? "" : `, ${formatHz(1 / Math.abs(b - a))}`}`} lines={[...volt, ...amp].map(({ line }) => line)} range={{ low: from, high: to }} />

@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Loader2 } from "lucide-react";
+// react-doctor-disable-next-line prefer-dynamic-import - the whole module is loaded with React.lazy (see drawer)
 import { Area, AreaChart, CartesianGrid, ComposedChart, Line, LineChart, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { type LoadedGrid, type RunRealization, type RunResult } from "../../run-overlay";
 import { ChartTip, GRID, SERIES, TICK } from "../../suite/chart-parts";
-import { CursorLines, CursorReadout, signed, useCursors, type ReadLine } from "../../suite/cursors";
+import { CursorLines } from "../../suite/cursor-lines";
+import { CursorReadout, signed, useCursors, type ReadLine } from "../../suite/cursors";
 import { logTicks, niceTicks } from "../../suite/curves";
 import { BAD, Marks, PlotName } from "../../suite/plot";
 import { layerName } from "../../suite/quantities";
@@ -18,6 +20,7 @@ const MARGIN = { top: 8, right: 24, bottom: 0, left: 0 } as const;
 const mm = (value: number) => `${Number(value.toPrecision(3))} mm`;
 const mm2 = (value: number) => `${Number(value.toPrecision(3))}\u00a0mm²`;
 const perMm2 = (value: number) => `${Number(value.toPrecision(3))} A/mm²`;
+const share = (value: number) => `${Number((100 * value).toPrecision(2))} %`;
 const thousands = (value: number) => value.toLocaleString("en", { maximumFractionDigits: 0 });
 
 function Note({ children }: { children: ReactNode }) {
@@ -90,7 +93,11 @@ export function DistributionPlot({ limit, ...of }: GridOf & { limit?: number }) 
         if (!grid) return null;
         const cells = histogram(grid.grid, 160, 1e-6);
         let left = cells.total;
-        const above = cells.area.map((area, k) => { const here = left; left -= area; return { x: cells.edges[k], area: here }; }).filter((point) => point.area > 1e-9);
+        const above: { x: number; area: number }[] = [];
+        cells.area.forEach((area, k) => {
+            if (left > 1e-9) above.push({ x: cells.edges[k], area: left });
+            left -= area;
+        });
         return { ...cells, above };
     }, [grid]);
     const lines = useMemo((): ReadLine[] => {
@@ -146,7 +153,6 @@ export function MeshPlot({ realization }: { realization?: RunRealization }) {
     const x: [number, number] = [Math.min(...xs) / 1.15, Math.max(...xs) * 1.15];
     const y: [number, number] = [Math.min(...ys) / 1.6, Math.max(...ys) * 2];
     const last = passes[passes.length - 1];
-    const share = (value: number) => `${Number((100 * value).toPrecision(2))} %`;
     return (
         <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={passes} margin={MARGIN}>

@@ -492,7 +492,8 @@ function dropTerminals(setup: SimSetup, ...ids: (string | undefined)[]) {
         ...setup.sources.flatMap((s) => [s.terminal, s.sense_terminal]), ...setup.loads.map((l) => l.terminal),
         ...setup.converters.map((c) => c.input_terminal), ...setup.probes.map((p) => p.terminal),
     ]);
-    setup.terminals = setup.terminals.filter((t) => !ids.includes(t.id) || used.has(t.id));
+    const dropped = new Set(ids);
+    setup.terminals = setup.terminals.filter((t) => !dropped.has(t.id) || used.has(t.id));
 }
 
 /** The setup with a source regulating between these pins, or at its output again. */

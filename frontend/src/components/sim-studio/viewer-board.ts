@@ -133,6 +133,7 @@ export function useCopperOnly(viewer: PrismSemanticViewerElement | null, on: boo
         viewer.setShowComponents?.(false);
         const camera = turned.current === viewer ? null : viewer.cameraState?.();
         turned.current = viewer;
+        // react-doctor-disable-next-line no-pass-live-state-to-parent - `viewer` is the element adapter, not a parent callback
         if (camera) viewer.setCameraState?.({ ...camera, azimuth: 0, polar: 0 });
         return () => {
             viewer.setShowBoard?.(true);

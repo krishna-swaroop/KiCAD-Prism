@@ -15,30 +15,31 @@ type Term = NonNullable<DecouplingOptimiser["priority"]>[number];
 const whole = (value: number | undefined) => (value === undefined ? undefined : Math.max(0, Math.round(value)));
 
 /** The search for a better set of capacitors: what it aims at, what it may touch and which parts it may use. */
-export function OptimiserForm({ setup, settings, canEdit, busy, libraryGaps, onFact, onRun }: {
+export function OptimiserForm({ setup, initialSettings, canEdit, busy, libraryGaps, onFact, onRun }: {
     setup: SimSetup;
-    settings: DecouplingSettings;
+    /** What the form starts from; it holds its own draft until a search is run. */
+    initialSettings: DecouplingSettings;
     canEdit: boolean;
     busy: boolean;
     libraryGaps: MissingFact[];
     onFact: (fact: MissingFact) => void;
     onRun: (settings: DecouplingSettings) => void;
 }) {
-    const [draft, setDraft] = useState<DecouplingOptimiser>(settings.optimiser ?? {});
-    const [guard, setGuard] = useState(settings.guard_db);
+    const [draft, setDraft] = useState<DecouplingOptimiser>(initialSettings.optimiser ?? {});
+    const [guard, setGuard] = useState(initialSettings.guard_db);
     const set = (change: Partial<DecouplingOptimiser>) => setDraft((current) => ({ ...current, ...change }));
     const objective = draft.objective ?? "min-cost";
     const library = setup.library ?? [];
     const allowed = new Set(draft.parts ?? library.map((item) => item.id));
     const toggle = (id: string, on: boolean) => {
-        const next = library.map((item) => item.id).filter((item) => (item === id ? on : allowed.has(item)));
+        const next = library.flatMap((item) => ((item.id === id ? on : allowed.has(item.id)) ? [item.id] : []));
         set({ parts: next.length === library.length ? undefined : next });
     };
     const incomplete = (objective === "min-violation" && draft.count === undefined) || (library.length > 0 && allowed.size === 0);
     const submit = () => {
         const { count, priority, ...rest } = { ...draft, objective };
         const optimiser = objective === "min-cost" ? { ...rest, ...(priority ? { priority } : {}) } : { ...rest, count };
-        onRun({ ...settings, guard_db: guard, optimiser });
+        onRun({ ...initialSettings, guard_db: guard, optimiser });
     };
     return (
         <form className="space-y-2.5" onSubmit={(event) => { event.preventDefault(); submit(); }}>

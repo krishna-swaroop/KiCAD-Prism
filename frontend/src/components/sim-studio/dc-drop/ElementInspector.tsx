@@ -139,13 +139,15 @@ export function ElementInspector({ element, setup, board, candidates, canEdit, c
     );
 }
 
+/** A single number; efficiency curves have their own editor. */
+const single = (value: number | Efficiency | undefined) => (typeof value === "number" ? value : undefined);
+
 /** The values an element that is not in the setup yet can already hold. */
 function PendingValues({ element, canEdit, onPatch }: { element: TreeElement; canEdit: boolean; onPatch: (patch: ElementPatch) => void }) {
     const { values, kind } = element;
-    const shown = (value: number | Efficiency | undefined) => (typeof value === "number" ? value : undefined);
     const field = (label: string, name: "voltage_v" | "current_a" | "efficiency", unit: string, scale = 1) => (
         <Row label={label} wide>
-            <NumberInput label={label} value={shown(values[name])} scale={scale} min={0} max={name === "efficiency" ? 100 : undefined} optional={false} unit={unit} disabled={!canEdit}
+            <NumberInput label={label} value={single(values[name])} scale={scale} min={0} max={name === "efficiency" ? 100 : undefined} optional={false} unit={unit} disabled={!canEdit}
                 onCommit={(value) => onPatch({ values: { [name]: value } })} />
         </Row>
     );
@@ -291,8 +293,8 @@ function SenseField({ source, board }: { source: Source; board: BoardIndex | nul
     const loads = new Set(setup.loads.flatMap((load) => (load.rail === source.rail && load.component ? [netOf(load.component)] : [])));
     const items = [
         { key: "output", title: AT_OUTPUT, group: "" },
-        ...["Feedback divider", "Loads", "Other parts"].flatMap((group, rank) => points.filter((point) => (point.feedback ? 0 : loads.has(point.part) ? 1 : 2) === rank)
-            .map((point) => ({ key: point.part, title: point.part, meta: board?.parts.get(point.part)?.value, group }))),
+        ...["Feedback divider", "Loads", "Other parts"].flatMap((group, rank) => points.flatMap((point) => ((point.feedback ? 0 : loads.has(point.part) ? 1 : 2) === rank
+            ? [{ key: point.part, title: point.part, meta: board?.parts.get(point.part)?.value, group }] : []))),
     ].map((item): PickItem => ({ ...item, pick: { kind: "source" } }));
     const pick = (part: string) => {
         const point = points.find((item) => item.part === part);

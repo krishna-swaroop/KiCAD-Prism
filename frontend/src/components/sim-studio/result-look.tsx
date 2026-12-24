@@ -97,16 +97,19 @@ export type Look = ReturnType<typeof useResultLook>;
 
 const ROW = "flex h-7 items-center justify-between gap-3";
 
+function Swatch({ stops }: { stops: string[] }) {
+    return <span className="h-2 w-16 rounded-sm" style={{ background: gradientOf(stops) }} />;
+}
+
 function Ramp({ label, value, look, onChange }: { label: string; value: string | string[] | undefined; look: Look; onChange: (name: string) => void }) {
-    const swatch = (stops: string[]) => <span className="h-2 w-16 rounded-sm" style={{ background: gradientOf(stops) }} />;
     return (
         <div className={ROW}>
             <span>{label}</span>
             <Select value={typeof value === "string" ? value : ""} onValueChange={onChange}>
-                <SelectTrigger size="sm" aria-label={label} className="h-7 w-40 text-xs"><SelectValue placeholder={Array.isArray(value) ? swatch(value) : "Default"} /></SelectTrigger>
+                <SelectTrigger size="sm" aria-label={label} className="h-7 w-40 text-xs"><SelectValue placeholder={Array.isArray(value) ? <Swatch stops={value} /> : "Default"} /></SelectTrigger>
                 <SelectContent>
                     {look.colormaps.map((name) => (
-                        <SelectItem key={name} value={name} className="text-xs"><span className="flex items-center gap-2 capitalize">{swatch(look.stopsOf(name))} {name}</span></SelectItem>
+                        <SelectItem key={name} value={name} className="text-xs"><span className="flex items-center gap-2 capitalize"><Swatch stops={look.stopsOf(name)} /> {name}</span></SelectItem>
                     ))}
                 </SelectContent>
             </Select>

@@ -1,3 +1,4 @@
+// react-doctor-disable-next-line prefer-dynamic-import - only the charts use it, and they are loaded with React.lazy
 import { usePlotArea, useXAxisScale, useYAxisScale } from "recharts";
 
 import { SERIES, TICK } from "./chart-parts";

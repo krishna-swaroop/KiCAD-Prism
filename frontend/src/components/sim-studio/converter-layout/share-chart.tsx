@@ -1,10 +1,12 @@
 import { useMemo } from "react";
+// react-doctor-disable-next-line prefer-dynamic-import - the whole module is loaded with React.lazy (see ConverterLayoutView)
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { formatHz } from "../pi/pi-result";
 import { ChartTip, GRID, SERIES, TICK } from "../suite/chart-parts";
 import { logTicks, niceTicks, valueAlong } from "../suite/curves";
-import { CursorLines, CursorReadout, useCursors, type ReadLine } from "../suite/cursors";
+import { CursorLines } from "../suite/cursor-lines";
+import { CursorReadout, useCursors, type ReadLine } from "../suite/cursors";
 import { EndNames, NAMES, PlotName } from "../suite/plot";
 import type { ConverterLoop } from "../suite/summaries";
 
@@ -12,6 +14,9 @@ import { leaf, shareAt, sharesOf } from "./loop-model";
 
 /** Lines named in the plot, the selected one and the largest shares. */
 const NAMED = 7;
+
+const most = (values: (number | null)[]) => Math.max(...values.map((value) => value ?? 0));
+const percent = (value: number) => `${Math.round(value)} %`;
 
 /** How the loop's current moves between its capacitors over frequency; the selected one stands out. */
 export function ShareChart({ loop, selected, onSelect }: { loop: ConverterLoop; selected: string | null; onSelect: (component: string) => void }) {
@@ -25,12 +30,10 @@ export function ShareChart({ loop, selected, onSelect }: { loop: ConverterLoop; 
     const color = (component: string) => (component === selected ? SERIES.board : SERIES.quiet);
     // The selected line last, over the others.
     const order = [...lines].sort((a, b) => Number(a.component === selected) - Number(b.component === selected));
-    const most = (values: (number | null)[]) => Math.max(...values.map((value) => value ?? 0));
     const named = [...lines].sort((a, b) => Number(b.component === selected) - Number(a.component === selected) || most(b.values) - most(a.values)).slice(0, NAMED);
     const [low, high] = [frequencies[0], frequencies[frequencies.length - 1]];
     const logs = frequencies.map(Math.log);
-    const format = (value: number) => `${Math.round(value)} %`;
-    const read = named.map((line): ReadLine => ({ key: line.key, name: leaf(line.component), color: color(line.component), at: (f) => valueAlong(logs, line.values, Math.log(f)), format }));
+    const read = named.map((line): ReadLine => ({ key: line.key, name: leaf(line.component), color: color(line.component), at: (f) => valueAlong(logs, line.values, Math.log(f)), format: percent }));
     return (
         <div className="flex h-full min-h-0 flex-col">
             <div className="min-h-0 flex-1">
@@ -40,7 +43,7 @@ export function ShareChart({ loop, selected, onSelect }: { loop: ConverterLoop; 
                         <XAxis dataKey="f" type="number" scale="log" domain={[low, high]} ticks={logTicks(low, high)} tick={TICK} height={24} tickLine={false} axisLine={GRID} tickFormatter={formatHz} />
                         <YAxis domain={[0, top]} ticks={niceTicks(0, top, 4)} tick={TICK} width={52} tickLine={false} axisLine={false} tickFormatter={(value: number) => `${value}\u00a0%`} />
                         <Tooltip isAnimationActive={false} cursor={{ stroke: SERIES.quiet, strokeOpacity: 0.5 }} content={({ active, label }) => (!active || label === undefined ? null
-                            : <ChartTip title={formatHz(Number(label))} rows={read.flatMap((line) => { const value = line.at(Number(label)); return value === null || value === undefined ? [] : [{ key: line.key, name: line.name, color: line.color, value: format(value), size: value }]; }).sort((a, b) => b.size - a.size)} />)} />
+                            : <ChartTip title={formatHz(Number(label))} rows={read.flatMap((line) => { const value = line.at(Number(label)); return value === null || value === undefined ? [] : [{ key: line.key, name: line.name, color: line.color, value: percent(value), size: value }]; }).sort((a, b) => b.size - a.size)} />)} />
                         {order.map((line) => (
                             <Line key={line.key} type="linear" dataKey={line.key} stroke={color(line.component)} strokeOpacity={line.component === selected ? 1 : 0.5}
                                 strokeWidth={line.component === selected ? 2 : 1} dot={false} activeDot={line.component === selected ? { r: 3 } : false} isAnimationActive={false} />

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -15,8 +15,8 @@ import type { BoardMarker } from "../suite/board-markers";
 import { SERIES } from "../suite/chart-parts";
 import { Disclosure } from "../suite/disclosure";
 import { FindingList, RunNotes } from "../suite/finding-list";
-import { factsBehind, gapsFor, loadNodes, subjectOf } from "../suite/gaps";
-import { ImpedanceChart, type ImpedanceSeries } from "../suite/impedance-chart";
+import { factsBehind, gapsFor, loadNodes, railNodes, subjectOf } from "../suite/gaps";
+import type { ImpedanceSeries } from "../suite/impedance-chart";
 import { ItemList } from "../suite/item-list";
 import { ResultBoard } from "../suite/result-board";
 import { NoRunYet, RunBar, RunFailure, type SuiteViewProps } from "../suite/run-view";
@@ -29,8 +29,10 @@ import type { DecouplingAnalysis } from "../types";
 import { CapacitorFacts, CapacitorList } from "./capacitor-list";
 import { ChangeEditor, ScoreTable, StepList } from "./change-editor";
 import { knownScore, leaf, rankCapacitors, settingsOf, whatIf, withSettings, type DecouplingResult } from "./decoupling-model";
-import { FrontChart } from "./front-chart";
 import { OptimiserForm } from "./optimiser-form";
+
+const ImpedanceChart = lazy(() => import("../suite/impedance-chart").then((module) => ({ default: module.ImpedanceChart })));
+const FrontChart = lazy(() => import("./front-chart").then((module) => ({ default: module.FrontChart })));
 
 type Row = AnalysisRow<DecouplingAnalysis, DecouplingResult>;
 /** The load of a rail the tab is about. */
@@ -54,13 +56,17 @@ export function DecouplingView(props: SuiteViewProps) {
     const checkOf = (item: Row) => impedance.find((one) => one.id === item.analysis.impedance);
     const check = checkOf(row);
     const subject = check ? subjectOf(report, "decoupling", check.rails[0]) : null;
-    const nodes = check ? [`rail:${check.rails[0]}`, ...setup.loads.filter((item) => item.rail === check.rails[0]).map((item) => `load:${item.id}`)] : [];
+    const nodes = check ? railNodes(setup, check.rails[0]) : [];
     const title = check ? railName(setup, check) : row.analysis.id;
     const loads = row.result?.summary.loads ?? [];
     const load = loads.find((item) => picked?.analysis === row.analysis.id && item.id === picked.load) ?? loads.find((item) => item.id === row.result?.summary.score.worst_load) ?? loads[0] ?? null;
     const list = (
         <ItemList head={["Load", "Parts", "Margin"]} group={row.analysis.id} selected={load?.id}
-            onSelect={(id, group) => { onRail(rows.find((item) => item.analysis.id === group)!.analysis.impedance); setPicked({ analysis: group, load: id }); }}
+            onSelect={(id, group) => {
+                const impedance = rows.find((item) => item.analysis.id === group)?.analysis.impedance;
+                if (impedance) onRail(impedance);
+                setPicked({ analysis: group, load: id });
+            }}
             groups={rows.map((item) => {
                 const own = checkOf(item);
                 return {
@@ -163,10 +169,10 @@ function RailResult({ projectId, setup, revision, commit, canMutate, visible, re
                 {row.run?.status === "failed" && <div className="p-2"><RunFailure run={row.run} /></div>}
                 <div className="flex min-h-0 flex-1">
                     <div className="min-w-0 flex-[3]">
-                        <ImpedanceChart series={curves} target={target} frequency={frequency} onFrequency={setFrequency} pins={worst?.ohm ? [{ ...worst, ohm: worst.ohm }] : undefined} />
+                        <Suspense fallback={null}><ImpedanceChart series={curves} target={target} frequency={frequency} onFrequency={setFrequency} pins={worst?.ohm ? [{ ...worst, ohm: worst.ohm }] : undefined} /></Suspense>
                     </div>
                     {optimisation && optimisation.front.length > 0 && (
-                        <div className="min-w-0 flex-[2] border-l"><FrontChart summary={summary} guard={guard} picked={draft} onPick={use} /></div>
+                        <div className="min-w-0 flex-[2] border-l"><Suspense fallback={null}><FrontChart summary={summary} guard={guard} picked={draft} onPick={use} /></Suspense></div>
                     )}
                 </div>
                 <div className="min-h-0 flex-1 border-t">
@@ -209,7 +215,7 @@ function RailResult({ projectId, setup, revision, commit, canMutate, visible, re
                         <ScoreTable columns={columns} />
                     </TabsContent>
                     <TabsContent value="search" className="space-y-5">
-                        <OptimiserForm setup={setup} settings={settingsOf(row.analysis)} canEdit={canMutate} busy={busy}
+                        <OptimiserForm setup={setup} initialSettings={settingsOf(row.analysis)} canEdit={canMutate} busy={busy}
                             libraryGaps={(report?.missing ?? []).filter((fact) => fact.key === "library")} onFact={onFact}
                             onRun={(settings) => { onSetup((current) => withSettings(current, row.analysis.id, settings)); void onRun(row.analysis.id); }} />
                         {optimisation && (

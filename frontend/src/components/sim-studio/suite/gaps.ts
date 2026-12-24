@@ -8,11 +8,17 @@ export function loadNodes(setup: SimSetup, load: { id: string; part?: string; ra
     return [...own.map((item) => `load:${item.id}`), `rail:${load.rail}`];
 }
 
+/** A rail and the loads on it, as tree elements. */
+export function railNodes(setup: SimSetup, rail: string): string[] {
+    return [`rail:${rail}`, ...setup.loads.flatMap((item) => (item.rail === rail ? [`load:${item.id}`] : []))];
+}
+
 /** The facts that keep `question` from answering or judging something on these tree elements, or about these parts. */
 export function gapsFor(report: SetupReadiness | null, question: QuestionId, nodes: string[], refs: string[] = []): MissingFact[] {
+    const [elements, parts] = [new Set(nodes), new Set(refs)];
     return (report?.missing ?? []).filter((fact) => {
         const need = needOf(fact, question);
-        return need !== null && need !== "accuracy" && (nodes.includes(fact.node) || fact.refs.some((ref) => refs.includes(ref)));
+        return need !== null && need !== "accuracy" && (elements.has(fact.node) || fact.refs.some((ref) => parts.has(ref)));
     });
 }
 
@@ -35,12 +41,12 @@ const UNIT = /_(a|c|h|hz|k_per_w|mm|ohm|pct|s|v|w)$/;
 /** Facts given by key in words, those that say the same of several parts together: `U3, U4 quiescent current`. */
 export function factNames(setup: SimSetup | null, keys: string[]): string {
     const groups = new Map<string, string[]>();
+    const components = new Map([...(setup?.loads ?? []), ...(setup?.converters ?? [])].map((item) => [item.id, item.component]));
+    const nets = new Map(setup?.rails.map((item) => [item.id, item.net]));
     for (const key of keys) {
         const [collection, id, ...field] = key.split("/");
-        const component = [...(setup?.loads ?? []), ...(setup?.converters ?? [])].find((item) => item.id === id)?.component;
-        const net = collection === "rails" ? setup?.rails.find((item) => item.id === id)?.net : undefined;
         const what = field.join(" ").replace(UNIT, "").replace(/_/g, " ");
-        const name = (component ?? net ?? id ?? collection).split(/[:/]/).pop()!;
+        const name = (components.get(id) ?? (collection === "rails" ? nets.get(id) : undefined) ?? id ?? collection).split(/[:/]/).pop()!;
         groups.set(what, [...(groups.get(what) ?? []), name]);
     }
     return [...groups].map(([what, names]) => `${[...new Set(names)].join(", ")} ${what}`.trim()).join("; ");

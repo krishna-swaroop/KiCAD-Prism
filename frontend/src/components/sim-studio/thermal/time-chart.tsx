@@ -1,10 +1,12 @@
 import { useMemo } from "react";
+// react-doctor-disable-next-line prefer-dynamic-import - the whole module is loaded with React.lazy (see ThermalView)
 import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, usePlotArea, useXAxisScale, XAxis, YAxis } from "recharts";
 
 import { formatSpan, spanTicks } from "../dc-drop/phases-model";
 import { ChartTip, GRID, SERIES, TICK } from "../suite/chart-parts";
 import { niceTicks, valueAlong } from "../suite/curves";
-import { CursorLines, CursorReadout, useCursors, type Cursors, type ReadLine } from "../suite/cursors";
+import { CursorLines } from "../suite/cursor-lines";
+import { CursorReadout, useCursors, type Cursors, type ReadLine } from "../suite/cursors";
 import { BAD, EndNames, LimitName, NAMES } from "../suite/plot";
 import { celsius, kelvin } from "../suite/quantities";
 

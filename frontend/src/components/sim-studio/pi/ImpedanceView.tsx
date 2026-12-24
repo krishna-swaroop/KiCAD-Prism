@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import { SERIES } from "../suite/chart-parts";
 import { Disclosure } from "../suite/disclosure";
 import { FindingList, RunNotes } from "../suite/finding-list";
 import { factsBehind, gapsFor, loadNodes } from "../suite/gaps";
-import { ImpedanceChart, type ImpedanceSeries } from "../suite/impedance-chart";
+import type { ImpedanceSeries } from "../suite/impedance-chart";
 import { Facts, ItemList } from "../suite/item-list";
 import { describePi } from "../suite/quantities";
 import { NoRunYet, RunBar, RunFailure } from "../suite/run-view";
@@ -22,6 +22,8 @@ import { PartsPanel } from "./parts-panel";
 import { closestFirst, formatHz, formatOhm, hasMargin, impedanceAt, judgedFrom, loadCurve, loadTarget, peaksOf, piAnalyses, runTarget, targetAt, type PiAcSummary, type PiResult } from "./pi-result";
 import { MarginDb, railName, railVolts, runState } from "./rail-list";
 import { useFieldRuns } from "./use-pi-run";
+
+const ImpedanceChart = lazy(() => import("../suite/impedance-chart").then((module) => ({ default: module.ImpedanceChart })));
 
 export type PiViewProps = {
     projectId: string;
@@ -60,7 +62,7 @@ export function ImpedanceView(props: PiViewProps) {
     const row = rows.find((item) => item.analysis.id === rail) ?? rows.find((item) => item.result?.summary.loads.some(hasMargin)) ?? rows[0] ?? null;
     const [loadId, setLoadId] = useState<string | null>(null);
     const load = row?.analysis.loads.find((item) => item.id === loadId) ?? (row && closestFirst(row.analysis.loads, row.result?.summary)[0]) ?? null;
-    const [compared, setCompared] = useState<Compared[]>([]);
+    const [compared, setCompared] = useState<ReadonlySet<Compared>>(new Set());
     const result = row?.result ?? null;
     const parent = result ? row.shown : null;
     const { fields, field } = useFieldRuns(projectId, parent, visible);
@@ -72,6 +74,11 @@ export function ImpedanceView(props: PiViewProps) {
         const own = result && load ? loadCurve(result, load.id, kind) : null;
         return own ? [{ key: kind, name, color, dash, curve: own }] : [];
     }), [load, result]);
+    const compare = (kind: Compared) => setCompared((current) => {
+        const next = new Set(current);
+        if (!next.delete(kind)) next.add(kind);
+        return next;
+    });
 
     if (!row || !load) {
         return (
@@ -83,7 +90,7 @@ export function ImpedanceView(props: PiViewProps) {
     const peaks = result ? peaksOf(result.summary, load.id) : [];
     const worst = judged?.worst_f_hz !== undefined && curve ? { hz: judged.worst_f_hz, ohm: impedanceAt(curve, judged.worst_f_hz), limit: target && targetAt(target, judged.worst_f_hz) } : null;
     const boardHz = frequency ?? peaks[peaks.length - 1]?.hz ?? worst?.hz ?? null;
-    const findings = (result?.summary.findings ?? []).filter((item) => !LISTED.has(item.kind) && (!item.load || item.load === load.id)).map(describePi);
+    const findings = (result?.summary.findings ?? []).flatMap((item) => (LISTED.has(item.kind) || (item.load && item.load !== load.id) ? [] : [describePi(item)]));
     return (
         <div className="flex min-h-0 flex-1">
             <div className="flex min-w-0 flex-1 flex-col">
@@ -91,9 +98,9 @@ export function ImpedanceView(props: PiViewProps) {
                     busy={running || isBusy(row.run)} canRun={canMutate} onRun={() => void onRun(row.analysis.id)}>
                     {result && <VerdictBadge verdict={judged?.verdict ?? "unjudged"} />}
                     {others.map(({ key, name }) => {
-                        const on = compared.includes(key as Compared);
+                        const on = compared.has(key as Compared);
                         return <Button key={key} variant="outline" size="xs" aria-pressed={on} title={`Compare with ${name.toLowerCase()}`} className={cn(on ? "bg-accent text-accent-foreground" : "text-muted-foreground")}
-                            onClick={() => setCompared((current) => (on ? current.filter((item) => item !== key) : [...current, key as Compared]))}>{name}</Button>;
+                            onClick={() => compare(key as Compared)}>{name}</Button>;
                     })}
                     {boardHz !== null && parent && (
                         <Button variant="outline" size="xs" onClick={() => void field(boardHz, load.part)} title="Voltage between the planes at this frequency, 1 A into the load">Board at {formatHz(boardHz)}</Button>
@@ -102,9 +109,9 @@ export function ImpedanceView(props: PiViewProps) {
                 {row.run?.status === "failed" && result && <div className="p-2"><RunFailure run={row.run} /></div>}
                 {curve ? (
                     <div className="min-h-0 flex-[3]">
-                        <ImpedanceChart series={[{ key: "own", name: load.part, color: SERIES.board, curve }, ...others.filter((item) => compared.includes(item.key as Compared))]}
+                        <Suspense fallback={null}><ImpedanceChart series={[{ key: "own", name: load.part, color: SERIES.board, curve }, ...others.filter((item) => compared.has(item.key as Compared))]}
                             target={target} judgedFrom={judgedFrom(result!.summary)} frequency={frequency} onFrequency={onFrequency}
-                            pins={[...(worst?.ohm && worst.limit && worst.ohm > worst.limit ? [{ hz: worst.hz, ohm: worst.ohm, bad: true }] : []), ...peaks.filter((peak) => peak.hz !== worst?.hz).map(({ hz, ohm, over }) => ({ hz, ohm, bad: over }))]} />
+                            pins={[...(worst?.ohm && worst.limit && worst.ohm > worst.limit ? [{ hz: worst.hz, ohm: worst.ohm, bad: true }] : []), ...peaks.flatMap(({ hz, ohm, over }) => (hz === worst?.hz ? [] : [{ hz, ohm, bad: over }]))]} /></Suspense>
                     </div>
                 ) : <NoRunYet run={row.run} facts={[]} onFact={onFact} />}
                 {fields[0] && (

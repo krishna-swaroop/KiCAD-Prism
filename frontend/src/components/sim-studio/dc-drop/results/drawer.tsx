@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -10,10 +11,13 @@ import type { SimRun, SimSetup } from "../../types";
 import type { ProfilePoint } from "./board-pane";
 import { leaf, viaId } from "./checks-model";
 import { amps, density, percent, volts, watts } from "./format";
-import { DistributionPlot, MeshPlot, ProfilePlot } from "./plots";
-import { PowerFlow } from "./power-flow";
 import { Row, Table } from "./result-table";
 import type { Focus, ResultsModel } from "./results-model";
+
+const DistributionPlot = lazy(() => import("./plots").then((module) => ({ default: module.DistributionPlot })));
+const MeshPlot = lazy(() => import("./plots").then((module) => ({ default: module.MeshPlot })));
+const ProfilePlot = lazy(() => import("./plots").then((module) => ({ default: module.ProfilePlot })));
+const PowerFlow = lazy(() => import("./power-flow").then((module) => ({ default: module.PowerFlow })));
 
 export type DrawerTab = "rails" | "converters" | "flow" | "vias" | "profile" | "distribution" | "mesh";
 
@@ -83,13 +87,15 @@ export function Drawer({ projectId, run, result, model, tab, open, onTab, onOpen
             </div>
             {open && (
                 <div className="min-h-0 flex-1 overflow-auto">
-                    {shown === "rails" && <RailsTab model={model} onFocus={onFocus} />}
-                    {shown === "converters" && <ConvertersTab model={model} onFocus={onFocus} />}
-                    {shown === "flow" && <PowerFlow model={model} onFocus={onFocus} />}
-                    {shown === "vias" && <ViasTab model={model} mark={mark} onMark={onMark} />}
-                    {shown === "profile" && <ProfilePlot {...of} quantity={quantity} points={profilePoints} />}
-                    {shown === "distribution" && <DistributionPlot key={net} {...of} limit={setup.limits?.current_density_a_per_mm2} />}
-                    {shown === "mesh" && <MeshPlot realization={result.realization} />}
+                    <Suspense fallback={null}>
+                        {shown === "rails" && <RailsTab model={model} onFocus={onFocus} />}
+                        {shown === "converters" && <ConvertersTab model={model} onFocus={onFocus} />}
+                        {shown === "flow" && <PowerFlow model={model} onFocus={onFocus} />}
+                        {shown === "vias" && <ViasTab model={model} mark={mark} onMark={onMark} />}
+                        {shown === "profile" && <ProfilePlot {...of} quantity={quantity} points={profilePoints} />}
+                        {shown === "distribution" && <DistributionPlot key={net} {...of} limit={setup.limits?.current_density_a_per_mm2} />}
+                        {shown === "mesh" && <MeshPlot realization={result.realization} />}
+                    </Suspense>
                 </div>
             )}
         </div>

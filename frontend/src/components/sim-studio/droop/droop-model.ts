@@ -152,7 +152,7 @@ export function turnsOf({ voltage, edges, ramp }: Played): { t: number; v: numbe
     const back = edges[1] ?? Infinity;
     const only = (keep: (t: number) => boolean): Waveform => ({ t: voltage.t, v: voltage.v.map((v, k) => (keep(voltage.t[k]) ? v : 0)) });
     const turns = [{ k: extremesOf(only((t) => t < back)).low, edge: 0 }, ...(edges.length > 1 ? [{ k: extremesOf(only((t) => t >= back)).high, edge: back }] : [])];
-    return turns.filter(({ k }) => voltage.v[k] !== 0).map(({ k, edge }) => ({ t: voltage.t[k], v: voltage.v[k], edge }));
+    return turns.flatMap(({ k, edge }) => (voltage.v[k] === 0 ? [] : [{ t: voltage.t[k], v: voltage.v[k], edge }]));
 }
 
 /** `all` of a case, the fast part of one of its changes, or the stretch around its furthest point. */

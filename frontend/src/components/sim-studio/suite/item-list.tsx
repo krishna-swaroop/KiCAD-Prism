@@ -35,9 +35,9 @@ export function ItemList({ head, groups, selected, group, onSelect }: {
                     return (
                         <Fragment key={item.id}>
                             {item.title && (
-                                <tr className={cn("border-t border-border/60", !item.rows.length && "cursor-pointer hover:bg-muted/60")} onClick={item.rows.length ? undefined : () => onSelect(null, item.id)}>
+                                <tr className={cn("border-t border-border/60", !item.rows.length && "relative hover:bg-muted/60")}>
                                     <th colSpan={head.length} scope="rowgroup" className="px-2 pb-1 pt-3 text-left font-normal">
-                                        <span className="flex items-baseline gap-2"><span className="font-semibold">{item.title}</span><span className="text-muted-foreground">{item.detail}</span><span className="ml-auto">{item.state}</span></span>
+                                        <span className="flex items-baseline gap-2">{item.rows.length ? <span className="font-semibold">{item.title}</span> : <button type="button" className="font-semibold after:absolute after:inset-0" onClick={() => onSelect(null, item.id)}>{item.title}</button>}<span className="text-muted-foreground">{item.detail}</span><span className="ml-auto">{item.state}</span></span>
                                     </th>
                                 </tr>
                             )}
@@ -61,7 +61,7 @@ export function ItemList({ head, groups, selected, group, onSelect }: {
 export function Facts({ items }: { items: (readonly [string, ReactNode | false])[] }) {
     return (
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 tabular-nums">
-            {items.filter((item) => item[1] !== false && item[1] !== undefined).map(([name, value]) => (
+            {items.map(([name, value]) => value !== false && value !== undefined && (
                 <div key={name} className="contents"><dt className="text-muted-foreground">{name}</dt><dd className="text-right">{value}</dd></div>
             ))}
         </dl>

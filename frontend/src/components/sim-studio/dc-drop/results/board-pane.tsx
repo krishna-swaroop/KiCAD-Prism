@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { ArrowUpRight, ChartLine, Loader2 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -14,7 +14,7 @@ import { FIELD_QUANTITIES, gridOf, type FieldQuantity, type RunOverlayState } fr
 import { useBoardBundle, useCopperOnly, type ViewerBoardState } from "../../viewer-board";
 import { BoardCursors, gridField, type Spot } from "../../suite/board-cursors";
 import { BoardMarkers, type BoardMarker } from "../../suite/board-markers";
-import { useCursors } from "../../suite/cursors";
+import type { Cursors } from "../../suite/cursors";
 import type { SimRun } from "../../types";
 
 import { displayUnit, formatChange, formatValue } from "./format";
@@ -44,8 +44,8 @@ type Props = {
     canMutate: boolean;
     board: BoardState;
     onBoard: (change: Partial<BoardState>) => void;
-    /** The line between the two cursors, and the way to its plot. */
-    onLine: (points: [ProfilePoint, ProfilePoint] | null) => void;
+    /** The two cursors on the copper, and the way to the plot of the line between them. */
+    cursors: Cursors<Spot>;
     onProfile: () => void;
     /** The viewer element, and the ref that gives it to the results. */
     viewer: PrismSemanticViewerElement | null;
@@ -65,7 +65,7 @@ type Props = {
  * The run on the board: Prism's WebGPU viewer with the result over the
  * copper, under one docked toolbar of the view's controls.
  */
-export function BoardPane({ projectId, run, canMutate, board, onBoard, onLine, onProfile, viewer, attachViewer, pack, overlay, markers, mark, onMark, visible = true }: Props) {
+export function BoardPane({ projectId, run, canMutate, board, onBoard, cursors, onProfile, viewer, attachViewer, pack, overlay, markers, mark, onMark, visible = true }: Props) {
     const { bundleUrl, pending, build } = useBoardBundle(projectId, run.commit, visible);
 
     const live = overlay.phase === "ready";
@@ -73,9 +73,7 @@ export function BoardPane({ projectId, run, canMutate, board, onBoard, onLine, o
     const [host, setHost] = useState<HTMLDivElement | null>(null);
     const look = useResultLook(viewer, live);
 
-    const cursors = useCursors<Spot>();
     const { a, b } = cursors;
-    useEffect(() => onLine(a && b && [a, b]), [a, b, onLine]);
     const field = useMemo(() => {
         const pack = overlay.phase === "ready" ? overlay.packs.get(overlay.quantity) : undefined;
         const grid = pack && overlay.phase === "ready" ? gridOf(pack, overlay.net)?.grid : undefined;

@@ -99,7 +99,7 @@ export function heatShares(summary: ThermalSummary, component: string): { riseK:
     const sorted = every.sort((a, b) => b.riseK - a.riseK);
     const small = sorted.filter((item) => Math.abs(item.riseK) < least);
     const rest = small.length > 1 ? small : [];
-    const shown = sorted.filter((item) => !rest.includes(item));
+    const shown = rest.length ? sorted.filter((item) => Math.abs(item.riseK) >= least) : sorted;
     const other = rest.reduce((sum, item) => sum + item.riseK, 0);
     return { riseK: heating.rise_k, shares: rest.length ? [...shown, { name: `${rest.length} more`, riseK: other }] : shown };
 }

@@ -1,5 +1,6 @@
 import type { ComponentAssignment, FactField, FactNeed, MissingFact, QuestionId, SetupReadiness, SimSetup } from "../types";
 
+import { compareNatural } from "./board-index";
 import { factAt, putFact, withSteadyCurrent } from "./tree-facts";
 
 /** What the canvas and the "Missing" list read from a readiness report. */
@@ -111,8 +112,7 @@ export function groupsOf(report: SetupReadiness, question: QuestionId | null, ke
             if (RANK[need] < RANK[group.need]) group.need = need;
         }
     }
-    const byName = new Intl.Collator(undefined, { numeric: true }).compare;
-    for (const group of groups.values()) group.facts.sort((a, b) => byName(a.key, b.key));
+    for (const group of groups.values()) group.facts.sort((a, b) => compareNatural(a.key, b.key));
     return [...groups.values()].sort((a, b) => RANK[a.need] - RANK[b.need]);
 }
 

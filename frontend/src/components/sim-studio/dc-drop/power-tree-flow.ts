@@ -22,13 +22,18 @@ export interface Flow {
     lossW?: number;
 }
 
+/** Each rail's voltage; a rail without one is still in it. */
+export function voltsOf(elements: TreeElement[]): Map<string, number | undefined> {
+    return new Map(elements.flatMap((item) => (item.kind === "rail" ? [[item.id, item.values.voltage_v] as const] : [])));
+}
+
 const NOTHING: Flow = { amps: 0, known: true };
 
 /** The rails nothing feeds but a part from a rail that is fed. */
 export function railLinks(elements: TreeElement[], board: BoardIndex | null): RailLink[] {
     if (!board) return [];
     const rails = elements.filter((item) => item.kind === "rail" && item.net);
-    const byNet = new Map(rails.map((rail) => [rail.net!, rail.id]));
+    const byNet = new Map(rails.map((rail) => [rail.net!, rail]));
     const fed = new Set(elements.flatMap((item) => (item.kind === "source" ? [item.rail] : item.kind === "converter" ? [item.output_rail] : [])));
     const links: RailLink[] = [];
     const reach = rails.filter((rail) => fed.has(rail.id));
@@ -37,10 +42,10 @@ export function railLinks(elements: TreeElement[], board: BoardIndex | null): Ra
             if (!joiningKind(pad.reference) || board.parts.get(pad.reference)?.dnp) continue;
             const nets = [...new Set(board.padsOf(pad.reference).map((item) => item.net))];
             const to = nets.length === 2 ? byNet.get(nets.find((net) => net !== rail.net)!) : undefined;
-            if (!to || fed.has(to)) continue;
-            fed.add(to);
-            links.push({ from: rail.id, to, part: pad.reference });
-            reach.push(rails.find((item) => item.id === to)!);
+            if (!to || fed.has(to.id)) continue;
+            fed.add(to.id);
+            links.push({ from: rail.id, to: to.id, part: pad.reference });
+            reach.push(to);
         }
     }
     return links;
@@ -64,7 +69,7 @@ function drawn({ converter_kind, efficiency, quiescent_current_a }: ElementValue
 /** The steady current through every element: what a load, a converter's input or a rail draws, and what a source gives. */
 export function flowsOf(elements: TreeElement[], links: RailLink[] = []): Map<string, Flow> {
     const flows = new Map<string, Flow>();
-    const volts = new Map(elements.filter((item) => item.kind === "rail").map((item) => [item.id, item.values.voltage_v]));
+    const volts = voltsOf(elements);
     const feeders = (rail: string) => elements.filter((item) => (item.kind === "source" ? item.rail : item.kind === "converter" ? item.output_rail : undefined) === rail).length;
     const total = (parts: Flow[]): Flow => parts.reduce((sum, item) => ({ amps: sum.amps + item.amps, known: sum.known && item.known }), NOTHING);
     // Rails that feed one another in a ring add nothing the second time.
@@ -75,9 +80,9 @@ export function flowsOf(elements: TreeElement[], links: RailLink[] = []): Map<st
         if (done || open.has(rail)) return done ?? NOTHING;
         open.add(rail);
         const flow = total([
-            ...elements.filter((item) => item.kind === "load" && item.rail === rail).map(loadFlow),
-            ...elements.filter((item) => item.kind === "converter" && item.input_rail === rail).map(converterFlow),
-            ...links.filter((link) => link.from === rail).map((link) => railFlow(link.to)),
+            ...elements.flatMap((item) => (item.kind === "load" && item.rail === rail ? [loadFlow(item)]
+                : item.kind === "converter" && item.input_rail === rail ? [converterFlow(item)] : [])),
+            ...links.flatMap((link) => (link.from === rail ? [railFlow(link.to)] : [])),
         ]);
         open.delete(rail);
         flows.set(node, flow);

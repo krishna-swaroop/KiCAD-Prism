@@ -69,12 +69,14 @@ function inOrder(loads: TreeElement[], flows: Map<string, Flow>): TreeElement[] 
     return [...loads].sort((a, b) => classOf(a.component) - classOf(b.component) || amps(b) - amps(a) || compareNatural(a.component ?? a.id, b.component ?? b.id));
 }
 
+const railsOf = (elements: TreeElement[]) => new Set(elements.flatMap((item) => (item.kind === "rail" ? [item.id] : [])));
+
 const foldNode = (rail: string) => `fold:${rail}`;
 
 /** Per rail with loads: those it names, in order, and the rest. */
 export function foldLoads(elements: TreeElement[], flows: Map<string, Flow>): Map<string, { named: TreeElement[]; fold: Fold | null }> {
     const byRail = new Map<string, TreeElement[]>();
-    const rails = new Set(elements.filter((item) => item.kind === "rail").map((item) => item.id));
+    const rails = railsOf(elements);
     for (const element of elements) {
         if (element.kind === "load" && element.rail && rails.has(element.rail)) byRail.set(element.rail, [...(byRail.get(element.rail) ?? []), element]);
     }
@@ -100,7 +102,7 @@ export interface Arrangement {
 export function arrange(elements: TreeElement[], links: RailLink[], folds: ReturnType<typeof foldLoads>, flows: Map<string, Flow>): Arrangement {
     const positions: Record<string, Point> = {};
     const away = new Map<string, string>();
-    const rails = new Set(elements.filter((item) => item.kind === "rail").map((item) => item.id));
+    const rails = railsOf(elements);
     const amps = (node: string) => flows.get(node)?.amps ?? 0;
     const largest = (a: TreeElement, b: TreeElement) => amps(b.node) - amps(a.node) || compareNatural(a.component ?? a.id, b.component ?? b.id);
     const converters = elements.filter((item) => item.kind === "converter").sort(largest);
@@ -169,10 +171,10 @@ export function arrange(elements: TreeElement[], links: RailLink[], folds: Retur
         y = Math.max(block.bottom, placeFeeders(own, SIZE.converter.width, first) - STACK) + GAP * 2;
     }
     // What nothing is wired to yet waits below.
+    const folded = new Set([...folds.values()].flatMap(({ fold }) => fold?.loads ?? []));
     let x = 0;
     for (const element of elements) {
-        const folded = element.kind === "load" && element.rail && folds.get(element.rail)?.fold?.loads.includes(element);
-        if (positions[element.node] || folded) continue;
+        if (positions[element.node] || folded.has(element)) continue;
         positions[element.node] = { x, y };
         x += SIZE[element.kind].width + (element.kind === "rail" ? 160 : 32);
     }
@@ -202,7 +204,7 @@ export function railSpans(edges: TreeEdge[], boxOf: (node: string) => Span, isRa
             if (target === rail && !isRail(source)) return [around(middle(boxOf(source)))];
             if (source !== rail) return [];
             if (isRail(target)) return behind(target, (fed) => around(linkTap(fed)));
-            return [boxOf(target), ...edges.filter((edge) => edge.source === target).flatMap((edge) => behind(edge.target, () => null))];
+            return [boxOf(target), ...edges.flatMap((edge) => (edge.source === target ? behind(edge.target, () => null) : []))];
         });
         const top = Math.min(...parts.map((part) => part.top));
         const span = parts.length ? { top, height: Math.max(...parts.map((part) => part.top + part.height)) - top } : null;

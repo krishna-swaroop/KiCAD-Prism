@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+// react-doctor-disable-next-line prefer-dynamic-import - the whole module is loaded with React.lazy (see ImpedanceView and DecouplingView)
 import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { formatDb, formatHz, formatOhm, targetAt, targetCurve, type Curve } from "../pi/pi-result";
@@ -6,7 +7,8 @@ import type { ImpedanceTarget } from "../types";
 
 import { ChartTip, GRID, SERIES, TICK } from "./chart-parts";
 import { logTicks, resample } from "./curves";
-import { CursorLines, CursorReadout, useCursors, type Cursors, type ReadLine } from "./cursors";
+import { CursorLines } from "./cursor-lines";
+import { CursorReadout, useCursors, type Cursors, type ReadLine } from "./cursors";
 import { BAD, EndNames, LimitName, Marks, NAMES, type Mark } from "./plot";
 
 export interface ImpedanceSeries { key: string; name: string; color: string; dash?: string; curve: Curve }
@@ -15,6 +17,7 @@ export interface ImpedanceSeries { key: string; name: string; color: string; das
 export interface Pin { hz: number; ohm: number; bad?: boolean }
 
 const NONE: Pin[] = [];
+const ratio = (a: number, b: number) => formatDb(20 * Math.log10(b / a));
 
 /** Impedance against frequency, both logarithmic. The first curve is what the chart is about: where it is over the target is shaded, and its peaks are named. */
 export function ImpedanceChart({ series, target, judgedFrom = 0, pins = NONE, frequency, onFrequency }: {
@@ -50,7 +53,6 @@ export function ImpedanceChart({ series, target, judgedFrom = 0, pins = NONE, fr
     const marks = pins.map((pin): Mark => ({
         key: `${pin.hz}`, x: pin.hz, y: pin.ohm, name: formatHz(pin.hz), value: formatOhm(pin.ohm), tone: pin.bad ? "bad" : "plain", onPick: () => onFrequency(pin.hz),
     }));
-    const ratio = (a: number, b: number) => formatDb(20 * Math.log10(b / a));
     const read: ReadLine[] = [
         ...series.map(({ key, name, color, dash, curve }): ReadLine => ({ key, name, color, dash, at: (hz) => resample(curve, [hz])[0], format: formatOhm, change: ratio })),
         ...(target ? [{ key: "target", name: "Target", color: BAD, at: (hz: number) => targetAt(target, hz), format: formatOhm, change: ratio }] : []),

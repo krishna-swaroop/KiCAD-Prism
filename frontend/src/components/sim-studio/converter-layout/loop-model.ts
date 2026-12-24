@@ -76,8 +76,10 @@ export const pathOf = (result: LoopResult, loop: string) => points(result, `path
 export const viasOf = (result: LoopResult, loop: string) => points(result, `vias-${loop}`);
 
 /** A loop's pack of `quantity`. Every loop publishes the same ones, so the loop's own paths tell them apart. */
-const packPath = (result: LoopResult, loop: ConverterLoop | null, quantity: string) =>
-    (result.artifacts ?? []).find((item) => item.quantity === quantity && loop?.field_paths?.includes(item.path))?.path ?? null;
+function packPath(result: LoopResult, loop: ConverterLoop | null, quantity: string): string | null {
+    const own = new Set(loop?.field_paths);
+    return result.artifacts?.find((item) => item.quantity === quantity && own.has(item.path))?.path ?? null;
+}
 
 export const densityPath = (result: LoopResult, loop: ConverterLoop | null) => packPath(result, loop, "current_density_a_per_m2");
 
