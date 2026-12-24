@@ -277,9 +277,15 @@ def _converter_layout(summary: Summary, subject: Subject) -> Judgement:
 def judge(summary: Summary, analysis: Mapping[str, Any], document: Mapping[str, Any], subject: Subject) -> Judgement:
     """The verdict of one succeeded result; ``document`` is the setup it ran."""
 
-    kind = summary.get("kind")
     named = {item["id"]: phrase(document, name, item["id"]) for name in ("converters", "loads") for item in document.get(name) or []}
-    subject = replace(subject, names=named)
+    found = _judged(summary, analysis, document, replace(subject, names=named))
+    if found.margin and found.margin.of in named:
+        found.margin.of = named[found.margin.of]
+    return found
+
+
+def _judged(summary: Summary, analysis: Mapping[str, Any], document: Mapping[str, Any], subject: Subject) -> Judgement:
+    kind = summary.get("kind")
     if kind == "dc-drop":
         return _dc_drop(summary, document, subject)
     if kind == "pi-ac":

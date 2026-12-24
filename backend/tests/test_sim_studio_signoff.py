@@ -149,7 +149,7 @@ class StatesTest(Bench):
         self.assertEqual([self.check(node, "thermal", report).state for node in ("board", "load:u1", "converter:u5")], ["pass"] * 3)
         self.assertEqual(self.check("load:j2", "thermal", report).state, "off")  # gives off no heat
         worst = self.check("rail:3v3", "dc-drop", report)
-        self.assertEqual((worst.margin.of, worst.margin.value, worst.margin.pct, worst.run_id), ("u1", 0.05, 50.0, "run_0"))  # type: ignore[union-attr]
+        self.assertEqual((worst.margin.of, worst.margin.value, worst.margin.pct, worst.run_id), ("U1 on +3V3", 0.05, 50.0, "run_0"))  # type: ignore[union-attr]
 
     def test_a_part_that_only_gets_too_hot_on_the_way_fails(self) -> None:
         peak = {"component": "main:U1", "margin_k": -3.0, "verdict": "fail"}

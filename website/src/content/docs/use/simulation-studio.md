@@ -43,13 +43,13 @@ A setup holds one power tree, its loads and its solver settings. You can keep
 several setups per project, for example one per operating mode.
 
 1. Open the project and choose **Simulation Studio**.
-2. Select **Power integrity**. Analyses marked **Planned** are not available yet.
-3. Select **New setup**.
-4. Enter a **Setup name**.
-5. In **Start from**, choose **Inferred power tree** to begin with the power
+2. Select **New setup**. When the project already has setups, it is in the list
+   beside **Power integrity**.
+3. Give it a **Setup name**, or keep the one there.
+4. In **Start from**, choose **Inferred power tree** to begin with the power
    tree Prism reads from the netlist, or **Blank canvas** to build it
    yourself.
-6. Select **Create**.
+5. Select **Create**.
 
 The setup uses the project's current revision. That revision's
 [design data](/KiCAD-Prism/use/design-data/) must be ready before you can
@@ -91,10 +91,7 @@ The **Overview** tab shows the power tree as a canvas.
   [Sign off the board](#sign-off-the-board).
 - **Missing** lists each question (DC drop, impedance, decoupling, droop,
   thermal, converter layout and sign-off), whether the tree can answer it, and
-  the facts it still needs. Select a question to see only its facts, and a fact to open its field.
-  **Accept** takes a value the netlist proposes. A number on an element of the
-  canvas counts the facts it lacks. A warning names each regulator or connector
-  whose loads already draw more than its rating.
+  the facts it still needs. See [Fill in what is missing](#fill-in-what-is-missing).
 - **Board** holds the limits of the whole board, the capacitors a decoupling
   proposal may use, and how the board loses heat: air or vacuum, the ambient
   temperature, the cooling of each face, the screws and other mounts that hold
@@ -109,6 +106,24 @@ the tree.
 Prism saves each edit as a new revision of the setup. If someone else saved
 the setup since you opened it, your edit is refused instead of overwriting
 theirs; reload and try again.
+
+### Fill in what is missing
+
+The **Missing** list puts the facts that ask the same thing together, those that
+stop a question first. Select a question at the top to see only its facts.
+
+- Type a value beside each part or rail. `Tab` goes to the next one.
+- **Same for all** gives every part in the group the value you type.
+- **Use typical values** fills in what such a part or surface usually has: the ESR
+  and ESL of a ceramic capacitor of that value and case, or the emissivity of solder
+  mask. They are marked **Assumed**, and Sign-off lists them. Replace them with
+  datasheet values where the margin is small.
+- **Accept** takes a value the netlist proposes.
+- Select the name of a part to open it on the canvas, for a fact that needs more
+  than a number.
+
+A number on an element of the canvas counts the facts it lacks. A warning names
+each regulator or connector whose loads already draw more than its rating.
 
 ### Enter an efficiency curve
 
@@ -170,17 +185,14 @@ impedance check, named after the rail the supply feeds.
 
 ## Check and run
 
-The header has three steps, left to right:
+Prism checks the setup after each save. **Checks** in the header lists what is
+wrong or doubtful; select an item to go to the element it concerns. **Check
+again** repeats the check.
 
-1. **Validate** checks the setup for missing or inconsistent values.
-2. **Pre-flight** checks that the solver can run it against this board.
-3. **Run** freezes this revision of the setup and queues the DC drop run.
-   The other tabs have their own **Run**.
-
-Validate and Pre-flight run by themselves after each save, and you can run
-them again from their buttons. **Run** is available once Pre-flight passes.
-Any problems from the last check are listed in the issues button; select one
-to jump to the element it concerns.
+- **Run DC drop** in the header freezes this revision of the setup and queues that
+  run. It is available once the checks find no error.
+- The other tabs have their own **Run**.
+- **Run all** in the **Sign-off** panel starts everything that is ready.
 
 If the revision's design data is still being prepared, the run fails with a
 message asking you to run again when it is ready.
@@ -215,7 +227,7 @@ The **Sign-off** panel holds the rest:
 - **Findings** from all the runs, the worst first. Select one to open it.
   Findings of a run that is out of date say so.
 - **Assumed values**: every value the results use whose source is
-  **Assumed**. Select one to open its field.
+  **Assumed**. Like parts with the same value are one row. Select one to open its field.
 - **Run all** starts each analysis that is ready and has no current result.
   **Skipped** then lists the ones it left out, and why. Designers and admins
   can use it.
@@ -336,8 +348,9 @@ step-down converter is modelled from its facts on the tree, as described
 [above](#describe-a-step-down-converter). Any other regulator or source needs an
 output impedance: a **Network** model (R0, L out, R flat and L skew) or an
 **AVP** model (the droop resistance inside the control loop's band, and the
-loop's band), from its datasheet or a measurement. Without one its port is
-left open, so nothing holds the impedance down at low frequency.
+loop's band), from its datasheet or a measurement. Without one its port is left
+open. The load is then judged from 100 kHz up, where the capacitors decide. If
+it misses its target only below that, it is **Not judged** instead of failed.
 
 A part can also take its model from the vendor's file: in its editor choose
 **File** and pick a Touchstone file (`.s2p`, with how it was measured,

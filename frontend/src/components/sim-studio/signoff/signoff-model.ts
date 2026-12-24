@@ -177,26 +177,27 @@ export interface AssumptionGroup {
     items: SignoffAssumption[];
 }
 
-/** Assumed values with like ones together: the same fact of many parts with the same value and note is one entry. */
+const NAMED = new Set(["components", "part_facts", "converters", "loads", "rails"]);
+
+/** Assumed values with like ones together: the same fact of many parts or rails with the same value and note is one entry. */
 export function groupAssumptions(assumptions: SignoffAssumption[]): AssumptionGroup[] {
-    const groups = new Map<string, { value: string; items: SignoffAssumption[] }>();
+    const groups = new Map<string, { what: string; value: string; names: string[]; items: SignoffAssumption[] }>();
     for (const item of assumptions) {
         const value = valueText(item.value, item.key);
-        const [collection, , ...field] = item.key.split("/");
-        const part = collection === "components" || collection === "part_facts";
-        const id = part ? [collection, ...field, value, item.note, item.questions].join("|") : item.key;
+        // A label is the part or net and what the fact is: `C10 model`.
+        const [name, ...words] = item.label.split(" ");
+        const what = words.join(" ");
+        const id = NAMED.has(item.key.split("/")[0]) && what ? [what, value, item.note, item.questions].join("|") : item.key;
         const group = groups.get(id);
-        if (group) group.items.push(item);
-        else groups.set(id, { value, items: [item] });
+        if (group) {
+            group.items.push(item);
+            group.names.push(name);
+        } else groups.set(id, { what, value, names: [name], items: [item] });
     }
     const byName = new Intl.Collator(undefined, { numeric: true }).compare;
-    return [...groups].map(([id, { value, items }]) => {
-        if (items.length === 1) return { id, value, items, label: items[0].label };
-        const ref = (item: SignoffAssumption) => item.key.split("/")[1].split(":").pop()!;
-        const refs = items.map(ref).sort(byName);
-        // The label is the part's reference and what the fact is.
-        const what = items[0].label.slice(ref(items[0]).length);
-        return { id, value, items, label: `${refs.slice(0, 4).join(", ")}${refs.length > 4 ? ` +${refs.length - 4}` : ""}${what}` };
+    return [...groups].map(([id, { what, value, names, items }]) => {
+        const shown = names.sort(byName).slice(0, 4).join(", ") + (names.length > 4 ? ` +${names.length - 4}` : "");
+        return { id, value, items, label: items.length > 1 ? `${shown} ${what}` : items[0].label };
     });
 }
 
