@@ -94,8 +94,8 @@ export interface CatalogValidationFinding {
   message: string;
 }
 
-/** Every catalog entry is a KiCad library part; System Builder v2 adds its own kind. */
-export type CatalogItemKind = "part";
+/** A KiCad library part, or a bought-out unit described by its maker's ICD. */
+type CatalogItemKind = "part" | "device";
 
 export interface CatalogComponentValidationEvidence {
   summary: CatalogValidationSummary;
@@ -139,6 +139,8 @@ export interface CatalogComponent {
   source: ComponentSource;
   identity_kind: "mpn" | "provisional_ipn";
   kind?: CatalogItemKind;
+  /** A device's connectors, as `library-device-record.ts` reads them. */
+  interface?: unknown;
   name: string;
   value: string;
   manufacturer: string;

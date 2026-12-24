@@ -8,7 +8,7 @@ import { ApiHttpError, fetchApi } from '@/lib/api';
 import { fetchAuthConfig, fetchCurrentUser, isAuthCallbackPath, stashCurrentLocation } from '@/lib/auth';
 import { IS_APPLE_PLATFORM } from '@/lib/shortcuts';
 import { insideKiCad } from '@/lib/kicad-host';
-import { roleLabel, setSupplyEnabled } from '@/lib/roles';
+import { roleLabel, setSupplyEnabled, setSystemsEnabled, systemsAvailable } from '@/lib/roles';
 import { useHotkeys } from '@/hooks/use-hotkeys';
 import { useSignedInUser } from '@/hooks/use-signed-in-user';
 import { TopSearch } from '@/components/top-search';
@@ -33,6 +33,9 @@ const KiCadPartPage = lazy(() =>
 );
 const ProjectDetailPage = lazy(() =>
     import('./pages/ProjectDetailPage').then((module) => ({ default: module.ProjectDetailPage }))
+);
+const SystemPage = lazy(() =>
+    import('@/features/systems/system-page').then((module) => ({ default: module.SystemPage }))
 );
 const CommandPalette = lazy(() =>
     import('@/components/command-palette').then((module) => ({ default: module.CommandPalette }))
@@ -154,6 +157,7 @@ function App() {
 
                 // Before the user is signed in, so the first signed-in render already hides Supply when it is off.
                 setSupplyEnabled(config.supply_enabled !== false);
+                setSystemsEnabled(config.systems_enabled === true);
                 setAuthConfig(config);
                 setAuthError(null);
                 if (userResult.status === "fulfilled") {
@@ -391,6 +395,7 @@ function App() {
                     path="/project/:projectId"
                     element={suspended(<ProjectDetailPage user={user} />)}
                 />
+                {systemsAvailable() ? <Route path="/system/:systemId" element={suspended(<SystemPage user={user} />)} /> : null}
                 <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
             </div>

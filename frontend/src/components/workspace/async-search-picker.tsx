@@ -73,6 +73,8 @@ export function AsyncSearchPicker<T>({
 }: AsyncSearchPickerProps<T>) {
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<T[]>([]);
+  /** The query `items` answer. */
+  const [answered, setAnswered] = useState<string | null>(null);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -99,6 +101,7 @@ export function AsyncSearchPicker<T>({
         .then((page) => {
           if (controller.signal.aborted) return;
           setItems(page.items);
+          setAnswered(effectiveQuery);
           setTotal(page.total ?? page.items.length);
           // Land on the current selection when it survived the filter.
           const selected = selectedRef.current;
@@ -154,7 +157,8 @@ export function AsyncSearchPicker<T>({
     } else if (event.key === "Enter") {
       event.preventDefault();
       const item = items[activeIndex];
-      if (item) commit(item);
+      // Rows of an earlier query are not what was typed.
+      if (item && answered === effectiveQuery) commit(item);
     }
   };
 

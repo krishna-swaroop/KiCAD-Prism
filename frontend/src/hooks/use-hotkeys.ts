@@ -20,12 +20,12 @@ export interface UseHotkeysOptions {
    * cannot swallow the key first.
    */
   capture?: boolean;
-  /** Ignore keys while any Radix dialog is open. On by default. */
+  /** Ignore keys while any Radix dialog, menu or select list is open. On by default. */
   ignoreWhenDialogOpen?: boolean;
 }
 
 function anyDialogOpen(): boolean {
-  return Boolean(document.querySelector('[role="dialog"][data-state="open"]'));
+  return Boolean(document.querySelector(':is([role="dialog"], [role="menu"], [role="listbox"])[data-state="open"]'));
 }
 
 /**

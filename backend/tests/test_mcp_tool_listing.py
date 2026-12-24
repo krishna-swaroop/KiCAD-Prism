@@ -52,8 +52,13 @@ def _has_title(node) -> bool:
 class ToolListingTests(unittest.TestCase):
     """What ``tools/list`` says about a tool is short, and says it once."""
 
+    def test_system_tools_are_listed_only_while_systems_are_on(self) -> None:
+        for enabled in (False, True):
+            with patch.object(settings, "PRISM_SYSTEMS_ENABLED", enabled):
+                self.assertEqual("apply_system_ops" in {tool.name for tool in registry.tools()}, enabled)
+
     def definitions(self) -> list[dict]:
-        with patch.object(settings, "PRISM_MCP_OPS_ENABLED", True):
+        with patch.object(settings, "PRISM_MCP_OPS_ENABLED", True), patch.object(settings, "PRISM_SYSTEMS_ENABLED", True):
             return registry.tool_definitions()
 
     def test_a_schema_carries_no_title_and_no_empty_required_list(self) -> None:

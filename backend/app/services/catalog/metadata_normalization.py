@@ -99,6 +99,9 @@ def normalize_metadata(payload: dict[str, Any]) -> dict[str, Any]:
         }
     )
     for descriptor in BUILTIN_METADATA_DESCRIPTORS:
+        # A device's ICD often comes by mail and has no address.
+        if descriptor.key == "datasheet_url" and payload.get("kind") == "device":
+            continue
         if descriptor.normalize_required and not normalized[descriptor.key]:
             raise ValueError(f"{descriptor.key} is required")
     if identity_kind == IDENTITY_KIND_MPN and not normalized["mpn"]:

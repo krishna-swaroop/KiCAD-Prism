@@ -227,6 +227,13 @@ const semanticNetForSelection = (
     return index === undefined ? undefined : semanticIndex.nets[index];
 };
 
+/** The pin a link names as `J15.D29`; undefined when it names none. */
+export function terminalAt(index: PrismSemanticIndex, item: string) {
+    const dot = item.lastIndexOf(".");
+    if (dot < 1) return undefined;
+    return index.terminals[index.indexes.terminalByReferencePin?.[`${item.slice(0, dot)}:${item.slice(dot + 1)}`] ?? -1];
+}
+
 export function crossProbeRequestForSelection(
     selection: PrismSelection,
     targetContext: "SCH" | "PCB",

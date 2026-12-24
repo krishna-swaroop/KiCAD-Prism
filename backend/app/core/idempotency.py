@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import re
 import threading
 import time
 from collections.abc import Sequence
@@ -25,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 API_PATH_PREFIX = "/api/"
+_CAD_HEARTBEAT_RE = re.compile(r"^/api/systems/[^/]+(?:/harnesses/[^/]+)?/cad$")
 MAX_BODY_BYTES = 1024 * 1024
 KEY_HEADER = b"idempotency-key"
 REPLAYED_HEADER = (b"idempotent-replayed", b"true")
@@ -284,10 +286,15 @@ class IdempotencyMiddleware:
 
     @staticmethod
     def _applies(scope: Scope) -> bool:
+        if scope.get("type") != "http":
+            return False
+        method = str(scope.get("method", "")).upper()
+        path = str(scope.get("path", ""))
+        if method == "PUT" and _CAD_HEARTBEAT_RE.match(path) is not None:
+            return False
         return (
-            scope.get("type") == "http"
-            and str(scope.get("method", "")).upper() in WRITE_METHODS
-            and str(scope.get("path", "")).startswith(API_PATH_PREFIX)
+            method in WRITE_METHODS
+            and path.startswith(API_PATH_PREFIX)
             and _header(scope.get("headers", []), KEY_HEADER) is not None
         )
 

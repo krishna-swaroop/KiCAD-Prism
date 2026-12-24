@@ -8,22 +8,77 @@
 // read, builds the index buffer (it depends only on sample counts), and keeps a
 // CPU reference of the frames and rings for the tests to check the WGSL against.
 
+/** Vertices round a tube that does not say (`ring`). */
 export const RING_SEGMENTS = 12;
 const MM = 0.001; // descriptor millimetres → renderer metres
 
 /** Vertices of one tube: a ring per sample, then the two cap centres. */
-export function tubeVertexCount(sampleCount) {
-  return sampleCount * RING_SEGMENTS + 2;
+export function tubeVertexCount(sampleCount, ring = RING_SEGMENTS) {
+  return sampleCount * ring + 2;
+}
+
+/** Its indices: two triangles per ring vertex between samples, one at each cap. */
+export function tubeIndexCount(sampleCount, ring = RING_SEGMENTS) {
+  return (sampleCount - 1) * ring * 6 + 2 * ring * 3;
+}
+
+/** Default hard cap for the GPU tube vertex storage buffer (well under 128 MB limits). */
+export const MAX_TUBE_VERTEX_BYTES = 64 * 1024 * 1024;
+
+/**
+ * Keep `tubes`' GPU vertex buffer within `maxVertexBytes` by lowering ring
+ * resolution first, then decimating interior samples while preserving endpoints.
+ * Returns the original array untouched when already within budget.
+ */
+export function fitTubesToVertexBudget(tubes, maxVertexBytes = MAX_TUBE_VERTEX_BYTES, vertexBytes = 48) {
+  if (!tubes?.length || !(maxVertexBytes > 0)) return tubes;
+  const bytesFor = (list) => {
+    let vertices = 0;
+    for (let i = 0; i < list.length; i += 1) {
+      const count = Math.floor(list[i].samplesMm.length / 3);
+      if (count >= 2) vertices += tubeVertexCount(count, list[i].ring ?? RING_SEGMENTS);
+    }
+    return vertices * vertexBytes;
+  };
+  if (bytesFor(tubes) <= maxVertexBytes) return tubes;
+  let fitted = tubes;
+  for (const ringCap of [12, 8, 6, 4]) {
+    fitted = fitted.map((tube) => ((tube.ring ?? RING_SEGMENTS) > ringCap ? { ...tube, ring: ringCap } : tube));
+    if (bytesFor(fitted) <= maxVertexBytes) return fitted;
+  }
+  const maxVertices = Math.max(1, Math.floor(maxVertexBytes / vertexBytes));
+  const totalSamples = fitted.reduce((sum, tube) => {
+    const count = Math.floor(tube.samplesMm.length / 3);
+    return count >= 2 ? sum + count : sum;
+  }, 0);
+  const tubeCount = fitted.reduce((sum, tube) => sum + (Math.floor(tube.samplesMm.length / 3) >= 2 ? 1 : 0), 0);
+  const targetSamples = Math.max(tubeCount * 2, Math.floor((maxVertices - tubeCount * 2) / 4));
+  const ratio = Math.min(1, targetSamples / Math.max(1, totalSamples));
+  return fitted.map((tube) => {
+    const count = Math.floor(tube.samplesMm.length / 3);
+    if (count <= 2) return tube;
+    const keep = Math.max(2, Math.floor(count * ratio));
+    if (keep >= count) return tube;
+    const next = new Float32Array(keep * 3);
+    for (let i = 0; i < keep; i += 1) {
+      const src = i === keep - 1 ? count - 1 : Math.floor((i * (count - 1)) / (keep - 1));
+      next[i * 3] = tube.samplesMm[src * 3];
+      next[i * 3 + 1] = tube.samplesMm[src * 3 + 1];
+      next[i * 3 + 2] = tube.samplesMm[src * 3 + 2];
+    }
+    return { ...tube, samplesMm: next };
+  });
 }
 
 /**
  * Pack `tubes` (`{samplesMm, radiusMm}`, samples flat in mm) for the GPU.
  * Returns `samples` (vec4 per sample, metres), `segments` (8 words per tube:
- * start, count, vertexStart, colour index, radius as float bits, padding),
+ * start, count, vertexStart, colour index, radius as float bits, ring vertices, and for a box its other
+ * half size and its turn about the tube, as float bits),
  * `indices` and the totals. Tubes with fewer than two samples are skipped;
  * `kept` lists the input indices that were packed, in order (colour index i).
  */
-export function packTubes(tubes) {
+export function packTubes(tubes, was = null) {
   const kept = [];
   let sampleTotal = 0;
   let vertexTotal = 0;
@@ -33,14 +88,16 @@ export function packTubes(tubes) {
     if (count < 2) continue;
     kept.push(i);
     sampleTotal += count;
-    vertexTotal += tubeVertexCount(count);
-    indexTotal += (count - 1) * RING_SEGMENTS * 6 + 2 * RING_SEGMENTS * 3;
+    vertexTotal += tubeVertexCount(count, tubes[i].ring);
+    indexTotal += tubeIndexCount(count, tubes[i].ring);
   }
   const samples = new Float32Array(Math.max(sampleTotal, 1) * 4);
   const segmentWords = new ArrayBuffer(Math.max(kept.length, 1) * 32);
   const segmentU32 = new Uint32Array(segmentWords);
   const segmentF32 = new Float32Array(segmentWords);
-  const indices = new Uint32Array(Math.max(indexTotal, 3));
+  // Tubes that only moved keep their triangles.
+  const shape = kept.map((i) => `${Math.floor(tubes[i].samplesMm.length / 3)}/${tubes[i].ring ?? RING_SEGMENTS}`).join();
+  const indices = shape === was ? null : new Uint32Array(Math.max(indexTotal, 3));
   let sampleAt = 0;
   let vertexAt = 0;
   let indexAt = 0;
@@ -57,23 +114,44 @@ export function packTubes(tubes) {
     segmentU32[slot * 8 + 2] = vertexAt;
     segmentU32[slot * 8 + 3] = slot;
     segmentF32[slot * 8 + 4] = tube.radiusMm * MM;
-    const ring = (s, j) => vertexAt + s * RING_SEGMENTS + (j % RING_SEGMENTS);
+    const sides = tube.ring ?? RING_SEGMENTS;
+    segmentU32[slot * 8 + 5] = sides;
+    if (tube.box) {
+      segmentF32[slot * 8 + 6] = tube.box.halfMm * MM;
+      segmentF32[slot * 8 + 7] = boxTurn(tube);
+    }
+    sampleAt += count;
+    const first = vertexAt;
+    vertexAt += tubeVertexCount(count, sides);
+    if (!indices) return;
+    // Written one by one: this runs for hundreds of thousands of triangles while a part is dragged.
     for (let s = 0; s + 1 < count; s += 1) {
-      for (let j = 0; j < RING_SEGMENTS; j += 1) {
-        indices.set([ring(s, j), ring(s + 1, j), ring(s + 1, j + 1), ring(s, j), ring(s + 1, j + 1), ring(s, j + 1)], indexAt);
+      const here = first + s * sides;
+      for (let j = 0; j < sides; j += 1) {
+        const next = j + 1 === sides ? 0 : j + 1;
+        indices[indexAt] = here + j;
+        indices[indexAt + 1] = here + sides + j;
+        indices[indexAt + 2] = here + sides + next;
+        indices[indexAt + 3] = here + j;
+        indices[indexAt + 4] = here + sides + next;
+        indices[indexAt + 5] = here + next;
         indexAt += 6;
       }
     }
-    const startCap = vertexAt + count * RING_SEGMENTS;
-    for (let j = 0; j < RING_SEGMENTS; j += 1) {
-      indices.set([startCap, ring(0, j + 1), ring(0, j)], indexAt);
-      indices.set([startCap + 1, ring(count - 1, j), ring(count - 1, j + 1)], indexAt + 3);
+    const startCap = first + count * sides;
+    const end = startCap - sides;
+    for (let j = 0; j < sides; j += 1) {
+      const next = j + 1 === sides ? 0 : j + 1;
+      indices[indexAt] = startCap;
+      indices[indexAt + 1] = first + next;
+      indices[indexAt + 2] = first + j;
+      indices[indexAt + 3] = startCap + 1;
+      indices[indexAt + 4] = end + j;
+      indices[indexAt + 5] = end + next;
       indexAt += 6;
     }
-    sampleAt += count;
-    vertexAt += tubeVertexCount(count);
   });
-  return { samples, segments: segmentU32, indices, kept, sampleCount: sampleTotal, vertexCount: vertexTotal, indexCount: indexTotal };
+  return { samples, segments: segmentU32, indices, shape, kept, sampleCount: sampleTotal, vertexCount: vertexTotal, indexCount: indexTotal };
 }
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -119,6 +197,14 @@ export function rmfNormals(points) {
     normals.push(normalize(c2 < 1e-24 ? rL : sub(rL, scale(v2, (2 / c2) * dot(v2, rL)))));
   }
   return normals;
+}
+
+/** How far a box is turned from the frame its tube starts with, so that `radiusMm` is along `box.across`. */
+export function boxTurn({ samplesMm: s, box }) {
+  const t = normalize([s[3] - s[0], s[4] - s[1], s[5] - s[2]]);
+  const r = perpendicularTo(t);
+  const way = sub(box.acrossMm, s);
+  return Math.atan2(dot(way, cross(t, r)), dot(way, r));
 }
 
 /** One tube's vertices `{position, normal}` as the GPU writes them (rings, then the two cap centres). */

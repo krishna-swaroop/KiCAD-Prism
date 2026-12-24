@@ -64,3 +64,14 @@ test("ring vertices sit one radius from their sample, with outward normals; caps
   assert.deepEqual(vertices.at(-2).normal.map((c) => c + 0), [-1, 0, 0]);
   assert.deepEqual(vertices.at(-2).position, [0, 0, 0]);
 });
+
+test("tubes that only moved keep their triangles; more samples or another ring make new ones", () => {
+  const tubes = [{ samplesMm: [0, 0, 0, 10, 0, 0, 20, 0, 0], radiusMm: 1 }, { samplesMm: [0, 0, 5, 0, 10, 5], radiusMm: 2, ring: 12 }];
+  const first = packTubes(tubes);
+  const moved = packTubes([{ ...tubes[0], samplesMm: [0, 0, 1, 10, 0, 1, 20, 0, 1] }, tubes[1]], first.shape);
+  assert.equal(moved.indices, null);
+  assert.deepEqual(moved.segments, first.segments);
+  assert.ok(near(moved.samples[2], 0.001, 1e-9));
+  assert.ok(packTubes([tubes[0], { ...tubes[1], ring: 10 }], first.shape).indices);
+  assert.ok(packTubes([tubes[0]], first.shape).indices);
+});

@@ -64,6 +64,7 @@ class McpTokenBudgetTests(unittest.TestCase):
             patch.object(settings, "PRISM_MCP_ENABLED", True),
             patch.object(settings, "PRISM_MCP_OPS_ENABLED", True),
             patch.object(settings, "PRISM_SUPPLY_ENABLED", True),
+            patch.object(settings, "PRISM_SYSTEMS_ENABLED", True),
         ]
         for patcher in cls._patchers:
             patcher.start()
@@ -156,13 +157,10 @@ class McpTokenBudgetTests(unittest.TestCase):
 
     @classmethod
     def table(cls) -> dict:
-        worst = {
-            tool: max(
-                (cls.measured[f"{tool}/{label}"].bytes for label in ("typical", "worst") if f"{tool}/{label}" in cls.measured),
-                default=0,
-            )
-            for tool in {key.split("/")[0] for key in cls.measured}
-        }
+        worst: dict[str, int] = {}
+        for key, measure in cls.measured.items():
+            tool = key.split("/")[0]
+            worst[tool] = max(worst.get(tool, 0), measure.bytes)
         return {
             "_about": "Per-tool result ceiling in bytes (tokens = bytes / 4): the worst case on the golden "
             "boards and route fixtures plus 5%. See tests/test_mcp_token_budget.py.",

@@ -286,6 +286,12 @@ class CatalogRevisionKernel:
         return self.revision_row(conn, revision_id) or {}
 
     @staticmethod
+    def write_interface(conn: Any, revision_id: str, interface: dict[str, Any]) -> None:
+        """Set the device record of a revision that is not finalized yet."""
+        conn.execute("UPDATE component_revisions SET interface_json = %s WHERE id = %s",
+                     (canonical_json(interface), revision_id))
+
+    @staticmethod
     def copy_revision_links(conn: Any, source_revision_id: str, revision_id: str, now: str) -> None:
         """Give ``revision_id`` the asset links, representations and previews of ``source_revision_id``.
 

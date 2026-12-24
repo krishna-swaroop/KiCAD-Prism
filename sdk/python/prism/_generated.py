@@ -185,6 +185,58 @@ class Arrivals(TypedDict, total=True):
     slipped: int
 
 
+class Assembly(TypedDict, total=True):
+    added: list[str]
+    key: str
+    name: str
+    parts: list[AssemblyPart]
+    placements: list[AssemblyPlacement]
+
+
+class AssemblyFile(TypedDict, total=True):
+    key: str
+    name: str
+
+
+class AssemblyModel(TypedDict, total=True):
+    model: SystemModel | None
+    path: str
+    reason: str | None
+
+
+class AssemblyModels(TypedDict, total=True):
+    items: list[AssemblyModel]
+
+
+class AssemblyPart(TypedDict, total=True):
+    at: AssemblyPlace | None
+    candidates: list[str]
+    id: str
+    path: str | None
+    pose: AssemblyPlace | None
+    state: str
+
+
+class AssemblyPaths(TypedDict, total=True):
+    paths: list[str]
+
+
+class AssemblyPlace(TypedDict, total=True):
+    rotation: list[Any]
+    translationMm: list[Any]
+
+
+class AssemblyPlacement(TypedDict, total=True):
+    anchor: AssemblyPlace
+    children: int
+    name: str
+    parent: int | None
+    path: str
+    rotation: list[Any]
+    shape: bool
+    translationMm: list[Any]
+
+
 class AssessmentCheck(TypedDict, total=True):
     area: str
     id: str
@@ -305,6 +357,7 @@ class AuthConfig(TypedDict, total=False):
     password_auth_enabled: bool
     sim_studio_enabled: bool
     supply_enabled: bool
+    systems_enabled: bool
     workspace_name: str
 
 
@@ -710,6 +763,100 @@ class CacheStats(TypedDict, total=True):
     bundle_store: BundleStore
     caches: list[CacheEntry]
     window_minutes: int
+
+
+class CadAnchor(TypedDict, total=False):
+    at: list[Any] | None
+    roundMm: float | None
+
+
+class CadBundle(TypedDict, total=True):
+    bundle: str
+    lengthMm: float | None
+    odMm: float | None
+    path: list[list[float]]
+    reason: str | None
+    state: str
+
+
+class CadDesign(TypedDict, total=True):
+    id: str
+    name: str
+
+
+class CadDrawn(TypedDict, total=False):
+    a: str
+    b: str
+    bundle: str
+    curves: list[str]
+
+
+class CadItem(TypedDict, total=False):
+    """Something in the design. One whose ``id`` the system does not have is a part to take in."""
+    id: str
+    model: str | None
+    name: str
+    rotation: list[Any]
+    translationMm: list[Any]
+
+
+class CadLink(TypedDict, total=False):
+    design: CadDesign
+    routes: list[CadRoute]
+    sketch: CadSketch | None
+    tool: str
+
+
+class CadLinkInfo(TypedDict, total=True):
+    design: str
+    linkedBy: str
+    live: bool
+    seenAt: str
+    tool: str
+
+
+class CadPlace(TypedDict, total=False):
+    id: str
+    model: SystemModel | None
+    name: str
+    rotation: list[Any]
+    translationMm: list[Any]
+
+
+class CadPlaces(TypedDict, total=False):
+    caughtUp: str | None
+    design: CadDesign
+    items: list[CadItem]
+    tool: str
+
+
+class CadPortion(TypedDict, total=True):
+    bundle: str
+    share: float
+
+
+class CadRoute(TypedDict, total=False):
+    anchors: list[CadAnchor]
+    curves: list[dict[str, Any]]
+    lengthsMm: list[float] | None
+    name: str
+    odMm: float | None
+
+
+class CadShape(TypedDict, total=True):
+    """How the harness's own sketch branches. A new branch is ``new1``, ``new2`` and so on."""
+    bundles: list[dict[str, Any]]
+    point: str | None
+    points: dict[str, list[float]]
+    reason: str | None
+    state: str
+
+
+class CadSketch(TypedDict, total=True):
+    """The harness as Prism drew it in the design, and as someone has shaped it since."""
+    drawn: list[CadDrawn]
+    pieces: list[dict[str, Any]]
+    places: dict[str, list[Any]]
 
 
 class CallsToday(TypedDict, total=True):
@@ -1790,6 +1937,16 @@ class CreateConnectorRequest(TypedDict, total=False):
     provider: str
 
 
+class CreateDeviceRequest(TypedDict, total=False):
+    change_summary: str
+    connectors: list[DeviceConnector]
+    datasheet_url: str
+    description: str
+    manufacturer: str
+    mpn: str
+    name: str
+
+
 class CreateDisplayedRevision(TypedDict, total=False):
     commit: str | None
     sourceRevisionKey: str | None
@@ -2399,6 +2556,66 @@ class DetectedPaths(TypedDict, total=True):
     validation: PathConfigValidation
 
 
+class DeviceConnector(TypedDict, total=False):
+    at: DevicePlace | None
+    backshell: str
+    contacts: list[str]
+    matingParts: list[str]
+    name: str
+    part: str
+    pins: list[DevicePin]
+
+
+class DeviceFinding(TypedDict, total=False):
+    code: str
+    connector: str | None
+    message: str
+    severity: str
+
+
+class DeviceInterfaceOut(TypedDict, total=True):
+    componentId: str
+    errorCount: int
+    findings: list[DeviceFinding]
+    interface: dict[str, Any] | None
+    isDevice: bool
+    parsedAt: str
+    revisionId: str
+    warningCount: int
+
+
+class DevicePage(TypedDict, total=True):
+    items: list[DeviceSummary]
+
+
+class DevicePin(TypedDict, total=False):
+    joined: str
+    name: str
+    noConnect: bool
+    number: str
+
+
+class DevicePlace(TypedDict, total=False):
+    """Where a connector is on the device's 3D model."""
+    key: list[Any] | None
+    normal: list[Any]
+    pointMm: list[Any]
+
+
+class DeviceRecordRequest(TypedDict, total=False):
+    change_summary: str
+    connectors: list[DeviceConnector]
+
+
+class DeviceSummary(TypedDict, total=True):
+    componentId: str
+    connectors: list[str]
+    manufacturer: str
+    mpn: str
+    name: str
+    revisionId: str
+
+
 class DismissIn(TypedDict, total=True):
     reasons: list[str]
 
@@ -2928,6 +3145,31 @@ class FollowNumberIn(TypedDict, total=False):
     tier: int | None
 
 
+class FootprintDatumIn(TypedDict, total=True):
+    """A connector datum in the footprint's library frame, in the part datum's grammar."""
+    key: str
+    normal: str
+    origin: str
+
+
+class FootprintDatumOut(TypedDict, total=True):
+    footprint: str
+    key: str
+    normal: str
+    origin: str
+    updatedAt: str
+    updatedBy: str
+
+
+class FootprintDatumPage(TypedDict, total=True):
+    items: list[FootprintDatumOut]
+
+
+class FootprintDatumsRequest(TypedDict, total=True):
+    """Footprint datums to set or, with ``null``, remove. Others stay."""
+    datums: dict[str, FootprintDatumIn | None]
+
+
 class FootprintImportResult(TypedDict, total=False):
     component: CatalogComponent | None
     discovered_footprints: list[str] | None
@@ -3090,6 +3332,13 @@ class GroupWarning(TypedDict, total=True):
 
 class HTTPValidationError(TypedDict, total=False):
     detail: list[ValidationError]
+
+
+class HarnessCad(TypedDict, total=False):
+    bundles: list[CadBundle]
+    link: CadLinkInfo | None
+    shape: CadShape | None
+    unmatched: list[str]
 
 
 class HistoryConnector(TypedDict, total=True):
@@ -4570,13 +4819,22 @@ class MatchedAccepted(TypedDict, total=True):
     accepted: int
 
 
-class MateOut(TypedDict, total=True):
+class _MateOutRequired(TypedDict, total=True):
     componentId: str
     createdAt: str
     createdBy: str
     manufacturer: str
     mpn: str
     name: str
+
+
+class MateOut(_MateOutRequired, total=False):
+    keyRelation: str | None
+    matedGapMm: float | None
+    matedGapTolMm: float | None
+    pinMap: dict[str, str] | None
+    updatedAt: str | None
+    updatedBy: str | None
 
 
 class MatePage(TypedDict, total=True):
@@ -4943,6 +5201,10 @@ class NewWorkItem(TypedDict, total=False):
     title: str
 
 
+class NewestAssembly(TypedDict, total=True):
+    newest: AssemblyFile | None
+
+
 class NextBreak(TypedDict, total=True):
     extra: str
     quantity: int
@@ -5139,6 +5401,14 @@ class PackagingSimilar(TypedDict, total=True):
     part_id: str
     saves_calls_a_day: int | float
     sku: str
+
+
+class PairDataRequest(TypedDict, total=False):
+    """How two parts mate. Omitted fields stay; ``null`` clears one."""
+    keyRelation: str | None
+    matedGapMm: float | None
+    matedGapTolMm: float | None
+    pinMap: dict[str, str] | None
 
 
 class PartAlertRules(TypedDict, total=True):
@@ -6756,6 +7026,36 @@ class ScatterPoint(TypedDict, total=True):
     part_id: str
 
 
+class SceneAsset(TypedDict, total=False):
+    bundleUrl: str | None
+    detail: str | None
+    id: str
+    status: str
+
+
+class SceneItem(TypedDict, total=True):
+    asset: str | None
+    boundsMm: dict[str, list[float]] | None
+    kind: str
+    measured: dict[str, Any] | None
+    model: SystemModel | None
+    name: str
+    opened: bool
+    parent: str | None
+    path: str
+    restricted: bool
+    rotation: list[Any]
+    source: str
+    translationMm: list[Any]
+
+
+class SceneMate(TypedDict, total=True):
+    end: str
+    harness: str
+    matrixMm: list[float]
+    model: SystemModel
+
+
 class ScheduleIn(TypedDict, total=True):
     spare: dict[str, bool]
 
@@ -7972,6 +8272,284 @@ class SyncResult(TypedDict, total=True):
     unmatched: int
 
 
+class SystemAddable(TypedDict, total=True):
+    """Something a system can place: ``source`` is what ``add-occurrence`` pins (null: it cannot be read)."""
+    detail: str | None
+    kind: str
+    name: str
+    source: dict[str, Any] | None
+
+
+class SystemAddablePage(TypedDict, total=True):
+    items: list[SystemAddable]
+
+
+class SystemCad(TypedDict, total=True):
+    caughtUp: str | None
+    harnesses: dict[str, str]
+    items: list[CadPlace]
+    link: CadLinkInfo | None
+
+
+class SystemChanges(TypedDict, total=True):
+    """Each occurrence with a newer source: the interface diff, what it touches and the op that accepts it."""
+    changes: list[dict[str, Any]]
+    etag: str
+    systemId: str
+
+
+class SystemCreate(TypedDict, total=False):
+    folderId: str | None
+    name: str
+
+
+class SystemExport(TypedDict, total=False):
+    label: str
+
+
+class SystemExported(TypedDict, total=True):
+    contains: list[str]
+    created: bool
+    exportedAt: str
+    exportedBy: str
+    label: str
+    number: int
+    systemId: str
+
+
+class SystemLatestRevision(TypedDict, total=True):
+    exportedAt: str
+    label: str
+    number: int
+
+
+class SystemModel(TypedDict, total=True):
+    """A 3D model someone brought in. ``add-body`` places it by its ``key``."""
+    boundsMm: dict[str, list[float]]
+    key: str
+    kind: str
+    name: str
+    up: str
+    url: str
+
+
+class SystemNets(TypedDict, total=False):
+    """Nets that match a search, best first. Each has the ``start`` a trace takes, the ``board`` it matched on, its
+    other ``names``, and how many ``boards`` and connector ``pins`` it reaches."""
+    nets: list[dict[str, Any]]
+    retryAfterSeconds: int | None
+    status: str
+    systemId: str
+    total: int
+
+
+class SystemOpEntry(TypedDict, total=True):
+    description: str
+    example: dict[str, Any]
+    fields: list[SystemOpField]
+    group: str
+    op: str
+
+
+class SystemOpField(TypedDict, total=False):
+    description: str
+    name: str
+    required: bool
+    shapes: list[str]
+
+
+class SystemOpShape(TypedDict, total=True):
+    description: str
+    fields: list[SystemOpField]
+    name: str
+
+
+class SystemOps(TypedDict, total=False):
+    dryRun: bool
+    ops: list[dict[str, Any]]
+
+
+class SystemOpsReference(TypedDict, total=True):
+    about: list[str]
+    ops: list[SystemOpEntry]
+    shapes: list[SystemOpShape]
+
+
+class SystemOpsResult(TypedDict, total=False):
+    changed: bool
+    createdAt: str
+    createdBy: str
+    delta: dict[str, Any] | None
+    document: dict[str, Any]
+    dryRun: bool
+    etag: str
+    folderId: str | None
+    id: str
+    latestRevision: SystemLatestRevision | None
+    name: str
+    unexportedChanges: bool
+    updatedAt: str
+    updatedBy: str
+
+
+class SystemOut(TypedDict, total=True):
+    createdAt: str
+    createdBy: str
+    document: dict[str, Any]
+    etag: str
+    folderId: str | None
+    id: str
+    latestRevision: SystemLatestRevision | None
+    name: str
+    unexportedChanges: bool
+    updatedAt: str
+    updatedBy: str
+
+
+class SystemPage(TypedDict, total=True):
+    items: list[SystemSummary]
+
+
+class SystemPart(TypedDict, total=True):
+    footprint: str | None
+    libId: str
+    mpn: str | None
+    pins: int
+    reference: str
+    value: str
+
+
+class SystemParts(TypedDict, total=True):
+    items: list[SystemPart]
+    occurrence: str
+    status: str
+    systemId: str
+
+
+class SystemPlacement(TypedDict, total=True):
+    at: str
+    commit: str
+    path: list[str]
+    system: str
+    systemId: str
+
+
+class SystemPlacementPage(TypedDict, total=True):
+    items: list[SystemPlacement]
+
+
+class SystemRevision(TypedDict, total=True):
+    """An exported version of a system. It never changes."""
+    contains: list[str]
+    exportedAt: str
+    exportedBy: str
+    label: str
+    number: int
+    systemId: str
+
+
+class SystemRevisionDetail(TypedDict, total=True):
+    contains: list[str]
+    document: dict[str, Any]
+    exportedAt: str
+    exportedBy: str
+    label: str
+    number: int
+    partial: bool
+    systemId: str
+    view: SystemViewBody
+
+
+class SystemRevisionPage(TypedDict, total=True):
+    items: list[SystemRevision]
+
+
+class SystemScene(TypedDict, total=False):
+    assets: list[SceneAsset]
+    etag: str
+    harnesses: list[dict[str, Any]]
+    items: list[SceneItem]
+    mates: list[SceneMate]
+    retryAfterSeconds: int | None
+    status: str
+    systemId: str
+
+
+class SystemSummary(TypedDict, total=True):
+    createdAt: str
+    createdBy: str
+    etag: str
+    folderId: str | None
+    id: str
+    latestRevision: SystemLatestRevision | None
+    name: str
+    unexportedChanges: bool
+    updatedAt: str
+    updatedBy: str
+
+
+class SystemTrace(TypedDict, total=False):
+    """Everything a net reaches, nearest first. A segment is the net on one board: ``from`` says how it was reached,
+    ``pins`` are its connector pins with what each meets (``to``) or why it stops (``stop``), ``parts`` its chips, and
+    ``series`` the two-pin parts a trace can go on ``through``."""
+    names: list[str]
+    retryAfterSeconds: int | None
+    segments: list[dict[str, Any]]
+    status: str
+    systemId: str
+
+
+class SystemUpload(TypedDict, total=True):
+    expiresAt: int
+    maxBytes: int
+    uploadId: str
+    uploadPath: str
+    uploadUrl: str | None
+
+
+class SystemUploadReceipt(TypedDict, total=True):
+    sha256: str
+    sizeBytes: int
+    uploadId: str
+
+
+class SystemUploadRequest(TypedDict, total=True):
+    fileName: str
+
+
+class SystemView(TypedDict, total=False):
+    connections: list[dict[str, Any]]
+    counts: dict[str, int]
+    etag: str
+    exports: list[dict[str, Any]]
+    findings: list[dict[str, Any]]
+    harnesses: list[dict[str, Any]]
+    nets: list[dict[str, Any]]
+    occurrences: list[dict[str, Any]]
+    places: list[dict[str, Any]]
+    retryAfterSeconds: int | None
+    status: str
+    subportSuggestions: list[dict[str, Any]]
+    suggestions: list[dict[str, Any]]
+    systemId: str
+
+
+class SystemViewBody(TypedDict, total=False):
+    """What the engine derives: occurrences, connections, system nets, exports, harnesses, suggestions and findings."""
+    connections: list[dict[str, Any]]
+    counts: dict[str, int]
+    exports: list[dict[str, Any]]
+    findings: list[dict[str, Any]]
+    harnesses: list[dict[str, Any]]
+    nets: list[dict[str, Any]]
+    occurrences: list[dict[str, Any]]
+    places: list[dict[str, Any]]
+    retryAfterSeconds: int | None
+    status: str
+    subportSuggestions: list[dict[str, Any]]
+    suggestions: list[dict[str, Any]]
+
+
 class TaskRun(TypedDict, total=True):
     every_seconds: int
     last_error: str
@@ -8885,6 +9463,51 @@ class GeneratedClient:
             body=body,
         )
 
+    def add_system_assembly(self, system_id: str, *, name: str, body: bytes | None = None) -> AssemblyFile:
+        """Bring in a CAD assembly"""
+        return self._request(
+            "POST",
+            "/api/v1/systems/{system_id}/assemblies",
+            path_params={"system_id": system_id},
+            query={"name": name},
+            body=body,
+        )
+
+    def add_system_assembly_models(self, system_id: str, key: str, *, body: dict[str, Any] | None = None) -> AssemblyModels:
+        """Make models of an assembly's parts"""
+        return self._request(
+            "POST",
+            "/api/v1/systems/{system_id}/assemblies/{key}/models",
+            path_params={"system_id": system_id, "key": key},
+            body=body,
+        )
+
+    def add_system_model(self, system_id: str, *, name: str, body: bytes | None = None) -> SystemModel:
+        """Bring in a STEP or GLB model"""
+        return self._request(
+            "POST",
+            "/api/v1/systems/{system_id}/models",
+            path_params={"system_id": system_id},
+            query={"name": name},
+            body=body,
+        )
+
+    def add_uploaded_system_assembly(self, system_id: str, upload_id: str) -> AssemblyFile:
+        """Bring in an uploaded CAD assembly"""
+        return self._request(
+            "POST",
+            "/api/v1/systems/{system_id}/uploads/{upload_id}/assembly",
+            path_params={"system_id": system_id, "upload_id": upload_id},
+        )
+
+    def add_uploaded_system_model(self, system_id: str, upload_id: str) -> SystemModel:
+        """Bring in an uploaded model"""
+        return self._request(
+            "POST",
+            "/api/v1/systems/{system_id}/uploads/{upload_id}/model",
+            path_params={"system_id": system_id, "upload_id": upload_id},
+        )
+
     def admin_revoke_identity(self, connector_id: str, user_id: str) -> dict[str, Any]:
         """Admin Revoke Identity"""
         return self._request(
@@ -8940,6 +9563,16 @@ class GeneratedClient:
             "POST",
             "/api/v1/supply/packaging/similar",
             body=body,
+        )
+
+    def apply_system_ops(self, system_id: str, *, body: dict[str, Any] | None = None, if_match: str | None = None) -> SystemOpsResult:
+        """Edit a system's working copy"""
+        return self._request(
+            "POST",
+            "/api/v1/systems/{system_id}/ops",
+            path_params={"system_id": system_id},
+            body=body,
+            if_match=if_match,
         )
 
     def approve_build(self, project_id: str, build_id: str, *, body: dict[str, Any] | None = None) -> ApprovalDecision:
@@ -9354,6 +9987,14 @@ class GeneratedClient:
             body=body,
         )
 
+    def create_device(self, *, body: dict[str, Any] | None = None) -> CatalogComponent:
+        """Create a bought-out device"""
+        return self._request(
+            "POST",
+            "/api/v1/catalog/devices",
+            body=body,
+        )
+
     def create_folder(self, *, body: dict[str, Any] | None = None) -> FolderRecord:
         """Create a folder"""
         return self._request(
@@ -9447,6 +10088,14 @@ class GeneratedClient:
         return self._request(
             "POST",
             "/api/v1/supply/connectors",
+            body=body,
+        )
+
+    def create_system(self, *, body: dict[str, Any] | None = None) -> SystemOut:
+        """Create a system"""
+        return self._request(
+            "POST",
+            "/api/v1/systems",
             body=body,
         )
 
@@ -9595,6 +10244,14 @@ class GeneratedClient:
             query={"cascade": cascade},
         )
 
+    def delete_harness_cad(self, system_id: str, harness_id: str) -> None:
+        """Unlink a harness's CAD design"""
+        return self._request(
+            "DELETE",
+            "/api/v1/systems/{system_id}/harnesses/{harness_id}/cad",
+            path_params={"system_id": system_id, "harness_id": harness_id},
+        )
+
     def delete_inventory_source(self, source_id: str) -> None:
         """Delete Inventory Source"""
         return self._request(
@@ -9665,6 +10322,23 @@ class GeneratedClient:
             "DELETE",
             "/api/v1/supply/connectors/{connector_id}",
             path_params={"connector_id": connector_id},
+        )
+
+    def delete_system(self, system_id: str, *, if_match: str | None = None) -> None:
+        """Delete a system"""
+        return self._request(
+            "DELETE",
+            "/api/v1/systems/{system_id}",
+            path_params={"system_id": system_id},
+            if_match=if_match,
+        )
+
+    def delete_system_cad(self, system_id: str) -> None:
+        """Unlink a system's CAD design"""
+        return self._request(
+            "DELETE",
+            "/api/v1/systems/{system_id}/cad",
+            path_params={"system_id": system_id},
         )
 
     def delete_user_password(self, email: str) -> UserPasswordDeletedResponse:
@@ -9868,6 +10542,16 @@ class GeneratedClient:
             "GET",
             "/api/v1/catalog/metadata/export.csv",
             query={"field": field},
+        )
+
+    def export_system(self, system_id: str, *, body: dict[str, Any] | None = None, if_match: str | None = None) -> SystemExported:
+        """Export a system as its next revision"""
+        return self._request(
+            "POST",
+            "/api/v1/systems/{system_id}/revisions",
+            path_params={"system_id": system_id},
+            body=body,
+            if_match=if_match,
         )
 
     def fetch_library(self, name: str) -> LibraryView:
@@ -10313,6 +10997,15 @@ class GeneratedClient:
             query={"reference": reference, "pin_name": pin_name, "pin_type": pin_type, "net": net, "sheet": sheet, "floating_only": floating_only, "limit": limit, "cursor": cursor, "revision": revision},
         )
 
+    def get_device_interface(self, component_id: str, *, revision_id: str | None = None) -> DeviceInterfaceOut:
+        """Read a device's interface and findings"""
+        return self._request(
+            "GET",
+            "/api/v1/catalog/components/{component_id}/device-interface",
+            path_params={"component_id": component_id},
+            query={"revision_id": revision_id},
+        )
+
     def get_doc_file_content(self, project_id: str, *, path: str, commit: str | None = None) -> DocFileContent:
         """Read one documentation file"""
         return self._request(
@@ -10367,6 +11060,23 @@ class GeneratedClient:
         return self._request(
             "GET",
             "/api/v1/settings/git-access",
+        )
+
+    def get_harness_cad(self, system_id: str, harness_id: str) -> HarnessCad:
+        """Compare a harness with its CAD design"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/harnesses/{harness_id}/cad",
+            path_params={"system_id": system_id, "harness_id": harness_id},
+        )
+
+    def get_harness_output(self, system_id: str, harness_id: str, output: str, *, revision: int | None = None, paper: str = 'a4', label: list[str] = ['connectors', 'bundles'], label_size: str = 'small', to_scale: bool = False) -> Any:
+        """Download a harness output"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/harnesses/{harness_id}/{output}",
+            path_params={"system_id": system_id, "harness_id": harness_id, "output": output},
+            query={"revision": revision, "paper": paper, "label": label, "label_size": label_size, "to_scale": to_scale},
         )
 
     def get_inline_component(self, component_id: str, *, representation: str = '', revision: str = '') -> InlineBundle:
@@ -10490,6 +11200,14 @@ class GeneratedClient:
             "/api/v1/projects/monorepos/{repo_name}/structure",
             path_params={"repo_name": repo_name},
             query={"subpath": subpath},
+        )
+
+    def get_newest_system_assembly(self, system_id: str) -> NewestAssembly:
+        """Read which CAD assembly came in last"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/assemblies",
+            path_params={"system_id": system_id},
         )
 
     def get_number_endings(self) -> Items_SupplyNumberEnding_:
@@ -10914,6 +11632,98 @@ class GeneratedClient:
             "/api/v1/settings/ssh-key",
         )
 
+    def get_system(self, system_id: str) -> SystemOut:
+        """Read a system's working copy"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}",
+            path_params={"system_id": system_id},
+        )
+
+    def get_system_assembly(self, system_id: str, key: str) -> Assembly:
+        """Read a CAD assembly against the system"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/assemblies/{key}",
+            path_params={"system_id": system_id, "key": key},
+        )
+
+    def get_system_board_file(self, system_id: str, *, at: str, file: str) -> Any:
+        """Download a placed board for a CAD tool"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/board-file",
+            path_params={"system_id": system_id},
+            query={"at": at, "file": file},
+        )
+
+    def get_system_bom(self, system_id: str, *, revision: int | None = None) -> Any:
+        """Download a system's harness BOM"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/bom.csv",
+            path_params={"system_id": system_id},
+            query={"revision": revision},
+        )
+
+    def get_system_cad(self, system_id: str) -> SystemCad:
+        """Read where a system's CAD design has things"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/cad",
+            path_params={"system_id": system_id},
+        )
+
+    def get_system_changes(self, system_id: str, *, occurrence: str | None = None) -> SystemChanges:
+        """Review a system's available changes"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/changes",
+            path_params={"system_id": system_id},
+            query={"occurrence": occurrence},
+        )
+
+    def get_system_model(self, system_id: str, file: str) -> Any:
+        """Download a model"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/models/{file}",
+            path_params={"system_id": system_id, "file": file},
+        )
+
+    def get_system_ops_reference(self, *, op: list[str] = []) -> SystemOpsReference:
+        """Read what each op takes"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/ops",
+            query={"op": op},
+        )
+
+    def get_system_revision(self, system_id: str, number: int) -> SystemRevisionDetail:
+        """Read a revision"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/revisions/{number}",
+            path_params={"system_id": system_id, "number": number},
+        )
+
+    def get_system_scene(self, system_id: str) -> SystemScene:
+        """Read what a system's 3D view draws"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/scene",
+            path_params={"system_id": system_id},
+        )
+
+    def get_system_view(self, system_id: str, *, occurrence: str | None = None, connection: str | None = None, harness: str | None = None, net: str | None = None, severity: str | None = None) -> SystemView:
+        """Derive a system's view"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/view",
+            path_params={"system_id": system_id},
+            query={"occurrence": occurrence, "connection": connection, "harness": harness, "net": net, "severity": severity},
+        )
+
     def get_validation_job(self, job_id: str) -> CatalogJob:
         """Read a validation job"""
         return self._request(
@@ -11238,12 +12048,12 @@ class GeneratedClient:
             "/api/v1/catalog/categories",
         )
 
-    def list_catalog_components(self, *, q: str = '', source: str | None = None, availability_state: str | None = None, workflow_stage: str | None = None, validation_status: str | None = None, category: str | None = None, include_inactive: bool = False, page: int = 1, page_size: int = 50, sort_by: str = '', sort_dir: str = 'asc', lightweight: bool = False) -> CatalogComponentPage:
+    def list_catalog_components(self, *, q: str = '', source: str | None = None, availability_state: str | None = None, workflow_stage: str | None = None, validation_status: str | None = None, category: str | None = None, kind: str = 'part', include_inactive: bool = False, page: int = 1, page_size: int = 50, sort_by: str = '', sort_dir: str = 'asc', lightweight: bool = False) -> CatalogComponentPage:
         """List catalog components"""
         return self._request(
             "GET",
             "/api/v1/catalog/components",
-            query={"q": q, "source": source, "availability_state": availability_state, "workflow_stage": workflow_stage, "validation_status": validation_status, "category": category, "include_inactive": include_inactive, "page": page, "page_size": page_size, "sort_by": sort_by, "sort_dir": sort_dir, "lightweight": lightweight},
+            query={"q": q, "source": source, "availability_state": availability_state, "workflow_stage": workflow_stage, "validation_status": validation_status, "category": category, "kind": kind, "include_inactive": include_inactive, "page": page, "page_size": page_size, "sort_by": sort_by, "sort_dir": sort_dir, "lightweight": lightweight},
         )
 
     def list_categories(self) -> CategoryList:
@@ -11352,6 +12162,14 @@ class GeneratedClient:
         return self._request(
             "GET",
             "/api/v1/catalog/import-sources/folder-roots",
+        )
+
+    def list_footprint_datums(self, component_id: str) -> FootprintDatumPage:
+        """List a part's datums per footprint"""
+        return self._request(
+            "GET",
+            "/api/v1/catalog/components/{component_id}/footprint-datums",
+            path_params={"component_id": component_id},
         )
 
     def list_identities(self) -> list[dict[str, Any]]:
@@ -11557,6 +12375,37 @@ class GeneratedClient:
             "/api/v1/supply/connectors",
         )
 
+    def list_system_parts(self, system_id: str, occurrence_id: str) -> SystemParts:
+        """List a placed board's parts"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/occurrences/{occurrence_id}/parts",
+            path_params={"system_id": system_id, "occurrence_id": occurrence_id},
+        )
+
+    def list_system_placements(self, *, project: str) -> SystemPlacementPage:
+        """Find the systems a board is placed in"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/placements",
+            query={"project": project},
+        )
+
+    def list_system_revisions(self, system_id: str) -> SystemRevisionPage:
+        """List a system's revisions"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/revisions",
+            path_params={"system_id": system_id},
+        )
+
+    def list_systems(self) -> SystemPage:
+        """List systems"""
+        return self._request(
+            "GET",
+            "/api/v1/systems",
+        )
+
     def list_tokens(self, *, all_users: bool = False) -> list[AgentTokenView]:
         """List Tokens"""
         return self._request(
@@ -11692,6 +12541,14 @@ class GeneratedClient:
             query={"view": view, "offset": offset, "rotation": rotation, "scale": scale, "partner": partner},
         )
 
+    def model_step(self, key: str) -> Any:
+        """Read the STEP file a converted model came from"""
+        return self._request(
+            "GET",
+            "/api/v1/catalog/models/{key}.step",
+            path_params={"key": key},
+        )
+
     def move_project_to_folder(self, project_id: str, *, body: dict[str, Any] | None = None) -> FolderMoveResult:
         """Move one project to a folder"""
         return self._request(
@@ -11722,6 +12579,15 @@ class GeneratedClient:
         return self._request(
             "POST",
             "/api/v1/catalog/uploads",
+            body=body,
+        )
+
+    def open_system_upload(self, system_id: str, *, body: dict[str, Any] | None = None) -> SystemUpload:
+        """Open an upload for a CAD file"""
+        return self._request(
+            "POST",
+            "/api/v1/systems/{system_id}/uploads",
+            path_params={"system_id": system_id},
             body=body,
         )
 
@@ -12106,6 +12972,15 @@ class GeneratedClient:
             body=body,
         )
 
+    def put_harness_cad(self, system_id: str, harness_id: str, *, body: dict[str, Any] | None = None) -> HarnessCad:
+        """Send a CAD design's cable routes"""
+        return self._request(
+            "PUT",
+            "/api/v1/systems/{system_id}/harnesses/{harness_id}/cad",
+            path_params={"system_id": system_id, "harness_id": harness_id},
+            body=body,
+        )
+
     def put_mcp_governance(self, *, body: dict[str, Any] | None = None) -> McpGovernance:
         """Put Mcp Governance"""
         return self._request(
@@ -12119,6 +12994,15 @@ class GeneratedClient:
         return self._request(
             "PUT",
             "/api/v1/supply/schedule",
+            body=body,
+        )
+
+    def put_system_cad(self, system_id: str, *, body: dict[str, Any] | None = None) -> SystemCad:
+        """Send where a CAD design has things"""
+        return self._request(
+            "PUT",
+            "/api/v1/systems/{system_id}/cad",
+            path_params={"system_id": system_id},
             body=body,
         )
 
@@ -12710,6 +13594,14 @@ class GeneratedClient:
             query={"q": q, "kind": kind, "revision": revision, "limit": limit},
         )
 
+    def search_devices(self, *, q: str = '', limit: int = 20) -> DevicePage:
+        """Search released system devices"""
+        return self._request(
+            "GET",
+            "/api/v1/catalog/devices",
+            query={"q": q, "limit": limit},
+        )
+
     def search_parts(self, *, q: str = '', limit: int = 8) -> dict[str, Any]:
         """Search Parts"""
         return self._request(
@@ -12726,6 +13618,23 @@ class GeneratedClient:
             query={"q": q, "limit": limit},
         )
 
+    def search_system_addables(self, *, q: str = '', system: str | None = None, limit: int = 20) -> SystemAddablePage:
+        """Search what a system can place: projects, ready devices, system revisions"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/addables",
+            query={"q": q, "system": system, "limit": limit},
+        )
+
+    def search_system_nets(self, system_id: str, *, q: str, limit: int = 50) -> SystemNets:
+        """Search a system's nets"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/nets",
+            path_params={"system_id": system_id},
+            query={"q": q, "limit": limit},
+        )
+
     def set_connector_credentials(self, connector_id: str, *, body: dict[str, Any] | None = None) -> SupplyConnector:
         """Set Connector Credentials"""
         return self._request(
@@ -12735,12 +13644,30 @@ class GeneratedClient:
             body=body,
         )
 
+    def set_footprint_datums(self, component_id: str, *, body: dict[str, Any] | None = None) -> FootprintDatumPage:
+        """Set a part's datums per footprint"""
+        return self._request(
+            "PATCH",
+            "/api/v1/catalog/components/{component_id}/footprint-datums",
+            path_params={"component_id": component_id},
+            body=body,
+        )
+
     def set_model_alignment(self, component_id: str, asset_id: str, *, body: dict[str, Any] | None = None) -> ModelPage:
         """Save a model's alignment"""
         return self._request(
             "PUT",
             "/api/v1/catalog/components/{component_id}/models/{asset_id}/alignment",
             path_params={"component_id": component_id, "asset_id": asset_id},
+            body=body,
+        )
+
+    def set_pair_data(self, component_id: str, other_id: str, *, body: dict[str, Any] | None = None) -> MatePage:
+        """Set how two parts mate"""
+        return self._request(
+            "PATCH",
+            "/api/v1/catalog/components/{component_id}/mates-with/{other_id}",
+            path_params={"component_id": component_id, "other_id": other_id},
             body=body,
         )
 
@@ -12998,6 +13925,15 @@ class GeneratedClient:
             "GET",
             "/api/v1/ops/requests/{request_id}",
             path_params={"request_id": request_id},
+        )
+
+    def trace_system_net(self, system_id: str, *, at: str = '', net: str | None = None, conn: str | None = None, pin: str | None = None, item: str | None = None, through: list[str] = []) -> SystemTrace:
+        """Follow a net from board to board"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/trace",
+            path_params={"system_id": system_id},
+            query={"at": at, "net": net, "conn": conn, "pin": pin, "item": item, "through": through},
         )
 
     def track_project(self, project_id: str, *, body: dict[str, Any] | None = None) -> ProjectTrackingPreview:
@@ -13406,11 +14342,31 @@ class GeneratedClient:
             query={"exp": exp, "sig": sig},
         )
 
+    def write_device(self, component_id: str, *, body: dict[str, Any] | None = None, if_match: str | None = None) -> CatalogComponent:
+        """Write a device's connectors"""
+        return self._request(
+            "PUT",
+            "/api/v1/catalog/devices/{component_id}",
+            path_params={"component_id": component_id},
+            body=body,
+            if_match=if_match,
+        )
+
     def write_layout(self, project_id: str, setup_id: str, *, body: dict[str, Any] | None = None) -> dict[str, Any]:
         """Write Layout"""
         return self._request(
             "PUT",
             "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/layout",
             path_params={"project_id": project_id, "setup_id": setup_id},
+            body=body,
+        )
+
+    def write_system_upload(self, upload_id: str, *, exp: int, sig: str, body: bytes | None = None) -> SystemUploadReceipt:
+        """Send an upload's file"""
+        return self._request(
+            "PUT",
+            "/api/v1/systems/uploads/{upload_id}",
+            path_params={"upload_id": upload_id},
+            query={"exp": exp, "sig": sig},
             body=body,
         )

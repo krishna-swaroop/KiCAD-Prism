@@ -16,14 +16,18 @@ The transport is injectable so tests (and unusual deployments) can replace
 
 from __future__ import annotations
 
+import gzip
+import http.client
 import json
 import os
+import re
+import ssl
 import time
 import uuid
 from typing import Any, Callable, Iterator, Mapping
 from urllib import error as urllib_error
 from urllib import request as urllib_request
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 from ._generated import GeneratedClient
 from ._version import __version__
@@ -37,6 +41,14 @@ Transport = Callable[
 
 #: The job statuses after which polling stops.
 TERMINAL_JOB_STATUSES = frozenset({"completed", "failed", "cancelled"})
+_CAD_HEARTBEAT_RE = re.compile(r"/api/systems/[^/]+(?:/harnesses/[^/]+)?/cad$")
+
+
+def _maybe_gunzip(headers: Mapping[str, str], body: bytes) -> bytes:
+    encoding = next((v for k, v in headers.items() if k.lower() == "content-encoding"), "")
+    if "gzip" in encoding.lower() and body[:2] == b"\x1f\x8b":
+        return gzip.decompress(body)
+    return body
 
 
 class PrismError(Exception):
@@ -102,6 +114,7 @@ class Client(GeneratedClient):
         self.base_url = resolved
         self.token = token if token is not None else os.environ.get("PRISM_TOKEN")
         self.timeout = timeout
+        self._default_transport = transport is None
         self._transport = transport or self._urllib_transport()
 
     # -- transport -------------------------------------------------------
@@ -116,9 +129,52 @@ class Client(GeneratedClient):
             request = urllib_request.Request(url, data=body, headers=headers, method=method)
             try:
                 with urllib_request.urlopen(request, timeout=self.timeout) as response:
-                    return response.status, dict(response.headers.items()), response.read()
+                    resp_headers = dict(response.headers.items())
+                    return response.status, resp_headers, _maybe_gunzip(resp_headers, response.read())
             except urllib_error.HTTPError as error:
-                return error.code, dict((error.headers or {}).items()), error.read()
+                resp_headers = dict((error.headers or {}).items())
+                return error.code, resp_headers, _maybe_gunzip(resp_headers, error.read())
+
+        return send
+
+    def keep_connection(self) -> None:
+        """Send every request from now on over one connection, for a loop that asks many times a second.
+
+        For one thread. A given transport, or a proxy, stays as it is.
+        """
+        base = urlsplit(self.base_url)
+        proxied = base.scheme in urllib_request.getproxies() and not urllib_request.proxy_bypass(base.netloc)
+        if self._default_transport and not proxied:
+            self._transport = self._kept_transport(base.scheme, base.netloc, self._transport)
+
+    def _kept_transport(self, scheme: str, host: str, otherwise: Transport) -> Transport:
+        def connect() -> http.client.HTTPConnection:
+            if scheme == "https":
+                return http.client.HTTPSConnection(host, timeout=self.timeout, context=ssl.create_default_context())
+            return http.client.HTTPConnection(host, timeout=self.timeout)
+
+        connection = connect()
+
+        def send(
+            method: str,
+            url: str,
+            headers: dict[str, str],
+            body: bytes | None,
+        ) -> tuple[int, Mapping[str, str], bytes]:
+            while True:
+                # The server may have closed it since. A write carries its idempotency key, so it can go again.
+                reused = connection.sock is not None
+                try:
+                    connection.request(method, url[len(f"{scheme}://{host}"):], body, headers)
+                    response = connection.getresponse()
+                    resp_headers = dict(response.getheaders())
+                    found = response.status, resp_headers, _maybe_gunzip(resp_headers, response.read())
+                    break
+                except (ConnectionError, http.client.HTTPException, OSError) as failure:
+                    connection.close()
+                    if not reused or isinstance(failure, TimeoutError):
+                        raise failure if isinstance(failure, OSError) else ConnectionError(str(failure)) from failure
+            return otherwise(method, url, headers, body) if found[0] in (301, 302, 303, 307, 308) else found
 
         return send
 
@@ -130,8 +186,12 @@ class Client(GeneratedClient):
         path_params: Mapping[str, Any] | None = None,
         query: Mapping[str, Any] | None = None,
         body: Any = None,
+        if_match: str | None = None,
     ) -> Any:
-        """Send one request; generated methods call this and return its JSON."""
+        """Send one request; generated methods call this and return its JSON.
+
+        ``if_match`` is the ETag a guarded write was read at; a stale one is refused (412).
+        """
 
         url = self.base_url + path
         for name, value in (path_params or {}).items():
@@ -150,26 +210,40 @@ class Client(GeneratedClient):
         if parameters:
             url += "?" + urlencode(parameters)
 
-        headers = {"Accept": "application/json"}
+        headers = {"Accept": "application/json", "Accept-Encoding": "gzip"}
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
 
+        if if_match:
+            headers["If-Match"] = if_match
+
         payload: bytes | None = None
         if body is not None:
-            payload = json.dumps(body).encode("utf-8")
-            headers["Content-Type"] = "application/json"
+            raw = isinstance(body, bytes)
+            payload = body if raw else json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/octet-stream" if raw else "application/json"
 
-        if method.upper() not in ("GET", "HEAD", "OPTIONS"):
+        resolved_path = urlsplit(url).path
+        is_cad_heartbeat = method.upper() == "PUT" and _CAD_HEARTBEAT_RE.search(resolved_path) is not None
+        if method.upper() not in ("GET", "HEAD", "OPTIONS") and not is_cad_heartbeat:
             headers["Idempotency-Key"] = str(uuid.uuid4())
 
-        status, _response_headers, response_body = self._transport(
+        status, response_headers, response_body = self._transport(
             method.upper(), url, headers, payload
         )
-        decoded = _decode(response_body)
+        # A given transport may hand the body over as sent.
+        decoded = _decode(_maybe_gunzip(response_headers, response_body))
         if status >= 400:
             detail, code = _error_parts(decoded, status)
             raise PrismError(status, code, detail)
         return decoded
+
+    def get_system_if_changed(self, system_id: str, etag: str | None) -> dict[str, Any] | None:
+        """The system's document, or ``None`` while it still has this ``etag``."""
+        system = self.get_system(system_id)
+        if etag and system.get("etag") == etag:
+            return None
+        return system
 
     # -- helpers ---------------------------------------------------------
 

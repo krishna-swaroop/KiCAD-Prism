@@ -45,7 +45,7 @@ class CatalogHealth:
                   ON sym_ra.revision_id = cr.id AND sym_ra.asset_id = default_rep.symbol_asset_id
                 LEFT JOIN revision_assets fp_ra
                   ON fp_ra.revision_id = cr.id AND fp_ra.asset_id = default_rep.footprint_asset_id
-                WHERE c.is_active = 1
+                WHERE c.is_active = 1 AND c.kind = 'part'
             ),
             latest_direct AS (
                 SELECT DISTINCT ON (avr.revision_id, avr.asset_id)
@@ -114,7 +114,7 @@ class CatalogHealth:
         # Released is the pointer's state, not the head revision's stage: a
         # component with an open draft still has a released revision.
         released_row = conn.execute(
-            "SELECT COUNT(*) AS count FROM components WHERE is_active = 1 AND released_revision_id <> ''"
+            "SELECT COUNT(*) AS count FROM components WHERE is_active = 1 AND kind = 'part' AND released_revision_id <> ''"
         ).fetchone()
         released = int(released_row["count"] if released_row else 0)
         preview_failed_row = conn.execute(

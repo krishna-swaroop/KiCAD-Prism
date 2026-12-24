@@ -37,7 +37,8 @@ import json
 from collections.abc import Callable
 from typing import Any
 
-from app.services.catalog.harness_fields import GROUP as HARNESS_GROUP, HARNESS_FIELDS
+from app.services.catalog import system_builder_migration
+from app.services.catalog.harness_fields import FIRST_ROLES, GROUP as HARNESS_GROUP, HARNESS_FIELDS, ROLES
 from app.services.catalog.metadata_schema import CatalogMetadataSchema
 from app.services.catalog.normalization import utc_now_iso
 from app.services.catalog.postgres_projections import (
@@ -475,6 +476,15 @@ def _harness_fields(conn: Any) -> None:
         )
 
 
+def _harness_wire_and_seal_roles(conn: Any) -> None:
+    """Let a part be a harness's wire or seal, unless someone changed the list of roles."""
+    conn.execute(
+        "UPDATE catalog_field_definitions SET enum_values_json = %s, updated_at = %s "
+        "WHERE id = 'builtin:harness_role' AND enum_values_json = %s",
+        (json.dumps(list(ROLES)), utc_now_iso(), json.dumps(list(FIRST_ROLES))),
+    )
+
+
 def _retire_system_entries(conn: Any) -> None:
     """System Builder was removed on 2026-10-23 (archive tag ``archive/system-builder-v2``).
 
@@ -754,6 +764,12 @@ def _supply_scoped_catalog_marks(conn: Any) -> None:
         add_scoped_catalog_marks(getattr(conn, "_connection", conn))
 
 
+def _device_kind(conn: Any) -> None:
+    """The ``device`` kind: a bought-out unit, described by its record instead of a symbol and footprint."""
+    conn.execute("ALTER TABLE components DROP CONSTRAINT IF EXISTS components_kind_check")
+    conn.execute("ALTER TABLE components ADD CONSTRAINT components_kind_check CHECK (kind IN ('part', 'device'))")
+
+
 MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (0, "baseline", _baseline),
     (1, "portable_column_types", _portable_column_types),
@@ -781,6 +797,9 @@ MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (23, "presence_lookup_indexes", _presence_lookup_indexes),
     (24, "perf_indexes", _perf_indexes),
     (25, "supply_scoped_catalog_marks", _supply_scoped_catalog_marks),
+    (26, "system_builder", system_builder_migration.migrate),
+    (27, "harness_wire_and_seal_roles", _harness_wire_and_seal_roles),
+    (28, "device_kind", _device_kind),
 )
 
 # Migrations that a long-lived branch database recorded under an earlier number.

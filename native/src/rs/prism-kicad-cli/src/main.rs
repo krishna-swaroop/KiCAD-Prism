@@ -22,6 +22,7 @@ mod cmd_fabrication;
 mod cmd_layout;
 mod cmd_placement;
 mod cmd_revision_key;
+mod cmd_system;
 mod cmd_vendor;
 mod git;
 mod inputs;
@@ -168,8 +169,12 @@ fn dispatch(args: &Args, stderr: &Stderr) -> Result<(Value, u8), Failure> {
             cmd_revision_key::KeyOutcome::Record(record) => Ok((record, 0)),
             cmd_revision_key::KeyOutcome::Absent(document) => Ok((document, 10)),
         },
-        Command::VendorList | Command::VendorRun => cmd_vendor::run(args, stderr),
-        Command::Artwork | Command::StrokeText | Command::DrawingSheet => cmd_artwork::any(args),
+        Command::VendorList
+        | Command::VendorRun
+        | Command::Artwork
+        | Command::StrokeText
+        | Command::DrawingSheet
+        | Command::System => request_command(args, stderr),
         Command::Version
         | Command::Help
         | Command::Compare
@@ -179,6 +184,16 @@ fn dispatch(args: &Args, stderr: &Stderr) -> Result<(Value, u8), Failure> {
         | Command::PlacementEmbedModel
         | Command::PlacementMaterializeBatch
         | Command::Layout(_) => Err(Failure::internal("not a dispatched command")),
+    }
+}
+
+/// The commands added after the bundle commands: vendor, artwork, stroke
+/// text, drawing sheet and the System Builder engine.
+fn request_command(args: &Args, stderr: &Stderr) -> Result<(Value, u8), Failure> {
+    match args.command {
+        Command::VendorList | Command::VendorRun => cmd_vendor::run(args, stderr),
+        Command::System => cmd_system::run(args),
+        _ => cmd_artwork::any(args),
     }
 }
 
@@ -202,6 +217,19 @@ fn version_command(stderr: &Stderr) -> u8 {
     }
 }
 
+fn print_line(reply: &Value, stderr: &Stderr) -> u8 {
+    use std::io::Write;
+    if !process::take_stdout() {
+        return 0;
+    }
+    let mut out = std::io::stdout().lock();
+    if writeln!(out, "{reply}").and_then(|()| out.flush()).is_ok() {
+        0
+    } else {
+        stdout_failed(stderr)
+    }
+}
+
 fn run(argv: &[String], started: Instant) -> u8 {
     let args = match args::parse(argv) {
         Ok(args) => args,
@@ -210,6 +238,9 @@ fn run(argv: &[String], started: Instant) -> u8 {
     let stderr = Stderr::new(args.quiet, args.limits.get(LimitName::MaxDiagnosticLines));
     let stage = stage_of(&args);
     stderr.set_stage(stage);
+    if args.command == Command::System && args.serve {
+        return cmd_system::serve();
+    }
     arm_guards(&args, started);
     match args.command {
         Command::Help => {
@@ -217,6 +248,18 @@ fn run(argv: &[String], started: Instant) -> u8 {
             0
         }
         Command::Version => version_command(&stderr),
+        Command::System if args.option("board").is_some() => {
+            match cmd_system::board(&args, args.option("board").unwrap_or_default()) {
+                Ok(reply) => print_line(&reply, &stderr),
+                Err(failure) => fail(&failure, &stderr, stage),
+            }
+        }
+        Command::System if args.option("step").is_some() => {
+            match cmd_system::step(&args, args.option("step").unwrap_or_default()) {
+                Ok(reply) => print_line(&reply, &stderr),
+                Err(failure) => fail(&failure, &stderr, stage),
+            }
+        }
         Command::Compare => match cmd_compare::run(&args, &stderr) {
             Ok(exit) => exit,
             Err(failure) => fail(&failure, &stderr, stage),

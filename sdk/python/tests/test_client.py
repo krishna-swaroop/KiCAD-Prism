@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import sys
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
@@ -63,6 +66,69 @@ class AuthAndBaseUrlTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(ValueError):
                 Client(transport=FakeTransport())
+
+
+class KeptConnectionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        test = self
+        self.connections, self.writes, self.drop = set(), [], False
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def answer(self) -> None:
+                test.connections.add(self.client_address)
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                if self.command != "GET":
+                    test.writes.append(self.headers["Idempotency-Key"])
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"[]")
+                # As a server that has had enough of an idle connection: it closes without saying so.
+                self.close_connection = test.drop
+
+            do_GET = do_POST = answer
+
+            def log_message(self, *args) -> None:
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.client = Client(f"http://127.0.0.1:{server.server_port}", token="t")
+        self.client.keep_connection()
+
+    def test_requests_share_a_connection(self) -> None:
+        for _ in range(3):
+            self.assertEqual(self.client.list_projects(), [])
+        self.assertEqual(len(self.connections), 1)
+
+    def test_a_dropped_connection_is_opened_again_and_a_write_keeps_its_key(self) -> None:
+        self.drop = True
+        for _ in range(3):
+            self.client._request("POST", "/x", body={})
+        self.assertEqual((len(self.connections), len(set(self.writes)), len(self.writes)), (3, 3, 3))
+
+    def test_a_given_transport_stays(self) -> None:
+        transport = FakeTransport(response([]))
+        client = Client("http://prism.example", transport=transport)
+        client.keep_connection()
+        client.list_projects()
+        self.assertEqual(len(transport.calls), 1)
+
+
+class CompressionTests(unittest.TestCase):
+    def test_a_given_transport_may_return_the_body_compressed(self) -> None:
+        status, headers, body = response([{"id": "p1"}])
+        packed = {**headers, "Content-Encoding": "gzip"}
+        # As sent, and as a library that unpacks it but keeps the header.
+        transport = FakeTransport((status, packed, gzip.compress(body)), (status, packed, body))
+        client = Client("https://prism.example", transport=transport)
+        self.assertEqual(client._request("GET", "/x"), [{"id": "p1"}])
+        self.assertEqual(client._request("GET", "/x"), [{"id": "p1"}])
 
 
 class IdempotencyTests(unittest.TestCase):
@@ -147,6 +213,26 @@ class JobTests(unittest.TestCase):
         with self.assertRaises(PrismError) as caught:
             client.wait_for_job("j1", timeout=0, poll=0.01)
         self.assertEqual(caught.exception.code, "timeout")
+
+
+class PerfTransportTests(unittest.TestCase):
+    def test_cad_heartbeat_omits_idempotency_key(self) -> None:
+        transport = FakeTransport(response({}), response({}))
+        client = Client("https://prism.example", transport=transport)
+        client._request("PUT", "/api/systems/sys_1/cad", body={"items": []})
+        self.assertNotIn("Idempotency-Key", transport.call["headers"])
+        client._request("PUT", "/api/systems/sys_1/harnesses/h1/cad", body={"routes": []})
+        self.assertNotIn("Idempotency-Key", transport.call["headers"])
+
+    def test_get_system_if_changed_compares_etag_without_stale_304(self) -> None:
+        same = response({"id": "sys_1", "etag": '"system:sys_1:2"', "unexportedChanges": False})
+        changed = response({"id": "sys_1", "etag": '"system:sys_1:3"', "unexportedChanges": True})
+        transport = FakeTransport(same, changed)
+        client = Client("https://prism.example", transport=transport)
+        self.assertIsNone(client.get_system_if_changed("sys_1", '"system:sys_1:2"'))
+        self.assertNotIn("If-None-Match", transport.calls[0]["headers"])
+        self.assertEqual(transport.calls[0]["headers"]["Accept-Encoding"], "gzip")
+        self.assertEqual(client.get_system_if_changed("sys_1", '"system:sys_1:2"')["etag"], '"system:sys_1:3"')
 
 
 if __name__ == "__main__":

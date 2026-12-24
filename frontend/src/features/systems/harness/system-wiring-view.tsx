@@ -1,0 +1,62 @@
+import { useEffect, useState } from "react";
+import { Cable, CircleDashed, LayoutGrid, Plug } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { useHotkeys } from "@/hooks/use-hotkeys";
+import { cn } from "@/lib/utils";
+
+import type { Op, SystemBomLine, SystemDocument, ViewHarness } from "../api";
+import { useRemembered } from "../remembered";
+import { HarnessBar, WIDE, type HarnessTab } from "./harness-bar";
+import { OutputsMenu, type OutputSource } from "./outputs-menu";
+import { PartsTable } from "./parts-table";
+import type { LinkPins } from "./route";
+import { SystemWiring } from "./system-wiring";
+import { arranged, placeCards, wiredIn, type WiringModel } from "./system-wiring-geometry";
+
+/** Every harness at once: the wiring, with how much of the system is wired, or the parts. */
+export function SystemWiringView({ tab, bom, reading, source, document, model, pins, harnesses, selected, lit, canEdit, fitRequest, reveal, cancelled, onSelect, onOpen, onTab, onNew, onApply, onFit, onHold }: {
+  tab: "wiring" | "parts"; bom: SystemBomLine[]; reading: boolean; source: OutputSource; document: SystemDocument; model: WiringModel; pins: LinkPins; harnesses: ViewHarness[]; selected: string[]; lit: ReadonlyMap<string, ReadonlySet<string>> | null; canEdit: boolean;
+  fitRequest: number; /** Bumped to bring what is selected into view. */ reveal: number; cancelled: number; onSelect: (ids: string[]) => void; onOpen: (harness: string, items?: string[]) => void; onTab: (tab: HarnessTab) => void; onNew: () => void; onApply: (ops: Op[]) => void; onFit: () => void;
+  /** Whether Escape has something here to put away first. */
+  onHold: (held: boolean) => void;
+}) {
+  const [missing, setMissing] = useRemembered(`${source.systemId} missing only`, false);
+  // Escape puts it down.
+  const [held, setHeld] = useState<number | null>(null);
+  const patching = held === cancelled;
+  useEffect(() => { onHold(patching); return () => onHold(false); }, [onHold, patching]);
+  useHotkeys([{ combo: "p", handler: () => { if (canEdit && tab === "wiring") setHeld(patching ? null : cancelled); } }, ...(tab === "wiring" ? [{ combo: "mod+a", handler: () => onSelect([...new Set(model.runs.map((r) => r.link))]) }] : [])]);
+  const { done, of: all } = wiredIn(model.runs);
+  const free = new Set<string>();
+  const unmapped = new Set<string>();
+  for (const link of pins.keys()) {
+    const runs = model.runs.filter((r) => r.link === link);
+    if (!runs.length || runs[0].testOnly) continue;
+    if (runs.some((r) => !r.harness)) free.add(link);
+    if (!runs[0].strands.length && !runs[0].unread) unmapped.add(link);
+  }
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <HarnessBar harness={null} harnesses={harnesses} tab={tab} canEdit={canEdit} onOpen={onOpen} onNew={onNew} onTab={onTab}>
+        {tab === "wiring" && all ? <span className={cn("ml-3 shrink-0 whitespace-nowrap text-xs", done === all && !unmapped.size ? "text-success" : "text-muted-foreground")}>{`${done}/${all} wires`}</span> : null}
+        {tab === "wiring" && free.size ? <Button size="xs" variant="ghost" className="text-warning-text max-[1400px]:hidden" onClick={() => onSelect([...free])}>{`${free.size} without a harness`}</Button> : null}
+        {tab === "wiring" && unmapped.size ? <Button size="xs" variant="ghost" className="text-warning-text max-[1240px]:hidden" onClick={() => onSelect([...unmapped])}>{`${unmapped.size} not mapped`}</Button> : null}
+        <div className="ml-auto flex items-center gap-1.5">
+          {tab === "parts" ? <OutputsMenu harness={null} source={source} />
+            : <Button size="sm" variant={missing ? "secondary" : "outline"} aria-pressed={missing} title="Missing only" onClick={() => setMissing(!missing)}><CircleDashed /> <span className={WIDE}>Missing only</span></Button>}
+          {tab === "wiring" && canEdit ? (
+            <>
+              <Button size="sm" variant={patching ? "secondary" : "outline"} aria-pressed={patching} title="Patch connector (P)" onClick={() => setHeld(patching ? null : cancelled)}><Plug /> <span className={WIDE}>Patch connector</span></Button>
+              <Button size="sm" variant="outline" title="Arrange" disabled={!model.cards.length} onClick={() => { onApply(placeCards(document, arranged(model, document))); onFit(); }}><LayoutGrid /> <span className={WIDE}>Arrange</span></Button>
+            </>
+          ) : null}
+        </div>
+      </HarnessBar>
+      {tab === "parts" ? <PartsTable lines={bom} reading={reading} names={new Map(harnesses.map((h) => [h.id, h.name]))} onOpen={(harness, ids) => { if (harness) onOpen(harness, ids); else onSelect(ids); }} /> : !model.cards.length && !reading ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-muted-foreground"><Cable className="size-6" aria-hidden />No links yet</div>
+      ) : <SystemWiring document={document} model={model} pins={pins} selected={selected} lit={lit} missing={missing} patching={patching} canEdit={canEdit} fitRequest={fitRequest} reveal={reveal} place={source.systemId} cancelled={cancelled}
+        onSelect={onSelect} onOpen={onOpen} onPatched={() => setHeld(null)} onApply={onApply} onFit={onFit} />}
+    </div>
+  );
+}

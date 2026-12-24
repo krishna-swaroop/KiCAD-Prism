@@ -28,6 +28,7 @@ Citations follow [`conventions.md`](conventions.md): a bare path is in this repo
 | `CliVendorListA0`, `CliVendorRunResultA0` | `prism.cli.vendor_list.a0`, `prism.cli.vendor_run_result.a0` | stdout of `vendor list` / `vendor run` (§5.8) | one example each |
 | `CliStrokeTextResultA0`, `CliStrokeFontMetricsA0`, `CliDrawingSheetResultA0` | `prism.cli.stroke_text_result.a0`, `prism.cli.stroke_font_metrics.a0`, `prism.cli.drawing_sheet_result.a0` | stdout of `stroke-text` / `drawing-sheet` (§5.9) | one example each |
 | `StrokeTextRequestA0`, `DrawingSheetRequestA0`, `ArtworkConfigA0`, `VendorJlcpcbConfigA0` | `prism.stroke_text.request.a0`, `prism.drawing_sheet.request.a0`, `prism.artwork.config.a0`, `prism.vendor.jlcpcb.config.a0` | inputs of §5.7–§5.9 | one example each |
+| `SystemEngineRequestA0`, `SystemEngineResultA0` | `prism.system_engine.request.a0`, `prism.system_engine.result.a0` | input and stdout of `system` (§5.12); TypeSpec `tsp/prism/system-engine-a0.tsp` | one example each |
 | `AssemblyHlrA0` | `prism.assembly_hlr.a0` | bundle member `models/assembly-hlr.json`, stage `models` (§5.2.4) | `examples/AssemblyHlrA0.example.json` |
 | `CliDiagnosticA0` | `prism.cli.diagnostic.a0` | every stderr line of every command | `examples/CliDiagnosticA0.example.json` |
 | `RevisionKeyRecordA1` | `prism.revision_key.record.a1` | stdout of `revision-key`, exit 0 | revision-key contract, not defined here |
@@ -102,6 +103,7 @@ prism-kicad vendor list [COMMON]
 prism-kicad vendor run <vendor-id> --in <bundle.prism> --config <cfg.json> -o <dir> [--variant <name>] [COMMON]
 prism-kicad stroke-text (--request <runs.json> | --metrics) [COMMON]
 prism-kicad drawing-sheet --request <sheet.json> [COMMON]
+prism-kicad system (--request <engine.json> | --serve) [COMMON]
 prism-kicad layout (digest | geometry | route-topology | reference-plane | plane-voids | render-copper)
             --bundle <path.prism> [--request <req.json>] [--cache-dir <dir>]
             [--svg-out <file.svg> | --png-out <file.png>] [COMMON]
@@ -169,6 +171,7 @@ The exit code fixes which document it is:
 | `vendor list` / `vendor run` | `CliVendorListA0` / `CliVendorRunResultA0` | — | — | — | `CliErrorA0` |
 | `stroke-text` | `CliStrokeTextResultA0` (`--request`) or `CliStrokeFontMetricsA0` (`--metrics`) | — | — | — | `CliErrorA0` |
 | `drawing-sheet` | `CliDrawingSheetResultA0` | — | — | — | `CliErrorA0` |
+| `system` | `SystemEngineResultA0` (`applied`, `refused`, `view`, `changes` or `revision`) | — | — | — | `CliErrorA0` |
 
 Two cases leave stdout empty:
 - a process killed by a signal;
@@ -694,6 +697,20 @@ Release Studio's assembly and testpoint views (amendment C3 §3.2), a port of Cr
 - **Budget.** ≤ 0.2 s on EDA-04903's bundle and key record (ADR amendment K2 §3.3).
 - **Idempotence.** The same two inputs give byte-identical stdout.
 
+### 5.12 `system`
+
+`prism-kicad system --request <engine.json>` is the System Builder engine. It reads one `SystemEngineRequestA0` and prints one `SystemEngineResultA0`. It reads no other file, writes no file and touches no repository: the caller gathers every source. `prism-kicad system --serve` is the same engine as a worker: one JSON command per line on stdin, one JSON reply per line on stdout, with recently used boards kept in memory.
+
+- **Operations,** by `operation.kind`:
+  - `apply`: the document and an op batch, both as JSON text, with the actor and time. The result is `applied` with the new document text, or `refused` with the first refused op's index, op, reason and detail. With `nesting` (the system's id and every revision that contains it), placing or moving a package that would contain the system itself is refused, reason `cycle`. With `sources`, a mate to a connector whose mount is `cable` is refused, reason `cable-connector`; a mount it cannot read lets the op through. `accept-suggestions` needs `sources`: it connects the named current suggestions (or, with `all`, every unambiguous one) as mates, with the given `ids` or the next free `m<N>`.
+  - `view`: the derived view (occurrences, connections, nets, exports, sub-port suggestions, mate suggestions, findings, counts), filtered by `filter`. A mate suggestion joins two free rigid connectors on different occurrences whose parts are paired in the catalog (`catalog-pair`) or named as a mating part (`mating-part`); its group numbers the candidates that compete, and it is `ambiguous` when a connector of it has a rival. A sub-port suggestion is a group of one board connector's pins whose nets belong to one hierarchical sheet (`sheet`) or share a name stem (`net-family`), with the `accept-subport-suggestion` op that stores it. A `link` with no mapping joins no nets; the pairs its names suggest are in `proposed`. With `baseline`, also the delta against the baseline document.
+  - `changes`: the reviewable source changes, each with its interface diff, the connections and exports it touches, the findings delta and the `accept-change` op.
+  - `revision`: what a revision of the document would freeze: the whole view, every system its packages contain at any depth (`contains`, from each pinned revision's own `contains`), and the blockers (`pending`, `errors`, `cycle`); none means the revision can be made.
+- **Sources.** `sources` holds board projections by `projectId@commit` (`systemInterface` and `occurrences`, or a `pending`, `failed` or `restricted` status), package revisions by `systemId@revision` (frozen exports and `contains`), the catalog facts the engine reads (parts by lowercased MPN, devices by `componentId|revisionId`, pairs by `a|b`), follow tips and latest revisions.
+- **STEP assemblies.** `prism-kicad system --step <file>` prints the parts of a STEP assembly: `name`, and `placements`, each with its `path` (product names from the top down, `[2]` for the second sibling of one name), `name`, `parent` (its place in the list), `translationMm` and `rotation` in the whole assembly, `anchor` (the pose of the first part in it that has a shape), `children` and `shape`. With `--request <paths.json>`, a list of paths, and `--output <dir>`, it writes each as `<n>.step` in the frame of its `anchor` and prints which were `written`; equal parts give byte-identical files. Either reply is one line of JSON, as from `--serve`. An existing file is never replaced.
+- **Bare boards.** `prism-kicad system --board <file>` prints `board`: the KiCad board as text with only its layers and setup, what is on `Edge.Cuts` and its drilled pads, which make the same solid as the whole file. One line of JSON; it takes no other option.
+- **Arguments.** Exactly one of `--request`, `--serve`, `--step` and `--board`, with no positional argument (exit 2 otherwise). A `--request` file validates against its schema before any work, with unknown fields refused; a document or op batch that is not JSON, or a document that does not read, is exit 3, `input-invalid`. A refused op batch is a result, exit 0.
+- **Idempotence.** The same request gives byte-identical stdout.
 ### 5.11 `layout`
 
 `prism-kicad layout <query> --bundle <path.prism>` answers one layout review query (crate `prism-layout`). It reads the bundle's `materialization/board.kmpack`, projections and `.kicad_pro`; the bundle must have been through the board stage. No KiCad board or schematic is parsed.
@@ -861,7 +878,7 @@ Codes are `DiagnosticCode` (kebab-case). A code never changes meaning; a new mea
 | `project-not-kicad-pro` | error | input / 3 | `<project.kicad_pro>` does not end in `.kicad_pro` |
 | `config-invalid` | error | input / 3 | `--config` is not a valid `RevisionKeyEffectiveConfigA1` |
 | `key-record-invalid` | error | input / 3 | `--key-record` is not a valid `RevisionKeyRecordA1` |
-| `input-invalid` | error | input / 3 | `--request` of `stroke-text` and `drawing-sheet` is not JSON, or breaks `StrokeTextRequestA0` / `DrawingSheetRequestA0` (§5.9) |
+| `input-invalid` | error | input / 3 | `--request` of `stroke-text`, `drawing-sheet` or `system` is not JSON, or breaks `StrokeTextRequestA0` / `DrawingSheetRequestA0` (§5.9) / `SystemEngineRequestA0` (§5.12); for `system`, also a document or op batch that does not read |
 | `upgrade-record-invalid` | error | input / 3 | an `--upgraded` names a path that is not a member, or a version not older than `kicad_file_formats` for its kind (§5.2.2) |
 | `source-outside-root` | error | input / 3 | the project, or a file a source references, resolves outside the source root |
 | `source-not-regular-file` | error | input / 3 | a symbolic link or special file under the source root |

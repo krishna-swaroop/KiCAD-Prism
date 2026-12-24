@@ -1,8 +1,17 @@
 {
   "_about": "Per-tool result ceiling in bytes (tokens = bytes / 4): the worst case on the golden boards and route fixtures plus 5%. See tests/test_mcp_token_budget.py.",
   "tools": {
+    "add_assembly_models": {
+      "bytes": 2950
+    },
     "add_comment": {
       "bytes": 550
+    },
+    "add_system_file": {
+      "bytes": 350
+    },
+    "apply_system_ops": {
+      "bytes": 3600
     },
     "attach_catalog_asset": {
       "bytes": 13250
@@ -22,8 +31,26 @@
     "create_asset_upload": {
       "bytes": 400
     },
+    "create_catalog_device": {
+      "bytes": 300
+    },
     "create_catalog_draft": {
       "bytes": 12350
+    },
+    "create_system": {
+      "bytes": 300
+    },
+    "create_system_upload": {
+      "bytes": 400
+    },
+    "delete_system": {
+      "bytes": 200
+    },
+    "describe_system_ops": {
+      "bytes": 4350
+    },
+    "export_system": {
+      "bytes": 300
     },
     "find_in_design": {
       "bytes": 8900
@@ -38,7 +65,7 @@
       "bytes": 9100
     },
     "get_bom": {
-      "bytes": 8700
+      "bytes": 8800
     },
     "get_bundle_build_profile": {
       "bytes": 5700
@@ -49,6 +76,9 @@
     "get_catalog_component": {
       "bytes": 11350
     },
+    "get_catalog_device": {
+      "bytes": 2950
+    },
     "get_changes": {
       "bytes": 8650
     },
@@ -56,13 +86,13 @@
       "bytes": 8400
     },
     "get_component": {
-      "bytes": 9100
+      "bytes": 9200
     },
     "get_component_supply": {
       "bytes": 6550
     },
     "get_components": {
-      "bytes": 8900
+      "bytes": 8850
     },
     "get_design_checks": {
       "bytes": 8900
@@ -103,6 +133,27 @@
     "get_slow_queries": {
       "bytes": 2800
     },
+    "get_system": {
+      "bytes": 5250
+    },
+    "get_system_assembly": {
+      "bytes": 8900
+    },
+    "get_system_cad": {
+      "bytes": 1900
+    },
+    "get_system_changes": {
+      "bytes": 5100
+    },
+    "get_system_output": {
+      "bytes": 8700
+    },
+    "get_system_scene": {
+      "bytes": 2800
+    },
+    "get_system_view": {
+      "bytes": 8950
+    },
     "import_repository": {
       "bytes": 4000
     },
@@ -115,8 +166,14 @@
     "list_catalog_fields": {
       "bytes": 8500
     },
+    "list_catalog_footprint_datums": {
+      "bytes": 350
+    },
+    "list_catalog_mates": {
+      "bytes": 400
+    },
     "list_comments": {
-      "bytes": 8400
+      "bytes": 8700
     },
     "list_pins": {
       "bytes": 8900
@@ -126,6 +183,18 @@
     },
     "list_revisions": {
       "bytes": 8750
+    },
+    "list_system_parts": {
+      "bytes": 2100
+    },
+    "list_system_placements": {
+      "bytes": 1100
+    },
+    "list_system_revisions": {
+      "bytes": 700
+    },
+    "list_systems": {
+      "bytes": 1350
     },
     "measure_layout": {
       "bytes": 6750
@@ -202,6 +271,18 @@
     "search_projects": {
       "bytes": 8500
     },
+    "search_system_addables": {
+      "bytes": 8400
+    },
+    "search_system_nets": {
+      "bytes": 2000
+    },
+    "set_catalog_footprint_datums": {
+      "bytes": 350
+    },
+    "set_catalog_pair": {
+      "bytes": 400
+    },
     "set_debug_logging": {
       "bytes": 400
     },
@@ -217,6 +298,9 @@
     "trace_route": {
       "bytes": 2300
     },
+    "trace_system_net": {
+      "bytes": 6900
+    },
     "update_catalog_component": {
       "bytes": 12400
     },
@@ -231,20 +315,23 @@
     },
     "watch_component": {
       "bytes": 350
+    },
+    "write_catalog_device": {
+      "bytes": 300
     }
   },
   "tools_list": {
     "admin": {
-      "bytes": 51800
+      "bytes": 72200
     },
     "admin_ops": {
-      "bytes": 59300
+      "bytes": 79700
     },
     "oauth_viewer": {
-      "bytes": 30900
+      "bytes": 41000
     },
     "pat": {
-      "bytes": 27800
+      "bytes": 37900
     }
   }
 }

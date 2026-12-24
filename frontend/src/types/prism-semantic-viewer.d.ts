@@ -134,8 +134,8 @@ export interface PrismSemanticViewerCommon {
     resize(): void;
     /** Null until the viewer is ready. Changes arrive as `prism-semantic-viewer:viewstatechange`. */
     getViewState(): PrismSemanticViewState | null;
-    setLayerVisible(layerId: number, visible: boolean): void;
-    applyLayerPreset(preset: PrismSemanticLayerPreset): void;
+    setLayerVisible(layerId: number, visible: boolean, placement?: string | null): void;
+    applyLayerPreset(preset: PrismSemanticLayerPreset, placement?: string | null): void;
     setShowBoard(visible: boolean): void;
     setShowComponents(visible: boolean): void;
     setShowPlaceholders(visible: boolean): void;
@@ -350,7 +350,7 @@ export interface PrismSemanticViewerElement
 /** What a click in `<prism-semantic-viewer mode="system">` selected: a board's own selection with its occurrence, or the board. */
 export type PrismSystemViewerSelection =
     | (PrismSelection & { occurrence?: string })
-    | { kind: "board"; sourceContext: "3D"; occurrence: string; standIn?: string | null };
+    | { kind: "board"; sourceContext: "3D"; occurrence: string; standIn?: string | null; /** The part of it that was clicked. */ part?: string };
 
 /** One placed board of a system scene (the system view state's `boards`). */
 export interface PrismSystemBoardViewState {
@@ -451,6 +451,8 @@ export interface PrismSemanticSystemMode {
     setMoveMode(enabled: boolean): void;
     /** Route tool: a press on a tube or handle drags it (only while moving is allowed). */
     setRouteMode(on: boolean): void;
+    /** The wires and bundles selected, and the wires a traced net runs on (null: none is traced), as `harness/id`. */
+    setHarnessEmphasis(emphasis: { selected?: readonly string[]; lit?: readonly string[] | null }): void;
     setMoveSpace(space: "world" | "local"): void;
     /** The gizmo's steps in millimetres and degrees. */
     setMoveSnap(snap: { mm: number; deg: number }): void;

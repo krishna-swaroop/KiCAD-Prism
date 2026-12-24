@@ -92,6 +92,8 @@ interface SelectionInspectorProps {
     onInspectHighlightedNet?: (net: HighlightedNet) => void;
     /** Drop a listed net from the collection. */
     onRemoveHighlightedNet?: (net: HighlightedNet) => void;
+    /** What can be done with the inspected net, beside its type. */
+    netAction?: (netName: string) => ReactNode;
 }
 
 const NO_HIGHLIGHTS: readonly HighlightedNetEntry[] = [];
@@ -464,6 +466,7 @@ export function SelectionInspector({
     highlightedNets = NO_HIGHLIGHTS,
     onInspectHighlightedNet,
     onRemoveHighlightedNet,
+    netAction,
 }: SelectionInspectorProps) {
     if (!open) return null;
     const asideClassName = inspectorAsideClassName(embedded);
@@ -492,6 +495,7 @@ export function SelectionInspector({
     const net = resolveNet(selection, semanticIndex);
     const terminal = resolveTerminal(selection, semanticIndex);
     const sheet = isSheetSelection(selection);
+    const netName = sheet || selection.kind === "component" ? undefined : terminal?.netName || net?.name;
     const SelectionIcon = sheet ? FolderTree : selection.kind === "component" ? Cpu : selection.kind === "terminal" ? Waypoints : Network;
     const title = selectionLabel(selection);
     const activeUuid = selection.uuid || selection.anchor?.uuid;
@@ -535,6 +539,7 @@ export function SelectionInspector({
                             <Badge variant="outline" className="px-2 py-0 text-[11px] font-medium">
                                 {capitalizeFirst(resolvedItemType(selection, viewContext))}
                             </Badge>
+                            {netName ? netAction?.(netName) : null}
                         </div>
                     </div>
                 </div>

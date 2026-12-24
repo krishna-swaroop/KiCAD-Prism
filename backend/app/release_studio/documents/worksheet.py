@@ -62,12 +62,15 @@ def default_worksheet_elements(
     ink-black strokes and text, grey title-block structure, and the harness's
     header/stripe tints.  Recolouring here rather than in the producer means the
     style survives the producer changing.
+
+    A document that is not a board's sets ``title_comments`` (``"1"`` to
+    ``"4"``), ``company``, ``sheet_index`` and ``sheet_count`` in *context*.
     """
 
     extras = " · ".join(
         f"{field.label}: {field.value}" for field in extra_fields if field.value
     )
-    comments = {
+    comments = context.get("title_comments") or {
         "1": f"Document: {context.get('document_name') or context.get('document_number') or '—'}",
         "2": f"Commit: {str(context.get('commit_sha') or '')[:12] or '—'}",
         "3": f"Variant: {context.get('variant') or 'default'}",
@@ -82,11 +85,11 @@ def default_worksheet_elements(
             "title": title,
             "date": str(context.get("release_date") or context.get("commit_date") or "—"),
             "rev": str(context.get("revision") or "—"),
-            "company": "Prism Release Studio",
+            "company": str(context.get("company") or "Prism Release Studio"),
             "comments": comments,
         },
-        "sheet_index": 1,
-        "sheet_count": 1,
+        "sheet_index": int(context.get("sheet_index") or 1),
+        "sheet_count": int(context.get("sheet_count") or 1),
         "paper_name": paper_name,
         "file_name": f"{context.get('document_name') or context.get('document_number') or key}.pdf",
         "sheet_path": f"/{key}",

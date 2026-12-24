@@ -15,6 +15,10 @@ from fastapi.routing import APIRoute, APIWebSocketRoute
 import app.api
 from app.core.config import settings
 
+#: Routers mounted only while their switch is on (off by default). The SDK export turns
+#: each on, so test_sdk_drift checks them mounted.
+GATED = dict.fromkeys(("catalog_devices", "systems", "systems_assembly", "systems_uploads"), "PRISM_SYSTEMS_ENABLED")
+
 APP = Path(__file__).resolve().parents[1] / "app"
 
 
@@ -41,6 +45,8 @@ class AppWiringTests(unittest.TestCase):
     def test_every_api_router_is_mounted(self) -> None:
         unmounted = []
         for info in pkgutil.iter_modules(app.api.__path__):
+            if info.name in GATED and not getattr(settings, GATED[info.name]):
+                continue
             module = importlib.import_module(f"app.api.{info.name}")
             for name, value in vars(module).items():
                 if isinstance(value, APIRouter):

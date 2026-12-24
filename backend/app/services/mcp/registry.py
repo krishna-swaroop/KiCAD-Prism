@@ -61,6 +61,13 @@ READ_ONLY_ANNOTATIONS: dict[str, bool] = {
 OPS_ACTIONS = frozenset({"ops_read", "ops_act"})
 
 
+#: Catalog tools only System Builder needs: how two connectors mate.
+SYSTEMS_CATALOG = frozenset(
+    {"list_catalog_mates", "set_catalog_pair", "list_catalog_footprint_datums", "set_catalog_footprint_datums",
+     "get_catalog_device", "create_catalog_device", "write_catalog_device"}
+)
+
+
 def ops_enabled() -> bool:
     from app.core.config import settings  # registry stays import-light
 
@@ -145,6 +152,11 @@ class Tool:
     def supply(self) -> bool:
         """A Supply read or write, listed only while Supply is on (``PRISM_SUPPLY_ENABLED``)."""
         return self.route[1].startswith("/api/v1/supply/")
+
+    @property
+    def systems(self) -> bool:
+        """A System Builder tool, listed only while it is on (``PRISM_SYSTEMS_ENABLED``)."""
+        return self.route[1].startswith("/api/v1/systems") or self.name in SYSTEMS_CATALOG
 
     def advertised_input_schema(self) -> dict[str, Any]:
         """``input_schema`` as ``tools/list`` shows it: plus ``idempotencyKey`` on a write tool, minus noise."""
@@ -251,15 +263,19 @@ def present(tool: Tool, arguments: dict[str, Any], result: dict[str, Any]) -> di
 
 
 def tools() -> tuple[Tool, ...]:
-    """Every available tool, grouped by ``GROUP_ORDER`` (ops tools only while ops is on, Supply's only while Supply is).
+    """Every available tool, grouped by ``GROUP_ORDER`` (ops, Supply and System Builder tools
+    only while each is on).
 
     The sort is stable, so within a group the order is the registration order.
     """
 
-    from app.core.policy import supply_enabled
+    from app.core.policy import supply_enabled, systems_enabled
 
-    enabled, supply = ops_enabled(), supply_enabled()
-    listed = [tool for tool in _TOOLS if (enabled or not tool.ops) and (supply or not tool.supply)]
+    enabled, supply, systems = ops_enabled(), supply_enabled(), systems_enabled()
+    listed = [
+        tool for tool in _TOOLS
+        if (enabled or not tool.ops) and (supply or not tool.supply) and (systems or not tool.systems)
+    ]
     return tuple(sorted(listed, key=lambda tool: GROUP_ORDER.index(tool.group)))
 
 

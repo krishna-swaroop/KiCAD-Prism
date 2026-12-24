@@ -132,7 +132,7 @@ class ComponentCatalogDomainService:
         """"Mates with" and model alignment (``catalog/part_relations_facade.py``)."""
         return CatalogPartRelationsFacade(
             connect=self._connect, initialize=self.initialize, runtime=self._runtime_for_compat(),
-            revision_kernel=self._revision_kernel)
+            revision_kernel=self._revision_kernel, component_writer=self._component_writer)
 
     def _database_path(self, database_url: str | None) -> Path:
         _ = database_url
@@ -488,6 +488,7 @@ class ComponentCatalogDomainService:
         workflow_stage: str | None = None,
         validation_status: str | None = None,
         category: str | None = None,
+        kind: str | None = "part",
         include_inactive: bool = False,
         page: int = 1,
         page_size: int = 50,
@@ -504,6 +505,7 @@ class ComponentCatalogDomainService:
             workflow_stage=workflow_stage,
             validation_status=validation_status,
             category=category,
+            kind=kind,
             include_inactive=include_inactive,
             page=page,
             page_size=page_size,

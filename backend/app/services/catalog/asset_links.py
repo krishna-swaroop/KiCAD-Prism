@@ -228,6 +228,16 @@ class CatalogAssetLinks:
             change_summary=change_summary,
             expected_revision_id=expected_revision_id,
         )
+        if asset_type == "3dmodel":
+            # A bought-out device is one shape: a new model takes the old one's place.
+            conn.execute(
+                """
+                DELETE FROM revision_assets
+                WHERE revision_id = %s AND asset_type = '3dmodel'
+                  AND EXISTS (SELECT 1 FROM components WHERE id = %s AND kind = 'device')
+                """,
+                (revision["id"], component_id),
+            )
         self.link_asset_to_revision(
             conn,
             revision["id"],

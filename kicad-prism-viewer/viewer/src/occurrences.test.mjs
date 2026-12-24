@@ -190,3 +190,23 @@ test("frustum planes cull boxes outside the clip volume", async () => {
   assert.equal(boxOutside(planes, [-0.5, -0.5, -2, 0.5, 0.5, -0.1]), true, "behind the near plane");
   assert.equal(boxOutside(planes, [-0.5, -0.5, 1.1, 0.5, 0.5, 2]), true, "beyond the far plane");
 });
+
+test("setting occurrences again tells an unchanged board from a moved one", async () => {
+  const { occurrenceChange } = await import("./occurrences.js");
+  const was = { identityOnly: false, occurrenceMatrices: [QUARTER_TURN], occurrenceKeys: ["a"], occurrenceHiddenLayers: [[1]], occurrenceExplode: [null] };
+  const change = (over = {}) => {
+    const now = { matrices: [[...QUARTER_TURN]], keys: ["a"], hidden: [[1]], explode: [null], ...over };
+    return occurrenceChange(was, now.matrices, now.keys, now.hidden, now.explode);
+  };
+  const moved = [...QUARTER_TURN.slice(0, 12), 5, 0.2, 0.3, 1];
+  assert.equal(change(), "none");
+  assert.equal(change({ matrices: [moved] }), "moved");
+  assert.equal(change({ hidden: [[1, 2]] }), "all");
+  assert.equal(change({ explode: [[1, 1, 1, 0]] }), "all");
+  assert.equal(change({ keys: ["b"] }), "all");
+  assert.equal(change({ matrices: [moved, moved], keys: ["a", "b"], hidden: [[], []], explode: [null, null] }), "all");
+  // On or off the one-board path, everything recorded is for the other one.
+  assert.equal(change({ matrices: [[...IDENTITY]] }), "all");
+  assert.equal(occurrenceChange({ ...was, identityOnly: true, occurrenceMatrices: [IDENTITY] }, [moved], ["a"], [[1]], [null]), "all");
+  assert.equal(occurrenceChange({ ...was, occurrenceMatrices: [], occurrenceKeys: [] }, [], [], [], []), "all");
+});

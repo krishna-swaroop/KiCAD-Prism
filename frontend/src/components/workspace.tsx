@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { useWorkspaceData, workspaceSessionKey } from "@/hooks/use-workspace-data";
 import { useWorkspaceSearch } from "@/hooks/use-workspace-search";
-import { canManageProjects as roleCanManageProjects, canOpenLibraryManager, canOpenSupply } from "@/lib/roles";
+import { canManageProjects as roleCanManageProjects, canOpenLibraryManager, canOpenSupply, systemsAvailable } from "@/lib/roles";
 import { settingsTabFromParam } from "@/lib/settings-tabs";
 import { registerPaletteCommands, type PaletteCommand } from "@/lib/command-registry";
 import { fetchApi, readApiError } from "@/lib/api";
@@ -55,6 +55,9 @@ const MoveProjectDialog = lazy(() =>
 const RenameFolderDialog = lazy(() =>
   import("./workspace/rename-folder-dialog").then((module) => ({ default: module.RenameFolderDialog }))
 );
+const SystemsSection = lazy(() =>
+  import("@/features/systems/systems-section").then((module) => ({ default: module.SystemsSection }))
+);
 const SupplyWorkspace = lazy(() =>
   import("@/features/supply/supply-workspace").then((module) => ({ default: module.SupplyWorkspace }))
 );
@@ -94,7 +97,8 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
 
   const requestedSectionParam = searchParams.get("section");
   const requestedSection: WorkspaceSection =
-    requestedSectionParam === "library-manager" || requestedSectionParam === "supply" ? requestedSectionParam : "projects";
+    requestedSectionParam === "library-manager" || requestedSectionParam === "supply" ||
+    (requestedSectionParam === "systems" && systemsAvailable()) ? requestedSectionParam : "projects";
   const [section, setSection] = useState<WorkspaceSection>(requestedSection);
   const [viewMode, setViewMode] = useState<ViewMode>("gallery");
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -174,7 +178,8 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
         // Each section owns its own view parameter; leaving one drops the other's.
         next.delete(nextSection === "supply" ? "libraryView" : "supplyView");
       } else {
-        next.delete("section");
+        if (nextSection === "systems") next.set("section", nextSection);
+        else next.delete("section");
         next.delete("libraryView");
         next.delete("supplyView");
         next.delete("session");
@@ -643,6 +648,7 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
           onToggle={() => setIsSidebarCollapsed((previous) => !previous)}
           onSectionChange={handleSectionChange}
           canOpenSupply={canOpenSupply(user?.role)}
+          canOpenSystems={systemsAvailable()}
         />
 
         <div className="flex min-w-0 flex-1 flex-col">
@@ -685,6 +691,10 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
               ) : section === "supply" ? (
                 <Suspense fallback={<WorkspaceLoadingState />}>
                   <SupplyWorkspace user={user} />
+                </Suspense>
+              ) : section === "systems" ? (
+                <Suspense fallback={<WorkspaceLoadingState />}>
+                  <SystemsSection folderById={folderById} canCreate={canManageProjects} />
                 </Suspense>
               ) : section === "library-manager" ? (
                 canOpenLibrary ? (

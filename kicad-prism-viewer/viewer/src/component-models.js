@@ -4,7 +4,7 @@
 // placement (the primitives of one part model, one per material) merge into one
 // draw per material, so a board keeps to a few hundred draws.
 
-import { mergePrimitivesByMaterial } from "./bundle-geometry.js";
+import { materialMergeKey, mergePrimitivesByMaterial } from "./bundle-geometry.js";
 
 export const MIN_INSTANCES = 4;
 
@@ -20,7 +20,7 @@ export function componentDraws(models, minInstances = MIN_INSTANCES) {
       for (const placement of model.placements) baked.push(bake(model.primitive, placement));
       continue;
     }
-    const key = `${model.placements.map((placement) => placement.node).join(",")}|${JSON.stringify(model.primitive.material)}`;
+    const key = `${model.placements.map((placement) => placement.node).join(",")}|${materialMergeKey(model.primitive.material)}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(model);
   }
@@ -29,6 +29,23 @@ export function componentDraws(models, minInstances = MIN_INSTANCES) {
     placements: group[0].placements,
   }));
   return { instanced, baked: mergePrimitivesByMaterial(baked) };
+}
+
+/** Each part's box over its placed faces, for the board to frame it by. */
+export function featureBounds(models) {
+  const boxes = new Map();
+  for (const { placements } of models) {
+    for (const { designator, bounds } of placements) {
+      if (!designator || !bounds) continue;
+      const box = boxes.get(designator);
+      if (!box) boxes.set(designator, [...bounds]);
+      else for (let axis = 0; axis < 3; axis += 1) {
+        box[axis] = Math.min(box[axis], bounds[axis]);
+        box[axis + 3] = Math.max(box[axis + 3], bounds[axis + 3]);
+      }
+    }
+  }
+  return [...boxes];
 }
 
 /** A model at one placement, in the board frame, as the flattening loader produced it. */

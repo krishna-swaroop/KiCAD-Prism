@@ -14,6 +14,9 @@ export const ANALYTIC_LOWER_WORKER_NAME = "prism-semantic-viewer-lower.js";
 // opens its own copy of the pack (about 0.16 s), and more workers than three
 // spend longer opening than they save lowering (0.5 s of WASM in all).
 export const MAX_LOWER_WORKERS = 3;
+/** Global cap on persistent shared lowering workers across all boards in a system. */
+export const MAX_GLOBAL_WORKERS = 4;
+const GLOBAL_IDLE_RETIRE_MS = 15_000;
 
 function workerUrl() {
   if (typeof Worker === "undefined") return null;
@@ -191,7 +194,7 @@ export class LowerPool {
    * they wrote, and `writes` gets a promise per worker that settles when its
    * writes are done.
    */
-  async lower(keys, toleranceNm, weights = new Map(), store = null) {
+  async lower(keys, toleranceNm, weights = new Map(), store = null, edgeKeys = null) {
     if (!keys.length) return new Map();
     const opened = await Promise.all(this.members.map((member) => member.opened));
     const live = this.members.filter((member, index) => opened[index] && member.alive);
@@ -202,7 +205,8 @@ export class LowerPool {
       const id = this.nextId++;
       if (store) store.writes.push(this.stored(member, id, store));
       member.pending.set(id, (data) => resolve(data.error ? null : new Map(Object.entries(data.lowered))));
-      member.worker.postMessage({ type: "lower", id, keys: group, toleranceNm, store: store?.identity ?? null });
+      const groupEdges = edgeKeys ? group.filter((k) => edgeKeys.has(k)) : undefined;
+      member.worker.postMessage({ type: "lower", id, keys: group, toleranceNm, store: store?.identity ?? null, ...(groupEdges ? { edgeKeys: groupEdges } : {}) });
     })));
     if (results.every((result) => result === null)) return null;
     const lowered = new Map();
@@ -284,13 +288,314 @@ export function storedPack(record, pool) {
  * of key to each slice's bytes (see `LowerPool.lower`) with whatever the workers gave, or null when no
  * worker could start (the caller then lowers on the main thread).
  */
-export async function lowerSlicesInWorkers(bytes, keys, toleranceNm, wasmUrl, { weights = new Map(), workers } = {}) {
+export async function lowerSlicesInWorkers(bytes, keys, toleranceNm, wasmUrl, { weights = new Map(), workers, edgeKeys = null } = {}) {
   if (!keys.length) return new Map();
   const pool = LowerPool.start(bytes, wasmUrl, workers ?? workerCount(keys.length));
   if (!pool) return null;
   try {
-    return await pool.lower(keys, toleranceNm, weights);
+    return await pool.lower(keys, toleranceNm, weights, null, edgeKeys);
   } finally {
     pool.close();
   }
+}
+
+/**
+ * A lazy pack backed by its cached `.board` record: header, barrels, and nets
+ * resolve immediately with zero network fetch and zero worker spawned. Only a
+ * click (`binding(index)`) fetches/opens `board.kmpack` via `openPack()`.
+ */
+export function lazyStoredPack(record, openPack) {
+  let pending = null;
+  let opened = null;
+  const ensure = () => {
+    if (opened) return Promise.resolve(opened);
+    if (!pending) {
+      pending = Promise.resolve(openPack()).then((pack) => {
+        opened = pack;
+        return pack;
+      }).finally(() => { pending = null; });
+    }
+    return pending;
+  };
+  return {
+    header: record.header,
+    hosted: true,
+    lazy: true,
+    async barrels() {
+      return { floats: record.barrelFloats, words: record.barrelWords, skipped: record.barrelSkipped };
+    },
+    async netIndices() {
+      return record.netIndices;
+    },
+    async binding(index) {
+      const pack = await ensure();
+      return pack.binding(index);
+    },
+    free() {
+      opened?.free?.();
+      opened = null;
+    },
+  };
+}
+
+let globalPoolInstance = null;
+
+/**
+ * Shared bounded worker pool across all boards in the viewer (max 4 workers
+ * total, eliminating 25-30 permanent workers on large multi-board systems).
+ * Workers switch packs on demand by `packKey` and retire automatically when idle.
+ */
+const MAX_OPEN_PACKS_PER_WORKER = 6;
+
+export class GlobalLowerPool {
+  static shared(count = Math.max(1, Math.min(MAX_GLOBAL_WORKERS, (globalThis.navigator?.hardwareConcurrency || 4) - 1))) {
+    if (globalPoolInstance && !globalPoolInstance.closed) return globalPoolInstance;
+    const url = workerUrl();
+    if (!url) return null;
+    globalPoolInstance = new GlobalLowerPool(url, count);
+    return globalPoolInstance;
+  }
+
+  constructor(url, maxWorkers) {
+    this.url = url;
+    this.maxWorkers = maxWorkers;
+    this.members = [];
+    this.nextId = 1;
+    this.closed = false;
+    this.retireTimer = null;
+    this.inFlight = 0;
+  }
+
+  ensureWorkers(needed, wasmUrl) {
+    const target = Math.min(this.maxWorkers, Math.max(1, needed));
+    const module = compiledWasm(wasmUrl);
+    while (this.members.length < target) {
+      let worker;
+      try {
+        worker = new Worker(this.url, { type: "module", name: `analytic-global-${this.members.length}` });
+      } catch {
+        break;
+      }
+      const member = {
+        worker,
+        pending: new Map(),
+        alive: true,
+        openPacks: new Map(), // packKey -> opening Promise<header | null> (LRU order)
+        highQueue: [],
+        normalQueue: [],
+        running: false,
+        depth: 0,
+      };
+      worker.onmessage = ({ data }) => {
+        const settle = member.pending.get(data.id);
+        member.pending.delete(data.id);
+        settle?.(data);
+      };
+      worker.onerror = (event) => {
+        event.preventDefault?.();
+        stop(member, "worker failed");
+        this.members = this.members.filter((m) => m !== member);
+      };
+      this.members.push(member);
+      void module;
+    }
+    return this.members.filter((m) => m.alive);
+  }
+
+  bumpIdle() {
+    if (this.retireTimer) clearTimeout(this.retireTimer);
+    if (this.inFlight > 0 || !this.members.length) return;
+    this.retireTimer = setTimeout(() => {
+      if (this.inFlight === 0) this.retire();
+    }, GLOBAL_IDLE_RETIRE_MS);
+  }
+
+  runOn(member, fn, { highPriority = false } = {}) {
+    member.depth += 1;
+    return new Promise((resolve, reject) => {
+      const task = { fn, resolve, reject };
+      if (highPriority) member.highQueue.push(task);
+      else member.normalQueue.push(task);
+      this._drain(member);
+    });
+  }
+
+  _drain(member) {
+    if (member.running) return;
+    const task = member.highQueue.shift() || member.normalQueue.shift();
+    if (!task) return;
+    member.running = true;
+    Promise.resolve().then(task.fn).then(
+      (value) => task.resolve(value),
+      (error) => task.reject(error),
+    ).finally(() => {
+      member.depth = Math.max(0, member.depth - 1);
+      member.running = false;
+      this._drain(member);
+    });
+  }
+
+  pickMember(live, packKey = null) {
+    if (packKey) {
+      const holders = live.filter((m) => m.openPacks.has(packKey));
+      if (holders.length) {
+        return holders.reduce((best, m) => (m.depth < best.depth ? m : best), holders[0]);
+      }
+    }
+    return live.reduce((best, m) => (m.depth < best.depth ? m : best), live[0]);
+  }
+
+  async ensureOpen(member, packKey, bytes, wasmUrl) {
+    const key = packKey || "default";
+    const existing = member.openPacks.get(key);
+    if (existing && member.alive) {
+      member.openPacks.delete(key);
+      member.openPacks.set(key, existing);
+      const cachedHeader = await existing;
+      if (cachedHeader) return cachedHeader;
+      member.openPacks.delete(key);
+    }
+    if (!bytes) throw new Error("pack bytes missing for global worker");
+    const module = await compiledWasm(wasmUrl);
+    const copy = (bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)).slice();
+    const opening = new Promise((resolve) => {
+      member.pending.set(0, (data) => resolve(data.error ? null : data.header));
+      member.worker.postMessage({ type: "open", packKey: key, bytes: copy.buffer, wasmUrl, wasmModule: module }, [copy.buffer]);
+    });
+    member.openPacks.set(key, opening);
+    while (member.openPacks.size > MAX_OPEN_PACKS_PER_WORKER) {
+      const oldest = member.openPacks.keys().next().value;
+      member.openPacks.delete(oldest);
+    }
+    const header = await opening;
+    if (!header) member.openPacks.delete(key);
+    return header;
+  }
+
+  async header(packKey, bytes, wasmUrl) {
+    const live = this.ensureWorkers(this.maxWorkers, wasmUrl);
+    if (!live.length) return null;
+    const member = this.pickMember(live, packKey);
+    this.inFlight += 1;
+    try {
+      return await this.runOn(member, () => this.ensureOpen(member, packKey, bytes, wasmUrl), { highPriority: true });
+    } finally {
+      this.inFlight -= 1;
+      this.bumpIdle();
+    }
+  }
+
+  async ask(packKey, bytes, wasmUrl, type, payload = {}, transfer = []) {
+    const needAll = type === "clip" || type === "step";
+    const live = this.ensureWorkers(needAll ? this.maxWorkers : 1, wasmUrl);
+    if (!live.length) throw new Error("no global lowering worker available");
+    const member = needAll
+      ? this.pickMember(live, null)
+      : this.pickMember(live, packKey);
+    const key = packKey || "default";
+    const highPriority = type === "binding" || type === "barrels" || type === "netIndices";
+    this.inFlight += 1;
+    try {
+      return await this.runOn(member, async () => {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          if (!needAll) {
+            const hdr = await this.ensureOpen(member, key, bytes, wasmUrl);
+            if (!hdr) throw new Error("could not open pack in global worker");
+          }
+          try {
+            return await new Promise((resolve, reject) => {
+              const id = this.nextId++;
+              member.pending.set(id, (data) => (data.error ? reject(new Error(data.error)) : resolve(data)));
+              member.worker.postMessage({ type, id, ...(!needAll ? { packKey: key } : {}), ...payload }, transfer);
+            });
+          } catch (error) {
+            if (!needAll && attempt === 0 && bytes && error?.message === "no pack is open") {
+              member.openPacks.delete(key);
+              continue;
+            }
+            throw error;
+          }
+        }
+        throw new Error("no pack is open");
+      }, { highPriority });
+    } finally {
+      this.inFlight -= 1;
+      this.bumpIdle();
+    }
+  }
+
+  async lower(packKey, bytes, wasmUrl, keys, toleranceNm, weights = new Map(), store = null, edgeKeys = null) {
+    if (!keys.length) return new Map();
+    const live = this.ensureWorkers(Math.min(this.maxWorkers, keys.length), wasmUrl);
+    if (!live.length) return null;
+    const key = packKey || "default";
+    const sticky = live.find((m) => m.openPacks.has(key));
+    // Keep a board's slices on its already-open worker when other workers are busy, avoiding pack thrash.
+    const workers = sticky && live.some((m) => m !== sticky && m.depth > 0) ? [sticky] : live;
+    const groups = shareSlices(keys, weights, workers.length);
+    this.inFlight += 1;
+    try {
+      const results = await Promise.all(groups.map((group, index) => {
+        const member = workers[index % workers.length];
+        return this.runOn(member, async () => {
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            const hdr = await this.ensureOpen(member, key, bytes, wasmUrl);
+            if (!hdr || !member.alive) return null;
+            const reply = await new Promise((resolve) => {
+              const id = this.nextId++;
+              if (store) {
+                store.writes.push(new Promise((done) => member.pending.set(-id, (data) => {
+                  for (const [k, size] of data.stored || []) store.adopt(k, size);
+                  done();
+                })));
+              }
+              member.pending.set(id, (data) => resolve(data));
+              const groupEdges = edgeKeys ? group.filter((k) => edgeKeys.has(k)) : undefined;
+              member.worker.postMessage({ type: "lower", id, packKey: key, keys: group, toleranceNm, store: store?.identity ?? null, ...(groupEdges ? { edgeKeys: groupEdges } : {}) });
+            });
+            if (!reply.error) return new Map(Object.entries(reply.lowered));
+            if (attempt === 0 && bytes && reply.error === "no pack is open") {
+              member.openPacks.delete(key);
+              continue;
+            }
+            return null;
+          }
+          return null;
+        });
+      }));
+      if (results.every((r) => r === null)) return null;
+      const lowered = new Map();
+      for (const res of results) for (const [k, v] of res || []) lowered.set(k, v);
+      return lowered;
+    } finally {
+      this.inFlight -= 1;
+      this.bumpIdle();
+    }
+  }
+
+  retire() {
+    if (this.retireTimer) clearTimeout(this.retireTimer);
+    this.retireTimer = null;
+    for (const member of this.members) stop(member, "worker retired");
+    this.members = [];
+  }
+}
+
+/** Pack proxy bound to the shared `GlobalLowerPool` (holds no permanent worker per board). */
+export function globalHostedPack(pool, packKey, bytes, header, wasmUrl) {
+  const count = operationCount(header);
+  return {
+    header,
+    hosted: true,
+    async barrels() {
+      return (await pool.ask(packKey, bytes, wasmUrl, "barrels")).barrels;
+    },
+    async netIndices() {
+      return (await pool.ask(packKey, bytes, wasmUrl, "netIndices", { count })).indices;
+    },
+    async binding(index) {
+      return (await pool.ask(packKey, bytes, wasmUrl, "binding", { index })).binding;
+    },
+    free() {},
+  };
 }

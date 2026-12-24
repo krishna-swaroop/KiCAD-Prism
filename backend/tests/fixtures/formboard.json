@@ -1,0 +1,34 @@
+{
+  "harness": {
+    "id": "h1",
+    "ends": [
+      { "id": "c1", "kind": "connector", "pins": [], "assembly": 1 },
+      { "id": "c2", "kind": "connector", "pins": [], "assembly": 1 },
+      { "id": "c3", "kind": "connector", "pins": [], "assembly": 1 },
+      { "id": "c4", "kind": "inline", "pins": [], "assembly": 2 },
+      { "id": "c5", "kind": "connector", "pins": [], "assembly": 2 }
+    ],
+    "nodes": [{ "id": "bp1", "kind": "branch", "assembly": 1 }],
+    "bundles": [
+      { "id": "b1", "a": "c1", "b": "bp1", "wires": [], "lengthMm": 300 },
+      { "id": "b2", "a": "c2", "b": "bp1", "wires": [], "lengthMm": 120.5 },
+      { "id": "b3", "a": "bp1", "b": "c3", "wires": [], "lengthMm": 80 },
+      { "id": "b4", "a": "c4", "b": "c5", "wires": [], "lengthMm": 50 }
+    ]
+  },
+  "layout": {
+    "h1/c1": { "lx": 0, "ly": 0 },
+    "h1/bp1": { "lx": 70, "ly": 0 },
+    "h1/c3": { "lx": 100, "ly": 40 },
+    "h1/b2": { "turn": 90 },
+    "h1/b4": { "turn": 180 }
+  },
+  "places": {
+    "c1": [0, 120.5],
+    "bp1": [300, 120.5],
+    "c2": [300, 0],
+    "c3": [348, 184.5],
+    "c4": [50, 244.5],
+    "c5": [0, 244.5]
+  }
+}

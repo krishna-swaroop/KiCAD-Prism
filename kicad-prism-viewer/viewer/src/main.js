@@ -25,7 +25,7 @@ import {
   planComponentVisibility,
   planXrayVisibility,
 } from "./component-visibility.js";
-import { componentRetryDue, noteComponentFailure } from "./component-retry.js";
+import { componentPrefetchFits, componentRetryDue, noteComponentFailure } from "./component-retry.js";
 import {
   applyIsolationPrefs,
   applyNetProbePrefs,
@@ -40,7 +40,7 @@ import {
 import { escapeHtml } from "./escape-html.js";
 import { findNetByName } from "./net-emphasis.js";
 import { hasCommandModifier, isTypingTarget } from "./key-target.js";
-import { decodeComponentGlbBytes, terminateGltfDecodeWorker } from "./gltf-decode-client.js";
+import { decodeComponentGlbBytes, decodeModelGlbBytes, terminateGltfDecodeWorker } from "./gltf-decode-client.js";
 import { loadGltf } from "./gltf-loader.js";
 import { modelSource } from "./model-source.js";
 import { add, boundsCenter, boundsRadius, clamp, cross, mat4Multiply, scale } from "./math.js";
@@ -62,8 +62,8 @@ import { InsetViews, insetMatrix } from "./inset-view.js";
 import { DEFAULT_GPU_BUDGET_BYTES, isSelectionEcho } from "./viewer-controllers.js";
 import { COLORMAPS, DEFAULT_ANALYTIC_STYLE } from "./analytic-colormaps.js";
 import { analyticWasmKey, analyticWasmUrl, DEFAULT_TOLERANCE_NM, openAnalyticPack } from "./analytic-pack.js";
-import { BOARD_RECORD_KEY, isLoweringCached, readLowered } from "./analytic-lower-cache.js";
-import { compiledWasm, hostedPack, LowerPool, MAX_LOWER_WORKERS, storedPack, workerCount } from "./analytic-lower-client.js";
+import { BOARD_RECORD_KEY, CLIP_RECORD_KEY, isLoweringCached, isTier0Cached, readLowered } from "./analytic-lower-cache.js";
+import { compiledWasm, globalHostedPack, GlobalLowerPool, lazyStoredPack } from "./analytic-lower-client.js";
 import { AnalyticRenderer } from "./analytic-renderer.js";
 import { analyticSceneManifest } from "./analytic-scene.js";
 import { analyticBoardLooks, appearanceView, applyAppearance, boardFinishColor, noAppearance } from "./board-appearance.js";
@@ -75,9 +75,11 @@ import {
   assetLoadable, assetOccurrenceMatrix, boardTransition, bundleToBoardFromBounds, childWorldMatrix, drawnOccurrences,
   explodedWorldMatrix, STAND_INS, standInKind, standInMatrix,
 } from "./system-placement.js";
-import {
-  DEFAULT_HARNESS_COLOR, PREVIEW_ALPHA, SELECTED_HARNESS_COLOR, harnessOverlayItems, harnessSignature, harnessTubes,
-} from "./harness-descriptor.js";
+import { harnessOverlayItems, harnessSignature, harnessTubes, tubeColor } from "./harness-descriptor.js";
+import { carryHarnesses, moveDeltas } from "./harness-carry.js";
+import { LoadQueue } from "./load-queue.js";
+import { sharedHold } from "./shared-geometry.js";
+import { STRAND_SAMPLE_BUDGET, drawnTubes } from "./harness-strands.js";
 import { advanceHarnessDrag, beginHarnessDrag, settleHarnessDrag } from "./harness-drag.js";
 import { pickTube } from "./tube-pick.js";
 
@@ -322,6 +324,7 @@ function initialScene() {
     componentEntries: [],
     componentsWantedAt: 0,
     componentEvictions: 0,
+    componentEvictedBytes: 0,
     runtimeBounds: null,
     layerZOffsets: new Float32Array(256),
     layerZOffsetSignature: "",
@@ -372,6 +375,8 @@ const schematicScene = initialSchematicScene();
 let gizmoHits = [];
 // Components unused this long (no occurrence at full detail) may be evicted over budget.
 const COMPONENT_IDLE_EVICT_MS = 5000;
+const INNER_IDLE_EVICT_MS = 3000;
+const WALL_IDLE_EVICT_MS = 1000;
 // SB2-81: inner copper a system board no longer needs is released after this long unused.
 const INNER_COPPER_IDLE_RELEASE_MS = 5000;
 
@@ -392,6 +397,49 @@ let suppressSelectionChange = false;
 // The selection the viewer last emitted (a click), until the host echoes it back.
 let emittedSelection = null;
 let viewerIsActive = () => true;
+let cachedCanvasRect = null;
+let canvasResizeObserver = null;
+let visibilityObserver = null;
+let lastGizmoSignature = "";
+let lastHarnessOverlayKey = "";
+
+function invalidateCanvasRect() {
+  cachedCanvasRect = null;
+  lastGizmoSignature = "";
+  lastHarnessOverlayKey = "";
+}
+
+function canvasRect() {
+  if (!cachedCanvasRect && canvas) cachedCanvasRect = canvas.getBoundingClientRect();
+  return cachedCanvasRect;
+}
+
+function bindCanvasObservers(token) {
+  canvasResizeObserver?.disconnect();
+  visibilityObserver?.disconnect();
+  canvasResizeObserver = null;
+  visibilityObserver = null;
+  cachedCanvasRect = null;
+  lastGizmoSignature = "";
+  lastHarnessOverlayKey = "";
+  if (!canvas) return;
+  if (typeof ResizeObserver === "function") {
+    canvasResizeObserver = new ResizeObserver(() => invalidateCanvasRect());
+    canvasResizeObserver.observe(canvas);
+  }
+  window.addEventListener("resize", invalidateCanvasRect, { passive: true });
+  window.addEventListener("scroll", invalidateCanvasRect, { passive: true, capture: true });
+  const hiddenHost = canvas.closest?.("[aria-hidden]");
+  if (hiddenHost && typeof MutationObserver === "function") {
+    visibilityObserver = new MutationObserver(() => {
+      if (token === activeViewerToken && viewerIsActive()) {
+        invalidateCanvasRect();
+        scheduleFrame(token);
+      }
+    });
+    visibilityObserver.observe(hiddenHost, { attributes: true, attributeFilter: ["aria-hidden", "class", "style"] });
+  }
+}
 let legacyWorkspacesEnabled = true;
 
 function buildNetDetails(topo) {
@@ -451,6 +499,15 @@ function disposeRuntimeResources() {
     cancelAnimationFrame(animationFrameId);
     animationFrameId = 0;
   }
+  canvasResizeObserver?.disconnect();
+  visibilityObserver?.disconnect();
+  canvasResizeObserver = null;
+  visibilityObserver = null;
+  cachedCanvasRect = null;
+  lastGizmoSignature = "";
+  lastHarnessOverlayKey = "";
+  window.removeEventListener("resize", invalidateCanvasRect);
+  window.removeEventListener("scroll", invalidateCanvasRect, true);
   window.removeEventListener("keydown", handleKey);
   if (system) {
     for (const b of system.boards.values()) {
@@ -805,54 +862,100 @@ async function fetchAssetBytesOnce(url, b) {
  * worker, on `b.analyticSource` for the board's attach.
  */
 async function openAnalyticSource(b, token, performanceTimings) {
+  const drawn = system && systemBoards().find((other) => other !== b && other.bundleUrl === b.bundleUrl && other.analytic);
+  if (drawn) {
+    const { pack, stackup } = drawn.analytic;
+    b.analyticSource = {
+      bytes: null,
+      pack: pack.again(),
+      stackup,
+      pool: null,
+      globalPool: GlobalLowerPool.shared(),
+      packKey: b.semanticGeometry?.cache_key || "",
+      ensureBytes: null,
+      cachedClip: drawn.analytic.clipMask || null,
+      attaching: false,
+      copyOf: drawn.analytic,
+    };
+    b.stackup = stackup;
+    b.scene.manifest = analyticSceneManifest(pack.header, stackup);
+    return true;
+  }
   const assets = b.semanticGeometry.assets || {};
   if (!assets.analytic_pack) throw new Error("The analytic bundle names no pack");
-  // Start downloading and streaming-compiling the analytic WASM immediately
-  // in parallel with board.kmpack and stackup.json instead of waiting until
-  // board.kmpack finishes downloading.
-  void compiledWasm(analyticWasmUrl());
+  const cacheKey = b.semanticGeometry.cache_key || "";
+  const cacheIdentity = b.assetCache && cacheKey
+    ? { cacheKey, wasmKey: analyticWasmKey(), toleranceNm: DEFAULT_TOLERANCE_NM }
+    : null;
+  const stackupPromise = assets.stackup ? fetchJson(assets.stackup, b).catch(() => null) : Promise.resolve(null);
+  const wasmUrl = analyticWasmUrl();
+  const packKey = cacheKey || assets.analytic_pack;
+  const globalPool = GlobalLowerPool.shared();
+  let bytesPromise = null;
+  const ensureBytes = () => {
+    if (!bytesPromise) {
+      void compiledWasm(wasmUrl);
+      bytesPromise = fetchAssetBytes(assets.analytic_pack, b).then((fetched) => {
+        b.loadedBytes += fetched.byteLength;
+        return fetched;
+      });
+    }
+    return bytesPromise;
+  };
   let started = performance.now();
-  const [bytes, stackup] = await Promise.all([
-    fetchAssetBytes(assets.analytic_pack, b),
-    assets.stackup ? fetchJson(assets.stackup, b).catch(() => null) : null,
-  ]);
+  // Check OPFS Tier 0 record BEFORE fetching board.kmpack or spawning any worker.
+  const cachedHits = cacheIdentity
+    ? await readLowered(b.assetCache, cacheIdentity, [BOARD_RECORD_KEY, CLIP_RECORD_KEY])
+    : new Map();
+  const cachedRecord = cachedHits.get(BOARD_RECORD_KEY) || null;
+  const cachedClip = cachedHits.get(CLIP_RECORD_KEY) || null;
+  const tier0Ok = cachedRecord && cacheIdentity
+    ? (await isTier0Cached(b.assetCache, cacheIdentity)) || (await isLoweringCached(b.assetCache, cacheIdentity))
+    : false;
+  if (tier0Ok && cachedRecord) {
+    const stackup = await stackupPromise;
+    performanceTimings.analytic_pack_fetch_ms = 0;
+    performanceTimings.analytic_pack_bytes = 0;
+    performanceTimings.analytic_lowering_cached = true;
+    performanceTimings.analytic_pack_from_cache = true;
+    performanceTimings.analytic_pack_open_ms = performance.now() - started;
+    performanceTimings.analytic_pack_hosted = true;
+    if (!viewerSessionActive(token)) return false;
+    const pack = lazyStoredPack(cachedRecord, async () => {
+      const fetched = await ensureBytes();
+      if (globalPool) {
+        const header = await globalPool.header(packKey, fetched, wasmUrl);
+        if (header) return globalHostedPack(globalPool, packKey, fetched, header, wasmUrl);
+      }
+      return openAnalyticPack(fetched);
+    });
+    b.analyticSource = {
+      bytes: null, pack: sharedHold(pack), stackup, pool: null, globalPool, packKey, ensureBytes, cachedClip, attaching: false, copyOf: null,
+    };
+    b.stackup = stackup;
+    b.scene.manifest = analyticSceneManifest(pack.header, stackup);
+    return true;
+  }
+  const [bytes, stackup] = await Promise.all([ensureBytes(), stackupPromise]);
   performanceTimings.analytic_pack_fetch_ms = performance.now() - started;
   performanceTimings.analytic_pack_bytes = bytes.byteLength;
-  b.loadedBytes += bytes.byteLength;
   if (!viewerSessionActive(token)) return false;
-  // The pack opens in the lowering workers, never on this thread (V2a): one
-  // worker hosts it for the board's life, and a full pool lowers the slices
-  // unless a full load of this bundle already stored every one of them.
-  const cacheKey = b.semanticGeometry.cache_key || "";
-  const lowered = b.assetCache && cacheKey
-    ? await isLoweringCached(b.assetCache, { cacheKey, wasmKey: analyticWasmKey(), toleranceNm: DEFAULT_TOLERANCE_NM })
-    : false;
-  performanceTimings.analytic_lowering_cached = lowered;
-  const pool = LowerPool.start(bytes, analyticWasmUrl(), lowered ? 1 : workerCount(MAX_LOWER_WORKERS));
+  performanceTimings.analytic_lowering_cached = false;
   started = performance.now();
-  // A board opened again reads what it needs from the pack in the cache, and waits for no worker.
-  const record = lowered
-    ? (await readLowered(b.assetCache, { cacheKey, wasmKey: analyticWasmKey(), toleranceNm: DEFAULT_TOLERANCE_NM }, [BOARD_RECORD_KEY])).get(BOARD_RECORD_KEY)
-    : null;
-  // Without a worker (a page that cannot start one), this thread opens it after all.
-  const pack = (record && storedPack(record, pool)) || (pool && await hostedPack(pool)) || await openAnalyticPack(bytes);
-  performanceTimings.analytic_pack_from_cache = Boolean(record);
+  const header = globalPool ? await globalPool.header(packKey, bytes, wasmUrl) : null;
+  const pack = header
+    ? globalHostedPack(globalPool, packKey, bytes, header, wasmUrl)
+    : await openAnalyticPack(bytes);
+  performanceTimings.analytic_pack_from_cache = false;
   performanceTimings.analytic_pack_open_ms = performance.now() - started;
   performanceTimings.analytic_pack_hosted = Boolean(pack.hosted);
   if (!viewerSessionActive(token)) {
     pack.free();
-    pool?.close();
     return false;
   }
-  // Freed by whichever of attach, unmount or a failed load gets there first.
-  const free = pack.free.bind(pack);
-  let freed = false;
-  pack.free = () => {
-    if (freed) return;
-    freed = true;
-    free();
+  b.analyticSource = {
+    bytes, pack: sharedHold(pack), stackup, pool: null, globalPool, packKey, ensureBytes, cachedClip, attaching: false, copyOf: null,
   };
-  b.analyticSource = { bytes, pack, pool, attaching: false };
   b.stackup = stackup;
   b.scene.manifest = analyticSceneManifest(pack.header, stackup);
   return true;
@@ -882,6 +985,11 @@ async function loadAnalyticBoard(token, b, performanceTimings) {
     nets: b.scene.nets,
     cache: b.assetCache && cacheKey ? { store: b.assetCache, cacheKey } : null,
     pool: source.pool,
+    globalPool: source.globalPool,
+    packKey: source.packKey,
+    ensureBytes: source.ensureBytes,
+    cachedClip: source.cachedClip,
+    copyOf: source.copyOf,
   };
   const started = performance.now();
   let full;
@@ -910,8 +1018,10 @@ async function loadAnalyticBoard(token, b, performanceTimings) {
     return null;
   }
   b.renderer.setAnalytic(full.analytic);
+  full.stackup = source.stackup;
   b.analytic = full;
   applyVias(b);
+  full.analytic.onInnerSlices = () => innerCopperArrived(b);
   // Isolated before the copper arrived: only now are the net's layers known.
   if (state.isolateNet) applyNetIsolationLayers();
   performanceTimings.analytic_board_ms = performance.now() - started;
@@ -991,6 +1101,8 @@ export async function mountSystemViewer(options = {}) {
   system = {
     scene,
     loadBundle: options.loadBundle,
+    loads: new LoadQueue(),
+    componentDecodes: new Map(),
     onEmphasis: typeof options.onEmphasis === "function" ? options.onEmphasis : null,
     onMove: typeof options.onMove === "function" ? options.onMove : null,
     onHarness: typeof options.onHarness === "function" ? options.onHarness : null,
@@ -1006,10 +1118,14 @@ export async function mountSystemViewer(options = {}) {
     showHarnesses: true,
     harnesses: [],
     harnessTubes: [],
+    // The tubes of each harness as last drawn, and what they were drawn from.
+    drawnHarnesses: new Map(),
     harnessSignature: "",
-    // The press/drag in flight, and the tube a click landed on.
+    harnessMoved: "",
+    harnessEmphasis: null,
+    // The press/drag in flight, and whether the last click was on a harness.
     harnessDrag: null,
-    harnessClick: null,
+    harnessClicked: false,
     harnessOverlay: { signature: "", items: [] },
     // A selected stand-in board (it has no board of its own), or null.
     standInKey: null,
@@ -1050,6 +1166,7 @@ export async function mountSystemViewer(options = {}) {
   bindPanelTabs();
   bindGizmoInteraction();
   bindHarnessOverlay();
+  bindCanvasObservers(token);
   statusEl.textContent = "System scene";
   scheduleFrame(token);
   // The system scene port (AC-30): SystemModeController in viewer-controllers.js drives it.
@@ -1065,6 +1182,7 @@ export async function mountSystemViewer(options = {}) {
     setMoveMode,
     setMoveSpace,
     setRouteMode,
+    setHarnessEmphasis,
     previewPose,
     cancelMove,
     getMoveState: () => (system ? moveState() : null),
@@ -1077,7 +1195,13 @@ export async function mountSystemViewer(options = {}) {
     frameBoard,
     frameParts,
     resize() {
+      invalidateCanvasRect();
       system?.scene.resize();
+      if (viewerIsActive()) scheduleFrame(token);
+    },
+    wake() {
+      invalidateCanvasRect();
+      scheduleFrame(token);
     },
     setLodOverride(lod) {
       for (const b of systemBoards()) b.renderer.setLodOverride(lod);
@@ -1168,24 +1292,30 @@ function dropSystemBoard(id) {
 async function loadSystemBoard(b, token) {
   b.loadState = "loading";
   b.abort = new AbortController();
+  await system.loads.run(b.bundleUrl, () => loadSystemBoardNow(b, token));
+}
+
+/** Load `b`: a copy of a board already drawn takes that one's artwork. */
+async function loadSystemBoardNow(b, token) {
   const current = () => viewerSessionActive(token) && system?.boards.get(b.key) === b && !b.abort.signal.aborted;
+  if (!current() || b.loadState !== "loading") return undefined;
   try {
     const loaded = await system.loadBundle(b.bundleUrl, b.abort.signal);
-    if (!current()) return;
+    if (!current()) return undefined;
     b.topology = loaded.topology || {};
     if (!b.topology.net_details) b.topology.net_details = buildNetDetails(b.topology);
     b.semanticGeometry = loaded.semanticGeometry || {};
     b.viewerReadiness = loaded.readiness || b.semanticGeometry.readiness || { stage: "semantic-ready", progress: 100 };
     b.assetCache = loaded.assetCache || null;
     const timings = {};
-    if (!(await indexBoardScene(b, token, timings)) || !current()) return;
+    if (!(await indexBoardScene(b, token, timings)) || !current()) return undefined;
     b.renderer = system.scene.asset(b.key);
     b.renderer.setBarrels(barrelsAtCopperFaces(b.scene.manifest.barrels, b.scene.manifest.layers));
     b.renderer.setHiddenBoardLayers(state.hiddenBoardLayers);
     b.renderer.setPlaceholdersVisible(state.showPlaceholders);
     applyCopperColors(b);
     const bounds = await loadAnalyticBoard(token, b, timings);
-    if (!current()) return;
+    if (!current()) return undefined;
     b.scene.runtimeBounds = bounds || runtimeBoundsFromGltf(b.scene.manifest.bbox);
     b.renderer.setBoardBounds(b.scene.runtimeBounds);
     // An analytic bundle sends no frame: its runtime bounds place it in the board frame.
@@ -1196,8 +1326,9 @@ async function loadSystemBoard(b, token) {
     placeSystem();
     // An analytic board shows once, whole: its parts arrive next (V2a).
     void loadComponents(token, b).catch((error) => console.warn("Failed to load components", error));
+    return undefined;
   } catch (error) {
-    if (!current()) return;
+    if (!current()) return undefined;
     console.warn(`[prism-semantic-viewer] system board ${b.key} failed to load`, error);
     b.loadState = "failed";
     b.error = error?.message || String(error);
@@ -1205,11 +1336,12 @@ async function loadSystemBoard(b, token) {
     b.renderer = null;
     if (board === b) unfocusBoard();
     placeSystem();
+    return undefined;
   }
 }
 
 /** Place every drawn occurrence: at its board's renderer, or as a stand-in box. */
-function placeSystem({ relabel = true } = {}) {
+function placeSystem({ relabel = true, poseOnly = false } = {}) {
   const descriptor = system?.descriptor;
   if (!descriptor) return;
   const selectedKey = selectedPlacementKey();
@@ -1322,6 +1454,12 @@ function placeSystem({ relabel = true } = {}) {
       if (!placed.some((item) => item.standIn === "loading")) system.framed = true;
     }
   }
+  if (poseOnly) {
+    // Fast pose-only drag path: skip drawStateCache invalidation and 60 fps React view-state churn.
+    lastGizmoSignature = "";
+    lastHarnessOverlayKey = "";
+    return;
+  }
   for (const b of systemBoards()) refreshBoardLayers(b);
   // The selection follows its placement to its new slot, or goes with it.
   if (selectedKey != null) {
@@ -1366,32 +1504,28 @@ function ownGeometry(occurrence, world) {
   return null;
 }
 
-/** Fetch a catalog GLB once; the scene is placed again when it is in (or failed). */
+/** Fetch a catalog GLB once, decode and material-merge off-thread; the scene is placed again when it is in (or failed). */
 async function loadModel({ key: glbKey, url }) {
   system.models.set(glbKey, { state: "loading" });
   const token = activeViewerToken;
   try {
-    const loaded = await loadGltf(
-      url,
-      { fetchCache: "force-cache" },
-    );
+    const response = await fetch(url, { cache: "force-cache" });
+    if (!response.ok) throw new Error(`Failed to load ${url}: ${response.status}`);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const loaded = await decodeModelGlbBytes(bytes);
     if (!viewerSessionActive(token) || !system) return;
     if (!loaded.primitives.length) throw new Error("no primitives");
     const renderer = system.scene.asset(`model:${glbKey}`);
     renderer.model = true;
     renderer.setLodOverride(LOD_FULL);
-    const bounds = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    const bounds = loaded.bounds || [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
     for (const primitive of loaded.primitives) {
-      for (let axis = 0; axis < 3; axis += 1) {
-        bounds[axis] = Math.min(bounds[axis], primitive.bounds[axis]);
-        bounds[axis + 3] = Math.max(bounds[axis + 3], primitive.bounds[axis + 3]);
-      }
       renderer.addPrimitive(primitive, {
         kind: "component", layerId: 0, material: primitive.material, color: primitive.material.baseColor,
       });
     }
     renderer.setBoardBounds(bounds);
-    // The triangles stay for surface picks on model occurrences.
+    // Keep position + indices for surface picks on model occurrences.
     system.models.set(glbKey, { state: "ready", bounds, primitives: loaded.primitives });
   } catch (error) {
     if (!viewerSessionActive(token) || !system) return;
@@ -1455,6 +1589,12 @@ function frameSystem(now, token) {
   const dt = Math.min(0.05, (now - lastFrame) / 1000);
   lastFrame = now;
   if (!camera) return;
+  // Hidden behind another view: pause rAF completely until visibilityObserver/wake resumes it.
+  if (!viewerIsActive()) {
+    if (!visibilityObserver) scheduleFrame(token);
+    return;
+  }
+  if (system.move.stale) refreshPreview();
   camera.update(dt);
   system.scene.resize();
   panel = {
@@ -1465,8 +1605,15 @@ function frameSystem(now, token) {
     lod: cameraLod(canvas.height / Math.min(devicePixelRatio || 1, 2), false),
   };
   const emphasis = anyEmphasis();
+  // As on the 3D tab: a lit net shows in X-ray, on every board at once.
+  const xray = systemXray();
+  // Boards stacked on one another add their haze up: each gets less of it than a board on its own.
+  const haze = systemBoards().filter((b) => b.renderer?.occurrenceCount).length > 1 ? XRAY_SYSTEM_HAZE : undefined;
+  const pingAge = highlightPingAge(now, xray ? systemLitKey() : "");
   const inputs = new Map();
   for (const b of systemBoards()) {
+    const lit = litNetIds(b);
+    applyXrayParts(xray ? lit : null, b);
     // An analytic board is one occurrence and lifts its slices by metres: its own
     // separation's offsets (the board 3D tab's rules). A mesh board holds per-layer
     // steps and each occurrence its gap (SB2-31f).
@@ -1474,7 +1621,7 @@ function frameSystem(now, token) {
     const layerZOffsets = b.analytic ? analyticStackupOffsets(b, separation) : stackupSteps(b);
     if (b.scene.copperRealism !== copperRealism(b)) applyCopperColors(b);
     // As on the 3D tab (SB2-85): all inner copper once the board is exploded or hidden, else only lit nets'.
-    b.renderer.setInnerCopperMode(innerCopperMode(!boardShown(b) || boardSeparated(b), litNetIds(b).size > 0));
+      b.renderer.setInnerCopperMode(innerCopperMode(!boardShown(b) || boardSeparated(b) || (xray && lit.size > 0), lit.size > 0));
     // Copper of boards with nothing lit dims too while any net is lit anywhere.
     b.renderer.dimCopper = emphasis;
     const selected = b === board;
@@ -1484,13 +1631,20 @@ function frameSystem(now, token) {
       time: now / 1000,
       layerOffsets: layerZOffsets,
       visibleLayers: b.visible3dLayers,
-      showBoard: boardShown(b),
+      showBoard: boardShown(b) && !xray,
       showComponents: state.showComponents,
+      xray,
+      // A board none of the lit nets reach steps back.
+      quiet: xray && !lit.size,
+      haze,
+      xrayParts: xray ? b.xrayParts : null,
+      highlight: xray && lit.size > 0,
+      pingAge,
       // Paste, parts and mask opacity follow each placement's own separation
       // (explodeFor on a mesh board's occurrences; here for an analytic board).
       showPaste: separation === 0,
-      componentOpacity: clamp(1 - separation / 0.1, 0, 1),
-      boardOpacity: emphasis ? 0.34 : 1 - separation * 0.72,
+      componentOpacity: xray ? XRAY_PART_OPACITY : clamp(1 - separation / 0.1, 0, 1),
+      boardOpacity: xray ? XRAY_BOARD_OPACITY : emphasis ? 0.34 : 1 - separation * 0.72,
       isolateNet: state.isolateNet,
       compareMode: false,
       compareOffsets: new Map(),
@@ -1501,7 +1655,7 @@ function frameSystem(now, token) {
   system.inputs = inputs;
   system.scene.setSelectedOccurrence(board.renderer && hasSystemSelection() ? board.renderer.occurrenceBase + state.selectedOccurrence : -1);
   // As on the 3D tab (R1): an idle view skips the GPU work; labels follow the picture.
-  if (systemFrameNeedsRender(now, inputs, emphasis)) {
+  if (systemFrameNeedsRender(now, inputs, emphasis, xray ? pingAge : null)) {
     system.scene.render(panel, (renderer) => inputs.get(renderer) || extraInputs(renderer, now), { interactive: lastSystemRender.interactive });
     system.scene.host?.prewarmInteractive?.();
     drawGizmo();
@@ -1510,7 +1664,7 @@ function frameSystem(now, token) {
   updateHarnessOverlay();
   updateMoveGizmo();
   updatePivotMarker(now);
-  for (const b of systemBoards()) manageTiers(now, b);
+  manageSystemTiers(now);
   recordFrameSample(frameInterval, performance.now() - frameStarted);
   updateDiagnostics(now);
   scheduleFrame(token);
@@ -1533,7 +1687,9 @@ function standInInputs(now) {
 
 /** A catalog model's triangles draw as components; the board's body and layers do not. */
 function modelInputs(now) {
-  return { ...standInInputs(now), showBoard: false, showComponents: true };
+  // In X-ray the lit nets show through a unit or its case, as through a board's parts.
+  const xray = systemXray();
+  return { ...standInInputs(now), showBoard: false, showComponents: true, ...(xray ? { xray, componentOpacity: XRAY_PART_OPACITY } : {}) };
 }
 
 /** Inputs for a renderer the boards' frame inputs don't cover: a catalog model, or a stand-in box. */
@@ -1557,7 +1713,9 @@ function selectSystemHit(hit) {
   const hitItem = hit.occurrenceKey != null ? system.placements.get(hit.occurrenceKey) : null;
   if (!hitItem) return clearSelection();
   const part = hitItem.parent != null ? hitItem.occurrence.path : null;
-  const item = placementItem(hit.occurrenceKey);
+  // Something on a board inside a package selects there, as on any other board; the bare board selects the package.
+  const inside = hitItem.board && hit.featureId && !system.move.enabled;
+  const item = inside ? hitItem : placementItem(hit.occurrenceKey);
   if (!item) return clearSelection();
   if (item.standIn) return selectStandIn(item);
   if (!item.board) {
@@ -1694,6 +1852,16 @@ function litNetIds(b = board) {
   return ids;
 }
 
+/** Whether a net is lit on any board of the scene, so all of it draws in X-ray. */
+function systemXray() {
+  return Boolean(system) && systemBoards().some((b) => b.analytic && b.renderer?.stencil && litNetIds(b).size > 0);
+}
+
+/** Names what is lit in the scene: it pings when this changes. */
+function systemLitKey() {
+  return systemBoards().map((b) => `${b.key}:${[...litNetIds(b)].sort((a, c) => a - c).join(",")}`).join("|");
+}
+
 /**
  * The layers a system board draws: those some placement shows, and while
  * isolated only the lit nets' layers among them.
@@ -1738,6 +1906,7 @@ function showPlacementNetLayers() {
   const key = selectedPlacementKey();
   if (key == null || !state.activeNetId) return;
   const used = layersForNet(state.activeNetId, board);
+  board.netLayersFor = used.size ? null : state.activeNetId;
   if (!used.size) return;
   if (!system.preNetHiddenLayers.has(key)) system.preNetHiddenLayers.set(key, new Set(system.hiddenLayers.get(key) || []));
   setPlacementLayers([key], (hidden) => {
@@ -2006,11 +2175,15 @@ function shownDescriptor() {
   return moveDescriptor(base, system.move.target, system.move.preview);
 }
 
-/** Re-place everything after the preview changed (geometry only; boards stay loaded). */
+/** Re-place everything after the preview changed (pose-only fast path while dragging). */
 function refreshPreview() {
+  system.move.stale = false;
+  // While something is dragged the view draws as lightly as while it turns.
+  if (system.move.drag) lastSystemRender.dragged = true;
   if (!system.baseDescriptor) return;
   system.descriptor = shownDescriptor();
-  placeSystem({ relabel: false });
+  placeSystem({ relabel: false, poseOnly: Boolean(system.move.drag) });
+  syncSystemHarnesses();
 }
 
 function moveTargetOccurrence() {
@@ -2080,7 +2253,9 @@ function selectionKey() {
 /** Follow the selection: the moving instance is the selection's movable occurrence. */
 function retargetMove({ quiet = false } = {}) {
   if (!system) return;
-  const key = selectionKey();
+  // What is selected on a board in a package moves the package.
+  const selected = selectionKey();
+  const key = placementItem(selected)?.occurrence.path ?? selected;
   const occurrence = system.move.enabled && key != null ? moveTarget(system.baseDescriptor, key) : null;
   // A child part follows its parent and is never a move target of its own.
   const target = occurrence?.movable === true && occurrence.parent == null ? occurrence.path : null;
@@ -2131,7 +2306,7 @@ function screenOfMm(pointMm) {
   if (!panel) return null;
   const pixel = projectToViewport(panel.matrix, scale(pointMm, MOVE_MM), panel.viewport);
   if (!pixel) return null;
-  const rect = canvas.getBoundingClientRect();
+  const rect = canvasRect();
   return [pixel.x * rect.width / canvas.width, pixel.y * rect.height / canvas.height];
 }
 
@@ -2140,6 +2315,13 @@ function updateMoveGizmo() {
   const svg = moveGizmoEl;
   if (!svg) return;
   const target = system?.move.enabled ? moveTargetOccurrence() : null;
+  const rect = target ? canvasRect() : null;
+  const preview = system?.move.preview;
+  const gizmoSig = target && panel
+    ? `${target.path}|${system.move.space}|${rect?.width || 0}x${rect?.height || 0}|${preview ? preview.translationMm.join(",") + ":" + (preview.rotationDeg || []).join(",") : ""}|${panel.matrix.join(",")}`
+    : "hidden";
+  if (gizmoSig === lastGizmoSignature) return;
+  lastGizmoSignature = gizmoSig;
   // An occurrence may limit its gizmo (SB2-48b): `move: {translate, rotate, rotateSnapDeg, pivot}`, in its own axes.
   const limits = target && typeof target.move === "object" ? target.move : null;
   const limitPose = limits ? system.move.preview ?? target.pose : null;
@@ -2283,7 +2465,8 @@ function moveGizmoDrag(event) {
   drag.changed = drag.changed || !samePose(pose, drag.startPose);
   system.move.preview = canonicalPose(pose);
   showReadout(readout, now);
-  refreshPreview();
+  // Placed once in the next frame, however many times the mouse reports.
+  system.move.stale = true;
   emitMove("preview");
 }
 
@@ -2326,7 +2509,7 @@ function handleSystemKey(event, key) {
     else if (abortGizmoDrag()) { /* the drag is undone */ }
     else if (move.preview) cancelMove();
     else if (move.enabled) setMoveMode(false);
-    else return false; // the 3D tab's Esc: clear the selection
+    // else the page closes its trace, or then lets go of the selection.
     return true;
   }
   if (key === "m" && move.allowed) setMoveMode(!move.enabled);
@@ -2356,26 +2539,48 @@ function setLabelsVisible(visible) {
 // frame. A click reports a harness selection; in Route mode a drag reports its
 // screen-plane movement, and the host turns that into the saved waypoint.
 
-/** Upload the descriptor's harnesses only when they changed. */
+/** Upload the descriptor's harnesses, as far as unsaved moves have taken them, only when they changed. */
 function syncSystemHarnesses() {
   if (!system) return;
-  const signature = harnessSignature(system.showHarnesses, system.harnesses);
-  if (signature === system.harnessSignature) return;
+  const deltas = moveDeltas(system.baseDescriptor, system.descriptor);
+  const moved = JSON.stringify([...deltas]);
+  // The same harnesses as last time while something is dragged: no need to read them all again.
+  const same = system.signedHarnesses === system.harnesses && system.signedShown === system.showHarnesses;
+  const signature = same ? system.harnessSignature : harnessSignature(system.showHarnesses, system.harnesses);
+  system.signedHarnesses = system.harnesses;
+  system.signedShown = system.showHarnesses;
+  if (signature === system.harnessSignature && moved === system.harnessMoved) return;
+  if (signature !== system.harnessSignature) system.drawnHarnesses = new Map();
   system.harnessSignature = signature;
+  system.harnessMoved = moved;
   if (!system.showHarnesses) cancelHarnessDrag();
-  system.harnessTubes = harnessTubes(system.showHarnesses ? system.harnesses : []);
-  system.scene.setTubes(system.harnessTubes, tubeColor);
+  system.harnessTubes = [];
+  let left = STRAND_SAMPLE_BUDGET;
+  for (const entry of system.showHarnesses ? carryHarnesses(system.harnesses, deltas) : []) {
+    // Only the harnesses on what is moving are drawn anew.
+    let drawn = system.drawnHarnesses.get(entry.harness);
+    if (drawn?.entry !== entry || drawn.used > left) {
+      drawn = { entry, ...drawnTubes(harnessTubes([entry]), left) };
+      system.drawnHarnesses.set(entry.harness, drawn);
+    }
+    left -= drawn.used;
+    for (const tube of drawn.tubes) system.harnessTubes.push(tube);
+  }
+  system.scene.setTubes(system.harnessTubes, colorOfTube);
   system.harnessOverlay.signature = "";
   buildHarnessOverlay();
   // A new tube set must draw even when nothing else about the frame changed.
   lastSystemRender.key = "";
 }
 
-/** A tube's colour: amber or its own, sky blue when selected, translucent while previewed. */
-function tubeColor(tube) {
-  const base = tube.selected ? SELECTED_HARNESS_COLOR : tube.color || DEFAULT_HARNESS_COLOR;
-  const alpha = tube.preview ? PREVIEW_ALPHA : (Number.isFinite(base[3]) ? base[3] : 1);
-  return [base[0], base[1], base[2], alpha];
+const colorOfTube = (tube) => tubeColor(tube, system.harnessEmphasis);
+
+/** Which wires and bundles (`harness/id`) are selected, and which wires a traced net runs on: null while none is traced. */
+function setHarnessEmphasis({ selected = [], lit = null } = {}) {
+  if (!system) return;
+  system.harnessEmphasis = { selected: new Set(selected), lit: lit && new Set(lit) };
+  system.scene.setTubeColors(colorOfTube);
+  lastSystemRender.key = "";
 }
 
 /** Route mode: a press on a tube or handle drags it (only while moving is allowed). */
@@ -2559,6 +2764,10 @@ function updateHarnessOverlay() {
   const items = system.harnessOverlay.items;
   svg.toggleAttribute("hidden", !items.length);
   if (!items.length || !panel) return;
+  const rect = canvasRect();
+  const overlayKey = `${system.harnessOverlay.signature}|${rect?.width || 0}x${rect?.height || 0}|${panel.matrix.join(",")}`;
+  if (overlayKey === lastHarnessOverlayKey) return;
+  lastHarnessOverlayKey = overlayKey;
   for (const item of items) {
     const at = screenOfMm(item.atMm);
     item.node.style.display = at ? "" : "none";
@@ -2651,7 +2860,7 @@ function updateSystemLabels() {
 // draw state the per-frame inputs carry, and the camera. Lit nets pulse, at 30 fps (R3).
 const lastSystemRender = { scene: null, key: "", matrix: new Float32Array(16), at: 0, movedAt: 0, interactive: false };
 
-function systemFrameNeedsRender(now, inputs, emphasis) {
+function systemFrameNeedsRender(now, inputs, emphasis, pingAge) {
   const matrix = panel.matrix;
   let moved = false;
   for (let index = 0; index < 16; index += 1) {
@@ -2667,6 +2876,8 @@ function systemFrameNeedsRender(now, inputs, emphasis) {
     sceneReset = true;
     moved = true;
   }
+  if (lastSystemRender.dragged) moved = true;
+  lastSystemRender.dragged = false;
   if (moved) {
     const interactive = !sceneReset && lastSystemRender.at > 0;
     lastSystemRender.matrix.set(matrix);
@@ -2706,7 +2917,8 @@ function systemFrameNeedsRender(now, inputs, emphasis) {
     );
   }
   const key = parts.join("|");
-  const animating = Boolean(emphasis || state.activeNetId || state.selectedFeatureId);
+  // X-ray pings once and then holds still.
+  const animating = pingAge == null ? Boolean(emphasis || state.activeNetId || state.selectedFeatureId) : pingAge < PING_SECONDS;
   const changed = key !== lastSystemRender.key;
   // R3: with the view still, only the highlight pulse moves; a slow sine needs no more than 30 fps.
   const pulse = animating && now - lastSystemRender.at >= PULSE_FRAME_MS;
@@ -2918,7 +3130,8 @@ function emphasizedNetIds() {
 function applyNetProbeVisibility() {
   // An analytic board shows a lit net in X-ray instead (3D; layer mode draws only copper), so the
   // board and parts stay as the user set them. The snapshot is still taken: clearing restores it.
-  if (!system && board.analytic) {
+  // A system is in X-ray as a whole, whichever of its boards holds the selection (none, at first).
+  if (board.analytic || (system && systemBoards().some((b) => b.analytic))) {
     if (state.showBoard || state.showComponents) {
       state.savedShowBoard = state.showBoard;
       state.savedShowComponents = state.showComponents;
@@ -3207,6 +3420,7 @@ async function uploadBudget(bytes) {
 }
 
 function estimatePrimitiveGpuBytes(primitive) {
+  if (primitive.packed) return primitive.packed.vertices.byteLength + primitive.packed.indices.byteLength;
   return primitiveGpuBytes(primitive.position.length / 3, primitive.indices.length);
 }
 
@@ -3389,6 +3603,23 @@ function pasteLayerId(primitive, b = board) {
   return pasteLayerIdFor(primitive, b.scene.copperLayers);
 }
 
+/** Decode a design's models once for it and the copies of it that are still loading. */
+function decodeForCopies(url, b, decode) {
+  const decodes = system.componentDecodes;
+  let made = decodes.get(url);
+  if (!made) {
+    made = { decoded: decode(), taken: new Set() };
+    decodes.set(url, made);
+    // A failed one is tried again by whoever asks next.
+    made.decoded.catch(() => { if (decodes.get(url) === made) decodes.delete(url); });
+  }
+  made.taken.add(b);
+  const coming = [...system.boards.values()].some((other) => other.bundleUrl === b.bundleUrl && !made.taken.has(other)
+    && (other.loadState === "waiting" || other.loadState === "loading"));
+  if (!coming) decodes.delete(url);
+  return made.decoded;
+}
+
 async function loadComponents(token = activeViewerToken, b = board, prefetchedBytes = null) {
   const path = b.semanticGeometry.assets?.components_glb;
   if (!path || b.scene.componentTier !== "idle") return;
@@ -3396,19 +3627,23 @@ async function loadComponents(token = activeViewerToken, b = board, prefetchedBy
   let decoded;
   try {
     const url = new URL(path, location.href).toString();
-    const bytes = (prefetchedBytes ? await prefetchedBytes : null)
-      || (await (assetFetcher(b) ? assetFetcher(b)(url) : fetch(url, { cache: "no-store" }).then((res) => {
-        if (!res.ok) throw new Error(`Failed to load ${url}: ${res.status}`);
-        return res.arrayBuffer();
-      })));
-    if (!viewerSessionActive(token)) {
+    const decode = async () => {
+      const bytes = (prefetchedBytes ? await prefetchedBytes : null)
+        || (await (assetFetcher(b) ? assetFetcher(b)(url) : fetch(url, { cache: "no-store" }).then((res) => {
+          if (!res.ok) throw new Error(`Failed to load ${url}: ${res.status}`);
+          return res.arrayBuffer();
+        })));
+      if (!viewerSessionActive(token)) return null;
+      return decodeComponentGlbBytes(bytes, {
+        componentFeatures: b.scene.componentFeatures,
+        zOffset: Number(b.scene.manifest?.componentsZOffsetMm || 0) / 1000,
+      });
+    };
+    decoded = await (system ? decodeForCopies(url, b, decode) : decode());
+    if (!decoded) {
       b.scene.componentTier = "idle";
       return;
     }
-    decoded = await decodeComponentGlbBytes(bytes, {
-      componentFeatures: b.scene.componentFeatures,
-      zOffset: Number(b.scene.manifest?.componentsZOffsetMm || 0) / 1000,
-    });
   } catch (error) {
     if (viewerSessionActive(token)) {
       const retry = noteComponentFailure(b.scene.componentFailures, performance.now());
@@ -3424,9 +3659,14 @@ async function loadComponents(token = activeViewerToken, b = board, prefetchedBy
     return;
   }
   const { draws, byteLength, featureBounds, componentNodeCounts } = decoded;
-  // SB2-87: the upload waits its turn (per-frame cap); the tier stays "loading" meanwhile.
-  await uploadBudget([...draws.instanced.map((draw) => draw.primitive), ...draws.baked]
-    .reduce((sum, primitive) => sum + estimatePrimitiveGpuBytes(primitive), 0));
+  // SB2-87: wait for upload budget unless the host arena already holds these shared buffers.
+  const owner = b.renderer.shareFrom || b.renderer;
+  const shareBase = b.semanticGeometry.assets?.components_glb ? new URL(b.semanticGeometry.assets.components_glb, location.href).toString() : "";
+  const alreadyShared = Boolean(shareBase && owner.sharedAllocations?.has(`${shareBase}#inst:0`));
+  if (!alreadyShared) {
+    await uploadBudget([...draws.instanced.map((draw) => draw.primitive), ...draws.baked]
+      .reduce((sum, primitive) => sum + estimatePrimitiveGpuBytes(primitive), 0));
+  }
   if (!viewerSessionActive(token)) return;
   if (!b.renderer) {
     b.scene.componentTier = "idle";
@@ -3450,15 +3690,17 @@ async function loadComponents(token = activeViewerToken, b = board, prefetchedBy
   // alternate-footprint pairs as ordinary references and hid them; redo it now
   // that the pairs are known, so load order never changes what is hidden.
   if (b.hiddenComponentRequest) applyHiddenComponents(b.hiddenComponentRequest);
+  // An X-ray planned before the models were known is planned again.
+  b.xrayKey = null;
   // SB2-86: models placed often draw once per placement from one copy; the rest bake in, merged by material.
-  const metadataOf = (primitive) => ({ kind: "component", layerId: 0, material: primitive.material, color: primitive.material.baseColor });
+  const metadataOf = (primitive, shareKey) => ({ kind: "component", layerId: 0, material: primitive.material, color: primitive.material.baseColor, ...(shareKey ? { shareKey } : {}) });
   b.scene.componentEntries = [
-    ...b.renderer.addInstancedPrimitives(draws.instanced.map((model) => ({
+    ...b.renderer.addInstancedPrimitives(draws.instanced.map((model, index) => ({
       primitive: model.primitive,
       placements: model.placements,
-      metadata: metadataOf(model.primitive),
+      metadata: metadataOf(model.primitive, shareBase ? `${shareBase}#inst:${index}` : null),
     }))),
-    ...draws.baked.map((primitive) => b.renderer.addPrimitive(primitive, metadataOf(primitive))),
+    ...draws.baked.map((primitive, index) => b.renderer.addPrimitive(primitive, metadataOf(primitive, shareBase ? `${shareBase}#baked:${index}` : null))),
   ];
 }
 
@@ -3474,15 +3716,109 @@ function assetFetcher(b = board) {
  * copper tiles (least recently used first). A re-approach reloads from the
  * browser cache. The one-board view always wants its components.
  */
+function evictComponentTier(b, now, force = false) {
+  if (b.scene.componentTier !== "loaded") return false;
+  if (!force && now - b.scene.componentsWantedAt <= COMPONENT_IDLE_EVICT_MS) return false;
+  b.renderer.removeEntries(b.scene.componentEntries);
+  b.scene.componentEntries = [];
+  b.scene.componentTier = "idle";
+  b.scene.componentEvictions += 1;
+  return true;
+}
+
+function manageSystemTiers(now) {
+  if (!system) return;
+  const boards = systemBoards();
+  if (!boards.length) return;
+  let totalGpu = system.scene.gpuMemoryBytes();
+  const budget = state.gpuBudgetBytes;
+  for (const b of boards) {
+    if (!b.renderer || now - (b.tiersCheckedAt || 0) < 250) continue;
+    b.tiersCheckedAt = now;
+    const counts = b.renderer.cullCounts;
+    const prefetch = counts.board + counts.body > 0
+      && componentPrefetchFits(totalGpu, budget, b.scene.componentTier === "idle" ? b.scene.componentEvictedBytes : 0);
+    const wanted = (b.renderer.identityOnly && !b.deferComponents) || (!b.renderer.identityOnly && (counts.full > 0 || prefetch));
+    if (counts.full > 0 || (prefetch && totalGpu < budget)) b.scene.componentsWantedAt = now;
+    if (
+      b.scene.componentTier === "failed"
+      && componentRetryDue(now, b.scene.componentFailures, b.scene.componentRetryAt)
+    ) {
+      b.scene.componentTier = "idle";
+    }
+    if (wanted && b.scene.componentTier === "idle" && b.semanticGeometry.assets?.components_glb) {
+      void loadComponents(activeViewerToken, b)
+        .catch((error) => console.warn("Failed to load components", error));
+    }
+    b.gpuBytes = b.renderer.gpuMemoryBytes();
+  }
+  totalGpu = system.scene.gpuMemoryBytes();
+  const detailReclaimThreshold = 450 * 1024 * 1024;
+  if (totalGpu > detailReclaimThreshold) {
+    for (const b of [...boards].sort((a, c) => (a.analytic?.analytic?.lastWallUseAt || 0) - (c.analytic?.analytic?.lastWallUseAt || 0))) {
+      if (totalGpu <= detailReclaimThreshold) break;
+      const analytic = b.analytic?.analytic;
+      if (!analytic || now - (analytic.lastWallUseAt || 0) <= 5000) continue;
+      if (analytic.evictDetailBuffers?.()) {
+        b.gpuBytes = b.renderer.gpuMemoryBytes();
+        totalGpu = system.scene.gpuMemoryBytes();
+      }
+    }
+  }
+  if (totalGpu > detailReclaimThreshold) {
+    for (const b of [...boards].sort((a, c) => (a.analytic?.analytic?.lastInnerUseAt || 0) - (c.analytic?.analytic?.lastInnerUseAt || 0))) {
+      if (totalGpu <= detailReclaimThreshold) break;
+      const analytic = b.analytic?.analytic;
+      if (!analytic || !analytic.innerLoaded || now - (analytic.lastInnerUseAt || 0) <= 5000) continue;
+      if (boardSeparated(b) || !boardShown(b) || systemXray() || b.renderer.innerCopperMode !== "none") continue;
+      if (analytic.evictInnerSlices?.()) {
+        b.gpuBytes = b.renderer.gpuMemoryBytes();
+        totalGpu = system.scene.gpuMemoryBytes();
+      }
+    }
+  }
+  if (totalGpu <= budget) return;
+  // Pass 1: evict idle Tier 2 deferred copper walls and conformal steps (oldest first).
+  for (const b of [...boards].sort((a, c) => (a.analytic?.analytic?.lastWallUseAt || 0) - (c.analytic?.analytic?.lastWallUseAt || 0))) {
+    if (totalGpu <= budget) break;
+    const analytic = b.analytic?.analytic;
+    if (!analytic || now - (analytic.lastWallUseAt || 0) <= WALL_IDLE_EVICT_MS) continue;
+    if (analytic.evictDetailBuffers?.()) {
+      b.gpuBytes = b.renderer.gpuMemoryBytes();
+      totalGpu = system.scene.gpuMemoryBytes();
+    }
+  }
+  if (totalGpu <= budget) return;
+  // Pass 2: evict idle Tier 1 inner slices on solid unexploded boards (oldest first).
+  for (const b of [...boards].sort((a, c) => (a.analytic?.analytic?.lastInnerUseAt || 0) - (c.analytic?.analytic?.lastInnerUseAt || 0))) {
+    if (totalGpu <= budget) break;
+    const analytic = b.analytic?.analytic;
+    if (!analytic || !analytic.innerLoaded || now - (analytic.lastInnerUseAt || 0) <= INNER_IDLE_EVICT_MS) continue;
+    if (boardSeparated(b) || !boardShown(b) || systemXray() || b.renderer.innerCopperMode !== "none") continue;
+    if (analytic.evictInnerSlices?.()) {
+      b.gpuBytes = b.renderer.gpuMemoryBytes();
+      totalGpu = system.scene.gpuMemoryBytes();
+    }
+  }
+  if (totalGpu <= budget) return;
+  // Pass 3: evict idle component tiers (distant non-full boards first, oldest first).
+  for (const b of [...boards].sort((a, c) => (a.renderer.cullCounts.full - c.renderer.cullCounts.full) || (a.scene.componentsWantedAt - c.scene.componentsWantedAt))) {
+    if (totalGpu <= budget) break;
+    if (evictComponentTier(b, now)) {
+      const before = totalGpu;
+      b.gpuBytes = b.renderer.gpuMemoryBytes();
+      totalGpu = system.scene.gpuMemoryBytes();
+      // A copy sharing its parts with another frees nothing: keep the most they ever took.
+      b.scene.componentEvictedBytes = Math.max(b.scene.componentEvictedBytes, before - totalGpu);
+    }
+  }
+}
+
 function manageTiers(now, b = board) {
   if (!b.renderer || now - (b.tiersCheckedAt || 0) < 250) return;
   b.tiersCheckedAt = now;
   // A deferred (system) load waits for a full-detail occurrence, not the brief
   // one-board frames before its occurrences are applied.
-  // SB2-87: any copy drawn above box detail wants them. Instanced (SB2-86) they cost little, and a board
-  // zoomed from afar to full detail in one move then finds them already there instead of popping in.
-  // SB2-92: that prefetch waits until every board has drawn once; loading all components alongside
-  // the boards delayed the first full frame by ~3 s. A copy at full detail still loads them at once.
   const counts = b.renderer.cullCounts;
   const prefetch = counts.board + counts.body > 0;
   const wanted = (b.renderer.identityOnly && !b.deferComponents) || (!b.renderer.identityOnly && (counts.full > 0 || prefetch));
@@ -3502,13 +3838,17 @@ function manageTiers(now, b = board) {
   const used = () => b.renderer.gpuMemoryBytes();
   b.gpuBytes = used();
   if (b.gpuBytes <= state.gpuBudgetBytes) return;
-  if (b.scene.componentTier === "loaded" && now - b.scene.componentsWantedAt > COMPONENT_IDLE_EVICT_MS) {
-    b.renderer.removeEntries(b.scene.componentEntries);
-    b.scene.componentEntries = [];
-    b.scene.componentTier = "idle";
-    b.scene.componentEvictions += 1;
+  const analytic = b.analytic?.analytic;
+  if (analytic && now - (analytic.lastWallUseAt || 0) > WALL_IDLE_EVICT_MS && analytic.evictDetailBuffers?.()) {
     b.gpuBytes = used();
+    if (b.gpuBytes <= state.gpuBudgetBytes) return;
   }
+  if (analytic && analytic.innerLoaded && now - (analytic.lastInnerUseAt || 0) > INNER_IDLE_EVICT_MS
+    && boardShown(b) && state.separation <= 0.001 && b.renderer.innerCopperMode === "none" && analytic.evictInnerSlices?.()) {
+    b.gpuBytes = used();
+    if (b.gpuBytes <= state.gpuBudgetBytes) return;
+  }
+  if (evictComponentTier(b, now)) b.gpuBytes = used();
 }
 
 const PLACEHOLDER_HEIGHT_M = 0.0004;
@@ -3672,7 +4012,7 @@ function frame(now, token = activeViewerToken) {
   // zero GPU and negligible CPU.
   if (!viewerIsActive() && lastFrameInputs) {
     lastFrame = now;
-    scheduleFrame(token);
+    if (!visibilityObserver) scheduleFrame(token);
     return;
   }
   const frameStarted = performance.now();
@@ -3713,7 +4053,7 @@ function frame(now, token = activeViewerToken) {
   // X-ray's faint and lit copper are stencil fills: without stencil the lit net keeps the plain highlight.
   const xray = litNets.size > 0 && Boolean(board.analytic) && Boolean(board.renderer.stencil) && state.mode === "3d";
   // The ping belongs to the 3D highlight: a change made in another mode pings on entering 3D.
-  const pingAge = state.mode === "3d" ? highlightPingAge(now, litNets) : Infinity;
+  const pingAge = state.mode === "3d" ? highlightPingAge(now, [...litNets].sort((a, b) => a - b).join(",")) : Infinity;
   applyXrayParts(xray ? litNets : null);
   // SB2-85: all inner copper once the board is exploded or hidden; on an opaque board only the lit nets'.
   board.renderer.setInnerCopperMode(innerCopperMode(!boardShown() || state.separation > 0.001 || xray, litNets.size > 0));
@@ -3771,6 +4111,8 @@ const INTERACTIVE_SETTLE_MS = 24;
 // X-ray: how much of the board body and the parts stays around a lit net.
 const XRAY_BOARD_OPACITY = 0.12;
 const XRAY_PART_OPACITY = 0.28;
+// The faint copper of each board of a system, whole stack (one board alone: 0.5).
+const XRAY_SYSTEM_HAZE = 0.22;
 
 /**
  * X-ray hides every part the lit nets do not connect to (on top of the
@@ -3779,28 +4121,28 @@ const XRAY_PART_OPACITY = 0.28;
  * parts come from the pack's pad bindings (netParts), read once per net in
  * the background: until they are known, no part shows.
  */
-function applyXrayParts(litNets) {
-  const key = litNets ? [...litNets].sort((a, b) => a - b).join(",") : "";
-  if (key === board.xrayKey || !board.renderer) return;
-  board.xrayKey = key;
-  const groups = componentFeatureGroups();
-  const own = planComponentVisibility(board.hiddenComponentRequest || [], groups).hiddenFeatureIds;
+function applyXrayParts(litNets, b = board) {
+  // Nothing lit on a board in X-ray (one of a system) is not the same as no X-ray: its parts go.
+  const key = litNets ? `x${[...litNets].sort((a, c) => a - c).join(",")}` : "";
+  if (key === b.xrayKey || !b.renderer) return;
+  b.xrayKey = key;
+  const groups = componentFeatureGroups(b);
+  const own = planComponentVisibility(b.hiddenComponentRequest || [], groups).hiddenFeatureIds;
   if (!litNets) {
-    board.xrayParts = null;
-    board.renderer.setHiddenFeatureIds(own);
+    b.xrayParts = null;
+    b.renderer.setHiddenFeatureIds(own);
     return;
   }
   const show = (references) => {
     const plan = planXrayVisibility(groups, references, own);
-    board.xrayParts = plan.shownFeatureIds;
-    board.renderer.setHiddenFeatureIds(plan.hiddenFeatureIds);
+    b.xrayParts = plan.shownFeatureIds;
+    b.renderer.setHiddenFeatureIds(plan.hiddenFeatureIds);
   };
   show([]);
-  const b = board;
-  const analytic = board.analytic;
+  const analytic = b.analytic;
   void netParts(b, litNets).then((references) => {
     // A reloaded pack can light the same ids: its parts come from its own bindings.
-    if (board !== b || b.analytic !== analytic || board.xrayKey !== key) return;
+    if (!b.renderer || b.analytic !== analytic || b.xrayKey !== key) return;
     show(references);
   }).catch(() => {});
 }
@@ -3843,8 +4185,8 @@ async function netPartLookup(analytic, net) {
 const highlightPing = { key: "", at: -Infinity };
 
 /** Seconds since what is highlighted (lit nets, the selected part) last changed; it pings then. */
-function highlightPingAge(now, litNets) {
-  const key = `${[...litNets].sort((a, b) => a - b).join(",")}|${state.selectedFeatureId || 0}`;
+function highlightPingAge(now, lit) {
+  const key = `${lit}|${state.selectedFeatureId || 0}`;
   if (key !== highlightPing.key) {
     highlightPing.key = key;
     highlightPing.at = key === "|0" ? -Infinity : now;
@@ -4644,6 +4986,16 @@ function boardShown(b = board) {
   return boardBodyShown(state, b.visible3dLayers.size, b.scene.copperLayers.length);
 }
 
+/** A board's inner copper is in, and with it the layers its nets use: what asked for them can go on. */
+function innerCopperArrived(b) {
+  if (state.isolateNet) applyNetIsolationLayers();
+  const asked = b.netLayersFor;
+  b.netLayersFor = null;
+  if (asked && b === board && asked === state.activeNetId) showNetLayers();
+  // The relief may belong on a layer that has only now its field.
+  if (b === board && b.reliefOptions) applyRelief(false);
+}
+
 /** The selection is gone: undo Net layers, unless the user changed the layers since. */
 function restoreNetLayers() {
   if (system) {
@@ -4752,6 +5104,12 @@ function keepPlacementLayers(placementKey) {
 function applyLayerPreset(preset, placementKey = null) {
   if (system) {
     keepPlacementLayers(placementKey);
+    if (preset === "inner") {
+      const boards = placementKey != null
+        ? [system.placements.get(String(placementKey))?.board].filter(Boolean)
+        : systemBoards();
+      for (const b of boards) b.analytic?.analytic?.ensureInnerSlices?.();
+    }
     setPlacementLayers(placementKey == null ? null : [placementKey], (hidden, b) => {
       const layers = b?.scene.copperLayers || [];
       hidden.clear();
@@ -4773,7 +5131,14 @@ function applyLayerPreset(preset, placementKey = null) {
       || (preset === "inner" && index > 0 && index < board.scene.copperLayers.length - 1);
     if (include) target.add(Number(layer.id));
   }
-  if (state.mode === "3d") board.renderer?.invalidate?.();
+  if (state.mode === "3d") {
+    const analytic = board.analytic?.analytic;
+    if (analytic?.hasInnerSlices) {
+      const outer = analytic.outerLayerIds;
+      if (!outer || [...target].some((id) => !outer.has(id))) analytic.ensureInnerSlices();
+    }
+    board.renderer?.invalidate?.();
+  }
   else beginCompareLayerTransition(target);
   refreshControls();
 }
@@ -4946,6 +5311,8 @@ function showNetLayers() {
     return;
   }
   const target = state.activeNetId ? layersForNet(state.activeNetId) : layersForActiveNet();
+  // Not known until the inner copper is in: `innerCopperArrived` asks again.
+  board.netLayersFor = target.size ? null : state.activeNetId;
   if (!target.size) return;
   rememberNetLayers(board, state.mode, state.isolateNet, state.mode === "3d" ? board.visible3dLayers : board.desiredCompareLayers);
   if (state.mode === "3d") {
@@ -5582,15 +5949,14 @@ function bindInteractions() {
     if (isExtraTouch(event)) return;
     if (system) {
       system.framed = true;
-      const hit = event.button === 0 ? tubeAt(event) : null;
       // Route mode (with moving allowed) owns a press on a tube: no camera orbit.
-      if (hit && system.routeMode && system.move.allowed && !event.shiftKey) {
+      const routing = event.button === 0 && system.routeMode && system.move.allowed && !event.shiftKey;
+      const hit = routing ? tubeAt(event) : null;
+      if (hit) {
         beginHarnessPress(event, { harness: hit.tube.harness, kind: "segment", id: hit.tube.id, fromMm: hit.pointMm });
         canvas.setPointerCapture(event.pointerId);
         return;
       }
-      // A click on a tube selects the harness, not the board under it.
-      system.harnessClick = hit;
     }
     state.dragging = true;
     state.lastX = event.clientX;
@@ -5638,17 +6004,7 @@ function bindInteractions() {
     state.dragging = false;
     camera?.clearOrbitPivot?.();
     canvas.releasePointerCapture(event.pointerId);
-    if (Math.hypot(event.clientX - state.pointerStartX, event.clientY - state.pointerStartY) >= 3) {
-      if (system) system.harnessClick = null;
-      return;
-    }
-    // A click on a tube is a harness selection, not a board pick.
-    const harnessHit = system?.harnessClick || null;
-    if (system) system.harnessClick = null;
-    if (harnessHit) {
-      emitHarnessSelect({ harness: harnessHit.tube.harness, kind: "segment", id: harnessHit.tube.id, pointMm: harnessHit.pointMm }, event.shiftKey);
-      return;
-    }
+    if (Math.hypot(event.clientX - state.pointerStartX, event.clientY - state.pointerStartY) >= 3) return;
     // A host tool (a profile line, say) owns clicks while it runs; dragging still moves the camera.
     if (!state.clickSelect) return;
     if (event.button === 0) await pickAt(event);
@@ -5659,12 +6015,11 @@ function bindInteractions() {
     cancelHarnessDrag();
     state.dragging = false;
     camera?.clearOrbitPivot?.();
-    if (system) system.harnessClick = null;
   });
   canvas.addEventListener("dblclick", async (event) => {
     if (!state.clickSelect) return;
     // A double-click on a tube is still a harness gesture, never a board pick.
-    if (system && tubeAt(event)) return;
+    if (system?.harnessClicked) return;
     await pickAt(event);
     if (state.selectedFeatureId || state.activeNetId) frameSelection();
     else fitView();
@@ -5940,7 +6295,11 @@ async function pickAt(event) {
   const hit = await pickHitAtEvent(event);
   if (sequence !== pickSequence) return;
   if (system) {
-    selectSystemHit(hit);
+    // A thin wire is hard to hit: with nothing under the cursor, one close by will do.
+    const tube = hit.kind === "tube" ? hit.tube : hit.occurrenceKey == null && hit.kind !== "analytic" ? tubeAt(event)?.tube : null;
+    system.harnessClicked = Boolean(tube);
+    if (tube) emitHarnessSelect({ harness: tube.harness, kind: tube.strand ? "wire" : "segment", id: tube.strand ?? tube.id }, event.shiftKey);
+    else selectSystemHit(hit);
     return;
   }
   if (hit.kind === "feature" || hit.kind === "board") state.selectedOccurrence = hit.occurrenceIndex;
@@ -6042,10 +6401,11 @@ function projectBoardPoint(local, model) {
  */
 function pickSurfaceAt(clientX, clientY) {
   if (!system || !canvas) return null;
-  const rect = canvas.getBoundingClientRect();
+  const rect = canvasRect() || canvas.getBoundingClientRect();
   const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
   const ndcY = 1 - ((clientY - rect.top) / rect.height) * 2;
-  const ray = cameraRay(camera, ndcX, ndcY, rect.width / Math.max(rect.height, 1));
+  const ray = (panel?.matrix ? matrixRay(panel.matrix, ndcX, ndcY) : null)
+    || cameraRay(camera, ndcX, ndcY, rect.width / Math.max(rect.height, 1));
   const models = system.placed
     .filter((item) => item.primitives && item.occurrence.pickSurface)
     .map((item) => ({ key: item.occurrence.path, matrix: item.matrix, primitives: item.primitives }));
@@ -6135,7 +6495,7 @@ function handleKey(event) {
   else if (key === "`") setStatsOverlay(!state.showStats);
   else if (key === "5" && state.mode === "3d") toggleProjectionMode();
   else if (["x", "y", "z"].includes(key)) camera.setAxis(key, event.shiftKey);
-  else if (key === "f") camera.flip();
+  else if (key === "f" && !system) camera.flip(); // a system's page has F for Fit
   else if (key === "r") camera.rotateZ(event.shiftKey ? -1 : 1);
   else if (key === " ") {
     event.preventDefault();

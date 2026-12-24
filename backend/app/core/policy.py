@@ -76,6 +76,12 @@ def supply_enabled() -> bool:
     return bool(settings.PRISM_SUPPLY_ENABLED)
 
 
+def systems_enabled() -> bool:
+    from app.core.config import settings  # policy stays request-free
+
+    return bool(settings.PRISM_SYSTEMS_ENABLED)
+
+
 PROVIDER_AUTH_TYPE = "kicad_provider"
 ALL_ROLES: frozenset[Role] = frozenset(ROLE_ORDER)
 

@@ -51,6 +51,7 @@ export type AssetAttachSession = {
   componentName: string;
   libraryName: string;
   assetType: AssetType;
+  kind?: CatalogComponent["kind"];
   counterpartAssets: CatalogAsset[];
   defaultCounterpartId: string;
 };
@@ -88,6 +89,7 @@ export function assetAttachSessionFrom(component: CatalogComponent, assetType: A
     componentName: component.name,
     libraryName: component.library_name || component.name,
     assetType,
+    kind: component.kind,
     counterpartAssets: component.assets.filter((asset) => (
       assetType === "symbol" ? asset.asset_type === "footprint"
         : assetType === "footprint" ? asset.asset_type === "symbol"
@@ -307,7 +309,7 @@ export function AssetAttachDialog({
                   <Label htmlFor="component-asset-file">{label} file</Label>
                   <FileInput
                     id="component-asset-file"
-                    accept={ASSET_ACCEPT[session.assetType]}
+                    accept={session.kind === "device" ? ".step,.stp" : ASSET_ACCEPT[session.assetType]}
                     value={file}
                     onValueChange={setFile}
                     disabled={submitting}

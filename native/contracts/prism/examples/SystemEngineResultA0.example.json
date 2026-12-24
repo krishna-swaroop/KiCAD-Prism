@@ -1,0 +1,549 @@
+{
+  "schema": "prism.system_engine.result.a0",
+  "result": {
+    "kind": "view",
+    "view": {
+      "status": "ready",
+      "occurrences": [
+        {
+          "id": "power",
+          "name": "POWER",
+          "kind": "board",
+          "source": {
+            "projectId": "power",
+            "commit": "4f2c1d0"
+          },
+          "status": "ready",
+          "change": null,
+          "connectors": [
+            {
+              "name": "J1",
+              "mpn": "USB4056-03-A",
+              "part": {
+                "componentId": "usb4056",
+                "mpn": "USB4056-03-A",
+                "name": null,
+                "manufacturer": "GCT"
+              },
+              "mount": "board",
+              "hasDatum": false,
+              "pinCount": 2,
+              "pins": [
+                {
+                  "number": "A4",
+                  "name": "CC1",
+                  "type": "passive",
+                  "net": "Net-(J1-CC1)"
+                },
+                {
+                  "number": "B8",
+                  "name": "SBU2",
+                  "type": "passive",
+                  "net": null
+                }
+              ]
+            },
+            {
+              "name": "J?",
+              "mpn": null,
+              "part": null,
+              "mount": null,
+              "hasDatum": false,
+              "pinCount": 1,
+              "pins": [
+                {
+                  "number": "1",
+                  "name": "1",
+                  "type": "passive",
+                  "net": "VCC_USB_PD_OUT"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "payload",
+          "name": "PAYLOAD",
+          "kind": "board",
+          "source": {
+            "projectId": "power",
+            "commit": "4f2c1d0",
+            "follow": true
+          },
+          "status": "ready",
+          "change": {
+            "commit": "9a81e77"
+          },
+          "connectors": [
+            {
+              "name": "J1",
+              "mpn": "USB4056-03-A",
+              "part": {
+                "componentId": "usb4056",
+                "mpn": "USB4056-03-A",
+                "name": null,
+                "manufacturer": "GCT"
+              },
+              "mount": "board",
+              "hasDatum": false,
+              "pinCount": 2,
+              "pins": [
+                {
+                  "number": "A4",
+                  "name": "CC1",
+                  "type": "passive",
+                  "net": "Net-(J1-CC1)"
+                },
+                {
+                  "number": "B8",
+                  "name": "SBU2",
+                  "type": "passive",
+                  "net": null
+                }
+              ]
+            },
+            {
+              "name": "J?",
+              "mpn": null,
+              "part": null,
+              "mount": null,
+              "hasDatum": false,
+              "pinCount": 1,
+              "pins": [
+                {
+                  "number": "1",
+                  "name": "1",
+                  "type": "passive",
+                  "net": "VCC_USB_PD_OUT"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "mate",
+          "a": {
+            "occ": "power",
+            "conn": "J1"
+          },
+          "b": {
+            "occ": "payload",
+            "conn": "J1"
+          },
+          "status": "mapped",
+          "basis": "system",
+          "mapping": {
+            "kind": "by-number"
+          },
+          "pair": null,
+          "pins": [
+            {
+              "a": {
+                "number": "A4",
+                "name": "CC1",
+                "type": "passive",
+                "net": "Net-(J1-CC1)"
+              },
+              "b": {
+                "number": "A4",
+                "name": "CC1",
+                "type": "passive",
+                "net": "Net-(J1-CC1)"
+              },
+              "net": "net:payload#Net-(J1-CC1)"
+            },
+            {
+              "a": {
+                "number": "B8",
+                "name": "SBU2",
+                "type": "passive",
+                "net": null
+              },
+              "b": {
+                "number": "B8",
+                "name": "SBU2",
+                "type": "passive",
+                "net": null
+              },
+              "net": "net:payload/J1/B8"
+            }
+          ],
+          "unpaired": [],
+          "harnesses": [],
+          "through": [
+            {
+              "patch": "pc1",
+              "half": "a"
+            }
+          ],
+          "stretches": [
+            {
+              "from": null,
+              "to": "pc1",
+              "harness": "h1",
+              "pins": 1,
+              "wired": 1
+            }
+          ],
+          "wired": 0,
+          "testOnly": false
+        }
+      ],
+      "nets": [
+        {
+          "id": "net:payload#Net-(J1-CC1)",
+          "name": "Net-(J1-CC1)",
+          "label": "Net-(J1-CC1)",
+          "nets": [
+            {
+              "occ": "payload",
+              "net": "Net-(J1-CC1)"
+            },
+            {
+              "occ": "power",
+              "net": "Net-(J1-CC1)"
+            }
+          ],
+          "pins": []
+        },
+        {
+          "id": "net:payload/J1/B8",
+          "name": null,
+          "label": "payload/J1/B8",
+          "nets": [],
+          "pins": [
+            "payload/J1/B8",
+            "power/J1/B8"
+          ]
+        }
+      ],
+      "exports": [
+        {
+          "id": "e1",
+          "name": "USB",
+          "end": {
+            "occ": "power",
+            "conn": "J1"
+          },
+          "pins": [
+            {
+              "number": "A4",
+              "name": "CC1",
+              "type": "passive",
+              "net": "Net-(J1-CC1)"
+            },
+            {
+              "number": "B8",
+              "name": "SBU2",
+              "type": "passive",
+              "net": null
+            }
+          ],
+          "connector": {
+            "mpn": "USB4056-03-A",
+            "mount": "board",
+            "datum": null,
+            "pads": [],
+            "at": {
+              "pointMm": [12.5, -4, 0.8],
+              "normal": [0, 0, 1],
+              "source": "pads"
+            }
+          },
+          "path": [
+            "POWER"
+          ]
+        }
+      ],
+      "harnesses": [
+        {
+          "id": "h1",
+          "name": "Umbilical",
+          "links": [
+            {
+              "link": "l1",
+              "to": "pc1"
+            }
+          ],
+          "defaults": {
+            "awg": 26
+          },
+          "ends": [
+            {
+              "id": "t1",
+              "designator": "T1",
+              "kind": "terminal",
+              "label": "Chassis",
+              "name": null,
+              "assembly": 1,
+              "at": null,
+              "pins": [],
+              "proposedParts": [],
+              "proposedContacts": [],
+              "proposedBackshell": null,
+              "saver": null
+            },
+            {
+              "id": "t2",
+              "designator": "T2",
+              "kind": "lead",
+              "name": null,
+              "assembly": 1,
+              "at": null,
+              "pins": [],
+              "proposedParts": [],
+              "proposedContacts": [],
+              "proposedBackshell": null,
+              "saver": {
+                "part": "SAVER-9"
+              }
+            }
+          ],
+          "nodes": [],
+          "bundles": [],
+          "cables": [],
+          "wires": [
+            {
+              "id": "w1",
+              "designator": "W1",
+              "a": {
+                "at": "t1"
+              },
+              "b": {
+                "at": "t2"
+              },
+              "color": "black",
+              "lengthMm": 150,
+              "signal": null,
+              "net": null,
+              "gauge": 26,
+              "cutFrom": null,
+              "diameterMm": null,
+              "cutMm": 150,
+              "lengthBasis": "typed",
+              "route": [],
+              "assembly": 1
+            }
+          ],
+          "proposed": [],
+          "bom": [
+            {
+              "kind": "wire",
+              "mpn": null,
+              "manufacturer": null,
+              "description": "26 AWG black",
+              "quantity": 1,
+              "lengthMm": 150,
+              "unknownLengths": 0,
+              "items": [
+                "W1"
+              ]
+            }
+          ],
+          "continuity": {
+            "nets": [
+              {
+                "points": [
+                  { "at": "c1", "cavity": "1", "land": null, "wire": null },
+                  { "at": "c2", "cavity": "1", "land": null, "wire": null }
+                ],
+                "wires": [
+                  "w1"
+                ]
+              }
+            ],
+            "parts": []
+          }
+        }
+      ],
+      "places": [
+        {
+          "id": "base",
+          "source": "set",
+          "via": null,
+          "translationMm": [
+            0,
+            0,
+            11.6
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "measured": {
+            "tool": "solidcraft",
+            "design": "Stack"
+          },
+          "boundsMm": {
+            "minMm": [
+              0,
+              0,
+              -0.8
+            ],
+            "maxMm": [
+              100,
+              60,
+              0.8
+            ]
+          }
+        }
+      ],
+      "subportSuggestions": [],
+      "suggestions": [],
+      "findings": [
+        {
+          "key": "board.pcb-net-mismatch:payload/J1",
+          "code": "board.pcb-net-mismatch",
+          "severity": "error",
+          "message": "PAYLOAD J1: schematic and PCB nets disagree on pin A4 (Net-(J1-CC1) vs PCB VCC_USB_PD_IN)",
+          "items": [
+            "payload"
+          ],
+          "action": null,
+          "accepted": null,
+          "fingerprint": "78bcf27695c578f8"
+        },
+        {
+          "key": "board.pcb-net-mismatch:power/J1",
+          "code": "board.pcb-net-mismatch",
+          "severity": "error",
+          "message": "POWER J1: schematic and PCB nets disagree on pin A4 (Net-(J1-CC1) vs PCB VCC_USB_PD_IN)",
+          "items": [
+            "power"
+          ],
+          "action": null,
+          "accepted": null,
+          "fingerprint": "5eab215104cdb78c"
+        },
+        {
+          "key": "board.pin-net-ambiguous:payload/J1",
+          "code": "board.pin-net-ambiguous",
+          "severity": "error",
+          "message": "PAYLOAD J1: ambiguous schematic nets on pin A4",
+          "items": [
+            "payload"
+          ],
+          "action": null,
+          "accepted": null,
+          "fingerprint": "df85cb39e7db9fc7"
+        },
+        {
+          "key": "board.pin-net-ambiguous:power/J1",
+          "code": "board.pin-net-ambiguous",
+          "severity": "error",
+          "message": "POWER J1: ambiguous schematic nets on pin A4",
+          "items": [
+            "power"
+          ],
+          "action": null,
+          "accepted": null,
+          "fingerprint": "f44caa8da32256a9"
+        },
+        {
+          "key": "change.available:payload:9a81e77",
+          "code": "change.available",
+          "severity": "info",
+          "message": "PAYLOAD: commit 4f2c1d0 → 9a81e77 is ready for review",
+          "items": [
+            "payload"
+          ],
+          "action": null,
+          "accepted": null,
+          "fingerprint": "0c68745cda334628"
+        },
+        {
+          "key": "conn.part-unresolved:payload/J?",
+          "code": "conn.part-unresolved",
+          "severity": "info",
+          "message": "PAYLOAD J? has no MPN",
+          "items": [
+            "payload"
+          ],
+          "action": null,
+          "accepted": null,
+          "fingerprint": "694fa2290adb970b"
+        },
+        {
+          "key": "conn.part-unresolved:power/J?",
+          "code": "conn.part-unresolved",
+          "severity": "info",
+          "message": "POWER J? has no MPN",
+          "items": [
+            "power"
+          ],
+          "action": null,
+          "accepted": null,
+          "fingerprint": "15fcde9c6fd74a04"
+        }
+      ],
+      "counts": {
+        "error": 4,
+        "warning": 0,
+        "info": 3,
+        "accepted": 0
+      },
+      "patches": [
+        {
+          "id": "pc1",
+          "name": "PC1",
+          "kind": "feed-through",
+          "mounting": "panel",
+          "pinCount": 1,
+          "part": "FEED-1",
+          "harnesses": [
+            [
+              "h1"
+            ],
+            []
+          ],
+          "pins": [
+            {
+              "number": "1",
+              "on": [
+                {
+                  "link": "l1",
+                  "pin": "1"
+                }
+              ],
+              "net": "GND",
+              "a": [
+                "h1/w1"
+              ],
+              "b": []
+            }
+          ]
+        }
+      ],
+      "bom": [
+        {
+          "kind": "feed-through",
+          "mpn": "FEED-1",
+          "manufacturer": null,
+          "description": null,
+          "quantity": 1,
+          "lengthMm": null,
+          "unknownLengths": 0,
+          "uses": [
+            {
+              "harness": null,
+              "quantity": 1,
+              "lengthMm": null,
+              "unknownLengths": 0,
+              "items": [
+                {
+                  "id": "pc1",
+                  "name": "PC1"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

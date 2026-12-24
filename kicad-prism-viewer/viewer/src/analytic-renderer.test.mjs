@@ -467,7 +467,7 @@ test("AnalyticRenderer.destroy succeeds when lazy arrow resources were never ini
   renderer.slices = [];
   renderer.onTopTwins = null;
   renderer.twins = new Map();
-  renderer.twinBuffers = [];
+  renderer.held = new Set();
   renderer.fieldCache = null;
   renderer.barrels = null;
   renderer.walls = null;
@@ -598,6 +598,7 @@ test("bucketEdgeRange and bucketBarrels preserve all records in tight spatial ti
   }
 });
 
+
 test("slabBackFace culls only the occluded opposite face of a paired copper slab", () => {
   const top = { pairedSlab: true, faceDown: false, layerId: 0, zTop: 0.0008, zBottom: 0.000765 };
   const bot = { pairedSlab: true, faceDown: true, layerId: 0, zTop: 0.0008, zBottom: 0.000765 };
@@ -701,6 +702,272 @@ test("bucketShapeRange preserves all shape records, bijection map, and tight wor
   }
 });
 
+test("uploadSlice skips edge buffers for non-copper slices and evicts deferred walls cleanly", () => {
+  const prevUsage = globalThis.GPUBufferUsage;
+  globalThis.GPUBufferUsage = { STORAGE: 128, UNIFORM: 64, COPY_DST: 8, VERTEX: 32 };
+  try {
+  const created = [];
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  renderer.device = {
+    createBuffer: (d) => { const b = { label: d.label, size: d.size, destroy() {} }; created.push(b); return b; },
+    createBindGroup: () => ({}),
+    queue: { writeBuffer() {} },
+  };
+  renderer.renderer = { netMaskBuffer: {}, invalidate() {} };
+  renderer.geometry = {
+    entries: new Map(),
+    take: (k, u) => { const e = renderer.geometry.entries.get(k); if (e) { e.users += 1; return e.uploaded; } const v = u(); renderer.geometry.entries.set(k, { uploaded: v, users: 1 }); return v; },
+    release: (k) => { const e = renderer.geometry.entries.get(k); if (!e) return; e.users -= 1; if (!e.users) renderer.geometry.entries.delete(k); },
+    bytes: () => 0,
+  };
+  renderer.held = new Set();
+  renderer.emptyEdges = { size: 28, label: "analytic-edges-empty" };
+  renderer.emptyCuts = { size: 16, label: "analytic-cuts-empty" };
+  renderer.emptyField = { createView: () => ({}) };
+  renderer.emptyClip = { createView: () => ({}) };
+  renderer.valuesBuffer = { size: 16 };
+  renderer.netsBuffer = { size: 16 };
+  renderer.palette = { size: 16 };
+  renderer.layout = {};
+  renderer.deferWalls = true;
+  renderer.deferBindGroups = false;
+  renderer.detailWalls = new Map();
+  renderer.detailSteps = new Map();
+  renderer.twins = new Map();
+  renderer.globals = () => ({});
+  const lowered = {
+    shapes: new Uint32Array(0),
+    subtractShapes: 0,
+    fanVertices: new Float32Array(0),
+    covers: new Uint32Array(6),
+    batches: new Uint32Array(0),
+    edgeWords: new Uint32Array(700),
+    cutWords: new Uint32Array(100),
+    regionEdges: 100,
+    skirtEdges: 0,
+  };
+  const silk = renderer.uploadSlice({ key: "silk", role: "silk", layerId: 1, z: 0, bounds: [0, 0, 1, 1], lowered });
+  assert.equal(silk.edges, renderer.emptyEdges);
+  assert.equal(created.some((b) => b.label === "analytic-edges-silk"), false);
+  const cu = renderer.uploadSlice({ key: "cu", role: "copper", layerId: 1, z: 0, bounds: [0, 0, 1, 1], lowered });
+  assert.equal(cu.wallsLoaded, false);
+  assert.equal(cu.edges, renderer.emptyEdges);
+  renderer.slices = [silk, cu];
+  assert.equal(renderer.ensureSliceWalls(cu), true);
+  assert.equal(cu.wallsLoaded, true);
+  assert.equal(cu.regionEdges, 100);
+  assert.equal(renderer.evictDetailBuffers(), 1);
+  assert.equal(cu.wallsLoaded, false);
+  assert.equal(cu.edges, renderer.emptyEdges);
+  } finally {
+    if (prevUsage === undefined) delete globalThis.GPUBufferUsage;
+    else globalThis.GPUBufferUsage = prevUsage;
+  }
+});
+
+test("Tier 1 inner slices attach and evict without touching Tier 0 and gpuMemoryBytes counts clip and nets", async () => {
+  const { isTier0Slice } = await import("./analytic-pack.js");
+  const { fitTubesToVertexBudget, tubeVertexCount } = await import("./tube-mesh.js");
+  assert.equal(isTier0Slice({ role: "mask" }), true);
+  assert.equal(isTier0Slice({ role: "silk" }), true);
+  assert.equal(isTier0Slice({ role: "paste" }), true);
+  assert.equal(isTier0Slice({ role: "dielectric", skin: true }), true);
+  assert.equal(isTier0Slice({ role: "dielectric", skin: false }), false);
+  assert.equal(isTier0Slice({ role: "copper", outer: true }), true);
+  assert.equal(isTier0Slice({ role: "copper", outer: false }), false);
+
+  const prevUsage = globalThis.GPUBufferUsage;
+  globalThis.GPUBufferUsage = { STORAGE: 128, UNIFORM: 64, COPY_DST: 8, VERTEX: 32 };
+  try {
+    const renderer = Object.create(AnalyticRenderer.prototype);
+    renderer.device = {
+      createBuffer: (d) => ({ label: d.label, size: d.size, destroy() {} }),
+      createBindGroup: () => ({}),
+      queue: { writeBuffer() {} },
+    };
+    renderer.renderer = { netMaskBuffer: {}, innerCopperMode: "none", invalidate() {} };
+    renderer.geometry = {
+      entries: new Map(),
+      take: (k, u) => { const e = renderer.geometry.entries.get(k); if (e) { e.users += 1; return e.uploaded; } const v = u(); renderer.geometry.entries.set(k, { uploaded: v, users: 1 }); return v; },
+      release: (k) => { const e = renderer.geometry.entries.get(k); if (!e) return; e.users -= 1; if (!e.users) renderer.geometry.entries.delete(k); },
+      bytes: () => 64,
+    };
+    renderer.held = new Set();
+    renderer.emptyValues = { size: 4 };
+    renderer.valuesBuffer = renderer.emptyValues;
+    renderer.netsBuffer = { size: 4096 };
+    renderer.boardClip = { width: 100, height: 50 };
+    renderer.emptyEdges = { size: 28 };
+    renderer.emptyCuts = { size: 16 };
+    renderer.emptyField = { createView: () => ({}) };
+    renderer.emptyClip = { createView: () => ({}) };
+    renderer.palette = { size: 16 };
+    renderer.layout = {};
+    renderer.deferWalls = true;
+    renderer.deferBindGroups = false;
+    renderer.detailWalls = new Map();
+    renderer.detailSteps = new Map();
+    renderer.twins = new Map();
+    renderer.fieldCache = { bytes: () => 0, clear() {} };
+    renderer.hasInnerSlices = true;
+    renderer.innerLoaded = false;
+    renderer.innerPending = false;
+    renderer.outerLayerIds = new Set([0, 3]);
+    renderer.globals = () => ({});
+    const lowered = { shapes: new Uint32Array(0), subtractShapes: 0, fanVertices: new Float32Array(0), covers: new Uint32Array(6), batches: new Uint32Array(0), edgeWords: new Uint32Array(0), cutWords: new Uint32Array(0), regionEdges: 0, skirtEdges: 0 };
+    const outer = renderer.uploadSlice({ key: "outer", role: "copper", outer: true, layerId: 0, z: 0, zTop: 0.001, zBottom: 0, bounds: [0, 0, 1, 1], lowered: { ...lowered } });
+    renderer.slices = [outer];
+    assert.equal(renderer.innerNeeded({ showBoard: true, xray: false, compareMode: false }, new Set([0, 1, 3])), false);
+    assert.equal(renderer.innerNeeded({ showBoard: true, xray: false, compareMode: false }, new Set([1])), true);
+    assert.equal(renderer.innerNeeded({ showBoard: false, xray: false, compareMode: false }, new Set([0, 1, 3])), true);
+    assert.equal(renderer.innerNeeded({ showBoard: true, xray: true, compareMode: false }, new Set([0, 1, 3])), true);
+    assert.equal(renderer.attachInnerSlices([{ key: "inner", role: "copper", outer: false, layerId: 1, z: 0, zTop: 0.0005, zBottom: 0.0004, bounds: [0, 0, 1, 1], lowered: { ...lowered } }]), 1);
+    assert.equal(renderer.innerLoaded, true);
+    assert.equal(renderer.slices.length, 2);
+    assert.ok(renderer.gpuMemoryBytes() >= 4096 + 5000);
+    assert.equal(renderer.evictInnerSlices(), 1);
+    assert.equal(renderer.innerLoaded, false);
+    assert.equal(renderer.slices.length, 1);
+    assert.equal(renderer.slices[0].key, "outer");
+  } finally {
+    if (prevUsage === undefined) delete globalThis.GPUBufferUsage;
+    else globalThis.GPUBufferUsage = prevUsage;
+  }
+
+  // Tube vertex buffer cap shrinks rings and decimates interior samples under budget.
+  const samplesMm = new Float32Array(300 * 3);
+  for (let i = 0; i < 300; i += 1) samplesMm[i * 3] = i;
+  const big = [{ samplesMm, radiusMm: 1, ring: 24 }];
+  const fitted = fitTubesToVertexBudget(big, 4096, 48);
+  const verts = tubeVertexCount(fitted[0].samplesMm.length / 3, fitted[0].ring);
+  assert.ok(verts * 48 <= 4096, `expected <= 4096 bytes, got ${verts * 48}`);
+  assert.equal(fitted[0].samplesMm[0], 0);
+  assert.equal(fitted[0].samplesMm[fitted[0].samplesMm.length - 3], 299);
+});
+
+test("planWalls emits slabs and copper bands for every layer even when only skin dielectric is lowered", async () => {
+  const { planWalls } = await import("./analytic-pack.js");
+  const edges = new Float32Array([0, 0, 10, 0, 10, 0, 10, 10]);
+  const planned = [
+    { key: "d0", role: "dielectric", face: "top", zTop: 0.0008, zBottom: 0.0002, offsetLayers: [0, 1] },
+    { key: "d0", role: "dielectric", face: "bottom", zTop: 0.0008, zBottom: 0.0002, offsetLayers: [0, 1] },
+    { key: "d1", role: "dielectric", face: "top", zTop: -0.0002, zBottom: -0.0008, offsetLayers: [1, 2] },
+    { key: "c0", role: "copper", face: "top", layerId: 0, outer: true, bottom: false, zTop: 0.00085, zBottom: 0.0008 },
+    { key: "c1", role: "copper", face: "top", layerId: 1, outer: false, bottom: false, zTop: 0.00002, zBottom: -0.00002 },
+    { key: "c2", role: "copper", face: "top", layerId: 2, outer: true, bottom: true, zTop: -0.0008, zBottom: -0.00085 },
+  ];
+  const lowered = new Map([["d0", { contourEdges: edges }]]);
+  const walls = planWalls(planned, lowered, [], 0);
+  assert.equal(walls.count, (2 + 3) * 2);
+});
+
+test("bucketLoweredSlice marks prebucketed metadata across a2 encode/decode and lazyStoredPack defers open", async () => {
+  const { bucketLoweredSlice } = await import("./analytic-prepare.js");
+  const { decodeLowered, encodeLowered, loweredSliceKey, tier0Key } = await import("./analytic-lower-cache.js");
+  const { lazyStoredPack } = await import("./analytic-lower-client.js");
+  assert.ok(loweredSliceKey("ck", "wk", 1000, "cu").startsWith("analytic-lowered-a2/"));
+  assert.ok(tier0Key("ck", "wk", 1000).endsWith("/.tier0"));
+  const slice = {
+    shapes: new Uint32Array(0),
+    subtractShapes: 0,
+    fanVertices: new Float32Array(0),
+    covers: new Uint32Array(6),
+    batches: new Uint32Array(0),
+    contourEdges: new Float32Array(0),
+    contourEdgeOperations: new Uint32Array(0),
+  };
+  const bucketed = bucketLoweredSlice(slice, true);
+  const roundTripped = decodeLowered(encodeLowered(bucketed));
+  assert.equal(roundTripped.prebucketed, true);
+  assert.equal(roundTripped.edgesRemapped, true);
+  const clipRt = decodeLowered(encodeLowered({ data: new Uint8Array([0, 1, 1, 0]), width: 2, height: 2, originMm: [0, 0], pitchMm: 0.5, dilated: true }));
+  assert.deepEqual([...clipRt.data], [0, 1, 1, 0]);
+  assert.equal(clipRt.dilated, true);
+  let opened = 0;
+  const pack = lazyStoredPack(
+    { header: { stack: {} }, barrelFloats: new Float32Array(0), barrelWords: new Uint32Array(0), barrelSkipped: 0, netIndices: new Uint32Array(0) },
+    async () => { opened += 1; return { binding: async (i) => ({ op: i }), free() {} }; },
+  );
+  await pack.barrels();
+  await pack.netIndices();
+  assert.equal(opened, 0);
+  assert.deepEqual(await pack.binding(7), { op: 7 });
+  assert.equal(opened, 1);
+});
+
+test("quiet X-ray skips Tier 1 inner slices, conformal mask gates bare copper walls, and prepareStepOpenings prebuckets", async () => {
+  const fs = await import("node:fs");
+  const { prepareStepOpenings } = await import("./analytic-prepare.js");
+  const { decodeLowered, encodeLowered } = await import("./analytic-lower-cache.js");
+  const step = prepareStepOpenings(
+    { shapes: new Uint32Array(0), subtractShapes: 0, contourEdges: new Float32Array(0), contourEdgeOperations: new Uint32Array(0), outlineEdges: new Float32Array(0), outlineShapes: new Uint32Array(0) },
+    { shapes: new Uint32Array(0), subtractShapes: 0 },
+  );
+  assert.equal(step.edgesRemapped, true);
+  assert.equal(decodeLowered(encodeLowered(step)).edgesRemapped, true);
+
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  renderer.hasInnerSlices = true;
+  renderer.innerLoaded = false;
+  renderer.separated = false;
+  renderer.renderer = { innerCopperMode: "none", canvas: { width: 1000, height: 1000, clientHeight: 1000 } };
+  assert.equal(renderer.innerNeeded({ xray: true, quiet: true }), false);
+  assert.equal(renderer.innerNeeded({ xray: true, quiet: false }), true);
+
+  const copper = { role: "copper", mark: true, faceDown: false, layerId: 0, z: 0, zBottom: 0, zTop: 0.001, wallsLoaded: false, regionEdges: 1, skirtEdges: 0, bindGroup: {} };
+  const mask = { role: "mask", faceDown: false };
+  const entry = { foot: {}, copper, stepLoaded: false, stepPending: false };
+  renderer.slices = [copper, mask];
+  renderer.twins = new Map([[mask, entry]]);
+  renderer.context = { showBoard: true, assemblyOpacity: 1, xray: false, interactive: false };
+  renderer.stencil = false;
+  renderer.wallPixels = () => 10;
+  let requestedStep = 0;
+  let loadedWalls = 0;
+  let drew = 0;
+  renderer.ensureMaskStep = () => { requestedStep += 1; return false; };
+  renderer.ensureSliceWalls = () => { loadedWalls += 1; copper.wallsLoaded = true; return true; };
+  const pass = { setBindGroup() {}, setStencilReference() {}, setPipeline() {}, draw() { drew += 1; } };
+  renderer.encodeSlabWalls(pass, { regionWall: {}, skirt: {} }, copper, null);
+  assert.equal(requestedStep, 1, "requests conformal step off-thread first");
+  assert.equal(loadedWalls, 0, "does not upload bare copper walls before mask step is ready");
+  assert.equal(drew, 0, "does not draw uncoated bare copper walls");
+  entry.stepLoaded = true;
+  renderer.encodeSlabWalls(pass, { regionWall: {}, skirt: {} }, copper, null);
+  assert.equal(loadedWalls, 1, "uploads copper walls once conformal step is ready");
+  assert.equal(drew, 1, "draws copper walls once conformal step is ready");
+
+  const mainSource = fs.readFileSync(new URL("./main.js", import.meta.url), "utf8");
+  const showNetBody = mainSource.slice(mainSource.indexOf("function showNetLayers()"), mainSource.indexOf("function showNetLayers()") + 600);
+  assert.doesNotMatch(showNetBody, /\bpreset\b/, "showNetLayers must not reference undefined preset");
+
+  // evictDetailBuffers must destroy and clear onTopTwins so stale bindGroups never reference freed edge buffers.
+  let released = 0;
+  let twinDestroyed = 0;
+  let invalidated = 0;
+  const lowered = {};
+  const edgeTag = { kind: "edges", source: lowered };
+  const evictSlice = { key: "cu", lowered, wallsLoaded: true, edges: {}, cuts: {} };
+  renderer.slices = [evictSlice];
+  renderer.twins = new Map();
+  renderer.held = new Set([edgeTag]);
+  renderer.geometry = { release() { released += 1; } };
+  renderer._edgeTag = () => edgeTag;
+  renderer.emptyEdges = {};
+  renderer.emptyCuts = {};
+  renderer.bindGroup = () => ({});
+  renderer.detailWalls = new Map([[lowered, {}]]);
+  renderer.detailSteps = new Map();
+  renderer.onTopTwins = new Map([[evictSlice, { uniform: { destroy() { twinDestroyed += 1; } } }]]);
+  renderer.renderer = { invalidate() { invalidated += 1; } };
+  assert.equal(renderer.evictDetailBuffers(), 1);
+  assert.equal(released, 1);
+  assert.equal(twinDestroyed, 1);
+  assert.equal(renderer.onTopTwins, null);
+  assert.equal(invalidated, 1);
+});
+
+
 test("the visible copper layers reach the barrels as a bit per conductor", () => {
   // Conductors in the stack's order, their layer ids in none; one is not drawn.
   assert.equal(conductorMask([4, 6, null, 14], new Set([4, 14])), 0b1001);
@@ -760,4 +1027,95 @@ test("a mask over hidden copper draws flat at rest, as it does in motion", () =>
   renderer.encodeBlended(pass, null, new Set([2]), {});
   renderer.encodeBlended(pass, null, new Set([1, 2]), { interactive: true });
   assert.deepEqual(drawn, ["relief", "flat", "flat"]);
+});
+
+test("a net's layers are unknown until the inner copper is in, never only the outer ones", () => {
+  const land = (operation, x) => { const words = new Float32Array(32); new Uint32Array(words.buffer)[1] = operation; words[8] = x; return words; };
+  const copper = (layerId, operation, x) => ({ role: "copper", layerId, lowered: { shapes: land(operation, x), covers: new Uint32Array(0), batches: null } });
+  let asked = 0;
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  Object.assign(renderer, { layerIndex: null, hasInnerSlices: true, innerLoaded: false, slices: [copper(0, 1, 5)], operationNets: new Uint32Array([0, 7]), holeCentres: new Set(["5000,0"]), ensureInnerSlices: () => { asked += 1; } });
+  assert.equal(renderer.netLayers(7).size, 0);
+  assert.equal(asked, 1);
+  renderer.innerLoaded = true;
+  renderer.slices = [copper(0, 1, 5), copper(3, 1, 9)];
+  assert.deepEqual([...renderer.netLayers(7)], [3]);
+  // Dropped to save memory, its layers are still known.
+  renderer.innerLoaded = false;
+  assert.deepEqual([...renderer.netLayers(7)], [3]);
+});
+
+/** A renderer with its outer copper resident; `arrive()` delivers the inner copper it asked for. */
+function lazyBoard() {
+  globalThis.GPUBufferUsage ??= { STORAGE: 128, UNIFORM: 64, COPY_DST: 8, VERTEX: 32 };
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  const buffer = (size = 4) => ({ size, destroy() {} });
+  const lowered = () => ({ shapes: new Uint32Array(0), subtractShapes: 0, fanVertices: new Float32Array(0), covers: new Uint32Array(6), batches: new Uint32Array(0) });
+  const slice = (key, layerId, outer) => ({ key, role: "copper", outer, layerId, z: 0, bounds: [0, 0, 1, 1], lowered: lowered() });
+  const board = { renderer, asked: 0, arrive: null };
+  Object.assign(renderer, {
+    device: { createBuffer: (d) => buffer(d.size) }, renderer: { invalidate() {}, innerCopperMode: "none" },
+    buffer: (data) => buffer(data.byteLength), hold: (key, make) => make(), geometry: { release() {} }, held: new Set(), detailWalls: new Map(),
+    emptyEdges: buffer(), emptyCuts: buffer(), emptyValues: buffer(), deferWalls: true,
+    // The field a slice's bind group reads is the one it had when the group was made.
+    bindGroup: (item) => ({ field: item.field }),
+    rebind() { for (const item of this.slices) item.bindGroup = this.bindGroup(item); },
+    fieldCache: new FieldTextureCache(1e6), fieldTexture: () => buffer(), refreshPairedSlabs() {},
+    hasInnerSlices: true, innerLoaded: false, innerPending: false, outerLayerIds: new Set([1]),
+    onRequestInnerSlices: () => { board.asked += 1; return new Promise((resolve) => { board.arrive = async () => { resolve([slice("in1", 2, false)]); await null; await null; }; }); },
+  });
+  renderer.valuesBuffer = renderer.emptyValues;
+  renderer.slices = [renderer.uploadSlice(slice("front", 1, true))];
+  board.fields = () => renderer.slices.map((item) => [item.key, item.field?.values[0] ?? null, item.bindGroup.field === item.field]);
+  return board;
+}
+const rasterOf = (value) => ({ originMm: [0, 0], pitchMm: 1, width: 1, height: 1, values: new Float32Array([value]) });
+const rastersOf = (value) => new Map([["front", rasterOf(value)], ["in1", rasterOf(value + 1)]]);
+
+test("a field colours inner copper that arrives after it, and again after an eviction", async () => {
+  const board = lazyBoard();
+  board.renderer.setFieldRasters(rastersOf(1), [0, 5]);
+  assert.equal(board.asked, 1, "a field on inner copper asks for it");
+  // Another quantity before the copper is in: the later one shows.
+  board.renderer.setFieldRasters(rastersOf(3), [0, 5]);
+  await board.arrive();
+  assert.deepEqual(board.fields(), [["front", 3, true], ["in1", 4, true]]);
+  board.renderer.evictInnerSlices();
+  board.renderer.ensureInnerSlices();
+  await board.arrive();
+  assert.deepEqual(board.fields(), [["front", 3, true], ["in1", 4, true]]);
+});
+
+test("a field set after the inner copper colours it, and a cleared one does not come back", async () => {
+  const board = lazyBoard();
+  board.renderer.ensureInnerSlices();
+  await board.arrive();
+  board.renderer.setFieldRasters(rastersOf(1), [0, 5]);
+  assert.deepEqual(board.fields(), [["front", 1, true], ["in1", 2, true]]);
+  // A field without the inner layer leaves it plain.
+  board.renderer.setFieldRasters(new Map([["front", rasterOf(7)]]), [0, 5]);
+  assert.deepEqual(board.fields(), [["front", 7, true], ["in1", null, true]]);
+  board.renderer.clearOverlay();
+  board.renderer.evictInnerSlices();
+  board.renderer.ensureInnerSlices();
+  await board.arrive();
+  assert.deepEqual(board.fields(), [["front", null, true], ["in1", null, true]]);
+});
+
+test("a mask step in view counts as used, so a still view keeps it; one too small to draw does not", () => {
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  const slice = { shapeCount: 0, subtractShapes: 0, batches: [], regionEdges: 0, skirtEdges: 0, zTop: 1, zBottom: 0 };
+  const [mask, low, foot] = [{ ...slice }, { ...slice }, { ...slice }];
+  let pixels = 10;
+  Object.assign(renderer, {
+    context: {}, twins: new Map([[mask, { foot, stepLoaded: true }]]), activeSet: () => ({ color: {} }),
+    writeSlice() {}, wallMinPixels: () => 1, wallPixels: () => pixels, lastWallUseAt: 0,
+  });
+  const pass = { setPipeline() {}, setStencilReference() {}, setBindGroup() {}, draw() {} };
+  renderer.encodeConformalIn(pass, mask, { low, foot }, [], null, () => null);
+  assert.ok(renderer.lastWallUseAt > 0);
+  renderer.lastWallUseAt = 0;
+  pixels = 0.1;
+  renderer.encodeConformalIn(pass, mask, { low, foot }, [], null, () => null);
+  assert.equal(renderer.lastWallUseAt, 0);
 });

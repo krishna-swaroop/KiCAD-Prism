@@ -81,6 +81,7 @@ class CatalogComponentQueries:
         workflow_stage: str | None = None,
         validation_status: str | None = None,
         category: str | None = None,
+        kind: str | None = "part",
         include_inactive: bool = False,
         page: int = 1,
         page_size: int = 50,
@@ -99,6 +100,9 @@ class CatalogComponentQueries:
 
         if not include_inactive:
             filters.append("c.is_active = 1")
+        if kind:
+            filters.append("c.kind = %s")
+            params.append(kind)
         if source:
             filters.append("c.source = %s")
             params.append(source)
@@ -467,7 +471,7 @@ class CatalogComponentQueries:
             SELECT rr.category AS name, COUNT(1) AS count
             FROM components c
             JOIN component_revisions rr ON rr.id = c.released_revision_id
-            WHERE c.is_active = 1 AND c.released_revision_id <> '' AND rr.release_status = 'released'
+            WHERE c.is_active = 1 AND c.kind = 'part' AND c.released_revision_id <> '' AND rr.release_status = 'released'
             GROUP BY rr.category
             ORDER BY rr.category
             """
@@ -483,7 +487,7 @@ class CatalogComponentQueries:
             SELECT cr.release_status AS workflow_stage, COUNT(1) AS count
             FROM components c
             JOIN component_revisions cr ON cr.id = c.current_revision_id
-            WHERE c.is_active = 1
+            WHERE c.is_active = 1 AND c.kind = 'part'
             GROUP BY cr.release_status
             """
         ).fetchall()
@@ -512,7 +516,7 @@ class CatalogComponentQueries:
                 SUM(CASE WHEN cr.release_status = 'qa_review' THEN 1 ELSE 0 END) AS qa_review,
                 SUM(CASE WHEN cr.release_status = 'done' THEN 1 ELSE 0 END) AS done,
                 SUM(
-                    CASE WHEN
+                    CASE WHEN c.kind = 'part' AND (
                         NOT {symbol_exists}
                         OR NOT {footprint_exists}
                         OR EXISTS (
@@ -531,7 +535,7 @@ class CatalogComponentQueries:
                                            validation_run.created_at DESC
                                   LIMIT 1
                               ), 'not_run') = 'failed'
-                        )
+                        ))
                     THEN 1 ELSE 0 END
                 ) AS blocked
             FROM components c

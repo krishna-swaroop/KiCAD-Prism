@@ -79,6 +79,27 @@ class CatalogRevisionComparison:
         })
         return sorted(previews.values(), key=lambda row: (str(row["kind"]), str(row["asset_id"]), str(row["created_at"]), str(row["id"])))
 
+    def _device_fields(self, conn: Any, revision: dict[str, Any]) -> dict[str, str]:
+        """A device's 3D model and the record of each connector, as a reviewer reads them."""
+        def spoken(vector: Any) -> str:
+            return " ".join(f"{v:g}" for v in vector)
+
+        assets = self._revision_kernel.load_assets_for_revision(conn, str(revision["id"]))
+        said = {"device:3D model": ", ".join(f"{a['target_name']} ({str(a['sha256'])[:8]})" for a in assets
+                                             if str(a["asset_type"]) == "3dmodel")}
+        for c in json_loads(revision.get("interface_json"), {}).get("connectors") or []:
+            at = c.get("at")
+            said |= {
+                f"device:{c['name']} part": c["part"],
+                f"device:{c['name']} mating parts": ", ".join(c["matingParts"]),
+                f"device:{c['name']} contacts": ", ".join(c["contacts"]),
+                f"device:{c['name']} backshell": c["backshell"],
+                f"device:{c['name']} place": f"{spoken(at['pointMm'])} mm, facing {spoken(at['normal'])}" + (
+                    f", pin 1 {spoken(at['key'])}" if at.get("key") else "") if at else "",
+                f"device:{c['name']} pins": ", ".join(" ".join(filter(None, (p["number"], p["name"]))) for p in c["pins"]),
+            }
+        return said
+
     def compare_component_revisions(
         self,
         conn: Any,
@@ -101,6 +122,9 @@ class CatalogRevisionComparison:
         for field in sorted(set(before_extra) | set(after_extra)):
             before_metadata[f"field:{field}"] = str(before_extra.get(field) or "")
             after_metadata[f"field:{field}"] = str(after_extra.get(field) or "")
+        if str(component["kind"]) == "device":
+            before_metadata |= self._device_fields(conn, before)
+            after_metadata |= self._device_fields(conn, after)
         metadata_changes = []
         for field in sorted(set(before_metadata) | set(after_metadata)):
             old_value = before_metadata.get(field, "")

@@ -203,6 +203,21 @@ export function normalizeOccurrences(list) {
 }
 
 /**
+ * What setting these occurrences changes from what `was` has: "none", "moved" (only matrices, so draws recorded
+ * for them still hold), or "all".
+ */
+export function occurrenceChange(was, matrices, keys, hiddenLayers, explode) {
+  const same = (a, b) => a === b || (a?.length === b?.length && a?.every((value, i) => value === b[i]));
+  const alike = keys.length > 0 && same(was.occurrenceKeys, keys)
+    && hiddenLayers.every((layers, i) => same(was.occurrenceHiddenLayers?.[i], layers))
+    && explode.every((offsets, i) => same(was.occurrenceExplode?.[i], offsets));
+  if (!alike) return "all";
+  if (matrices.every((matrix, i) => same(was.occurrenceMatrices[i], matrix))) return "none";
+  // One board in its own place draws by the path without occurrences.
+  return !was.identityOnly && !(matrices.length === 1 && isIdentity(matrices[0])) ? "moved" : "all";
+}
+
+/**
  * Project a runtime point through a clip matrix into a viewport rectangle
  * ({ x, y, width, height }, y down). Null behind the camera or outside clip depth.
  */

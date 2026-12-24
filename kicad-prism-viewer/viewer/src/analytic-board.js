@@ -6,6 +6,7 @@ import {
   composeFieldRasters,
   DEFAULT_TOLERANCE_NM,
   gridFieldRasters,
+  isTier0Slice,
   denseOperationValues,
   openAnalyticPack,
   operationCount,
@@ -16,9 +17,9 @@ import {
   valueRange,
 } from "./analytic-pack.js";
 import { lowerSlicesInWorkers, sliceWeights } from "./analytic-lower-client.js";
-import { BOARD_RECORD_KEY, boardRecord, decodeLowered, loweredSliceKey, markLoweringCached, readLowered, writeLowered } from "./analytic-lower-cache.js";
+import { BOARD_RECORD_KEY, CLIP_RECORD_KEY, boardRecord, decodeLowered, loweredSliceKey, markLoweringCached, markTier0Cached, readLowered, writeLowered } from "./analytic-lower-cache.js";
 import { rasterizeBoardClip } from "./analytic-clip.js";
-import { maskSteps, stepKey } from "./analytic-prepare.js";
+import { maskSteps, prepareStepOpenings, stepKey } from "./analytic-prepare.js";
 import { ANALYTIC_OPERATION_FEATURES } from "./analytic-scene.js";
 import { AnalyticRenderer } from "./analytic-renderer.js";
 import { holeCentres } from "./net-layers.js";
@@ -70,7 +71,8 @@ export function copperPlane(entries, layerId, bottom = false) {
 // still current: lowering is asynchronous, and attaching a stale board would destroy the current one.
 export async function attachAnalyticPack({
   renderer, layers, colorFor, bytes, wasm, toleranceNm, nets = [], features = [], boardZOffsetMm = 0,
-  pack: openPack = null, cache = null, pool = null, netIds: knownNetIds = null,
+  pack: openPack = null, cache = null, pool = null, globalPool = null, packKey = "", ensureBytes = null, cachedClip = null,
+  netIds: knownNetIds = null, copyOf = null,
 }) {
   // Milliseconds per phase, reported in the stats: where a large board's load goes.
   const timings = {};
@@ -80,22 +82,32 @@ export async function attachAnalyticPack({
     timings[name] = Math.round(now - mark);
     mark = now;
   };
+  let packBytes = bytes || null;
+  const loadPackBytes = async () => {
+    if (packBytes) return packBytes;
+    if (ensureBytes) packBytes = await ensureBytes();
+    return packBytes;
+  };
   // The caller may have opened the pack already (`pack`): in the bundle viewer it is
-  // the pool's host worker's (`hostedPack`), and this thread never opens it.
-  const pack = openPack || await openAnalyticPack(bytes, { wasm });
+  // either cached (`lazyStoredPack`) or hosted by the shared pool (`globalHostedPack`).
+  const pack = openPack || await openAnalyticPack(await loadPackBytes(), { wasm });
   // Whatever no worker gave is lowered on this thread, from a pack opened here only then.
   let local = pack.lowerSlice ? pack : null;
-  const localPack = async () => (local ??= await openAnalyticPack(bytes, { wasm }));
+  const localPack = async () => (local ??= await openAnalyticPack(await loadPackBytes(), { wasm }));
   lap("open");
   const zOffset = copperZOffset(renderer.entries, layers, boardZOffsetMm);
   const { planned, unmatched } = planBoardSlices(pack.header, layers, zOffset);
+  planned.forEach((slice, index) => { slice.planIndex = index; });
+  const tier0Planned = planned.filter(isTier0Slice);
+  const tier1Planned = planned.filter((slice) => !isTier0Slice(slice));
   const byId = new Map(layers.map((layer) => [Number(layer.id), layer]));
   const started = performance.now();
   // The WASM lowering runs in a worker so a large board does not freeze the page;
   // whatever the worker cannot give is lowered here, as before.
-  const keys = [...new Set(planned.map((slice) => slice.key))];
+  const keys = [...new Set(tier0Planned.map((slice) => slice.key))];
   const tolerance = toleranceNm ?? DEFAULT_TOLERANCE_NM;
-  const lowered = new Map();
+  // A copy of a board already drawn takes what was prepared for that one.
+  const lowered = copyOf?.lowered || new Map();
   const cacheIdentity = cache ? { cacheKey: cache.cacheKey, wasmKey: analyticWasmKey(), toleranceNm: tolerance } : null;
   if (cacheIdentity) {
     const pending = keys.filter((key) => !lowered.has(key));
@@ -116,9 +128,12 @@ export async function attachAnalyticPack({
       },
     }
     : null;
+  const edgeKeys = new Set(tier0Planned.filter((slice) => slice.role === undefined || slice.role === "copper").map((slice) => slice.key));
+  const wasmUrl = wasm ?? analyticWasmUrl();
   const fromWorkers = !missing.length ? new Map()
-    : pool ? await pool.lower(missing, tolerance, weights, store)
-    : await lowerSlicesInWorkers(bytes, missing, tolerance, wasm ?? analyticWasmUrl(), { weights });
+    : globalPool ? await globalPool.lower(packKey || cacheIdentity?.cacheKey || "", await loadPackBytes(), wasmUrl, missing, tolerance, weights, store, edgeKeys)
+    : pool ? await pool.lower(missing, tolerance, weights, store, edgeKeys)
+    : await lowerSlicesInWorkers(await loadPackBytes(), missing, tolerance, wasmUrl, { weights, edgeKeys });
   timings.lowerIn = !missing.length ? "none" : fromWorkers ? "workers" : "main";
   // Workers send each slice's cache bytes: views over them draw, and the same bytes are stored.
   const fresh = new Map();
@@ -127,16 +142,18 @@ export async function attachAnalyticPack({
     fresh.set(key, sent || (await localPack()).lowerSlice(key, toleranceNm));
     lowered.set(key, sent ? decodeLowered(sent) : fresh.get(key));
   }
-  const slices = planned.map((slice) => ({
+  const slices = tier0Planned.map((slice) => ({
     ...slice,
     color: slice.role === "copper" ? colorFor(byId.get(slice.layerId)) : slice.color || [1, 1, 1, 1],
     lowered: lowered.get(slice.key),
   }));
-  // The conformal masks' steps, planned in the workers and cached with the slices.
+  // The conformal masks' steps, planned lazily when zoomed in (avoiding >100 MB VRAM at overview).
+  const deferWalls = true;
   const steps = maskSteps(slices);
   const stepKeys = steps.map(([mask, copper]) => stepKey(mask, copper));
-  const storedSteps = cacheIdentity ? await readLowered(cache.store, cacheIdentity, stepKeys) : new Map();
-  const unplanned = steps.filter((_, index) => !storedSteps.has(stepKeys[index]));
+  const storedSteps = new Map(copyOf?.steps);
+  if (cacheIdentity && !deferWalls) for (const [key, value] of await readLowered(cache.store, cacheIdentity, stepKeys.filter((key) => !storedSteps.has(key)))) storedSteps.set(key, value);
+  const unplanned = deferWalls ? [] : steps.filter((_, index) => !storedSteps.has(stepKeys[index]));
   const fromPool = unplanned.length && pool
     ? await pool.steps(unplanned.map(([mask, copper]) => [copper.lowered, mask.lowered]), store, unplanned.map(([mask, copper]) => stepKey(mask, copper)))
     : [];
@@ -146,7 +163,7 @@ export async function attachAnalyticPack({
     const sent = freshSteps.get(stepKeys[index]);
     mask.step = storedSteps.get(stepKeys[index]) || (sent && decodeLowered(sent)) || null;
   });
-  timings.steps = `${storedSteps.size} cached, ${freshSteps.size} in workers, ${steps.length - storedSteps.size - freshSteps.size} here`;
+  timings.steps = deferWalls ? "deferred" : `${storedSteps.size} cached, ${freshSteps.size} in workers, ${steps.length - storedSteps.size - freshSteps.size} here`;
   // With a store the workers cache what they lowered and planned; this thread, what it lowered itself.
   const fromWorker = (key) => Boolean(fromWorkers?.get(key)) || freshSteps.has(key);
   const toWrite = new Map([...fresh, ...freshSteps].filter(([key]) => !(store && fromWorker(key))));
@@ -155,16 +172,140 @@ export async function attachAnalyticPack({
   lap("lower");
   // Compiled off the frame since boot (main.js); a no-op once they are cached.
   await AnalyticRenderer.prewarm(renderer);
+  const sharedSteps = copyOf?.steps || new Map();
   const analytic = new AnalyticRenderer(renderer);
-  analytic.setSlices(slices);
+  analytic.deferBindGroups = true;
+  analytic.deferWalls = deferWalls;
+  analytic.planned = planned;
+  analytic.hasInnerSlices = tier1Planned.length > 0;
+  analytic.innerLoaded = tier1Planned.length === 0;
+  analytic.outerLayerIds = new Set(tier0Planned.filter((slice) => slice.role === undefined || slice.role === "copper").map((slice) => slice.layerId));
+  analytic.onRequestStep = async (mask, copper) => {
+    const key = stepKey(mask, copper);
+    const known = sharedSteps.get(key);
+    if (known) return known;
+    if (cacheIdentity) {
+      const hit = (await readLowered(cache.store, cacheIdentity, [key])).get(key);
+      if (hit) {
+        sharedSteps.set(key, hit);
+        return hit;
+      }
+    }
+    let plannedStep = null;
+    if (globalPool) {
+      try {
+        const fields = (loweredSlice, names) => Object.fromEntries(names.map((name) => [name, ArrayBuffer.isView(loweredSlice[name]) ? loweredSlice[name].slice() : loweredSlice[name]]));
+        const copperFields = ["shapes", "subtractShapes", "contourEdges", "contourEdgeOperations", "outlineEdges", "outlineShapes"];
+        const res = await globalPool.ask(packKey || cacheIdentity?.cacheKey || "", null, wasmUrl, "step", {
+          key,
+          store: null,
+          copper: fields(copper.lowered, copperFields),
+          mask: fields(mask.lowered, ["shapes", "subtractShapes"]),
+        });
+        if (res?.step) {
+          plannedStep = decodeLowered(res.step);
+          if (cacheIdentity) void writeLowered(cache.store, cacheIdentity, new Map([[key, res.step]]));
+        }
+      } catch {
+        plannedStep = null;
+      }
+    } else if (pool?.members?.length) {
+      try {
+        const [sent] = await pool.steps([[copper.lowered, mask.lowered]], null, [key]);
+        if (sent) {
+          plannedStep = decodeLowered(sent);
+          if (cacheIdentity) void writeLowered(cache.store, cacheIdentity, new Map([[key, sent]]));
+        }
+      } catch {
+        plannedStep = null;
+      }
+    }
+    if (!plannedStep) {
+      plannedStep = prepareStepOpenings(copper.lowered, mask.lowered);
+      if (cacheIdentity) void writeLowered(cache.store, cacheIdentity, new Map([[key, plannedStep]]));
+    }
+    sharedSteps.set(key, plannedStep);
+    return plannedStep;
+  };
+  let innerPromise = null;
+  const loadInner = copyOf?.loadInner || (() => {
+    if (innerPromise) return innerPromise;
+    innerPromise = (async () => {
+      const innerKeys = [...new Set(tier1Planned.map((slice) => slice.key))];
+      const needRead = innerKeys.filter((key) => !lowered.has(key));
+      if (cacheIdentity && needRead.length) {
+        for (const [key, value] of await readLowered(cache.store, cacheIdentity, needRead)) lowered.set(key, value);
+      }
+      const needLower = innerKeys.filter((key) => !lowered.has(key));
+      if (needLower.length) {
+        const innerEdgeKeys = new Set(tier1Planned.filter((slice) => slice.role === undefined || slice.role === "copper").map((slice) => slice.key));
+        const innerBytes = await loadPackBytes();
+        const workerOut = globalPool && innerBytes
+          ? await globalPool.lower(packKey || cacheIdentity?.cacheKey || "", innerBytes, wasmUrl, needLower, tolerance, weights, store, innerEdgeKeys)
+          : pool?.members?.length
+            ? await pool.lower(needLower, tolerance, weights, store, innerEdgeKeys)
+            : (innerBytes ? await lowerSlicesInWorkers(innerBytes, needLower, tolerance, wasmUrl, { weights, edgeKeys: innerEdgeKeys }) : null);
+        const freshInner = new Map();
+        for (const key of needLower) {
+          const sent = workerOut?.get(key);
+          if (sent) {
+            freshInner.set(key, sent);
+            lowered.set(key, decodeLowered(sent));
+          } else if (innerBytes) {
+            const opened = await openAnalyticPack(innerBytes, { wasm });
+            try {
+              const raw = opened.lowerSlice(key, toleranceNm);
+              freshInner.set(key, raw);
+              lowered.set(key, raw);
+            } finally {
+              opened.free();
+            }
+          }
+        }
+        const innerToWrite = new Map([...freshInner].filter(([key]) => !(store && workerOut?.get(key))));
+        if (cacheIdentity && innerToWrite.size) {
+          await writeLowered(cache.store, cacheIdentity, innerToWrite);
+        }
+      }
+      const built = tier1Planned.filter((slice) => lowered.has(slice.key)).map((slice) => ({
+        ...slice,
+        color: slice.role === "copper" ? colorFor(byId.get(slice.layerId)) : slice.color || [1, 1, 1, 1],
+        lowered: lowered.get(slice.key),
+      }));
+      return { slices: built, walls: planWalls(planned, lowered, layers, zOffset) };
+    })().finally(() => { innerPromise = null; });
+    return innerPromise;
+  });
+  analytic.onRequestInnerSlices = tier1Planned.length ? loadInner : null;
+  await analytic.setSlicesSliced(slices, 8);
   lap("slices");
   // Barrels and drill walls from the pack's holes replace the bundle's mesh barrels.
   // Castellated holes are cut by the board's outline (any dielectric's).
   const outline = slices.find((slice) => slice.role === "dielectric" && slice.lowered?.contourEdges?.length)?.lowered.contourEdges;
-  // The board clip, from the same outline (V2a; analytic-clip.js).
-  const clipMask = rasterizeBoardClip(outline);
+  // The board clip, pre-rasterized and pre-dilated in a worker and cached in OPFS.
+  let clipMask = cachedClip || copyOf?.clipMask || null;
+  let wroteClip = Promise.resolve();
+  if (!clipMask && outline?.length) {
+    if (cacheIdentity) {
+      clipMask = (await readLowered(cache.store, cacheIdentity, [CLIP_RECORD_KEY])).get(CLIP_RECORD_KEY) || null;
+    }
+    if (!clipMask) {
+      if (globalPool) {
+        try {
+          clipMask = (await globalPool.ask(packKey || cacheIdentity?.cacheKey || "", null, wasmUrl, "clip", { outline })).clip;
+        } catch {
+          clipMask = null;
+        }
+      }
+      if (!clipMask) clipMask = rasterizeBoardClip(outline);
+      if (clipMask && cacheIdentity) {
+        wroteClip = writeLowered(cache.store, cacheIdentity, new Map([[CLIP_RECORD_KEY, clipMask]]));
+      }
+    }
+  }
   const barrels = await pack.barrels();
-  analytic.setBarrels(planBarrels(pack.header, barrels, slices, outline));
+  // Pass all planned slices (Tier 0 + Tier 1) so blind/buried/through barrels stay exact.
+  analytic.setBarrels(planBarrels(pack.header, barrels, planned, outline));
   analytic.holeCentres = holeCentres(barrels.floats, BARREL_FLOATS);
   analytic.setBoardClipMask(clipMask);
   lap("barrels");
@@ -172,22 +313,26 @@ export async function attachAnalyticPack({
   const barrelOperations = new Set();
   for (let index = 0; index < barrels.words.length; index += BARREL_WORDS) barrelOperations.add(barrels.words[index]);
   analytic.edgePlated = Boolean(pack.header.stack?.edge_plating);
-  analytic.setWalls(planWalls(slices, lowered, layers, zOffset));
+  analytic.setWalls(planWalls(planned, lowered, layers, zOffset));
   lap("walls");
   // Net glow and isolation read each operation's viewer net.
   // Per pack, not per slice: a later phase passes the first one's.
   const netIndices = knownNetIds ? null : await pack.netIndices?.();
   const netIds = knownNetIds || operationNetIds(netIndices ? { header: pack.header, netIndices: () => netIndices } : pack, nets);
   analytic.setOperationNets(netIds);
+  analytic.deferBindGroups = false;
+  analytic.rebind();
   lap("nets");
-  // With the board's record, every slice and step stored: say so, for the next open.
+  // With the board's record, every Tier 0 slice and clip stored: mark `.tier0` for pack-less reloads.
   let cacheWrites = Promise.resolve();
-  if (cacheIdentity) {
+  if (cacheIdentity && !copyOf) {
     const record = netIndices ? writeLowered(cache.store, cacheIdentity, new Map([[BOARD_RECORD_KEY, boardRecord(pack.header, barrels, netIndices)]])) : Promise.resolve();
-    // Complete only once every slice and step the workers made is adopted.
     const workerKeys = store ? [...fresh.keys(), ...freshSteps.keys()].filter(fromWorker) : [];
-    cacheWrites = Promise.all([written, record, ...(store?.writes || [])]).then(() => {
-      if (workerKeys.every((key) => adopted.has(key))) return markLoweringCached(cache.store, cacheIdentity);
+    const tier0Ok = workerKeys.every((key) => adopted.has(key));
+    const allComplete = tier1Planned.length === 0 || tier1Planned.every((slice) => lowered.has(slice.key));
+    cacheWrites = Promise.all([written, record, wroteClip, ...(store?.writes || [])]).then(async () => {
+      if (tier0Ok && netIndices) await markTier0Cached(cache.store, cacheIdentity);
+      if (allComplete && tier0Ok) return markLoweringCached(cache.store, cacheIdentity);
       return undefined;
     });
   }
@@ -199,8 +344,23 @@ export async function attachAnalyticPack({
   }
   lap("features");
   if (local && local !== pack) local.free();
+  steps.forEach(([mask], index) => {
+    if (mask.step) sharedSteps.set(stepKeys[index], mask.step);
+  });
   // `cacheWrites` settles once the cache holds this board (the workers' writes included).
-  return { cacheWrites, pack, analytic, unmatched, lowerMs, timings, zOffset, operations: operationCount(pack.header), overlay: null, netIds, featuresBySource, barrelOperations, lowered };
+  return { cacheWrites, pack, analytic, unmatched, lowerMs, timings, zOffset, operations: operationCount(pack.header), overlay: null, netIds, featuresBySource, barrelOperations, lowered, loadInner, clipMask, steps: sharedSteps };
+}
+
+function cachedBinding(state, operationIndex) {
+  const cache = (state.bindingCache ||= new Map());
+  if (!cache.has(operationIndex)) {
+    const pending = Promise.resolve().then(() => state.pack.binding(operationIndex)).catch((error) => {
+      cache.delete(operationIndex);
+      throw error;
+    });
+    cache.set(operationIndex, pending);
+  }
+  return cache.get(operationIndex);
 }
 
 /**
@@ -208,7 +368,7 @@ export async function attachAnalyticPack({
  * preferring one on the operation's net), or 0: what a click on it selects.
  */
 export async function analyticFeatureId(state, operationIndex) {
-  const source = (await state.pack.binding(operationIndex))?.source_uid;
+  const source = (await cachedBinding(state, operationIndex))?.source_uid;
   const candidates = source ? state.featuresBySource?.get(source) || [] : [];
   const net = state.netIds?.[operationIndex] || 0;
   const feature = candidates.find((item) => Number(item.netId) === net) || candidates[0];
@@ -227,7 +387,7 @@ export async function analyticFeatureId(state, operationIndex) {
 export async function analyticOperationFeature(state, operationIndex, scene) {
   const id = ANALYTIC_OPERATION_FEATURES + operationIndex;
   if (scene.features.has(id)) return id;
-  const binding = await state.pack.binding(operationIndex);
+  const binding = await cachedBinding(state, operationIndex);
   if (!binding) return 0;
   const reference = String(binding.refdes || "");
   const pad = String(binding.pad_number || "");
@@ -429,7 +589,8 @@ export function applyAnalyticVectors(state, vectors) {
     return null;
   }
   const style = state.analytic.style;
-  const arrows = planArrows(state.analytic.slices, gridFieldRasters(vectors.x), gridFieldRasters(vectors.y),
+  // On every planned slice: inner copper may still be loading.
+  const arrows = planArrows(state.analytic.planned || state.analytic.slices, gridFieldRasters(vectors.x), gridFieldRasters(vectors.y),
     { density: style.arrowDensity, width: style.arrowWidth, minLength: style.arrowMinLength });
   state.analytic.setArrows(arrows);
   state.vectorInput = vectors;

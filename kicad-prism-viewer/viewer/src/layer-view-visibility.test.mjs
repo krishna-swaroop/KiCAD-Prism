@@ -29,3 +29,13 @@ test("the 2D view lays each analytic copper layer flat at its place in the grid"
   assert.deepEqual(renderer.analyticFlatLayers({ compareMode: false, visibleLayers: new Set([1]) }), []);
 
 });
+
+test("the 2D view asks for copper that is not loaded, even with no other layer shown", () => {
+  const renderer = Object.create(Renderer.prototype);
+  let asked = 0;
+  renderer.analytic = { layerZ: (id) => (id === 1 ? 0.0008 : null), ensureInnerSlices: () => { asked += 1; } };
+  assert.deepEqual(renderer.analyticFlatLayers({ compareMode: true, visibleLayers: new Set([2]) }), []);
+  assert.equal(asked, 1);
+  renderer.analyticFlatLayers({ compareMode: true, visibleLayers: new Set([1]) });
+  assert.equal(asked, 1);
+});

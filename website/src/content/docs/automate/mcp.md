@@ -102,6 +102,23 @@ These tools change nothing in Prism.
 | `get_3d_model_diagnostics` | each footprint 3D model that does not resolve, with the path as written and the reason: an undefined variable, not in the library, a bare file name, an unsupported format, or an absolute path. Prism never looks up an absolute path on the server, so it says neither that the file exists nor that it is missing. |
 | `get_project_supply` | whether a project's BOM can be built, for a variant and a build size you choose (the project's usual build when left out): the cost for the build, the boards the stock covers, the lines that need a look (at risk, short, or not in the Component Database) and the health of its release snapshots. Lines count their components' approved alternates. It reads what Prism holds and calls no distributor. |
 | `get_component_supply` | a library component's main part and approved alternates with their status, distributor stock, lifecycle and price, plus its local stock and watch. It calls no distributor. |
+| `list_systems` | the System Builder systems you can see, with their latest revision and whether they changed since |
+| `get_system` | a system's working copy: its boards, devices and packages, connections, sub-ports, exports, harnesses and accepted findings |
+| `get_system_view` | what a system's connections give: pin maps, nets across boards, suggested mates and findings; or one harness's wires, lengths, proposed wires and BOM |
+| `search_system_nets` | nets in a system by their name on any board, or by connector and pin |
+| `trace_system_net` | every board, pin and chip a net reaches across a system, and why it stops where it does |
+| `get_system_scene` | where each board and part in a system sits in 3D, and what put it there |
+| `get_system_changes` | the boards, devices and packages in a system that have a newer version, and what accepting it changes |
+| `list_system_parts` | every part with pins on a board in a system |
+| `list_system_placements` | the systems a project's board is placed in, and at which commit |
+| `describe_system_ops` | the [ops](/KiCAD-Prism/automate/system-ops/) `apply_system_ops` takes, or the fields and an example of the ones you name |
+| `get_system_output` | a harness's wire list, connector table, BOM, mating list, continuity checks or labels as text, or a link to its drawing, formboard, labels or checklist as a PDF; also the BOM of the whole system |
+| `get_system_cad` | what the CAD design linked with `prism systems link` has: where things are, or a harness's lengths and branches |
+| `get_system_assembly` | the parts of a STEP assembly brought into a system, and what has moved since the system took from it |
+| `list_system_revisions` | a system's exported versions, newest first |
+| `get_catalog_device` | a bought-out device's connectors, pins, mating parts and positions, and what is missing |
+| `list_catalog_mates`, `list_catalog_footprint_datums` | how a connector mates with its partners, and its mating datum per footprint |
+| `search_system_addables` | the projects, devices and system revisions a system can place |
 | `find_part_alternatives` | parts distributors list as alternatives to a component's main part, closest first, and the alternates already approved |
 | `pi_list_setups` | a project's Simulation Studio setups, each with its id, revision and newest run and status. It needs Simulation Studio. |
 | `pi_list_runs` | a project's newest 50 simulation runs, filtered by setup or status, 25 to a page (`limit`, then the `cursor` in the `more:` line). It needs Simulation Studio. |
@@ -137,6 +154,17 @@ To check a revision before a release, an assistant calls `run_design_checks` and
 | `resolve_comment` | changes nothing: returns the Prism page where you resolve the thread yourself | `comments:write` |
 | `watch_component` | puts a component's main part on watch, in the packaging you choose, so Prism reads its stock and price on a schedule. Watching again changes only the packaging. | `supply:write` |
 | `refresh_component_supply` | reads a component's main part from its distributors now. It needs a supply role (designer, QA or administrator), and runs once every 15 minutes per person and part. | `supply:write` |
+| `create_system` | creates an empty system | `design:write` |
+| `apply_system_ops` | applies a list of [ops](/KiCAD-Prism/automate/system-ops/) to a system's working copy, all or nothing, or shows what they would do. It never makes a revision. | `design:write` |
+| `create_system_upload` | returns a one-time URL to `PUT` a STEP or GLB file to | `design:write` |
+| `add_system_file` | brings the uploaded file into a system, as one 3D model or as an assembly to take parts from | `design:write` |
+| `add_assembly_models` | makes 3D models of parts of that assembly | `design:write` |
+| `export_system` | freezes a system's working copy as its next revision; unchanged, it returns the latest one | `design:write` |
+| `create_catalog_device`, `write_catalog_device` | drafts a bought-out device from its ICD, or replaces its connectors in a new draft revision. A person still approves it. | `catalog:write` |
+| `set_catalog_pair`, `set_catalog_footprint_datums` | sets how two connectors mate, or a connector's mating datum per footprint. Values come from datasheets. | `catalog:write` |
+| `delete_system` | deletes a system no other system places | `design:write` |
+
+The system tools are listed only while [`PRISM_SYSTEMS_ENABLED`](/KiCAD-Prism/admin/configuration/#system-builder) is on.
 | `pi_update_power_tree` | changes a power tree's PI fields (a part's AC model or derating, a target, a check's settings) at the revision it read. It is refused if someone saved a newer revision. | `design:write` |
 | `pi_run` | builds one impedance check per rail with loads from the power tree and queues them, for every rail or the ones you name; returns run ids | `design:write` |
 | `pi_what_if` | runs a finished impedance check again with a change applied, such as a part removed or swapped. The saved power tree doesn't change. | `design:write` |

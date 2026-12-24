@@ -10,7 +10,7 @@ from app.services.catalog.postgres_runtime import CatalogPostgresConnection
 
 
 POSTGRES_HEAD_PROJECTION_VERSION = "catalog-component-heads-v7"
-POSTGRES_REMOTE_HEAD_PROJECTION_VERSION = "catalog-remote-heads-v6"
+POSTGRES_REMOTE_HEAD_PROJECTION_VERSION = "catalog-remote-heads-v7"
 
 
 def ensure_component_heads_projection(conn: CatalogPostgresConnection) -> None:
@@ -497,6 +497,7 @@ def ensure_remote_component_heads_projection(conn: CatalogPostgresConnection) ->
                 ) footprint_preview ON true
                 WHERE component.id = target_component_id
                   AND component.is_active = 1
+                  AND component.kind = 'part'
                   AND component.released_revision_id <> ''
                   AND revision.release_status = 'released'
                 ON CONFLICT (component_id) DO UPDATE SET
@@ -547,6 +548,7 @@ def ensure_remote_component_heads_projection(conn: CatalogPostgresConnection) ->
                       ON revision.id = component.released_revision_id
                     WHERE component.id = target_component_id
                       AND component.is_active = 1
+                      AND component.kind = 'part'
                       AND component.released_revision_id <> ''
                       AND revision.release_status = 'released'
                 ) THEN

@@ -972,6 +972,7 @@ dependencies = [
  "prism-kicad-core",
  "prism-kicad-materialization-pack",
  "prism-layout",
+ "prism-systems",
  "prism-vendors",
  "serde",
  "serde_json",
@@ -1096,6 +1097,17 @@ dependencies = [
  "serde_json",
  "sha2 0.11.0",
  "tokio",
+ "unicode-casefold",
+]
+
+[[package]]
+name = "prism-systems"
+version = "0.1.0"
+dependencies = [
+ "miniz_oxide 0.8.9",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
  "unicode-casefold",
 ]
 

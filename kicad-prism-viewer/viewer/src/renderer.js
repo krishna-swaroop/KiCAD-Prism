@@ -30,6 +30,7 @@ import {
   isIdentity,
   normalizeLodThresholds,
   normalizeOccurrences,
+  occurrenceChange,
   packOccurrences,
 } from "./occurrences.js";
 import {
@@ -54,10 +55,9 @@ function lightInModel(model) {
   return [...local.map((value) => value / length), 0];
 }
 
-// position unorm16×4 within the primitive's bounds (SB2-89), normal snorm8×4
-// (SB2-84), netId, objectId. SB2-82 dropped the per-primitive layer and material
-// ids, which no shader read.
-const VERTEX_STRIDE = 20;
+import { packIndices, packNormal, packPosition, packPrimitiveForGpu, primitiveGpuBytes, quantisationOf, VERTEX_STRIDE } from "./vertex-pack.js";
+export { packIndices, packNormal, packPosition, primitiveGpuBytes, quantisationOf };
+
 // WebGPU dynamic uniform offsets require 256-byte alignment; each draw buffer is padded to that size.
 const DRAW_UNIFORM_SIZE = 256;
 const GLOBAL_UNIFORM_SIZE = 112;
@@ -957,6 +957,7 @@ export class Renderer {
     this.setSlot(0, 0, 4);
     this.setSlot(1, 0, 4);
     this.cull = null;
+    this.cullStale = true;
     this.box = null;
     this.boardBounds = null;
     this.selectedOccurrence = -1; // the copy holding the selection, or -1
@@ -1117,6 +1118,7 @@ export class Renderer {
     this.device.queue.writeBuffer(this.argsBuffer, 0, args);
     this.device.queue.writeBuffer(this.classesBuffer, 0, classes);
     if (this.cull) this.cull.bindGroup = this.makeCullBindGroup();
+    this.cullStale = true;
     this.bundleCache?.clear();
   }
 
@@ -1149,6 +1151,8 @@ export class Renderer {
    */
   setOccurrences(occurrences) {
     const { matrices: next, keys, hiddenLayers, explode } = normalizeOccurrences(occurrences == null ? [IDENTITY] : occurrences);
+    const change = occurrenceChange(this, next, keys, hiddenLayers, explode);
+    if (change === "none") return;
     this.occurrenceMatrices = next;
     this.occurrenceKeys = keys;
     this.occurrenceHiddenLayers = hiddenLayers;
@@ -1168,8 +1172,14 @@ export class Renderer {
       this.rebindAll();
     }
     if (next.length) this.device.queue.writeBuffer(this.occurrenceBuffer, 0, packOccurrences(next, hiddenLayers, explode));
+    // Only moved: what was recorded still holds, and each keeps its level of detail.
+    if (change === "moved") {
+      this.invalidate();
+      return;
+    }
     // New occurrences start without history: no hysteresis carried over.
     if (this.cull) this.device.queue.writeBuffer(this.cull.lods, 0, new Uint32Array(this.occurrenceCapacity).fill(LOD_CULLED));
+    this.cullStale = true;
     if (this.selectedOccurrence >= next.length) this.selectedOccurrence = -1;
     this.bundleCache.clear();
     this.invalidate();
@@ -1216,12 +1226,15 @@ export class Renderer {
       if (!entry.innerCopper) continue;
       entry.drawClass = drawClassOf(entry, atFull);
       this.setSlot(entry.slot, entry.indexCount, entry.drawClass);
-    }    this.invalidate();
+    }
+    this.cullStale = true;
+    this.invalidate();
   }
 
   /** The board's box in its own frame (runtime units), for culling and the box stand-in. */
   setBoardBounds(bounds) {
     this.boardBounds = bounds ? [...bounds] : null;
+    this.cullStale = true;
     this.invalidate();
   }
 
@@ -1256,6 +1269,7 @@ export class Renderer {
 
   setLodOverride(lod) {
     this.lodOverride = lod == null ? null : Number(lod);
+    this.cullStale = true;
     this.invalidate();
   }
 
@@ -1393,6 +1407,7 @@ export class Renderer {
     pass.setPipeline(cull.writeArgs);
     pass.dispatchWorkgroups(Math.ceil(this.nextSlot / 64));
     pass.end();
+    this.cullStale = false;
     const now = performance.now();
     if (!cull.reading && now - cull.readAt > 250) {
       encoder.copyBufferToBuffer(cull.counters, 0, cull.readback, 0, 16);
@@ -1427,18 +1442,35 @@ export class Renderer {
   }
 
   /** GPU bytes held by the renderer: geometry, per-occurrence data and render targets. */
+  /** Byte size of the shared depth, MSAA colour, pick depth, and pick ID render targets. */
+  targetMemoryBytes() {
+    const px = (this.canvas?.width || 0) * (this.canvas?.height || 0);
+    const depthBpp = this.stencil ? 8 : 4;
+    const samples = this.sampleCount || 1;
+    const bpp = depthBpp * samples + (samples > 1 ? 4 * samples + depthBpp : 0) + 8;
+    return px * bpp;
+  }
+
   gpuMemoryBytes() {
     let bytes = 0;
-    for (const entry of this.entries) bytes += (entry.vertexAllocation?.size || 0) + (entry.indexAllocation?.size || 0);
+    for (const entry of this.entries) {
+      if (entry.sharedKey) continue;
+      bytes += (entry.vertexAllocation?.size || 0) + (entry.indexAllocation?.size || 0);
+    }
+    if (!this.shareFrom && this.sharedAllocations) {
+      for (const shared of this.sharedAllocations.values()) {
+        bytes += (shared.vertexAllocation?.size || 0) + (shared.indexAllocation?.size || 0);
+      }
+    }
     // The arena's chunks are shared; their unused space is counted once, by the renderer that owns them.
     if (!this.shareFrom) bytes += this.arenaSlackBytes();
     for (const buffer of [this.barrels?.vertexBuffer, this.barrels?.indexBuffer, this.barrels?.instanceBuffer,
-      this.barrelRecordBuffer, this.occurrenceBuffer, this.listBuffer, this.argsBuffer, this.classesBuffer,
+      this.barrelRecordBuffer, this.occurrenceBuffer, this.placementBuffer, this.drawSlotBuffer,
+      this.listBuffer, this.argsBuffer, this.classesBuffer,
       this.featureMaskBuffer, this.netMaskBuffer, this.cull?.lods]) bytes += buffer?.size || 0;
     bytes += this.analytic?.gpuMemoryBytes() || 0;
     bytes += this.meshOverlay?.gpuMemoryBytes() || 0;
-    // Depth (4 bytes) and pick (rg32uint, 8 bytes) targets.
-    bytes += this.canvas.width * this.canvas.height * 12;
+    bytes += this.targetMemoryBytes();
     bytes += this.highlightPass?.gpuMemoryBytes() || 0;
     return bytes;
   }
@@ -1459,13 +1491,13 @@ export class Renderer {
     }
     const barrels = [this.barrels?.vertexBuffer, this.barrels?.indexBuffer, this.barrels?.instanceBuffer, this.barrelRecordBuffer]
       .reduce((sum, buffer) => sum + (buffer?.size || 0), 0);
-    const occurrences = [this.occurrenceBuffer, this.listBuffer, this.argsBuffer, this.classesBuffer, this.featureMaskBuffer,
+    const occurrences = [this.occurrenceBuffer, this.placementBuffer, this.drawSlotBuffer, this.listBuffer, this.argsBuffer, this.classesBuffer, this.featureMaskBuffer,
       this.netMaskBuffer, this.cull?.lods].reduce((sum, buffer) => sum + (buffer?.size || 0), 0);
     // SB2-90: the arena chunks that hold the geometry (shared in a scene; reported by their owner).
     const arena = this.shareFrom ? null : this.arenaStats();
     const analytic = this.analytic?.gpuMemoryBytes() || 0;
     const mesh = this.meshOverlay?.gpuMemoryBytes() || 0;
-    return { vertex, index, geometry, barrels, occurrences, analytic, mesh, targets: this.canvas.width * this.canvas.height * 12, entries: this.entries.length, arena };
+    return { vertex, index, geometry, barrels, occurrences, analytic, mesh, targets: this.targetMemoryBytes(), entries: this.entries.length, arena };
   }
 
   ensureInstancedPipelines() {
@@ -1900,49 +1932,76 @@ export class Renderer {
   }
 
   addPrimitive(primitive, metadata) {
-    const count = primitive.position.length / 3;
-    const vertices = new ArrayBuffer(count * VERTEX_STRIDE);
-    const vertexU32 = new Uint32Array(vertices);
-    const vertexU16 = new Uint16Array(vertices);
-    const vertexI8 = new Int8Array(vertices);
-    const quant = quantisationOf(primitive.position);
-    for (let index = 0; index < count; index += 1) {
-      const word = index * 5;
-      const source = index * 3;
-      packPosition(vertexU16, word * 2, primitive.position, source, quant);
-      packNormal(vertexI8, (word + 2) * 4, primitive.normal, source);
-      vertexU32[word + 3] = primitive.netId[index] || 0;
-      vertexU32[word + 4] = primitive.objectFeatureId[index] || 0;
-    }
-    // SB2-90: geometry lives in a shared arena, not a buffer of its own.
+    const owner = this.shareFrom || this;
+    const shareKey = metadata?.shareKey || null;
     const arenas = this.arenas();
-    const vertexAllocation = arenas.vertex.alloc(vertices.byteLength);
-    arenas.vertex.write(vertexAllocation, vertices);
-    const { indices, format: indexFormat } = packIndices(primitive.indices, count);
-    const indexAllocation = arenas.index.alloc(indices.byteLength);
-    arenas.index.write(indexAllocation, indices);
+    let vertexAllocation;
+    let indexAllocation;
+    let indexFormat;
+    let indexCount;
+    let quantMin;
+    let quantSize;
+    let attachedShareKey = null;
+    const shared = shareKey ? owner.sharedAllocations?.get(shareKey) : null;
+    const packed = shared ? null : (primitive.packed || packPrimitiveForGpu(primitive));
+    const expectedIndexCount = primitive.packed?.indexCount ?? primitive.indices?.length;
+    if (shared && shared.indexCount === expectedIndexCount) {
+      shared.refs += 1;
+      vertexAllocation = shared.vertexAllocation;
+      indexAllocation = shared.indexAllocation;
+      indexFormat = shared.indexFormat;
+      indexCount = shared.indexCount;
+      quantMin = shared.quantMin;
+      quantSize = shared.quantSize;
+      attachedShareKey = shareKey;
+    } else {
+      const uploadPacked = packed || primitive.packed || packPrimitiveForGpu(primitive);
+      vertexAllocation = arenas.vertex.alloc(uploadPacked.vertices.byteLength);
+      arenas.vertex.write(vertexAllocation, uploadPacked.vertices);
+      indexAllocation = arenas.index.alloc(uploadPacked.indices.byteLength);
+      arenas.index.write(indexAllocation, uploadPacked.indices);
+      indexFormat = uploadPacked.indexFormat;
+      indexCount = uploadPacked.indexCount;
+      quantMin = uploadPacked.quantMin;
+      quantSize = uploadPacked.quantSize;
+      if (shareKey && !shared) {
+        owner.sharedAllocations ??= new Map();
+        owner.sharedAllocations.set(shareKey, {
+          vertexAllocation,
+          indexAllocation,
+          indexFormat,
+          indexCount,
+          quantMin,
+          quantSize,
+          refs: 1,
+        });
+        attachedShareKey = shareKey;
+      }
+    }
     const drawSlot = this.allocateDrawSlot();
     const bindGroup = this.makeBindGroup(this.drawSlotBuffer, drawSlot * DRAW_UNIFORM_SIZE);
     const drawClass = drawClassOf(metadata, this.innerCopperAtFull);
     const entry = {
       ...metadata,
+      sharedKey: attachedShareKey,
       drawClass,
       // An instanced component (SB2-86) draws once per placement for each full-detail occurrence.
-      slot: this.allocSlot(primitive.indices.length, metadata.placements ? COMPONENT_SLOT_CLASS | (metadata.placements << 3) : drawClass),
+      slot: this.allocSlot(indexCount, metadata.placements ? COMPONENT_SLOT_CLASS | (metadata.placements << 3) : drawClass),
       placementCount: metadata.placements || 0,
       placementBase: 0,
       bounds: primitive.bounds || metadata.bounds || null,
       id: this.nextEntryId++,
       vertexAllocation,
       indexAllocation,
-      quantMin: quant.min,
-      quantSize: quant.size,
+      quantMin,
+      quantSize,
       indexFormat,
-      indexCount: primitive.indices.length,
+      indexCount,
       drawSlot,
       bindGroup,
     };
     this.entries.push(entry);
+    this.cullStale = true;
     this.bundleCache.clear();
     this.invalidate();
     return entry;
@@ -2078,11 +2137,22 @@ export class Renderer {
 
   removeEntries(entries) {
     if (!entries?.length) return;
+    const owner = this.shareFrom || this;
     const removeIds = new Set(entries.map((entry) => entry.id));
     for (const entry of entries) {
       const arenas = this.arenas();
-      if (entry.vertexAllocation) arenas.vertex.free(entry.vertexAllocation);
-      if (entry.indexAllocation) arenas.index.free(entry.indexAllocation);
+      if (entry.sharedKey && owner.sharedAllocations?.has(entry.sharedKey)) {
+        const shared = owner.sharedAllocations.get(entry.sharedKey);
+        shared.refs -= 1;
+        if (shared.refs <= 0) {
+          owner.sharedAllocations.delete(entry.sharedKey);
+          if (shared.vertexAllocation) arenas.vertex.free(shared.vertexAllocation);
+          if (shared.indexAllocation) arenas.index.free(shared.indexAllocation);
+        }
+      } else {
+        if (entry.vertexAllocation) arenas.vertex.free(entry.vertexAllocation);
+        if (entry.indexAllocation) arenas.index.free(entry.indexAllocation);
+      }
       this.freeDrawSlots.push(entry.drawSlot);
       if (entry.slot != null) {
         this.setSlot(entry.slot, 0, 4);
@@ -2294,18 +2364,20 @@ export class Renderer {
    * The highlight over the frame just drawn (highlight-pass.js): an id pass
    * of only the highlighted geometry, then the outline, halo and ping.
    */
-  renderHighlight(options) {
+  renderHighlight(options, owner = this) {
     const [panel] = options.panels;
     const { width, height } = this.canvas;
-    this.highlightPass ||= new HighlightPass(this);
-    const targets = this.highlightPass.ensure(width, height);
+    // A system scene's boards take turns with their host's pass.
+    owner.highlightPass ||= new HighlightPass(owner);
+    const highlightPass = owner.highlightPass;
+    const targets = highlightPass.ensure(width, height);
     const viewport = clampViewport(panel.viewport, width, height);
     const scale = this.canvas.clientWidth ? width / this.canvas.clientWidth : 1;
     // Both passes cover only the highlighted geometry's box on screen, grown by the
     // outline, halo and ping's reach: their cost follows what is lit, not the canvas.
     const reach = Math.ceil(HIGHLIGHT_REACH_PX * scale);
     const box = this.highlightBox(options);
-    const rect = box === undefined ? viewport : box && screenRect(box, panel.matrix, viewport, reach);
+    const rect = box === undefined ? viewport : box && screenRect(box, this.analyticView(panel.matrix), viewport, reach);
     if (!rect) {
       this.frameStats.highlightDraws = 0;
       this.frameStats.highlightPixels = 0;
@@ -2328,13 +2400,13 @@ export class Renderer {
     this.frameStats.highlightPixels = rect.width * rect.height;
     // A lit net outlines its copper; a component's outline shows only without one.
     const feature = options.xray ? 0 : options.selectedFeatureId || 0;
-    this.highlightPass.write({ width, height, ping: options.pingAge ?? 99, scale, feature });
+    highlightPass.write({ width, height, ping: options.pingAge ?? 99, scale, feature });
     const post = encoder.beginRenderPass({
-      colorAttachments: [{ view: this.context.getCurrentTexture().createView(), loadOp: "load", storeOp: "store" }],
+      colorAttachments: [{ view: owner.context.getCurrentTexture().createView(), loadOp: "load", storeOp: "store" }],
     });
     post.setScissorRect(rect.x, rect.y, rect.width, rect.height);
-    post.setPipeline(this.highlightPass.pipeline);
-    post.setBindGroup(0, this.highlightPass.bindGroup(this.analytic?.netsBuffer, this.netMaskBuffer));
+    post.setPipeline(highlightPass.pipeline);
+    post.setBindGroup(0, highlightPass.bindGroup(this.analytic?.netsBuffer, this.netMaskBuffer));
     post.draw(3);
     post.end();
     this.device.queue.submit([encoder.finish()]);
@@ -2342,7 +2414,8 @@ export class Renderer {
 
   /** The lit nets: the emphasised ones and the active (clicked) one. */
   litNets(activeNetId) {
-    const nets = new Set(this.emphasizedNetIds);
+    // In a system an analytic board is placed once: its nets are its one occurrence's.
+    const nets = new Set(this.occurrenceEmphasis ? this.occurrenceEmphasis[0]?.keys() : this.emphasizedNetIds);
     if (activeNetId) nets.add(Number(activeNetId));
     return nets;
   }
@@ -2418,7 +2491,11 @@ export class Renderer {
     const layers = [];
     for (const layerId of options.visibleLayers || []) {
       const z = this.analytic.layerZ(Number(layerId));
-      if (z === null) continue;
+      if (z === null) {
+        // Inner copper not loaded, or evicted: with no other layer shown, nothing else would ask for it.
+        this.analytic.ensureInnerSlices?.();
+        continue;
+      }
       layers.push({ layerId: Number(layerId), offset: options.compareOffsets?.get(layerId) || options.compareOffsets?.get(Number(layerId)) || [0, 0, 0], z });
     }
     return layers;
@@ -2495,6 +2572,10 @@ export class Renderer {
     xrayParts = null,
     selectionOutline = false,
     interactive = false,
+    quiet = false,
+    haze,
+    faintFaces,
+    deferNets = false,
   }) {
     let triangles = 0;
     let draws = 0;
@@ -2507,7 +2588,7 @@ export class Renderer {
     const { pipelines, indirect, barrelInstances } = this.drawSet();
     // Paste would sit over highlighted pads; it steps aside while a net is lit.
     const hidePaste = !showPaste || Boolean(activeNetId || this.netHighlightActive);
-    const ghosting = Boolean(xray && this.analytic && !compareMode);
+    const ghosting = Boolean(xray && !compareMode);
     const dynamicPerFrame = compareMode || Boolean(compareOffsets?.size) || Boolean(layerAlphas?.size);
     const cache = this.drawStateCache;
     const sameVisibleLayers = (saved, current) => {
@@ -2624,7 +2705,7 @@ export class Renderer {
     draws += visibleEntries.length;
     // Analytic slices (VT analytic spike) draw with the opaque geometry, before the barrels and the mask.
     if (this.analytic && !compareMode) {
-      analyticContext = { matrix: this.analyticView(panel.matrix), showBoard, boardOpacity, hidePaste, isolateNet, panelLayer: panel.layerId, assemblyOpacity: showPaste ? 1 : componentOpacity, hiddenBoardLayers: this.hiddenBoardLayers, xray, litNets: xray ? this.litNets(activeNetId) : null, interactive: Boolean(interactive) };
+      analyticContext = { matrix: this.analyticView(panel.matrix), showBoard, boardOpacity, hidePaste, isolateNet, panelLayer: panel.layerId, assemblyOpacity: showPaste ? 1 : componentOpacity, hiddenBoardLayers: this.hiddenBoardLayers, xray, litNets: xray ? this.litNets(activeNetId) : null, quiet, haze, faintFaces, interactive: Boolean(interactive) };
       draws += this.analytic.encodeInto(pass, layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers, false, analyticContext);
       // The pack's barrels, exact, in place of the mesh barrels.
       draws += this.analytic.encodeBarrels(pass, layerOffsets, analyticContext.matrix);
@@ -2660,7 +2741,8 @@ export class Renderer {
       }
     }
     // The lit nets last, over the faint layers, ghosts and board (none of which wrote depth).
-    if (xray && analyticContext) draws += this.analytic.encodeNetOnTop(pass, layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers, analyticContext);
+    if (analyticContext) this.netContext = analyticContext;
+    if (xray && analyticContext && !deferNets) draws += this.analytic.encodeNetOnTop(pass, layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers, analyticContext);
     // A simulation mesh (mesh-overlay.js) lies over everything, on its copper faces.
     if (this.meshOverlay?.shown && !compareMode) {
       const mesh = this.meshOverlay.encode(pass, this.analyticView(panel.matrix), layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers);
@@ -2668,6 +2750,23 @@ export class Renderer {
       draws += mesh.draws;
     }
     return { triangles, draws };
+  }
+
+  /** X-ray in a system: this board's lit nets, over the faint layers of every board (`deferNets`). */
+  encodeNets(pass, panel, { xray, visibleLayers, layerOffsets }) {
+    if (!xray || !this.analytic || !this.netContext?.litNets?.size) return 0;
+    return this.analytic.encodeNetOnTop(pass, layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers, this.netContext);
+  }
+
+  /** Whether a click stops at this board's body: it is drawn solid. */
+  picksBody(options) {
+    return Boolean(this.analytic && options.showBoard && !options.compareMode && (options.boardOpacity ?? 1) >= 0.999);
+  }
+
+  /** The board's outside faces, into a pick pass of their own (see `SceneRenderer.pick`). */
+  encodeBodyPick(pass, panel, options) {
+    this.writeGlobals(panel.matrix, options.activeNetId, panel.layerId, performance.now() / 1000, options.selectedFeatureId);
+    this.analytic.encodeBodyPick(pass, options.layerOffsets, { matrix: this.analyticView(panel.matrix), panelLayer: panel.layerId, isolateNet: options.isolateNet, showBoard: true, boardOpacity: options.boardOpacity });
   }
 
   /**
@@ -2903,6 +3002,7 @@ export class Renderer {
     const pixelY = Math.max(0, Math.min(this.canvas.height - 1, Math.floor(y)));
     this.uploadLayerOffsetsIfChanged(options.layerOffsets);
     const encoder = this.device.createCommandEncoder();
+    if (!this.identityOnly && this.cullStale) this.encodeCull(encoder, panel);
     const pass = encoder.beginRenderPass({
       colorAttachments: [{ view: this.pickTextureView || this.pickTexture.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: "clear", storeOp: "store" }],
       depthStencilAttachment: this.depthAttachment(true),
@@ -2972,7 +3072,7 @@ export class Renderer {
     if (indirect && !options.compareMode) this.drawBox(pass, pipelines.boxPick);
     if (this.analytic && !options.compareMode) {
       const layers = panel.layerId ? new Set([panel.layerId]) : options.visibleLayers;
-      this.analytic.encodeInto(pass, options.layerOffsets, layers, true, { matrix: this.analyticView(panel.matrix), panelLayer: panel.layerId, isolateNet: options.isolateNet, showBoard: options.showBoard });
+      this.analytic.encodeInto(pass, options.layerOffsets, layers, true, { matrix: this.analyticView(panel.matrix), panelLayer: panel.layerId, isolateNet: options.isolateNet, showBoard: options.showBoard, quiet: options.quiet });
       this.analytic.encodeBarrels(pass, options.layerOffsets, this.analyticView(panel.matrix), true);
     }
     if (this.analytic && options.compareMode) {
@@ -2981,9 +3081,8 @@ export class Renderer {
     }
   }
 
-  // Copy one pick texel, submit, and decode it. Occurrence numbers are scene-wide.
-  /** Read the pick texel; `owner` is the renderer whose draw it holds (a system scene's asset reads through its host). */
-  async readPick(encoder, pixelX, pixelY, owner = this) {
+  /** Copy one pick texel and submit: its two channels. */
+  async readPickPixel(encoder, pixelX, pixelY) {
     const readBuffer = this.device.createBuffer({
       label: "pick-readback", // one rg32uint texel; rows are 256-byte aligned
       size: 256,
@@ -2998,18 +3097,27 @@ export class Renderer {
     try {
       await readBuffer.mapAsync(GPUMapMode.READ);
       const view = new DataView(readBuffer.getMappedRange());
-      const red = view.getUint32(0, true);
-      const green = view.getUint32(4, true);
-      readBuffer.unmap();
-      if (owner.analytic && (red & ANALYTIC_PICK_TAG) && green) {
-        return { kind: "analytic", occurrenceIndex: -1, featureId: 0, operationIndex: green - 1, occurrenceKey: null };
-      }
-      const hit = decodePick(red, green);
-      return { ...hit, occurrenceKey: hit.occurrenceIndex >= 0 ? owner.occurrenceKeys[hit.occurrenceIndex] ?? null : null };
+      return [view.getUint32(0, true), view.getUint32(4, true)];
     } finally {
       if (readBuffer.mapState === "mapped") readBuffer.unmap();
       readBuffer.destroy();
     }
+  }
+
+  // Decode the pick texel. Occurrence numbers are scene-wide.
+  /** Read the pick texel; `owner` is the renderer whose draw it holds (a system scene's asset reads through its host). */
+  async readPick(encoder, pixelX, pixelY, owner = this) {
+    const [red, green] = await this.readPickPixel(encoder, pixelX, pixelY);
+    return this.decodePickTexel(red, green, owner);
+  }
+
+  /** What a pick texel of `owner`'s draw names. */
+  decodePickTexel(red, green, owner = this) {
+    if (owner.analytic && (red & ANALYTIC_PICK_TAG) && green) {
+      return { kind: "analytic", occurrenceIndex: -1, featureId: 0, operationIndex: green - 1, occurrenceKey: null };
+    }
+    const hit = decodePick(red, green);
+    return { ...hit, occurrenceKey: hit.occurrenceIndex >= 0 ? owner.occurrenceKeys[hit.occurrenceIndex] ?? null : null };
   }
 }
 
@@ -3021,61 +3129,6 @@ const LIST_OF_CLASS = Object.freeze({ 0: 1, 1: 0, 5: 2 });
  * board) at full detail, substrate and mask down to body detail, the rest
  * (outer copper, silkscreen, paste) down to board detail.
  */
-/**
- * SB2-89: a primitive's positions are stored as unorm16 fractions of its own
- * bounds. The step is the extent ÷ 65,535 on each axis: ~1.5 µm on a 100 mm
- * copper tile, finer still through the thickness of thin layers.
- */
-export function quantisationOf(position) {
-  const min = [Infinity, Infinity, Infinity];
-  const max = [-Infinity, -Infinity, -Infinity];
-  for (let index = 0; index < position.length; index += 3) {
-    for (let axis = 0; axis < 3; axis += 1) {
-      const value = position[index + axis];
-      if (value < min[axis]) min[axis] = value;
-      if (value > max[axis]) max[axis] = value;
-    }
-  }
-  if (!Number.isFinite(min[0])) return { min: [0, 0, 0], size: [1, 1, 1] };
-  return { min, size: min.map((low, axis) => (max[axis] > low ? max[axis] - low : 1)) };
-}
-
-/** A position as unorm16×4 at `offset` (in u16 units) within `quant`'s bounds; the fourth word unused. */
-export function packPosition(target, offset, position, source, quant) {
-  for (let axis = 0; axis < 3; axis += 1) {
-    const fraction = (position[source + axis] - quant.min[axis]) / quant.size[axis];
-    target[offset + axis] = Math.max(0, Math.min(65535, Math.round(fraction * 65535)));
-  }
-  target[offset + 3] = 0;
-}
-
-/** A unit normal as snorm8×4 at `offset` (SB2-84): each axis rounded to 1/127, the fourth byte unused. */
-export function packNormal(target, offset, normal, source) {
-  for (let axis = 0; axis < 3; axis += 1) {
-    const value = Number(normal[source + axis]) || 0;
-    target[offset + axis] = Math.max(-127, Math.min(127, Math.round(value * 127)));
-  }
-  target[offset + 3] = 0;
-}
-
-/**
- * A primitive's indices as the GPU takes them (SB2-82): 16-bit when every vertex
- * fits, padded to a 4-byte multiple for writeBuffer; otherwise 32-bit.
- */
-export function packIndices(indices, vertexCount) {
-  if (vertexCount <= 0x10000) {
-    const packed = new Uint16Array(indices.length + (indices.length & 1));
-    packed.set(indices);
-    return { indices: packed, format: "uint16" };
-  }
-  return { indices: indices instanceof Uint32Array ? indices : new Uint32Array(indices), format: "uint32" };
-}
-
-/** GPU bytes for a primitive with `vertexCount` vertices and `indexCount` indices, as `addPrimitive` packs it. */
-export function primitiveGpuBytes(vertexCount, indexCount) {
-  return vertexCount * VERTEX_STRIDE + (vertexCount <= 0x10000 ? (indexCount + (indexCount & 1)) * 2 : indexCount * 4);
-}
-
 function drawClassOf(entry, innerCopperAtFull) {
   if (entry.kind === "component" || (entry.innerCopper && innerCopperAtFull)) return 1;
   if (entry.kind === "board" && (entry.boardRole === "substrate" || entry.boardRole === "soldermask")) return 5;

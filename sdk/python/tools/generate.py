@@ -144,7 +144,7 @@ def _annotations(schemas: dict[str, Any], names: dict[str, str]) -> dict[str, st
 #: Classes whose required fields stay required when a later field is optional. Every
 #: other class with an optional field is ``total=False`` as it always was; a class
 #: goes here when it gains an optional field beside fields a caller relies on.
-_KEEP_REQUIRED = frozenset({"BomOut", "CommentsListing"})
+_KEEP_REQUIRED = frozenset({"BomOut", "CommentsListing", "MateOut"})
 
 
 def _typed_dicts(
@@ -214,11 +214,22 @@ def _parameter_annotation(
     return annotation
 
 
+def _guarded(operation: dict[str, Any]) -> bool:
+    """Whether the operation takes an ``If-Match`` header (a guarded write)."""
+
+    return any(
+        isinstance(parameter, dict)
+        and parameter.get("in") == "header"
+        and str(parameter.get("name", "")).lower() == "if-match"
+        for parameter in operation.get("parameters") or []
+    )
+
+
 def _method_signature(
     operation: dict[str, Any],
     path: str,
     annotations: dict[str, str],
-    has_body: bool,
+    body_type: str | None,
 ) -> tuple[str, list[str], list[str]]:
     """Return ``(signature, path arguments, query arguments)`` for one operation."""
 
@@ -257,11 +268,13 @@ def _method_signature(
             f"{argument}: {annotation}" + (f" = {default}" if default is not None else "")
         )
 
-    if query_signature or has_body:
+    if query_signature or body_type or _guarded(operation):
         signature.append("*")
     signature.extend(query_signature)
-    if has_body:
-        signature.append("body: dict[str, Any] | None = None")
+    if body_type:
+        signature.append(f"body: {body_type} | None = None")
+    if _guarded(operation):
+        signature.append("if_match: str | None = None")
 
     return ", ".join(signature), path_arguments, query_arguments
 
@@ -273,11 +286,14 @@ def _method(
     annotations: dict[str, str],
 ) -> list[str]:
     request_body = operation.get("requestBody") or {}
-    has_body = isinstance(request_body, dict) and "application/json" in (
-        request_body.get("content") or {}
+    content = (request_body.get("content") or {}) if isinstance(request_body, dict) else {}
+    body_type = (
+        "dict[str, Any]" if "application/json" in content
+        else "bytes" if "application/octet-stream" in content
+        else None
     )
     signature, path_arguments, query_arguments = _method_signature(
-        operation, path, annotations, has_body
+        operation, path, annotations, body_type
     )
     operation_id = _identifier(operation["operationId"])
     return_type = _response_type(operation, annotations)
@@ -291,8 +307,10 @@ def _method(
         lines.append(f"            path_params={{{', '.join(path_arguments)}}},")
     if query_arguments:
         lines.append(f"            query={{{', '.join(query_arguments)}}},")
-    if has_body:
+    if body_type:
         lines.append("            body=body,")
+    if _guarded(operation):
+        lines.append("            if_match=if_match,")
     lines.append("        )")
     return lines
 

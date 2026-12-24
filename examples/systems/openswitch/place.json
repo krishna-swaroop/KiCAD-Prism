@@ -1,0 +1,23 @@
+[
+  {
+    "op": "add-occurrence",
+    "id": "carrier",
+    "name": "Carrier",
+    "kind": "board",
+    "source": { "projectId": "CARRIER_PROJECT_ID", "commit": "CARRIER_COMMIT", "follow": true }
+  },
+  {
+    "op": "add-occurrence",
+    "id": "som",
+    "name": "LAN969x SoM",
+    "kind": "board",
+    "source": { "projectId": "SOM_PROJECT_ID", "commit": "SOM_COMMIT" }
+  },
+  {
+    "op": "set-layout",
+    "items": {
+      "carrier": { "x": 50.8, "y": 50.8 },
+      "som": { "x": 152.4, "y": 50.8 }
+    }
+  }
+]

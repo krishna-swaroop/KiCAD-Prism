@@ -452,6 +452,24 @@ def ttfont(asset: FontAsset) -> TTFont:
     return TTFont(asset.path, lazy=False, recalcBBoxes=False, recalcTimestamp=False)
 
 
+@lru_cache(maxsize=None)
+def character_map(asset: FontAsset) -> dict[int, str]:
+    """Codepoint to glyph name. Every run of text asks, and fontTools searches the tables each time."""
+
+    return ttfont(asset).getBestCmap() or {}
+
+
+@lru_cache(maxsize=None)
+def _advances(asset: FontAsset) -> tuple[dict[int, int], int, float]:
+    """Advance of each codepoint, of a missing glyph, and the units per em."""
+
+    font = ttfont(asset)
+    metrics = font["hmtx"].metrics
+    missing = metrics[font.getGlyphName(0)][0]
+    widths = {code: metrics[glyph][0] if glyph in metrics else missing for code, glyph in character_map(asset).items()}
+    return widths, missing, float(font["head"].unitsPerEm)
+
+
 def advance_width(
     value: str,
     size: float,
@@ -466,16 +484,8 @@ def advance_width(
         return _stroke_metrics().advance(value) * size
 
     asset = typography_preset(typography).asset(role, bold)
-    font = ttfont(asset)
-    cmap = font.getBestCmap() or {}
-    metrics = font["hmtx"].metrics
-    missing = font.getGlyphName(0)
-    units = float(font["head"].unitsPerEm)
-    total = 0
-    for char in value:
-        glyph = cmap.get(ord(char), missing)
-        total += metrics.get(glyph, metrics[missing])[0]
-    return total / units * size
+    widths, missing, units = _advances(asset)
+    return sum(widths.get(ord(char), missing) for char in value) / units * size
 
 
 #: Cap height of the KiCad NewStroke uppercase alphabet, as a fraction of the
@@ -548,7 +558,7 @@ def unsupported_codepoints(
         )
 
     asset = typography_preset(typography).asset(role, bold)
-    cmap = ttfont(asset).getBestCmap() or {}
+    cmap = character_map(asset)
     return tuple(
         sorted(
             {

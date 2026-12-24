@@ -41,6 +41,7 @@ import type {
 import type { PrismJobState } from "@/lib/jobs";
 import type { MatingPart } from "./library-component-mates";
 import type { CatalogModel } from "./library-component-models";
+import type { DeviceConnector } from "./library-device-record";
 import type { CatalogValidationJobPayload } from "./library-component-validation";
 
 const CATALOG = "/api/catalog";
@@ -69,6 +70,21 @@ export function getComponent(componentId: string, signal?: AbortSignal) {
 
 export function createComponent(fields: Record<string, unknown>) {
   return fetchJson<CatalogComponent>(`${CATALOG}/components`, post(fields));
+}
+
+/** A draft device; its connectors are written after. */
+export function createDevice(fields: Record<string, string>) {
+  return fetchJson<CatalogComponent>(`${CATALOG}/devices`, post(fields), "Could not create the device");
+}
+
+/** Replace a device's connectors in a new revision. */
+export function writeDevice(componentId: string, connectors: DeviceConnector[], revisionId: string) {
+  return fetchJson<CatalogComponent>(`${CATALOG}/devices/${id(componentId)}`, guarded(componentId, revisionId, { method: "PUT", body: JSON.stringify({ connectors }) }), "Could not save the connectors");
+}
+
+interface DeviceFinding { code: string; severity: "error" | "warning"; message: string; connector: string | null }
+export function getDeviceInterface(componentId: string, revisionId: string, signal?: AbortSignal) {
+  return fetchJson<{ findings: DeviceFinding[] }>(`${component(componentId)}/device-interface?revisionId=${id(revisionId)}`, withSignal(signal), "Could not check the device");
 }
 
 export function patchComponent(componentId: string, patch: unknown, revisionId: string) {

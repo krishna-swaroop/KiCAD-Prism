@@ -45,6 +45,7 @@ wn-geometer==2026.9.7
 # Document and semantic-viewer runtime.
 Pillow>=11,<13
 fonttools>=4.59,<5
+segno>=1.6,<2
 cairosvg>=2.7,<3
 pikepdf>=9,<11
 pypdf>=5,<7

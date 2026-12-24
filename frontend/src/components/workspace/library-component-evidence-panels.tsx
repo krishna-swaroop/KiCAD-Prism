@@ -54,6 +54,7 @@ import {
   PreviewImage,
   shortHash,
 } from "./library-component-chrome";
+import { connectorsOf } from "./library-device-record";
 import type { EvidenceLoadState } from "./library-component-evidence";
 import { LibraryPreviewViewport } from "./library-preview-viewport";
 
@@ -262,7 +263,7 @@ function RevisionDiffView({ diff }: { diff: CatalogRevisionDiff }) {
           <Badge variant="outline">v{diff.before.version}</Badge>
           <ArrowRight className="h-4 w-4 text-muted-foreground" />
           <Badge>v{diff.after.version}</Badge>
-          <span className="text-muted-foreground">{diff.summary.metadataChanges} metadata · {changedAssetCount} visual CAD changes</span>
+          <span className="text-muted-foreground">{diff.summary.metadataChanges} {diffableAssets.length ? `metadata · ${changedAssetCount} visual CAD changes` : diff.summary.metadataChanges === 1 ? "change" : "changes"}</span>
         </div>
         <Button size="sm" variant="outline" onClick={() => setShowUnchanged((value) => !value)}>
           {showUnchanged ? "Hide unchanged" : "Show unchanged"}
@@ -288,32 +289,34 @@ function RevisionDiffView({ diff }: { diff: CatalogRevisionDiff }) {
         ) : <EmptyState icon={CheckCircle2} title="No metadata changes" />}
       </PanelCard>
 
-      <PanelCard
-        title="Symbol and footprint diff"
-        action={(
-          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Visual diff display mode">
-            <Button size="sm" variant={visualMode === "side-by-side" ? "secondary" : "ghost"} aria-pressed={visualMode === "side-by-side"} onClick={() => setVisualMode("side-by-side")}><Columns2 className="h-3.5 w-3.5" /> Side by side</Button>
-            <Button size="sm" variant={visualMode === "overlay" ? "secondary" : "ghost"} aria-pressed={visualMode === "overlay"} onClick={() => setVisualMode("overlay")}><Layers3 className="h-3.5 w-3.5" /> Overlay</Button>
-          </div>
-        )}
-      >
-        {assets.length ? (
-          <div className="space-y-4">
-            {assets.map((change) => (
-              <div key={change.key} className="border p-3">
-                <div className="mb-3 flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-sm font-medium">{change.after?.targetName || change.before?.targetName || change.key}</p>
-                    <p className="text-xs text-muted-foreground">{change.after?.assetType || change.before?.assetType}</p>
+      {diffableAssets.length ? (
+        <PanelCard
+          title="Symbol and footprint diff"
+          action={(
+            <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Visual diff display mode">
+              <Button size="sm" variant={visualMode === "side-by-side" ? "secondary" : "ghost"} aria-pressed={visualMode === "side-by-side"} onClick={() => setVisualMode("side-by-side")}><Columns2 className="h-3.5 w-3.5" /> Side by side</Button>
+              <Button size="sm" variant={visualMode === "overlay" ? "secondary" : "ghost"} aria-pressed={visualMode === "overlay"} onClick={() => setVisualMode("overlay")}><Layers3 className="h-3.5 w-3.5" /> Overlay</Button>
+            </div>
+          )}
+        >
+          {assets.length ? (
+            <div className="space-y-4">
+              {assets.map((change) => (
+                <div key={change.key} className="border p-3">
+                  <div className="mb-3 flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-medium">{change.after?.targetName || change.before?.targetName || change.key}</p>
+                      <p className="text-xs text-muted-foreground">{change.after?.assetType || change.before?.assetType}</p>
+                    </div>
+                    <Badge variant={change.status === "removed" ? "destructive" : change.status === "unchanged" ? "outline" : "secondary"}>{change.status}</Badge>
                   </div>
-                  <Badge variant={change.status === "removed" ? "destructive" : change.status === "unchanged" ? "outline" : "secondary"}>{change.status}</Badge>
+                  <AssetRevisionVisualDiff before={change.before} after={change.after} beforeVersion={diff.before.version} afterVersion={diff.after.version} mode={visualMode} label={change.key} />
                 </div>
-                <AssetRevisionVisualDiff before={change.before} after={change.after} beforeVersion={diff.before.version} afterVersion={diff.after.version} mode={visualMode} label={change.key} />
-              </div>
-            ))}
-          </div>
-        ) : <EmptyState icon={CheckCircle2} title="No asset changes" />}
-      </PanelCard>
+              ))}
+            </div>
+          ) : <EmptyState icon={CheckCircle2} title="No asset changes" />}
+        </PanelCard>
+      ) : null}
     </div>
   );
 }
@@ -597,7 +600,15 @@ export function ReleaseReviewPanel({
   user: User | null;
   onTransition: (next: WorkflowStage) => void;
 }) {
-  const checks: ReadinessCheck[] = [
+  const connectors = component.kind === "device" ? connectorsOf(component) : [];
+  const bare = connectors.filter((c) => !c.pins.length).map((c) => c.name);
+  const checks: ReadinessCheck[] = component.kind === "device" ? [
+    { label: "Connectors", detail: !connectors.length ? "None" : bare.length ? `No pins on ${bare.join(", ")}` : String(connectors.length), passed: connectors.length > 0 && !bare.length },
+    { label: "3D model", detail: component.assets.find((asset) => asset.asset_type === "3dmodel")?.name ?? "None", passed: component.assets.some((asset) => asset.asset_type === "3dmodel") },
+    { label: "Mating parts", detail: connectors.filter((c) => !c.matingParts.length).map((c) => c.name).join(", ") || "All set", passed: connectors.every((c) => c.matingParts.length > 0) },
+    { label: "Positions", detail: connectors.filter((c) => !c.at).map((c) => c.name).join(", ") || "All placed", passed: connectors.every((c) => c.at !== null) },
+    { label: "Revision manifest", detail: component.manifest_hash ? `SHA-256 ${shortHash(component.manifest_hash)}` : "Manifest has not been finalized", passed: Boolean(component.manifest_hash) },
+  ] : [
     { label: "Required CAD assets", detail: component.missing_assets.length ? `Missing ${component.missing_assets.join(", ")}` : "Symbol and footprint are attached", passed: component.missing_assets.length === 0 },
     { label: "KLC validation", detail: `${VALIDATION_LABELS[component.validation.status]} · ${component.validation.error_count} errors`, passed: component.validation.status !== "failed" && component.validation.error_count === 0 },
     { label: "Visual evidence", detail: `${component.previews.filter((preview) => preview.status === "ready").length} previews ready`, passed: component.previews.some((preview) => preview.kind === "symbol" && preview.status === "ready") && component.previews.some((preview) => preview.kind === "footprint" && preview.status === "ready") },

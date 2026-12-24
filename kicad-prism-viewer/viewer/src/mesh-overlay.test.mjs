@@ -171,3 +171,18 @@ test("the copper's boundary inside an element is outlined; sides it shares or th
   assert.equal(resolveMeshStyle({ edges: false }).edges, "off");
   assert.throws(() => resolveMeshStyle({ edges: "some" }), /edges must be/);
 });
+
+test("a mesh finds its inner layer whether or not the inner copper is loaded", () => {
+  const overlay = Object.create(MeshOverlay.prototype);
+  const resident = slices.filter((slice) => slice.outer !== false);
+  const analytic = { planned: slices, slices: resident };
+  Object.assign(overlay, { renderer: { analytic }, pack: {}, slices: ["copper.front", "copper.in1"], placementsFor: null });
+  const before = overlay.sliceZ("copper.in1");
+  assert.deepEqual(overlay.unmatchedSlices(), []);
+  assert.equal(overlay.sliceShown("copper.in1", new Set([2])), true);
+  // Loaded into the same list, then evicted: placed as before.
+  resident.push(slices[3]);
+  assert.equal(overlay.sliceZ("copper.in1"), before);
+  analytic.slices = slices.filter((slice) => slice.outer !== false);
+  assert.equal(overlay.sliceZ("copper.in1"), before);
+});

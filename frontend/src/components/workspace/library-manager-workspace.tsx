@@ -1,32 +1,36 @@
 import { lazy, Suspense, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Database, DownloadCloud, PackageCheck, Table2, type LucideIcon } from "lucide-react";
+import { Cpu, Database, DownloadCloud, PackageCheck, Table2, type LucideIcon } from "lucide-react";
 
 import { StudioTabsList, StudioTabsTrigger } from "@/components/ui/studio-tabs";
 import { Tabs } from "@/components/ui/tabs";
+import { systemsAvailable } from "@/lib/roles";
 import type { User } from "@/types/auth";
 import type { Project } from "@/types/project";
 import { LibraryCatalogWorkspace } from "./library-catalog-workspace";
 
 const LibraryBulkEditWorkspace = lazy(() => import("./library-bulk-edit-workspace").then((module) => ({ default: module.LibraryBulkEditWorkspace })));
 const LibraryComponentWorkspace = lazy(() => import("./library-component-workspace").then((module) => ({ default: module.LibraryComponentWorkspace })));
+const LibraryDevicesWorkspace = lazy(() => import("./library-devices-workspace").then((module) => ({ default: module.LibraryDevicesWorkspace })));
 const LibraryImportCenter = lazy(() => import("./library-import-center").then((module) => ({ default: module.LibraryImportCenter })));
 const LibraryReleaseQueue = lazy(() => import("./library-release-queue").then((module) => ({ default: module.LibraryReleaseQueue })));
 
-type LibraryView = "catalog" | "bulk-edit" | "imports" | "releases";
+type LibraryView = "catalog" | "devices" | "bulk-edit" | "imports" | "releases";
 
 const VIEW_LABELS: Record<LibraryView, string> = {
   catalog: "Catalog",
+  devices: "Devices",
   "bulk-edit": "Bulk Edit",
   imports: "Import Center",
   releases: "Release Queue",
 };
 
-const VIEWS: LibraryView[] = ["catalog", "bulk-edit", "imports", "releases"];
+const VIEWS: LibraryView[] = ["catalog", "devices", "bulk-edit", "imports", "releases"];
 const MOVED_TO_SUPPLY: Readonly<Record<string, string>> = { ending: "dashboard", review: "review", connectors: "sources" };
 
 const VIEW_ICONS: Record<LibraryView, LucideIcon> = {
   catalog: Database,
+  devices: Cpu,
   "bulk-edit": Table2,
   imports: DownloadCloud,
   releases: PackageCheck,
@@ -49,7 +53,9 @@ export function LibraryManagerWorkspace({ user, projects }: { user: User | null;
       return updated;
     }, { replace: true });
   }, [movedTo, setSearchParams]);
-  const view: LibraryView = requestedView && VIEWS.includes(requestedView) ? requestedView : "catalog";
+  // Devices are for the System Builder.
+  const views = VIEWS.filter((item) => item !== "devices" || systemsAvailable());
+  const view: LibraryView = requestedView && views.includes(requestedView) ? requestedView : "catalog";
 
   const setView = (next: LibraryView) => {
     setSearchParams((current) => {
@@ -101,7 +107,7 @@ export function LibraryManagerWorkspace({ user, projects }: { user: User | null;
             Enter selects. */}
         <Tabs value={view} activationMode="manual" className="shrink-0">
           <StudioTabsList aria-label="Library Manager sections">
-            {VIEWS.map((item) => {
+            {views.map((item) => {
               const Icon = VIEW_ICONS[item];
               return (
                 <StudioTabsTrigger
@@ -121,6 +127,7 @@ export function LibraryManagerWorkspace({ user, projects }: { user: User | null;
       <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-muted-foreground">Loading library workspace…</div>}>
       <div className="min-h-0 flex-1 overflow-hidden">
         {view === "catalog" && <LibraryCatalogWorkspace user={user} onOpenComponent={(id) => openComponent(id, "overview", "catalog")} />}
+        {view === "devices" && <LibraryDevicesWorkspace user={user} onOpenDevice={(id, tab) => openComponent(id, tab, "devices")} />}
         {view === "bulk-edit" && <LibraryBulkEditWorkspace user={user} />}
         {view === "imports" && <LibraryImportCenter projects={projects} user={user} initialSessionId={searchParams.get("session") || undefined} />}
         {view === "releases" && <LibraryReleaseQueue onOpenComponent={(id) => openComponent(id, "review", "releases")} />}

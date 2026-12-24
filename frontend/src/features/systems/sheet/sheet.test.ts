@@ -1,0 +1,166 @@
+import { describe, expect, it } from "vitest";
+
+import type { SystemDocument, SystemView, ViewConnector, ViewOccurrence } from "../api";
+import { fitView } from "../use-system";
+import { itemAt, nameAt, sheetGeometry, type Point, type Port } from "./geometry";
+import { routeAll, type Box } from "./router";
+import { clearSpot, connectorOf, refusal } from "./rules";
+
+const connector = (name: string, mount: string | null = null) =>
+  ({ name, mpn: null, part: null, mount, hasDatum: false, pinCount: 2, pins: [] }) as unknown as ViewConnector;
+const board = (id: string, ...connectors: ViewConnector[]) =>
+  ({ id, kind: "board", name: id.toUpperCase(), source: {}, status: "ready", connectors }) as unknown as ViewOccurrence;
+
+const occurrences = [
+  board("a", connector("J1"), connector("J2"), connector("J3"), connector("J4", "cable")),
+  board("b", connector("J1"), connector("J2"), connector("J3")),
+];
+const doc = (connections: object[] = []) => ({
+  occurrences: occurrences.map(({ id, name, kind, source }) => ({ id, name, kind, source })), connections,
+  subports: [{ id: "sp1", occ: "b", conn: "J3", name: "CAN", pins: ["1"] }],
+  layout: { a: { x: 0, y: 0 }, b: { x: 101.6, y: 0 } },
+}) as unknown as SystemDocument;
+const mate = { id: "m1", kind: "mate", a: { occ: "a", conn: "J1" }, b: { occ: "b", conn: "J1" } };
+const link = { id: "l1", kind: "link", a: { occ: "a", conn: "J2" }, b: { occ: "b", conn: "J3", subport: "sp1" } };
+const rules = { document: doc([mate, link]), occurrences };
+
+describe("refusal", () => {
+  it.each([
+    ["link", { occ: "a", conn: "J1" }, null, "J1 is mated to B J1"],
+    ["mate", { occ: "a", conn: "J2" }, null, "J2 is used by L1"],
+    ["mate", { occ: "a", conn: "J4" }, null, "J4 takes a cable"],
+    ["mate", { occ: "b", conn: "J3", subport: "sp1" }, null, "Mate whole connectors"],
+    ["link", { occ: "a", conn: "J3" }, { occ: "a", conn: "J3" }, "Same connector"],
+    ["mate", { occ: "b", conn: "J2" }, { occ: "b", conn: "J3" }, "Same board"],
+    ["link", { occ: "b", conn: "J3", subport: "sp1" }, { occ: "a", conn: "J2" }, "L1 already joins these"],
+    ["link", { occ: "a", conn: "J3" }, { occ: "a", conn: "J2" }, null],
+    ["link", { occ: "b", conn: "J2" }, { occ: "a", conn: "J2" }, null],
+  ] as const)("%s to %o from %o: %s", (kind, end, from, why) => {
+    expect(refusal(kind, end, from, rules)).toBe(why);
+  });
+});
+
+describe("sheetGeometry", () => {
+  const sides = (connections: object[], shown: object[] = occurrences) => {
+    const document = doc(connections);
+    const view = fitView({ occurrences: shown, connections: [], suggestions: [], subportSuggestions: [] } as unknown as SystemView, document);
+    return Object.fromEntries(sheetGeometry(document, view).items[0].pins.map((p) => [p.conn, p.side]));
+  };
+
+  it("keeps the other connectors where they are when one is connected", () => {
+    const before = sides([]);
+    const after = sides([{ ...link, a: { occ: "a", conn: "J2" }, b: { occ: "b", conn: "J2" } }]);
+    expect(before.J2).toBe("left");
+    expect(after).toEqual({ ...before, J2: "right" });
+  });
+
+  it("keeps the other connectors where they are when one is added before them", () => {
+    const [first, ...rest] = occurrences;
+    const added = { ...first.connectors[0], name: "BOOT1" };
+    const after = sides([], [{ ...first, connectors: [added, ...first.connectors] }, ...rest]);
+    expect(after).toEqual({ ...sides([]), BOOT1: "right" });
+  });
+
+  it("keeps parallel links separated without overlapping segments", () => {
+    const document = doc([
+      { id: "l1", kind: "link", a: { occ: "a", conn: "J1" }, b: { occ: "b", conn: "J1" } },
+      { id: "l2", kind: "link", a: { occ: "a", conn: "J2" }, b: { occ: "b", conn: "J2" } },
+      { id: "l3", kind: "link", a: { occ: "a", conn: "J3" }, b: { occ: "b", conn: "J3" } },
+    ]);
+    const shifted = { ...document, layout: { a: { x: 0, y: 0 }, b: { x: 101.6, y: 20.32 } } } as unknown as SystemDocument;
+    const view = fitView({ occurrences, connections: [], suggestions: [], subportSuggestions: [] } as unknown as SystemView, shifted);
+    const wires = sheetGeometry(shifted, view).wires.map((w) => w.points);
+    expect(wires).toHaveLength(3);
+    expect(meetings(wires)).toEqual([]);
+  });
+});
+
+/** Pairs of wires that share a line, or where one turns on the other. */
+function meetings(wires: Point[][]): string[] {
+  const seen = new Map<string, { n: number; axes: number }[]>();
+  const found = new Set<string>();
+  wires.forEach((points, n) => {
+    const own = new Map<string, number>();
+    points.slice(1).forEach((q, i) => {
+      const p = points[i];
+      const [x0, x1, y0, y1] = [p.x, q.x, p.y, q.y].map((v) => Math.round(v / 1.27));
+      for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x += 1) {
+        for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y += 1) own.set(`${x},${y}`, (own.get(`${x},${y}`) ?? 0) | (p.y === q.y ? 1 : 2));
+      }
+    });
+    for (const [at, axes] of own) {
+      const here = seen.get(at) ?? [];
+      for (const other of here) if (other.axes & axes || other.axes === 3 || axes === 3) found.add(`${other.n}/${n}`);
+      seen.set(at, [...here, { n, axes }]);
+    }
+  });
+  return [...found];
+}
+
+describe("routing", () => {
+  const G = 1.27;
+  const port = (x: number, y: number, side: "left" | "right"): Port => ({ end: { x: x * G, y: y * G }, side });
+  const box = (x: number, y: number, w: number, h: number): Box => ({ x: x * G, y: y * G, w: w * G, h: h * G });
+
+  it.each<[string, [Port, Port][], Box[]]>([
+    ["crossed pairs in one gap", [[port(20, 4, "right"), port(60, 8, "left")], [port(20, 8, "right"), port(60, 4, "left")]],
+      [box(0, 0, 18, 12), box(62, 0, 18, 12)]],
+    ["many wires through one gap", Array.from({ length: 8 }, (_, i) => [port(20, 2 + 2 * i, "right"), port(60, 16 - 2 * i, "left")]),
+      [box(0, 0, 18, 20), box(62, 0, 18, 20)]],
+    ["pins facing each other", [[port(20, 4, "right"), port(60, 12, "left")], [port(20, 12, "right"), port(24, 4, "left")]],
+      [box(0, 0, 18, 16), box(26, 0, 10, 8), box(62, 0, 18, 16)]],
+    ["pins on the far sides", [[port(-2, 4, "left"), port(82, 4, "right")], [port(-2, 8, "left"), port(82, 8, "right")]],
+      [box(0, 0, 18, 12), box(62, 0, 18, 12)]],
+  ])("keeps wires apart: %s", (_, pairs, walls) => {
+    const routes = routeAll(pairs, walls);
+    expect(routes.map((r) => r?.blocked)).toEqual(pairs.map(() => undefined));
+    expect(meetings(routes.map((r) => r!.points))).toEqual([]);
+  });
+
+  it("draws a wire to a covered pin through the body, apart from the others", () => {
+    const routes = routeAll([[port(20, 4, "right"), port(60, 6, "left")], [port(20, 8, "right"), port(60, 2, "left")]],
+      [box(0, 0, 18, 12), box(62, 0, 18, 12), box(10, 6, 30, 20)]);
+    expect(routes.map((r) => r?.blocked)).toEqual([undefined, true]);
+    expect(meetings(routes.map((r) => r!.points))).toEqual([]);
+  });
+});
+
+describe("placing", () => {
+  it("moves a new block clear of the ones there", () => {
+    const taken = [{ x: 0, y: 0, w: 30, h: 20 }, { x: 0, y: 30, w: 30, h: 20 }];
+    const spot = clearSpot({ x: 5, y: 5 }, { w: 30, h: 20 }, taken);
+    expect(spot.x).toBe(5);
+    expect(spot.y).toBeGreaterThanOrEqual(57.62);
+  });
+
+  it("tells a connector's id from other ids", () => {
+    expect(connectorOf("a/J1")).toEqual({ occ: "a", conn: "J1" });
+    expect(connectorOf("sug:a/J1:b/J1")).toBeNull();
+    expect(connectorOf("m1")).toBeNull();
+  });
+});
+
+describe("a connector the board no longer has", () => {
+  const gone = { id: "l2", kind: "link", a: { occ: "a", conn: "J9" }, b: { occ: "b", conn: "J2" } };
+  const document = doc([gone]);
+  const view = fitView({ occurrences, connections: [], suggestions: [], subportSuggestions: [],
+    findings: [{ key: "k", code: "c", severity: "error", message: "l2: J9 is missing", items: ["l2"], accepted: null }] } as unknown as SystemView, document);
+  const geometry = sheetGeometry(document, view);
+
+  it("keeps its link on the sheet, with the connector named on the block", () => {
+    expect(geometry.wires.map((w) => w.id)).toEqual(["l2"]);
+    expect(geometry.missing).toMatchObject([{ occ: "a", conn: "J9" }]);
+  });
+
+  it("is what a press on its arrow takes", () => {
+    const [marker] = geometry.markers;
+    expect(marker.about).toEqual(["L2: J9 is missing"]);
+    expect(itemAt(geometry, { x: marker.at.x + 1.5, y: marker.at.y - 1.5 })).toBe("l2");
+  });
+
+  it("takes a connector by its name inside the block", () => {
+    const { pins: [pin], x, w } = geometry.items[0];
+    expect(nameAt(geometry, { x: (pin.side === "right" ? x + w - 1 : x + 1), y: pin.end.y })?.conn).toBe(pin.conn);
+    expect(nameAt(geometry, { x: x + w / 2, y: geometry.items[0].y + 0.2 })).toBeNull();
+  });
+});

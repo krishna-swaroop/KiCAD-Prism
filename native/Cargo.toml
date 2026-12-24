@@ -15,6 +15,7 @@ members = [
     "src/rs/prism-docs-lab",
     "src/rs/prism-calc",
     "src/rs/prism-gerber",
+    "src/rs/prism-systems",
     "src/rs/prism-layout",
     "src/rs/kicad-prism-geometry",
 ]

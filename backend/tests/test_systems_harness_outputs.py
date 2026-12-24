@@ -1,0 +1,192 @@
+"""What a harness prints: rows that match the engine's view, and a drawing that never hides an unknown."""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import unittest
+from unittest.mock import patch
+
+from app.release_studio.documents.layout import Text
+from app.systems import harness_drawing as drawing, harness_outputs as outputs
+
+
+def _pin(number: str, net: str | None = None, **rest) -> dict:
+    return {"number": number, "name": f"P{number}", "net": net, "reserved": False, "wires": [], "contact": None, "seal": None,
+            "plug": None, **rest}
+
+
+def _end(item: str, name: str, pins: list[dict], **rest) -> dict:
+    return {"id": item, "designator": item.upper(), "kind": "connector", "name": name, "assembly": 1, "pins": pins, **rest}
+
+
+def _wire(item: str, a: dict, b: dict, **rest) -> dict:
+    return {"id": item, "designator": item.upper(), "a": a, "b": b, "signal": None, "gauge": 24, "cutFrom": None, "cutMm": None,
+            "lengthBasis": None, "route": [], "assembly": 1, **rest}
+
+
+def harness(**changes) -> dict:
+    """Two wires and a shield from C1: one to C2 past a branch, one to a splice. B2 has no length."""
+    return {
+        "id": "h1", "name": "Main", "links": [{"link": "l1"}], "defaults": {"endAllowanceMm": 10.0}, "proposed": [],
+        "ends": [
+            _end("c1", "RADIO J4", [_pin("1", "+3V3", wires=["w1", "w2"], contact="PIN-22"), _pin("2", "~{RST}", reserved=True), _pin("3", plug="PLUG-1")],
+                 part="HSG-3", accessories=[{"kind": k} for k in ("backshell", "boot", "strain relief", "label")]),
+            _end("c2", "OBC J1", [_pin("7", "+3V3", wires=["w1"])]),
+        ],
+        "nodes": [{"id": "bp1", "designator": "BP1", "kind": "branch", "assembly": 1, "coverings": [{"kind": "boot"}]},
+                  {"id": "s1", "designator": "S1", "kind": "splice", "assembly": 1}],
+        "bundles": [
+            {"id": "b1", "designator": "B1", "a": "c1", "b": "bp1", "wires": ["w1", "w2"], "lengthMm": 120.5, "diameterMm": 4.25,
+             "minBendMm": None, "coverings": [{"kind": k} for k in ("braid", "tape", "sleeve", "heat-shrink")]},
+            {"id": "b2", "designator": "B2", "a": "bp1", "b": "c2", "wires": ["w1"], "diameterMm": None, "minBendMm": None},
+            {"id": "b3", "designator": "B3", "a": "bp1", "b": "s1", "wires": ["w2"], "lengthMm": 30.0, "diameterMm": None, "minBendMm": None}],
+        "wires": [
+            _wire("w1", {"at": "c1", "cavity": "1"}, {"at": "c2", "cavity": "7"}, signal="+3V3", color="white", stripe="red", route=["b1", "b2"], markers=["J4-1"]),
+            _wire("w2", {"at": "c1", "cavity": "1"}, {"at": "s1"}, signal="+3V3", route=["b1", "b3"], cutMm=170.5, lengthBasis="bundles", cable="cb1", core="1"),
+            _wire("w3", {"at": "c1", "land": "backshell"}, {"at": "s1"}, cable="cb1", core="S", gauge=None, cutMm=170.5, lengthBasis="typed")],
+        "cables": [{"id": "cb1", "designator": "CB1", "kind": "cable", "wires": ["w2", "w3"], "cutMm": 170.5, "shielded": True}],
+        "bom": [{"kind": "wire", "mpn": "M22759", "manufacturer": None, "description": "24 AWG", "quantity": 2, "lengthMm": 170.5, "unknownLengths": 1, "items": ["W1", "W2"]},
+                {"kind": "cable", "mpn": None, "manufacturer": None, "description": None, "quantity": 1, "lengthMm": 0.0, "unknownLengths": 1, "items": ["CB1"]}],
+        **changes}
+
+
+def _elements(op: str, generator: str) -> tuple:
+    """The title block's own words, without the binary that lays it out."""
+    block = json.loads(op)
+    return tuple(Text(0, 0, str(v)) for v in (*block["title_block"]["comments"].values(), block["title_block"]["rev"], block["sheet_count"]))
+
+
+def printed(h: dict, layout: dict | None = None, **title) -> list[list[str]]:
+    given = {"system": "Sat", "revision": 3, "date": "2026-12-22", "file": "x.pdf", **title}
+    with (patch("app.release_studio.documents.worksheet._drawing_sheet_elements", _elements),
+          patch("app.release_studio.documents.worksheet.prism_kicad_generator_digest", lambda: "")):
+        return [[e.value for e in s.elements if isinstance(e, Text)] for s in drawing.sheets(h, layout or {}, drawing.Title(**given))]
+
+
+class HarnessOutputTests(unittest.TestCase):
+    def read(self, name: str) -> list[dict]:
+        columns, rows = outputs.TABLES[name]
+        return list(csv.DictReader(io.StringIO(outputs.csv_text(columns, rows(harness())))))
+
+    def test_the_wire_list_names_both_ends_and_where_each_length_is_from(self) -> None:
+        first, second, shield = self.read("wires.csv")
+        self.assertEqual([first[k] for k in ("wire", "from", "from_connector", "from_pin", "to_connector", "to_pin", "to_pin_name", "bundles")],
+                         ["W1", "C1", "RADIO J4", "1", "OBC J1", "7", "P7", "B1 B2"])
+        self.assertEqual((first["cut_length_mm"], first["length_source"]), ("", "Unknown"))
+        self.assertEqual((second["cut_length_mm"], second["length_source"], second["cable"]), ("170.5", "Bundles", "CB1"))
+        self.assertEqual((shield["from_pin"], shield["to"], shield["length_source"]), ("Backshell", "S1", "Typed"))
+
+    def test_a_connector_table_has_every_cavity_and_every_wire_on_it(self) -> None:
+        rows = [(r["connector"], r["pin"], r["status"], r["wire"], r["to"], r["to_pin"]) for r in self.read("connectors.csv")]
+        self.assertEqual(rows, [("C1", "1", "Wired", "W1", "C2", "7"), ("C1", "1", "Wired", "W2", "S1", ""), ("C1", "2", "Reserved", "", "", ""),
+                                ("C1", "3", "Plugged", "", "", ""), ("C1", "Backshell", "Wired", "W3", "S1", ""), ("C2", "7", "Wired", "W1", "C1", "1")])
+
+    def test_connectors_are_listed_as_they_are_looked_up(self) -> None:
+        ends = [{"designator": name} for name in ("C10", "C2", "BP1", "C1")]
+        self.assertEqual([e["designator"] for e in outputs.in_order(ends)], ["BP1", "C1", "C2", "C10"])
+
+    def test_an_unknown_length_is_never_a_zero(self) -> None:
+        wire, cable = self.read("bom.csv")
+        self.assertEqual((wire["total_length_mm"], wire["unknown_lengths"]), ("170.5", "1"))
+        self.assertEqual((cable["total_length_mm"], cable["unknown_lengths"]), ("", "1"))
+        board, *tables = printed(harness())
+        self.assertIn("B1  120.5 mm", board)
+        self.assertIn("B2  Length unknown", board)
+        self.assertTrue(any(v.startswith("Some lengths are unknown") for v in board))
+        words = [v for t in tables for v in t]
+        self.assertIn("170.5 + 1", " ".join(words))
+        self.assertIn("Unknown", words)
+
+    def test_a_wire_to_its_own_connectors_backshell_names_the_other_end(self) -> None:
+        h = harness(wires=[_wire("w1", {"at": "c1", "cavity": "1"}, {"at": "c1", "land": "backshell"})])
+        h["ends"][0]["pins"][0]["wires"] = ["w1"]
+        h["ends"][1]["pins"][0]["wires"] = []
+        found = {r["pin"]: (r["to"], r["to_pin"]) for r in outputs.connector_rows(h) if r.get("wire")}
+        self.assertEqual(found, {"1": ("C1", "Backshell"), "Backshell": ("C1", "1")})
+
+    def test_a_guess_never_prints_as_a_length_someone_gave(self) -> None:
+        h = harness()
+        h["bundles"][0]["estimated"] = True
+        h["ends"][0]["pins"][0]["unchecked"] = ["contact"]
+        self.assertEqual([r["length_source"] for r in outputs.wire_rows(h)], ["Unknown", "Estimated", "Typed"])
+        words = [w for sheet in printed(h) for w in sheet]
+        self.assertIn("Estimated", " ".join(words))
+        self.assertTrue(any("~120.5 mm" in w for w in words))
+        self.assertTrue(any("PIN-22*" in w for w in words))
+
+    def test_a_shared_housing_is_listed_with_the_harness_that_brings_it(self) -> None:
+        h = harness()
+        h["ends"][0]["housingIn"] = "h2"
+        view = {"harnesses": [h, {**harness(), "id": "h2", "name": "Deck"}]}
+        line = outputs.bom_rows(outputs.harness(view, "h1"))[-1]
+        self.assertEqual((line["mpn"], line["quantity"], line["description"], line["used_on"]), ("HSG-3", 0, "Shared, comes with Deck", ["C1"]))
+
+    def test_every_row_says_which_version_it_is_of(self) -> None:
+        about = {"system": "Sat", "harness": "Main", "revision": "Draft", "date": "2026-12-24 09:12 UTC", "hidden_boards": ""}
+        rows = list(csv.DictReader(io.StringIO(outputs.csv_text(("wire", "markers"), [{"wire": "W1", "markers": ["A 1", "B"]}, {"wire": "W2"}], about))))
+        self.assertEqual({tuple(r[k] for k in outputs.ABOUT_COLUMNS) for r in rows}, {tuple(about.values())})
+        self.assertEqual(rows[0]["markers"], "A 1 / B")
+
+    def test_the_systems_bom_says_which_harness_takes_what(self) -> None:
+        def use(of: str | None, *names: str) -> dict:
+            return {"harness": of, "quantity": len(names), "lengthMm": None, "unknownLengths": 0, "items": [{"id": n.lower(), "name": n} for n in names]}
+        wire = {"kind": "wire", "mpn": "M22759", "quantity": 3, "lengthMm": 0.0, "unknownLengths": 3, "uses": [use("h1", "W1", "W2"), use("h2", "W1")]}
+        feed = {"kind": "feed-through", "mpn": None, "quantity": 1, "lengthMm": None, "unknownLengths": 0, "uses": [use(None, "PC1")]}
+        first, second = outputs.system_bom_rows({"harnesses": [harness(), harness(id="h2", name="Deck")], "bom": [wire, feed]})
+        self.assertEqual((first["used_on"], first["total_length_mm"], first["unknown_lengths"]), ("Main: W1 W2; Deck: W1", None, 3))
+        self.assertEqual((second["used_on"], second["mpn"]), ("PC1", None))
+
+    def test_the_drawing_says_which_version_it_is(self) -> None:
+        self.assertIn("Status: Exported, CDR", printed(harness(), label="CDR")[0])
+        sheets = printed(harness(), revision=None, partial=True)
+        for words in sheets:
+            self.assertIn("Status: Draft, not an exported revision", words)
+            self.assertIn("Draft", words)
+            self.assertIn("Some boards are hidden from whoever made this copy", words)
+            self.assertIn(str(len(sheets)), words)
+
+    def test_the_drawing_follows_the_layout_and_takes_any_harness(self) -> None:
+        laid = {"h1/c1": {"lx": 0, "ly": 0}, "h1/c2": {"lx": 0, "ly": 900}, "h1/bp1": {"lx": 0, "ly": 400}}
+        self.assertEqual(drawing._places(laid, harness())["c2"].at, (0.0, 900.0))
+        self.assertEqual(drawing._places(laid, harness())["c1"].way, (0.0, 1.0))
+        printed(harness(), laid)
+        bare = [{**w, "route": []} for w in harness()["wires"]]
+        self.assertIn("1 not routed", printed(harness(bundles=[], wires=bare), {})[0])
+        printed(harness(bundles=[], wires=bare), {f"h1/{k}": {"lx": 5, "ly": 5} for k in ("c1", "c2", "bp1", "s1")})
+        self.assertEqual(len(printed(harness(ends=[], nodes=[], bundles=[], wires=[], cables=[], bom=[]))), 1)
+
+    def test_a_long_harness_prints_every_row(self) -> None:
+        pins = [_pin(str(n), "NET_Ω_\u200b" + "LONG" * 20, wires=[f"w{n}"]) for n in range(1, 401)]
+        wires = [_wire(f"w{n}", {"at": "c1", "cavity": str(n)}, {"at": "c2", "cavity": str(n)}, signal=f"SIG{n}") for n in range(1, 401)]
+        sheets = printed(harness(ends=[_end("c1", "A J1", pins), _end("c2", "B J1", pins)], nodes=[], bundles=[], wires=wires, cables=[], bom=[]))
+        self.assertIn("400 not routed", sheets[0])
+        words = [v for s in sheets[1:] for v in s]
+        for n in (1, 200, 400):
+            self.assertEqual(words.count(f"W{n}"), 3)
+
+    def patched(self) -> dict:
+        """H1 from C1 to PC1, whose other half is on H2."""
+        first = {**harness()["ends"][0], "pins": [_pin("1", "+3V3", wires=["w1"])], "saver": {"part": "SAVE-1"}}
+        end = _end("c3", "PC1", [_pin("1", "+3V3", wires=["w1"])], kind="patch", patch="pc1", half="a", part="PATCH-P")
+        near = harness(ends=[first, end], nodes=[], cables=[], bundles=[],
+                       wires=[_wire("w1", {"at": "c1", "cavity": "1"}, {"at": "c3", "cavity": "1"})])
+        far = harness(id="h2", name="Deck", ends=[{**end, "half": "b"}])
+        patch_ = {"id": "pc1", "name": "PC1", "part": "FEED", "harnesses": [["h1"], ["h2"]]}
+        return {"harnesses": [near, far], "patches": [patch_]}
+
+    def test_the_mating_list_names_the_far_harness_and_the_savers(self) -> None:
+        found = outputs.harness(self.patched(), "h1")
+        rows = [(r["connector"], r["mates"], r["mates_part"], r["mates_harnesses"], r["saver"]) for r in outputs.mating_rows(found)]
+        self.assertEqual(rows, [("C1", "RADIO J4", None, [], "SAVE-1"), ("C3", "PC1", "FEED", ["Deck"], None)])
+        words = [v for s in printed(found) for v in s]
+        self.assertIn("MATING LIST", words)
+        self.assertIn("Deck", words)
+        self.assertNotIn("MATING LIST", [v for s in printed(harness()) for v in s])
+        with self.assertRaises(outputs.HarnessNotFound):
+            outputs.harness(self.patched(), "h9")
+
+
+if __name__ == "__main__":
+    unittest.main()
