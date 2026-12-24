@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 import io
 import re
-from typing import Any, Mapping
+from typing import Any, Iterable, Iterator, Mapping
 
 from app.services.catalog.metadata_descriptors import BUILTIN_METADATA_DESCRIPTORS
 from app.services.catalog.metadata_schema import METADATA_SCHEMA_VERSION
@@ -34,6 +34,9 @@ CSV_ASSET_COLUMNS = (
 )
 
 CSV_SPREADSHEET_TEXT_GUARD = "\u200b"
+
+# Each streamed chunk costs a thread hop, an ASGI send and a gzip flush, so rows are sent in groups.
+CSV_EXPORT_CHUNK_CHARS = 64 * 1024
 
 
 @dataclass(frozen=True)
@@ -137,6 +140,24 @@ class CatalogMetadataCsv:
         output = io.StringIO()
         csv.DictWriter(output, fieldnames=prepared.headers, extrasaction="ignore").writerow(payload)
         return output.getvalue()
+
+    @staticmethod
+    def render_row_chunks(
+        prepared: PreparedMetadataCsvExport, rows: Iterable[Mapping[str, Any]]
+    ) -> Iterator[str]:
+        """Render rows into chunks of about ``CSV_EXPORT_CHUNK_CHARS``, never splitting a row."""
+        pending: list[str] = []
+        size = 0
+        for row in rows:
+            text = CatalogMetadataCsv.render_row(prepared, row)
+            pending.append(text)
+            size += len(text)
+            if size >= CSV_EXPORT_CHUNK_CHARS:
+                yield "".join(pending)
+                pending.clear()
+                size = 0
+        if pending:
+            yield "".join(pending)
 
     @staticmethod
     def metadata_csv_export_value(field: dict[str, Any], value: str) -> str:
@@ -310,6 +331,7 @@ class CatalogMetadataCsv:
 
 __all__ = [
     "CSV_ASSET_COLUMNS",
+    "CSV_EXPORT_CHUNK_CHARS",
     "CSV_REQUIRED_COLUMNS",
     "CSV_SPREADSHEET_TEXT_GUARD",
     "CatalogMetadataCsv",
