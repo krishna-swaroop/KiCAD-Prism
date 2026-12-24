@@ -832,8 +832,7 @@ class ComponentCatalogDomainService:
                     rows = conn.iter_rows(sql, batch_size=500)
                 else:
                     rows = iter(conn.execute(sql).fetchall())
-                for row in rows:
-                    yield self._metadata_csv.render_row(prepared, row)
+                yield from self._metadata_csv.render_row_chunks(prepared, rows)
 
         return generate()
 

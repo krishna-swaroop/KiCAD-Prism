@@ -5,7 +5,7 @@ import tempfile
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import base64
 import csv
 import hashlib
@@ -938,6 +938,29 @@ class ComponentCatalogPostgresIntegrationTests(unittest.TestCase):
         exported = "".join(self.service.iter_metadata_csv(field_keys=["value", "package_name"]))
         self.assertIn(component["id"], exported)
         self.assertIn("12k", exported)
+
+    def test_closing_the_metadata_csv_stream_early_releases_the_connection(self) -> None:
+        for _ in range(3):
+            self._component()
+        opened = []
+        connect = PostgresCatalogRuntime.connect
+
+        @contextmanager
+        def recording_connect(runtime):
+            with connect(runtime) as conn:
+                opened.append(conn._connection)
+                yield conn
+
+        with (
+            patch.object(PostgresCatalogRuntime, "connect", recording_connect),
+            patch("app.services.catalog.metadata_csv.CSV_EXPORT_CHUNK_CHARS", 1),
+        ):
+            stream = self.service.iter_metadata_csv(field_keys=["value"])
+            self.assertTrue(next(stream).startswith("_prism_schema_version"))
+            next(stream)
+            self.assertFalse(opened[-1].closed)
+            stream.close()
+        self.assertTrue(opened[-1].closed)
 
     def test_concurrent_qa_approval_creates_one_decision_and_transition(self) -> None:
         component = self._component("approval-" + uuid.uuid4().hex[:8])
