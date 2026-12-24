@@ -1,7 +1,10 @@
-import { parseGltfModelsBytes } from "./gltf-loader.js";
+import { parseGltfModelsBytes, parseModelGlbBytes } from "./gltf-loader.js";
 import { componentDraws, featureBounds } from "./component-models.js";
+import { packPrimitiveForGpu } from "./vertex-pack.js";
 
 export const GLTF_DECODE_WORKER_NAME = "prism-semantic-viewer-gltf.js";
+const MAX_GLTF_WORKERS = 3;
+const DECODE_TIMEOUT_MS = 60_000;
 
 function workerUrl() {
   if (typeof Worker === "undefined") return null;
@@ -14,133 +17,178 @@ function workerUrl() {
   }
 }
 
-const DECODE_TIMEOUT_MS = 60_000;
+function desiredWorkerCount() {
+  const cores = globalThis.navigator?.hardwareConcurrency || 4;
+  return Math.max(1, Math.min(MAX_GLTF_WORKERS, Math.max(1, cores - 1)));
+}
 
-let sharedWorker = null;
+const pool = [];
 let workerFailed = false;
 let nextRequestId = 1;
-const pending = new Map();
 
-function rejectAllPending(reason) {
-  for (const entry of pending.values()) {
+function rejectMemberPending(member, reason) {
+  for (const entry of member.pending.values()) {
     clearTimeout(entry.timer);
     entry.reject(reason);
   }
-  pending.clear();
+  member.pending.clear();
 }
 
 /**
- * Terminate the shared GLTF decode worker and release its memory. Safe to call
- * when the 3D viewer unmounts; a future decode spawns a fresh worker on demand.
+ * Terminate all pooled GLTF decode workers and release their memory. Safe to
+ * call when the 3D viewer unmounts; future decodes respawn workers on demand.
  */
 export function terminateGltfDecodeWorker() {
-  if (sharedWorker) {
+  while (pool.length) {
+    const member = pool.pop();
     try {
-      sharedWorker.terminate();
+      member.worker.terminate();
     } catch {
       // ignore
     }
-    sharedWorker = null;
-  }
-  if (pending.size) {
-    rejectAllPending(new Error("GLTF decode worker terminated"));
+    if (member.pending.size) rejectMemberPending(member, new Error("GLTF decode worker terminated"));
   }
 }
 
-function ensureWorker() {
+function spawnMember(url) {
+  const worker = new Worker(url, { type: "module", name: `prism-gltf-decode-${pool.length}` });
+  const member = { worker, pending: new Map(), alive: true };
+  worker.onmessage = ({ data }) => {
+    const entry = member.pending.get(data.id);
+    if (!entry) return;
+    member.pending.delete(data.id);
+    clearTimeout(entry.timer);
+    if (data.error) entry.reject(new Error(data.error));
+    else entry.resolve(data);
+  };
+  const failWorker = (reason) => {
+    member.alive = false;
+    try {
+      worker.terminate();
+    } catch {
+      // ignore
+    }
+    const idx = pool.indexOf(member);
+    if (idx >= 0) pool.splice(idx, 1);
+    if (!pool.length) workerFailed = true;
+    rejectMemberPending(member, reason);
+  };
+  worker.onerror = () => failWorker(new Error("GLTF decode worker failed"));
+  worker.onmessageerror = () => failWorker(new Error("GLTF decode worker message error"));
+  pool.push(member);
+  return member;
+}
+
+function pickWorker() {
   if (workerFailed) return null;
-  if (sharedWorker) return sharedWorker;
   const url = workerUrl();
   if (!url) return null;
-  try {
-    const worker = new Worker(url, { type: "module", name: "prism-gltf-decode" });
-    worker.onmessage = ({ data }) => {
-      const entry = pending.get(data.id);
-      if (!entry) return;
-      pending.delete(data.id);
-      clearTimeout(entry.timer);
-      if (data.error) entry.reject(new Error(data.error));
-      else entry.resolve(data);
-    };
-    const failWorker = (reason) => {
-      workerFailed = true;
-      try {
-        worker.terminate();
-      } catch {
-        // ignore
+  const target = desiredWorkerCount();
+  while (pool.length < target) {
+    try {
+      spawnMember(url);
+    } catch {
+      if (!pool.length) {
+        workerFailed = true;
+        return null;
       }
-      if (sharedWorker === worker) sharedWorker = null;
-      rejectAllPending(reason);
-    };
-    worker.onerror = () => failWorker(new Error("GLTF decode worker failed"));
-    worker.onmessageerror = () => failWorker(new Error("GLTF decode worker message error"));
-    sharedWorker = worker;
-    return worker;
-  } catch {
-    workerFailed = true;
-    return null;
+      break;
+    }
   }
+  const live = pool.filter((m) => m.alive);
+  if (!live.length) return null;
+  return live.reduce((best, m) => (m.pending.size < best.pending.size ? m : best), live[0]);
 }
 
-async function decodeOnMainThread(bytes, options) {
+function dispatch(member, payload, transfer) {
+  const id = nextRequestId++;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (!member.pending.has(id)) return;
+      member.pending.delete(id);
+      reject(new Error("GLTF decode worker timed out"));
+    }, DECODE_TIMEOUT_MS);
+    member.pending.set(id, { resolve, reject, timer });
+    member.worker.postMessage({ ...payload, id }, transfer);
+  });
+}
+
+async function decodeComponentsOnMainThread(bytes, options) {
   const loaded = await parseGltfModelsBytes(bytes, options);
   const draws = componentDraws(loaded.models);
+  const pack = (primitive) => ({
+    material: primitive.material,
+    bounds: primitive.bounds,
+    packed: packPrimitiveForGpu(primitive),
+  });
   return {
     byteLength: loaded.byteLength,
-    draws,
+    draws: {
+      instanced: draws.instanced.map((item) => ({ primitive: pack(item.primitive), placements: item.placements })),
+      baked: draws.baked.map(pack),
+    },
     featureBounds: featureBounds(loaded.models),
     componentNodeCounts: [...loaded.componentNodeCounts.entries()],
   };
 }
 
+async function decodeModelOnMainThread(bytes, options) {
+  const loaded = await parseModelGlbBytes(bytes, options);
+  return {
+    byteLength: loaded.byteLength,
+    bounds: loaded.bounds,
+    primitives: loaded.primitives.map((primitive) => ({
+      material: primitive.material,
+      bounds: primitive.bounds,
+      position: primitive.position,
+      indices: primitive.indices,
+      packed: packPrimitiveForGpu(primitive),
+    })),
+  };
+}
+
 /**
- * Decode `components.glb` bytes into instanced + baked draws, off the main
- * thread when a module Worker is available, with in-thread fallback when
- * Workers are unavailable. Transfers the input ArrayBuffer zero-copy so the
- * main thread does not hold a duplicate copy alongside the worker (4-8 GB RAM).
+ * Decode `components.glb` bytes into instanced + baked GPU-ready draws on a
+ * pooled Web Worker, falling back to the main thread when Workers are unavailable.
  */
 export async function decodeComponentGlbBytes(bytesInput, options = {}) {
   const bytes = bytesInput instanceof Uint8Array ? bytesInput : new Uint8Array(bytesInput);
-  const worker = ensureWorker();
-  if (!worker) {
-    return decodeOnMainThread(bytes, options);
-  }
-  // Transfer a fresh slice so the caller's buffer stays intact for OPFS writes
-  // and automatic main-thread fallback if the worker script fails to boot.
+  const member = pickWorker();
+  if (!member) return decodeComponentsOnMainThread(bytes, options);
   const transferBuf = bytes.slice().buffer;
   const componentFeatureEntries = [];
   for (const [designator, component] of options.componentFeatures || []) {
     componentFeatureEntries.push([designator, { featureId: component.featureId }]);
   }
-  const id = nextRequestId++;
   try {
-    return await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        if (!pending.has(id)) return;
-        pending.delete(id);
-        terminateGltfDecodeWorker();
-        reject(new Error("GLTF decode worker timed out"));
-      }, options.timeoutMs ?? DECODE_TIMEOUT_MS);
-      pending.set(id, { resolve, reject, timer });
-      try {
-        worker.postMessage(
-          {
-            id,
-            bytes: transferBuf,
-            componentFeatureEntries,
-            zOffset: options.zOffset || 0,
-            defaultFeatureId: options.defaultFeatureId || 0,
-          },
-          [transferBuf],
-        );
-      } catch (error) {
-        pending.delete(id);
-        clearTimeout(timer);
-        reject(error);
-      }
-    });
+    return await dispatch(
+      member,
+      { mode: "components", bytes: transferBuf, componentFeatureEntries, zOffset: options.zOffset, defaultFeatureId: options.defaultFeatureId },
+      [transferBuf],
+    );
   } catch (error) {
-    if (workerFailed) return decodeOnMainThread(bytes, options);
-    throw error;
+    if (error?.message === "GLTF decode worker timed out") throw error;
+    return decodeComponentsOnMainThread(bytes, options);
+  }
+}
+
+/**
+ * Decode and material-merge a bought-out device/body GLB on a pooled Web Worker,
+ * returning quantized GPU buffers plus `position` + `indices` for surface picks.
+ */
+export async function decodeModelGlbBytes(bytesInput, options = {}) {
+  const bytes = bytesInput instanceof Uint8Array ? bytesInput : new Uint8Array(bytesInput);
+  const member = pickWorker();
+  if (!member) return decodeModelOnMainThread(bytes, options);
+  const transferBuf = bytes.slice().buffer;
+  try {
+    return await dispatch(
+      member,
+      { mode: "model", bytes: transferBuf, defaultFeatureId: options.defaultFeatureId },
+      [transferBuf],
+    );
+  } catch (error) {
+    if (error?.message === "GLTF decode worker timed out") throw error;
+    return decodeModelOnMainThread(bytes, options);
   }
 }

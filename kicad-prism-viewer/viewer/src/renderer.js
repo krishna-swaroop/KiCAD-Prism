@@ -54,10 +54,9 @@ function lightInModel(model) {
   return [...local.map((value) => value / length), 0];
 }
 
-// position unorm16×4 within the primitive's bounds (SB2-89), normal snorm8×4
-// (SB2-84), netId, objectId. SB2-82 dropped the per-primitive layer and material
-// ids, which no shader read.
-const VERTEX_STRIDE = 20;
+import { packIndices, packNormal, packPosition, packPrimitiveForGpu, primitiveGpuBytes, quantisationOf, VERTEX_STRIDE } from "./vertex-pack.js";
+export { packIndices, packNormal, packPosition, primitiveGpuBytes, quantisationOf };
+
 // WebGPU dynamic uniform offsets require 256-byte alignment; each draw buffer is padded to that size.
 const DRAW_UNIFORM_SIZE = 256;
 const GLOBAL_UNIFORM_SIZE = 112;
@@ -1445,7 +1444,15 @@ export class Renderer {
 
   gpuMemoryBytes() {
     let bytes = 0;
-    for (const entry of this.entries) bytes += (entry.vertexAllocation?.size || 0) + (entry.indexAllocation?.size || 0);
+    for (const entry of this.entries) {
+      if (entry.sharedKey) continue;
+      bytes += (entry.vertexAllocation?.size || 0) + (entry.indexAllocation?.size || 0);
+    }
+    if (!this.shareFrom && this.sharedAllocations) {
+      for (const shared of this.sharedAllocations.values()) {
+        bytes += (shared.vertexAllocation?.size || 0) + (shared.indexAllocation?.size || 0);
+      }
+    }
     // The arena's chunks are shared; their unused space is counted once, by the renderer that owns them.
     if (!this.shareFrom) bytes += this.arenaSlackBytes();
     for (const buffer of [this.barrels?.vertexBuffer, this.barrels?.indexBuffer, this.barrels?.instanceBuffer,
@@ -1916,45 +1923,71 @@ export class Renderer {
   }
 
   addPrimitive(primitive, metadata) {
-    const count = primitive.position.length / 3;
-    const vertices = new ArrayBuffer(count * VERTEX_STRIDE);
-    const vertexU32 = new Uint32Array(vertices);
-    const vertexU16 = new Uint16Array(vertices);
-    const vertexI8 = new Int8Array(vertices);
-    const quant = quantisationOf(primitive.position);
-    for (let index = 0; index < count; index += 1) {
-      const word = index * 5;
-      const source = index * 3;
-      packPosition(vertexU16, word * 2, primitive.position, source, quant);
-      packNormal(vertexI8, (word + 2) * 4, primitive.normal, source);
-      vertexU32[word + 3] = primitive.netId[index] || 0;
-      vertexU32[word + 4] = primitive.objectFeatureId[index] || 0;
-    }
-    // SB2-90: geometry lives in a shared arena, not a buffer of its own.
+    const owner = this.shareFrom || this;
+    const shareKey = metadata?.shareKey || null;
     const arenas = this.arenas();
-    const vertexAllocation = arenas.vertex.alloc(vertices.byteLength);
-    arenas.vertex.write(vertexAllocation, vertices);
-    const { indices, format: indexFormat } = packIndices(primitive.indices, count);
-    const indexAllocation = arenas.index.alloc(indices.byteLength);
-    arenas.index.write(indexAllocation, indices);
+    let vertexAllocation;
+    let indexAllocation;
+    let indexFormat;
+    let indexCount;
+    let quantMin;
+    let quantSize;
+    let attachedShareKey = null;
+    const shared = shareKey ? owner.sharedAllocations?.get(shareKey) : null;
+    const packed = shared ? null : (primitive.packed || packPrimitiveForGpu(primitive));
+    const expectedIndexCount = primitive.packed?.indexCount ?? primitive.indices?.length;
+    if (shared && shared.indexCount === expectedIndexCount) {
+      shared.refs += 1;
+      vertexAllocation = shared.vertexAllocation;
+      indexAllocation = shared.indexAllocation;
+      indexFormat = shared.indexFormat;
+      indexCount = shared.indexCount;
+      quantMin = shared.quantMin;
+      quantSize = shared.quantSize;
+      attachedShareKey = shareKey;
+    } else {
+      const uploadPacked = packed || primitive.packed || packPrimitiveForGpu(primitive);
+      vertexAllocation = arenas.vertex.alloc(uploadPacked.vertices.byteLength);
+      arenas.vertex.write(vertexAllocation, uploadPacked.vertices);
+      indexAllocation = arenas.index.alloc(uploadPacked.indices.byteLength);
+      arenas.index.write(indexAllocation, uploadPacked.indices);
+      indexFormat = uploadPacked.indexFormat;
+      indexCount = uploadPacked.indexCount;
+      quantMin = uploadPacked.quantMin;
+      quantSize = uploadPacked.quantSize;
+      if (shareKey && !shared) {
+        owner.sharedAllocations ??= new Map();
+        owner.sharedAllocations.set(shareKey, {
+          vertexAllocation,
+          indexAllocation,
+          indexFormat,
+          indexCount,
+          quantMin,
+          quantSize,
+          refs: 1,
+        });
+        attachedShareKey = shareKey;
+      }
+    }
     const drawSlot = this.allocateDrawSlot();
     const bindGroup = this.makeBindGroup(this.drawSlotBuffer, drawSlot * DRAW_UNIFORM_SIZE);
     const drawClass = drawClassOf(metadata, this.innerCopperAtFull);
     const entry = {
       ...metadata,
+      sharedKey: attachedShareKey,
       drawClass,
       // An instanced component (SB2-86) draws once per placement for each full-detail occurrence.
-      slot: this.allocSlot(primitive.indices.length, metadata.placements ? COMPONENT_SLOT_CLASS | (metadata.placements << 3) : drawClass),
+      slot: this.allocSlot(indexCount, metadata.placements ? COMPONENT_SLOT_CLASS | (metadata.placements << 3) : drawClass),
       placementCount: metadata.placements || 0,
       placementBase: 0,
       bounds: primitive.bounds || metadata.bounds || null,
       id: this.nextEntryId++,
       vertexAllocation,
       indexAllocation,
-      quantMin: quant.min,
-      quantSize: quant.size,
+      quantMin,
+      quantSize,
       indexFormat,
-      indexCount: primitive.indices.length,
+      indexCount,
       drawSlot,
       bindGroup,
     };
@@ -2094,11 +2127,22 @@ export class Renderer {
 
   removeEntries(entries) {
     if (!entries?.length) return;
+    const owner = this.shareFrom || this;
     const removeIds = new Set(entries.map((entry) => entry.id));
     for (const entry of entries) {
       const arenas = this.arenas();
-      if (entry.vertexAllocation) arenas.vertex.free(entry.vertexAllocation);
-      if (entry.indexAllocation) arenas.index.free(entry.indexAllocation);
+      if (entry.sharedKey && owner.sharedAllocations?.has(entry.sharedKey)) {
+        const shared = owner.sharedAllocations.get(entry.sharedKey);
+        shared.refs -= 1;
+        if (shared.refs <= 0) {
+          owner.sharedAllocations.delete(entry.sharedKey);
+          if (shared.vertexAllocation) arenas.vertex.free(shared.vertexAllocation);
+          if (shared.indexAllocation) arenas.index.free(shared.indexAllocation);
+        }
+      } else {
+        if (entry.vertexAllocation) arenas.vertex.free(entry.vertexAllocation);
+        if (entry.indexAllocation) arenas.index.free(entry.indexAllocation);
+      }
       this.freeDrawSlots.push(entry.drawSlot);
       if (entry.slot != null) {
         this.setSlot(entry.slot, 0, 4);
@@ -3063,61 +3107,6 @@ const LIST_OF_CLASS = Object.freeze({ 0: 1, 1: 0, 5: 2 });
  * board) at full detail, substrate and mask down to body detail, the rest
  * (outer copper, silkscreen, paste) down to board detail.
  */
-/**
- * SB2-89: a primitive's positions are stored as unorm16 fractions of its own
- * bounds. The step is the extent ÷ 65,535 on each axis: ~1.5 µm on a 100 mm
- * copper tile, finer still through the thickness of thin layers.
- */
-export function quantisationOf(position) {
-  const min = [Infinity, Infinity, Infinity];
-  const max = [-Infinity, -Infinity, -Infinity];
-  for (let index = 0; index < position.length; index += 3) {
-    for (let axis = 0; axis < 3; axis += 1) {
-      const value = position[index + axis];
-      if (value < min[axis]) min[axis] = value;
-      if (value > max[axis]) max[axis] = value;
-    }
-  }
-  if (!Number.isFinite(min[0])) return { min: [0, 0, 0], size: [1, 1, 1] };
-  return { min, size: min.map((low, axis) => (max[axis] > low ? max[axis] - low : 1)) };
-}
-
-/** A position as unorm16×4 at `offset` (in u16 units) within `quant`'s bounds; the fourth word unused. */
-export function packPosition(target, offset, position, source, quant) {
-  for (let axis = 0; axis < 3; axis += 1) {
-    const fraction = (position[source + axis] - quant.min[axis]) / quant.size[axis];
-    target[offset + axis] = Math.max(0, Math.min(65535, Math.round(fraction * 65535)));
-  }
-  target[offset + 3] = 0;
-}
-
-/** A unit normal as snorm8×4 at `offset` (SB2-84): each axis rounded to 1/127, the fourth byte unused. */
-export function packNormal(target, offset, normal, source) {
-  for (let axis = 0; axis < 3; axis += 1) {
-    const value = Number(normal[source + axis]) || 0;
-    target[offset + axis] = Math.max(-127, Math.min(127, Math.round(value * 127)));
-  }
-  target[offset + 3] = 0;
-}
-
-/**
- * A primitive's indices as the GPU takes them (SB2-82): 16-bit when every vertex
- * fits, padded to a 4-byte multiple for writeBuffer; otherwise 32-bit.
- */
-export function packIndices(indices, vertexCount) {
-  if (vertexCount <= 0x10000) {
-    const packed = new Uint16Array(indices.length + (indices.length & 1));
-    packed.set(indices);
-    return { indices: packed, format: "uint16" };
-  }
-  return { indices: indices instanceof Uint32Array ? indices : new Uint32Array(indices), format: "uint32" };
-}
-
-/** GPU bytes for a primitive with `vertexCount` vertices and `indexCount` indices, as `addPrimitive` packs it. */
-export function primitiveGpuBytes(vertexCount, indexCount) {
-  return vertexCount * VERTEX_STRIDE + (vertexCount <= 0x10000 ? (indexCount + (indexCount & 1)) * 2 : indexCount * 4);
-}
-
 function drawClassOf(entry, innerCopperAtFull) {
   if (entry.kind === "component" || (entry.innerCopper && innerCopperAtFull)) return 1;
   if (entry.kind === "board" && (entry.boardRole === "substrate" || entry.boardRole === "soldermask")) return 5;

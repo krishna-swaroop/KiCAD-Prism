@@ -1,35 +1,44 @@
-import { parseGltfModelsBytes } from "./gltf-loader.js";
+import { parseGltfModelsBytes, parseModelGlbBytes } from "./gltf-loader.js";
 import { componentDraws, featureBounds } from "./component-models.js";
+import { packPrimitiveForGpu } from "./vertex-pack.js";
 
-function collectBuffers(draws) {
+function collectBuffers(lists) {
   const seen = new Set();
-  const list = [];
-  const add = (typed) => {
-    if (typed?.buffer instanceof ArrayBuffer && !seen.has(typed.buffer)) {
-      seen.add(typed.buffer);
-      list.push(typed.buffer);
+  const transfer = [];
+  const add = (buf) => {
+    if (buf instanceof ArrayBuffer && !seen.has(buf)) {
+      seen.add(buf);
+      transfer.push(buf);
     }
   };
-  for (const item of draws.instanced) {
-    add(item.primitive.position);
-    add(item.primitive.normal);
-    add(item.primitive.netId);
-    add(item.primitive.objectFeatureId);
-    add(item.primitive.indices);
-  }
-  for (const primitive of draws.baked) {
-    add(primitive.position);
-    add(primitive.normal);
-    add(primitive.netId);
-    add(primitive.objectFeatureId);
-    add(primitive.indices);
-  }
-  return list;
+  for (const buf of lists) add(buf);
+  return transfer;
 }
 
 self.onmessage = async ({ data }) => {
-  const { id, bytes, componentFeatureEntries, zOffset, defaultFeatureId } = data;
+  const { id, mode = "components", bytes, componentFeatureEntries, zOffset, defaultFeatureId } = data;
   try {
+    if (mode === "model") {
+      const loaded = await parseModelGlbBytes(bytes, { defaultFeatureId });
+      const transferList = [];
+      const primitives = loaded.primitives.map((primitive) => {
+        const packed = packPrimitiveForGpu(primitive);
+        transferList.push(packed.vertices, packed.indices.buffer, primitive.position.buffer, primitive.indices.buffer);
+        // Keep position + indices for CPU surface picks; drop normal/id arrays to save transfer & RAM.
+        return {
+          material: primitive.material,
+          bounds: primitive.bounds,
+          position: primitive.position,
+          indices: primitive.indices,
+          packed,
+        };
+      });
+      self.postMessage(
+        { id, byteLength: loaded.byteLength, bounds: loaded.bounds, primitives },
+        collectBuffers(transferList),
+      );
+      return;
+    }
     const componentFeatures = new Map(componentFeatureEntries || []);
     const loaded = await parseGltfModelsBytes(bytes, {
       componentFeatures,
@@ -37,15 +46,27 @@ self.onmessage = async ({ data }) => {
       defaultFeatureId,
     });
     const draws = componentDraws(loaded.models);
+    const transferList = [];
+    const packAndStrip = (primitive) => {
+      const packed = packPrimitiveForGpu(primitive);
+      transferList.push(packed.vertices, packed.indices.buffer);
+      return { material: primitive.material, bounds: primitive.bounds, packed };
+    };
+    const packedDraws = {
+      instanced: draws.instanced.map((item) => ({
+        primitive: packAndStrip(item.primitive),
+        placements: item.placements,
+      })),
+      baked: draws.baked.map(packAndStrip),
+    };
     const payload = {
       id,
       byteLength: loaded.byteLength,
-      draws,
+      draws: packedDraws,
       featureBounds: featureBounds(loaded.models),
       componentNodeCounts: [...loaded.componentNodeCounts.entries()],
     };
-    const transfer = collectBuffers(draws);
-    self.postMessage(payload, transfer);
+    self.postMessage(payload, collectBuffers(transferList));
   } catch (error) {
     self.postMessage({ id, error: error?.message || String(error) });
   }

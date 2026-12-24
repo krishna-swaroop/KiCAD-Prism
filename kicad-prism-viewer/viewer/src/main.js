@@ -34,7 +34,7 @@ import {
 import { escapeHtml } from "./escape-html.js";
 import { findNetByName } from "./net-emphasis.js";
 import { hasCommandModifier, isTypingTarget } from "./key-target.js";
-import { decodeComponentGlbBytes, terminateGltfDecodeWorker } from "./gltf-decode-client.js";
+import { decodeComponentGlbBytes, decodeModelGlbBytes, terminateGltfDecodeWorker } from "./gltf-decode-client.js";
 import { loadGltf } from "./gltf-loader.js";
 import { modelSource } from "./model-source.js";
 import { add, boundsRadius, clamp, cross, mat4Multiply, scale } from "./math.js";
@@ -1397,32 +1397,27 @@ function ownGeometry(occurrence, world) {
   return null;
 }
 
-/** Fetch a catalog GLB once; the scene is placed again when it is in (or failed). */
+/** Fetch a catalog GLB once, decode and material-merge off-thread; the scene is placed again when it is in (or failed). */
 async function loadModel({ key: glbKey, url }) {
   system.models.set(glbKey, { state: "loading" });
   const token = activeViewerToken;
   try {
-    const loaded = await loadGltf(
-      url,
-      { fetchCache: "force-cache" },
-    );
+    const response = await fetch(url, { cache: "force-cache" });
+    if (!response.ok) throw new Error(`Failed to load ${url}: ${response.status}`);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const loaded = await decodeModelGlbBytes(bytes);
     if (!viewerSessionActive(token) || !system) return;
     if (!loaded.primitives.length) throw new Error("no primitives");
     const renderer = system.scene.asset(`model:${glbKey}`);
     renderer.model = true;
-    renderer.setLodOverride(LOD_FULL);
-    const bounds = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    const bounds = loaded.bounds || [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
     for (const primitive of loaded.primitives) {
-      for (let axis = 0; axis < 3; axis += 1) {
-        bounds[axis] = Math.min(bounds[axis], primitive.bounds[axis]);
-        bounds[axis + 3] = Math.max(bounds[axis + 3], primitive.bounds[axis + 3]);
-      }
       renderer.addPrimitive(primitive, {
         kind: "component", layerId: 0, material: primitive.material, color: primitive.material.baseColor,
       });
     }
     renderer.setBoardBounds(bounds);
-    // The triangles stay for surface picks on model occurrences.
+    // Keep position + indices for surface picks on model occurrences.
     system.models.set(glbKey, { state: "ready", bounds, primitives: loaded.primitives });
   } catch (error) {
     if (!viewerSessionActive(token) || !system) return;
@@ -3286,6 +3281,7 @@ async function uploadBudget(bytes) {
 }
 
 function estimatePrimitiveGpuBytes(primitive) {
+  if (primitive.packed) return primitive.packed.vertices.byteLength + primitive.packed.indices.byteLength;
   return primitiveGpuBytes(primitive.position.length / 3, primitive.indices.length);
 }
 
@@ -3533,9 +3529,14 @@ async function loadComponents(token = activeViewerToken, b = board, prefetchedBy
     return;
   }
   const { draws, byteLength, featureBounds, componentNodeCounts } = decoded;
-  // SB2-87: the upload waits its turn (per-frame cap); the tier stays "loading" meanwhile.
-  await uploadBudget([...draws.instanced.map((draw) => draw.primitive), ...draws.baked]
-    .reduce((sum, primitive) => sum + estimatePrimitiveGpuBytes(primitive), 0));
+  // SB2-87: wait for upload budget unless the host arena already holds these shared buffers.
+  const owner = b.renderer.shareFrom || b.renderer;
+  const shareBase = b.semanticGeometry.assets?.components_glb ? new URL(b.semanticGeometry.assets.components_glb, location.href).toString() : "";
+  const alreadyShared = Boolean(shareBase && owner.sharedAllocations?.has(`${shareBase}#inst:0`));
+  if (!alreadyShared) {
+    await uploadBudget([...draws.instanced.map((draw) => draw.primitive), ...draws.baked]
+      .reduce((sum, primitive) => sum + estimatePrimitiveGpuBytes(primitive), 0));
+  }
   if (!viewerSessionActive(token)) return;
   if (!b.renderer) {
     b.scene.componentTier = "idle";
@@ -3562,14 +3563,14 @@ async function loadComponents(token = activeViewerToken, b = board, prefetchedBy
   // An X-ray planned before the models were known is planned again.
   b.xrayKey = null;
   // SB2-86: models placed often draw once per placement from one copy; the rest bake in, merged by material.
-  const metadataOf = (primitive) => ({ kind: "component", layerId: 0, material: primitive.material, color: primitive.material.baseColor });
+  const metadataOf = (primitive, shareKey) => ({ kind: "component", layerId: 0, material: primitive.material, color: primitive.material.baseColor, ...(shareKey ? { shareKey } : {}) });
   b.scene.componentEntries = [
-    ...b.renderer.addInstancedPrimitives(draws.instanced.map((model) => ({
+    ...b.renderer.addInstancedPrimitives(draws.instanced.map((model, index) => ({
       primitive: model.primitive,
       placements: model.placements,
-      metadata: metadataOf(model.primitive),
+      metadata: metadataOf(model.primitive, shareBase ? `${shareBase}#inst:${index}` : null),
     }))),
-    ...draws.baked.map((primitive) => b.renderer.addPrimitive(primitive, metadataOf(primitive))),
+    ...draws.baked.map((primitive, index) => b.renderer.addPrimitive(primitive, metadataOf(primitive, shareBase ? `${shareBase}#baked:${index}` : null))),
   ];
 }
 

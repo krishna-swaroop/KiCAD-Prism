@@ -24,11 +24,29 @@ export function boardSide(primitive) {
   return bounds && (bounds[2] + bounds[5]) / 2 < 0 ? "back" : "front";
 }
 
+/**
+ * Optical PBR merge key for a material, intentionally omitting `material.name`
+ * so CAD models that name identical appearances differently collapse to one draw.
+ * `material.name` stays intact on the material object for `boardRole`/`boardSide`.
+ */
+export function materialMergeKey(material) {
+  if (!material) return "";
+  return JSON.stringify([
+    material.baseColor || null,
+    material.metallic ?? 0,
+    material.roughness ?? 1,
+    material.emissive || null,
+    material.alphaMode || "OPAQUE",
+    material.alphaCutoff ?? 0.5,
+    Boolean(material.doubleSided),
+  ]);
+}
+
 export function mergePrimitivesByMaterial(primitives, classifier = () => "") {
   const groups = new Map();
   for (const primitive of primitives) {
     const groupKey = classifier(primitive);
-    const key = `${groupKey}:${JSON.stringify(primitive.material)}`;
+    const key = `${groupKey}:${materialMergeKey(primitive.material)}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(primitive);
   }

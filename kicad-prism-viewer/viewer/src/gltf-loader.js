@@ -5,6 +5,7 @@ import {
   KHRMeshQuantization,
 } from "@gltf-transform/extensions";
 import { MeshoptDecoder } from "meshoptimizer";
+import { materialMergeKey, mergePrimitivesByMaterial } from "./bundle-geometry.js";
 import { plainGlb } from "./plain-glb.js";
 
 const io = new WebIO()
@@ -247,9 +248,9 @@ export async function parseGltfModelsBytes(bytesInput, options = {}) {
     readScalarUint32(netAccessor, count, netId);
     readScalarUint32(objectAccessor, count, objectFeatureId);
     const material = materialOf(primitive.getMaterial(), options);
-    const key = [
+  const key = [
       hashWords(position), hashWords(normal), hashWords(netId), hashWords(objectFeatureId), hashWords(indices),
-      count, indices.length, JSON.stringify(material),
+      count, indices.length, materialMergeKey(material),
     ].join(":");
     const existing = models.get(key);
     let model = existing;
@@ -296,6 +297,80 @@ export async function parseGltfModelsBytes(bytesInput, options = {}) {
     for (const child of scene.listChildren()) visit(child);
   }
   return { byteLength: bytes.byteLength, models: [...models.values()], componentNodeCounts };
+}
+
+/**
+ * Parse a bought-out device or body GLB off the main thread using `plainGlb`
+ * when possible, flattening node transforms and merging primitives by optical
+ * PBR properties so CAD assemblies collapse from thousands of draws to a handful.
+ */
+export async function parseModelGlbBytes(bytesInput, options = {}) {
+  const bytes = bytesInput instanceof Uint8Array ? bytesInput : new Uint8Array(bytesInput);
+  const document = plainGlb(bytes) || await readAnyGlb(bytes);
+  const raw = [];
+  function visit(node) {
+    const mesh = node.getMesh();
+    if (mesh) {
+      const matrix = node.getWorldMatrix();
+      for (const primitive of mesh.listPrimitives()) {
+        const positionAccessor = primitive.getAttribute("POSITION");
+        const normalAccessor = primitive.getAttribute("NORMAL");
+        const netAccessor = primitive.getAttribute("_FEATURE_ID_0");
+        const objectAccessor = primitive.getAttribute("_FEATURE_ID_1");
+        const indices = primitive.getIndices()?.getArray();
+        if (!positionAccessor || !indices) continue;
+        const count = positionAccessor.getCount();
+        const position = new Float32Array(count * 3);
+        const normal = new Float32Array(count * 3);
+        const netId = new Uint32Array(count);
+        const objectFeatureId = new Uint32Array(count);
+        const bounds = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+        const value = [];
+        for (let index = 0; index < count; index += 1) {
+          positionAccessor.getElement(index, value);
+          transformPoint(position, index * 3, value, matrix);
+          const x = position[index * 3], y = position[index * 3 + 1], z = position[index * 3 + 2];
+          if (x < bounds[0]) bounds[0] = x;
+          if (y < bounds[1]) bounds[1] = y;
+          if (z < bounds[2]) bounds[2] = z;
+          if (x > bounds[3]) bounds[3] = x;
+          if (y > bounds[4]) bounds[4] = y;
+          if (z > bounds[5]) bounds[5] = z;
+          if (normalAccessor) {
+            normalAccessor.getElement(index, value);
+            transformNormal(normal, index * 3, value, matrix);
+          } else {
+            normal.set([0, 0, 1], index * 3);
+          }
+          netId[index] = Number(netAccessor?.getScalar(index) || 0);
+          objectFeatureId[index] = Number(objectAccessor?.getScalar(index) || options.defaultFeatureId || 0);
+        }
+        raw.push({
+          position,
+          normal,
+          netId,
+          objectFeatureId,
+          indices,
+          bounds,
+          material: materialOf(primitive.getMaterial(), options),
+        });
+      }
+    }
+    for (const child of node.listChildren()) visit(child);
+  }
+  for (const scene of document.getRoot().listScenes()) {
+    for (const child of scene.listChildren()) visit(child);
+  }
+  const primitives = mergePrimitivesByMaterial(raw);
+  const bounds = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (const p of primitives) {
+    if (!p.bounds) continue;
+    for (let axis = 0; axis < 3; axis += 1) {
+      bounds[axis] = Math.min(bounds[axis], p.bounds[axis]);
+      bounds[axis + 3] = Math.max(bounds[axis + 3], p.bounds[axis + 3]);
+    }
+  }
+  return { byteLength: bytes.byteLength, primitives, bounds };
 }
 
 /**
