@@ -1,4 +1,4 @@
-"""Compact text for ``pi_power_tree``: the elements, then the facts as ``pi_set_facts`` takes them.
+"""Compact text for ``pi_power_tree`` and ``pi_signoff``: the elements, then the facts as ``pi_set_facts`` takes them.
 
 A tree names hundreds of values, most of them the same for many parts. A row is
 one set of values with its source, and every id that has it, so fourteen like
@@ -96,12 +96,19 @@ def fact_rows(setup: dict[str, Any]) -> list[tuple[str, str, str]]:
     def source(*key: str) -> str | None:
         return (provenance.get("/".join(filter(None, key))) or {}).get("source")
 
+    def inside(*key: str, own: str) -> str:
+        """The source of a value held whole, with those of the values in it that came from elsewhere."""
+
+        at = "/".join(filter(None, key)) + "/"
+        others = [f"{name[len(at):]}:{item['source']}" for name, item in provenance.items() if name.startswith(at) and item.get("source") != own]
+        return " ".join(filter(None, (own, *others)))
+
     alike: dict[tuple[str, str, str], list[str]] = {}
     for collection, ident, values, stated in _values(setup):
         whole = collection in ("components", "library", "thermal_environment")
         if whole:
             tail = "model" if collection == "components" else ""
-            by_source = {source(collection, ident, tail) or stated or "": values}
+            by_source = {inside(collection, ident, tail, own=source(collection, ident, tail) or stated or ""): values}
         else:
             by_source = {}
             for name, value in values.items():
@@ -166,3 +173,50 @@ def _elements(out: Output, setup: dict[str, Any]) -> None:
 
 
 compact.renders("pi_power_tree", _tree)
+
+
+# --------------------------------------------------------------- sign-off
+
+
+def _verdict(check: dict[str, Any]) -> str:
+    """``fail -0.012 V``: the state and the worst margin."""
+
+    margin = check.get("margin")
+    return check["state"] + (f" {margin['value']:.3g} {margin['unit']}" if margin else "")
+
+
+def _signoff(arguments: dict[str, Any], report: dict[str, Any]) -> Output:
+    """A row per element and a column per question; a question nothing has run for yet is only named."""
+
+    rail, out = arguments.get("rail"), Output()
+    rows = [row for row in report["rows"] if not rail or row.get("rail") == rail]
+    questions = list(dict.fromkeys(check["question"] for row in rows for check in row["checks"]))
+    idle = {name for name in questions if all(check["state"] in ("not_run", "off") for row in rows for check in row["checks"] if check["question"] == name)}
+    shown = [name for name in questions if name not in idle]
+    severities = [item["severity"] for item in report["findings"] if not rail or item.get("rail") == rail]
+    out.scalar("state", report["state"]).scalar("revision", report["revision"])
+    out.scalar("counts", " ".join(f"{state}:{count}" for state, count in report["counts"].items()))
+    out.scalar("findings", " ".join(f"{name}:{severities.count(name)}" for name in ("fail", "warn", "info") if name in severities))
+    out.scalar("not_run", " ".join(name for name in questions if name in idle))
+    cells = [[row["node"], *("; ".join(_verdict(check) for check in row["checks"] if check["question"] == name) for name in shown)] for row in rows]
+    out.table("checks", ["on", *shown], [row for row in cells if any(row[1:])] if shown else [], primary=True)
+    why: dict[tuple[str, str], list[str]] = {}
+    for row in rows:
+        for check in row["checks"]:
+            if check.get("reason") and check["state"] != "not_run":
+                why.setdefault((check["reason"], check["question"]), []).append(row["node"])
+    if why:
+        out.table("why", ["question", "on", "reason"], [[name, long_text(" ".join(nodes), _ID_BYTES), unboarded(reason)] for (reason, name), nodes in why.items()])
+    ran = [item for item in report["analyses"] if item.get("run_id") and (not rail or not item["rails"] or rail in item["rails"])]
+    if ran:
+        out.table("runs", ["analysis", "state", "run_id", "message"], [[item["analysis_id"], item["state"], item["run_id"], item.get("message")] for item in ran])
+    if not rail:
+        out.scalar("assumed", long_text(grouped(item["key"] for item in report["assumptions"]), _ID_BYTES) if report["assumptions"] else None)
+        out.scalar("missing", long_text(grouped(item["key"] for item in report["missing"]), _ID_BYTES) if report["missing"] else None)
+        for note in report["not_covered"]:
+            out.line(f"not covered: {note}")
+    out.more = "narrow with rail"
+    return out
+
+
+compact.renders("pi_signoff", _signoff)

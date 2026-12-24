@@ -44,42 +44,13 @@ def _body(result: dict[str, Any], key: str) -> dict[str, Any] | None:
 # --------------------------------------------------------------- sign-off
 
 
-def _margin(check: dict[str, Any]) -> str | None:
-    margin = check.get("margin")
-    return f"{margin['value']:.4g} {margin['unit']}" + (f" ({margin['of']})" if margin.get("of") else "") if margin else None
-
-
-def _present_signoff(arguments: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
-    report = _body(result, "rows")
-    if report is None:
-        return result
-    rail = arguments.get("rail")
-    severities = [item["severity"] for item in report["findings"]]
-    shaped: dict[str, Any] = {
-        **{key: report.get(key) for key in ("setup_id", "name", "revision", "commit", "state", "counts")},
-        "checks": [
-            {"row": row["node"], "label": row["label"], "question": check["question"], "state": check["state"], "worst_margin": _margin(check),
-             "reason": check.get("reason"), "finding": check.get("finding"), "run_id": check.get("run_id")}
-            for row in report["rows"] if not rail or row.get("rail") == rail for check in row["checks"]
-        ],
-        "findings": {name: severities.count(name) for name in ("fail", "warn", "info")},
-        "assumptions": [{**{key: item.get(key) for key in ("key", "label", "value", "note")}, "questions": " ".join(item["questions"])}
-                        for item in report["assumptions"]],
-        "missing": [item["key"] for item in report["missing"]],
-        "not_covered": report["not_covered"],
-    }
-    if link := _link(str(arguments["project_id"]), "setup"):
-        shaped["link"] = link
-    return invoke.success_result(shaped)
-
-
 register(
     Tool(
         name="pi_signoff",
         title="Read the PI sign-off report",
         description=(
-            "Per rail, part and question: pass, fail, not_judged (a limit or fact is missing), not_run, stale, running or failed, "
-            "with the worst margin and deciding finding. Also the assumptions it rests on."
+            "Per rail, part and question: pass, fail, not_judged (a limit or fact is missing), not_run, stale, running or failed, with "
+            "the worst margin. Also each analysis's run and the assumed facts it rests on."
         ),
         input_schema=_object(
             {"project_id": _PROJECT_ID, "setup_id": _SETUP_ID, "rail": {"type": "string", "minLength": 1, "description": "Only this rail and its parts."}},
@@ -294,4 +265,3 @@ register(
     )
 )
 
-presenter("pi_signoff")(_present_signoff)

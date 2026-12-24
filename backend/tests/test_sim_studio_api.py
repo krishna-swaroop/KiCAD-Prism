@@ -134,7 +134,7 @@ class SetupApiTest(unittest.TestCase):
         bad = self.call("PATCH", path, body=[{"op": "replace", "path": "/loads/0/current_a", "value": -1}],
                         headers={"If-Match": patched.json["etag"]})
         self.assertEqual((bad.status, bad.json["code"]), (422, "sim_setup_invalid"))
-        self.assertIn("/loads/0/current_a", bad.json["detail"])
+        self.assertIn("loads/mcu/current_a", bad.json["detail"])
         broken = self.call("PATCH", path, body=[{"op": "remove", "path": "/nope"}], headers={"If-Match": patched.json["etag"]})
         self.assertEqual((broken.status, broken.json["code"]), (422, "sim_setup_patch_failed"))
         self.assertEqual(self.call("GET", path).json["revision"], 2)

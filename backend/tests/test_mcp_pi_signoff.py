@@ -41,8 +41,6 @@ class PiToolsTest(SignoffBench):
             status, raw = asyncio.run(route(None, tool.route[0], path, query, "Bearer t", parts[2] if len(parts) > 2 else None))
             body = json.loads(raw)
             result = {"structuredContent": body if isinstance(body, dict) else {"result": body}, "isError": status >= 300, "content": [{"type": "text", "text": raw.decode()}]}
-            if name == "pi_signoff":
-                result = tools_pi_signoff._present_signoff(arguments, result)
         if result.get("isError"):
             return {"error": result["content"][0]["text"]}
         self.text = registry.present(tool, arguments, result)["content"][0]["text"]
@@ -63,14 +61,18 @@ class PiToolsTest(SignoffBench):
         self.assertIn("answer|loads/ID/step|{amplitude_a,rise_time_s}|u1-3v3", self.text)
         done = self.call_tool("pi_set_facts", setup_id=self.setup_id, source="assumed", facts={
             "loads/u1-3v3": {"current_a": 0.4, "step": {"amplitude_a": 0.2, "rise_time_s": 5e-9}, "source": "datasheet", "note": "Table 5"},
-            "limits/board_c": 105})
-        self.assertEqual(done["changed"], ["loads/u1-3v3/current_a", "loads/u1-3v3/step", "limits/board_c"])
+            "limits/board_c": 105, "thermal_environment": {"medium": "air", "ambient_c": {"value": 35, "source": "user"}, "both": {
+                "convection": {"kind": "natural", "orientation": "horizontal"}, "emissivity": {"value": 0.9, "source": "project", "note": "solder mask"}}}})
+        self.assertEqual(done["changed"], ["loads/u1-3v3/current_a", "loads/u1-3v3/step", "limits/board_c", "thermal_environment",
+                                           "thermal_environment/ambient_c", "thermal_environment/top/emissivity", "thermal_environment/bottom/emissivity"])
         load = next(item for item in self.setup()["loads"] if item["id"] == "u1-3v3")
         self.assertEqual((load["current_a"], load["step"]), (0.4, {"amplitude_a": 0.2, "rise_time_s": 5e-9}))
         self.assertEqual(self.setup()["provenance"]["loads/u1-3v3/step"], {"source": "datasheet", "note": "Table 5"})
         self.call_tool("pi_readiness", user="viewer", setup_id=self.setup_id, under="loads/u1")
         self.assertNotIn("/step", self.text)
-        self.assertIn("assumed: limits/board_c", self.text)
+        self.assertRegex(self.text, r"\nassumed: \d")
+        self.call_tool("pi_power_tree", user="viewer", setup_id=self.setup_id, under="thermal")
+        self.assertRegex(self.text, r"\|assumed ambient_c:user top/emissivity:project bottom/emissivity:project")
 
     def test_a_tree_is_made_by_hand(self) -> None:
         made = self.call_tool("pi_create_setup", name="By hand", start_from="nothing")
@@ -117,6 +119,20 @@ class PiToolsTest(SignoffBench):
         self.assertEqual((out["parent_run_id"], self.setup()), (parent, before))
         self.assertIn("no load", self.call_tool("pi_what_if", run_id=parent, facts={"loads/u9/current_a": 1})["error"])
 
+    def test_what_does_not_fit_is_refused_by_name_and_the_rest_is_entered(self) -> None:
+        self.call_tool("pi_set_facts", setup_id=self.setup_id, source="user", facts={
+            "loads/u1/current_a": 0.6, "loads/j2/step": {"amplitude_a": 0, "rise_time_s": 1e-9}, "loads/u9/current_a": 1})
+        self.assertRegex(self.text, r"\nset: 1\nrefused 2\nloads/j2/step: .*loads/j2/step/amplitude_a: Input should be greater than 0")
+        self.assertIn("\nloads/u9/current_a: ", self.text)
+        self.assertEqual(self.setup()["loads"][0]["current_a"], 0.6)
+
+    def test_a_load_that_draws_nothing_needs_no_step(self) -> None:
+        self.call_tool("pi_set_facts", setup_id=self.setup_id, source="user", facts={"loads/j2/step": None, "loads/j2/current_a": 0})
+        self.call_tool("pi_readiness", setup_id=self.setup_id, under="loads/")
+        self.assertIn("missing: 0", self.text)
+        impedance = next(item for item in self.setup()["analyses"] if item["id"] == "z-3v3")
+        self.assertEqual([load["id"] for load in impedance["loads"]], ["u1"])
+
     def test_an_edit_is_a_line(self) -> None:
         self.assertEqual(edit_line('add converter U5 "/Power In/VBUS" +3V3 switching sense=R1'), {
             "op": "add", "kind": "converter", "part": "U5", "input_net": "/Power In/VBUS", "output_net": "+3V3", "type": "switching", "sense_at": "R1"})
@@ -129,10 +145,10 @@ class PiToolsTest(SignoffBench):
 
     def test_the_guide_explains_every_topic_it_lists(self) -> None:
         topics = [item["topic"] for item in self.call_tool("pi_fact_guide", user="viewer")["result"]]
-        self.assertEqual(topics, registry.tool_named("pi_fact_guide").input_schema["properties"]["topic"]["enum"])  # type: ignore[union-attr]
+        self.assertEqual(topics, registry.tool_named("pi_fact_guide").input_schema["properties"]["topics"]["items"]["enum"])  # type: ignore[union-attr]
         self.assertIn("cooling|", self.text)
         for topic in topics:
-            self.call_tool("pi_fact_guide", user="viewer", topic=topic)
+            self.call_tool("pi_fact_guide", user="viewer", topics=[topic])
             self.assertRegex(self.text, r'\nfacts: \{".*\}\n')
 
     def test_a_viewer_reads_and_writes_nothing(self) -> None:
@@ -158,8 +174,10 @@ class PiToolsTest(SignoffBench):
                                      budgets=[{"rail": "3v3", "load": "u1", "items": [{"kind": "via", "drop_v": 0.05}]}]))
         self.stored("z-3v3", pi_summary(findings=[{"kind": "anti_resonance", "severity": "warn", "load": "u1", "margin_db": 1.0, "objects": []}]))
         report = self.call_tool("pi_signoff", user="viewer", setup_id=self.setup_id, rail="3v3")
-        self.assertEqual({row["row"] for row in report["checks"]}, {"rail:3v3", "load:u1", "load:j2"})
-        self.assertEqual((report["state"], report["findings"]), ("fail", {"fail": 1, "warn": 2, "info": 0}))
+        self.assertEqual(report["state"], "fail")
+        self.assertRegex(self.text, r"\nload:u1\|fail -0\.01 V")
+        self.assertNotIn("rail:12v", self.text)
+        self.assertRegex(self.text, r"\ndc\|done\|")
         listed = lambda **filters: [item["kind"] for item in self.call_tool("pi_findings", user="viewer", setup_id=self.setup_id, **filters)["findings"]]  # noqa: E731
         self.assertEqual(listed(), ["rail-over-drop", "neck", "anti_resonance"])
         self.assertEqual((listed(rail="12v"), listed(check="impedance"), listed(severity="fail")), (["neck"], ["anti_resonance"], ["rail-over-drop"]))

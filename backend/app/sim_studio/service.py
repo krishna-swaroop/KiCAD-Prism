@@ -169,6 +169,21 @@ def _pointer(location: tuple[Any, ...]) -> str:
     return "".join("/" + str(part).replace("~", "~0").replace("/", "~1") for part in location)
 
 
+def _named(pointer: str, document: Any) -> str:
+    """A pointer with the ids of the elements it passes, not their positions: ``loads/u7-3v3/step``."""
+
+    names, node = [], document
+    for token in pointer.split("/")[1:]:
+        token = token.replace("~1", "/").replace("~0", "~")
+        if isinstance(node, list) and token.isdigit() and int(token) < len(node):
+            node = node[int(token)]
+            token = str(node.get("id") or token) if isinstance(node, dict) else token
+        else:
+            node = node.get(token) if isinstance(node, dict) else None
+        names.append(token)
+    return "/".join(names)
+
+
 def parse_setup(document: Any) -> SimSetup:
     """The document as a ``SimSetup``, or 422 naming every field that does not fit the contract."""
 
@@ -180,7 +195,7 @@ def parse_setup(document: Any) -> SimSetup:
              "message": error["msg"]}
             for error in exc.errors()
         ]
-        summary = "; ".join(f"{item['path'] or '/'}: {item['message']}" for item in problems[:5])
+        summary = "; ".join(f"{_named(item['path'], document) or '/'}: {item['message']}" for item in problems[:5])
         raise InvalidSetup(f"The setup does not match prism.sim.setup a0: {summary}", problems=problems) from exc
 
 
@@ -315,18 +330,37 @@ class SimStudioService:
         return self._updated(project, setup_id, touched)
 
     def enter_facts(self, project: Any, setup_id: str, expected_revision: Optional[int], entries: list[FactEntry]) -> TreeUpdate:
-        """Enter facts by key with where they came from; all of them or none."""
+        """Enter facts by key with where they came from. One that does not fit is refused by name; the others are entered."""
 
         commit = self.store.read(str(project.id), setup_id).get("source_commit")
         board, inferred = self._facts(project, commit), self.power_tree(project, commit)
         written: list[str] = []
+        refused: dict[str, str] = {}
+
+        def entered(current: dict[str, Any], some: list[FactEntry]) -> tuple[dict[str, Any], list[str]]:
+            document, keys = fact_edit.apply(current, some, readiness.read(current, board, inferred), board)
+            return parse_setup(document).document(), keys
 
         def change(current: dict[str, Any]) -> dict[str, Any]:
-            document, written[:] = fact_edit.apply(current, entries, readiness.read(current, board, inferred), board)
+            written[:], document = [], current
+            refused.clear()
+            try:
+                document, written[:] = entered(current, entries)
+                return document
+            except (fact_edit.FactError, InvalidSetup):
+                pass
+            for entry in entries:
+                try:
+                    document, keys = entered(document, [entry])
+                    written.extend(keys)
+                except (fact_edit.FactError, InvalidSetup) as exc:
+                    refused[entry.key] = str(exc).removeprefix(f"{entry.key}: ")
+            if not written:
+                raise fact_edit.FactError("; ".join(f"{key[:200]}: {why}" for key, why in list(refused.items())[:20]))
             return document
 
         self._save(project, setup_id, expected_revision, change)
-        return self._updated(project, setup_id, written)
+        return self._updated(project, setup_id, written).model_copy(update={"refused": refused})
 
     def _updated(self, project: Any, setup_id: str, changed: list[str]) -> TreeUpdate:
         """What an edit left: the questions it opened, and what is wrong with the tree now."""

@@ -54,15 +54,30 @@ def _etag(setup_id: str, revision: Any) -> str:
 
 
 def fact_entries(facts: dict[str, Any], said: dict[str, Any]) -> list[dict[str, Any]]:
-    """The entries the facts route takes, from values by key; an object may carry a ``source`` and ``note`` of its own."""
+    """The entries the facts route takes, from values by key. An object at any depth may carry a ``source`` and ``note`` of its own."""
 
     entries = []
-    for key, value in facts.items():
-        own = {name: value[name] for name in ("source", "note") if name in value} if isinstance(value, dict) else {}
-        if own:
-            value = {name: item for name, item in value.items() if name not in own}
+    for key, given in facts.items():
+        value, own, nested = _own_sources(given, key)
         entries.append({"key": key, **said, **own, **({"accept": True} if value == "accept" else {"value": value})})
+        entries += [{**said, **item} for item in nested]
     return entries
+
+
+def _own_sources(value: Any, key: str) -> tuple[Any, dict[str, Any], list[dict[str, Any]]]:
+    """A value without the sources written into it, its own source, and an entry for every value inside with another."""
+
+    if not isinstance(value, dict):
+        return value, {}, []
+    own = {name: value[name] for name in ("source", "note") if name in value}
+    held = {name: item for name, item in value.items() if name not in own}
+    if own and set(held) == {"value"}:  # {"value": 0.9, "source": "assumed"}
+        return held["value"], own, []
+    nested: list[dict[str, Any]] = []
+    for name, item in held.items():
+        held[name], its, inside = _own_sources(item, f"{key}/{name}")
+        nested += [{"key": f"{key}/{name}", "value": held[name], **its}] * bool(its) + inside
+    return held, own, nested
 
 
 # ---------------------------------------------------------------- reads

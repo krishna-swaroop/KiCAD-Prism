@@ -21,7 +21,7 @@ from __future__ import annotations
 from typing import Any, Iterable, Mapping
 
 from app.sim_studio.board_facts import BoardFacts, split_pin_ref, split_ref
-from app.sim_studio.models import Converter, SimSetup
+from app.sim_studio.models import Converter, Load, SimSetup
 from app.sim_studio.pi_validation import DEFAULT_REFERENCE, part_nets
 
 IMPEDANCE, DECOUPLING, DROOP, THERMAL, LOOPS = "z-", "caps-", "droop-", "thermal", "loops"
@@ -58,12 +58,18 @@ class Ports:
         return self.facts is None or DEFAULT_REFERENCE in part_nets(self.facts, part)
 
 
+def idle(setup: SimSetup, load: Load) -> bool:
+    """Whether someone said the load draws nothing: 0 A with a source (without one it is a placeholder) and no step."""
+
+    return load.current_a == 0 and load.step is None and f"loads/{load.id}/current_a" in (setup.provenance or {})
+
+
 def impedance_loads(setup: SimSetup, rail_id: str, ports: Ports) -> list[tuple[str, str]]:
     """(tree id, part) of the rail's loads and converter inputs that can be ports, one per part."""
 
     found: list[tuple[str, str]] = []
     seen: set[str] = set()
-    for load_id, component in [(load.id, load.component) for load in setup.loads if load.rail == rail_id] + [
+    for load_id, component in [(load.id, load.component) for load in setup.loads if load.rail == rail_id and not idle(setup, load)] + [
         (converter.id, converter.component) for converter in setup.converters if converter.input_rail == rail_id
     ]:
         part = split_ref(component)[1] if component else ""

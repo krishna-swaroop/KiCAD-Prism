@@ -22,7 +22,7 @@ from app.services.mcp import compact, invoke
 from app.services.mcp.compact import Output, long_text
 from app.services.mcp.registry import READ_ONLY_ANNOTATIONS, RouteRequest, Tool, register, write_annotations
 from app.services.mcp.schema import object_schema as _object
-from app.services.mcp.text_pi_tree import grouped, unboarded
+from app.services.mcp.text_pi_tree import unboarded
 from app.services.mcp.tools_pi import _PROJECT_ID, _SETUP, _SETUP_ID, _SETUPS, _link, _ok, _path, fact_entries
 from app.services.mcp.tools_pi_signoff import _QUESTIONS, _setup_args
 
@@ -61,6 +61,8 @@ def _problems(out: Output, problems: Iterable[str]) -> None:
 def _left(out: Output, update: dict[str, Any]) -> Output:
     """What an edit left: where each question stands, what is wrong now, and how much is missing."""
 
+    if refused := update.get("refused"):
+        out.table("refused", [], [[f"{long_text(key, 200)}: {unboarded(why)}"] for key, why in refused.items()])
     out.scalar("questions", _statuses((update.get("questions") or {}).items()))
     _problems(out, update.get("problems") or [])
     return out.scalar("missing", update.get("missing"))
@@ -280,7 +282,7 @@ register(
         title="List what a PI setup lacks",
         description=(
             "Which questions a power tree can answer, and every missing fact: its key, the value pi_set_facts takes, what for, and the ids that "
-            "lack it. Also the values marked assumed."
+            "lack it, with their part numbers."
         ),
         input_schema=_object(
             {
@@ -317,8 +319,20 @@ def _worst_need(fact: dict[str, Any], question: str | None) -> str:
     return next((need for need in NEEDS if need in needs), NEEDS[-1])
 
 
-#: The value of a part in what readiness says of it, "C10, C12 (0.1uF): no model.": what an agent looks up.
-_PART_VALUE = re.compile(r"^[^(:]* \(([^)]+)\)")
+def _reasons(out: Output, questions: Iterable[dict[str, Any]]) -> None:
+    """Where a question cannot be answered, or only in part, whatever facts are entered."""
+
+    why: dict[tuple[str, str], dict[str, list[str]]] = {}
+    for item in questions:
+        for subject in item["subjects"]:
+            if subject.get("reason") and item["status"] != "off" and item["question"] != "sign-off":
+                why.setdefault((subject["reason"], subject["id"]), {}).setdefault(subject["status"], []).append(item["question"])
+    if why:
+        out.table("limited", ["on", "off", "why"], [
+            [unboarded(ident), " ".join(by_status.get("off", [])), reason] for (reason, ident), by_status in why.items()])
+
+
+_CHIP_SIZE = re.compile(r"[A-Z]+_(\d{4,5})_")
 
 
 def _readiness(arguments: dict[str, Any], report: dict[str, Any]) -> Output:
@@ -326,7 +340,7 @@ def _readiness(arguments: dict[str, Any], report: dict[str, Any]) -> Output:
     under = unboarded(under)
     alike: dict[tuple[Any, ...], list[str]] = {}
     single: list[list[Any]] = []
-    parts: dict[str, str] = {}
+    parts: dict[str, list[Any]] = {}
     count = 0
     for fact in sorted(report["missing"], key=lambda item: NEEDS.index(_worst_need(item, question))):
         key, rank = unboarded(fact["key"]), _worst_need(fact, question)
@@ -344,22 +358,27 @@ def _readiness(arguments: dict[str, Any], report: dict[str, Any]) -> Output:
             single.append([rank, key, asks, purpose, None if asks and asks.startswith("pi_fact") else unboarded(fact["message"])])
             continue
         alike.setdefault((rank, f"{collection}/ID/{field}", asks, purpose), []).append(ident)
-        if collection in ("components", "part_facts") and (value := _PART_VALUE.match(fact["message"])):
-            more = f" x{len(fact['refs'])}" if len(fact["refs"]) > 1 else ""
-            parts.setdefault(ident, f"{ident}={value[1]}{more}")
+        if name := (report.get("parts") or {}).get((fact["refs"] or [""])[0]):
+            like = name["count"] if name["count"] > 1 else None
+            # A capacitor's size matters to its model; an IC's package is in its datasheet.
+            size = _CHIP_SIZE.match(name["package"] or "")
+            parts.setdefault(ident, [ident, name["part_number"], name["value"] if name["value"] != name["part_number"] else None,
+                                     size[1] if size else None if name["part_number"] else name["package"], name["rail"], like])
     out = Output()
     listed = [item for item in report["questions"] if question in (None, item["question"])]
     out.scalar("questions", _statuses((item["question"], item["status"]) for item in listed))
     if question:
         out.scalar("blocked", " ".join(subject["id"] for item in listed for subject in item["subjects"] if subject["status"] == "blocked"))
+    _reasons(out, listed)
     _problems(out, dict.fromkeys(item["message"] for entry in listed for item in entry["problems"]))
     out.scalar("missing", count)
     if alike:
         out.table("facts", ["need", "key", "value", "for", "ID"], [[*row, long_text(",".join(idents), 2000)] for row, idents in alike.items()])
     if single:
         out.table("others", ["need", "key", "value", "for", "what"], single)
-    out.scalar("parts", long_text(", ".join(parts.values()), 2000) if parts else None)
-    out.scalar("assumed", long_text(grouped(report["unconfirmed"]), 2000) if report["unconfirmed"] else None)
+    if parts:
+        out.table("parts", ["ID", "part_number", "value", "package", "rail", "like"], list(parts.values()))
+    out.scalar("assumed", len(report["unconfirmed"]) or None)
     out.more = "narrow with question, need or under"
     return out
 
@@ -381,7 +400,7 @@ register(
         name="pi_set_facts",
         title="Enter facts on a power tree",
         description=(
-            'Enter facts by key, all or none: {"loads/u7-3v3":{"current_a":0.4}}. Keys are in pi_readiness and pi_fact_guide. '
+            'Enter facts by key: {"loads/u7-3v3":{"current_a":0.4}}. Keys are in pi_readiness and pi_fact_guide. Answers with those refused. '
             "Never invent a value: a guess has source assumed, and sign-off lists it."
         ),
         input_schema=_object(
@@ -390,7 +409,7 @@ register(
                 "setup_id": _SETUP_ID,
                 "facts": {
                     "type": "object", "minProperties": 1, "maxProperties": 500,
-                    "description": 'null removes; "accept" takes a proposal; loads/a,b/step sets several; an object may have its own source and note',
+                    "description": 'null removes; "accept" takes a proposal; loads/a,b/step sets several; {"value":1,"source":"user"} gives a value its own source',
                 },
                 "source": _SOURCE,
                 "note": {**_NOTE, "description": "Such as datasheet and page."},
@@ -417,10 +436,10 @@ register(
         name="pi_fact_guide",
         title="Read what power tree facts mean",
         description=(
-            "The facts pi_set_facts takes on a topic: meaning, unit and an example. Without a topic, lists the topics."
+            "The facts pi_set_facts takes, by topic: meaning, unit and an example. Without topics, lists them."
         ),
-        input_schema=_object({"topic": {"type": "string", "enum": ["rails", "loads", "converters", "parts", "models", "library", "limits", "cooling",
-                                                                   "phases", "analyses", "sources"]}}),
+        input_schema=_object({"topics": {"type": "array", "minItems": 1, "items": {"type": "string", "enum": [
+            "rails", "loads", "converters", "parts", "models", "library", "limits", "cooling", "phases", "analyses", "sources"]}}}),
         route=("get", "/api/v1/sim/a0/facts"),
         args=lambda arguments: ({}, {}),
         annotations=dict(READ_ONLY_ANNOTATIONS),
@@ -430,13 +449,14 @@ register(
 
 def _guide(arguments: dict[str, Any], structured: dict[str, Any]) -> Output:
     topics, out = structured.get("result") or [], Output()
-    if not arguments.get("topic"):
+    if not arguments.get("topics"):
         return out.table("topics", ["topic", "key", "about"], [[item["topic"], item["key"], item["about"]] for item in topics])
-    chosen = next(item for item in topics if item["topic"] == arguments["topic"])
-    example = json.loads(chosen["example"])
-    out.scalar("key", chosen["key"]).line(chosen["about"])
-    out.line("facts: " + json.dumps({example["key"]: example["value"]}, separators=(",", ":"), ensure_ascii=False))
-    return out.table("fields", ["name", "unit", "meaning"], [[item["name"], item.get("unit"), long_text(item["meaning"], 600)] for item in chosen["fields"]])
+    for chosen in (item for item in topics if item["topic"] in arguments["topics"]):
+        example = json.loads(chosen["example"])
+        out.line(f"{chosen['key']}: {chosen['about']}")
+        out.line("facts: " + json.dumps({example["key"]: example["value"]}, separators=(",", ":"), ensure_ascii=False))
+        out.table(chosen["topic"], ["name", "unit", "meaning"], [[item["name"], item.get("unit"), long_text(item["meaning"], 600)] for item in chosen["fields"]])
+    return out
 
 
 compact.renders("pi_fact_guide", _guide)

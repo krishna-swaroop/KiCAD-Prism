@@ -140,7 +140,7 @@
       "bytes": 700
     },
     "pi_fact_guide": {
-      "bytes": 1550
+      "bytes": 3750
     },
     "pi_finding": {
       "bytes": 1250
@@ -173,7 +173,7 @@
       "bytes": 250
     },
     "pi_signoff": {
-      "bytes": 8600
+      "bytes": 4150
     },
     "pi_try_capacitors": {
       "bytes": 900
@@ -259,13 +259,13 @@
   },
   "tools_list": {
     "admin": {
-      "bytes": 58750
+      "bytes": 58800
     },
     "admin_ops": {
-      "bytes": 66250
+      "bytes": 66350
     },
     "oauth_viewer": {
-      "bytes": 34600
+      "bytes": 34650
     },
     "pat": {
       "bytes": 31550

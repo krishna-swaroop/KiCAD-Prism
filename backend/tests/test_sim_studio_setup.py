@@ -89,7 +89,7 @@ class ContractProjectionTest(unittest.TestCase):
         document["loads"][0]["amps"] = 2
         with self.assertRaises(InvalidSetup) as caught:
             parse_setup(document)
-        self.assertIn("/loads/0/amps", str(caught.exception))
+        self.assertIn("loads/mcu/amps", str(caught.exception))
 
     def test_canonical_hash_ignores_key_order(self) -> None:
         document = single_net_setup()

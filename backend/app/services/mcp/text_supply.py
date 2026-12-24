@@ -17,7 +17,6 @@ compact.present_auto("watch_component", Spec(first=("component_id",)))
 compact.present_auto("refresh_component_supply", Spec(first=("part_id", "mpn")))
 
 compact.present_auto("pi_results", Spec(first=("id", "run_id", "a", "hz")))
-compact.present_auto("pi_signoff", Spec(first=("row", "question", "state", "key")))
 compact.present_auto("pi_findings", Spec(first=("id", "severity", "question"), more_cut="narrow with rail, check, load or severity"))
 compact.present_auto("pi_finding", Spec(first=("id", "severity", "text")))
 compact.present_auto("pi_run", Spec(first=("run_id", "analysis_id", "question")))

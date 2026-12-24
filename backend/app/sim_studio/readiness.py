@@ -14,6 +14,7 @@ from typing import Any, Iterable, Iterator, Literal, Mapping, Optional
 
 from pydantic import Field
 
+from app.services.supply.bom_fields import identity_of as part_identity
 from app.sim_studio import derivation, validation
 from app.sim_studio.board_facts import BoardFacts, split_pin_ref, split_ref
 from app.sim_studio.model_base import Strict
@@ -65,10 +66,22 @@ class SetupReadiness(Strict):
     etag: str
     questions: list[Question]
     missing: list[MissingFact]
+    #: What the parts ``missing`` names are, by the first of each group: what to look up.
+    parts: dict[str, PartName]
     #: Creates the parents the patches of ``missing`` write into; apply it first, in the same request or before.
     prepare: list[PatchOperation]
     #: Provenance keys of values marked ``assumed``.
     unconfirmed: list[str]
+
+
+class PartName(Strict):
+    value: Optional[str] = None
+    part_number: Optional[str] = None
+    package: Optional[str] = None
+    #: The rail the fact was asked for on.
+    rail: Optional[str] = None
+    #: How many like parts it stands for.
+    count: int = 1
 
 
 Key = tuple[str, str]
@@ -86,6 +99,8 @@ class TreeUpdate(Strict):
     #: How many facts are still missing.
     missing: int
     problems: list[str]
+    #: Facts that could not be entered, by the key they were given at, and why. The others were.
+    refused: dict[str, str] = Field(default_factory=dict)
 
 
 class _Ledger:
@@ -245,7 +260,7 @@ class _Reader:
         draws = bool(self.loads(rail.id) or self.drawing(rail.id))
         for question in questions:
             if draws:
-                self.ledger.subject(question, ("rail", rail.id), "No load on this rail has pads on both the rail and ground.", off=True)
+                self.ledger.subject(question, ("rail", rail.id), "No load on this rail draws current from pads on both the rail and ground.", off=True)
             for fact in () if draws else self._what_draws(rail):
                 self.ledger.ask(question, ("rail", rail.id), "answer", fact)
 
@@ -254,14 +269,15 @@ class _Reader:
 
         named = {load.part for load in analysis.loads} | {analysis.vrm} | set(analysis.probes or []) if analysis else set()
         reference = (analysis.reference if analysis else None) or DEFAULT_REFERENCE
-        alike: dict[tuple[str, str], list[str]] = defaultdict(list)
+        alike: dict[tuple[str, str, str], list[str]] = defaultdict(list)
         for part in sites(self.board, split_ref(rail.net)[1], reference):
             ref = f"{self.board.board_id}:{part}"
             item = self.setup.components.get(ref)
             if (_prefix(part) != "C" or part in named or part in self.board.unpopulated or (item and item.source == "ignored")):
                 continue
             info = self.board.parts.get(part, {})
-            alike[(info.get("value", ""), info.get("footprint", ""))].append(ref)
+            number = part_identity(self.board.fields.get(part, {}))[1]
+            alike[(info.get("value", ""), info.get("footprint", ""), number)].append(ref)
         return list(alike.values())
 
     def _supply(self, source: Source) -> str:
@@ -511,6 +527,21 @@ def _class_one(dielectric: str | None) -> bool:
     return bool(dielectric) and dielectric.upper().replace("0", "O") in {"COG", "NPO"}
 
 
+def _parts(missing: Iterable[MissingFact], board: BoardFacts) -> dict[str, PartName]:
+    found: dict[str, PartName] = {}
+    for fact in missing:
+        ref = fact.refs[0] if fact.refs else ""
+        name = split_ref(ref)[1]
+        if name not in board.components or ref in found:
+            continue
+        info = board.parts.get(name, {})
+        found[ref] = PartName(
+            value=info.get("value") or None, part_number=part_identity(board.fields.get(name, {}))[1] or None,
+            package=info.get("footprint", "").rpartition(":")[2] or None, rail=fact.node[5:] if fact.node.startswith("rail:") else None, count=len(fact.refs),
+        )
+    return found
+
+
 def read(document: Mapping[str, Any], board: BoardFacts, inferred: Mapping[str, Any],
          setup_id: str = "", revision: int = 0, etag: str = "") -> SetupReadiness:
     """The readiness of one setup; ``inferred`` is ``power_tree.infer`` of its board, for proposals."""
@@ -533,6 +564,6 @@ def read(document: Mapping[str, Any], board: BoardFacts, inferred: Mapping[str, 
         questions.append(Question(question=question, title=title, subjects=subjects, problems=problems[question],
                                   status=_overall((item.status for item in subjects), problems[question])))
     return SetupReadiness(
-        setup_id=setup_id, revision=revision, etag=etag, questions=questions, missing=list(ledger.facts.values()),
+        setup_id=setup_id, revision=revision, etag=etag, questions=questions, missing=list(ledger.facts.values()), parts=_parts(ledger.facts.values(), board),
         prepare=reader.facts.prepare(), unconfirmed=sorted(key for key, item in reader.provenance.items() if item.source == "assumed"),
     )

@@ -421,7 +421,7 @@ The PI tools sit on the Simulation Studio routes and answer only while it is on.
 
 | # | Decision |
 | --- | --- |
-| D36 | **Edits name parts, nets and facts, never JSON paths.** `pi_edit_power_tree` takes a line per change (`add load U7 +3V3`) and `pi_set_facts` a map of values by fact key. The setup's `elements` and `facts` routes find the pads, apply the whole call or none of it to the newest revision, and answer with what is left to do. Both replace the JSON Patch tool, whose paths counted list positions an agent had to read the whole setup for. |
+| D36 | **Edits name parts, nets and facts, never JSON paths.** `pi_edit_power_tree` takes a line per change (`add load U7 +3V3`) and `pi_set_facts` a map of values by fact key. The setup's `elements` and `facts` routes find the pads, apply the call to the newest revision, and answer with what is left to do. Element changes build on one another, so they apply together or not at all; facts do not, so one that does not fit is refused by name and the others are entered. Both replace the JSON Patch tool, whose paths counted list positions an agent had to read the whole setup for. |
 | D37 | **A what-if never changes the saved tree.** `pi_what_if` queues a child run on the parent's frozen setup with other facts, given as `pi_set_facts` takes them. Keeping a change is a `pi_set_facts` call. |
 | D38 | **No field images yet.** Board views of the plane voltage stay in the workspace until a render route can return them (`pi_view` waits for it). |
 | D39 | **A fact is entered with its source.** `pi_set_facts` requires one, for the call or on a value, so an agent's fact passes the page's validation and carries provenance; a guess is `assumed` and the sign-off report lists it. |

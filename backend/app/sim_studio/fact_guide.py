@@ -83,7 +83,8 @@ GUIDE: tuple[GuideTopic, ...] = (
         ("max_ripple_current_a", "A", "RMS ripple current rating of a capacitor"),
     ),
     _topic(
-        "models", "components/<ref>/model", "The electrical model of a capacitor or a supply. Readiness asks once for all capacitors of one value and "
+        "models", "components/<ref>/model", "The electrical model of a capacitor or a supply. For a linear regulator r0_ohm is its load regulation (dV/dI), and the "
+        "rest fits its output impedance curve. Readiness asks once for all capacitors of one value and "
         "footprint, and an answer there holds for them all.",
         '{"key":"components/C12/model","value":{"esr_ohm":0.004,"esl_h":3e-10,"dc_bias":[{"v":0,"c_ratio":1},{"v":3.3,"c_ratio":0.62}]},"source":"datasheet"}',
         ("capacitance_f", "F", "nominal; read from the part's value when left out"),

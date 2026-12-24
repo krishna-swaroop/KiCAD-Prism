@@ -108,7 +108,7 @@ These tools change nothing in Prism.
 | `pi_power_tree` | a power tree: its rails, sources, converters and loads, then every fact with where it came from, under the key `pi_set_facts` takes. Parts with the same values share a row, and `under` reads one kind of fact. It needs Simulation Studio. |
 | `pi_results` | a finished run of any analysis (DC drop, impedance, decoupling, droop, thermal): the verdict and worst margin per load or part and what decides them. It returns no curves. |
 | `pi_power_candidates` | what a project's board offers a power tree: its power nets, its regulators with their input and output, the connectors that feed a rail, and the parts that draw from each net |
-| `pi_readiness` | which questions a power tree can answer, and every missing fact: its key, the value `pi_set_facts` takes, what it is for and which elements lack it. Filter by question, by need or by key. |
+| `pi_readiness` | which questions a power tree can answer, and every missing fact: its key, the value `pi_set_facts` takes, what it is for and which elements lack it, with their part numbers. Filter by question, by need or by key. |
 | `pi_fact_guide` | what each fact means, its unit and an example, by topic: ratings, models, cooling, phases over time, the capacitor library and analysis settings |
 | `pi_signoff` | the sign-off report: per rail, part and question whether it passes, fails, isn't judged, hasn't run or is out of date, with the worst margin, and the assumptions the verdict rests on |
 | `pi_findings` | the findings of the latest run of every analysis in a setup, worst first, for one rail, check, load or severity if you choose |
@@ -163,7 +163,7 @@ With the PI tools an assistant can take a board from its netlist to a signed-off
 
 1. `pi_create_setup` reads the rails, supplies and loads from the netlist and says what it couldn't settle.
 2. `pi_power_candidates` and `pi_edit_power_tree` settle the rest. A change is one line, such as `add load U7 +3V3`, `add converter U5 +12V +3V3 switching sense=R12` or `remove load:j5-3v3`. If one line is wrong, none is applied.
-3. `pi_readiness` lists the missing facts. The assistant finds each value and enters it with `pi_set_facts` under the same key: `{"loads/u7-3v3": {"current_a": 0.4, "step": {"amplitude_a": 0.2, "rise_time_s": 5e-9}}}`. A key can name several elements, as in `part_facts/C1,C2/max_voltage_v`.
+3. `pi_readiness` lists the missing facts. The assistant finds each value and enters it with `pi_set_facts` under the same key: `{"loads/u7-3v3": {"current_a": 0.4, "step": {"amplitude_a": 0.2, "rise_time_s": 5e-9}}}`. A key can name several elements, as in `part_facts/C1,C2/max_voltage_v`. A value that doesn't fit is refused by name, and the others are entered.
 4. `pi_run` runs every analysis that is ready, and `pi_signoff` and `pi_findings` give the verdict.
 
 Every fact has a source: the user, a datasheet, a measurement, a vendor tool, the project, or `assumed` for a guess. The sign-off report lists every assumed value, so you can see what a verdict rests on.

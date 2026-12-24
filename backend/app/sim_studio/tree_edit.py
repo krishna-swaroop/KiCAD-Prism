@@ -99,8 +99,13 @@ class _Editor:
     def _element(self, node: str | None) -> tuple[ElementKind, dict[str, Any]]:
         kind, _, ident = (node or "").replace("/", ":", 1).partition(":")
         kind = next((name for name, collection in _COLLECTION.items() if collection == kind), kind)  # loads/u7, as its facts are keyed
+        if not ident:  # an id alone will do when only one element has it
+            having = [name for name, collection in _COLLECTION.items() if any(item["id"] == node for item in self.document[collection])]
+            if len(having) > 1:
+                raise TreeEditError(f"{node} could be {_some(f'{name}:{node}' for name in having)}.")
+            kind, ident = (having or [""])[0], node or ""
         if kind not in _COLLECTION:
-            raise TreeEditError("name the element as kind:id, such as load:u7-3v3.")
+            raise TreeEditError(f"the tree has no element {node!r}; name one by its id, such as u7-3v3 or load:u7-3v3.")
         items = self.document[_COLLECTION[kind]]
         found = next((item for item in items if item["id"] == ident), None)
         if found is None:

@@ -79,6 +79,8 @@ def _spread(entry: FactEntry, board: BoardFacts) -> list[FactEntry]:
     """An entry per id its key names, each with its key in full."""
 
     tokens = entry.key.split("/")
+    if tokens[:2] == ["thermal_environment", "both"]:
+        return [entry.model_copy(update={"key": "/".join((tokens[0], face, *tokens[2:]))}) for face in ("top", "bottom")]
     place = 2 if tokens[:2] == ["thermal_environment", "attachments"] else 1
     if len(tokens) <= place:
         return [entry]

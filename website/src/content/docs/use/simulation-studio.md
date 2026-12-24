@@ -68,7 +68,8 @@ The **Overview** tab shows the power tree as a canvas.
   - a rail: its voltage, tolerance, ripple limit and allowed drop, and the
     models and ratings of its **Capacitors**;
   - a load: its **Steady** current, its fastest current step and rise time, its
-    heat and its highest temperatures;
+    heat and its highest temperatures. A load with a steady current of 0 A and
+    no step is left out of the droop check;
   - a converter: its rails, type (**Switching (efficiency)** or **Linear
     (passes its current)**), efficiency (see
     [Enter an efficiency curve](#enter-an-efficiency-curve)), current rating, heat, and under

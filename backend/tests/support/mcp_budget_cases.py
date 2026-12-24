@@ -352,6 +352,7 @@ def _pi_signoff(loads: int) -> dict[tuple[str, str], Any]:
     }
     readiness = {
         "setup_id": SETUP, "revision": 7, "etag": '"x"', "prepare": [], "unconfirmed": ["loads/load0/current_a"],
+        "parts": {},
         "questions": [{"question": question, "title": question, "status": "blocked", "problems": [],
                        "subjects": [{"kind": "rail", "id": f"rail{index}", "status": "blocked", "missing": []} for index in range(rails)]} for question in questions],
         "missing": [{"key": f"loads/load{index}/step", "path": f"/loads/{index}/step", "node": f"load:load{index}", "title": "Current step",
@@ -514,7 +515,7 @@ def other_cases() -> list[Case]:
             Case("pi_set_facts", label, {**project, "setup_id": SETUP, "source": "datasheet",
                                          "facts": {"loads/load0/step": {"amplitude_a": 0.4, "rise_time_s": 5e-9}}},
                  fill=fill, overrides=_pi_signoff(loads)),
-            Case("pi_fact_guide", label, {} if label == "typical" else {"topic": "cooling"}, fill=fill, overrides=_pi_signoff(loads)),
+            Case("pi_fact_guide", label, {} if label == "typical" else {"topics": ["cooling", "parts", "models"]}, fill=fill, overrides=_pi_signoff(loads)),
             Case("pi_try_capacitors", label, {**project, "run_id": RUN, "changes": [{"site": "C13", "part": "c4u7-0402"}, {"site": "C9"}]}, fill=fill,
                  overrides=_pi_capacitors(loads)),
             Case("pi_run", label, {**project, "setup_id": SETUP}, fill=fill, overrides=_pi_check_chain(loads)),
