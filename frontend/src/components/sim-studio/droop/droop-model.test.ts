@@ -61,6 +61,13 @@ describe("a load pulse", () => {
         expect([-1e-3, 5, down + 5].map((t) => valueAt(i!, t))).toEqual([0, 2, 0]);
     });
 
+    it("plays the inductor's current beside the load's", () => {
+        const fed = { ...both, fields: [...both.fields!, series("l-x", { t: [0, 0, 4], v: [0, 0, 2] }), series("l-x-release", { t: [0, 0, 4], v: [2, 2, 0] })] } as unknown as DroopResult;
+        const { inductor, edges } = pulseOf(fed, "x")!;
+        expect([2, 6, edges[1] + 2].map((t) => +valueAt(inductor!, t)!.toFixed(3))).toEqual([1, 2, 1]);
+        expect(pulseOf(both, "x")!.inductor).toBeNull();
+    });
+
     it("names the dip after the step and the rise after the release", () => {
         const pulse = pulseOf(both, "x")!;
         expect(turnsOf(pulse).map(({ t, v, edge }) => [+(t - edge).toFixed(6), +v.toFixed(3)])).toEqual([[5, -0.5], [5, 0.4]]);
@@ -97,13 +104,21 @@ describe("time windows", () => {
         expect(originOf({ from: 0, to: 3 }, [0, 12])).toBe(0);
     });
 
-    it("centres the worst pattern on its deepest dip", () => {
-        const worst = worstOf(result, "l-ic1")!;
+    it("centres the worst pattern on its furthest point", () => {
+        const worst = worstOf(result, result.summary.loads[0])!;
         const dip = worst.voltage.t[extremesOf(worst.voltage).low];
-        const window = windowOf("dip", worst);
+        const window = windowOf("worst", worst);
         expect(window.from).toBeLessThan(dip);
         expect(window.to).toBeGreaterThan(dip);
         expect(window.to - window.from).toBeLessThan(worst.end / 10);
+    });
+
+    it("counts a worst pattern that starts with the loads on from the voltage before their step", () => {
+        const wave = (id: string, v: number[]) => ({ id, axes: [{ values: [0, 5, 10, 100] }], values: { type: "real", values: v } });
+        const from = { ...result, fields: [wave("v-x-worst", [2.9, 3.4, 3, 3]), wave("l-x-worst", [2, 1.5, 0, 0])] } as unknown as DroopResult;
+        const worst = worstOf(from, { id: "x", start_v: 3 })!;
+        expect([worst.voltage.v[0], valueAt(worst.inductor!, 5)].map((v) => +v!.toFixed(3))).toEqual([-0.1, 1.5]);
+        expect(turnsOf(worst).map(({ t, v }) => [t, +v.toFixed(3)])).toEqual([[5, 0.4]]);
     });
 });
 

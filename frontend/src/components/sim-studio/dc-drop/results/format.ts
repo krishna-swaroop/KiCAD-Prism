@@ -24,7 +24,9 @@ export function formatChange(value: number, units?: string): string {
 export function volts(v?: number): string {
     if (v === undefined || !Number.isFinite(v)) return "–";
     const a = Math.abs(v);
-    if (a > 0 && a < 1e-3) return `${+(v * 1e6).toPrecision(3)} µV`;
+    // under a nanovolt is only rounding
+    if (a < 1e-9) return "0 V";
+    if (a < 1e-3) return `${+(v * 1e6).toPrecision(3)} µV`;
     if (a < 1) return `${+(v * 1000).toPrecision(3)} mV`;
     return `${+v.toPrecision(4)} V`;
 }

@@ -195,6 +195,20 @@ export interface DroopExtreme {
     t_min_s?: number;
     t_max_s?: number;
     margin_v?: number;
+    /** How long a converter's inductor current ran as fast as the voltages let it and still fell behind its loop. */
+    converter_limited_s?: number;
+}
+
+/** A step-down converter that holds a rail in this answer, as an averaged model. */
+export interface DroopConverter {
+    converter: string;
+    component: string;
+    rail: string;
+    bandwidth_hz: number;
+    /** A tenth of the switching frequency, for want of a given one. */
+    bandwidth_assumed: boolean;
+    crossover_hz?: number;
+    phase_margin_deg?: number;
 }
 
 export interface DroopLoad {
@@ -205,8 +219,6 @@ export interface DroopLoad {
     step?: DroopExtreme;
     /** Every load falls back together after its step has settled. */
     release?: DroopExtreme;
-    /** The least the rail rises above its voltage before the step on release: what the converter's output inductor still delivers, however fast it reacts. */
-    inductor_rise_v?: number;
     worst_case?: DroopExtreme;
     verdict: Verdict;
     contributions: { frequency_hz: number; q: number; share: number }[];
@@ -224,6 +236,7 @@ export interface DroopSummary {
     kind: "pdn-transient";
     extraction: { key: string; cached: boolean; ports: number; seconds?: number };
     loads: DroopLoad[];
+    converters: DroopConverter[];
     capacitors: CapacitorRipple[];
     fit: { order: number; f_max_hz: number; rms_relative_error: number; passive: boolean; low_frequency: string };
     findings: Finding[];

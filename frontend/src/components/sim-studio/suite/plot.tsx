@@ -51,15 +51,6 @@ export function LimitName({ value, text, side = "above", end = "right" }: { valu
     );
 }
 
-/** The name of a level that is no limit, on its line at the right. */
-export function LevelName({ value, text }: { value: number; text: string }) {
-    const plot = usePlotArea();
-    const y = useYAxisScale();
-    const at = y ? Number(y(value)) : NaN;
-    if (!plot || !Number.isFinite(at)) return null;
-    return <text x={plot.x + plot.width - 6} y={at - 6} textAnchor="end" fontSize={TICK.fontSize} fill={INK} {...HALO}>{text}</text>;
-}
-
 export interface Mark { key: string; x: number; y: number; name: string; value?: string; tone?: "bad" | "plain"; /** Named under the point if there is room: a low one. */ below?: boolean; onPick?: () => void }
 
 /** Points worth a word, named where there is room: above the point, else below it (a low one the other way round), else only the dot. */

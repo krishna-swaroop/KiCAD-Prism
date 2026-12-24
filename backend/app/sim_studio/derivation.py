@@ -54,6 +54,9 @@ class Ports:
         nets = part_nets(self.facts, part)
         return self.nets.get(rail_id) in nets and DEFAULT_REFERENCE in nets
 
+    def grounded(self, part: str) -> bool:
+        return self.facts is None or DEFAULT_REFERENCE in part_nets(self.facts, part)
+
 
 def impedance_loads(setup: SimSetup, rail_id: str, ports: Ports) -> list[tuple[str, str]]:
     """(tree id, part) of the rail's loads and converter inputs that can be ports, one per part."""
@@ -80,8 +83,9 @@ def _regulator(setup: SimSetup, rail_id: str, ports: Ports) -> dict[str, str]:
     terminal = next((t for t in setup.terminals if t.id == source.terminal), None)
     # A regulator behind its output inductor (the source's pins are another
     # part's: its own pin on the rail, if any, only senses): the port stands
-    # at the source's terminal.
-    if terminal and terminal.reference and any(split_pin_ref(pin)[1] != vrm for pin in terminal.positive):
+    # at the source's terminal, and returns through the regulator's own ground
+    # pads when that names none.
+    if terminal and (terminal.reference or ports.grounded(vrm)) and any(split_pin_ref(pin)[1] != vrm for pin in terminal.positive):
         return {"vrm": vrm, "vrm_terminal": terminal.id}
     return {"vrm": vrm} if ports(vrm, rail_id) else {}
 

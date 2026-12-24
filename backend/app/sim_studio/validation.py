@@ -117,7 +117,7 @@ def _on_rail(kind: str, owner: str, path: str, terminal: str, rail: str,
              setup: SimSetup, issues: _Issues) -> None:
     rail_ids = {item.id for item in setup.rails}
     if terminal not in terminals and terminal not in {item.id for item in setup.terminals}:
-        issues.error("unknown-terminal", f"{path}/terminal" if kind != "input" else f"{path}/input_terminal",
+        issues.error("unknown-terminal", f"{path}/{kind}_terminal" if kind in ("input", "sense") else f"{path}/terminal",
                      f"{owner} refers to terminal {terminal!r}, which is not defined.")
         return
     if rail not in rail_ids:
@@ -155,9 +155,8 @@ def validate(setup: SimSetup, facts: BoardFacts) -> list[SetupIssue]:
             _on_rail(collection, f"{collection[:-1].capitalize()} {item.id!r}", f"/{collection}/{position}",
                      item.terminal, item.rail, terminals, rail_nets, setup, issues)
     for position, source in enumerate(setup.sources):
-        if source.sense_terminal and source.sense_terminal not in terminals:
-            issues.error("unknown-terminal", f"/sources/{position}/sense_terminal",
-                         f"Source {source.id!r} senses at {source.sense_terminal!r}, which is not defined.")
+        if source.sense_terminal:
+            _on_rail("sense", f"Source {source.id!r}", f"/sources/{position}", source.sense_terminal, source.rail, terminals, rail_nets, setup, issues)
     _loads_at_a_source(setup, issues)
     source_ids = {source.id for source in setup.sources}
     for position, converter in enumerate(setup.converters):
@@ -167,6 +166,9 @@ def validate(setup: SimSetup, facts: BoardFacts) -> list[SetupIssue]:
         if converter.output_source not in source_ids:
             issues.error("unknown-source", f"/converters/{position}/output_source",
                          f"Converter {converter.id!r} outputs through {converter.output_source!r}, which is not a source.")
+        if converter.control_bandwidth_hz and converter.switching_hz and 2 * converter.control_bandwidth_hz >= converter.switching_hz:
+            issues.error("bandwidth-too-high", f"/converters/{position}/control_bandwidth_hz",
+                         f"The control loop of {converter.id!r} has to cross over below half its switching frequency.")
         _on_rail("input", f"Converter {converter.id!r}", f"/converters/{position}",
                  converter.input_terminal, converter.input_rail, terminals, rail_nets, setup, issues)
     for position, probe in enumerate(setup.probes):

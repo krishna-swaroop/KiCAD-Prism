@@ -51,6 +51,7 @@ export interface Source {
     id: string;
     rail: string;
     terminal: string;
+    /** Where it regulates its voltage. Absent: at its output. */
     sense_terminal?: string;
     component?: string;
 }
@@ -83,8 +84,10 @@ export interface Converter {
     switching_hz?: number;
     /** Switching converters: the most inductance the hot loop's copper may have. Absent: the loop is not judged. */
     max_loop_inductance_h?: number;
-    /** Switching step-down converters: the output inductor, phases in parallel. It sets the least the rail rises when the loads fall back. */
+    /** Switching step-down converters: the output inductor, phases in parallel. With `switching_hz` it makes the converter an averaged model on its rail. */
     output_inductance_h?: number;
+    /** Where its control loop crosses over. Absent: a tenth of `switching_hz`. */
+    control_bandwidth_hz?: number;
     /** How its input current changes when the output load steps. */
     input_step?: LoadStep;
 }

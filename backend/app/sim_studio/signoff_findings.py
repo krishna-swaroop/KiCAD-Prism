@@ -53,6 +53,8 @@ def _impedance_text(item: Mapping[str, Any], names: Mapping[str, str]) -> str:
         "above_validity": f"{where} is judged above the frequency the model holds to{at}.",
         "unmodelled_part": f"{parts or 'A part'} has no model and was left open.",
         "unmodelled_regulator": f"{parts or 'The regulator'} has no model, so nothing holds the rail at low frequency.",
+        "regulator_oscillates": f"The control loop of {parts or 'the regulator'} oscillates on this board: it senses beyond a resonance.",
+        "sense_ignored": f"{parts or 'The regulator'} is taken to sense at its output: its sense pins are off this rail or share its own ground pins.",
         "mode_at_load": f"{where} sits on a plane resonance{at}{against}.",
         "coupling": f"{where} couples to {parts or 'another load'}{at}{against}.",
     }

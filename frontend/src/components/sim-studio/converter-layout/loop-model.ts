@@ -54,14 +54,6 @@ export function shareAt(capacitor: LoopCapacitor, hz: number | undefined): numbe
     return capacitor.shares.find((share) => share.f_hz === hz)?.percent;
 }
 
-/** Up to three of the loop's frequencies for the table: the one its current is drawn at, the highest, and the middle of the two. */
-export function shareColumns(loop: ConverterLoop): number[] {
-    const all = [...new Set(loop.capacitors.flatMap((item) => sharesOf(item).map((share) => share.f_hz)))].sort((a, b) => a - b);
-    const from = Math.max(0, all.indexOf(loop.field_f_hz ?? all[0]));
-    const last = all.length - 1;
-    return [...new Set([from, Math.round((from + last) / 2), last])].flatMap((k) => all[k] ?? []);
-}
-
 /** The capacitor that carries most of the current at the switching frequency, and what the loop is without it. */
 export function mainCapacitor(row: LoopRow): { component: string; percent: number; withoutH?: number; growth?: number } | null {
     const at = row.loop?.field_f_hz;

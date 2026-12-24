@@ -17,6 +17,8 @@ so currents, steps and efficiencies stay unset for the user to fill in
   A rail filtered through a ferrite or inductor into a sub-net is lumped as
   one load on the parent rail at the filter's pad until series elements are
   modelled.
+- Sense points: the rail and ground ends of the divider on a converter's
+  feedback pin, else its own feedback or sense pad on the rail.
 - Part facts: ratings and heat the symbols state (``stated_facts``), and no
   heat for a connector that feeds something off the board.
 """
@@ -43,6 +45,7 @@ _OUTPUT_PIN = re.compile(
 # Logic outputs are named OUT too; a name alone makes one a supply output only on a regulator.
 _SIGNAL_PIN_TYPES = frozenset({"INPUT", "OUTPUT", "BIDIRECTIONAL", "TRI_STATE", "OPEN_COLLECTOR", "OPEN_EMITTER"})
 _INPUT_PIN = re.compile(r"^(?:P?VIN\w*|AVIN|IN[_\d]*|\w*_IN|VCC_?IN|VSUP\w*|VBAT|VS)$", re.IGNORECASE)
+_FEEDBACK_PIN = re.compile(r"^(?:V?FB\d*|V?(?:SNS|SENSE)\+?|VOS|V?OUT_?(?:S|SNS|SENSE))$", re.IGNORECASE)
 _ZERO_OHM = re.compile(r"^0(?:R|E|Ω|\s*ohms?)?(?:$|[_\s@])", re.IGNORECASE)
 _REGULATOR = re.compile(r"regulator|buck|boost|step[- ]?(?:down|up)|ldo|dc[- ]?dc|converter|pmic", re.IGNORECASE)
 _BATTERY = frozenset({"BT", "BAT"})
@@ -158,6 +161,16 @@ class _Board:
                 here, there = (pins[0], pins[1]) if pins[0].net == net else (pins[1], pins[0])
                 found.append((ref, here.pad, there.net))
         return found
+
+    def divider(self, net: str, rail: str) -> tuple[list[str], list[str]]:
+        """The resistors from a feedback net to ``rail`` and to ground."""
+
+        sides: tuple[list[str], list[str]] = ([], [])
+        for ref in self.components_on(net):
+            others = {pin.net for pin in self.pins.get(ref, ())} - {net}
+            if _prefix(ref) == "R" and len(self.pins[ref]) == 2 and (others == {rail} or others <= self.grounds):
+                sides[others != {rail}].append(ref)
+        return sides
 
     def reach(self, net: str, ref: str, depth: int = 3) -> list[str]:
         """Nets reached through series part ``ref`` from ``net``, on through unnamed passive-only nets (pi filters)."""
@@ -403,6 +416,33 @@ def _part_facts(board: _Board, draft: Draft) -> None:
             converter["max_output_current_a"] = item.value
             draft.provenance[f"converters/{converter['id']}/max_output_current_a"] = {"source": item.source, "note": item.note}
     _output_inductors(board, draft)
+    _sense_points(board, draft)
+
+
+def _sense_points(board: _Board, draft: Draft) -> None:
+    """Where each converter regulates its rail: the ends of its feedback divider, else its own sense pad there."""
+
+    nets = {rail["id"]: split_ref(rail["net"])[1] for rail in draft.rails}
+    sources = {source["id"]: source for source in draft.sources}
+    taken = {terminal["id"] for terminal in draft.terminals}
+    for converter in draft.converters:
+        source, ref = sources[converter["output_source"]], split_ref(converter["component"])[1]
+        rail = nets.get(source["rail"])
+        pins = [pin for pin in board.pins.get(ref, ()) if _FEEDBACK_PIN.match(pin.name)]
+        dividers = [(pin, *board.divider(pin.net, rail)) for pin in pins if rail and pin.net != rail and pin.net not in board.grounds]
+        found = next((item for item in dividers if item[1]), None) or next(((pin, [ref], []) for pin in pins if pin.net == rail), None)
+        if rail is None or found is None:
+            continue
+        pin, above, below = found
+        ident = _slug(f"{converter['id']}-sense", taken)
+        draft.terminals.append({
+            "id": ident,
+            "positive": [board.facts.pin_ref(ref, pin.pad)] if above == [ref] else [pad for part in above for pad in board.on(part, rail)],
+            "reference": [pad for part in below for pad in board.ground_pads(part)] or board.ground_pads(ref),
+        })
+        source["sense_terminal"] = ident
+        draft.provenance[f"sources/{source['id']}/sense_terminal"] = {
+            "source": "project", "note": f"{ref}'s {pin.name} pin" + ("" if above == [ref] else f" through {', '.join([*above, *below])}")}
 
 
 def _output_inductors(board: _Board, draft: Draft) -> None:

@@ -270,11 +270,6 @@ class _Reader:
         source = next((item for item in self.setup.sources if item.rail == rail.id), None)
         if source is None:
             wanted.append(("answer", self.facts.element("sources", rail)))
-        elif analysis.vrm is None and source.component and self.facts.ground_pads(source.component):
-            # Its output reaches the rail through another part (an inductor), so only the tree can say where it returns.
-            wanted.append(("answer", self.facts.return_pins(
-                source.terminal, source.component, self._supply(source), f"{split_ref(source.component)[1]} has no return pins for its output.",
-                "Without them the regulator is left open, and nothing holds the rail at low frequency.")))
         elif analysis.vrm is None:
             why = "The rail's source has no ground pad, so its regulator is left open."
             for question in questions:
@@ -285,7 +280,8 @@ class _Reader:
             ref = f"{self.board.board_id}:{analysis.vrm}"
             item = self.setup.components.get(ref)
             if not (item and item.model and item.model.ac):
-                wanted.append(("answer", self.facts.regulator_model(ref, self._supply(source))))
+                converter = next((item for item in self.setup.converters if self.stepping_down(item, source, rail)), None)
+                wanted += self._converter(converter) if converter else [("answer", self.facts.regulator_model(ref, self._supply(source)))]
         for question in questions:
             for need, fact in wanted:
                 self.ledger.ask(question, ("rail", rail.id), need, fact)
@@ -313,15 +309,22 @@ class _Reader:
                 self.ledger.ask("impedance", key, "verdict", fact)
                 self.ledger.ask("decoupling", key, "verdict" if any_target else "answer", fact)
             self.ledger.ask("droop", key, "verdict", fact)
-        for converter in self.setup.converters:
-            if self.stepping_down(converter, rail) and converter.output_inductance_h is None:
-                self.ledger.ask("droop", key, "accuracy", self.facts.output_inductance(converter))
 
-    def stepping_down(self, converter: Converter, rail: Rail) -> bool:
-        """Whether ``converter`` switches its input down to ``rail``."""
+    def _converter(self, converter: Converter) -> Iterator[tuple[Need, MissingFact]]:
+        """What the averaged model of a step-down converter lacks."""
 
-        fed = any(source.id == converter.output_source and source.rail == rail.id for source in self.setup.sources)
-        return fed and converter.kind != "linear" and self.rails[converter.input_rail].voltage_v > rail.voltage_v
+        if converter.output_inductance_h is None:
+            yield "answer", self.facts.output_inductance(converter)
+        if converter.switching_hz is None:
+            yield "answer", self.facts.switching(converter)
+        if converter.control_bandwidth_hz is None:
+            yield "accuracy", self.facts.control_bandwidth(converter)
+
+    def stepping_down(self, converter: Converter, source: Source, rail: Rail) -> bool:
+        """Whether ``converter`` switches its input down to ``rail`` through ``source``."""
+
+        return (converter.output_source == source.id and converter.kind != "linear"
+                and self.rails[converter.input_rail].voltage_v > rail.voltage_v)
 
     def _library(self, key: Key) -> None:
         if ("decoupling", key) in self.ledger.off:

@@ -303,13 +303,18 @@ class Facts:
     def switching(self, converter: Converter) -> MissingFact:
         return self._number(f"/converters/{self.index('converters', converter.id)}", f"converters/{converter.id}/switching_hz",
                             f"converter:{converter.id}", "Switching frequency", "Hz", "Switching frequency",
-                            "The hot loop's inductance is taken at it.", f"Converter {converter.id} has no switching frequency.")
+                            "The hot loop is judged at it, and the control loop is laid out from it.", f"Converter {converter.id} has no switching frequency.")
 
     def output_inductance(self, converter: Converter) -> MissingFact:
         return self._number(f"/converters/{self.index('converters', converter.id)}", f"converters/{converter.id}/output_inductance_h",
                             f"converter:{converter.id}", "Output inductor", "H", "Inductance of the output inductor, all phases in parallel",
-                            "What it still delivers when the loads fall back sets the least the rail rises.",
+                            "How fast its current can change sets how the converter holds the rail.",
                             f"Converter {converter.id} has no output inductance.")
+
+    def control_bandwidth(self, converter: Converter) -> MissingFact:
+        return self._number(f"/converters/{self.index('converters', converter.id)}", f"converters/{converter.id}/control_bandwidth_hz",
+                            f"converter:{converter.id}", "Control bandwidth", "Hz", "Frequency its control loop crosses over at",
+                            "Without it, a tenth of the switching frequency is assumed.", f"Converter {converter.id} has no control bandwidth.")
 
     def output_rating(self, converter: Converter) -> MissingFact:
         return self._number(f"/converters/{self.index('converters', converter.id)}", f"converters/{converter.id}/max_output_current_a",

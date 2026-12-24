@@ -161,14 +161,6 @@ export function latestRun(runs: SimRun[], setupId: string, analysisId: string): 
     return runs.find((run) => run.setup_id === setupId && run.analysis_id === analysisId && !run.parent_run_id) ?? null;
 }
 
-/** The worst load margin, dB, and whether any load fails; null without verdicts. */
-export function railVerdict(summary: PiAcSummary): { margin: number; fail: boolean } | null {
-    const judged = summary.loads.filter((load) => load.worst_margin_db !== undefined);
-    if (!judged.length) return null;
-    const margin = Math.min(...judged.map((load) => load.worst_margin_db as number));
-    return { margin, fail: judged.some((load) => load.verdict === "fail") };
-}
-
 /** Each part's cost to the load's worst margin if removed (dB, negative is worse), worst first. */
 export function partEffects(summary: PiAcSummary, load: string): { part: string; derates: boolean; delta: number | null }[] {
     const base = summary.loads.find((item) => item.id === load)?.worst_margin_db;

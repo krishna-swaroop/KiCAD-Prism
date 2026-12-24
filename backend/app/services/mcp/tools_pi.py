@@ -182,9 +182,9 @@ def _present_tree(arguments: dict[str, Any], result: dict[str, Any]) -> dict[str
         "setup_id": record.get("setup_id"),
         "revision": record.get("revision"),
         "rails": rows("rails", "id", "net", "voltage_v", "tolerance_pct", "limits"),
-        "sources": rows("sources", "id", "rail", "component"),
+        "sources": rows("sources", "id", "rail", "component", "sense_terminal"),
         "loads": rows("loads", "id", "rail", "component", "current_a", "step"),
-        "converters": rows("converters", "id", "component", "input_rail", "output_source", "kind", "efficiency", "quiescent_current_a", "max_output_current_a", "switching_hz", "max_loop_inductance_h", "output_inductance_h", "input_step"),
+        "converters": rows("converters", "id", "component", "input_rail", "output_source", "kind", "efficiency", "quiescent_current_a", "max_output_current_a", "switching_hz", "max_loop_inductance_h", "output_inductance_h", "control_bandwidth_hz", "input_step"),
         "parts": [
             {"component": ref, "source": item.get("source"), "ac": (item.get("model") or {}).get("ac"),
              "derating": (item.get("model") or {}).get("derating")}
@@ -297,8 +297,9 @@ def changes_text(changes: Any) -> str:
 def _droop_result(summary: dict[str, Any]) -> dict[str, Any]:
     return {
         "loads": [{**{key: load.get(key) for key in ("id", "part", "rail", "start_v", "verdict")},
-                   **{f"{case}_{key}": (load.get(case) or {}).get(key) for case in ("step", "worst_case") for key in ("droop_v", "overshoot_v", "margin_v")}}
+                   **{f"{case}_{key}": (load.get(case) or {}).get(key) for case in ("step", "release", "worst_case") for key in ("droop_v", "overshoot_v", "margin_v")}}
                   for load in summary.get("loads") or []],
+        "converters": summary.get("converters") or None,
         "capacitors": _worst(summary.get("capacitors") or [], "rms_current_a"), "fit": summary.get("fit"),
         "findings": len(summary.get("findings") or []),
     }

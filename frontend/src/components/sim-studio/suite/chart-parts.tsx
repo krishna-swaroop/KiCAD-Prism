@@ -1,4 +1,4 @@
-/** What every chart of the suite shares: its inks, its tooltip and its legend. */
+/** What every chart of the suite shares: its inks and its tooltip. */
 
 export const SERIES = {
     /** The board as it is. */
@@ -13,21 +13,6 @@ export const SERIES = {
 
 export const TICK = { fill: "hsl(var(--muted-foreground))", fontSize: 11 } as const;
 export const GRID = { stroke: "hsl(var(--border))", strokeOpacity: 0.6 } as const;
-
-export interface LegendItem { key: string; name: string; color: string; dash?: string }
-
-export function ChartLegend({ items }: { items: LegendItem[] }) {
-    return (
-        <ul className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 pt-2 text-xs text-muted-foreground" aria-label="Legend">
-            {items.map((item) => (
-                <li key={item.key} className="flex items-center gap-1.5">
-                    <svg width="18" height="8" aria-hidden><line x1="0" x2="18" y1="4" y2="4" stroke={item.color} strokeWidth="2" strokeDasharray={item.dash} /></svg>
-                    {item.name}
-                </li>
-            ))}
-        </ul>
-    );
-}
 
 export function ChartTip({ title, rows }: { title: string; rows: { key: string; name: string; color: string; dash?: string; value: string }[] }) {
     return (

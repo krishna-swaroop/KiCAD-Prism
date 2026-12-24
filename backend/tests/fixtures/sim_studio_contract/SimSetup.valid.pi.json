@@ -185,6 +185,8 @@
       "efficiency": 0.92,
       "switching_hz": 1000000.0,
       "max_loop_inductance_h": 1.5e-09,
+      "output_inductance_h": 2.2e-6,
+      "control_bandwidth_hz": 80000.0,
       "input_step": {
         "amplitude_a": 0.4,
         "rise_time_s": 2e-05

@@ -154,6 +154,25 @@ export class BoardIndex {
     }
 
     /**
+     * Where a regulator may sense a rail: at the divider on one of its pins, or
+     * at a part between the rail and ground. A part without a ground pad (a
+     * divider's upper resistor) senses against the ground end of the part it
+     * shares its other net with.
+     */
+    sensePoints(regulator: string, net: string): { part: string; feedback: boolean; positive: string[]; reference: string[] }[] {
+        const own = new Set(this.padsOf(regulator).map((pad) => pad.net));
+        return this.partsOn(net).flatMap((part) => {
+            if (part === regulator) return [];
+            const positive = this.pinsOn(part, net);
+            const ground = this.groundPins(part);
+            if (ground.length) return [{ part, feedback: false, positive, reference: ground }];
+            const [middle] = this.netsOf(part).filter((other) => other !== net);
+            const lower = this.padsOf(part).length === 2 && middle ? this.partsOn(middle).find((other) => /^R\d/i.test(other) && this.groundPins(other).length) : undefined;
+            return lower ? [{ part, feedback: own.has(middle), positive, reference: this.groundPins(lower) }] : [];
+        }).sort((a, b) => Number(b.feedback) - Number(a.feedback));
+    }
+
+    /**
      * Where a regulator's output meets a rail: its own pads on the rail, else
      * the rail-side pad of a two-pad inductor or ferrite its pins reach.
      */

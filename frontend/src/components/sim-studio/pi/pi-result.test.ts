@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { latestRun, loadCurve, partEffects, railVerdict, targetCurve, type PiResult } from "./pi-result";
+import { latestRun, loadCurve, partEffects, targetCurve, type PiResult } from "./pi-result";
 import type { SimRun } from "../types";
 
 const result: PiResult = {
@@ -31,8 +31,7 @@ describe("pi-ac results", () => {
         expect(mask[0]).toBeCloseTo(10);
     });
 
-    it("gives the worst margin and part effects worst first", () => {
-        expect(railVerdict(result.summary)).toEqual({ margin: -2, fail: true });
+    it("gives the part effects worst first", () => {
         expect(partEffects(result.summary, "ld").map((p) => [p.part, Number(p.delta?.toFixed(2))])).toEqual([["C1", -3], ["C2", -0.1]]);
     });
 

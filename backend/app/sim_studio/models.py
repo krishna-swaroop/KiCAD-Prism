@@ -193,6 +193,7 @@ class Source(Strict):
     id: Slug
     rail: Slug
     terminal: Slug
+    # Where it regulates its voltage, on its rail. Absent: at its output.
     sense_terminal: Optional[Slug] = None
     component: Optional[ComponentRef] = None
 
@@ -230,8 +231,10 @@ class Converter(Strict):
     switching_hz: Optional[PositiveFloat] = None
     # The most inductance the copper of its hot loop may have. Optional: without it the loop is not judged.
     max_loop_inductance_h: Optional[PositiveFloat] = None
-    # Its output inductor, phases in parallel: how far the rail must rise when the loads fall back.
+    # Its output inductor, phases in parallel. With it and switching_hz a step-down converter is an averaged model on its rail.
     output_inductance_h: Optional[PositiveFloat] = None
+    # Where its control loop crosses over. Absent: a tenth of switching_hz.
+    control_bandwidth_hz: Optional[PositiveFloat] = None
     # How the input current changes when the output load steps; the control loop sets how fast.
     input_step: Optional[LoadStep] = None
 

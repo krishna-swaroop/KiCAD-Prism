@@ -40,15 +40,15 @@ def small_board() -> BoardFacts:
     })
 
 
-def inductor_board(value: str) -> BoardFacts:
-    """12 V in on J1, U5 switching it down to 3V3 for U1 through L1."""
+def inductor_board(value: str, feedback: tuple[tuple[str, str, str], ...] = ()) -> BoardFacts:
+    """12 V in on J1, U5 switching it down to 3V3 for U1 through L1. ``feedback`` are the pads its FB pin reaches."""
 
-    kinds = {"U5.1": ("VIN", "power_in"), "U5.2": ("SW", "power_out"), "U5.3": ("GND", "power_in"), "U1.1": ("VDD", "power_in")}
-    nets = ("+12V", "+3V3", "Net-(U5-SW)", "GND")
+    kinds = {"U5.1": ("VIN", "power_in"), "U5.2": ("SW", "power_out"), "U5.3": ("GND", "power_in"), "U5.4": ("FB", "input"), "U1.1": ("VDD", "power_in")}
+    nets = ("+12V", "+3V3", "Net-(U5-SW)", "GND", *(("Net-(U5-FB)",) if feedback else ()))
     pads = (("J1", "1", "+12V"), ("J1", "2", "GND"), ("U5", "1", "+12V"), ("U5", "2", "Net-(U5-SW)"), ("U5", "3", "GND"),
-            ("L1", "1", "Net-(U5-SW)"), ("L1", "2", "+3V3"), ("U1", "1", "+3V3"), ("U1", "2", "GND"))
+            ("L1", "1", "Net-(U5-SW)"), ("L1", "2", "+3V3"), ("U1", "1", "+3V3"), ("U1", "2", "GND"), *feedback)
     return from_semantic_index({
-        "components": [{"reference": ref, "pcbRefs": [{}], "value": value if ref == "L1" else ""} for ref in ("J1", "U5", "L1", "U1")],
+        "components": [{"reference": ref, "pcbRefs": [{}], "value": value if ref == "L1" else ""} for ref in dict.fromkeys(ref for ref, _, _ in pads)],
         "nets": [{"name": name} for name in nets],
         "terminals": [{"reference": ref, "pin": pad, "netName": net, "pcbPadUuid": f"{ref}-{pad}",
                        **dict(zip(("pinName", "pinType"), kinds.get(f"{ref}.{pad}", ())))} for ref, pad, net in pads],
@@ -199,6 +199,21 @@ class StatedFactsTest(unittest.TestCase):
         (silent,) = power_tree.infer(inductor_board("SRP1265A")).document()["converters"]
         self.assertNotIn("output_inductance_h", silent)
 
+    def test_a_converter_senses_at_its_feedback_divider_or_its_own_pad(self) -> None:
+        fb, divider = "Net-(U5-FB)", (("R1", "1", "+3V3"), ("R1", "2", "Net-(U5-FB)"), ("R2", "1", "Net-(U5-FB)"), ("R2", "2", "GND"))
+        for feedback, pins, note in (
+            ((("U5", "4", fb), *divider), (["main:R1.1"], ["main:R2.2"]), "U5's FB pin through R1, R2"),
+            ((("U5", "4", "+3V3"),), (["main:U5.4"], ["main:U5.3"]), "U5's FB pin"),
+            ((("U5", "4", fb), *divider[2:]), None, None),
+            ((), None, None),
+        ):
+            tree = power_tree.infer(inductor_board("2.2uH", feedback)).document()
+            (source,) = (item for item in tree["sources"] if item["rail"] == "3v3")
+            terminal = next((item for item in tree["terminals"] if item["id"] == source.get("sense_terminal")), None)
+            with self.subTest(note):
+                self.assertEqual(terminal and (terminal["positive"], terminal["reference"]), pins)
+                self.assertEqual(tree["provenance"].get(f"sources/{source['id']}/sense_terminal", {}).get("note"), note)
+
     def test_the_proposed_tree_says_where_everything_came_from(self) -> None:
         for name in ("rs-usb-pd", "rs-cynthion"):
             tree = power_tree.infer(board(name)).document()
@@ -291,7 +306,7 @@ ANSWERS: dict[str, Any] = {
     "x_mm": 3, "y_mm": 3, "height_mm": 1,
     "voltage_v": 5.0, "positive": None, "reference": None, "component": None, "current_a": 0.1, "amplitude_a": 0.05, "rise_time_s": 1e-6,
     "efficiency": 0.9, "switching_hz": 1e6, "tolerance_pct": 5.0, "ripple_pct": 2.0, "dissipation_w": 0.0, "max_junction_c": 105.0,
-    "max_voltage_v": 25.0, "max_current_a": 3.0, "max_output_current_a": 3.0, "output_inductance_h": 2.2e-6, "max_ripple_current_a": 1.0, "theta_jc_k_per_w": 5.0, "theta_jb_k_per_w": 10.0,
+    "max_voltage_v": 25.0, "max_current_a": 3.0, "max_output_current_a": 3.0, "output_inductance_h": 2.2e-6, "control_bandwidth_hz": 5e4, "max_ripple_current_a": 1.0, "theta_jc_k_per_w": 5.0, "theta_jb_k_per_w": 10.0,
     "esr_ohm": 0.01, "esl_h": 5e-10, "capacitance_f": 1e-6, "r0_ohm": 0.001, "l_out_h": 1e-8, "r_flat_ohm": 0.01, "l_skew_h": 1e-9,
     "dc_bias": [{"v": 0, "c_ratio": 1}, {"v": 5, "c_ratio": 0.6}], "current_density_a_per_mm2": 50.0, "via_current_a": 1.0, "board_c": 85.0,
     "part": "GRM", "medium": "air", "ambient_c": 25.0, "kind": "none", "emissivity": 0.9,
@@ -400,14 +415,17 @@ class ReadinessTest(unittest.TestCase):
         self.assertEqual(self.status(report).pop("converter-layout"), "off")
         self.assertLessEqual(set(self.status(report).values()), {"blocked", "partial", "off"})
 
-    def test_only_a_step_down_converter_is_asked_for_its_inductor(self) -> None:
-        def need(change: dict[str, Any]) -> str | None:
+    def test_a_step_down_converter_is_asked_for_its_loop_and_others_for_a_model(self) -> None:
+        def needs(change: dict[str, Any]) -> dict[str, str]:
             document = buck_setup()
             document["converters"][0] |= change
-            fact = next((item for item in self.read(document, buck_board()).missing if item.key == "converters/u5/output_inductance_h"), None)
-            return fact and next(item.need for item in fact.needed_for if item.question == "droop")
+            return {fact.key: item.need for fact in self.read(document, buck_board()).missing for item in fact.needed_for
+                    if item.question == "impedance" and fact.node == "converter:u5"}
 
-        self.assertEqual([need({}), need({"kind": "linear"}), need({"output_inductance_h": 2.2e-6})], ["accuracy", None, None])
+        self.assertEqual(needs({}), {"converters/u5/output_inductance_h": "answer", "converters/u5/control_bandwidth_hz": "accuracy", "converters/u5/input_step": "verdict"})
+        self.assertIn("converters/u5/switching_hz", needs({"switching_hz": None}))
+        self.assertNotIn("converters/u5/output_inductance_h", needs({"output_inductance_h": 2.2e-6}))
+        self.assertEqual(needs({"kind": "linear"}), {"components/main:U5/model": "answer", "converters/u5/input_step": "verdict"})
 
     def test_what_a_converters_loop_lacks(self) -> None:
         document = buck_setup()
@@ -457,7 +475,7 @@ class ReadinessTest(unittest.TestCase):
         self.assertNotIn("loads/j2/current_a", [item.key for item in report.missing])
         self.assertEqual(report.unconfirmed, ["loads/u1/current_a"])
 
-    def test_a_regulator_behind_its_inductor_asks_where_it_returns(self) -> None:
+    def test_a_regulator_behind_its_inductor_returns_through_its_own_ground_pads(self) -> None:
         facts, moved = small_board(), {"U5.2": "SW", "L1.1": "SW", "L1.2": "+3V3"}
         nets = {**facts.pad_nets, **moved}
         facts = dataclasses.replace(facts, components=facts.components | {"L1"}, pad_nets=nets,
@@ -465,14 +483,8 @@ class ReadinessTest(unittest.TestCase):
         document = small_setup()
         terminal = next(item for item in document["terminals"] if item["id"] == "u5-2")
         terminal |= {"positive": ["main:L1.2"], "reference": []}
-        document = derivation.derive(document, facts)
-        report = self.read(document, facts)
-        fact = next(item for item in report.missing if item.key == "terminals/u5-2/reference")
-        self.assertEqual((fact.node, {item.question for item in fact.needed_for}), ("converter:u5", {"impedance", "decoupling", "droop", "sign-off"}))
-        document = derivation.derive(apply_patch(document, [item.model_dump() for item in (*report.prepare, *fact.patch)]), facts)
-        by_id = {item["id"]: item for item in document["analyses"]}
-        self.assertEqual((by_id["z-3v3"]["vrm"], by_id["z-3v3"]["vrm_terminal"]), ("U5", "u5-2"))
-        self.assertNotIn(fact.key, [item.key for item in self.read(document, facts).missing])
+        check = next(item for item in derivation.derive(document, facts)["analyses"] if item["id"] == "z-3v3")
+        self.assertEqual((check["vrm"], check["vrm_terminal"]), ("U5", "u5-2"))
 
     def test_a_load_on_its_sources_pins_is_refused(self) -> None:
         def codes(document: dict[str, Any]) -> list[str]:

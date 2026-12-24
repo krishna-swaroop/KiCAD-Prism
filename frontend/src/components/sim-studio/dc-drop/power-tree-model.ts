@@ -34,6 +34,7 @@ export interface ElementValues {
     switching_hz?: number;
     max_loop_inductance_h?: number;
     output_inductance_h?: number;
+    control_bandwidth_hz?: number;
     input_step?: LoadStep;
 }
 
@@ -46,7 +47,7 @@ const VALUE_FIELDS: Record<ElementKind, Partial<Record<keyof ElementValues, stri
     },
     load: { current_a: "current_a", step: "step" },
     converter: {
-        converter_kind: "kind", efficiency: "efficiency", quiescent_current_a: "quiescent_current_a", max_output_current_a: "max_output_current_a", switching_hz: "switching_hz", max_loop_inductance_h: "max_loop_inductance_h", output_inductance_h: "output_inductance_h", input_step: "input_step",
+        converter_kind: "kind", efficiency: "efficiency", quiescent_current_a: "quiescent_current_a", max_output_current_a: "max_output_current_a", switching_hz: "switching_hz", max_loop_inductance_h: "max_loop_inductance_h", output_inductance_h: "output_inductance_h", control_bandwidth_hz: "control_bandwidth_hz", input_step: "input_step",
     },
 };
 
@@ -162,7 +163,8 @@ export function parseNode(node: string): { kind: ElementKind; id: string } {
 }
 
 const refOf = (component?: string) => (component ? component.slice(component.indexOf(":") + 1) : undefined);
-const netOf = (net: string) => net.slice(net.indexOf(":") + 1);
+/** A net or part reference without its board. */
+export const netOf = (net: string) => net.slice(net.indexOf(":") + 1);
 const clone = <T>(value: T): T => structuredClone(value);
 
 export function slug(text: string, taken: Iterable<string>): string {
@@ -448,14 +450,6 @@ export function removeElement(state: TreeState, node: string): TreeState {
     next.layout.pending = next.layout.pending.filter((item) => !(item.kind === kind && item.id === id));
     if (next.layout.pending.length !== before) return next;
 
-    const dropTerminals = (...ids: string[]) => {
-        const used = new Set([
-            ...setup.sources.map((s) => s.terminal), ...setup.loads.map((l) => l.terminal),
-            ...setup.converters.map((c) => c.input_terminal), ...setup.probes.map((p) => p.terminal),
-        ]);
-        const dropped = new Set(ids);
-        setup.terminals = setup.terminals.filter((t) => !dropped.has(t.id) || used.has(t.id));
-    };
     if (kind === "rail") {
         for (const element of treeOf(next).elements) {
             if (element.pending) continue;
@@ -469,20 +463,41 @@ export function removeElement(state: TreeState, node: string): TreeState {
     } else if (kind === "source") {
         const source = must(setup.sources.find((item) => item.id === id), node);
         setup.sources = setup.sources.filter((item) => item.id !== id);
-        dropTerminals(source.terminal);
+        dropTerminals(setup, source.terminal, source.sense_terminal);
     } else if (kind === "load") {
         const load = must(setup.loads.find((item) => item.id === id), node);
         setup.loads = setup.loads.filter((item) => item.id !== id);
-        dropTerminals(load.terminal);
+        dropTerminals(setup, load.terminal);
     } else {
         const converter = must(setup.converters.find((item) => item.id === id), node);
         const output = setup.sources.find((item) => item.id === converter.output_source);
         setup.converters = setup.converters.filter((item) => item.id !== id);
         setup.sources = setup.sources.filter((item) => item.id !== converter.output_source);
-        dropTerminals(converter.input_terminal, ...(output ? [output.terminal] : []));
+        dropTerminals(setup, converter.input_terminal, output?.terminal, output?.sense_terminal);
         next.setup = withoutFacts(next.setup, factKey("source", converter.output_source, ""));
     }
     next.setup = withoutFacts(next.setup, factKey(kind, id, ""));
+    return next;
+}
+
+/** Remove those of `ids` that nothing uses. */
+function dropTerminals(setup: SimSetup, ...ids: (string | undefined)[]) {
+    const used = new Set([
+        ...setup.sources.flatMap((s) => [s.terminal, s.sense_terminal]), ...setup.loads.map((l) => l.terminal),
+        ...setup.converters.map((c) => c.input_terminal), ...setup.probes.map((p) => p.terminal),
+    ]);
+    setup.terminals = setup.terminals.filter((t) => !ids.includes(t.id) || used.has(t.id));
+}
+
+/** The setup with a source regulating between these pins, or at its output again. */
+export function withSense(setup: SimSetup, sourceId: string, pins: { positive: string[]; reference: string[] } | null): SimSetup {
+    const next = clone(setup);
+    const source = must(next.sources.find((item) => item.id === sourceId), sourceId);
+    const before = source.sense_terminal;
+    delete source.sense_terminal;
+    dropTerminals(next, before);
+    if (pins) source.sense_terminal = addTerminal(next, `${sourceId.replace(/-out$/, "")}-sense`, pins.positive, pins.reference);
+    putProvenance(next, factKey("source", sourceId, "sense_terminal"), pins ? { source: "user" } : undefined);
     return next;
 }
 
@@ -605,10 +620,10 @@ function commit(state: TreeState, board: BoardIndex, item: PendingElement): stri
     return id;
 }
 
-/** A linear regulator passes its output current: it has no efficiency, switching frequency or hot loop. */
+/** A linear regulator passes its output current: it has no efficiency, inductor, switching frequency or hot loop. */
 function dropUnusedValues(setup: SimSetup, converterId: string) {
     if (setup.converters.find((item) => item.id === converterId)?.kind !== "linear") return;
-    for (const field of ["efficiency", "switching_hz", "max_loop_inductance_h"]) putFact(setup, factKey("converter", converterId, field), undefined);
+    for (const field of ["efficiency", "switching_hz", "max_loop_inductance_h", "output_inductance_h", "control_bandwidth_hz"]) putFact(setup, factKey("converter", converterId, field), undefined);
 }
 
 function pinsFor(
@@ -701,6 +716,7 @@ export function mergeInferred(state: TreeState, tree: InferredTree, mode: "repla
         }
         return terminalMap.get(id)!;
     };
+    const terminalsOf = ({ terminal, sense_terminal: sense }: Source) => ({ terminal: takeTerminal(terminal), ...(sense ? { sense_terminal: takeTerminal(sense) } : {}) });
 
     const outputs = new Set(tree.converters.map((item) => item.output_source));
     const haveSources = new Set(setup.sources.map((s) => key(s.component, s.rail)));
@@ -709,7 +725,7 @@ export function mergeInferred(state: TreeState, tree: InferredTree, mode: "repla
         const rail = railMap.get(source.rail)!;
         if (haveSources.has(key(source.component, rail))) continue;
         const id = slug(source.id, setup.sources.map((s) => s.id));
-        setup.sources.push({ ...clone(source), id, rail, terminal: takeTerminal(source.terminal) });
+        setup.sources.push({ ...clone(source), id, rail, ...terminalsOf(source) });
         added.set(`sources/${source.id}`, id);
     }
     const haveConverters = new Set(setup.converters.map((c) => {
@@ -722,7 +738,7 @@ export function mergeInferred(state: TreeState, tree: InferredTree, mode: "repla
         const outRail = railMap.get(output.rail)!;
         if (haveConverters.has(key(converter.component, outRail))) continue;
         const sourceId = slug(output.id, setup.sources.map((s) => s.id));
-        setup.sources.push({ ...clone(output), id: sourceId, rail: outRail, terminal: takeTerminal(output.terminal) });
+        setup.sources.push({ ...clone(output), id: sourceId, rail: outRail, ...terminalsOf(output) });
         const id = slug(converter.id, setup.converters.map((c) => c.id));
         added.set(`sources/${output.id}`, sourceId).set(`converters/${converter.id}`, id);
         setup.converters.push({

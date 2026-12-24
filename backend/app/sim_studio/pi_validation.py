@@ -74,8 +74,9 @@ def _vrm_terminal(setup: SimSetup, analysis: PiAcAnalysis, path: str, solved: se
     terminal = next((t for t in setup.terminals if t.id == analysis.vrm_terminal), None)
     if terminal is None:
         error("unknown-terminal", at, f"Regulator terminal {analysis.vrm_terminal!r} is not a terminal of the setup.")
-    elif not terminal.reference:
-        error("terminal-no-reference", at, f"Regulator terminal {terminal.id!r} has no reference pins.")
+    elif not terminal.reference and DEFAULT_REFERENCE not in part_nets(facts, analysis.vrm or ""):
+        # The engine takes the regulator's own ground pads for a terminal that names none.
+        error("terminal-no-reference", at, f"Regulator terminal {terminal.id!r} has no reference pins, and {analysis.vrm} has no pad on {DEFAULT_REFERENCE}.")
     elif not {facts.pad_nets.get(split_ref(pin)[1], "") for pin in terminal.positive} & solved:
         error("terminal-not-on-rail", at, f"Regulator terminal {terminal.id!r} has no positive pin on a rail this analysis solves.")
     if analysis.vrm and analysis.vrm not in facts.components:

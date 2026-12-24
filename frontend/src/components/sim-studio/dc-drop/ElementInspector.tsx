@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Trash2, X } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -9,17 +9,17 @@ import { Input } from "@/components/ui/input";
 import { RegulatorEditor } from "../pi/regulator-editor";
 import { withModelSource } from "../pi/site-models";
 import { TargetEditor } from "../pi/target-editor";
-import type { PiAcAnalysis, SimSetup } from "../types";
+import type { PiAcAnalysis, SimSetup, Source } from "../types";
 
 import { BOARD_ID, type BoardIndex, netLeaf } from "./board-index";
 import { partItems, pickItems, type Candidates, type PickItem } from "./candidates";
 import { useFactJump, useFacts } from "./fact-context";
-import { Choice, FactNumber, FactSection, MissingDot, MoreFacts, NumberInput, Row } from "./fact-fields";
+import { Choice, FactNumber, FactSection, MissingDot, MoreFacts, NumberInput, Row, SourceTag } from "./fact-fields";
 import { CurrentRating, HeatFields, StepFields } from "./part-facts";
 import { filterItems, PickList, useListKeys } from "./pick-list";
 import { ModelSource, RailCapacitors } from "./rail-capacitors";
 import { dcAnalysis } from "./settings";
-import { factKey, NEED_LABELS, type ElementPatch, type TreeElement } from "./power-tree-model";
+import { factKey, NEED_LABELS, netOf, withSense, type ElementPatch, type TreeElement } from "./power-tree-model";
 
 type Props = {
     element: TreeElement;
@@ -116,7 +116,7 @@ export function ElementInspector({ element, setup, board, candidates, canEdit, o
                 <div className="themed-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto border-t p-3">
                     {element.kind === "rail" && <RailFacts element={element} onPatch={onPatch} onSolved={onSolved} />}
                     {element.kind === "load" && <LoadFacts element={element} />}
-                    {element.kind === "converter" && <ConverterFacts element={element} />}
+                    {element.kind === "converter" && <ConverterFacts element={element} board={board} />}
                     {element.kind === "source" && element.component && (
                         <>
                             <OutputImpedance component={`${BOARD_ID}:${element.component}`} />
@@ -207,7 +207,7 @@ function LoadFacts({ element }: { element: TreeElement }) {
     );
 }
 
-function ConverterFacts({ element }: { element: TreeElement }) {
+function ConverterFacts({ element, board }: { element: TreeElement; board: BoardIndex | null }) {
     const { setup } = useFacts();
     const converter = setup.converters.find((item) => item.id === element.id);
     if (!converter) return null;
@@ -216,40 +216,83 @@ function ConverterFacts({ element }: { element: TreeElement }) {
     // The whole output current passes through the parts its terminal stands at.
     const series = [...new Set((setup.terminals.find((item) => item.id === output?.terminal)?.positive ?? []).map((pin) => pin.slice(0, pin.indexOf("."))))]
         .filter((ref) => ref !== converter.component);
+    const volts = (id?: string) => Math.abs(setup.rails.find((rail) => rail.id === id)?.voltage_v ?? 0);
+    const switching = converter.kind !== "linear";
+    // Its inductor and control loop then say how it holds the rail; a measured impedance goes before them.
+    const stepsDown = switching && volts(converter.input_rail) > volts(output?.rail);
     return (
         <>
             <FactSection title="Conversion">
-                {converter.kind === "linear" ? (
-                    <FactNumber label="Quiescent" keys={[key("quiescent_current_a")]} unit="mA" scale={1000} min={0} />
-                ) : (
+                {switching
+                    ? <FactNumber label="Efficiency" keys={[key("efficiency")]} unit="%" scale={100} min={1} max={100} />
+                    : <FactNumber label="Quiescent" keys={[key("quiescent_current_a")]} unit="mA" scale={1000} min={0} />}
+                <FactNumber label="Current rating" keys={[key("max_output_current_a")]} unit="A" min={0} />
+                {series.map((ref) => <CurrentRating key={ref} component={ref} label={`${ref.slice(ref.indexOf(":") + 1)} rating`} />)}
+                <StepFields step={converter.input_step} factKey={key("input_step")} label="Input step" rise="µs" />
+            </FactSection>
+            <FactSection title="Regulation">
+                {output && <SenseField source={output} board={board} />}
+                {switching && <FactNumber label="Switching" keys={[key("switching_hz")]} unit="kHz" scale={1e-3} min={0} />}
+                {stepsDown && (
                     <>
-                        <FactNumber label="Efficiency" keys={[key("efficiency")]} unit="%" scale={100} min={1} max={100} />
-                        <FactNumber label="Switching" keys={[key("switching_hz")]} unit="kHz" scale={1e-3} min={0} />
                         <FactNumber label="Output inductor" keys={[key("output_inductance_h")]} unit="µH" scale={1e6} min={0} />
-                        <FactNumber label="Loop limit" keys={[key("max_loop_inductance_h")]} unit="nH" scale={1e9} min={0} placeholder="Optional" />
+                        <FactNumber label="Control bandwidth" keys={[key("control_bandwidth_hz")]} unit="kHz" scale={1e-3} min={0}
+                            placeholder={converter.switching_hz ? String(+(converter.switching_hz * 1e-4).toPrecision(3)) : "Not set"} />
                     </>
                 )}
-                <FactNumber label="Current rating" keys={[key("max_output_current_a")]} unit="A" min={0} />
-                <StepFields step={converter.input_step} factKey={key("input_step")} label="Input step" rise="µs" />
-                {series.map((ref) => <CurrentRating key={ref} component={ref} label={`${ref.slice(ref.indexOf(":") + 1)} rating`} />)}
+                {switching && <FactNumber label="Loop limit" keys={[key("max_loop_inductance_h")]} unit="nH" scale={1e9} min={0} placeholder="Optional" />}
+                {stepsDown && (
+                    <MoreFacts title="Measured output impedance" facts={[`components/${converter.component}/model`]}><ImpedanceFields component={converter.component} /></MoreFacts>
+                )}
             </FactSection>
-            <OutputImpedance component={converter.component} />
+            {!stepsDown && <OutputImpedance component={converter.component} />}
             <HeatFields component={converter.component} computed="From its loss" />
         </>
     );
 }
 
+const AT_OUTPUT = "Its output";
+
+/** Where a converter regulates the voltage of its rail. */
+function SenseField({ source, board }: { source: Source; board: BoardIndex | null }) {
+    const { setup, canEdit, onSetup } = useFacts();
+    const key = factKey("source", source.id, "sense_terminal");
+    const net = netOf(setup.rails.find((rail) => rail.id === source.rail)?.net ?? "");
+    const regulator = source.component ? netOf(source.component) : "";
+    const points = useMemo(() => (board && net ? board.sensePoints(regulator, net) : []), [board, net, regulator]);
+    const pin = setup.terminals.find((item) => item.id === source.sense_terminal)?.positive[0];
+    const loads = new Set(setup.loads.flatMap((load) => (load.rail === source.rail && load.component ? [netOf(load.component)] : [])));
+    const items = [
+        { key: "output", title: AT_OUTPUT, group: "" },
+        ...["Feedback divider", "Loads", "Other parts"].flatMap((group, rank) => points.filter((point) => (point.feedback ? 0 : loads.has(point.part) ? 1 : 2) === rank)
+            .map((point) => ({ key: point.part, title: point.part, meta: board?.parts.get(point.part)?.value, group }))),
+    ].map((item): PickItem => ({ ...item, pick: { kind: "source" } }));
+    const pick = (part: string) => {
+        const point = points.find((item) => item.part === part);
+        if (point || part === AT_OUTPUT) onSetup((current) => withSense(current, source.id, point ?? null));
+    };
+    return (
+        <PickField label="Senses at" value={pin ? pin.slice(pin.indexOf(":") + 1, pin.lastIndexOf(".")) : AT_OUTPUT} items={items} disabled={!canEdit} facts={[key]}
+            aside={source.sense_terminal && <SourceTag keys={[key]} />} onText={pick} onPick={(item) => pick(item.title)} />
+    );
+}
+
 /** The output impedance of a regulator or an input supply. */
 function OutputImpedance({ component }: { component: string }) {
-    const { setup, canEdit, onSetup, missing } = useFacts();
-    const item = setup.components[component];
+    const { missing } = useFacts();
     const key = `components/${component}/model`;
+    return <FactSection title="Output impedance" fact={key} aside={missing.has(key) && <MissingDot />}><ImpedanceFields component={component} /></FactSection>;
+}
+
+function ImpedanceFields({ component }: { component: string }) {
+    const { setup, canEdit, onSetup } = useFacts();
+    const item = setup.components[component];
     return (
-        <FactSection title="Output impedance" fact={key} aside={missing.has(key) && <MissingDot />}>
+        <>
             <ModelSource source={item?.source} hasModel={!!item?.model} onChange={(source) => onSetup((current) => withModelSource(current, [component], source))} />
             <RegulatorEditor key={JSON.stringify(item?.model?.ac)} part={component.slice(component.indexOf(":") + 1)} ac={item?.model?.ac} boardId={BOARD_ID}
                 canEdit={canEdit} onSave={onSetup} />
-        </FactSection>
+        </>
     );
 }
 
@@ -258,11 +301,14 @@ function OutputImpedance({ component }: { component: string }) {
  * typing filters them, arrows and Enter or a click pick one, and a value
  * typed by hand still commits on Enter or blur.
  */
-function PickField({ label, value, items, disabled, onText, onPick }: {
+function PickField({ label, value, items, disabled, facts, aside, onText, onPick }: {
     label: string;
     value?: string;
     items: PickItem[];
     disabled: boolean;
+    /** The facts it holds, and what stands beside it. */
+    facts?: string[];
+    aside?: ReactNode;
     onText: (value: string) => void;
     onPick: (item: PickItem) => void;
 }) {
@@ -285,7 +331,7 @@ function PickField({ label, value, items, disabled, onText, onPick }: {
     };
     const keys = useListKeys(shown.length, (index) => pick(shown[index]), () => { setOpen(false); setText(value ?? ""); });
     return (
-        <Row label={label} htmlFor={id} wide>
+        <Row label={label} htmlFor={id} facts={facts} aside={aside} wide={!aside}>
             <div className="relative">
                 <Input id={id} role="combobox" aria-expanded={open} aria-controls={`${id}-list`} aria-autocomplete="list"
                     className="h-7 px-2 font-mono text-xs" value={text} disabled={disabled} autoComplete="off"

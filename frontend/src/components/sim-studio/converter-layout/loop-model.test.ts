@@ -4,7 +4,7 @@ import loops from "../suite/fixtures/converter-loops.json";
 import type { Finding } from "../suite/summaries";
 import type { SimSetup } from "../types";
 
-import { densityPath, findingsOf, loopRows, mainCapacitor, mainLayer, pathOf, shareAt, shareColumns, viasOf, type LoopResult } from "./loop-model";
+import { densityPath, findingsOf, loopRows, mainCapacitor, mainLayer, pathOf, shareAt, sharesOf, viasOf, type LoopResult } from "./loop-model";
 
 /** Two of the loops solved on a real board. */
 const result = loops as unknown as LoopResult;
@@ -42,9 +42,8 @@ describe("converter loops", () => {
     });
 
     it("give the shares from the switching frequency up, never at 0 Hz", () => {
-        const columns = shareColumns(u3.loop!);
-        expect(columns).toHaveLength(3);
-        expect(columns[0]).toBe(u3.loop!.field_f_hz);
+        const columns = sharesOf(u3.loop!.capacitors[0]).map((share) => share.f_hz);
+        expect(Math.min(...columns)).toBe(u3.loop!.field_f_hz);
         for (const f of columns) {
             expect(u3.loop!.capacitors.reduce((sum, item) => sum + shareAt(item, f)!, 0)).toBeCloseTo(100, 0);
         }

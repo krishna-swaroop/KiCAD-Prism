@@ -92,6 +92,8 @@ function settled(wave: Waveform, share = 0.005): number {
 export interface Played {
     voltage: Waveform;
     current: Waveform | null;
+    /** The current of the output inductors that feed the rail, where its converter is modelled. */
+    inductor: Waveform | null;
     /** The voltage it starts from. */
     start: number;
     /** When the loads step (zero) and, where they do, when they fall back. */
@@ -118,7 +120,7 @@ const withLead = (wave: Waveform, start: number, end: number): Waveform =>
  * (named stimuli) only step.
  */
 export function pulseOf(result: DroopResult, load: string): Played | null {
-    const [up, down, rise, fall] = [`v-${load}`, `v-${load}-release`, `i-${load}`, `i-${load}-release`].map((id) => waveform(result, id));
+    const [up, down, rise, fall, fed, back] = ["v", "i", "l"].flatMap((kind) => [`${kind}-${load}`, `${kind}-${load}-release`]).map((id) => waveform(result, id));
     if (!up) return null;
     const ramp = rise?.t[rise.t.length - 1] ?? 0;
     const hold = Math.max(1.1 * settled(up), down ? 1.1 * settled(down) : 0, 2 * ramp);
@@ -127,33 +129,40 @@ export function pulseOf(result: DroopResult, load: string): Played | null {
         const [a, b] = [until(first, hold), then && until(then, hold)];
         return withLead(b ? { t: [...a.t, ...b.t.map((t) => t + hold)], v: [...a.v, ...b.v] } : a, start, end);
     };
-    return { voltage: join(up, down, up.v[0]), current: rise && join(rise, fall, 0), start: up.v[0], edges: down ? [0, hold] : [0], ramp, end };
+    return { voltage: join(up, down, up.v[0]), current: rise && join(rise, fall, 0), inductor: fed && join(fed, back, 0), start: up.v[0], edges: down ? [0, hold] : [0], ramp, end };
 }
 
-/** The worst pattern the loads' limits allow. */
-export function worstOf(result: DroopResult, load: string): Played | null {
-    const [voltage, current] = [waveform(result, `v-${load}-worst`), waveform(result, `i-${load}-worst`)];
+/** The worst pattern the loads' limits allow. It may start with the loads on, below the voltage before their step. */
+export function worstOf(result: DroopResult, { id, start_v: start }: Pick<DroopLoad, "id" | "start_v">): Played | null {
+    const [voltage, current, inductor] = ["v", "i", "l"].map((kind) => waveform(result, `${kind}-${id}-worst`));
     if (!voltage) return null;
     const end = 1.15 * Math.max(settled(voltage), current?.t[current.t.length - 1] ?? 0);
-    return { voltage: withLead(until(voltage, end), voltage.v[0], end), current: current && withLead(until(current, end), 0, end), start: voltage.v[0], edges: [0], ramp: 0, end };
+    const play = (wave: Waveform | null) => wave && withLead(until(wave, end), 0, end);
+    return { voltage: withLead(until(voltage, end), start, end), current: play(current), inductor: play(inductor), start, edges: [0], ramp: 0, end };
 }
 
-/** The points of a case worth a word, each with the change it follows: the dip, and where the loads fall back the rise after it. */
-export function turnsOf({ voltage, edges }: Played): { t: number; v: number; edge: number }[] {
+/** The sample furthest from where the voltage starts. */
+function furthest({ v }: Waveform): number {
+    return v.reduce((best, value, k) => (Math.abs(value) > Math.abs(v[best]) ? k : best), 0);
+}
+
+/** The points of a case worth a word, each with the change it follows: the dip, and where the loads fall back the rise after it. The worst pattern has its furthest point. */
+export function turnsOf({ voltage, edges, ramp }: Played): { t: number; v: number; edge: number }[] {
+    if (ramp === 0 && edges.length === 1) return [{ t: voltage.t[furthest(voltage)], v: voltage.v[furthest(voltage)], edge: 0 }];
     const back = edges[1] ?? Infinity;
     const only = (keep: (t: number) => boolean): Waveform => ({ t: voltage.t, v: voltage.v.map((v, k) => (keep(voltage.t[k]) ? v : 0)) });
     const turns = [{ k: extremesOf(only((t) => t < back)).low, edge: 0 }, ...(edges.length > 1 ? [{ k: extremesOf(only((t) => t >= back)).high, edge: back }] : [])];
     return turns.filter(({ k }) => voltage.v[k] !== 0).map(({ k, edge }) => ({ t: voltage.t[k], v: voltage.v[k], edge }));
 }
 
-/** `all` of a case, the fast part of one of its changes, or the stretch around its deepest dip. */
-export type View = "all" | "step" | "release" | "dip";
+/** `all` of a case, the fast part of one of its changes, or the stretch around its furthest point. */
+export type View = "all" | "step" | "release" | "worst";
 
 /** The window a view opens on: a little before the change it shows. */
 export function windowOf(view: View, { voltage, edges, ramp, end }: Played): TimeWindow {
-    if (view === "dip") {
-        const dip = voltage.t[extremesOf(voltage).low];
-        return { from: Math.max(-LEAD * end, dip - 0.0375 * end), to: Math.min(end, dip + 0.025 * end) };
+    if (view === "worst") {
+        const at = voltage.t[furthest(voltage)];
+        return { from: Math.max(-LEAD * end, at - 0.0375 * end), to: Math.min(end, at + 0.025 * end) };
     }
     const from = view === "release" ? edges[1] ?? 0 : 0;
     const lasts = view === "all" ? end : Math.min(edges[1] ?? end, ramp > 0 ? 12 * ramp : end / 50);

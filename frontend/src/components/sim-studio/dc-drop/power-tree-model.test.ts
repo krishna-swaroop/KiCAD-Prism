@@ -6,7 +6,7 @@ import type { PrismSemanticIndex } from "@/types/prism-selection";
 import { BoardIndex, railVoltage } from "./board-index";
 import { pickItems, type Candidates } from "./candidates";
 import {
-    addElement, addPicked, autoArrange, connect, emptyLayout, mergeInferred, removeElement, treeOf, updateElement,
+    addElement, addPicked, autoArrange, connect, emptyLayout, mergeInferred, removeElement, treeOf, updateElement, withSense,
     type InferredTree, type TreeState,
 } from "./power-tree-model";
 import { dcAnalysis } from "./settings";
@@ -17,12 +17,17 @@ const PADS: [string, string, string, string, string][] = [
     ["L1", "1", "1", "PASSIVE", "Net-(U5-SW)"], ["L1", "2", "2", "PASSIVE", "+3V3"],
     ["U1", "1", "VDD", "POWER_IN", "+3V3"], ["U1", "2", "VDD", "POWER_IN", "+3V3"], ["U1", "3", "VSS", "POWER_IN", "GND"],
 ];
+/** U5's feedback divider. */
+const DIVIDER: typeof PADS = [
+    ["U5", "4", "FB", "INPUT", "Net-(U5-FB)"], ["R1", "1", "1", "PASSIVE", "+3V3"], ["R1", "2", "2", "PASSIVE", "Net-(U5-FB)"],
+    ["R2", "1", "1", "PASSIVE", "Net-(U5-FB)"], ["R2", "2", "2", "PASSIVE", "GND"],
+];
 
-function board(): BoardIndex {
-    const refs = [...new Set(PADS.map((pad) => pad[0]))];
+function board(pads = PADS): BoardIndex {
+    const refs = [...new Set(pads.map((pad) => pad[0]))];
     return new BoardIndex({
         components: refs.map((reference) => ({ componentUid: reference, reference, pcbRefs: [{}] })),
-        terminals: PADS.map(([reference, pin, pinName, pinType, netName]) => ({
+        terminals: pads.map(([reference, pin, pinName, pinType, netName]) => ({
             terminalUid: `${reference}.${pin}`, componentUid: reference, reference, pin, pinName, pinType, netName, pcbPadUuid: `${reference}-${pin}`,
         })),
     } as unknown as PrismSemanticIndex);
@@ -38,6 +43,25 @@ function blank(): TreeState {
 }
 
 describe("power-tree model", () => {
+    it("senses at the feedback divider or a part on the rail, and at the output again", () => {
+        const b = board([...PADS, ...DIVIDER]);
+        const [divider, ...others] = b.sensePoints("U5", "+3V3");
+        expect(divider).toEqual({ part: "R1", feedback: true, positive: ["main:R1.1"], reference: ["main:R2.2"] });
+        expect(others.map((point) => point.part)).toEqual(["U1"]);
+
+        let { state } = addElement(blank(), b, "rail", { net: "+12V" });
+        ({ state } = addElement(state, b, "rail", { net: "+3V3" }));
+        ({ state } = addElement(state, b, "converter", { component: "U5", input_rail: "12v", output_rail: "3v3" }));
+        const terminals = (setup: SimSetup) => setup.terminals.map((item) => item.id);
+        const source = "u5-3v3-out";
+        const sensed = withSense(withSense(state.setup, source, divider), source, others[0]);
+        expect(terminals(sensed)).toEqual([...terminals(state.setup), "u5-3v3-sense"]);
+        expect(sensed.sources[0].sense_terminal).toBe("u5-3v3-sense");
+        expect(sensed.provenance?.[`sources/${source}/sense_terminal`]).toEqual({ source: "user" });
+        expect(withSense(sensed, source, null)).toEqual(state.setup);
+        expect(terminals(removeElement({ ...state, setup: sensed }, "converter:u5-3v3").setup)).toEqual([]);
+    });
+
     it("reads voltages from net names like the backend", () => {
         expect([railVoltage("+3V3"), railVoltage("1V8_CORE"), railVoltage("LX_0V9"), railVoltage("GND"), railVoltage("SDA")])
             .toEqual([3.3, 1.8, null, null, null]);
