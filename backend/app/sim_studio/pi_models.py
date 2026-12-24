@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal, Optional, Union
 from pydantic import Field
 
 from app.sim_studio.model_base import (
-    AtLeastTwo, ComponentRef, Fraction, LinearSolverSettings, LoweringSettings, NetRef, NonNegativeFloat, NonNegativeInt, PinRef,
+    AtLeastTwo, ComponentRef, Fraction, LinearSolverSettings, NetRef, NonNegativeFloat, NonNegativeInt, PinRef,
     PositiveFloat, PositiveInt, Slug, Strict,
 )
 

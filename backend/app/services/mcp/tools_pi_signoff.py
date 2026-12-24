@@ -12,9 +12,9 @@ import time
 from typing import Any
 
 from app.services.mcp import invoke
-from app.services.mcp.registry import READ_ONLY_ANNOTATIONS, RouteRequest, Tool, presenter, register, write_annotations
+from app.services.mcp.registry import READ_ONLY_ANNOTATIONS, RouteRequest, Tool, register, write_annotations
 from app.services.mcp.schema import object_schema as _object
-from app.services.mcp.tools_pi import _PROJECT_ID, _RESULT, _RUN_ID, _SETUP, _SETUP_ID, _VIEWS, _etag, _link, _ok, _path, changes_text, readable
+from app.services.mcp.tools_pi import _PROJECT_ID, _RESULT, _RUN_ID, _SETUP, _SETUP_ID, _VIEWS, _link, _ok, _path, changes_text, readable
 
 _SIGNOFF = _SETUP + "/signoff"
 _QUESTIONS = ["dc-drop", "impedance", "decoupling", "droop", "thermal", "converter-layout"]
