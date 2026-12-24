@@ -23,7 +23,7 @@ Each tab shows the verdicts and the findings, with the curves and the board
 behind them. A finding can hold fixes with their predicted effect. They are
 proposals: Prism never changes the board.
 
-![Simulation Studio: Power integrity available, with Decoupling and Thermal with DC marked Planned](../../../assets/screenshots/simulation-studio.jpg)
+![The Overview tab on the Cynthion board: the power tree from the 5 V input through its regulators to the loads, and the Sign-off panel with four failed checks and their findings](../../../assets/screenshots/simulation-studio.jpg)
 
 :::note
 Simulation Studio is experimental and off by default. If you don't see
@@ -57,9 +57,26 @@ run it.
 
 ## Build the power tree
 
-The **Overview** tab shows the power tree as a canvas.
+The **Overview** tab shows the power tree as a canvas, from the inputs on the
+left to the loads on the right.
 
-![The Overview tab of an OpenSwitch LAN969x setup: the power tree canvas from the 20 V input through its converters to the loads, and the Settings panel listing the rails to solve and the accuracy](../../../assets/screenshots/sim-setup.jpg)
+![The power tree of the Cynthion board with the +3V3 rail selected: its supply path marked, and the inspector with the rail's voltage, limits and capacitors](../../../assets/screenshots/sim-setup.jpg)
+
+- A rail is an upright bar with its name, voltage and total current above it. A
+  converter shows its type and the power it loses, a load its part and its
+  current.
+- A wire is thicker the more current it carries. It is dashed while a current
+  it depends on is missing.
+- A rail with many loads names its ICs, the largest current first, and puts
+  connectors and small parts in one row. Select that row to list them.
+- A part that supplies several rails appears once for each, with the output pin
+  beside its name.
+- A converter that feeds a rail on another branch names the rail beside it.
+  Select the name to go there.
+- Drag an element to move it, a rail by its name. Drag from an element's edge, or
+  from a rail's bar, to connect it.
+
+To enter the tree's facts:
 
 - **Add elements** adds a **Source**, **Converter**, **Rail** or **Load**.
   Pick the part or net it belongs to from the board.
@@ -86,7 +103,7 @@ The **Overview** tab shows the power tree as a canvas.
   values, or **Replace tree**, which discards the currents and efficiencies
   you set.
 - **Inference notes** lists what the inference could not work out on its own.
-- **Arrange** lays the tree out again (`A`).
+- **Arrange** puts every element you moved back in its place (`A`).
 - **Sign-off** shows whether the board passes; see
   [Sign off the board](#sign-off-the-board).
 - **Missing** lists each question (DC drop, impedance, decoupling, droop,
@@ -122,7 +139,8 @@ stop a question first. Select a question at the top to see only its facts.
 - Select the name of a part to open it on the canvas, for a fact that needs more
   than a number.
 
-A number on an element of the canvas counts the facts it lacks. A warning names
+A dot on an element of the canvas means that it lacks facts. Hover it for how many.
+A warning names
 each regulator or connector whose loads already draw more than its rating.
 
 ### Enter an efficiency curve
@@ -199,11 +217,12 @@ message asking you to run again when it is ready.
 
 ## Sign off the board
 
-**Overview** also shows where the board stands. Each rail and part carries a
-mark for every question that applies to it: **DC** (DC drop), **Z**
-(impedance), **Caps** (decoupling), **Droop**, **Heat** (thermal) and **Loop**
-(converter layout). Hover a mark for its worst margin and the reason. Select it
-to open that question's tab at the rail.
+**Overview** also shows where the board stands. A tick on an element of the tree means
+that every check on it passes; hover it for the list. A check that fails is named:
+**DC** (DC drop), **Z** (impedance), **Caps** (decoupling), **Droop**, **Heat**
+(thermal) or **Loop** (converter layout). Hover it for its worst margin and the
+reason, or select it to open that question's tab at the rail. The inspector of a
+selected element lists all its checks.
 
 | State | Meaning |
 |---|---|
@@ -211,6 +230,7 @@ to open that question's tab at the rail.
 | Fail | The latest run breaks a limit |
 | Not judged | A limit or fact is missing, or the run gave no verdict |
 | Not run | There is no run yet |
+| Does not apply | The question has nothing to judge here, such as the impedance of a rail that only feeds a regulator |
 | Out of date | Something this check reads has changed since the run |
 | Running | A run is queued or in progress |
 | Run failed | The latest run did not finish |
@@ -224,7 +244,8 @@ The **Sign-off** panel holds the rest:
 - The overall state and the number of checks in each state. The board passes
   only when every check does. A converter's solved loop does not count here: its
   inductance has no limit to pass.
-- **Findings** from all the runs, the worst first. Select one to open it.
+- **Findings** from all the runs, the worst first. Select one to open it. **Show
+  notes** adds those that need no action.
   Findings of a run that is out of date say so.
 - **Assumed values**: every value the results use whose source is
   **Assumed**. Like parts with the same value are one row. Select one to open its field.
@@ -267,16 +288,22 @@ Plots and boards have two cursors:
   between them. On a board it gives the value, the layer and the place.
 - `Esc` removes both.
 
+### Change how the board looks
+
+**Look** on a board sets its colours, whether marked parts show their names, and,
+with **Arrows** on, how the arrows are drawn. The choice holds for every tab and is
+kept in this browser.
+
 ### DC drop
 
 Open the **DC drop** tab. It shows a spinner while a run is queued or
 running. With more than one run, pick the one to show from the run list.
 
-![Results for the same board: the copper coloured by voltage on the +0V9 rail with its scale, a power-flow chart from the input through each rail to the loads and losses, and the Loads table with each load's drop, supply and return share against its budget](../../../assets/screenshots/sim-results.jpg)
+![The DC drop tab on the same board: the +3V3 copper coloured by voltage, each load's drop against its limit, and where the drop of IC1 is lost](../../../assets/screenshots/sim-results.jpg)
 
 - The board shows the copper of one net from above, coloured by **Voltage**,
   **Current** density or **Power** density. **Arrows** adds the direction of the
-  current, and **Look** changes the colours.
+  current.
 - The list gives each load's drop, its limit and what is left, by rail. Select a
   load to see how much it loses on the supply and on the return, and
   **Where it is lost**: the copper of each layer, the vias and the series parts.
@@ -290,9 +317,9 @@ running. With more than one run, pick the one to show from the run list.
 
 <div class="prism-pair">
 
-![Current density on the copper with current arrows, and the arrow scale](../../../assets/screenshots/sim-results-current.jpg)
+![Current density on the +3V3 copper around U4, with arrows along the current](../../../assets/screenshots/sim-results-current.jpg)
 
-![The Rails tab: each rail's voltage, current, copper loss, peak density, worst load and worst drop against its budget](../../../assets/screenshots/sim-results-rails.jpg)
+![The Rails tab: each rail's voltage, current, copper loss, peak density and largest drop against its limit](../../../assets/screenshots/sim-results-rails.jpg)
 
 </div>
 
@@ -308,7 +335,7 @@ regulator and at every two-pin footprint between the rail and ground, fitted
 or not. Each part's model is then attached to that solution, so changing a
 part reruns in seconds.
 
-![The Impedance tab on Cynthion's +1V1 rail: IC1's impedance with parts and without derating against a 50 mΩ target from 1 to 100 MHz, findings pinned on the curve, the nine decoupling parts ranked by what removing each costs (models from Samsung's published data for their part numbers), and the plane voltage on In3.Cu at 99.2 MHz](../../../assets/screenshots/sim-impedance.jpg)
+![The Impedance tab on the +1V1 rail: IC1's impedance against its target, its peaks named on the curve, and the margin of every load](../../../assets/screenshots/sim-impedance.jpg)
 
 - The list gives, by rail, the frequency at which each load comes closest to its
   target, and the margin there.
@@ -365,6 +392,8 @@ DC-bias behaviour: use the vendor's file for the rail's voltage.
 The **Decoupling** tab shows what each capacitor of a rail is worth. It uses
 the rail's impedance check and needs the same facts.
 
+![The Decoupling tab: a load's impedance as fitted against its target, and the capacitors ranked by what removing each costs](../../../assets/screenshots/sim-decoupling.jpg)
+
 - The plot compares the load's impedance as fitted with its target, and with
   the changed set when you try one.
 - **Capacitors** lists them, the one that costs most to remove first. Select one
@@ -385,6 +414,8 @@ the rail's impedance check and needs the same facts.
 
 The **Droop** tab shows each load's voltage when its current steps up and later
 drops again, and in the worst pattern of steps the rail can meet.
+
+![The Droop tab: a load's voltage dipping when its current steps up and rising when it drops, over the current itself](../../../assets/screenshots/sim-droop.jpg)
 
 - The list gives each load's dip on the step, its rise on the release, the worst
   case, and the margin to the rail's limits.
@@ -411,6 +442,8 @@ drops again, and in the worst pattern of steps the rail can meet.
 ## Check the temperature
 
 The **Thermal** tab shows how hot each part and the board get.
+
+![The Thermal tab: the board coloured by temperature with its heated parts marked, the parts by margin, and what heats the regulator U3](../../../assets/screenshots/sim-thermal.jpg)
 
 - The board shows the temperature of the copper on all layers or on one, with
   the heated parts marked on it.
@@ -474,7 +507,7 @@ rings less and radiates less.
 - The list gives each converter's loop inductance, the largest first. Give the
   converter a **Loop limit** on the power tree to have it judged.
 - The board shows the loop's path and the current density for 1 A in the loop,
-  per net and layer.
+  per net and layer. **Arrows** adds the direction of the current.
 - **Capacitors** gives each one's share of the current. Select one for the loop
   through it alone and the loop without it. The plot shows how the shares move
   with frequency.
