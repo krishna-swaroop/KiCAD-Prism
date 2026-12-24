@@ -1042,3 +1042,134 @@ fn the_wires_of_a_link_without_a_mapping_say_which_pins_it_joins() {
     };
     assert!(!free("a", "1") && !free("b", "3") && free("b", "1"));
 }
+
+#[test]
+fn a_wire_is_the_gauge_its_part_is_made_in_until_someone_types_one() {
+    let part = json!({ "componentId": "THIN-WIRE", "mpn": "THIN-WIRE",
+                       "harness": { "role": "wire", "gaugeMinAwg": "26", "gaugeMaxAwg": "26" } });
+    let mut found = sources();
+    let read = serde_json::from_value(part).expect("the part reads");
+    found.catalog.parts.insert("thin-wire".into(), read);
+    let gauges = |awg: Value| {
+        let doc = done(
+            &wired(),
+            &json!([
+                { "op": "set-harness", "id": "h1", "defaults": { "awg": 22 } },
+                set("wires", &json!(["w1"]), &json!({ "part": "THIN-WIRE", "awg": awg }))
+            ]),
+        );
+        let doc: Document = serde_json::from_value(doc).expect("the document reads");
+        let wires = &prism_systems::view(&doc, &found).harnesses[0].wires;
+        [wires[0].gauge, wires[1].gauge]
+    };
+    assert_eq!(gauges(Value::Null), [Some(26), Some(22)]);
+    assert_eq!(gauges(json!(24)), [Some(24), Some(22)]);
+}
+
+#[test]
+fn a_part_no_catalog_has_is_reported_once_for_all_that_name_it() {
+    let doc = done(
+        &wired(),
+        &json!([
+            set("wires", &json!(["w1", "w2"]), &json!({ "part": "TYPO" })),
+            set(
+                "ends",
+                &json!(["c1"]),
+                &json!({ "cavities": { "1": { "contact": "LOST" } } })
+            )
+        ]),
+    );
+    let found: Vec<String> = view(&doc)
+        .findings
+        .into_iter()
+        .filter(|f| f.code == "harness.part-unresolved")
+        .map(|f| f.message)
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "LOST is not in the catalog: A JA",
+            "TYPO is not in the catalog: W1, W2"
+        ]
+    );
+}
+
+#[test]
+fn a_mounting_pad_gets_no_plug_and_no_wire_of_its_own() {
+    let mut found = sources();
+    for (project, conn) in [("a", "JA"), ("b", "JB")] {
+        let pins = [("1", "+12V"), ("2", "GND"), ("MP", "GND")];
+        let read = serde_json::from_value(board(&[(conn, &pins)])).expect("the board reads");
+        found.boards.insert(format!("{project}@c0ffee1"), read);
+    }
+    let doc = done(
+        &base(),
+        &json!([
+            { "op": "set-mapping", "id": "l1", "mapping": "by-number" },
+            set("ends", &json!(["c1"]), &json!({ "plug": "PLUG" }))
+        ]),
+    );
+    let doc: Document = serde_json::from_value(doc).expect("the document reads");
+    let view = prism_systems::view(&doc, &found);
+    let harness = &view.harnesses[0];
+    let plugs = harness.ends[0]
+        .pins
+        .iter()
+        .map(|p| (p.number.as_str(), p.plug.is_some()));
+    assert_eq!(
+        plugs.collect::<Vec<_>>(),
+        [("1", true), ("2", true), ("MP", false)]
+    );
+    assert!(
+        harness
+            .proposed
+            .iter()
+            .all(|w| w.a.cavity.as_deref() != Some("MP"))
+    );
+}
+
+#[test]
+fn two_units_signals_on_one_patch_pin_are_an_error_unless_they_are_one() {
+    let unit = |id: &str, name: &str| {
+        json!({ "op": "add-occurrence", "id": id, "name": id, "kind": "device",
+                "connectors": [{ "name": "J1", "pinCount": 1, "pins": [{ "number": "1", "name": name }] }] })
+    };
+    let link = |id: &str, a: &str, b: &str| {
+        json!({ "op": "connect", "id": id, "kind": "link",
+                "a": { "occ": a, "conn": "J1" }, "b": { "occ": b, "conn": "J1" } })
+    };
+    let map = |id: &str| json!({ "op": "set-mapping", "id": id, "mapping": { "1": "1" } });
+    let conflicts = |second: &str| {
+        let doc = done(
+            &json!(Document::empty()),
+            &json!([unit("u1", "TX"), unit("u2", "RX"), unit("u3", second), unit("u4", second),
+                    link("l1", "u1", "u2"), link("l2", "u3", "u4"), map("l1"), map("l2"),
+                    { "op": "add-patch", "id": "pc1", "name": "PC1", "pinCount": 2 },
+                    { "op": "set-through", "id": "l1", "through": [{ "patch": "pc1" }] },
+                    { "op": "set-through", "id": "l2", "through": [{ "patch": "pc1" }] },
+                    { "op": "set-patch-pins", "id": "pc1",
+                      "pins": { "1": [{ "link": "l1", "pin": "1" }, { "link": "l2", "pin": "1" }] } }]),
+        );
+        let found = view(&doc).findings;
+        found.iter().any(|f| f.code == "patch.pin-conflict")
+    };
+    assert!(conflicts("CANH"));
+    assert!(!conflicts("TX"));
+}
+
+#[test]
+fn a_finding_that_now_stands_for_more_is_listed_as_changed() {
+    let doc = wired();
+    let with = |ids: Value| {
+        let gone =
+            json!({ "op": "remove-harness-items", "harness": "h1", "list": "wires", "ids": ids });
+        view(&done(&doc, &json!([gone])))
+    };
+    let (one, two) = (with(json!(["w1"])), with(json!(["w1", "w2"])));
+    let codes = |before: &View, after: &View| -> Vec<&str> {
+        let delta = prism_systems::view::delta(before, after, "ready");
+        delta.findings.raised.iter().map(|f| f.code).collect()
+    };
+    assert!(codes(&one, &two).contains(&"harness.link-unwired"));
+    assert!(!codes(&two, &two).contains(&"harness.link-unwired"));
+}

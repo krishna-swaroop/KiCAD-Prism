@@ -9,6 +9,7 @@ use super::{Context, listed};
 use crate::connector::Pin;
 use crate::document::Connection;
 use crate::harness::Harness;
+use crate::names::same_name;
 use crate::out::{ConnectionOut, PatchOut, PatchPinOut, Severity, StretchOut};
 use crate::patch::{Half, Patch, PatchKind, PatchPin, Stretch};
 use crate::text::{connected, short, spelt, token};
@@ -247,6 +248,17 @@ pub(super) fn patches(cx: &Context<'_>, findings: &mut Findings<'_>) -> Vec<Patc
         .collect()
 }
 
+/// What the units of each link on a patch pin call their own pins.
+fn own_names(
+    cx: &Context<'_>,
+    links: &HashMap<&str, &Connection>,
+    on: &[PatchPin],
+) -> Vec<BTreeSet<String>> {
+    let own = |p| sides(cx, links, p, |pin| pin.own_name().map(str::to_owned));
+    let sets = on.iter().map(|p| own(p).into_iter().flatten().collect());
+    sets.filter(|s: &BTreeSet<_>| !s.is_empty()).collect()
+}
+
 /// Pins with nets on them that do not meet: no name in common.
 fn conflicts(
     cx: &Context<'_>,
@@ -261,7 +273,17 @@ fn conflicts(
             names.collect::<BTreeSet<_>>()
         });
         let sets: Vec<_> = sets.filter(|s| !s.is_empty()).collect();
-        let apart = |s: &BTreeSet<String>| sets.first().is_some_and(|f| f.is_disjoint(s));
+        // Between units, what they call their own pins is all there is to go by.
+        let units = sets.is_empty();
+        let sets = if units {
+            own_names(cx, links, on)
+        } else {
+            sets
+        };
+        let meet = |x: &BTreeSet<String>, y: &BTreeSet<String>| {
+            !x.is_disjoint(y) || (units && x.iter().any(|n| y.iter().any(|m| same_name(n, m))))
+        };
+        let apart = |s: &BTreeSet<String>| sets.first().is_some_and(|f| !meet(f, s));
         if sets.iter().any(apart) {
             let all: BTreeSet<&str> = sets.iter().flatten().map(String::as_str).collect();
             let all: Vec<&str> = all.into_iter().collect();

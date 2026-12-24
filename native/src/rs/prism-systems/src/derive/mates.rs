@@ -5,10 +5,10 @@ use super::geometry::geometry_map;
 use super::harness::point_at;
 use super::nets::Union;
 use super::{Context, datum, is_reserved, listed, node};
-use crate::connector::{Connector, Pin};
+use crate::connector::{Connector, Pin, takes_cavity};
 use crate::document::{AuthoredMapping, Connection, End};
 use crate::harness::{HarnessEnd, designator};
-use crate::names::{Called, same_name};
+use crate::names::{Called, negative, same_name};
 use crate::out::{ConnectionOut, PairOut, PinRow, ProposedPair, Severity, Unpaired};
 use crate::sources::Part;
 use crate::text::{connected, natural, py_str, short, token};
@@ -375,7 +375,7 @@ fn slice_connector<'a>(cx: &Context<'_>, end: &End, conn: &'a Connector) -> Cow<
 }
 
 /// A pin's net or pin name for comparing two sides: `CAN-H`, `can_h` and `/Bus/CAN_H` agree,
-/// and a trailing sign is a polarity, so `TX+` is `TX_P`.
+/// and a trailing sign is a polarity, so `TX+` is `TX_P`. `-12V` is not `+12V`, nor `1.2V` `12V`.
 fn name_key(pin: &Pin) -> Option<String> {
     let raw = pin
         .net
@@ -392,13 +392,21 @@ fn name_key(pin: &Pin) -> Option<String> {
         Some(stem) => (stem, "P"),
         None => raw.strip_suffix('-').map_or((raw, ""), |stem| (stem, "N")),
     };
+    let digit = |at: usize| stem.as_bytes().get(at).is_some_and(u8::is_ascii_digit);
+    let point = |at: usize| at > 0 && digit(at - 1) && digit(at + 1);
     let mut key: String = stem
-        .to_uppercase()
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
+        .char_indices()
+        .filter(|&(at, c)| c.is_ascii_alphanumeric() || (c == '.' && point(at)))
+        .map(|(_, c)| c.to_ascii_uppercase())
         .collect();
+    if key.is_empty() {
+        return None;
+    }
+    if negative(raw) {
+        key.insert(0, '-');
+    }
     key.push_str(sign);
-    (!key.is_empty()).then_some(key)
+    Some(key)
 }
 
 /// A pin's own name says which way it goes from its side, so `TX` on a device's pin does not
@@ -423,7 +431,8 @@ fn proposed(
         let mut found: HashMap<String, Vec<Pin>> = HashMap::new();
         let mut seen = HashSet::new();
         let free = |p: &&Pin| seen.insert(p.number.clone()) && !mapped.contains(p.number.as_str());
-        for pin in c.pins.iter().filter(free).filter(|p| !is_reserved(p)) {
+        let signal = |p: &&Pin| !is_reserved(p) && takes_cavity(&p.number);
+        for pin in c.pins.iter().filter(free).filter(signal) {
             if let Some(key) = name_key(pin) {
                 found.entry(key).or_default().push(pin.clone());
             }
@@ -504,7 +513,8 @@ fn decide(
 }
 
 /// An authored mapping as rows: by number (every `a` pin whose number `b` also has), or the pin map.
-/// By number, a link leaves out the pins to leave open: a mate cannot, and a wire need not go there.
+/// By number, a link leaves out the pins to leave open and the mounting pads: a mate cannot, and a
+/// wire need not go there.
 fn authored_rows(
     authored: &AuthoredMapping,
     ca: &Connector,
@@ -520,7 +530,8 @@ fn authored_rows(
                 .map(|p| p.number.as_str())
                 .filter(|n| seen.insert(*n) && on_b.contains_key(n))
                 .filter(|n| {
-                    kind != "link" || ![ca, cb].iter().any(|c| c.pin(n).is_some_and(is_reserved))
+                    let reserved = |c: &&Connector| c.pin(n).is_some_and(is_reserved);
+                    kind != "link" || (takes_cavity(n) && ![ca, cb].iter().any(reserved))
                 })
                 .map(|n| (n.to_owned(), n.to_owned()))
                 .collect()
@@ -946,5 +957,19 @@ mod tests {
             name_key(&pin(Some("/Bus/TX+"), "23")).as_deref(),
             Some("TXP")
         );
+    }
+
+    #[test]
+    fn supplies_of_opposite_sign_or_other_voltage_do_not_match() {
+        let key = |net: &str| name_key(&pin(Some(net), "1"));
+        for (x, y) in [
+            ("+BATT", "-BATT"),
+            ("/PSU/+12V", "/PSU/-12V"),
+            ("+1.2V", "+12V"),
+        ] {
+            assert_ne!(key(x), key(y), "{x} {y}");
+        }
+        assert_eq!(key("+5V"), key("5V"));
+        assert_eq!(key("-12V"), key("/PSU/-12V"));
     }
 }

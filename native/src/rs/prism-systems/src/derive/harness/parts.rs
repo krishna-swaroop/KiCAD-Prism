@@ -2,7 +2,7 @@
 
 use super::out::{EndOut, EndPin};
 use super::{Shared, Work, is_reserved};
-use crate::connector::Connector;
+use crate::connector::{Connector, takes_cavity};
 use crate::harness::{EndKind, HarnessEnd, Wire, designator};
 use crate::out::PartRef;
 use crate::sources::{HarnessFacts, Part};
@@ -29,6 +29,16 @@ fn gauge(text: &str) -> Option<f64> {
         Some(zeros) => Some(1.0 - zeros.parse::<f64>().ok()?),
         None => text.parse().ok(),
     }
+}
+
+/// The one gauge a wire part is made in, when the catalog gives it.
+pub(super) fn only_gauge(facts: Option<&HarnessFacts>) -> Option<i32> {
+    let facts = facts?;
+    let one = |text: &Option<String>| text.as_deref().and_then(gauge);
+    let (x, y) = (one(&facts.gauge_min_awg), one(&facts.gauge_max_awg));
+    let only = x.or(y).filter(|g| y.is_none_or(|y| y == *g))?;
+    #[expect(clippy::cast_possible_truncation, reason = "a gauge is a small number")]
+    (only.fract() == 0.0).then_some(only as i32)
 }
 
 /// Whether a contact takes this gauge; None when its range is not known.
@@ -192,7 +202,10 @@ pub(super) fn end_out(
                     .collect(),
                 contact: contact.map(|c| c.mpn),
                 seal: seal.map(|c| c.mpn),
-                plug: end.plug.clone().filter(|_| !fitted && !used && owns),
+                plug: end
+                    .plug
+                    .clone()
+                    .filter(|_| !fitted && !used && owns && takes_cavity(&number)),
                 wires: wires.iter().map(|w| w.id.clone()).collect(),
                 number,
             }

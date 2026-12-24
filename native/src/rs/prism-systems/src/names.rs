@@ -46,6 +46,11 @@ fn words(name: &str) -> impl Iterator<Item = String> + '_ {
         .map(str::to_ascii_uppercase)
 }
 
+/// Whether a name starts with a minus sign: `-BATT` is the other pole of `+BATT`.
+pub fn negative(name: &str) -> bool {
+    name.starts_with('-') && name[1..].starts_with(|c: char| c.is_ascii_alphanumeric())
+}
+
 /// The control a name's words name, if any: `IN1_12V_EN` and `nEN2` are both an enable.
 pub fn control(name: &str) -> Option<&'static str> {
     let find = |w: &str| {
@@ -99,6 +104,11 @@ impl Called {
             return None;
         }
         let mut all: Vec<String> = words(name).collect();
+        if negative(name)
+            && let Some(first) = all.first_mut()
+        {
+            first.insert(0, '-');
+        }
         match name.chars().next_back() {
             Some('+') => all.push("P".to_owned()),
             Some('-') => all.push("N".to_owned()),
@@ -256,5 +266,13 @@ mod tests {
         assert_eq!(control("IN1_12V_EN2"), Some("enable"));
         assert_eq!(control("nRESET"), Some("reset"));
         assert_eq!(control("LINK_INTEGRITY"), None);
+    }
+
+    #[test]
+    fn the_two_poles_of_a_supply_are_not_one_name() {
+        assert!(!same_name("+BATT", "-BATT"));
+        assert!(!same_name("-BATT", "BATT"));
+        assert!(same_name("+BATT", "BATT"));
+        assert!(same_name("/PSU/-BATT", "-BATT"));
     }
 }

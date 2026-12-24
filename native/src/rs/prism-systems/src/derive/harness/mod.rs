@@ -133,8 +133,19 @@ impl<'a> Work<'a> {
         })
     }
 
+    /// What a cable's part says of its cores; its shield is no core.
+    fn core_gauge(&self, wire: &Wire) -> Option<i32> {
+        let id = wire.cable.as_ref().filter(|_| !wire.is_shield())?;
+        let cable = self.harness.cables.iter().find(|c| c.id == *id)?;
+        parts::only_gauge(self.cx.catalog.facts(cable.part.as_deref()?))
+    }
+
+    /// Its conductor: typed, else what its part is made in, else the harness's.
     pub fn awg(&self, wire: &Wire) -> Option<i32> {
-        wire.awg.or(self.harness.defaults.awg)
+        wire.awg
+            .or_else(|| parts::only_gauge(self.cx.catalog.facts(self.cut_from(wire)?)))
+            .or_else(|| self.core_gauge(wire))
+            .or(self.harness.defaults.awg)
     }
 
     pub fn cut_from<'b>(&'b self, wire: &'b Wire) -> Option<&'b str> {

@@ -113,6 +113,11 @@ pub struct Delta {
     pub status: &'static str,
 }
 
+/// Whether a finding stands for something else than it did, or is no longer accepted.
+fn reopened(was: &Finding, now: &Finding) -> bool {
+    was.fingerprint != now.fingerprint || (was.accepted.is_some() && now.accepted.is_none())
+}
+
 /// `after` compared with `before`; `status` is the after side's.
 pub fn delta(before: &View, after: &View, status: &'static str) -> Delta {
     let old: BTreeMap<&str, &Finding> = before
@@ -137,7 +142,7 @@ pub fn delta(before: &View, after: &View, status: &'static str) -> Delta {
         findings: FindingsDelta {
             raised: new
                 .iter()
-                .filter(|(k, _)| !old.contains_key(*k))
+                .filter(|(k, f)| old.get(*k).is_none_or(|was| reopened(was, f)))
                 .map(|(_, f)| (*f).clone())
                 .collect(),
             cleared: old

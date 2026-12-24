@@ -4,12 +4,12 @@ use super::clear::{Solid, through};
 use super::out::{EndOut, HarnessOut, ProposedWire, RunSource, WireOut};
 use super::parts::{combined_awg, on_cavity, takes_gauge};
 use super::{Findings, Shared, Work, intent, is_reserved, name_pairs, point_at};
-use crate::connector::Pin;
+use crate::connector::{Pin, takes_cavity};
 use crate::derive::nets::Union;
 use crate::derive::patches::place_name;
 use crate::derive::{Context, listed};
 use crate::harness::{
-    CableKind, EndKind, Harness, HarnessEnd, NodeKind, Wire, WireEnd, designator,
+    CableKind, EndKind, Fitting, Harness, HarnessEnd, NodeKind, Wire, WireEnd, designator,
 };
 use crate::names;
 use crate::out::{Action, EditAction, Severity};
@@ -138,7 +138,7 @@ pub(super) fn links(
             for (x, y) in name_pairs(&ca, &cb) {
                 offer(&x, &y, "name", carries(&x, &y));
             }
-            for pin in &ca.pins {
+            for pin in ca.pins.iter().filter(|p| takes_cavity(&p.number)) {
                 let used = |p: &Pin| connected(p.net.as_deref()) && !is_reserved(p);
                 let other = cb.pin(&pin.number).filter(|p| used(p) && used(pin));
                 if other.is_some_and(|p| !same_direction(pin, p)) {
@@ -271,7 +271,10 @@ pub(in crate::derive) fn check_runs(
         }
         let mut hit = through(&run.points, solids);
         hit.retain(|s| !unplaced.contains(s.occ.as_str()));
-        for on in hit.chunk_by(|x, y| x.board == y.board && x.part.is_some() == y.part.is_some()) {
+        let one = |x: &&Solid, y: &&Solid| {
+            (&x.occ, &x.board, x.part.is_some()) == (&y.occ, &y.board, y.part.is_some())
+        };
+        for on in hit.chunk_by(one) {
             let (occ, board) = (&on[0].occ, &on[0].board);
             let parts: Vec<String> = on.iter().filter_map(|s| s.part.clone()).collect();
             let (code, what) = if parts.is_empty() {
@@ -285,7 +288,7 @@ pub(in crate::derive) fn check_runs(
             findings.add(
                 code,
                 Severity::Warning,
-                &format!("{}/{}/{}", h.id, bundle.item.id, token(board)),
+                &format!("{}/{}/{occ}/{}", h.id, bundle.item.id, token(board)),
                 format!("{} passes through {what}", bundle.designator),
                 [
                     h.id.clone(),
@@ -384,19 +387,22 @@ fn given_pins<'a>(work: &Work<'a>, occ: &str, conn: &str) -> Option<Vec<&'a str>
     Some(pins)
 }
 
-/// Parts named on an end that the catalog does not have, such as half a part number.
+/// The parts of the coverings on a bundle or a node.
+fn covers<'a>(id: &'a String, of: &'a [Fitting]) -> impl Iterator<Item = (&'a String, &'a String)> {
+    of.iter().filter_map(move |c| Some((id, c.part.as_ref()?)))
+}
+
+/// Parts named in the harness that the catalog does not have, such as half a part number: once per
+/// end, and once for all the wires, cables, bundles and nodes that name one.
 fn uncatalogued(work: &Work<'_>, findings: &mut Findings<'_>) {
     let h = work.harness;
+    let lost = |mpn: &&String| work.cx.catalog.by_mpn(mpn).is_none();
     for end in &h.ends {
         let fitted = end.accessories.iter().filter_map(|a| a.part.as_ref());
+        let own = end.cavities.values().flat_map(|c| [&c.contact, &c.seal]);
         let named = end.part.iter().chain(&end.contacts).chain(&end.seals);
-        let lost: BTreeSet<&str> = named
-            .chain(&end.plug)
-            .chain(fitted)
-            .map(String::as_str)
-            .filter(|mpn| work.cx.catalog.by_mpn(mpn).is_none())
-            .collect();
-        for mpn in lost {
+        let named = named.chain(&end.plug).chain(fitted).chain(own.flatten());
+        for mpn in named.filter(lost).collect::<BTreeSet<_>>() {
             let at = format!("{}/{}", h.id, end.id);
             findings.add(
                 "harness.part-unresolved",
@@ -406,6 +412,50 @@ fn uncatalogued(work: &Work<'_>, findings: &mut Findings<'_>) {
                 [h.id.clone(), at.clone()],
             );
         }
+    }
+    let wires = h
+        .wires
+        .iter()
+        .filter_map(|w| Some((&w.id, w.part.as_ref()?)));
+    let cables = h
+        .cables
+        .iter()
+        .filter_map(|c| Some((&c.id, c.part.as_ref()?)));
+    let nodes = h
+        .nodes
+        .iter()
+        .filter_map(|n| Some((&n.id, n.part.as_ref()?)));
+    let on_nodes = h.nodes.iter().flat_map(|n| covers(&n.id, &n.coverings));
+    let on_bundles = h.bundles.iter().flat_map(|b| covers(&b.id, &b.coverings));
+    let mut elsewhere: BTreeMap<&String, Vec<&String>> = BTreeMap::new();
+    for (id, mpn) in wires
+        .chain(cables)
+        .chain(nodes)
+        .chain(on_nodes)
+        .chain(on_bundles)
+    {
+        if lost(&mpn) {
+            elsewhere.entry(mpn).or_default().push(id);
+        }
+    }
+    if let Some(mpn) = h.defaults.part.as_ref().filter(lost) {
+        elsewhere.entry(mpn).or_default();
+    }
+    for (mpn, ids) in elsewhere {
+        let names: Vec<String> = ids.iter().map(|id| designator(id)).collect();
+        let at = if names.is_empty() {
+            h.name.clone()
+        } else {
+            listed(&names)
+        };
+        let items = ids.iter().map(|id| format!("{}/{id}", h.id));
+        findings.add(
+            "harness.part-unresolved",
+            Severity::Warning,
+            &format!("{}:{}", h.id, token(&mpn.to_lowercase())),
+            format!("{mpn} is not in the catalog: {at}"),
+            std::iter::once(h.id.clone()).chain(items),
+        );
     }
 }
 
