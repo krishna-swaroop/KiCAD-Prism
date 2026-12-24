@@ -197,15 +197,28 @@ fn handle_put_board(
     }
 }
 
-fn write_run_reply(
-    out: &Mutex<io::BufWriter<io::Stdout>>,
-    raw: &str,
+fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(msg) = payload.downcast_ref::<&str>() {
+        (*msg).to_owned()
+    } else if let Some(msg) = payload.downcast_ref::<String>() {
+        msg.clone()
+    } else {
+        "engine worker panicked".to_owned()
+    }
+}
+
+fn write_run_reply_with<W, F>(
+    out: &Mutex<io::BufWriter<W>>,
     req_id: Option<&Value>,
-    cache: &RwLock<BoardCache>,
-) -> io::Result<()> {
+    run: F,
+) -> io::Result<()>
+where
+    W: io::Write,
+    F: FnOnce() -> Result<Value, RunError>,
+{
     let mut buf = Vec::with_capacity(4096);
-    match run_raw_with_shared_cache(raw, cache) {
-        Ok(document) => {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
+        Ok(Ok(document)) => {
             let reply = RunReplyOk {
                 ok: true,
                 req_id,
@@ -213,14 +226,14 @@ fn write_run_reply(
             };
             let _ = serde_json::to_writer(&mut buf, &reply);
         }
-        Err(RunError::CacheMiss(missing)) => {
+        Ok(Err(RunError::CacheMiss(missing))) => {
             let reply = with_req_id(
                 json!({ "ok": false, "code": "cache-miss", "missing": missing }),
                 req_id,
             );
             let _ = serde_json::to_writer(&mut buf, &reply);
         }
-        Err(RunError::Input(error)) => {
+        Ok(Err(RunError::Input(error))) => {
             let reply = with_req_id(
                 json!({
                     "ok": false,
@@ -232,11 +245,31 @@ fn write_run_reply(
             );
             let _ = serde_json::to_writer(&mut buf, &reply);
         }
+        Err(payload) => {
+            let reply = with_req_id(
+                json!({
+                    "ok": false,
+                    "code": "internal-error",
+                    "message": format!("engine panicked: {}", panic_message(payload))
+                }),
+                req_id,
+            );
+            let _ = serde_json::to_writer(&mut buf, &reply);
+        }
     }
     buf.push(b'\n');
     let mut guard = out.lock().unwrap_or_else(|e| e.into_inner());
     guard.write_all(&buf)?;
     guard.flush()
+}
+
+fn write_run_reply(
+    out: &Mutex<io::BufWriter<io::Stdout>>,
+    raw: &str,
+    req_id: Option<&Value>,
+    cache: &RwLock<BoardCache>,
+) -> io::Result<()> {
+    write_run_reply_with(out, req_id, || run_raw_with_shared_cache(raw, cache))
 }
 
 fn write_value_reply(out: &Mutex<io::BufWriter<io::Stdout>>, reply: &Value) -> io::Result<()> {
@@ -393,4 +426,32 @@ pub fn serve() -> u8 {
         let _ = worker.join();
     }
     status
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_panic_returns_immediate_error_and_keeps_writer_usable() {
+        let out = Mutex::new(io::BufWriter::new(Vec::<u8>::new()));
+        let req_1 = json!(1);
+        write_run_reply_with(&out, Some(&req_1), || panic!("boom")).unwrap();
+        let req_2 = json!(2);
+        write_run_reply_with(&out, Some(&req_2), || Ok(json!({ "result": { "ok": true } })))
+            .unwrap();
+        let bytes = out.into_inner().unwrap().into_inner().unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        let lines: Vec<Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["ok"], false);
+        assert_eq!(lines[0]["reqId"], 1);
+        assert_eq!(lines[0]["code"], "internal-error");
+        assert!(lines[0]["message"].as_str().unwrap().contains("boom"));
+        assert_eq!(lines[1]["ok"], true);
+        assert_eq!(lines[1]["reqId"], 2);
+    }
 }
