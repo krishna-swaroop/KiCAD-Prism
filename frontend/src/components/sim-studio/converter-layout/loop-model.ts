@@ -75,9 +75,16 @@ export const pathOf = (result: LoopResult, loop: string) => points(result, `path
 /** Where another return via would help. */
 export const viasOf = (result: LoopResult, loop: string) => points(result, `vias-${loop}`);
 
-/** The pack of a loop's current density. Every loop publishes the same quantity, so the loop's own paths tell them apart. */
-export function densityPath(result: LoopResult, loop: ConverterLoop | null): string | null {
-    return (result.artifacts ?? []).find((item) => item.quantity === "current_density_a_per_m2" && loop?.field_paths?.includes(item.path))?.path ?? null;
+/** A loop's pack of `quantity`. Every loop publishes the same ones, so the loop's own paths tell them apart. */
+const packPath = (result: LoopResult, loop: ConverterLoop | null, quantity: string) =>
+    (result.artifacts ?? []).find((item) => item.quantity === quantity && loop?.field_paths?.includes(item.path))?.path ?? null;
+
+export const densityPath = (result: LoopResult, loop: ConverterLoop | null) => packPath(result, loop, "current_density_a_per_m2");
+
+/** The packs of the current's two directions, for arrows. */
+export function directionPaths(result: LoopResult, loop: ConverterLoop | null): [x: string, y: string] | null {
+    const [x, y] = [packPath(result, loop, "current_density_x_a_per_m2"), packPath(result, loop, "current_density_y_a_per_m2")];
+    return x && y ? [x, y] : null;
 }
 
 /** The layer most of a route runs on. */

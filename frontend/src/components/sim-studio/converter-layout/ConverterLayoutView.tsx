@@ -12,7 +12,7 @@ import { gridField } from "../suite/board-cursors";
 import type { BoardMarker, BoardPath } from "../suite/board-markers";
 import { FindingList, RunNotes } from "../suite/finding-list";
 import { gapsFor } from "../suite/gaps";
-import { MapLegend, MapSelect } from "../suite/map-controls";
+import { MapBar, MapLegend, MapSelect } from "../suite/map-controls";
 import { Disclosure } from "../suite/disclosure";
 import { Facts, ItemList } from "../suite/item-list";
 import { formatHenry, layerName, type ShownFinding } from "../suite/quantities";
@@ -26,7 +26,7 @@ import { MissingLinks, VerdictBadge } from "../suite/verdict";
 import type { LoopInductanceAnalysis, MissingFact, SetupReadiness, SimSetup } from "../types";
 
 import { LoopCapacitorFacts, LoopCapacitorList } from "./loop-capacitors";
-import { densityPath, findingsOf, leaf, limitFact, loopRows, mainCapacitor, mainLayer, pathOf, shareAt, viasOf, type LoopResult, type LoopRow } from "./loop-model";
+import { densityPath, directionPaths, findingsOf, leaf, limitFact, loopRows, mainCapacitor, mainLayer, pathOf, shareAt, viasOf, type LoopResult, type LoopRow } from "./loop-model";
 import { ShareChart } from "./share-chart";
 
 type Row = AnalysisRow<LoopInductanceAnalysis, LoopResult>;
@@ -142,7 +142,9 @@ function LoopPane({ projectId, commit, revision, running, canMutate, visible, re
     const [layer, setLayer] = useState<string | null>(() => { const key = mainLayer(route); return key ? layerName(key) : null; });
     const [net, setNet] = useState<string | null>(() => leaf(loop.hot_net));
     const [selected, setSelected] = useState<string | null>(null);
-    const map = useBoardMap(viewer, projectId, run.run_id, densityPath(result, loop), layer, { net });
+    const [arrows, setArrows] = useState(false);
+    const directions = directionPaths(result, loop);
+    const map = useBoardMap(viewer, projectId, run.run_id, densityPath(result, loop), layer, { net, arrows: arrows ? directions : null });
     const field = useMemo(() => (viewer && map.phase === "ready" && map.grid ? gridField(viewer, map.grid, { name: "Current density", format: (value) => `${density(value)}` }) : null), [map, viewer]);
     const look = useResultLook(viewer, map.phase === "ready");
     useFrame(viewer, map.phase === "ready", route);
@@ -187,12 +189,12 @@ function LoopPane({ projectId, commit, revision, running, canMutate, visible, re
                     <ResultBoard projectId={projectId} commit={run.commit ?? commit} canMutate={canMutate} visible={visible} viewer={viewer} attachViewer={setViewer}
                         markers={markers} paths={paths} field={field} selected={selected} onSelect={pick}>
                         {ready && (
-                            <div className="absolute left-3 top-3 z-20 flex gap-2">
+                            <MapBar look={look} arrows={directions ? { on: arrows, onChange: setArrows } : undefined}>
                                 {ready.nets.length > 1 && <MapSelect label="Net" value={net} options={ready.nets.map((item) => ({ value: item, label: item }))} onChange={setNet} />}
                                 {ready.layers.length > 1 && <MapSelect label="Layer" value={layer} all="All layers" options={ready.layers.map((item) => ({ value: item, label: item }))} onChange={setLayer} />}
-                            </div>
+                            </MapBar>
                         )}
-                        <MapLegend map={map} title={`Current density for 1 A${loop.field_f_hz ? ` at ${formatHz(loop.field_f_hz)}` : ""} (A/mm²)`} stops={look.fieldStops} format={(value) => String(Number((value * 1e-6).toPrecision(3)))} />
+                        <MapLegend map={map} title={`Current density for 1 A${loop.field_f_hz ? ` at ${formatHz(loop.field_f_hz)}` : ""} (A/mm²)`} look={look} format={(value) => String(Number((value * 1e-6).toPrecision(3)))} />
                     </ResultBoard>
                 </div>
                 <div className="min-h-0 flex-[2] border-t"><ShareChart loop={loop} selected={capacitor?.component ?? null} onSelect={pick} /></div>

@@ -8,18 +8,16 @@ import { cn } from "@/lib/utils";
 import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 import * as api from "../api";
+import { useResultLook } from "../result-look";
 import { BoardCursors, meshField, type Spot } from "../suite/board-cursors";
 import { useCursors } from "../suite/cursors";
-import { MapSelect, ScaleLegend } from "../suite/map-controls";
+import { MapBar, MapSelect, ScaleLegend } from "../suite/map-controls";
 import { layerName } from "../suite/quantities";
 import type { SimRun } from "../types";
 import { useBoardBundle, useViewerReady } from "../viewer-board";
 import { volts } from "../dc-drop/results/format";
 
 import { formatHz, type PiResult } from "./pi-result";
-
-/** The field packs' colour ramp, also drawn as the legend. */
-const STOPS = ["#440154", "#3b528b", "#21918c", "#5ec962", "#fde725"];
 
 type Layer = { key: string; name: string; range: [number, number]; rail: number };
 type Shown = { runId: string; keys: string[]; layers: Layer[] };
@@ -99,12 +97,14 @@ export function FieldBoard({ projectId, commit, run, net, canMutate, visible }: 
     const [drawn, setDrawn] = useState<string | null>(null);
     // one layer at a time, coloured on its own range
     const shownLayer = shown?.runId === run.run_id ? shown?.layers.find((item) => item.name === layer) ?? null : null;
+    const look = useResultLook(viewer, !!shownLayer);
+    const stops = look.fieldStops;
     useEffect(() => {
         if (!viewer || !shownLayer) return;
         for (const item of viewer.getViewState?.()?.layers ?? []) viewer.setLayerVisible?.(item.id, item.name === shownLayer.name);
-        viewer.setMeshStyle?.({ colorBy: "v_abs", colormap: STOPS, edges: "off", markers: true, range: [0, shownLayer.range[1]] });
+        viewer.setMeshStyle?.({ colorBy: "v_abs", colormap: stops, edges: "off", markers: true, range: [0, shownLayer.range[1]] });
         setDrawn(shownLayer.key);
-    }, [shownLayer, viewer]);
+    }, [shownLayer, stops, viewer]);
     const reading = useMemo(() => (viewer && drawn ? meshField(viewer, "v_abs", { name: "Voltage at 1 A", format: volts }) : null), [drawn, viewer]);
     const cursors = useCursors<Spot>();
     const [host, setHost] = useState<HTMLDivElement | null>(null);
@@ -123,10 +123,10 @@ export function FieldBoard({ projectId, commit, run, net, canMutate, visible }: 
                     {!pending && canMutate && <Button size="sm" onClick={() => void build()}>Build 3D view</Button>}
                 </div>
             )}
-            {shown && shown.runId === run.run_id && shown.layers.length > 1 && (
-                <div className="absolute left-3 top-3 z-20">
-                    <MapSelect label="Layer" value={layer} options={shown.layers.map((item) => ({ value: item.name, label: item.name }))} onChange={setLayer} />
-                </div>
+            {shown && shown.runId === run.run_id && (
+                <MapBar look={look} marks={false}>
+                    {shown.layers.length > 1 && <MapSelect label="Layer" value={layer} options={shown.layers.map((item) => ({ value: item.name, label: item.name }))} onChange={setLayer} />}
+                </MapBar>
             )}
             {(loading || run.status === "queued" || run.status === "running") && (
                 <Badge variant="secondary" className="absolute left-3 top-3 z-10 gap-1">
@@ -138,7 +138,7 @@ export function FieldBoard({ projectId, commit, run, net, canMutate, visible }: 
             )}
             <BoardCursors viewer={viewer} host={host} active={visible && !!shownLayer} field={reading} cursors={cursors} />
             {field && shownLayer && (
-                <ScaleLegend title={`Voltage for 1 A into ${field.drive} at ${formatHz(field.f_hz)}`} stops={STOPS} ends={[volts(0), volts(shownLayer.range[1])]} />
+                <ScaleLegend title={`Voltage for 1 A into ${field.drive} at ${formatHz(field.f_hz)}`} stops={stops} ends={[volts(0), volts(shownLayer.range[1])]} />
             )}
         </div>
     );

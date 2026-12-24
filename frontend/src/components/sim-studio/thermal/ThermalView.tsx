@@ -14,7 +14,7 @@ import type { BoardMarker } from "../suite/board-markers";
 import { Disclosure } from "../suite/disclosure";
 import { FindingList, RunNotes } from "../suite/finding-list";
 import { factNames, factsBehind, gapsFor } from "../suite/gaps";
-import { MapLegend, MapSelect } from "../suite/map-controls";
+import { MapBar, MapLegend, MapSelect } from "../suite/map-controls";
 import { celsius, kelvin, layerName, type ShownFinding } from "../suite/quantities";
 import { ResultBoard } from "../suite/result-board";
 import { NoRunYet, RunBar, RunFailure, type SuiteViewProps } from "../suite/run-view";
@@ -119,15 +119,15 @@ function BoardResult({ projectId, revision, commit, canMutate, visible, report, 
                 <div className="min-h-0 flex-[3]">
                     <ResultBoard projectId={projectId} commit={run.commit ?? commit} canMutate={canMutate} visible={visible} viewer={viewer} attachViewer={setViewer}
                         markers={markers} field={field} selected={focus?.component ?? null} onSelect={pick}>
-                        {map.phase === "ready" && (map.layers.length > 1 || map.axis.length > 1) && (
-                            <div className="absolute left-3 top-3 z-20 flex gap-2">
+                        {map.phase === "ready" && (
+                            <MapBar look={look}>
                                 {map.axis.length > 1 && (
                                     <MapSelect label="Time" value={String(plane)} options={map.axis.map((time, k) => ({ value: String(k), label: `At ${formatSpan(time)}` }))} onChange={(next) => setMoment(Number(next))} />
                                 )}
-                                <MapSelect label="Layer" value={layer} all="All layers" options={map.layers.map((item) => ({ value: item, label: item }))} onChange={setLayer} />
-                            </div>
+                                {map.layers.length > 1 && <MapSelect label="Layer" value={layer} all="All layers" options={map.layers.map((item) => ({ value: item, label: item }))} onChange={setLayer} />}
+                            </MapBar>
                         )}
-                        <MapLegend map={map} title="Temperature" stops={look.fieldStops} format={celsius} />
+                        <MapLegend map={map} title="Temperature" look={look} format={celsius} />
                     </ResultBoard>
                 </div>
                 {timed && curves && (

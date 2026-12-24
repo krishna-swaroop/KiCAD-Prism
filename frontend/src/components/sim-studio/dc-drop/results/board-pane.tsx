@@ -72,7 +72,6 @@ export function BoardPane({ projectId, run, canMutate, board, onBoard, onLine, o
     useCopperOnly(viewer, live);
     const [host, setHost] = useState<HTMLDivElement | null>(null);
     const look = useResultLook(viewer, live);
-    const catalog = viewer?.analyticColormaps?.()?.colormaps ?? null;
 
     const cursors = useCursors<Spot>();
     const { a, b } = cursors;
@@ -109,7 +108,7 @@ export function BoardPane({ projectId, run, canMutate, board, onBoard, onLine, o
                         </Toggle>
                     )}
                     {a && b && <Button variant="ghost" size="xs" title="Plot along the line from A to B" onClick={onProfile} className="text-muted-foreground"><ChartLine aria-hidden /> Plot A to B</Button>}
-                    <div className="ml-auto"><LookPanel look={look} catalog={catalog} /></div>
+                    <div className="ml-auto"><LookPanel look={look} arrows={board.arrows} /></div>
                 </div>
             )}
             <div ref={setHost} className="relative min-h-0 flex-1 overflow-hidden bg-muted/40">

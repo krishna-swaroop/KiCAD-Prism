@@ -1,7 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 import { cn } from "@/lib/utils";
 import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
+
+import { useMarkLabels } from "../result-look";
 
 import { nearestOn, placeTags, type Tag } from "./label-places";
 
@@ -32,8 +34,8 @@ const DOTS = { bad: "bg-destructive text-destructive-foreground", plain: "bg-pri
 
 type Drawn = { dot: HTMLElement | null; tag: HTMLElement | null; line: SVGLineElement | null };
 
-/** Dots on places or parts of the board, each with its tag beside it. They follow the camera; a tag that would cover another moves off and keeps a line to its dot. */
-export function BoardMarkers({ viewer, host, markers, paths = NO_PATHS, selected, onSelect }: {
+/** Dots on places or parts of the board, each with its tag beside it. They follow the camera; a tag that would cover another moves off and keeps a line to its dot. With labels off only the picked one has its tag. */
+export function BoardMarkers({ viewer, host, markers: all, paths = NO_PATHS, selected, onSelect }: {
     viewer: PrismSemanticViewerElement | null;
     host: HTMLElement | null;
     markers: BoardMarker[];
@@ -41,6 +43,8 @@ export function BoardMarkers({ viewer, host, markers, paths = NO_PATHS, selected
     selected: string | null;
     onSelect: (id: string) => void;
 }) {
+    const labels = useMarkLabels();
+    const markers = useMemo(() => (labels ? all : all.map((marker) => (marker.id === selected ? marker : { ...marker, name: undefined }))), [all, labels, selected]);
     const drawn = useRef(new Map<string, Drawn>());
     const slots = useRef(new Map<string, number>());
     const lines = useRef(new Map<string, SVGGElement>());
