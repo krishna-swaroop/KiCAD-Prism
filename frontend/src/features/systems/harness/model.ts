@@ -1,6 +1,6 @@
 /** What the harness views share: how things are called, what a wire may join, and the ops an action makes. */
-import type {
-  EndKind, EndPin, HarnessList, NodeKind, Op, SystemDocument, ViewEnd, ViewHarness, ViewNode, ViewWire, WireEnd,
+import {
+  spelt, type EndKind, type EndPin, type HarnessList, type NodeKind, type Op, type SystemDocument, type ViewEnd, type ViewHarness, type ViewNode, type ViewWire, type WireEnd,
 } from "../api";
 import { numberer } from "./edits";
 import { sum, together } from "./runs";
@@ -25,7 +25,7 @@ export const pointKey = (e: WireEnd) => `${e.at}/${e.cavity ?? e.land ?? ""}`;
 export const endOf = (h: ViewHarness, id: string): ViewEnd | undefined => h.ends.find((e) => e.id === id);
 export const nodeOf = (h: ViewHarness, id: string): ViewNode | undefined => h.nodes.find((n) => n.id === id);
 export const pinOf = (h: ViewHarness, e: WireEnd): EndPin | undefined => endOf(h, e.at)?.pins.find((p) => p.number === e.cavity);
-export const leaf = (net: string | null | undefined) => (net ?? "").split("/").pop() ?? "";
+export const leaf = (net: string | null | undefined) => spelt((net ?? "").split("/").pop() ?? "");
 export const unconnected = (net: string | null | undefined) => !net || net.toLowerCase().startsWith("unconnected-");
 export const wiresAt = (h: ViewHarness, e: WireEnd): ViewWire[] => h.wires.filter((w) => samePoint(w.a, e) || samePoint(w.b, e));
 

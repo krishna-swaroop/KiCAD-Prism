@@ -47,7 +47,7 @@ export function ExportDialog({ record, onOpenChange }: { record: SystemRecord; o
           <DialogHeader><DialogTitle>{`Export revision ${next}`}</DialogTitle></DialogHeader>
           <Input autoFocus aria-label="Label" placeholder="Label" maxLength={120} value={label} onChange={(event) => setLabel(event.target.value)} />
           {failure.length ? (
-            <ul role="alert" className="max-h-48 space-y-1 overflow-y-auto text-xs text-destructive">{failure.map((line) => <li key={line}>{line}</li>)}</ul>
+            <ul role="alert" className="max-h-48 space-y-1 overflow-y-auto text-xs text-destructive-text">{failure.map((line) => <li key={line}>{line}</li>)}</ul>
           ) : null}
           <DialogFooter><Button type="submit" disabled={busy}>Export</Button></DialogFooter>
         </form>

@@ -81,7 +81,8 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
   const settled = useMemo(() => flat?.places ?? places(document, harness), [flat, document, harness]);
   const [xs, ys] = [settled.map((p) => p.x), settled.map((p) => p.y)];
   const bounds = settled.length ? {
-    x: Math.min(...xs) - 160, y: Math.min(...ys) - 110, w: Math.max(...xs) - Math.min(...xs) + 320, h: Math.max(...ys) - Math.min(...ys) + 200,
+    // Room for the names beside the outermost connectors.
+    x: Math.min(...xs) - 190, y: Math.min(...ys) - 110, w: Math.max(...xs) - Math.min(...xs) + 380, h: Math.max(...ys) - Math.min(...ys) + 200,
   } : null;
   const { host, size, camera, setCamera, zoomBy, world, viewBox, pan, panning } = useSvgViewport(bounds, { fitRequest, minZoom: flat ? 0.02 : 0.1, maxZoom: 4, fitPadding: 0.92, maxFitZoom: 1.5,
     place: `${place} layout${toScale ? " to scale" : ""}`, reveal: { request: reveal, at: selected.flatMap((id) => [id, ...(harness.wires.find((w) => w.id === id)?.route ?? [])]).map((id) => `[data-item="${id}"]`).join() || "none" } });

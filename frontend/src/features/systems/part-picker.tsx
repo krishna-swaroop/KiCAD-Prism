@@ -50,7 +50,7 @@ export function PartPicker({ systemId, occ, connectors, at, size, onPick, onClos
           </li>
         ))}
         {all.length > SHOWN ? <li className="px-2 py-1 text-xs text-muted-foreground">{`${all.length - SHOWN} more`}</li> : null}
-        {hits.length && parts.error ? <li className="px-2 py-1 text-xs text-destructive">{parts.error.message}</li> : null}
+        {hits.length && parts.error ? <li className="px-2 py-1 text-xs text-destructive-text">{parts.error.message}</li> : null}
         {hits.length === 0 ? <li className="px-2 py-1 text-xs text-muted-foreground">{parts.loading ? "Loading…" : parts.error?.message ?? "No matches"}</li> : null}
       </ul>
     </div>

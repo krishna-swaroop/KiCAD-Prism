@@ -171,7 +171,7 @@ export function WireTable({ harness, selected, canEdit, onSelect, onApply }: {
           ) : null}
         </tbody>
       </table>
-      {errors.size ? <p role="alert" className="sticky bottom-0 border-t bg-card px-3 py-1 text-xs text-destructive">{[...errors.values()].at(-1)!.message}</p> : null}
+      {errors.size ? <p role="alert" className="sticky bottom-0 border-t bg-card px-3 py-1 text-xs text-destructive-text">{[...errors.values()].at(-1)!.message}</p> : null}
       <datalist id="wire-colours">{Object.keys(WIRE_COLOURS).map((c) => <option key={c} value={c} />)}</datalist>
     </div>
   );

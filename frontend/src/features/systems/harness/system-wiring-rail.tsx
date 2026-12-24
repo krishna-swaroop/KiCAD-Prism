@@ -62,7 +62,7 @@ function FreePanel(props: RailProps) {
       <Figure>
         <Progress rows={[
           { label: "Links in harness", done: links.size - free.length, of: links.size, onNext: () => onSelect(free) },
-          { label: "Wires", ...wiredIn(wanted) },
+          { label: "Pins wired", ...wiredIn(wanted) },
         ]} />
       </Figure>
       {free.length ? (

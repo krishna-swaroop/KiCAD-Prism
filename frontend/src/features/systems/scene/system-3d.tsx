@@ -213,8 +213,8 @@ export function System3d({ systemId, document, view, state, below, selected, tra
         <span className="ml-auto flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
           {unrouted ? <span className="shrink-0">{`${unrouted} ${unrouted === 1 ? "bundle" : "bundles"} not routed`}</span> : null}
           {loose.length ? <button type="button" className="shrink-0 hover:text-foreground hover:underline" onClick={() => onSelect(loose[0].path)}>{`${loose.length} not placed`}</button> : null}
-          {failed ? <span className="shrink-0 text-destructive">{`${failed} ${failed === 1 ? "board" : "boards"} failed`}</span> : null}
-          {scene && state.error ? <span role="alert" className="flex min-w-0 items-center gap-1.5 text-destructive"><span className="truncate" title={state.error}>Out of date</span><Button size="xs" variant="outline" onClick={() => void state.again()}>Retry</Button></span> : null}
+          {failed ? <span className="shrink-0 text-destructive-text">{`${failed} ${failed === 1 ? "board" : "boards"} failed`}</span> : null}
+          {scene && state.error ? <span role="alert" className="flex min-w-0 items-center gap-1.5 text-destructive-text"><span className="truncate" title={state.error}>Out of date</span><Button size="xs" variant="outline" onClick={() => void state.again()}>Retry</Button></span> : null}
           {building ? <span className="flex items-center gap-1.5"><Loader2 className="size-3 animate-spin" />{`${building} ${building === 1 ? "board" : "boards"}`}</span> : null}
           {cad?.link ? (
             <span className="flex min-w-0 items-center gap-1.5" title={cad.link.live ? undefined : `Last seen ${new Date(cad.link.seenAt).toLocaleString()}`}>
@@ -241,7 +241,7 @@ export function System3d({ systemId, document, view, state, below, selected, tra
           onPlaced={(op, device) => { onApply([op]); onSelect(device); onPointing(null); }} onStop={() => onPointing(null)} onSelect={onSelect} />
         {!scene ? (
           <div className="absolute inset-0 flex items-center justify-center text-sm text-muted-foreground">
-            {state.error ? <span className="text-destructive">{state.error}</span> : <Loader2 className="size-5 animate-spin" aria-label="Loading" />}
+            {state.error ? <span className="text-destructive-text">{state.error}</span> : <Loader2 className="size-5 animate-spin" aria-label="Loading" />}
           </div>
         ) : null}
       </div>

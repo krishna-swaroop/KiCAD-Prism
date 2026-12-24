@@ -126,7 +126,7 @@ export function HarnessPanel(props: Wired & {
         action={onOpen ? <Button size="sm" variant="outline" onClick={onOpen}><Maximize2 /> Open</Button> : null} onDelete={canEdit ? onDelete : undefined} deleteLabel="Delete harness" />
       <Figure>
         <Progress rows={[
-          { label: "Wires", done: strands.reduce((n, r) => n + r.done, 0), of: strands.reduce((n, r) => n + r.strands.length, 0), onNext: openLink && onMissing ? () => onMissing(openLink.key) : undefined },
+          { label: "Pins wired", done: strands.reduce((n, r) => n + r.done, 0), of: strands.reduce((n, r) => n + r.strands.length, 0), onNext: openLink && onMissing ? () => onMissing(openLink.key) : undefined },
           { label: "Housings", done: seats.filter((e) => e.part).length, of: seats.length, onNext: go(seats.find((e) => !e.part)) },
           { label: "Contacts", done: filled.filter((p) => p.contact).length, of: filled.length, onNext: go(seats.find((e) => e.pins.some((p) => p.wires.length && !p.contact))) },
           { label: "Lengths", done: bundles.filter((b) => !unsure(b)).length, of: bundles.length, onNext: unmeasured && onBundle ? () => onBundle(unmeasured.id) : undefined },

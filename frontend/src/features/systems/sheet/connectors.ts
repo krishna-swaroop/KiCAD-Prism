@@ -7,7 +7,7 @@
  * Folded: each sub-port collapses to one global label at its first pin's place and every
  * ungrouped pin keeps its own entry, so nothing on the connector goes missing.
  */
-import type { DocumentSubport, ViewPin } from "../api";
+import { spelt, type DocumentSubport, type ViewPin } from "../api";
 import type { Point, Side } from "./geometry";
 
 const PITCH = 2.54;
@@ -66,7 +66,7 @@ export function numbers(pins: ViewPin[]): ViewPin[] {
 }
 
 function shortNet(net: string | null): string | null {
-  return net ? net.slice(net.lastIndexOf("/") + 1) || net : null;
+  return net ? spelt(net.slice(net.lastIndexOf("/") + 1) || net) : null;
 }
 
 type Row = { pin: ViewPin } | { sub: DocumentSubport };

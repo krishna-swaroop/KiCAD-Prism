@@ -6,11 +6,11 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 
-import type { Mapping, ViewConnection, ViewPin } from "./api";
+import { spelt, type Mapping, type ViewConnection, type ViewPin } from "./api";
+import { leaf } from "./harness/model";
 import { NetList } from "./harness/net-list";
 import { NetName } from "./rail-parts";
 
-const leaf = (net: string | null) => (net ?? "").split("/").pop() ?? "";
 const unconnected = (pin: ViewPin) => !pin.net || pin.net.toLowerCase().startsWith("unconnected-");
 const label = (pin: ViewPin) => (unconnected(pin) ? (pin.name === pin.number ? "" : pin.name ?? "") : leaf(pin.net));
 
@@ -18,7 +18,7 @@ function Cell({ pin, tone }: { pin: ViewPin; tone?: string }) {
   return (
     <span className="flex min-w-0 items-baseline gap-1.5">
       <span className="w-7 shrink-0 text-right font-mono text-muted-foreground">{pin.number}</span>
-      <span className={cn("min-w-0 [overflow-wrap:anywhere]", unconnected(pin) && "text-muted-foreground", tone)} title={pin.net ?? undefined}>{label(pin) || "—"}</span>
+      <span className={cn("min-w-0 [overflow-wrap:anywhere]", unconnected(pin) && "text-muted-foreground", tone)} title={spelt(pin.net ?? "") || undefined}>{label(pin) || "—"}</span>
     </span>
   );
 }
@@ -29,7 +29,7 @@ function PinFilter({ value, onChange }: { value: string; onChange: (value: strin
 
 const matches = (filter: string, ...pins: ViewPin[]) => {
   const needle = filter.trim().toLowerCase();
-  return !needle || pins.some((p) => `${p.number} ${p.name ?? ""} ${p.net ?? ""}`.toLowerCase().includes(needle));
+  return !needle || pins.some((p) => `${p.number} ${p.name ?? ""} ${spelt(p.net ?? "")}`.toLowerCase().includes(needle));
 };
 
 /** A connector's pins; a click follows that pin's net, or on a unit where the pin goes. */
@@ -97,9 +97,11 @@ function FreePins({ title, pins, picked, joined, disabled, onPick }: {
             <li key={run[0]} className="relative">
               <button type="button" disabled={disabled || done} aria-pressed={on} aria-label={`${span}${met.length ? ` joined to ${met.join(", ")}` : ""} ${label(own[0]) || "—"}`} onClick={(event) => press(run, event.shiftKey, event.metaKey || event.ctrlKey)}
                 className={cn("block w-full rounded px-1 py-0.5 text-left leading-tight", done && "opacity-50", on ? "bg-primary/15" : "enabled:hover:bg-accent")}>
-                <span className="font-mono text-muted-foreground">{span}</span>
-                {done ? <span className="font-mono">{`→ ${met.length > 1 ? `${met[0]}–${met.at(-1)}` : met[0]}`}</span> : null}
-                <span className="block" title={own[0].net ?? undefined}><NetName>{label(own[0])}</NetName></span>
+                <span className="flex items-baseline gap-1.5">
+                  <span className="shrink-0 font-mono text-muted-foreground">{span}</span>
+                  {done ? <span className="shrink-0 font-mono">{`→ ${met.length > 1 ? `${met[0]}–${met.at(-1)}` : met[0]}`}</span> : null}
+                  <span className="min-w-0" title={spelt(own[0].net ?? "") || undefined}><NetName>{label(own[0])}</NetName></span>
+                </span>
               </button>
               {run.length > 1 && !done && !disabled ? (
                 <Button size="icon-xs" variant="ghost" className="absolute right-0 top-0 text-muted-foreground" title="Show each pin" aria-label={`Show pins ${span}`} onClick={() => setOpened(new Set([...opened, ...run]))}><ChevronDown /></Button>
@@ -165,7 +167,7 @@ export function PinMap({ connection, names, canEdit, onMap, onTrace }: {
   const shown = tab ?? (connection.pins.length || !loose ? "joined" : "free");
   const lines = rows.map(({ a, b }) => {
     const [near, far] = [label(a), label(b)];
-    return { id: a.number, whole: [a, b].map((p) => (unconnected(p) ? "" : p.net)).join(" → "), net: near && far && near.toLowerCase() !== far.toLowerCase() ? `${near} → ${far}` : near || far, look: "", stops: [{ pin: a.number }, { pin: b.number }] };
+    return { id: a.number, whole: [a, b].map((p) => (unconnected(p) ? "" : spelt(p.net ?? ""))).join(" → "), net: near && far && near.toLowerCase() !== far.toLowerCase() ? `${near} → ${far}` : near || far, look: "", stops: [{ pin: a.number }, { pin: b.number }] };
   });
 
   return (

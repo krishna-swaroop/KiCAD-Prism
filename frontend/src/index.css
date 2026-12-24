@@ -40,6 +40,7 @@
   --success-foreground: 355.7 100% 97.3%;
   --warning: 32.1 94.6% 43.7%;
   --warning-text: 26 90.5% 37%;
+  --destructive-text: 0 72% 45%;
   --warning-foreground: 20.5 90.2% 4.3%;
   /* The wiring of harnesses: their area, the connectors on it and the wires. */
   --jacket: 200 40% 91%;
@@ -83,6 +84,7 @@
   --success-foreground: 144.9 80.4% 10%;
   --warning: 37.7 92.1% 50.2%;
   --warning-text: 37.7 92.1% 50.2%;
+  --destructive-text: 0 91% 71%;
   --warning-foreground: 20.5 90.2% 4.3%;
   --jacket: 200 55% 12%;
   --jacket-edge: 198 34% 40%;

@@ -12,6 +12,7 @@ import io
 from typing import Any, Iterable, Mapping
 
 from app.core import errors
+from app.services.design_query.index import unescape_net_name
 
 WIRE_COLUMNS = (
     "wire", "signal", "from", "from_connector", "from_pin", "from_pin_name", "to", "to_connector", "to_pin", "to_pin_name",
@@ -111,7 +112,7 @@ def end_rows(h: Mapping[str, Any], end: Mapping[str, Any]) -> list[Row]:
 
     def row(pin: Mapping[str, Any], wire: Mapping[str, Any] | None, land: str = "", far: Mapping[str, Any] | None = None) -> Row:
         out: Row = {"connector": end["designator"], "name": end.get("name") or end.get("label"), "part": end.get("part"),
-                    "pin": land or pin["number"], "pin_name": pin.get("name"), "net": pin.get("net"),
+                    "pin": land or pin["number"], "pin_name": pin.get("name"), "net": unescape_net_name(pin.get("net") or "") or None,
                     "status": "Wired" if land else _status(pin, wire is not None),
                     "contact": pin.get("contact"), "seal": pin.get("seal"), "plug": pin.get("plug"),
                     "not_checked": pin.get("unchecked") or []}

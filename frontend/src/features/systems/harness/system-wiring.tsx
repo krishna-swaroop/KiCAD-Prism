@@ -312,14 +312,17 @@ const Face = memo(function Face({ kind, name, board = "", w, h, seats, patch, sa
   const size = far ? Math.min(26, h * 0.4) : 13;
   // Clear of the pin marks on the left edge.
   const left = far && seats.some((s) => s.side < 0) ? 21 : 10;
-  const room = Math.floor((w - 10 - left - name.length * size * 0.6) / (size * 0.5));
+  // From far the name has the card to itself, so what it is on goes below it.
+  const below = far && h > size * 2.4;
+  const small = far ? size * 0.7 : 12;
+  const room = Math.floor((w - 10 - left - (below ? 0 : name.length * size * 0.6 + 6)) / (small * 0.54));
   const row = 12.5 * grow;
   const letters = 10 * grow;
   return (
     <>
       <title>{`${board} ${name}`}</title>
       <rect width={w} height={h} rx={6} strokeWidth={width} className={edge} />
-      <text x={left} y={far ? h / 2 + size * 0.36 : 19} fontSize={size} className="select-none fill-foreground font-semibold">{name}<tspan dx={6} fontSize={far ? size * 0.8 : 12} className="fill-muted-foreground font-normal">{shortened(board, Math.max(3, room))}</tspan></text>
+      <text x={left} y={below ? h / 2 - size * 0.12 : far ? h / 2 + size * 0.36 : 19} fontSize={size} className="select-none fill-foreground font-semibold">{name}<tspan {...(below ? { x: left, dy: small * 1.25 } : { dx: 6 })} fontSize={small} className="fill-muted-foreground font-normal">{shortened(board, Math.max(3, room))}</tspan></text>
       {far ? null : seats.map(({ run, side, y, far: b }) => {
         const nameAt = (i: number) => run.strands[i].ends?.[b ? 1 : 0] ?? run.strands[i].net;
         const all = netRows(run.strands.map((_, i) => nameAt(i)));
@@ -665,7 +668,7 @@ export function SystemWiring(props: SystemWiringProps) {
       ) : null}
       {links?.over && result ? (
         <div ref={tip} data-overlay role="status" className="pointer-events-none absolute z-10 grid gap-0.5 rounded-md border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-md">
-          {said ? <span className="font-semibold">{said.title}</span> : <span className="flex items-center gap-1.5 font-medium"><Ban aria-hidden className="size-3.5 text-destructive" />{"error" in result ? result.error : ""}</span>}
+          {said ? <span className="font-semibold">{said.title}</span> : <span className="flex items-center gap-1.5 font-medium"><Ban aria-hidden className="size-3.5 text-destructive-text" />{"error" in result ? result.error : ""}</span>}
           {said?.lines.map((text) => <span key={text} className="text-muted-foreground">{text}</span>)}
           {result.ways > 1 ? <span className="flex items-center gap-1.5"><kbd className="rounded border bg-muted px-1 font-mono">F</kbd> Other way</span> : null}
         </div>

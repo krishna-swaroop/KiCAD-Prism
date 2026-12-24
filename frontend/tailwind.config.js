@@ -44,6 +44,7 @@ module.exports = {
                 },
                 destructive: {
                     DEFAULT: 'hsl(var(--destructive))',
+                    text: 'hsl(var(--destructive-text))',
                     foreground: 'hsl(var(--destructive-foreground))',
                 },
                 success: {

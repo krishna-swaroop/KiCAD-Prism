@@ -66,7 +66,7 @@ export function Progress({ rows }: { rows: Measure[] }) {
           <>
             <span className="w-24 shrink-0 truncate text-muted-foreground">{label}</span>
             <span aria-hidden className="h-1 flex-1 overflow-hidden rounded-full bg-foreground/10"><span className={cn("block h-full rounded-full", whole ? "bg-success" : "bg-kind-harness")} style={{ width: `${(100 * Math.min(done, of)) / of}%` }} /></span>
-            <span className="w-14 shrink-0 text-right tabular-nums">{done}<span className="text-muted-foreground">{` / ${of}`}</span></span>
+            <span className="min-w-14 shrink-0 whitespace-nowrap text-right tabular-nums">{done}<span className="text-muted-foreground">{` / ${of}`}</span></span>
             {whole ? <Check aria-label="Done" className="size-3.5 shrink-0 text-success" /> : <span className="size-3.5 shrink-0" />}
           </>
         );

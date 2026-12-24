@@ -25,7 +25,7 @@ use crate::connector::{Connector, Pin};
 use crate::harness::{EndKind, Harness, HarnessEnd, Land, Wire, WireEnd, designator};
 use crate::out::Net;
 use crate::patch::Patch;
-use crate::text::{connected, short};
+use crate::text::{connected, short, spelt};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Marks a point that is on no board, so that no net shows it.
@@ -443,7 +443,7 @@ fn wire_out(
     let own = |end: &WireEnd| {
         let net = work.pin(end)?.net.as_deref();
         net.filter(|n| connected(Some(n)))
-            .map(|n| short(n).to_owned())
+            .map(|n| spelt(short(n)).into_owned())
     };
     // Without a net: what a patch pin carries, so that a signal keeps its name from harness to
     // harness, or else what a bought-in unit calls its pin.

@@ -1,6 +1,7 @@
 //! Text rules shared by the engine, each matching what the Python engine did.
 
 use serde_json::Value;
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use unicode_casefold::UnicodeCaseFold;
 
@@ -33,6 +34,26 @@ pub fn token(text: &str) -> String {
 /// A net name without its sheet path (`/Power/VBUS` → `VBUS`), for comparing across boards.
 pub fn short(net: &str) -> &str {
     net.rsplit('/').next().unwrap_or(net)
+}
+
+/// Net names as a reader knows them: KiCad stores `A/B` as `A{slash}B`, for `/` parts sheets.
+/// For showing only. Nets are matched, on the copper too, by the name as it is stored.
+pub fn spelt(text: &str) -> Cow<'_, str> {
+    const ESCAPES: [(&str, &str); 6] = [
+        ("{slash}", "/"),
+        ("{backslash}", "\\"),
+        ("{space}", " "),
+        ("{lt}", "<"),
+        ("{gt}", ">"),
+        ("{colon}", ":"),
+    ];
+    if !text.contains('{') {
+        return Cow::Borrowed(text);
+    }
+    let shown = ESCAPES
+        .iter()
+        .fold(text.to_owned(), |t, (from, to)| t.replace(from, to));
+    Cow::Owned(shown)
 }
 
 /// A pin is connected when it has a net that is not one of KiCad's `unconnected-…` nets.
@@ -164,5 +185,17 @@ mod tests {
         assert!(!connected(Some("unconnected-(J1-Pad1)")));
         assert!(!connected(None));
         assert_eq!(casefold("Straße"), "strasse");
+    }
+}
+
+#[cfg(test)]
+mod spelling {
+    use super::spelt;
+
+    #[test]
+    fn a_net_reads_as_its_label_was_written() {
+        assert_eq!(spelt("JTAG_TMS{slash}SWDIO"), "JTAG_TMS/SWDIO");
+        assert_eq!(spelt("~{RESET}"), "~{RESET}");
+        assert_eq!(spelt("/IO/CLK"), "/IO/CLK");
     }
 }

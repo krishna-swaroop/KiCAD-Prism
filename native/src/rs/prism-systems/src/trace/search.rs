@@ -4,7 +4,7 @@ use super::graph::{Graph, ItemOn, Level};
 use super::{Start, graph};
 use crate::document::Document;
 use crate::sources::Sources;
-use crate::text::{casefold, natural, short};
+use crate::text::{casefold, natural, short, spelt};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
@@ -69,7 +69,7 @@ fn matches(graph: &Graph, segment: usize, query: &str, asked: &str) -> Option<Ma
     };
     if let Some(net) = &s.net
         // A sheet's name is only meant when the path is given: it is not the net's.
-        && let Some(r) = rank(short(net), query)
+        && let Some(r) = rank(&spelt(short(net)), query)
             .or_else(|| query.contains('/').then(|| rank(net, query)).flatten())
     {
         let start = Start {
@@ -77,7 +77,7 @@ fn matches(graph: &Graph, segment: usize, query: &str, asked: &str) -> Option<Ma
             net: Some(net.clone()),
             ..Start::default()
         };
-        offer(r, short(net).to_owned(), start);
+        offer(r, spelt(short(net)).into_owned(), start);
     }
     for &p in &s.pins {
         let pin = &unit.pins[p];

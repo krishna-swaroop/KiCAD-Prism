@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
-import type { SystemDocument, ViewHarness, ViewWire, WireEnd } from "../api";
+import { spelt, type SystemDocument, type ViewHarness, type ViewWire, type WireEnd } from "../api";
 import { focusSoon } from "../focus";
 import { BoxMark } from "../box-mark";
 import { adds, boxOf } from "../select-box";
@@ -200,7 +200,7 @@ function EndCard({ card, harness, selected, pin, from, moving, faded, canEdit, p
         const [first, second] = others.length ? [`${others.length + 1} wires`, ""] : [place ? placeCode(harness, place) : open ? "Not wired" : "", pinText(cavity ?? "")];
         return (
           <g key={pointKey(point)} data-point={pointKey(point)} className="cursor-crosshair" opacity={from && !ok && !samePoint(from, point) ? 0.35 : 1}>
-            <title>{[pointName(point), known?.net, known?.reserved ? "Reserved" : null].filter(Boolean).join("  ")}</title>
+            <title>{[pointName(point), known?.net && spelt(known.net), known?.reserved ? "Reserved" : null].filter(Boolean).join("  ")}</title>
             <rect x={x - (side < 0 ? 12 : 0)} y={at - ROW / 2} width={CARD + 12} height={ROW} className={picked ? "fill-primary/15" : "fill-transparent hover:fill-accent"} />
             <text x={x + TABLE.pin} y={at + 4} fontSize={11} className="select-none fill-foreground font-mono">{pinText(point.cavity ?? "")}</text>
             <text x={x + TABLE.net} y={at + 4} fontSize={11}
@@ -520,7 +520,7 @@ export function WiringCanvas(props: WiringCanvasProps) {
           )) : null}
           {ghost && camera ? (
             <text x={ghost.at.x + 14 / camera.zoom} y={ghost.at.y - 12 / camera.zoom} fontSize={12 / camera.zoom} pointerEvents="none"
-              className={cn("font-medium", why ? "fill-destructive" : differs ? "fill-warning-text" : "fill-foreground")}>{label}</text>
+              className={cn("font-medium", why ? "fill-destructive-text" : differs ? "fill-warning-text" : "fill-foreground")}>{label}</text>
           ) : null}
         </svg>
       ) : null}

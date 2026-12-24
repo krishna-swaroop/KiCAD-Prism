@@ -599,6 +599,10 @@ export const when = (at: string) => new Date(at).toLocaleString(undefined, { dat
 /** What a problem says. The engine names connections by id; people read M3, L12. */
 export const readable = (f: Pick<ViewFinding, "message">) => f.message.replace(/^([ml]\d+)(?=:)/, (id) => connectionName(id));
 
+/** A net's name as people know it: KiCad stores `A/B` as `A{slash}B`. For showing only, nets are matched as stored. */
+const ESCAPES: Record<string, string> = { slash: "/", backslash: "\\", space: " ", lt: "<", gt: ">", colon: ":" };
+export const spelt = (net: string) => (net.includes("{") ? net.replace(/\{(\w+)\}/g, (all, token: string) => ESCAPES[token] ?? all) : net);
+
 /** A mate or link as people see it: M3, L12. */
 export function connectionName(id: string): string {
   return id.toUpperCase();

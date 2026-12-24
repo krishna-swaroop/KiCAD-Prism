@@ -2,7 +2,7 @@
 
 use super::{Context, node};
 use crate::out::{ConnectionOut, LocalNet, Net};
-use crate::text::{casefold, short};
+use crate::text::{casefold, short, spelt};
 use std::collections::{BTreeMap, HashMap};
 
 /// Union-find over nodes (`occ#net` or `occ/conn/pin`); a set's root is its smallest node.
@@ -159,11 +159,11 @@ fn net(id: String, nodes: &[&str]) -> Net {
     let mut names: Vec<&str> = local.iter().map(|n| short(&n.net)).collect();
     names.sort_unstable();
     names.dedup();
-    let name = (names.len() == 1).then(|| names[0].to_owned());
+    let name = (names.len() == 1).then(|| spelt(names[0]).into_owned());
     let label = match names.len() {
         0 => nodes[0].to_owned(),
-        1 => names[0].to_owned(),
-        _ => names.join(" / "),
+        1 => spelt(names[0]).into_owned(),
+        _ => spelt(&names.join(" / ")).into_owned(),
     };
     Net {
         id,

@@ -62,7 +62,7 @@ export function SearchPalette<T>({ title, placeholder, open, onOpenChange, query
             }} />
         </div>
         <div className="max-h-[60vh] overflow-y-auto p-2" role="listbox" aria-label={title}>
-          {error ? <p className="p-2 text-sm text-destructive">{error}</p> : null}
+          {error ? <p className="p-2 text-sm text-destructive-text">{error}</p> : null}
           {status ? <p className="p-4 text-center text-sm text-muted-foreground">{status}</p> : null}
           {groups.filter((g) => g.rows.length > 0).map(({ key, title: heading, icon: Icon, rows }) => (
             <div key={key} className="py-1">

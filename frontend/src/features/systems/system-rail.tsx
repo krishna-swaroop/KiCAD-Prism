@@ -194,7 +194,7 @@ function BlockPanel({ board, ...props }: RailProps & { board: ViewOccurrence }) 
       <Issues findings={view.findings} about={(item) => item === board.id || item.startsWith(`${board.id}/`)} />
       {used.length + missing.length ? (
         <Section title="In use" count={used.length + missing.length}>
-          {missing.map((m) => <Item key={`${m.id}/${m.conn}`} code={m.conn} onClick={() => onSelect(m.id)} detail={<span className="font-mono">{connectionName(m.id)}</span>}><span className="text-destructive">Missing</span></Item>)}
+          {missing.map((m) => <Item key={`${m.id}/${m.conn}`} code={m.conn} onClick={() => onSelect(m.id)} detail={<span className="font-mono">{connectionName(m.id)}</span>}><span className="text-destructive-text">Missing</span></Item>)}
           {used.map(({ c, on }) => (
             <Item key={c.name} wrap code={c.name} onClick={() => onSelect(connectorKey(board.id, c.name))} detail={<span className="block font-mono">{on.map((x) => <span key={x.id} className="block">{connectionName(x.id)}</span>)}</span>}>
               <span className="text-foreground">{on.map((x) => <span key={x.id} className="block truncate">{endName(document, x.far)}</span>)}</span>

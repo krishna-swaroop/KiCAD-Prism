@@ -11,7 +11,7 @@ use crate::document::Connection;
 use crate::harness::Harness;
 use crate::out::{ConnectionOut, PatchOut, PatchPinOut, Severity, StretchOut};
 use crate::patch::{Half, Patch, PatchKind, PatchPin, Stretch};
-use crate::text::{connected, short, token};
+use crate::text::{connected, short, spelt, token};
 use std::collections::{BTreeSet, HashMap};
 
 /// What a link pin joins, by what `of` says of a pin: its `a` side's, then its `b` side's.
@@ -37,7 +37,7 @@ fn nets(
 ) -> [Option<String>; 2] {
     sides(cx, links, on, |pin| {
         let net = pin.net.as_deref().filter(|n| connected(Some(n)))?;
-        Some(short(net).to_owned())
+        Some(spelt(short(net)).into_owned())
     })
 }
 

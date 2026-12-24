@@ -60,7 +60,7 @@ export function AssemblyDialog(props: Props) {
         </DialogHeader>
         {found && !reading ? (newer ? <Review key={found.key} {...props} file={found} onBusy={setBusy} /> : <Parts key={found.key} {...props} file={found} onBusy={setBusy} />) : (
           <div className="flex flex-1 items-center justify-center rounded-md border border-dashed text-sm text-muted-foreground">
-            {error ? <span className="text-destructive">{error.message}</span> : reading || file ? <Loader2 className="size-5 animate-spin" aria-label="Loading" /> : "No file"}
+            {error ? <span className="text-destructive-text">{error.message}</span> : reading || file ? <Loader2 className="size-5 animate-spin" aria-label="Loading" /> : "No file"}
           </div>
         )}
       </DialogContent>

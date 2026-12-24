@@ -77,7 +77,7 @@ export function Head({ type, name, of, mark, note, action, onDelete, deleteLabel
       <div className="-mr-1.5 flex shrink-0 items-center gap-0.5">
         {action}
         {onDelete ? (
-          <Button size="icon-sm" variant="ghost" className="text-muted-foreground hover:text-destructive" title={deleteLabel} aria-label={deleteLabel} onClick={onDelete}><Trash2 /></Button>
+          <Button size="icon-sm" variant="ghost" className="text-muted-foreground hover:text-destructive-text" title={deleteLabel} aria-label={deleteLabel} onClick={onDelete}><Trash2 /></Button>
         ) : null}
         {onTakeOut ? <Button size="xs" variant="outline" title="Take out of harness" onClick={onTakeOut}>Take out</Button> : null}
       </div>
@@ -105,7 +105,7 @@ export function Issues({ findings, about, skip = [] }: { findings: readonly View
           const Icon = f.severity === "error" ? CircleAlert : TriangleAlert;
           return (
             <li key={f.key} className="flex gap-2 leading-4">
-              <Icon aria-label={f.severity} className={cn("mt-px size-3.5 shrink-0", f.severity === "error" ? "text-destructive" : "text-warning-text")} />
+              <Icon aria-label={f.severity} className={cn("mt-px size-3.5 shrink-0", f.severity === "error" ? "text-destructive-text" : "text-warning-text")} />
               <span className="min-w-0 [overflow-wrap:anywhere]" title={f.message}>{shortly(f)}</span>
             </li>
           );

@@ -291,7 +291,7 @@ impl Graph {
     pub fn called(&self, segment: usize) -> Vec<String> {
         let s = &self.segments[segment];
         if let Some(net) = &s.net {
-            return vec![short(net).to_owned()];
+            return vec![crate::text::spelt(short(net)).into_owned()];
         }
         let unit = &self.units[s.unit];
         if unit.kind != "device" {

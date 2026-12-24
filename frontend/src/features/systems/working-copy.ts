@@ -570,6 +570,8 @@ export class WorkingCopy {
 }
 
 function messageOf(error: unknown): string {
+  // What the browser throws when nothing answers, and each browser words it its own way.
+  if (error instanceof TypeError) return "no connection";
   return error instanceof Error ? error.message : String(error);
 }
 

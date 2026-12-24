@@ -132,7 +132,7 @@ impl<'a> Findings<'a> {
             key,
             code,
             severity,
-            message,
+            message: crate::text::spelt(&message).into_owned(),
             items,
             action,
             accepted,

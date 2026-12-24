@@ -139,7 +139,7 @@ function NewSystemDialog({ folderById, open, onOpenChange }: { folderById: Reado
               </SelectContent>
             </Select>
           ) : null}
-          {failure ? <p className="text-sm text-destructive">{failure}</p> : null}
+          {failure ? <p className="text-sm text-destructive-text">{failure}</p> : null}
           <DialogFooter>
             <Button type="submit" disabled={busy || !name.trim()}>Create</Button>
           </DialogFooter>

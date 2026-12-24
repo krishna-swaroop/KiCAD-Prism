@@ -387,21 +387,21 @@ export function SystemPage({ user }: { user: User | null }) {
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
           <Button variant="outline" size="sm" title={FIND_KEYS} onClick={() => setFinding(true)}><Search /> <span className="max-[1000px]:sr-only">Find</span></Button>
           {error ? (
-            <span role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
+            <span role="alert" className="flex items-center gap-1.5 text-xs text-destructive-text">
               <span className="max-w-96 truncate" title={error.message}>{error.message}</span>
               <Button size="xs" variant="outline" onClick={() => void reread()}>Retry</Button>
             </span>
           ) : view.status === "pending" ? <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" /> Reading boards</span> : null}
           {failure ? (
-            <span role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
+            <span role="alert" className="flex items-center gap-1.5 text-xs text-destructive-text">
               <span className="max-w-96 truncate" title={failure.message}>{`Not saved${waiting > 1 ? ` (${waiting})` : ""}: ${failure.message}`}</span>
-              <Button size="xs" variant="outline" onClick={copy.retry}>{failure.clash ? "Keep mine" : "Retry"}</Button>
-              <Button size="xs" variant="ghost" onClick={copy.discard}>{failure.clash ? "Keep theirs" : "Discard"}</Button>
+              <Button size="xs" variant="outline" className="text-foreground" onClick={copy.retry}>{failure.clash ? "Keep mine" : "Retry"}</Button>
+              <Button size="xs" variant="ghost" className="text-foreground" onClick={copy.discard}>{failure.clash ? "Keep theirs" : "Discard"}</Button>
             </span>
           ) : behind ? (
-            <span role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
+            <span role="alert" className="flex items-center gap-1.5 text-xs text-destructive-text">
               Out of date
-              <Button size="xs" variant="outline" onClick={() => void readAgain()}>Retry</Button>
+              <Button size="xs" variant="outline" className="text-foreground" onClick={() => void readAgain()}>Retry</Button>
             </span>
           ) : canEdit ? <span className="text-xs text-muted-foreground">{saving ? "Saving…" : "Saved"}</span> : <Badge variant="outline">View only</Badge>}
           {canEdit ? (

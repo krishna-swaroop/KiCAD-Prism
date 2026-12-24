@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-import { connectionName, connectorKey, type SystemDocument, type SystemTrace, type TracePin, type TraceStop } from "./api";
+import { connectionName, connectorKey, spelt, type SystemDocument, type SystemTrace, type TracePin, type TraceStop } from "./api";
 import { Fact, Head, Section } from "./rail-parts";
 import { boardUrl, itemName, traceRows, type TraceRequest, type TraceRow } from "./trace";
 
@@ -75,7 +75,7 @@ function SegmentView({ row, known, request, onSelect, onTrace }: {
   ].join(" · ") || null;
   const [sch, pcb] = [boardUrl(segment, "sch", landing), boardUrl(segment, "pcb", landing)];
   const differs = segment.pins.filter((p) => p.schematicNet);
-  const net = segment.net ?? ([...new Set(segment.pins.flatMap((p) => (p.name && p.name !== p.number ? [p.name] : [])))].join(", ") || (segment.source.projectId ? "No net" : "No name"));
+  const net = (segment.net && spelt(segment.net)) ?? ([...new Set(segment.pins.flatMap((p) => (p.name && p.name !== p.number ? [p.name] : [])))].join(", ") || (segment.source.projectId ? "No net" : "No name"));
   return (
     <li className="relative pb-3 pr-4 text-xs" style={{ paddingLeft: x + 20 }}>
       <span aria-hidden>
@@ -144,7 +144,7 @@ function SegmentView({ row, known, request, onSelect, onTrace }: {
       {segment.series.filter((s) => s.segment === null).map((s) => (
         <div key={s.id} className="mt-1 flex items-center justify-between gap-2">
           <span className="min-w-0 font-mono text-muted-foreground [overflow-wrap:anywhere]" title={s.value ?? undefined}>
-            {`${s.harness ? `${s.harness} ` : ""}${s.ref}${s.dnp ? " DNP" : ""}${s.net ? ` → ${s.net}` : ""}`}
+            {`${s.harness ? `${s.harness} ` : ""}${s.ref}${s.dnp ? " DNP" : ""}${s.net ? ` → ${spelt(s.net)}` : ""}`}
           </span>
           <Button size="xs" variant="outline" onClick={() => onTrace({ ...request, through: [...request.through, s.id] })}>Continue</Button>
         </div>
@@ -170,7 +170,7 @@ export function TracePanel({ request, patches, trace, error, onSelect, onTrace, 
   const pins = trace?.segments.reduce((n, s) => n + s.pins.length, 0) ?? 0;
   return (
     <section aria-label="Trace">
-      <Head type="net" name={names[0] ?? start.net ?? item ?? `${start.conn}.${start.pin}`}
+      <Head type="net" name={names[0] ?? (start.net && spelt(start.net)) ?? item ?? `${start.conn}.${start.pin}`}
         note={trace ? `${boards} ${boards === 1 ? "board" : "boards"}, ${pins} ${pins === 1 ? "pin" : "pins"}` : undefined}
         action={<Button variant="ghost" size="icon-sm" title="Close (Esc)" aria-label="Close trace" onClick={onClose}><X /></Button>} />
       {names.length > 1 || (item && names.length) ? (
@@ -179,7 +179,7 @@ export function TracePanel({ request, patches, trace, error, onSelect, onTrace, 
           {names.length > 1 ? <Fact label="Also called"><span className="font-mono [overflow-wrap:anywhere]">{names.slice(1).join(", ")}</span></Fact> : null}
         </Section>
       ) : null}
-      {error ? <p role="alert" className="p-3 text-xs text-destructive">{error}</p> : null}
+      {error ? <p role="alert" className="p-3 text-xs text-destructive-text">{error}</p> : null}
       {!trace && !error ? <div className="p-3"><Loader2 className="size-4 animate-spin text-muted-foreground" aria-label="Tracing" /></div> : null}
       {trace?.status === "pending" ? <p className="flex items-center gap-1.5 px-4 pt-3 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" /> Reading boards</p> : null}
       <ol aria-label="Boards" className="pb-2 pt-3">
