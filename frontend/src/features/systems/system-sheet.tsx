@@ -122,7 +122,7 @@ export function SystemSheet(props: SystemSheetProps) {
   const document = useMemo(() => (dragged
     ? { ...stored, layout: { ...stored.layout, ...Object.fromEntries(Object.entries(dragged.to).map(([id, at]) => [id, { ...stored.layout?.[id], ...at }])) } }
     : stored), [stored, dragged]);
-  const geometry = useMemo(() => dragged?.geometry ?? sheetGeometry(document, view, dragged ? { preview: true } : undefined), [document, view, dragged]);
+  const geometry = useMemo(() => dragged?.geometry ?? sheetGeometry(document, view), [document, view, dragged]);
 
   // Fit when asked, and once when the boards' connectors first arrive; never because a block moved.
   const loaded = view.status === "ready" || view.occurrences.some((o) => o.connectors.length > 0);

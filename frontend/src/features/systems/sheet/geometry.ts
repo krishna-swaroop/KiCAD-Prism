@@ -280,7 +280,7 @@ function labels(document: SystemDocument, pins: Map<string, SheetPin>, branches:
   return out;
 }
 
-export function sheetGeometry(document: SystemDocument, view: SystemView | undefined, options: { preview?: boolean } = {}): SheetGeometry {
+export function sheetGeometry(document: SystemDocument, view: SystemView | undefined): SheetGeometry {
   const patched = patchedLinks(document);
   const occurrences = view?.occurrences ?? (document.occurrences ?? []).map((o) => ({ ...o, status: "pending", connectors: [] }));
   const connections = view?.connections ?? [];
@@ -337,13 +337,9 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     ...connections.map((c) => ({ kind: "wire" as const, c, a: portOf(c.a), b: portOf(c.b) })),
     ...(view?.suggestions ?? []).map((c) => ({ kind: "ghost" as const, c, a: pins.get(connectorKey(c.a.occ, c.a.conn)), b: pins.get(connectorKey(c.b.occ, c.b.conn)) })),
   ].filter((p): p is typeof p & { a: Port; b: Port } => p.a != null && p.b != null);
-  const routes = options.preview
-    ? placed.map((p) => ({ points: route(p.a, p.b), blocked: false, held: false }))
-    : routeAll(placed.map((p) => [p.a, p.b]), walls, placed.map((p) => (p.kind === "wire" ? document.layout?.[p.c.id]?.route : undefined)))
-      .map((found, i) => found ?? { points: route(placed[i].a, placed[i].b), blocked: true, held: false });
-  const marks = options.preview
-    ? routes.map((r) => r.points[Math.floor(r.points.length / 2)] ?? r.points[0])
-    : marksOf(routes.map((r) => r.points));
+  const routes = routeAll(placed.map((p) => [p.a, p.b]), walls, placed.map((p) => (p.kind === "wire" ? document.layout?.[p.c.id]?.route : undefined)))
+    .map((found, i) => found ?? { points: route(placed[i].a, placed[i].b), blocked: true, held: false });
+  const marks = marksOf(routes.map((r) => r.points));
 
   const wires: SheetWire[] = [];
   const ghosts: SheetGhost[] = [];

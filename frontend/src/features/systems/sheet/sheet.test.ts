@@ -60,6 +60,19 @@ describe("sheetGeometry", () => {
     const after = sides([], [{ ...first, connectors: [added, ...first.connectors] }, ...rest]);
     expect(after).toEqual({ ...sides([]), BOOT1: "right" });
   });
+
+  it("keeps parallel links separated without overlapping segments", () => {
+    const document = doc([
+      { id: "l1", kind: "link", a: { occ: "a", conn: "J1" }, b: { occ: "b", conn: "J1" } },
+      { id: "l2", kind: "link", a: { occ: "a", conn: "J2" }, b: { occ: "b", conn: "J2" } },
+      { id: "l3", kind: "link", a: { occ: "a", conn: "J3" }, b: { occ: "b", conn: "J3" } },
+    ]);
+    const shifted = { ...document, layout: { a: { x: 0, y: 0 }, b: { x: 101.6, y: 20.32 } } } as unknown as SystemDocument;
+    const view = fitView({ occurrences, connections: [], suggestions: [], subportSuggestions: [] } as unknown as SystemView, shifted);
+    const wires = sheetGeometry(shifted, view).wires.map((w) => w.points);
+    expect(wires).toHaveLength(3);
+    expect(meetings(wires)).toEqual([]);
+  });
 });
 
 /** Pairs of wires that share a line, or where one turns on the other. */

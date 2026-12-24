@@ -21,9 +21,14 @@ export function useScene(systemId: string, record: SystemRecord | null, open: bo
   const sceneEtag = contentEtag ?? record?.etag ?? null;
   const pollEtag = open ? sceneEtag : null;
   const document: SystemDocument | undefined = record?.document;
-  // Keep scene data retained across tab switches so returning to 3D shows immediately.
-  const read = useServerState(sceneEtag ? ["systems", "scene", systemId, sceneEtag] : null, (signal) => readScene(systemId, signal), { keepPrevious: true, retainMs: 60_000 });
-  useRetry(read.data, read.refresh);
+  // Never fetch /scene while 3D is closed (calling /scene queues missing board builds);
+  // keep the last loaded scene for this system in local state across tab switches.
+  const read = useServerState(pollEtag ? ["systems", "scene", systemId, pollEtag] : null, (signal) => readScene(systemId, signal), { keepPrevious: true, retainMs: 60_000 });
+  useRetry(open ? read.data : undefined, read.refresh);
+  const [kept, setKept] = useState<{ systemId: string; scene: SystemScene } | null>(null);
+  if (read.data && (kept?.systemId !== systemId || kept.scene !== read.data)) {
+    setKept({ systemId, scene: read.data });
+  }
   const [live, setLive] = useState(false);
   const link = useServerState(pollEtag ? ["systems", "cad", systemId] : null, (signal) => readCad(systemId, signal), {
     keepPrevious: true, pollMs: live ? 100 : 4000, whileVisible: true,
@@ -39,7 +44,7 @@ export function useScene(systemId: string, record: SystemRecord | null, open: bo
     Promise.all((JSON.parse(drawn) as [string, string][]).map(async ([id]) => [id, await readHarnessCad(systemId, id, signal)] as const)), { keepPrevious: true });
   const shaping = useMemo(() => new Map(drawn === "[]" ? [] : paths.data), [drawn, paths.data]);
 
-  const scene = read.data;
+  const scene = read.data ?? (kept?.systemId === systemId ? kept.scene : undefined);
   const own = useMemo(() => (scene && document ? ownPoses(scene, document) : new Map<string, Pose>()), [scene, document]);
   const [settled, setSettled] = useState<Settled | null>(null);
   if (scene && cad?.caughtUp === scene.etag && scene.etag === record?.etag && settled?.etag !== scene.etag) setSettled({ etag: scene.etag, poses: own });
