@@ -35,7 +35,7 @@ The **Import Center** and validation runs are not available to viewers.
 The tabs along the top are:
 
 - **Catalog**: search and filter every component, and open one.
-- **Devices**: bought-out units such as radios and reaction wheels. Shown while the
+- **Devices**: bought-out units such as power supplies and motors. Shown while the
   System Builder is on.
 - **Bulk Edit**: edit metadata for many components in a spreadsheet.
 - **Import Center**: bring components in from KiCad libraries or projects.
@@ -100,7 +100,7 @@ number or SAP code. A 3D model keeps the source's alignment. It starts in
 
 ## Add a bought-out device
 
-A device is a unit you buy whole, such as a radio or a reaction wheel. It has no
+A device is a unit you buy whole, such as a power supply or a motor. It has no
 symbol or footprint. Its maker's interface control document (ICD) says which
 connectors it has, and a system in the System Builder uses that to wire it.
 

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Database, DownloadCloud, PackageCheck, Satellite, Table2, type LucideIcon } from "lucide-react";
+import { Cpu, Database, DownloadCloud, PackageCheck, Table2, type LucideIcon } from "lucide-react";
 
 import { StudioTabsList, StudioTabsTrigger } from "@/components/ui/studio-tabs";
 import { Tabs } from "@/components/ui/tabs";
@@ -30,7 +30,7 @@ const MOVED_TO_SUPPLY: Readonly<Record<string, string>> = { ending: "dashboard",
 
 const VIEW_ICONS: Record<LibraryView, LucideIcon> = {
   catalog: Database,
-  devices: Satellite,
+  devices: Cpu,
   "bulk-edit": Table2,
   imports: DownloadCloud,
   releases: PackageCheck,

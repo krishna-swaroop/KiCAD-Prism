@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { CircleAlert, FilterX, Loader2, Plus, RefreshCw, Satellite, Search, X } from "lucide-react";
+import { CircleAlert, Cpu, FilterX, Loader2, Plus, RefreshCw, Search, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -56,7 +56,7 @@ function NewDeviceDialog({ onOpenChange, onCreated }: { onOpenChange: (open: boo
         <form id="new-device" className="grid gap-4 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); if (ready && !busy) void create(); }}>
           {field("manufacturer", "Manufacturer *", "")}
           {field("mpn", "Part number *", "")}
-          {field("name", "Name", "Reaction wheel")}
+          {field("name", "Name", "Power supply")}
           {field("datasheet_url", "ICD link", "https://…")}
           <div className="space-y-2 sm:col-span-2">
             <Label htmlFor="device-description">Description *</Label>
@@ -136,7 +136,7 @@ export function LibraryDevicesWorkspace({ user, onOpenDevice }: { user: User | n
           <div className="flex min-h-64 flex-1 items-center justify-center text-muted-foreground" aria-label="Loading"><Loader2 className="h-4 w-4 animate-spin" /></div>
         ) : !devices.length ? (
           <div className="flex min-h-64 flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
-            <Satellite className="size-6" aria-hidden />
+            <Cpu className="size-6" aria-hidden />
             {filtered ? "No matches" : "No devices"}
             {filtered ? <Button size="sm" variant="outline" onClick={() => { setTyped(""); update({ deviceQ: null, deviceWorkflow: null, devicePage: null }); }}><FilterX className="h-3.5 w-3.5" /> Clear filters</Button> : null}
           </div>

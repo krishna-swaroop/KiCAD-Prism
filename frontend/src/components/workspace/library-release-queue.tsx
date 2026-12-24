@@ -3,8 +3,9 @@ import { useSearchParams } from "react-router-dom";
 import {
   CircleAlert,
   ClipboardCheck,
+  Cpu,
   Loader2,
-  PackageCheck, Satellite,
+  PackageCheck,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -62,7 +63,7 @@ function ReadinessBadge({ component }: { component: CatalogComponent }) {
   if (component.kind === "device") {
     const connectors = connectorsOf(component);
     return connectors.length && connectors.every((c) => c.pins.length)
-      ? <Badge variant="success" className="max-w-full"><Satellite className="h-3 w-3 shrink-0" /><span className="truncate">Device</span></Badge>
+      ? <Badge variant="success" className="max-w-full"><Cpu className="h-3 w-3 shrink-0" /><span className="truncate">Device</span></Badge>
       : <Badge variant="destructive" className="max-w-full" title={connectors.length ? "A connector has no pins" : "No connectors"}><CircleAlert className="h-3 w-3 shrink-0" /><span className="truncate">Blocked</span></Badge>;
   }
   if (component.missing_assets.length) {

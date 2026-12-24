@@ -1,6 +1,6 @@
 """The mechanical team's CAD assembly: the STEP file, its parts, and the models cut from it.
 
-``prism-kicad system --step`` reads the file. A satellite's is hundreds of megabytes
+``prism-kicad system --step`` reads the file. A large product's is hundreds of megabytes
 and thousands of parts, so its list is kept, and a part gets a model only when
 someone takes it. Parts that are alike are cut into the same bytes, so they share one.
 """
