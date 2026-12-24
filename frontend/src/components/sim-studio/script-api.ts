@@ -8,7 +8,10 @@ import {
 import type { Candidates } from "./dc-drop/candidates";
 import { boardIndex, candidatesFor, createSetup, loadTree, saveTree, type StudioTab } from "./dc-drop/power-tree-session";
 import { withSetting } from "./dc-drop/settings";
+import { withFact } from "./dc-drop/tree-facts";
 import type { BoardIndex } from "./dc-drop/board-index";
+import { readSignoff, runAll } from "./signoff/signoff-api";
+import type { RunAllResult, SignoffReport } from "./signoff/signoff-model";
 import type { PiAcSummary, PiFinding, PiResult } from "./pi/pi-result";
 import { CHILD_RUN_EVENT } from "./pi/use-pi-run";
 import type {
@@ -16,7 +19,9 @@ import type {
     JsonPatchOperation,
     Load,
     Probe,
+    Provenance,
     Rail,
+    SetupReadiness,
     SetupRecord,
     SetupRecordSummary,
     SetupReport,
@@ -35,7 +40,14 @@ import type {
  *   const s = await prismSimStudio.newSetup("Max load", { seed: "inferred" });
  *   const { elements } = await prismSimStudio.tree(s.setup_id);
  *   await prismSimStudio.updateElement(s.setup_id, "load:u1-0v9", { values: { current_a: 3 } });
- *   await prismSimStudio.updateElement(s.setup_id, "converter:u3-3v3", { values: { efficiency: 0.9 } });
+ *   await prismSimStudio.updateElement(s.setup_id, "converter:u3-3v3", { values: { efficiency: 0.9, switching_hz: 5e5 }, source: "datasheet" });
+ *   await prismSimStudio.setFact(s.setup_id, "converters/u3-3v3/efficiency",      // or a curve, one per input voltage
+ *     [{ input_v: 12, points: [{ output_a: 0.1, efficiency: 0.85 }, { output_a: 3, efficiency: 0.9 }] }], { source: "datasheet" });
+ *   const { missing } = await prismSimStudio.readiness(s.setup_id);   // every fact the questions still need
+ *   await prismSimStudio.setFact(s.setup_id, "loads/u1-0v9/step", { amplitude_a: 2, rise_time_s: 1e-8 });
+ *   await prismSimStudio.setFact(s.setup_id, "part_facts/main:U1/max_junction_c", 105, { source: "datasheet", note: "p. 7" });
+ *   await prismSimStudio.runAll(s.setup_id);                         // everything ready without a current result
+ *   const { state, rows, findings } = await prismSimStudio.signoff(s.setup_id);
  *   await prismSimStudio.validate(s.setup_id);
  *   await prismSimStudio.preflight(s.setup_id);
  *   await prismSimStudio.submit(s.setup_id);
@@ -59,6 +71,21 @@ export interface SimStudioScriptApi {
     remove(setupId: string): Promise<void>;
     validate(setupId: string): Promise<SetupReport>;
     preflight(setupId: string): Promise<SetupReport>;
+    /**
+     * Per question (DC drop, impedance, decoupling, droop, thermal, converter layout, sign-off), whether the power tree answers it,
+     * and each missing fact: what it is, why, and the JSON Patch that enters it once its nulls are filled in.
+     */
+    readiness(setupId: string): Promise<SetupReadiness>;
+    /** Per rail, part and question whether it passes, from the latest run of each analysis, with every finding and assumed value. */
+    signoff(setupId: string): Promise<SignoffReport>;
+    /** Queue every analysis that is ready and has no current result; `skipped` says what blocks the others. */
+    runAll(setupId: string): Promise<RunAllResult>;
+    /**
+     * Set one fact by its key, with where it came from (`user` when left out): `rails/3v3/limits/ripple_pct`,
+     * `loads/u7/step`, `part_facts/main:U5/dissipation_w`, `limits/board_c`, `thermal_environment`, `library`.
+     * `undefined` removes it. Part models are set with `patch` on `/components`.
+     */
+    setFact(setupId: string, key: string, value: unknown, provenance?: Provenance): Promise<SetupRecord>;
     addRail(setupId: string, rail: Rail): Promise<SetupRecord>;
     addTerminal(setupId: string, terminal: Terminal): Promise<SetupRecord>;
     addSource(setupId: string, source: Source): Promise<SetupRecord>;
@@ -104,7 +131,7 @@ export interface SimStudioScriptApi {
     /** Show a finished run's result in the Studio. */
     view(runId: string): void;
 
-    // Impedance and plane noise (pi-ac)
+    // Impedance (pi-ac)
     /** Rebuild the per-rail impedance checks (`z-<rail>`) from the power tree; keeps targets, probes and settings. */
     refreshImpedance(setupId: string): Promise<SetupRecord>;
     /** A pi-ac run's summary: extraction, each load's worst margin and verdict, parts, modes, couplings and findings. */
@@ -186,7 +213,7 @@ export function createSimStudioScriptApi(projectId: string, hooks: Hooks): SimSt
         catalog: api.readCatalog,
         list: () => api.listSetups(projectId),
         draft: async (name, options = {}) =>
-            changed(await api.draftSetup(projectId, options.kind ?? "dc-drop", name, options.commit ?? commit)),
+            changed(await api.draftSetup(projectId, options.kind ?? "dc-drop", name, { commit: options.commit ?? commit })),
         read: (setupId) => api.readSetup(projectId, setupId),
         patch,
         replace: async (setupId, setup) => {
@@ -200,6 +227,19 @@ export function createSimStudioScriptApi(projectId: string, hooks: Hooks): SimSt
         },
         validate: (setupId) => api.checkSetup(projectId, setupId, "validate"),
         preflight: (setupId) => api.checkSetup(projectId, setupId, "preflight"),
+        readiness: (setupId) => api.readReadiness(projectId, setupId),
+        signoff: (setupId) => readSignoff(projectId, setupId),
+        runAll: async (setupId) => {
+            const current = await api.readSetup(projectId, setupId);
+            const result = await runAll(projectId, setupId, current.etag);
+            hooks.onChange(setupId);
+            return result;
+        },
+        setFact: async (setupId, key, value, provenance) => {
+            if (key.startsWith("components/")) throw new Error("A part's model is set with patch() on /components.");
+            const current = await api.readSetup(projectId, setupId);
+            return changed(await api.replaceSetup(projectId, setupId, current.etag, withFact(current.setup, key, value, provenance)));
+        },
         addRail: append("rails"),
         addTerminal: append("terminals"),
         addSource: append("sources"),
@@ -236,10 +276,7 @@ export function createSimStudioScriptApi(projectId: string, hooks: Hooks): SimSt
         applyInferred: async (setupId, mode = "add") => {
             const record = await api.readSetup(projectId, setupId);
             const inferred = await api.readPowerTree(projectId, commitOf(record));
-            return (await editTree(setupId, (state) => {
-                const merged = mergeInferred(state, inferred, mode);
-                return mode === "replace" ? autoArrange(merged) : merged;
-            })).record;
+            return (await editTree(setupId, (state) => mergeInferred(state, inferred, mode))).record;
         },
         tree: async (setupId) => {
             const current = await loadTree(projectId, setupId);

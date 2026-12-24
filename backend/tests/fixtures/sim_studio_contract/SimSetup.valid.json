@@ -123,10 +123,44 @@
       "settings": {
         "mesh": {
           "max_element_um": 250,
-          "refine_near_vias": true
+          "refine_near_vias": true,
+          "accuracy_level": 2,
+          "adaptive": false
         },
         "vias": {
-          "plating_um": 25
+          "plating_um": 25,
+          "classes": [
+            {
+              "id": "filled-microvia",
+              "match": {
+                "spans": [
+                  "blind"
+                ],
+                "max_layers": 2,
+                "filled": true
+              },
+              "fill": {
+                "kind": "conductive",
+                "conductivity_s_per_m": 58000000.0
+              }
+            },
+            {
+              "id": "through",
+              "match": {
+                "sources": [
+                  "via"
+                ],
+                "spans": [
+                  "through"
+                ],
+                "min_drill_um": 200
+              },
+              "plating_um": 20,
+              "fill": {
+                "kind": "non-conductive"
+              }
+            }
+          ]
         },
         "linear_solver": {
           "method": "direct"
@@ -142,6 +176,10 @@
           "dc-drop-ref": {
             "debug_mesh": true
           }
+        },
+        "terminals": {
+          "contact": "ideal-pad",
+          "source_pin_resistance_ohm": 1e-06
         }
       }
     }

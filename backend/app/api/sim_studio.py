@@ -9,19 +9,26 @@ designer. Writes are guarded with ``If-Match: "simsetup:<id>:<revision>"``.
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Callable, TypeVar
+from typing import Annotated, Any, Callable, TypeVar
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse
+from pydantic import Field
 
 from app.api._helpers import get_project_for_role_or_404
 from app.core import errors, preconditions
 from app.core.config import settings
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
 from app.sim_studio.models import DraftSetupRequest, FieldRunRequest, SubmitSetupRequest, WhatIfRequest
-from app.sim_studio import model_files, runs
+from app.sim_studio import fact_guide, model_files, runs
+from app.sim_studio.fact_edit import FactEntry
+from app.sim_studio.fact_guide import GuideTopic
+from app.sim_studio.model_base import Strict
+from app.sim_studio.readiness import SetupReadiness, TreeUpdate
 from app.sim_studio.service import cached_engine_descriptors, sim_studio
+from app.sim_studio.signoff_models import RunAllResult, SignoffComparison, SignoffReport, SignoffRevision
 from app.sim_studio.store import ETAG_KIND
+from app.sim_studio.tree_edit import TreeChange
 
 T = TypeVar("T")
 
@@ -64,6 +71,11 @@ def read_catalog(user: AuthenticatedUser = Depends(require_viewer)) -> dict[str,
 @router.get("/sim/a0/engines")
 async def list_engines(user: AuthenticatedUser = Depends(require_viewer)) -> list[dict[str, Any]]:
     return await _run(lambda: cached_engine_descriptors(runs.engine_descriptors))
+
+
+@router.get("/sim/a0/facts", response_model=list[GuideTopic], summary="Every fact a power tree can hold, with its unit and form")
+def read_fact_guide(user: AuthenticatedUser = Depends(require_viewer)) -> list[GuideTopic]:
+    return list(fact_guide.GUIDE)
 
 
 @router.get(SETUPS)
@@ -146,9 +158,9 @@ async def replace_setup(
     document: Any = Body(...), user: AuthenticatedUser = Depends(require_designer),
 ) -> dict[str, Any]:
     def _replace() -> dict[str, Any]:
-        get_project_for_role_or_404(project_id, user.role)
+        project = get_project_for_role_or_404(project_id, user.role)
         expected = _expected(request, setup_id)
-        return sim_studio.replace(project_id, setup_id, expected, document)
+        return sim_studio.replace(project, setup_id, expected, document)
 
     return _with_etag(await _run(_replace), response)
 
@@ -161,11 +173,57 @@ async def patch_setup(
     """RFC 6902 JSON Patch on the setup document (``application/json-patch+json`` or JSON)."""
 
     def _patch() -> dict[str, Any]:
-        get_project_for_role_or_404(project_id, user.role)
+        project = get_project_for_role_or_404(project_id, user.role)
         expected = _expected(request, setup_id)
-        return sim_studio.patch(project_id, setup_id, expected, operations)
+        return sim_studio.patch(project, setup_id, expected, operations)
 
     return _with_etag(await _run(_patch), response)
+
+
+class TreeEdits(Strict):
+    changes: Annotated[list[TreeChange], Field(min_length=1, max_length=500)]
+
+
+class FactEntries(Strict):
+    facts: Annotated[list[FactEntry], Field(min_length=1, max_length=500)]
+
+
+class WhatIfFacts(WhatIfRequest):
+    facts: Annotated[list[FactEntry], Field(max_length=500)] = Field(default_factory=list)
+
+
+def _expected_if_given(request: Request, setup_id: str) -> int | None:
+    """These edits name what they change, so they may go without If-Match."""
+
+    return _expected(request, setup_id) if request.headers.get("if-match") else None
+
+
+@router.post(SETUP + "/elements", response_model=TreeUpdate, summary="Add, change and remove elements of the power tree")
+async def edit_elements(
+    project_id: str, setup_id: str, body: TreeEdits, request: Request, user: AuthenticatedUser = Depends(require_designer),
+) -> TreeUpdate:
+    """By part and net: Prism finds the pads. The changes apply in order, all or none."""
+
+    def _edit() -> TreeUpdate:
+        project = get_project_for_role_or_404(project_id, user.role)
+        return sim_studio.edit_tree(project, setup_id, _expected_if_given(request, setup_id), body.changes)
+
+    with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
+        return await _run(_edit)
+
+
+@router.post(SETUP + "/facts", response_model=TreeUpdate, summary="Enter facts of the power tree by key")
+async def enter_facts(
+    project_id: str, setup_id: str, body: FactEntries, request: Request, user: AuthenticatedUser = Depends(require_designer),
+) -> TreeUpdate:
+    """Each with where it came from; all of them or none. ``/sim/a0/facts`` says what every key takes."""
+
+    def _enter() -> TreeUpdate:
+        project = get_project_for_role_or_404(project_id, user.role)
+        return sim_studio.enter_facts(project, setup_id, _expected_if_given(request, setup_id), body.facts)
+
+    with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
+        return await _run(_enter)
 
 
 @router.delete(SETUP, status_code=204)
@@ -204,6 +262,80 @@ async def preflight_setup(
     return await _check(project_id, setup_id, "preflight", user)
 
 
+@router.get(SETUP + "/readiness", response_model=SetupReadiness, summary="What the power tree can answer, and what it lacks")
+async def read_readiness(
+    project_id: str, setup_id: str, user: AuthenticatedUser = Depends(require_viewer),
+) -> SetupReadiness:
+    """Per question, rail and part: whether it can be answered, and each missing fact with the patch that enters it."""
+
+    def _read() -> SetupReadiness:
+        project = get_project_for_role_or_404(project_id, user.role)
+        return sim_studio.readiness(project, setup_id)
+
+    with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
+        return await _run(_read)
+
+
+@router.get(SETUP + "/signoff", response_model=SignoffReport, summary="Whether every rail and part passes every check")
+async def read_signoff(
+    project_id: str, setup_id: str, user: AuthenticatedUser = Depends(require_viewer),
+) -> SignoffReport:
+    """The verdict of each question per rail and part from the latest runs, all findings ranked, and the assumptions."""
+
+    def _read() -> SignoffReport:
+        project = get_project_for_role_or_404(project_id, user.role)
+        return sim_studio.signoff.report(project, setup_id)
+
+    with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
+        return await _run(_read)
+
+
+@router.get(SETUP + "/signoff/revisions", response_model=list[SignoffRevision], summary="Results the sign-off can be compared with")
+async def list_signoff_revisions(
+    project_id: str, setup_id: str, user: AuthenticatedUser = Depends(require_viewer),
+) -> list[SignoffRevision]:
+    """The project's setups and the commits they have results for, newest first."""
+
+    def _read() -> list[SignoffRevision]:
+        get_project_for_role_or_404(project_id, user.role)
+        return sim_studio.signoff.revisions(project_id, setup_id)
+
+    return await _run(_read)
+
+
+@router.get(SETUP + "/signoff/compare", response_model=SignoffComparison, summary="Margins and findings against another revision")
+async def compare_signoff(
+    project_id: str, setup_id: str,
+    base_setup: str | None = Query(default=None, description="Another setup of the same board; its latest results."),
+    base_commit: str | None = Query(default=None, pattern=r"^[0-9a-f]{40}$", description="The base's results at this commit."),
+    base_run: str | None = Query(default=None, description="One run as the base."),
+    head_run: str | None = Query(default=None, description="One run instead of this setup's latest results."),
+    user: AuthenticatedUser = Depends(require_viewer),
+) -> SignoffComparison:
+    """Margin changes per rail, part and question, and the findings that are new or resolved since the base."""
+
+    def _compare() -> SignoffComparison:
+        project = get_project_for_role_or_404(project_id, user.role)
+        return sim_studio.signoff.compare(project, setup_id, base_setup=base_setup, base_commit=base_commit, base_run=base_run, head_run=head_run)
+
+    with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
+        return await _run(_compare)
+
+
+@router.post(SETUP + "/run-all", response_model=RunAllResult, status_code=202, summary="Run every analysis that is ready and not up to date")
+async def run_all_analyses(
+    project_id: str, setup_id: str, request: Request, user: AuthenticatedUser = Depends(require_designer),
+) -> RunAllResult:
+    """Queue what has no current result (If-Match), impedance before what builds on it; what lacks a fact is skipped with its reason."""
+
+    def _start() -> RunAllResult:
+        project = get_project_for_role_or_404(project_id, user.role)
+        expected = _expected(request, setup_id)
+        return sim_studio.signoff.run_all(project, setup_id, expected, user.email)
+
+    with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
+        return await _run(_start)
+
 
 @router.post(SETUP + "/submit", status_code=202)
 async def submit_setup(
@@ -226,12 +358,12 @@ async def refresh_impedance(
     project_id: str, setup_id: str, request: Request, response: Response,
     user: AuthenticatedUser = Depends(require_designer),
 ) -> dict[str, Any]:
-    """Rebuild the per-rail impedance (pi-ac) analyses from the setup's power tree."""
+    """Rebuild the setup's derived analyses (impedance, decoupling, droop, thermal) from its power tree."""
 
     def _refresh() -> dict[str, Any]:
         project = get_project_for_role_or_404(project_id, user.role)
         expected = _expected(request, setup_id)
-        return sim_studio.refresh_impedance(project, setup_id, expected)
+        return sim_studio.refresh_analyses(project, setup_id, expected)
 
     with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
         record = await _run(_refresh)
@@ -305,16 +437,17 @@ async def submit_field(
 
 @router.post(RUN + "/what-if", status_code=202)
 async def submit_what_if(
-    project_id: str, run_id: str, body: WhatIfRequest, user: AuthenticatedUser = Depends(require_designer),
+    project_id: str, run_id: str, body: WhatIfFacts, user: AuthenticatedUser = Depends(require_designer),
 ) -> dict[str, Any]:
-    """Queue a pi-ac run's frozen setup with a JSON Patch applied; the saved setup is not changed."""
+    """Queue a pi-ac or decoupling run's frozen setup with a JSON Patch, then facts by key, applied; the saved setup is not changed."""
 
     operations = [op.model_dump(mode="json", by_alias=True, exclude_none=True) for op in body.operations]
-    variant = {"what_if": operations}
+    if not operations and not body.facts:
+        raise errors.Invalid("Give the facts or operations to try.", code="sim_what_if_empty")
 
     def _submit() -> dict[str, Any]:
         project = get_project_for_role_or_404(project_id, user.role)
-        return sim_studio.submit_child(project, run_id, variant, user.email)
+        return sim_studio.submit_what_if(project, run_id, operations, body.facts, user.email)
 
     with errors.caller_errors((ValueError, 400), (RuntimeError, 503)):
         return await _run(_submit)

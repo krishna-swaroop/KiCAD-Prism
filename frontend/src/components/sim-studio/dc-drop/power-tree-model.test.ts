@@ -6,9 +6,10 @@ import type { PrismSemanticIndex } from "@/types/prism-selection";
 import { BoardIndex, railVoltage } from "./board-index";
 import { pickItems, type Candidates } from "./candidates";
 import {
-    addElement, addPicked, autoArrange, connect, emptyLayout, mergeInferred, removeElement, treeOf, updateElement,
+    addElement, addPicked, connect, emptyLayout, mergeInferred, removeElement, treeOf, updateElement, withSense,
     type InferredTree, type TreeState,
 } from "./power-tree-model";
+import { dcAnalysis } from "./settings";
 
 const PADS: [string, string, string, string, string][] = [
     ["J1", "1", "1", "PASSIVE", "+12V"], ["J1", "2", "2", "PASSIVE", "GND"],
@@ -16,12 +17,17 @@ const PADS: [string, string, string, string, string][] = [
     ["L1", "1", "1", "PASSIVE", "Net-(U5-SW)"], ["L1", "2", "2", "PASSIVE", "+3V3"],
     ["U1", "1", "VDD", "POWER_IN", "+3V3"], ["U1", "2", "VDD", "POWER_IN", "+3V3"], ["U1", "3", "VSS", "POWER_IN", "GND"],
 ];
+/** U5's feedback divider. */
+const DIVIDER: typeof PADS = [
+    ["U5", "4", "FB", "INPUT", "Net-(U5-FB)"], ["R1", "1", "1", "PASSIVE", "+3V3"], ["R1", "2", "2", "PASSIVE", "Net-(U5-FB)"],
+    ["R2", "1", "1", "PASSIVE", "Net-(U5-FB)"], ["R2", "2", "2", "PASSIVE", "GND"],
+];
 
-function board(): BoardIndex {
-    const refs = [...new Set(PADS.map((pad) => pad[0]))];
+function board(pads = PADS): BoardIndex {
+    const refs = [...new Set(pads.map((pad) => pad[0]))];
     return new BoardIndex({
         components: refs.map((reference) => ({ componentUid: reference, reference, pcbRefs: [{}] })),
-        terminals: PADS.map(([reference, pin, pinName, pinType, netName]) => ({
+        terminals: pads.map(([reference, pin, pinName, pinType, netName]) => ({
             terminalUid: `${reference}.${pin}`, componentUid: reference, reference, pin, pinName, pinType, netName, pcbPadUuid: `${reference}-${pin}`,
         })),
     } as unknown as PrismSemanticIndex);
@@ -37,6 +43,25 @@ function blank(): TreeState {
 }
 
 describe("power-tree model", () => {
+    it("senses at the feedback divider or a part on the rail, and at the output again", () => {
+        const b = board([...PADS, ...DIVIDER]);
+        const [divider, ...others] = b.sensePoints("U5", "+3V3");
+        expect(divider).toEqual({ part: "R1", feedback: true, positive: ["main:R1.1"], reference: ["main:R2.2"] });
+        expect(others.map((point) => point.part)).toEqual(["U1"]);
+
+        let { state } = addElement(blank(), b, "rail", { net: "+12V" });
+        ({ state } = addElement(state, b, "rail", { net: "+3V3" }));
+        ({ state } = addElement(state, b, "converter", { component: "U5", input_rail: "12v", output_rail: "3v3" }));
+        const terminals = (setup: SimSetup) => setup.terminals.map((item) => item.id);
+        const source = "u5-3v3-out";
+        const sensed = withSense(withSense(state.setup, source, divider), source, others[0]);
+        expect(terminals(sensed)).toEqual([...terminals(state.setup), "u5-3v3-sense"]);
+        expect(sensed.sources[0].sense_terminal).toBe("u5-3v3-sense");
+        expect(sensed.provenance?.[`sources/${source}/sense_terminal`]).toEqual({ source: "user" });
+        expect(withSense(sensed, source, null)).toEqual(state.setup);
+        expect(terminals(removeElement({ ...state, setup: sensed }, "converter:u5-3v3").setup)).toEqual([]);
+    });
+
     it("reads voltages from net names like the backend", () => {
         expect([railVoltage("+3V3"), railVoltage("1V8_CORE"), railVoltage("LX_0V9"), railVoltage("GND"), railVoltage("SDA")])
             .toEqual([3.3, 1.8, null, null, null]);
@@ -47,7 +72,7 @@ describe("power-tree model", () => {
         let { state } = addElement(blank(), b, "rail", { net: "+12V" });
         ({ state } = addElement(state, b, "rail", { net: "+3V3" }));
         expect(state.setup.rails.map((rail) => [rail.id, rail.voltage_v])).toEqual([["12v", 12], ["3v3", 3.3]]);
-        expect(state.setup.analyses[0].rails).toEqual(["12v", "3v3"]);
+        expect(dcAnalysis(state.setup)!.rails).toEqual(["12v", "3v3"]);
 
         let node: string;
         ({ state, node } = addElement(state, b, "converter", { component: "U5" }));
@@ -76,10 +101,6 @@ describe("power-tree model", () => {
         expect(edges.map((e) => e.id).sort()).toEqual([
             "converter:u5-3v3->rail:3v3", "rail:12v->converter:u5-3v3", "rail:3v3->load:u1-3v3", "source:j1-12v->rail:12v",
         ]);
-
-        const arranged = autoArrange(state).layout.positions;
-        expect(arranged["source:j1-12v"].x).toBeLessThan(arranged["rail:12v"].x);
-        expect(arranged["converter:u5-3v3"].x).toBeLessThan(arranged["load:u1-3v3"].x);
     });
 
     it("refuses an edge that means nothing and parts without pads on the rail", () => {
@@ -100,7 +121,65 @@ describe("power-tree model", () => {
         expect(state.setup.rails).toEqual([]);
         expect(state.setup.loads).toEqual([]);
         expect(state.setup.terminals).toEqual([]);
-        expect(state.layout.pending).toEqual([{ id: "u1-3v3", kind: "load", component: "U1", rail: undefined, input_rail: undefined, output_rail: undefined, values: { current_a: 1 } }]);
+        expect(state.layout.pending).toEqual([{ id: "u1-3v3", kind: "load", component: "U1", rail: undefined, input_rail: undefined, output_rail: undefined, values: { current_a: 1 },
+            provenance: { current_a: { source: "user" } } }]);
+        expect(state.setup.provenance).toBeUndefined();
+    });
+
+    it("records where values came from and keeps it while an element waits", () => {
+        const b = board();
+        let { state } = addElement(blank(), b, "rail", { net: "+3V3" });
+        expect(state.setup.provenance).toEqual({ "rails/3v3/voltage_v": { source: "project", note: "Net name +3V3" } });
+        ({ state } = updateElement(state, b, "rail:3v3", { values: { ripple_pct: 2, tolerance_pct: 5 }, source: "datasheet", note: "p. 4" }));
+        expect(state.setup.rails[0]).toMatchObject({ tolerance_pct: 5, limits: { ripple_pct: 2 } });
+        expect(state.setup.provenance?.["rails/3v3/limits/ripple_pct"]).toEqual({ source: "datasheet", note: "p. 4" });
+
+        const step = { amplitude_a: 1, rise_time_s: 1e-8 };
+        ({ state } = addElement(state, b, "load", { component: "U1", rail: "3v3", values: { current_a: 0, step } }));
+        // 0 A that someone stated is an answer, not a gap.
+        expect(treeOf(state).elements.find((item) => item.kind === "load")?.needs).toEqual([]);
+        state = removeElement(state, "rail:3v3");
+        const pending = state.layout.pending[0];
+        ({ state } = addElement(state, b, "rail", { net: "+3V3" }));
+        ({ state } = connect(state, b, "rail:3v3", `load:${pending.id}`));
+        expect(state.setup.loads[0].step).toEqual(step);
+        expect(state.setup.provenance?.["loads/u1-3v3/step"]).toEqual({ source: "user" });
+    });
+
+    it("drops the switching facts of a regulator that becomes linear", () => {
+        const b = board();
+        let { state } = addElement(blank(), b, "rail", { net: "+12V" });
+        ({ state } = addElement(state, b, "rail", { net: "+3V3" }));
+        const added = addElement(state, b, "converter", { component: "U5", input_rail: "12v", output_rail: "3v3", values: { efficiency: 0.9, switching_hz: 5e5, max_loop_inductance_h: 1.5e-9 } });
+        expect(added.state.setup.converters[0].max_loop_inductance_h).toBe(1.5e-9);
+        ({ state } = updateElement(added.state, b, added.node, { values: { converter_kind: "linear" } }));
+        expect(state.setup.converters[0]).not.toHaveProperty("efficiency");
+        expect(state.setup.converters[0]).not.toHaveProperty("switching_hz");
+        expect(state.setup.converters[0]).not.toHaveProperty("max_loop_inductance_h");
+        expect(Object.keys(state.setup.provenance ?? {}).filter((key) => /efficiency|switching|loop/.test(key))).toEqual([]);
+    });
+
+    it("takes an inferred tree's part facts and sources under the ids they get here", () => {
+        const b = board();
+        let { state } = addElement(blank(), b, "rail", { net: "+3V3" });
+        state.setup.part_facts = { "main:J1": { max_current_a: 2 } };
+        const tree: InferredTree = {
+            rails: [{ id: "v3", net: "main:+3V3", voltage_v: 3.3 }], terminals: [{ id: "t", positive: ["main:U1.1"], reference: [] }],
+            sources: [], converters: [], loads: [{ id: "u1-v3", rail: "v3", terminal: "t", current_a: 0, distribution: "uniform", component: "main:U1" }],
+            part_facts: { "main:J1": { dissipation_w: 0, max_current_a: 5 } },
+            provenance: {
+                "part_facts/main:J1/dissipation_w": { source: "assumed" }, "part_facts/main:J1/max_current_a": { source: "project" },
+                "loads/u1-v3/terminal": { source: "project" }, "rails/v3/voltage_v": { source: "assumed" },
+            },
+            analysis_rails: ["v3"], notes: [],
+        };
+        state = mergeInferred(state, tree, "add");
+        expect(state.setup.part_facts).toEqual({ "main:J1": { max_current_a: 2, dissipation_w: 0 } });
+        expect(state.setup.provenance).toEqual({
+            // The rail was here already, so what it says stays.
+            "rails/3v3/voltage_v": { source: "project", note: "Net name +3V3" },
+            "part_facts/main:J1/dissipation_w": { source: "assumed" }, "loads/u1-v3/terminal": { source: "project" },
+        });
     });
 
     it("merges an inferred tree without duplicating what is there", () => {
@@ -121,7 +200,7 @@ describe("power-tree model", () => {
         expect(added.sources.map((s) => s.id)).toEqual(["j1-12v"]);
         const replaced = mergeInferred(state, tree, "replace").setup;
         expect(replaced.loads[0].current_a).toBe(0);
-        expect(replaced.analyses[0].rails).toEqual(["12v", "3v3"]);
+        expect(dcAnalysis(replaced)!.rails).toEqual(["12v", "3v3"]);
     });
 
     it("places a picked element filled in, adding the rails it needs", () => {

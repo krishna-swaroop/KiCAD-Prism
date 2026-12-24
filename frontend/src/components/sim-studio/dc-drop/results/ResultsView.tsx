@@ -6,13 +6,17 @@ import { fetchJson } from "@/lib/api";
 import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 import { runBase, useRunOverlay, type RunResult } from "../../run-overlay";
-import type { SimRun, SimSetup } from "../../types";
+import type { Spot } from "../../suite/board-cursors";
+import { useCursors } from "../../suite/cursors";
+import type { ShownFinding } from "../../suite/quantities";
+import type { MissingFact, SetupReadiness, SimRun, SimSetup } from "../../types";
 import { useViewerBoard, useViewerReady } from "../../viewer-board";
 
-import { BoardPane, type BoardState, type ProfilePoint } from "./board-pane";
+import { BoardPane, type BoardState } from "./board-pane";
+import { checkMarkers, leaf, markOf, spotId, viaId } from "./checks-model";
 import { Drawer, type DrawerTab } from "./drawer";
-import { buildResultsModel } from "./results-model";
-import { SidePanel, type Focus } from "./side-panel";
+import { LoadPanel } from "./load-panel";
+import { buildResultsModel, type Focus, type LoadRow } from "./results-model";
 
 const DRAWER_KEY = "prism.sim.dc.results-drawer";
 
@@ -27,11 +31,17 @@ function storedHeight(): number {
 
 function storedOpen(): boolean {
     try {
-        return window.localStorage.getItem(`${DRAWER_KEY}.open`) !== "false";
+        return window.localStorage.getItem(`${DRAWER_KEY}.open`) === "true";
     } catch {
-        return true;
+        return false;
     }
 }
+
+/** The load nearest its limit over all rails; the largest drop where none has one. */
+const orderedFirst = (loads: LoadRow[]) => loads.reduce<LoadRow | null>((held, load) => {
+    const used = (item: LoadRow) => (item.verdict === "fail" ? 1e3 : 0) + (item.limitV ? item.dropV / item.limitV : 0);
+    return !held || used(load) > used(held) || (used(load) === used(held) && load.dropV > held.dropV) ? load : held;
+}, null);
 
 type Props = {
     projectId: string;
@@ -41,13 +51,16 @@ type Props = {
     onViewer?: (viewer: PrismSemanticViewerElement | null) => void;
     /** False while kept mounted behind another tab: no keys or probes. */
     visible?: boolean;
+    /** What the tree lacks, for the loads nothing judged, and how to open such a fact. */
+    report: SetupReadiness | null;
+    onFact: (fact: MissingFact) => void;
 };
 
 /**
- * One run's results: the board under its toolbar, a side panel
- * that suits the setup's shape, and an analysis drawer below.
+ * One run's results: the board under its toolbar, the loads and what was found
+ * beside it, and a drawer of tables and plots below.
  */
-export function ResultsView({ projectId, run, canMutate, onViewer, visible = true }: Props) {
+export function ResultsView({ projectId, run, canMutate, onViewer, visible = true, report, onFact }: Props) {
     const [data, setData] = useState<{ result: RunResult; setup: SimSetup } | null>(null);
     const [failed, setFailed] = useState<string | null>(null);
     useEffect(() => {
@@ -64,9 +77,10 @@ export function ResultsView({ projectId, run, canMutate, onViewer, visible = tru
 
     const [board, setBoard] = useState<BoardState>({ quantity: "voltage_v", net: null, arrows: false });
     const changeBoard = useCallback((change: Partial<BoardState>) => setBoard((current) => ({ ...current, ...change })), []);
-    const [profiling, setProfiling] = useState(false);
-    const [points, setPoints] = useState<[ProfilePoint, ProfilePoint] | null>(null);
-    const [tab, setTab] = useState<DrawerTab>("loads");
+    const cursors = useCursors<Spot>();
+    const { a, b } = cursors;
+    const points = useMemo((): [Spot, Spot] | null => a && b && [a, b], [a, b]);
+    const [tab, setTab] = useState<DrawerTab>("rails");
     const [open, setOpen] = useState(storedOpen);
     const openDrawer = useCallback((next: boolean) => {
         setOpen(next);
@@ -91,6 +105,30 @@ export function ResultsView({ projectId, run, canMutate, onViewer, visible = tru
         else if (target.net) viewer?.setSelection?.({ netName: target.net });
         if (target.component) viewer?.setSelection?.({ reference: target.component });
     }, [changeBoard, overlay, viewer]);
+
+    const [mark, setMark] = useState<string | null>(null);
+    const checks = model?.checks ?? null;
+    const [picked, setPicked] = useState<string | null>(null);
+    const loads = useMemo(() => model?.rails.flatMap((rail) => rail.loads) ?? [], [model]);
+    const load = loads.find((item) => item.id === picked) ?? orderedFirst(loads);
+    const shownNet = overlay.phase === "ready" ? overlay.net : null;
+    const markers = useMemo(() => (checks ? checkMarkers(checks, shownNet, mark) : []), [checks, mark, shownNet]);
+    const showMark = useCallback((id: string) => {
+        setMark(id);
+        const spot = checks?.hot_spots.find((_, k) => spotId(k) === id);
+        const via = checks?.vias.find((item) => viaId(item.operation_index) === id);
+        if (spot) changeBoard({ net: leaf(spot.net), quantity: "current_density_a_per_m2" });
+        else if (via) changeBoard({ net: leaf(via.net) });
+    }, [changeBoard, checks]);
+    const showFinding = useCallback((finding: ShownFinding) => {
+        const id = checks && markOf(checks, finding);
+        if (id) showMark(id);
+        else if (finding.objects[0]) {
+            const name = leaf(finding.objects[0]);
+            const nets = overlay.phase === "ready" ? overlay.fieldNets : [];
+            focus(nets.includes(name) ? { net: name } : { component: name.split(".")[0] });
+        }
+    }, [checks, focus, overlay, showMark]);
 
     const [height, setHeight] = useState(storedHeight);
     const drag = useRef<{ y: number; h: number } | null>(null);
@@ -118,18 +156,25 @@ export function ResultsView({ projectId, run, canMutate, onViewer, visible = tru
                         canMutate={canMutate}
                         board={board}
                         onBoard={changeBoard}
-                        profiling={profiling}
-                        onProfiling={(on) => { setProfiling(on); if (on) showTab("profile"); }}
-                        onProfile={(next) => { setPoints(next); if (next) showTab("profile"); }}
+                        cursors={cursors}
+                        onProfile={() => showTab("profile")}
                         viewer={viewer}
                         attachViewer={registerViewer}
                         pack={pack}
                         overlay={overlay}
+                        markers={markers}
+                        mark={mark}
+                        onMark={showMark}
                     />
                 </div>
-                <ResizablePanel side="left" storageKey="prism.sim.dc.results-side" defaultWidth={380} minWidth={280} maxWidth={720}
-                    aria-label="Result summary" className="border-l">
-                    <SidePanel model={model} onFocus={focus} />
+                <ResizablePanel side="left" storageKey="prism.sim.dc.results-side" defaultWidth={380} minWidth={300} maxWidth={640}
+                    aria-label="Loads" className="border-l">
+                    <LoadPanel model={model} setup={data.setup} load={load} warnings={data.result.warnings} report={report} mark={mark} onMark={showMark} onFact={onFact} onFocus={focus} onShow={showFinding}
+                        onLoad={(id) => {
+                            setPicked(id);
+                            const next = loads.find((item) => item.id === id);
+                            focus({ component: next?.part, net: model.rails.find((rail) => rail.id === next?.rail)?.net });
+                        }} />
                 </ResizablePanel>
             </div>
             {open ? (
@@ -155,10 +200,13 @@ export function ResultsView({ projectId, run, canMutate, onViewer, visible = tru
                     open={open}
                     onTab={setTab}
                     onOpen={openDrawer}
-                    net={overlay.phase === "ready" ? overlay.net : null}
+                    net={shownNet}
                     quantity={board.quantity}
                     profilePoints={points}
                     onFocus={focus}
+                    setup={data.setup}
+                    mark={mark}
+                    onMark={showMark}
                 />
             </div>
         </div>

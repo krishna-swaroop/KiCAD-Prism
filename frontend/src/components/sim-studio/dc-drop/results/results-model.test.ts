@@ -39,6 +39,14 @@ const result = {
         sources: [{ source: "j1", current_a: 0.8 }, { source: "u5-out", current_a: 2 }],
         converters: [{ converter: "u5", input_voltage_v: 12, input_current_a: 0.61, input_power_w: 7.33, output_voltage_v: 3.3, output_current_a: 2, output_power_w: 6.6, loss_w: 0.73, iterations: 4, converged: true }],
         copper_loss_w: 0.05,
+        checks: {
+            loads: [
+                { load: "u5", rail: "12v", voltage_v: 11.98, drop_v: 0.02, verdict: "unjudged" },
+                { load: "u2", rail: "12v", voltage_v: 11.988, drop_v: 0.012, limit_drop_v: 0.12, margin_v: 0.108, verdict: "pass", worst_pin: "main:U2.4" },
+                { load: "u1", rail: "3v3", voltage_v: 3.2901, drop_v: 0.0099, supply_drop_v: 0.006, return_drop_v: 0.0039, limit_drop_v: 0.005, margin_v: -0.0049, verdict: "fail", worst_pin: "main:U1.7" },
+            ],
+            budgets: [], hot_spots: [], vias: [], findings: [],
+        },
         probes: [],
         nets: [
             { net: "+12V", copper_loss_w: 0.01, max_current_density_a_per_m2: 1e7 },
@@ -49,32 +57,26 @@ const result = {
 } as RunResult;
 
 describe("results model", () => {
-    it("budgets each load from its rail, worst share first", () => {
-        const model = buildResultsModel(result, setup(), "dc");
-        expect(model.shape).toBe("tree");
-        // 9.9 mV of a 3 % budget on 3.3 V (99 mV) is 10 %; 12 mV of 5 % on 12 V (600 mV) is 2 %.
-        expect(model.loads.map((load) => [load.id, +load.share!.toFixed(3)])).toEqual([["u1", 0.1], ["u2", 0.02]]);
-        expect(model.worst?.component).toBe("U1");
+    const model = buildResultsModel(result, setup(), "dc");
+
+    it("puts each load under its rail with the run's own verdict", () => {
+        expect(model.rails.map((rail) => [rail.net, rail.loads.map((load) => [load.part, load.verdict, load.marginV, load.worstPin])])).toEqual([
+            ["+12V", [["U5", "unjudged", undefined, undefined], ["U2", "pass", 0.108, "U2.4"]]],
+            ["+3V3", [["U1", "fail", -0.0049, "U1.7"]]],
+        ]);
+        // a converter draws what the run found, a load what the setup says
+        expect(model.rails[0].loads.map((load) => load.currentA)).toEqual([0.61, 0.1]);
+        expect(model.rails[0].worst?.part).toBe("U5");
     });
 
-    it("sums rails, inputs and losses", () => {
-        const model = buildResultsModel(result, setup(), "dc");
-        expect(model.rails.map((rail) => [rail.net, rail.currentA, rail.copperLossW, rail.budgetFromTolerance])).toEqual([
-            ["+12V", 0.8, 0.01, false], ["+3V3", 2, 0.03, true],
-        ]);
+    it("sums rails and inputs", () => {
+        expect(model.rails.map((rail) => [rail.net, rail.currentA, rail.copperLossW])).toEqual([["+12V", 0.8, 0.01], ["+3V3", 2, 0.03]]);
         expect(model.inputs).toEqual([{ source: "j1", component: "J1", rail: "12v", currentA: 0.8, powerW: 9.600000000000001 }]);
         expect(model.returns).toEqual([{ net: "GND", copperLossW: 0.01, maxJ: 2e7 }]);
-        expect(model.efficiency).toBeCloseTo((9.6 - 0.73 - 0.05) / 9.6, 9);
-        expect(model.peakJ).toEqual({ value: 4e7, net: "+3V3" });
     });
 
-    it("tells a single rail from several", () => {
-        const one = setup();
-        one.converters = [];
-        one.analyses[0].rails = ["3v3"];
-        expect(buildResultsModel({ ...result, summary: { ...result.summary!, converters: [] } }, one, "dc").shape).toBe("rail");
-        const two = setup();
-        two.converters = [];
-        expect(buildResultsModel({ ...result, summary: { ...result.summary!, converters: [] } }, two, "dc").shape).toBe("multi");
+    it("has nothing to list for a run without a summary", () => {
+        const empty = buildResultsModel({ ...result, summary: undefined }, setup(), "dc");
+        expect([empty.checks.loads, empty.rails.flatMap((rail) => rail.loads)]).toEqual([[], []]);
     });
 });

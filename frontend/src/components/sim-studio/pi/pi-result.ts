@@ -1,3 +1,4 @@
+import type { ResultWarning } from "../suite/summaries";
 import type { ImpedanceTarget, PiAcAnalysis, SimRun, SimSetup } from "../types";
 
 /** The pi-ac summary the engine writes (prism-sim-studio `PiAcSummary`). */
@@ -8,7 +9,9 @@ export interface PiLoadSummary {
     target?: string;
     worst_margin_db?: number;
     worst_f_hz?: number;
-    verdict?: "pass" | "fail";
+    verdict?: "pass" | "fail" | "unjudged";
+    /** The target the power tree gave it, when that is what it was judged against. */
+    tree_target?: { z_ohm: number; f_max_hz: number };
 }
 
 export interface PiPartSummary {
@@ -48,6 +51,7 @@ export interface PiFinding {
     limit_ohm?: number;
     margin_db?: number;
     objects: string[];
+    fixes?: { kind: string; site: string; predicted_margin_db?: number }[];
 }
 
 export interface PiAcSummary {
@@ -63,7 +67,7 @@ export interface PiAcSummary {
     field?: { ports: { port: string; v_re: number; v_im: number; i_re: number; i_im: number }[] };
 }
 
-interface SeriesField {
+export interface SeriesField {
     id: string;
     refs?: string[];
     axes: { name: string; values: number[] }[];
@@ -73,6 +77,7 @@ interface SeriesField {
 export interface PiResult {
     status: string;
     summary: PiAcSummary;
+    warnings?: ResultWarning[];
     fields?: SeriesField[];
     artifacts?: { kind: string; path: string }[];
 }
@@ -82,10 +87,17 @@ export interface Curve {
     z: number[];
 }
 
-/** The load's curve: `""` with parts, `"bare"` the board alone, `"nominal"` without derating. */
-export function loadCurve(result: PiResult, load: string, kind: "" | "bare" | "nominal" = ""): Curve | null {
+/** What the target of a load judged by the power tree was in the run itself. */
+export function runTarget(load: PiLoadSummary | undefined): ImpedanceTarget | null {
+    if (!load?.tree_target) return null;
+    const { z_ohm, f_max_hz } = load.tree_target;
+    return { id: `${load.id}-tree`, port: load.id, kind: "flat", z_ohm, band: { f_min_hz: 0, f_max_hz } };
+}
+
+/** The load's curve: `""` with parts, `"bare"` the board alone, `"nominal"` without derating, `"proposed"` with an optimiser's parts. */
+export function loadCurve(result: { fields?: { id: string }[] }, load: string, kind: "" | "bare" | "nominal" | "proposed" = ""): Curve | null {
     const id = kind ? `z-${load}-${kind}` : `z-${load}`;
-    const field = result.fields?.find((item) => item.id === id);
+    const field = result.fields?.find((item) => item.id === id) as SeriesField | undefined;
     if (!field) return null;
     const f = field.axes[0]?.values ?? [];
     const z = field.values.type === "complex"
@@ -110,6 +122,36 @@ export function targetCurve(target: ImpedanceTarget, f: number[]): (number | nul
     });
 }
 
+/** The steps of a part on a rail, as a load and as a converter's input, taken as one. */
+function partStep(setup: SimSetup, part: string, rail: string): { amplitude_a: number; rise_time_s: number } | null {
+    const isPart = (component: string | undefined) => component?.slice(component.indexOf(":") + 1) === part;
+    const steps = [
+        ...setup.loads.flatMap(({ component, step, rail: on }) => (step && on === rail && isPart(component) ? [step] : [])),
+        ...setup.converters.flatMap(({ component, input_step: step, input_rail: on }) => (step && on === rail && isPart(component) ? [step] : [])),
+    ];
+    if (!steps.length) return null;
+    return { amplitude_a: steps.reduce((sum, step) => sum + step.amplitude_a, 0), rise_time_s: Math.min(...steps.map((step) => step.rise_time_s)) };
+}
+
+/**
+ * What a load is judged against: its own target, else the tree's: the rail's
+ * ripple limit over the current step of the load or converter input, up to 0.35 over its rise time
+ * (sim-adr-0023). Null when the tree lacks either fact.
+ */
+export function loadTarget(setup: SimSetup, analysis: PiAcAnalysis, loadId: string): ImpedanceTarget | null {
+    const own = analysis.loads.find((item) => item.id === loadId)?.target;
+    if (own) return setup.targets?.find((item) => item.id === own) ?? null;
+    const port = analysis.loads.find((item) => item.id === loadId);
+    const step = port && partStep(setup, port.part, port.rail);
+    const rail = setup.rails.find((item) => item.id === port?.rail);
+    const ripple = rail?.limits?.ripple_pct;
+    if (!rail || !step || !ripple) return null;
+    return {
+        id: `${loadId}-tree`, port: loadId, kind: "flat", z_ohm: (rail.voltage_v * ripple) / 100 / step.amplitude_a,
+        band: { f_min_hz: 0, f_max_hz: 0.35 / step.rise_time_s },
+    };
+}
+
 /** The setup's pi-ac analyses, in setup order. */
 export function piAnalyses(setup: SimSetup): PiAcAnalysis[] {
     return setup.analyses.filter((analysis): analysis is PiAcAnalysis => analysis.kind === "pi-ac");
@@ -118,14 +160,6 @@ export function piAnalyses(setup: SimSetup): PiAcAnalysis[] {
 /** An analysis's newest finished parent run, or a newer one still going. */
 export function latestRun(runs: SimRun[], setupId: string, analysisId: string): SimRun | null {
     return runs.find((run) => run.setup_id === setupId && run.analysis_id === analysisId && !run.parent_run_id) ?? null;
-}
-
-/** The worst load margin, dB, and whether any load fails; null without verdicts. */
-export function railVerdict(summary: PiAcSummary): { margin: number; fail: boolean } | null {
-    const judged = summary.loads.filter((load) => load.worst_margin_db !== undefined);
-    if (!judged.length) return null;
-    const margin = Math.min(...judged.map((load) => load.worst_margin_db as number));
-    return { margin, fail: judged.some((load) => load.verdict === "fail") };
 }
 
 /** Each part's cost to the load's worst margin if removed (dB, negative is worse), worst first. */
@@ -153,4 +187,34 @@ export function formatDb(db: number): string {
     const shown = Math.abs(db).toFixed(1);
     if (shown === "0.0") return "0.0 dB";
     return `${db >= 0 ? "+" : "−"}${shown} dB`;
+}
+
+/** A curve's value at `hz`, from its nearest sample. */
+export function impedanceAt(curve: Curve, hz: number): number | undefined {
+    let best = 0;
+    for (let k = 1; k < curve.f.length; k += 1) if (Math.abs(Math.log(curve.f[k] / hz)) < Math.abs(Math.log(curve.f[best] / hz))) best = k;
+    return curve.z[best];
+}
+
+export const targetAt = (target: ImpedanceTarget, hz: number): number | null => targetCurve(target, [hz])[0];
+
+/** Where the run's verdicts start: above what a regulator holds, when its model is missing. The engine's rule. */
+export const judgedFrom = (summary: PiAcSummary): number => (summary.findings.some((item) => item.kind === "unmodelled_regulator") ? 1e5 : 0);
+
+/** Whether the run gave this load a margin. */
+export const hasMargin = (load: PiAcSummary["loads"][number]): boolean => load.worst_margin_db !== undefined;
+
+/** Loads by their margin in a run, the smallest first; those without one keep their order, last. */
+export function closestFirst<T extends { id: string }>(loads: T[], summary: Pick<PiAcSummary, "loads"> | undefined): T[] {
+    const margins = new Map(summary?.loads.map((item) => [item.id, item.worst_margin_db]));
+    const margin = (load: T) => margins.get(load.id) ?? Infinity;
+    return [...loads].sort((a, b) => (margin(a) === margin(b) ? 0 : margin(a) - margin(b)));
+}
+
+/** The peaks of one load's impedance, by frequency, against the target where it holds. */
+export function peaksOf(summary: PiAcSummary, load: string): { hz: number; ohm: number; limit?: number; over: boolean }[] {
+    return summary.findings
+        .flatMap(({ kind, load: at, at_hz: hz, value_ohm: ohm, limit_ohm: limit }) => ((kind === "anti_resonance" || kind === "vrm_peak") && at === load && hz !== undefined && ohm !== undefined
+            ? [{ hz, ohm, limit, over: limit !== undefined && ohm > limit }] : []))
+        .sort((a, b) => a.hz - b.hz);
 }

@@ -10,7 +10,8 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from app.sim_studio.board_facts import BoardFacts, split_ref
-from app.sim_studio.models import PiAcAnalysis, SimSetup
+from app.sim_studio.models import LoadStep, PiAcAnalysis, SimSetup
+from app.sim_studio.pi_models import PiAcLoad
 
 Report = Callable[..., None]
 
@@ -73,8 +74,9 @@ def _vrm_terminal(setup: SimSetup, analysis: PiAcAnalysis, path: str, solved: se
     terminal = next((t for t in setup.terminals if t.id == analysis.vrm_terminal), None)
     if terminal is None:
         error("unknown-terminal", at, f"Regulator terminal {analysis.vrm_terminal!r} is not a terminal of the setup.")
-    elif not terminal.reference:
-        error("terminal-no-reference", at, f"Regulator terminal {terminal.id!r} has no reference pins.")
+    elif not terminal.reference and DEFAULT_REFERENCE not in part_nets(facts, analysis.vrm or ""):
+        # The engine takes the regulator's own ground pads for a terminal that names none.
+        error("terminal-no-reference", at, f"Regulator terminal {terminal.id!r} has no reference pins, and {analysis.vrm} has no pad on {DEFAULT_REFERENCE}.")
     elif not {facts.pad_nets.get(split_ref(pin)[1], "") for pin in terminal.positive} & solved:
         error("terminal-not-on-rail", at, f"Regulator terminal {terminal.id!r} has no positive pin on a rail this analysis solves.")
     if analysis.vrm and analysis.vrm not in facts.components:
@@ -94,11 +96,40 @@ def _part_on_rail(owner: str, part: str, rail_net: str | None, reference: str, p
         error("part-not-on-reference", path, f"{owner}: {part} has no pad on {reference}.")
 
 
+def judged(setup: SimSetup, load: PiAcLoad) -> bool:
+    """Whether a load has a target: its own, or the tree's (its rail's ripple limit over its current step)."""
+
+    if load.target is not None:
+        return True
+    rail = next((item for item in setup.rails if item.id == load.rail), None)
+    return bool(steps(setup, load) and rail and rail.limits and rail.limits.ripple_pct)
+
+
+#: A regulator holds its rail up to about here (Hz), the capacitors above: where the engine judges a rail from whose regulator has no model.
+REGULATOR_REACH_HZ = 1e5
+
+
+def only_regulated(setup: SimSetup, loads: list[PiAcLoad]) -> bool:
+    """Whether every target of ``loads`` ends where the regulator and not the capacitors holds the rail."""
+
+    # A ramp's content reaches to 0.35 over its rise time.
+    tops = [0.35 / step.rise_time_s for load in loads for step in steps(setup, load)]
+    return bool(tops) and max(tops) < REGULATOR_REACH_HZ and not any(load.target for load in loads)
+
+
+def steps(setup: SimSetup, load: PiAcLoad) -> list[LoadStep]:
+    """The current steps the tree gives a load's part on its rail, as a load or as a converter's input."""
+
+    drawn = [(item.component, item.rail, item.step) for item in setup.loads]
+    drawn += [(item.component, item.input_rail, item.input_step) for item in setup.converters]
+    return [step for component, rail, step in drawn if step and component and split_ref(component)[1] == load.part and rail == load.rail]
+
+
 def preflight(setup: SimSetup, analysis: PiAcAnalysis, path: str, rail_nets: dict[str, str], facts: BoardFacts,
               warning: Report) -> None:
     """What the run will assume: loads with no target, sites with no model."""
 
-    untargeted = [load.part for load in analysis.loads if load.target is None]
+    untargeted = [load.part for load in analysis.loads if not judged(setup, load)]
     if untargeted:
         warning("load-without-target", f"{path}/loads",
                 f"{len(untargeted)} load(s) have no target, so they get curves but no verdict: {', '.join(untargeted[:12])}"

@@ -294,9 +294,6 @@ The source `docker-compose.yml` publishes the frontend on port `8080` and the
 API on port `8000` on every interface. Bind them to loopback, as the installer
 does, before you expose the host to a network.
 
-The image builds without Simulation Studio engines unless `PRISM_SIM_RELEASE_TOKEN`
-is set; see [Compose settings](/KiCAD-Prism/admin/configuration/#compose-settings).
-
 ## Persistent state
 
 | Location | Holds |

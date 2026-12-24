@@ -1,16 +1,28 @@
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Trash2, X } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 
-import type { SimSetup } from "../types";
+import { CheckChip } from "../signoff/check-state";
+import type { SignoffCheck } from "../signoff/signoff-model";
+import { RegulatorEditor } from "../pi/regulator-editor";
+import { joiningKind, withModelSource } from "../pi/site-models";
+import { TargetEditor } from "../pi/target-editor";
+import type { Converter, Efficiency, PiAcAnalysis, SimSetup, Source } from "../types";
 
-import { type BoardIndex, netLeaf } from "./board-index";
+import { BOARD_ID, type BoardIndex, netLeaf } from "./board-index";
 import { partItems, pickItems, type Candidates, type PickItem } from "./candidates";
+import { EfficiencyFields } from "./efficiency-fields";
+import { useFactJump, useFacts } from "./fact-context";
+import { Choice, FactNumber, FactSection, MissingDot, MoreFacts, NumberInput, Row, SourceTag } from "./fact-fields";
+import { CurrentRating, HeatFields, SeriesFields, StepFields } from "./part-facts";
 import { filterItems, PickList, useListKeys } from "./pick-list";
-import { NEED_LABELS, type ElementPatch, type TreeElement } from "./power-tree-model";
+import { ModelSource, RailCapacitors } from "./rail-capacitors";
+import { dcAnalysis } from "./settings";
+import { factKey, NEED_LABELS, netOf, withSense, type ElementPatch, type TreeElement } from "./power-tree-model";
 
 type Props = {
     element: TreeElement;
@@ -18,6 +30,8 @@ type Props = {
     board: BoardIndex | null;
     candidates: Candidates;
     canEdit: boolean;
+    checks: SignoffCheck[];
+    onCheck: (check: SignoffCheck) => void;
     onPatch: (patch: ElementPatch) => void;
     onSolved: (solved: boolean) => void;
     onRemove: () => void;
@@ -26,8 +40,8 @@ type Props = {
 
 const TITLES = { source: "Source", rail: "Rail", converter: "Converter", load: "Load" } as const;
 
-/** The selected element's part, net, rails and values. Floats over the canvas. */
-export function ElementInspector({ element, setup, board, candidates, canEdit, onPatch, onSolved, onRemove, onClose }: Props) {
+/** The selected element: its part, net and rails, then every fact that belongs to it. Floats over the canvas. */
+export function ElementInspector({ element, setup, board, candidates, canEdit, checks, onCheck, onPatch, onSolved, onRemove, onClose }: Props) {
     const rails = setup.rails.map((rail) => ({ id: rail.id, label: `${netLeaf(rail.net.slice(rail.net.indexOf(":") + 1))} · ${rail.voltage_v} V` }));
     // The kind's candidates, those on the element's rail first, then every part or net.
     const partRows = useMemo(() => partItems(element.kind, candidates, board, setup, element), [element, candidates, board, setup]);
@@ -47,9 +61,13 @@ export function ElementInspector({ element, setup, board, candidates, canEdit, o
         onPatch(patch);
     };
 
+    const container = useRef<HTMLDivElement>(null);
+    useFactJump(container, useFacts().focus);
+
     return (
-        <div className="pointer-events-auto w-80 rounded-lg border bg-card/95 text-card-foreground shadow-md backdrop-blur" aria-label={`${TITLES[element.kind]} inspector`}>
-            <header className="flex items-center gap-2 border-b px-3 py-2">
+        <div ref={container} aria-label={`${TITLES[element.kind]} inspector`}
+            className="nowheel pointer-events-auto flex min-h-0 w-96 flex-col rounded-lg border bg-card/95 text-card-foreground shadow-md backdrop-blur">
+            <header className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
                 <span className="text-sm font-semibold">{TITLES[element.kind]}</span>
                 {element.pending && <Badge variant="warning" className="h-5 px-1.5 text-[10px]">Incomplete</Badge>}
                 <span className="ml-auto" />
@@ -62,78 +80,248 @@ export function ElementInspector({ element, setup, board, candidates, canEdit, o
                     <X className="size-4" aria-hidden />
                 </Button>
             </header>
-            <div className="space-y-3 p-3">
+            {checks.length > 0 && (
+                <div className="flex shrink-0 flex-wrap gap-1 border-b px-3 py-2">
+                    {checks.map((check) => <CheckChip key={check.question} check={check} onOpen={() => onCheck(check)} />)}
+                </div>
+            )}
+            {/* Outside the scrolling part, so an open pick list is not clipped. */}
+            <div className="relative z-10 shrink-0 space-y-2 p-3">
                 {element.needs.length > 0 && (
                     <ul className="space-y-0.5 border border-warning/30 bg-warning/10 px-2 py-1.5 text-xs text-warning">
                         {element.needs.map((need) => <li key={need}>{NEED_LABELS[need]}</li>)}
                     </ul>
                 )}
                 {element.kind === "rail" ? (
-                    <>
-                        <PickField label="Net" value={element.net} items={netRows} disabled={!canEdit}
-                            onText={(net) => onPatch({ net })}
-                            onPick={(item) => onPatch({ net: item.pick.net, ...(item.pick.voltage_v && element.values.voltage_v === undefined ? { values: { voltage_v: item.pick.voltage_v } } : {}) })} />
-                        <NumberField label="Voltage" unit="V" value={element.values.voltage_v} min={0} disabled={!canEdit}
-                            onCommit={(voltage_v) => onPatch({ values: { voltage_v } })} />
-                        <NumberField label="Tolerance" unit="%" value={element.values.tolerance_pct} min={0} disabled={!canEdit} optional
-                            onCommit={(tolerance_pct) => onPatch({ values: { tolerance_pct } })} />
-                        {!element.pending && (
-                            <label className="flex items-center gap-2 text-sm">
-                                <input type="checkbox" checked={element.solved ?? false} disabled={!canEdit} onChange={(event) => onSolved(event.target.checked)} />
-                                Solve this rail
-                            </label>
-                        )}
-                    </>
+                    <PickField label="Net" value={element.net} items={netRows} disabled={!canEdit}
+                        onText={(net) => onPatch({ net })}
+                        onPick={(item) => onPatch({ net: item.pick.net, ...(item.pick.voltage_v && element.values.voltage_v === undefined ? { values: { voltage_v: item.pick.voltage_v } } : {}) })} />
                 ) : (
+                    <PickField label="Part" value={element.component} items={partRows} disabled={!canEdit}
+                        onText={(component) => onPatch({ component })} onPick={pickPart} />
+                )}
+                {element.kind === "converter" && (
                     <>
-                        <PickField label="Part" value={element.component} items={partRows} disabled={!canEdit}
-                            onText={(component) => onPatch({ component })} onPick={pickPart} />
-                        {element.kind === "converter" ? (
-                            <>
-                                <RailField label="Input rail" value={element.input_rail} rails={rails} disabled={!canEdit} onCommit={(input_rail) => onPatch({ input_rail })} />
-                                <RailField label="Output rail" value={element.output_rail} rails={rails} disabled={!canEdit} onCommit={(output_rail) => onPatch({ output_rail })} />
-                                <Row label="Type">
-                                    <select className="h-7 w-full rounded-md border bg-background px-2 text-xs" disabled={!canEdit}
-                                        value={element.values.converter_kind ?? "switching"}
-                                        onChange={(event) => onPatch({ values: { converter_kind: event.target.value as "switching" | "linear" } })}>
-                                        <option value="switching">Switching (efficiency)</option>
-                                        <option value="linear">Linear (passes its current)</option>
-                                    </select>
-                                </Row>
-                                {element.values.converter_kind === "linear" ? (
-                                    <NumberField label="Quiescent" unit="mA" scale={1000} value={element.values.quiescent_current_a} min={0} optional disabled={!canEdit}
-                                        onCommit={(quiescent_current_a) => onPatch({ values: { quiescent_current_a } })} />
-                                ) : (
-                                    <NumberField label="Efficiency" unit="%" scale={100} value={element.values.efficiency} min={1} max={100} optional disabled={!canEdit}
-                                        onCommit={(efficiency) => onPatch({ values: { efficiency } })} />
-                                )}
-                            </>
-                        ) : (
-                            <RailField label="Rail" value={element.rail} rails={rails} disabled={!canEdit} onCommit={(rail) => onPatch({ rail })} />
-                        )}
-                        {element.kind === "load" && (
-                            <NumberField label="Current" unit="A" value={element.values.current_a} min={0} disabled={!canEdit}
-                                onCommit={(current_a) => onPatch({ values: { current_a: current_a ?? 0 } })} />
-                        )}
-                        {element.pins.length > 0 && (
-                            <p className="text-xs text-muted-foreground" title={element.pins.join(", ")}>
-                                {element.pins.length} pad{element.pins.length === 1 ? "" : "s"}: {element.pins.slice(0, 6).map((pin) => pin.slice(pin.indexOf(":") + 1)).join(", ")}
-                                {element.pins.length > 6 ? ", …" : ""}
-                            </p>
-                        )}
+                        <RailField label="Input rail" value={element.input_rail} rails={rails} disabled={!canEdit} onCommit={(input_rail) => onPatch({ input_rail })} />
+                        <RailField label="Output rail" value={element.output_rail} rails={rails} disabled={!canEdit} onCommit={(output_rail) => onPatch({ output_rail })} />
+                        <Row label="Type" wide>
+                            <Choice<"switching" | "linear"> label="Type" value={element.values.converter_kind ?? "switching"} disabled={!canEdit}
+                                options={[["switching", "Switching (efficiency)"], ["linear", "Linear (passes its current)"]]}
+                                onChange={(converter_kind) => onPatch({ values: { converter_kind } })} />
+                        </Row>
                     </>
                 )}
+                {(element.kind === "source" || element.kind === "load") && (
+                    <RailField label="Rail" value={element.rail} rails={rails} disabled={!canEdit} onCommit={(rail) => onPatch({ rail })} />
+                )}
+                {element.pins.length > 0 && (
+                    <p className="text-xs text-muted-foreground" title={element.pins.join(", ")} data-fact={`terminals/${element.id}/reference`}>
+                        {element.pins.length} pad{element.pins.length === 1 ? "" : "s"}: {element.pins.slice(0, 6).map((pin) => pin.slice(pin.indexOf(":") + 1)).join(", ")}
+                        {element.pins.length > 6 ? ", …" : ""}
+                    </p>
+                )}
+                {element.pending && <PendingValues element={element} canEdit={canEdit} onPatch={onPatch} />}
             </div>
+            {!element.pending && (
+                <div className="themed-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto border-t p-3">
+                    {element.kind === "rail" && <RailFacts element={element} onPatch={onPatch} onSolved={onSolved} />}
+                    {element.kind === "load" && <LoadFacts element={element} />}
+                    {element.kind === "converter" && <ConverterFacts element={element} board={board} />}
+                    {element.kind === "source" && element.component && (
+                        <>
+                            <OutputImpedance component={`${BOARD_ID}:${element.component}`} />
+                            <FactSection title="Rating"><CurrentRating component={`${BOARD_ID}:${element.component}`} /></FactSection>
+                        </>
+                    )}
+                </div>
+            )}
         </div>
     );
 }
 
-function Row({ label, htmlFor, children }: { label: string; htmlFor?: string; children: ReactNode }) {
+/** A single number; efficiency curves have their own editor. */
+const single = (value: number | Efficiency | undefined) => (typeof value === "number" ? value : undefined);
+
+/** The values an element that is not in the setup yet can already hold. */
+function PendingValues({ element, canEdit, onPatch }: { element: TreeElement; canEdit: boolean; onPatch: (patch: ElementPatch) => void }) {
+    const { values, kind } = element;
+    const field = (label: string, name: "voltage_v" | "current_a" | "efficiency", unit: string, scale = 1) => (
+        <Row label={label} wide>
+            <NumberInput label={label} value={single(values[name])} scale={scale} min={0} max={name === "efficiency" ? 100 : undefined} optional={false} unit={unit} disabled={!canEdit}
+                onCommit={(value) => onPatch({ values: { [name]: value } })} />
+        </Row>
+    );
+    if (kind === "rail") return field("Voltage", "voltage_v", "V");
+    if (kind === "load") return field("Current", "current_a", "A");
+    return kind === "converter" && values.converter_kind !== "linear" ? field("Efficiency", "efficiency", "%", 100) : null;
+}
+
+function RailFacts({ element, onPatch, onSolved }: { element: TreeElement; onPatch: (patch: ElementPatch) => void; onSolved: (solved: boolean) => void }) {
+    const { setup, canEdit, missing } = useFacts();
+    const key = (field: string) => factKey("rail", element.id, field);
+    const solve = `analyses/${dcAnalysis(setup)?.id ?? "dc"}/rails/${element.id}`;
     return (
-        <div className="grid grid-cols-[6.5rem_1fr] items-center gap-2">
-            <label htmlFor={htmlFor} className="text-xs text-muted-foreground">{label}</label>
-            {children}
-        </div>
+        <>
+            <FactSection title="Voltage">
+                <FactNumber label="Voltage" keys={[key("voltage_v")]} unit="V" min={0} optional={false} onCommit={(voltage_v) => onPatch({ values: { voltage_v } })} />
+                <FactNumber label="Tolerance" keys={[key("tolerance_pct")]} unit="± %" min={0} />
+                <FactNumber label="Ripple limit" keys={[key("limits/ripple_pct")]} unit="%" min={0} />
+                <MoreFacts title="Drop and range" facts={["dc_drop_pct", "min_v", "max_v"].map((field) => key(`limits/${field}`))}>
+                    <FactNumber label="DC drop limit" keys={[key("limits/dc_drop_pct")]} unit="%" min={0} placeholder={dropShare(element)} />
+                    <FactNumber label="Lowest voltage" keys={[key("limits/min_v")]} unit="V" min={0} />
+                    <FactNumber label="Highest voltage" keys={[key("limits/max_v")]} unit="V" min={0} />
+                </MoreFacts>
+                <label className="flex items-center gap-2 text-xs" data-fact={solve}>
+                    <Checkbox checked={element.solved ?? false} disabled={!canEdit} onCheckedChange={(value) => onSolved(value === true)} />
+                    Solve this rail
+                    {missing.has(solve) && <MissingDot />}
+                </label>
+            </FactSection>
+            <FactSection title="Capacitors">{element.net && <RailCapacitors key={element.net} net={element.net} />}</FactSection>
+        </>
+    );
+}
+
+/** The drop allowed while no share is given: what the tolerance leaves after the ripple. */
+function dropShare({ values }: TreeElement): string {
+    if (values.tolerance_pct === undefined) return "Not set";
+    return String(+Math.max(values.tolerance_pct - (values.ripple_pct ?? 0), 0).toPrecision(4));
+}
+
+function LoadFacts({ element }: { element: TreeElement }) {
+    const { setup, canEdit, onSetup } = useFacts();
+    const load = setup.loads.find((item) => item.id === element.id);
+    if (!load) return null;
+    const component = load.component;
+    const current = factKey("load", load.id, "current_a");
+    const volts = setup.rails.find((rail) => rail.id === load.rail)?.voltage_v;
+    const analysis = setup.analyses.find((item): item is PiAcAnalysis => item.kind === "pi-ac" && item.loads.some((entry) => entry.id === load.id));
+    const own = analysis?.loads.find((entry) => entry.id === load.id)?.target;
+    const target = setup.targets?.find((item) => item.id === own) ?? null;
+    return (
+        <>
+            <FactSection title="Current">
+                {/* 0 A is a placeholder until someone says it is so. */}
+                <FactNumber label="Steady" keys={[current]} unit="A" min={0} optional={false} unset={load.current_a === 0 && !setup.provenance?.[current]} />
+                <StepFields step={load.step} factKey={factKey("load", load.id, "step")} />
+                {component && (
+                    <MoreFacts title="Rating" facts={[`part_facts/${component}/max_current_a`]}><CurrentRating component={component} /></MoreFacts>
+                )}
+            </FactSection>
+            {component && <HeatFields component={component} computed={load.current_a > 0 && volts ? String(+(volts * load.current_a).toPrecision(3)) : "Not set"} />}
+            {analysis && (
+                <FactSection title="Impedance">
+                    <MoreFacts title="Own target" facts={[]}>
+                        <TargetEditor key={JSON.stringify(target)} analysis={analysis} loadId={load.id} target={target} canEdit={canEdit} onSetup={onSetup} />
+                    </MoreFacts>
+                </FactSection>
+            )}
+        </>
+    );
+}
+
+function ConverterFacts({ element, board }: { element: TreeElement; board: BoardIndex | null }) {
+    const { setup } = useFacts();
+    const converter = setup.converters.find((item) => item.id === element.id);
+    if (!converter) return null;
+    const key = (field: string) => factKey("converter", converter.id, field);
+    const output = setup.sources.find((item) => item.id === converter.output_source);
+    // The whole output current passes through the parts its terminal stands at.
+    const series = [...new Set((setup.terminals.find((item) => item.id === output?.terminal)?.positive ?? []).map((pin) => pin.slice(0, pin.indexOf("."))))]
+        .filter((ref) => ref !== converter.component);
+    const volts = (id?: string) => Math.abs(setup.rails.find((rail) => rail.id === id)?.voltage_v ?? 0);
+    const switching = converter.kind !== "linear";
+    // Its inductor and control loop then say how it holds the rail; a measured impedance goes before them.
+    const stepsDown = switching && volts(converter.input_rail) > volts(output?.rail);
+    if (!switching && joiningKind(converter.component)) return <JoiningFacts converter={converter} parts={[converter.component, ...series]} />;
+    return (
+        <>
+            <FactSection title="Conversion">
+                {switching
+                    ? <EfficiencyFields key={converter.id} factKey={key("efficiency")} inputV={volts(converter.input_rail)} />
+                    : <FactNumber label="Quiescent" keys={[key("quiescent_current_a")]} unit="mA" scale={1000} min={0} />}
+                <FactNumber label="Current rating" keys={[key("max_output_current_a")]} unit="A" min={0} />
+                {series.map((ref) => <CurrentRating key={ref} component={ref} label={`${ref.slice(ref.indexOf(":") + 1)} rating`} />)}
+                <StepFields step={converter.input_step} factKey={key("input_step")} label="Input step" rise="µs" />
+            </FactSection>
+            <FactSection title="Regulation">
+                {output && <SenseField source={output} board={board} />}
+                {switching && <FactNumber label="Switching" keys={[key("switching_hz")]} unit="kHz" scale={1e-3} min={0} />}
+                {stepsDown && (
+                    <>
+                        <FactNumber label="Output inductor" keys={[key("output_inductance_h")]} unit="µH" scale={1e6} min={0} />
+                        <FactNumber label="Control bandwidth" keys={[key("control_bandwidth_hz")]} unit="kHz" scale={1e-3} min={0}
+                            placeholder={converter.switching_hz ? String(+(converter.switching_hz * 1e-4).toPrecision(3)) : "Not set"} />
+                    </>
+                )}
+                {switching && <FactNumber label="Loop limit" keys={[key("max_loop_inductance_h")]} unit="nH" scale={1e9} min={0} placeholder="Optional" />}
+                {stepsDown && (
+                    <MoreFacts title="Measured output impedance" facts={[`components/${converter.component}/model`]}><ImpedanceFields component={converter.component} /></MoreFacts>
+                )}
+            </FactSection>
+            {!stepsDown && <OutputImpedance component={converter.component} />}
+            <HeatFields component={converter.component} computed="From its loss" />
+        </>
+    );
+}
+
+/** A part that only joins two rails, and those beside it: a shunt, a fuse, a 0 Ω resistor. */
+function JoiningFacts({ converter, parts }: { converter: Converter; parts: string[] }) {
+    return (
+        <>
+            {parts.map((ref, k) => (
+                <FactSection key={ref} title={parts.length > 1 ? ref.slice(ref.indexOf(":") + 1) : "Series part"}>
+                    <SeriesFields key={ref} component={ref} />
+                    {k === 0 ? <FactNumber label="Current rating" keys={[factKey("converter", converter.id, "max_output_current_a")]} unit="A" min={0} /> : <CurrentRating component={ref} />}
+                </FactSection>
+            ))}
+            <HeatFields component={converter.component} computed="From its resistance" />
+        </>
+    );
+}
+
+const AT_OUTPUT = "Its output";
+
+/** Where a converter regulates the voltage of its rail. */
+function SenseField({ source, board }: { source: Source; board: BoardIndex | null }) {
+    const { setup, canEdit, onSetup } = useFacts();
+    const key = factKey("source", source.id, "sense_terminal");
+    const net = netOf(setup.rails.find((rail) => rail.id === source.rail)?.net ?? "");
+    const regulator = source.component ? netOf(source.component) : "";
+    const points = useMemo(() => (board && net ? board.sensePoints(regulator, net) : []), [board, net, regulator]);
+    const pin = setup.terminals.find((item) => item.id === source.sense_terminal)?.positive[0];
+    const loads = new Set(setup.loads.flatMap((load) => (load.rail === source.rail && load.component ? [netOf(load.component)] : [])));
+    const items = [
+        { key: "output", title: AT_OUTPUT, group: "" },
+        ...["Feedback divider", "Loads", "Other parts"].flatMap((group, rank) => points.flatMap((point) => ((point.feedback ? 0 : loads.has(point.part) ? 1 : 2) === rank
+            ? [{ key: point.part, title: point.part, meta: board?.parts.get(point.part)?.value, group }] : []))),
+    ].map((item): PickItem => ({ ...item, pick: { kind: "source" } }));
+    const pick = (part: string) => {
+        const point = points.find((item) => item.part === part);
+        if (point || part === AT_OUTPUT) onSetup((current) => withSense(current, source.id, point ?? null));
+    };
+    return (
+        <PickField label="Senses at" value={pin ? pin.slice(pin.indexOf(":") + 1, pin.lastIndexOf(".")) : AT_OUTPUT} items={items} disabled={!canEdit} facts={[key]}
+            aside={source.sense_terminal && <SourceTag keys={[key]} />} onText={pick} onPick={(item) => pick(item.title)} />
+    );
+}
+
+/** The output impedance of a regulator or an input supply. */
+function OutputImpedance({ component }: { component: string }) {
+    const { missing } = useFacts();
+    const key = `components/${component}/model`;
+    return <FactSection title="Output impedance" fact={key} aside={missing.has(key) && <MissingDot />}><ImpedanceFields component={component} /></FactSection>;
+}
+
+function ImpedanceFields({ component }: { component: string }) {
+    const { setup, canEdit, onSetup } = useFacts();
+    const item = setup.components[component];
+    return (
+        <>
+            <ModelSource source={item?.source} hasModel={!!item?.model} onChange={(source) => onSetup((current) => withModelSource(current, [component], source))} />
+            <RegulatorEditor key={JSON.stringify(item?.model?.ac)} part={component.slice(component.indexOf(":") + 1)} ac={item?.model?.ac} boardId={BOARD_ID}
+                canEdit={canEdit} onSave={onSetup} />
+        </>
     );
 }
 
@@ -142,11 +330,14 @@ function Row({ label, htmlFor, children }: { label: string; htmlFor?: string; ch
  * typing filters them, arrows and Enter or a click pick one, and a value
  * typed by hand still commits on Enter or blur.
  */
-function PickField({ label, value, items, disabled, onText, onPick }: {
+function PickField({ label, value, items, disabled, facts, aside, onText, onPick }: {
     label: string;
     value?: string;
     items: PickItem[];
     disabled: boolean;
+    /** The facts it holds, and what stands beside it. */
+    facts?: string[];
+    aside?: ReactNode;
     onText: (value: string) => void;
     onPick: (item: PickItem) => void;
 }) {
@@ -169,10 +360,10 @@ function PickField({ label, value, items, disabled, onText, onPick }: {
     };
     const keys = useListKeys(shown.length, (index) => pick(shown[index]), () => { setOpen(false); setText(value ?? ""); });
     return (
-        <Row label={label} htmlFor={id}>
+        <Row label={label} htmlFor={id} facts={facts} aside={aside} wide={!aside}>
             <div className="relative">
                 <Input id={id} role="combobox" aria-expanded={open} aria-controls={`${id}-list`} aria-autocomplete="list"
-                    className="h-7 font-mono text-xs" value={text} disabled={disabled} autoComplete="off"
+                    className="h-7 px-2 font-mono text-xs" value={text} disabled={disabled} autoComplete="off"
                     placeholder={`Pick a ${label.toLowerCase()}`}
                     onFocus={() => setOpen(true)}
                     onChange={(event) => { setText(event.target.value); setOpen(true); }}
@@ -200,48 +391,8 @@ function RailField({ label, value, rails, disabled, onCommit }: {
 }) {
     const id = useId();
     return (
-        <Row label={label} htmlFor={id}>
-            <select id={id} className="h-7 w-full rounded-md border bg-background px-2 text-xs" disabled={disabled}
-                value={value ?? ""} onChange={(event) => event.target.value && onCommit(event.target.value)}>
-                <option value="">Not connected</option>
-                {rails.map((rail) => <option key={rail.id} value={rail.id}>{rail.label}</option>)}
-            </select>
-        </Row>
-    );
-}
-
-function NumberField({ label, unit, value, scale = 1, min, max, optional, disabled, onCommit }: {
-    label: string;
-    unit: string;
-    value?: number;
-    scale?: number;
-    min?: number;
-    max?: number;
-    optional?: boolean;
-    disabled: boolean;
-    onCommit: (value: number | undefined) => void;
-}) {
-    const id = useId();
-    const shown = value === undefined ? "" : +(value * scale).toPrecision(6);
-    return (
-        <Row label={label} htmlFor={id}>
-            <div className="flex items-center gap-1">
-                <Input id={id} key={String(value)} type="number" step="any" min={min} max={max} className="h-7 text-right text-xs tabular-nums"
-                    defaultValue={shown} disabled={disabled} placeholder={optional ? "not set" : ""}
-                    onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
-                    onBlur={(event) => {
-                        const text = event.target.value.trim();
-                        if (text === "") {
-                            if (optional && value !== undefined) onCommit(undefined);
-                            return;
-                        }
-                        const parsed = Number(text);
-                        if (!Number.isFinite(parsed)) return;
-                        const next = parsed / scale;
-                        if (next !== value) onCommit(next);
-                    }} />
-                <span className="w-7 text-xs text-muted-foreground">{unit}</span>
-            </div>
+        <Row label={label} htmlFor={id} wide>
+            <Choice id={id} label={label} value={value || undefined} options={rails.map((rail): [string, string] => [rail.id, rail.label])} disabled={disabled} placeholder="Not connected" onChange={onCommit} />
         </Row>
     );
 }

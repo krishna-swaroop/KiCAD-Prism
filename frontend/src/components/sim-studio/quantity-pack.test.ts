@@ -77,4 +77,17 @@ describe("quantity packs", () => {
     it("refuse other bytes", () => {
         expect(() => readQuantityPack(new ArrayBuffer(16))).toThrow(/not a quantity pack/);
     });
+
+    it("read each plane of a pack with a time axis", async () => {
+        const read = readQuantityPack(await inflate(pack(([raster, indices, values]) => ({
+            schema: "prism.sim.quantity-pack", version: "a1", quantity: { name: "temperature_over_time_c", unit: "degC" }, value_range: { min: 25, max: 60 },
+            axis: { name: "time", unit: "s", values: [10, 40] },
+            grid: { origin_x_m: 0, origin_y_m: 0, dx_m: 1e-3, dy_m: 1e-3, nets: [{ rasters: [{ slice_key: "copper.front", ix0: 0, iy0: 0, nx: 2, ny: 1, offset: raster }] }] },
+            items: { count: 1, indices_offset: indices, values_offset: values },
+        }), [new Float32Array([25, 30, 50, 60]), new Uint32Array([7]), new Float32Array([28, 55])])));
+        const planes = [0, 1].map((plane) => packOverlay(read, null, plane));
+        expect(planes.map(({ overlay }) => overlay.kind === "field_grid" && [...overlay.grid.slices[0].values])).toEqual([[25, 30], [50, 60]]);
+        expect(planes.map(({ overlay }) => "values" in overlay && overlay.values)).toEqual([{ 7: 28 }, { 7: 55 }]);
+        expect(planes.map(({ range }) => range)).toEqual([[25, 60], [25, 60]]);
+    });
 });

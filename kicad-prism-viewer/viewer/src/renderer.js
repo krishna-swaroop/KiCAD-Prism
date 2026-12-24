@@ -2628,8 +2628,8 @@ export class Renderer {
       draws += this.analytic.encodeInto(pass, layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers, false, analyticContext);
       // The pack's barrels, exact, in place of the mesh barrels.
       draws += this.analytic.encodeBarrels(pass, layerOffsets, analyticContext.matrix);
-      // Result arrows lie on the copper just drawn.
-      draws += this.analytic.encodeArrows(pass);
+      // Result arrows lie on the copper just drawn; X-ray draws its copper last.
+      if (!xray) draws += this.analytic.encodeArrows(pass);
     }
     if (this.analytic && compareMode) {
       const layers = this.analyticFlatLayers({ compareMode, visibleLayers, compareOffsets });
@@ -2660,7 +2660,10 @@ export class Renderer {
       }
     }
     // The lit nets last, over the faint layers, ghosts and board (none of which wrote depth).
-    if (xray && analyticContext) draws += this.analytic.encodeNetOnTop(pass, layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers, analyticContext);
+    if (xray && analyticContext) {
+      draws += this.analytic.encodeNetOnTop(pass, layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers, analyticContext);
+      draws += this.analytic.encodeArrows(pass);
+    }
     // A simulation mesh (mesh-overlay.js) lies over everything, on its copper faces.
     if (this.meshOverlay?.shown && !compareMode) {
       const mesh = this.meshOverlay.encode(pass, this.analyticView(panel.matrix), layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers);

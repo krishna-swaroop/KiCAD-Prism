@@ -38,7 +38,7 @@
       "bytes": 9100
     },
     "get_bom": {
-      "bytes": 8700
+      "bytes": 8800
     },
     "get_bundle_build_profile": {
       "bytes": 5700
@@ -56,13 +56,13 @@
       "bytes": 8400
     },
     "get_component": {
-      "bytes": 9100
+      "bytes": 9200
     },
     "get_component_supply": {
       "bytes": 6550
     },
     "get_components": {
-      "bytes": 8900
+      "bytes": 8850
     },
     "get_design_checks": {
       "bytes": 8900
@@ -116,7 +116,7 @@
       "bytes": 8500
     },
     "list_comments": {
-      "bytes": 8400
+      "bytes": 8700
     },
     "list_pins": {
       "bytes": 8900
@@ -133,6 +133,18 @@
     "move_catalog_component": {
       "bytes": 12450
     },
+    "pi_create_setup": {
+      "bytes": 1350
+    },
+    "pi_edit_power_tree": {
+      "bytes": 800
+    },
+    "pi_fact_guide": {
+      "bytes": 4050
+    },
+    "pi_finding": {
+      "bytes": 1250
+    },
     "pi_findings": {
       "bytes": 3700
     },
@@ -142,17 +154,29 @@
     "pi_list_setups": {
       "bytes": 2900
     },
+    "pi_power_candidates": {
+      "bytes": 2400
+    },
     "pi_power_tree": {
-      "bytes": 1700
+      "bytes": 1850
+    },
+    "pi_readiness": {
+      "bytes": 450
     },
     "pi_results": {
-      "bytes": 4300
+      "bytes": 4350
     },
     "pi_run": {
-      "bytes": 550
+      "bytes": 1550
     },
-    "pi_update_power_tree": {
-      "bytes": 200
+    "pi_set_facts": {
+      "bytes": 350
+    },
+    "pi_signoff": {
+      "bytes": 4150
+    },
+    "pi_try_capacitors": {
+      "bytes": 900
     },
     "pi_what_if": {
       "bytes": 250
@@ -235,16 +259,16 @@
   },
   "tools_list": {
     "admin": {
-      "bytes": 51800
+      "bytes": 58800
     },
     "admin_ops": {
-      "bytes": 59300
+      "bytes": 66350
     },
     "oauth_viewer": {
-      "bytes": 30900
+      "bytes": 34650
     },
     "pat": {
-      "bytes": 27800
+      "bytes": 31550
     }
   }
 }

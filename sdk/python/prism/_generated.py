@@ -127,6 +127,19 @@ class AlternativeCandidate(TypedDict, total=True):
     unknown: list[str]
 
 
+class AnalysisState(TypedDict, total=False):
+    analysis_id: str
+    changed: list[str]
+    commit: str | None
+    finished_at: str | None
+    message: str | None
+    question: str
+    rails: list[str]
+    revision: int | None
+    run_id: str | None
+    state: str
+
+
 class AnalyzeRequest(TypedDict, total=False):
     ref: str | None
     url: str
@@ -259,6 +272,16 @@ class AssetSearchItem(TypedDict, total=True):
 
 class AssetSearchPage(TypedDict, total=True):
     items: list[AssetSearchItem]
+
+
+class Assumption(TypedDict, total=False):
+    """A value marked ``assumed``, and the questions whose answer reads it."""
+    analyses: list[str]
+    key: str
+    label: str
+    note: str | None
+    questions: list[str]
+    value: Any
 
 
 class AuditEvent(TypedDict, total=True):
@@ -1024,6 +1047,18 @@ class ChangedPart(TypedDict, total=True):
     now: str
     part_id: str
     was: str | None
+
+
+class Check(TypedDict, total=False):
+    analysis_id: str | None
+    finding: str | None
+    margin: Margin | None
+    missing: list[str]
+    question: str
+    reason: str | None
+    run_id: str | None
+    state: str
+    verdict: str | None
 
 
 class CheckAccessRequest(TypedDict, total=True):
@@ -2029,6 +2064,18 @@ class DeliveryHealth(TypedDict, total=True):
     ok: int
 
 
+class DeltaRow(TypedDict, total=False):
+    base: Check | None
+    change: str
+    delta: float | None
+    head: Check | None
+    kind: str
+    label: str
+    match: str
+    question: str
+    unit: str | None
+
+
 class DesignAssemblyOut(TypedDict, total=False):
     dnp: bool | None
     excludeFromBoard: bool | None
@@ -2519,6 +2566,7 @@ class DraftSetupRequest(TypedDict, total=False):
     commit: str | None
     kind: str
     name: str
+    seed: str | None
 
 
 class DraftSummary(TypedDict, total=True):
@@ -2667,6 +2715,26 @@ class FabricationView(TypedDict, total=True):
     present: bool
     renderVersion: int
     size: BoardSize | None
+
+
+class FactEntries(TypedDict, total=True):
+    facts: list[FactEntry]
+
+
+class FactEntry(TypedDict, total=False):
+    accept: bool
+    key: str
+    note: str | None
+    source: str
+    value: Any
+
+
+class FactField(TypedDict, total=False):
+    """One value to fill in: a ``null`` of this name in the patch."""
+    choices: list[str] | None
+    meaning: str
+    name: str
+    unit: str | None
 
 
 class FactSource(TypedDict, total=True):
@@ -3086,6 +3154,20 @@ class GroupWarning(TypedDict, total=True):
     metric: str
     scope: str
     since: str
+
+
+class GuideField(TypedDict, total=False):
+    meaning: str
+    name: str
+    unit: str | None
+
+
+class GuideTopic(TypedDict, total=True):
+    about: str
+    example: str
+    fields: list[GuideField]
+    key: str
+    topic: str
 
 
 class HTTPValidationError(TypedDict, total=False):
@@ -4544,6 +4626,14 @@ class ManualRates(TypedDict, total=True):
     rates: dict[str, float]
 
 
+class Margin(TypedDict, total=False):
+    """The distance to the limit; negative is a violation."""
+    of: str | None
+    pct: float | None
+    unit: str
+    value: float
+
+
 class MarketBehaviour(TypedDict, total=True):
     arrivals: Arrivals | None
     exchange: dict[str, dict[str, Any]]
@@ -4797,6 +4887,20 @@ class MetadataGridPreferencesRequest(TypedDict, total=False):
     widths: dict[str, int]
 
 
+class MissingFact(TypedDict, total=False):
+    fields: list[FactField]
+    key: str
+    message: str
+    needed_for: list[NeededFor]
+    node: str
+    patch: list[PatchOperation]
+    path: str
+    refs: list[str]
+    title: str
+    typical: dict[str, float] | None
+    why: str
+
+
 class MissingPart(TypedDict, total=True):
     package: str
     ref: str
@@ -4927,6 +5031,11 @@ class NativePrice(TypedDict, total=True):
     price: str
 
 
+class NeededFor(TypedDict, total=True):
+    need: str
+    question: str
+
+
 class NewCheck(TypedDict, total=False):
     kind: str
     lines: list[CheckLine]
@@ -5048,6 +5157,14 @@ class OutlookSignal(TypedDict, total=True):
     source: str
     text: str
     weight: str
+
+
+class Overload(TypedDict, total=True):
+    """A supply whose loads draw more than its rating."""
+    current_a: float
+    message: str
+    node: str
+    rating_a: float
 
 
 class PackagingListing(TypedDict, total=True):
@@ -5214,13 +5331,6 @@ class PartManifest(TypedDict, total=True):
     symbol_name: str
 
 
-class PartName(TypedDict, total=True):
-    first_seen: str | None
-    id: str
-    manufacturer: str
-    mpn: str
-
-
 class PartPackaging(TypedDict, total=True):
     """Picks made on this part, and the distributors where it still waits for one."""
     needs_pick: list[PackagingNeedsPick]
@@ -5285,6 +5395,12 @@ class PasswordLoginResponse(TypedDict, total=False):
     name: str
     picture: str
     role: str
+
+
+class PatchOperation(TypedDict, total=True):
+    op: str
+    path: str
+    value: Any
 
 
 class PathConfig(TypedDict, total=False):
@@ -6158,6 +6274,14 @@ class PushedOffer(TypedDict, total=False):
     stock: int
 
 
+class Question(TypedDict, total=False):
+    problems: list[SetupIssue]
+    question: str
+    status: str
+    subjects: list[Subject]
+    title: str
+
+
 class QueueDepth(TypedDict, total=True):
     count: int
     kind: str
@@ -6656,6 +6780,17 @@ class RouteLatencyRow(TypedDict, total=True):
     status5xx: int
 
 
+class Row(TypedDict, total=False):
+    """The board, a rail, or a part on the tree; ``node`` is its element on the canvas."""
+    checks: list[Check]
+    id: str
+    kind: str
+    label: str
+    match: str
+    node: str
+    rail: str | None
+
+
 class RowDistributor(TypedDict, total=False):
     """A distributor that lists the part: stock above zero is filled."""
     connector_id: str
@@ -6692,6 +6827,14 @@ class RulesRequest(TypedDict, total=False):
     price_rise_percent: int | None
     target_currency: str
     target_price: str | None
+
+
+class RunAllResult(TypedDict, total=True):
+    current: list[str]
+    revision: int
+    setup_id: str
+    skipped: list[SkippedRun]
+    started: list[StartedRun]
 
 
 class Runout(TypedDict, total=True):
@@ -6914,6 +7057,26 @@ class SettledPart(TypedDict, total=True):
     part_id: str
 
 
+class SetupIssue(TypedDict, total=False):
+    code: str
+    message: str
+    path: str
+    refs: list[str] | None
+    severity: str
+
+
+class SetupReadiness(TypedDict, total=False):
+    etag: str
+    missing: list[MissingFact]
+    overloads: list[Overload]
+    parts: dict[str, app__sim_studio__readiness__PartName]
+    prepare: list[PatchOperation]
+    questions: list[Question]
+    revision: int
+    setup_id: str
+    unconfirmed: list[str]
+
+
 class SheetPdf(TypedDict, total=True):
     media_type: str
     path: str
@@ -6928,8 +7091,87 @@ class SheetRows(TypedDict, total=True):
     rows: list[list[str]]
 
 
+class Side(TypedDict, total=False):
+    """One report being compared."""
+    commit: str | None
+    name: str
+    run_id: str | None
+    setup_id: str
+    state: str
+
+
 class SigninStarted(TypedDict, total=True):
     url: str
+
+
+class SignoffComparison(TypedDict, total=True):
+    base: Side
+    head: Side
+    kept: int
+    new: list[SignoffFinding]
+    resolved: list[SignoffFinding]
+    rows: list[DeltaRow]
+    unmatched: list[SignoffFinding]
+
+
+class SignoffFact(TypedDict, total=True):
+    """A missing fact: the readiness item with the same key holds the patch that enters it."""
+    key: str
+    message: str
+    node: str
+    title: str
+
+
+class SignoffFinding(TypedDict, total=False):
+    analysis_id: str | None
+    assumptions: list[str]
+    at: dict[str, Any] | None
+    at_hz: float | None
+    at_s: float | None
+    check: str
+    fixes: list[dict[str, Any]]
+    id: str
+    key: str
+    kind: str
+    limit: float | None
+    load: str | None
+    margin_db: float | None
+    margin_pct: float | None
+    objects: list[str]
+    question: str
+    rail: str | None
+    run_id: str | None
+    severity: str
+    stale: bool
+    text: str
+    unit: str | None
+    value: float | None
+
+
+class SignoffReport(TypedDict, total=False):
+    analyses: list[AnalysisState]
+    assumptions: list[Assumption]
+    board_id: str
+    commit: str | None
+    counts: dict[str, int]
+    etag: str
+    findings: list[SignoffFinding]
+    missing: list[SignoffFact]
+    name: str
+    not_covered: list[str]
+    revision: int
+    rows: list[Row]
+    setup_id: str
+    state: str
+
+
+class SignoffRevision(TypedDict, total=False):
+    """Results a report can be compared with: a setup at a commit it was run on."""
+    analyses: int
+    commit: str | None
+    name: str
+    ran_at: str
+    setup_id: str
 
 
 class SimilarIn(TypedDict, total=True):
@@ -6948,6 +7190,14 @@ class SkippedProjectLine(TypedDict, total=False):
     candidates: list[LineCandidate] | None
     manufacturer: str | None
     mpn: str
+    reason: str
+
+
+class SkippedRun(TypedDict, total=False):
+    analysis_id: str
+    missing: list[str]
+    question: str
+    rails: list[str]
     reason: str
 
 
@@ -7038,6 +7288,13 @@ class StartDesignCompareResponse(TypedDict, total=True):
     job_id: str
 
 
+class StartedRun(TypedDict, total=True):
+    analysis_id: str
+    question: str
+    rails: list[str]
+    run_id: str
+
+
 class StatusCount(TypedDict, total=True):
     count: int
     status: str
@@ -7083,6 +7340,15 @@ class StoresState(TypedDict, total=True):
     available: float | None
     since: str | None
     state: str
+
+
+class Subject(TypedDict, total=False):
+    """A rail or part a question is about, or the whole board."""
+    id: str
+    kind: str
+    missing: list[str]
+    reason: str | None
+    status: str
 
 
 class SubmitSetupRequest(TypedDict, total=True):
@@ -7676,7 +7942,7 @@ class SupplyPartDetail(TypedDict, total=True):
     outlook: SupplyOutlook
     packaging: PartPackaging
     parameters: list[SupplyParameter]
-    part: PartName
+    part: app__api__supply_parts_models__PartName
     preferred_connector_id: str | None
     price: PartPrice
     problem: str | None
@@ -8190,6 +8456,40 @@ class TradeMarkIn(TypedDict, total=False):
     eccn: str
 
 
+class TreeChange(TypedDict, total=False):
+    """One change. A net is named as on the board (``+3V3``) or by its rail's id."""
+    element: str | None
+    in_dc_drop: bool | None
+    input_net: str | None
+    kind: str | None
+    net: str | None
+    note: str | None
+    op: str
+    output_net: str | None
+    part: str | None
+    sense_at: str | None
+    source: str
+    type: str | None
+    voltage_v: float | None
+
+
+class TreeEdits(TypedDict, total=True):
+    changes: list[TreeChange]
+
+
+class TreeUpdate(TypedDict, total=False):
+    """What an edit of the tree or its facts left behind."""
+    changed: list[str]
+    etag: str
+    missing: dict[str, int]
+    overloads: list[str]
+    problems: list[str]
+    questions: dict[str, str]
+    refused: dict[str, str]
+    revision: int
+    setup_id: str
+
+
 class UnmatchedChanged(TypedDict, total=True):
     changed: int
 
@@ -8655,8 +8955,8 @@ class WebhookView(TypedDict, total=False):
     url: str
 
 
-class WhatIfRequest(TypedDict, total=True):
-    """JSON Patch on the parent run's frozen setup (part models, targets, settings)."""
+class WhatIfFacts(TypedDict, total=False):
+    facts: list[FactEntry]
     operations: list[dict[str, Any]]
 
 
@@ -8770,6 +9070,21 @@ class app__api__jobs__JobEvent(TypedDict, total=True):
     id: int
     percent: float | None
     stage: str | None
+
+
+class app__api__supply_parts_models__PartName(TypedDict, total=True):
+    first_seen: str | None
+    id: str
+    manufacturer: str
+    mpn: str
+
+
+class app__sim_studio__readiness__PartName(TypedDict, total=False):
+    count: int
+    package: str | None
+    part_number: str | None
+    rail: str | None
+    value: str | None
 
 
 class GeneratedClient:
@@ -9209,6 +9524,15 @@ class GeneratedClient:
             "/api/v1/catalog/components/{component_id}/revisions/compare",
             path_params={"component_id": component_id},
             query={"before": before, "after": after},
+        )
+
+    def compare_signoff(self, project_id: str, setup_id: str, *, base_setup: str | None = None, base_commit: str | None = None, base_run: str | None = None, head_run: str | None = None) -> SignoffComparison:
+        """Margins and findings against another revision"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/signoff/compare",
+            path_params={"project_id": project_id, "setup_id": setup_id},
+            query={"base_setup": base_setup, "base_commit": base_commit, "base_run": base_run, "head_run": head_run},
         )
 
     def complete_folder_snapshot(self, snapshot_id: str, *, body: dict[str, Any] | None = None) -> ImportSessionCreated:
@@ -9822,6 +10146,24 @@ class GeneratedClient:
             "POST",
             "/api/v1/projects/{project_id}/sim/a0/setups",
             path_params={"project_id": project_id},
+            body=body,
+        )
+
+    def edit_elements(self, project_id: str, setup_id: str, *, body: dict[str, Any] | None = None) -> TreeUpdate:
+        """Add, change and remove elements of the power tree"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/elements",
+            path_params={"project_id": project_id, "setup_id": setup_id},
+            body=body,
+        )
+
+    def enter_facts(self, project_id: str, setup_id: str, *, body: dict[str, Any] | None = None) -> TreeUpdate:
+        """Enter facts of the power tree by key"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/facts",
+            path_params={"project_id": project_id, "setup_id": setup_id},
             body=body,
         )
 
@@ -11550,6 +11892,14 @@ class GeneratedClient:
             path_params={"project_id": project_id},
         )
 
+    def list_signoff_revisions(self, project_id: str, setup_id: str) -> list[SignoffRevision]:
+        """Results the sign-off can be compared with"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/signoff/revisions",
+            path_params={"project_id": project_id, "setup_id": setup_id},
+        )
+
     def list_supply_connectors(self) -> Items_SupplyConnector_:
         """List Supply Connectors"""
         return self._request(
@@ -12129,6 +12479,13 @@ class GeneratedClient:
             "/api/v1/sim/a0/catalog",
         )
 
+    def read_fact_guide(self) -> list[GuideTopic]:
+        """Every fact a power tree can hold, with its unit and form"""
+        return self._request(
+            "GET",
+            "/api/v1/sim/a0/facts",
+        )
+
     def read_impedance_sites(self, project_id: str, setup_id: str) -> list[dict[str, Any]]:
         """Read Impedance Sites"""
         return self._request(
@@ -12175,6 +12532,14 @@ class GeneratedClient:
             "POST",
             "/api/v1/supply/tracking/projects/{project_id}/read",
             path_params={"project_id": project_id},
+        )
+
+    def read_readiness(self, project_id: str, setup_id: str) -> SetupReadiness:
+        """What the power tree can answer, and what it lacks"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/readiness",
+            path_params={"project_id": project_id, "setup_id": setup_id},
         )
 
     def read_release_bom(self, project_id: str, build_id: str) -> ReleaseBomKept:
@@ -12239,6 +12604,14 @@ class GeneratedClient:
             "POST",
             "/api/v1/supply/bom/sheet",
             body=body,
+        )
+
+    def read_signoff(self, project_id: str, setup_id: str) -> SignoffReport:
+        """Whether every rail and part passes every check"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/signoff",
+            path_params={"project_id": project_id, "setup_id": setup_id},
         )
 
     def ready(self) -> dict[str, Any]:
@@ -12625,6 +12998,14 @@ class GeneratedClient:
             "POST",
             "/api/v1/settings/webhooks/{webhook_id}/rotate-secret",
             path_params={"webhook_id": webhook_id},
+        )
+
+    def run_all_analyses(self, project_id: str, setup_id: str) -> RunAllResult:
+        """Run every analysis that is ready and not up to date"""
+        return self._request(
+            "POST",
+            "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/run-all",
+            path_params={"project_id": project_id, "setup_id": setup_id},
         )
 
     def run_artifact_maintenance(self) -> CatalogJobQueued:
