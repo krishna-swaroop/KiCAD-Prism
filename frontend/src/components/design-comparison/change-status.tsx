@@ -50,17 +50,3 @@ export function ChangeStatusDot({
         />
     );
 }
-
-/** The same marks, named, for the composite view's legend. */
-export function ChangeStatusLegend() {
-    return (
-        <>
-            {(["added", "removed", "changed"] as const).map((kind) => (
-                <span key={kind} className="inline-flex items-center gap-1.5">
-                    <ChangeStatusDot kind={kind} />
-                    {CHANGE_KIND_LABEL[kind]}
-                </span>
-            ))}
-        </>
-    );
-}
