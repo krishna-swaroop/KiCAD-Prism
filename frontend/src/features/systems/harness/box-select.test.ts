@@ -15,18 +15,18 @@ const g = {
 } as unknown as WiringGeometry;
 
 it("takes the wires a box drawn to the left touches", () => {
-  expect(wiresIn(harness, g, boxOf({ x: 700, y: 130 }, { x: 600, y: 95 }))).toEqual(["w1", "w2"]);
-  expect(wiresIn(harness, g, boxOf({ x: 601, y: 119 }, { x: 600, y: 125 }))).toEqual(["w2"]);
-  expect(wiresIn(harness, g, boxOf({ x: 700, y: 300 }, { x: 600, y: 200 }))).toEqual([]);
+  expect(wiresIn(harness, g, new Map(), boxOf({ x: 700, y: 130 }, { x: 600, y: 95 }))).toEqual(["w1", "w2"]);
+  expect(wiresIn(harness, g, new Map(), boxOf({ x: 601, y: 119 }, { x: 600, y: 125 }))).toEqual(["w2"]);
+  expect(wiresIn(harness, g, new Map(), boxOf({ x: 700, y: 300 }, { x: 600, y: 200 }))).toEqual([]);
 });
 
 it("takes only the wires a box drawn to the right holds whole", () => {
-  expect(wiresIn(harness, g, boxOf({ x: 300, y: 95 }, { x: 1010, y: 130 }))).toEqual(["w1", "w2"]);
-  expect(wiresIn(harness, g, boxOf({ x: 300, y: 160 }, { x: 990, y: 95 }))).toEqual([]);
+  expect(wiresIn(harness, g, new Map(), boxOf({ x: 300, y: 95 }, { x: 1010, y: 130 }))).toEqual(["w1", "w2"]);
+  expect(wiresIn(harness, g, new Map(), boxOf({ x: 300, y: 160 }, { x: 990, y: 95 }))).toEqual([]);
 });
 
 it("takes the wires on the pin rows a box covers, however little of the row", () => {
-  expect(wiresIn(harness, g, boxOf({ x: 40, y: 160 }, { x: -30, y: 120 }))).toEqual(["w2", "w3"]);
+  expect(wiresIn(harness, g, new Map(), boxOf({ x: 40, y: 160 }, { x: -30, y: 120 }))).toEqual(["w2", "w3"]);
 });
 
 it("takes a line that crosses the box with no point of it inside", () => {

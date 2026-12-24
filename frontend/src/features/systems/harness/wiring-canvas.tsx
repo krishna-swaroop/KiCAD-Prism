@@ -13,7 +13,7 @@ import { useSvgViewport } from "../use-svg-viewport";
 import { ZoomButtons } from "../zoom-buttons";
 import { wiresIn } from "./box-select";
 import { destinations, pinOptions, pinsOf, placeCode, placeName, placeOptions } from "./destinations";
-import { CARD, HEAD, PART, ROW, TABLE, curve, groupMarks, path, wiringGeometry, type Card, type Part, type Point, type Port, type WiringGeometry } from "./geometry";
+import { CARD, HEAD, PART, ROW, TABLE, curve, path, wiringGeometry, type Card, type Part, type Point, type Port, type WiringGeometry } from "./geometry";
 import {
   pinText,
   WIRE_COLOURS, designator, endTitle, leaf, netAt, netsDiffer, pinOf, pointKey, pointName, refusal, samePoint, unconnected, wiresAt, type Refusal,
@@ -21,6 +21,7 @@ import {
 import type { Missing } from "./missing";
 import { PickList } from "./pick-list";
 import { shortened, shortenedApart } from "./system-wiring-geometry";
+import { trunksOf, type Kept, type Strand, type Trunk, type Trunks } from "./trunks";
 
 interface WiringCanvasProps {
   document: SystemDocument;
@@ -58,11 +59,10 @@ type Drag =
 const NONE: string[] = [];
 const stroke = (name: string | undefined) => (name ? WIRE_COLOURS[name.toLowerCase()] ?? name : undefined);
 
-function WirePath({ wire, a, b, selected, faded }: { wire: ViewWire; a: Port; b: Port; selected: boolean; faded: boolean }) {
-  const d = path(curve(a, b));
+function WirePath({ wire, a, b, strand, selected, faded }: { wire: ViewWire; a: Port; b: Port; /** Set when it runs with others: only its ends are drawn here. */ strand?: Strand; selected: boolean; faded: boolean }) {
+  const d = strand?.fans ?? path(curve(a, b));
   const colour = stroke(wire.color);
   const shield = wire.core === "S";
-  const label = a.dir ? { x: a.x + a.dir * 10, y: a.y - 4, anchor: a.dir > 0 ? "start" as const : "end" as const } : { x: b.x + b.dir * 10, y: b.y - 4, anchor: b.dir > 0 ? "start" as const : "end" as const };
   return (
     <g data-item={wire.id} opacity={faded ? 0.15 : 1} className="cursor-pointer">
       <path d={d} fill="none" stroke="transparent" strokeWidth={14} />
@@ -70,7 +70,62 @@ function WirePath({ wire, a, b, selected, faded }: { wire: ViewWire; a: Port; b:
       <path d={d} fill="none" className="stroke-foreground/50" strokeWidth={4.5} strokeDasharray={shield ? "8 4" : undefined} />
       <path d={d} fill="none" stroke={colour} className={colour ? undefined : "stroke-card"} strokeWidth={3} strokeDasharray={shield ? "8 4" : undefined} />
       {wire.stripe ? <path d={d} fill="none" stroke={stroke(wire.stripe)} strokeWidth={1.4} strokeDasharray="7 7" /> : null}
-      <text x={label.x} y={label.y} textAnchor={label.anchor} fontSize={10} className="select-none fill-muted-foreground font-mono">{wire.designator}</text>
+    </g>
+  );
+}
+
+/** A wire's number, by its pin and over what passes there. */
+function WireName({ wire, at, faded }: { wire: ViewWire; at: Port; faded: boolean }) {
+  return (
+    <text data-item={wire.id} x={at.x + at.dir * 10} y={at.y - 4} textAnchor={at.dir < 0 ? "end" : "start"} fontSize={10} opacity={faded ? 0.15 : 1} paintOrder="stroke" strokeWidth={3} strokeLinejoin="round"
+      className="cursor-pointer select-none fill-muted-foreground stroke-background font-mono">{wire.designator}</text>
+  );
+}
+
+/** A group's name on its trunk, which it keeps legible over the wires. */
+function Tag({ id, at, text, selected, faded }: { id: string; at: Point; text: string; selected: boolean; faded: boolean }) {
+  const w = text.length * 6.2 + 10;
+  return (
+    <g data-item={id} className="cursor-pointer" opacity={faded ? 0.15 : 1}>
+      <rect x={at.x - w / 2} y={at.y - 8} width={w} height={16} rx={4} strokeWidth={selected ? 1.5 : 1} className={cn("fill-card", selected ? "stroke-primary" : "stroke-border")} />
+      <text x={at.x} y={at.y + 3.5} fontSize={10} textAnchor="middle" className="select-none fill-foreground font-mono">{text}</text>
+    </g>
+  );
+}
+
+/** The stretch wires run together: a twist, or a cable in its jacket. */
+function TrunkMark({ trunk, trunks, harness, picked, lit, moving }: { trunk: Trunk; trunks: Trunks; harness: ViewHarness; picked: ReadonlySet<string>; lit: ReadonlySet<string> | null; moving: readonly string[] }) {
+  const cable = harness.cables.find((c) => c.id === trunk.id)!;
+  const jacket = cable.kind === "cable" || !!cable.shielded;
+  const chosen = picked.has(trunk.id);
+  const own = harness.wires.flatMap((w) => { const strand = trunks.strands.get(w.id); return cable.wires.includes(w.id) && strand?.front ? [{ w, strand }] : []; });
+  const layer = (side: "back" | "front") => own.map(({ w, strand }) => {
+    const colour = stroke(w.color);
+    return (
+      <g key={w.id} opacity={(lit && !lit.has(w.id)) || moving.includes(w.id) ? 0.2 : 1}>
+        <path d={strand[side]} className={jacket ? "stroke-jacket" : "stroke-background"} strokeWidth={6} />
+        <path d={strand[side]} className="stroke-foreground/50" strokeWidth={4.5} />
+        <path d={strand[side]} stroke={colour} className={colour ? undefined : "stroke-card"} strokeWidth={3} strokeLinecap="round" />
+        {w.stripe ? <path d={strand[side]} stroke={stroke(w.stripe)} strokeWidth={1.4} strokeDasharray="7 7" /> : null}
+      </g>
+    );
+  });
+  return (
+    <g opacity={lit && !cable.wires.some((w) => lit.has(w)) ? 0.15 : 1}>
+      <g data-item={trunk.id} fill="none" className="group/trunk cursor-pointer">
+        <path d={trunk.d} stroke="transparent" strokeWidth={trunk.width + 8} />
+        <path d={trunk.d} strokeWidth={trunk.width + 8} strokeLinecap="round" className={chosen ? "stroke-primary/40" : "stroke-transparent group-hover/trunk:stroke-foreground/10"} />
+        {jacket ? (
+          <>
+            <path d={trunk.d} strokeWidth={trunk.width + 2} className="stroke-jacket-edge" />
+            <path d={trunk.d} strokeWidth={trunk.width} className="stroke-jacket" />
+          </>
+        ) : null}
+        {own.filter(({ w }) => picked.has(w.id)).map(({ w, strand }) => <path key={w.id} d={strand.back + strand.front} strokeWidth={10} className="stroke-primary/40" />)}
+        {layer("back")}
+        {layer("front")}
+        {cable.shielded ? <path d={trunk.d} strokeWidth={trunk.width} strokeDasharray="1.5 4.5" className="stroke-jacket-edge/70" /> : null}
+      </g>
     </g>
   );
 }
@@ -202,8 +257,8 @@ function PartMark({ part: { node, x, y }, harness, selected, from, faded }: { pa
 }
 
 /** Everything but the wire being drawn, so a drag does not draw it all again. */
-const Drawing = memo(function Drawing({ missing, harness, g, selected, pin, lit, from, moving, canEdit, pending }: {
-  missing: readonly Missing[]; harness: ViewHarness; g: WiringGeometry; selected: string[]; pin: string | null; lit: ReadonlySet<string> | null; from: WireEnd | null; moving: string[];
+const Drawing = memo(function Drawing({ missing, harness, g, trunks, selected, pin, lit, from, moving, canEdit, pending }: {
+  missing: readonly Missing[]; harness: ViewHarness; g: WiringGeometry; trunks: Trunks; selected: string[]; pin: string | null; lit: ReadonlySet<string> | null; from: WireEnd | null; moving: string[];
   canEdit: boolean; pending: Pending | null;
 }) {
   const picked = new Set(selected);
@@ -218,18 +273,16 @@ const Drawing = memo(function Drawing({ missing, harness, g, selected, pin, lit,
       })}
       {harness.wires.map((w) => {
         const [a, b] = [g.ports.get(pointKey(w.a)), g.ports.get(pointKey(w.b))];
-        return a && b ? <WirePath key={w.id} wire={w} a={a} b={b} selected={picked.has(w.id)} faded={off(w.id) || moving.includes(w.id)} /> : null;
+        return a && b ? <WirePath key={w.id} wire={w} a={a} b={b} strand={trunks.strands.get(w.id)} selected={picked.has(w.id)} faded={off(w.id) || moving.includes(w.id)} /> : null;
       })}
-      {groupMarks(harness, g).map((m) => {
-        const cable = harness.cables.find((c) => c.id === m.id)!;
-        return (
-          <g key={m.id} data-item={m.id} className="cursor-pointer" opacity={lit && !cable.wires.some((w) => lit.has(w)) ? 0.15 : 1}>
-            <rect x={m.x - 7} y={m.top} width={14} height={m.bottom - m.top} rx={7} strokeWidth={picked.has(m.id) ? 2.5 : 1.5}
-              strokeDasharray={cable.shielded ? "4 2" : undefined}
-              className={cn(cable.kind === "cable" ? "fill-foreground/10" : "fill-transparent", picked.has(m.id) ? "stroke-primary" : "stroke-foreground/70")} />
-            <text x={m.x} y={m.top - 4} fontSize={10} textAnchor="middle" className="select-none fill-foreground font-mono">{cable.designator}</text>
-          </g>
-        );
+      {trunks.trunks.map((t) => <TrunkMark key={t.id} trunk={t} trunks={trunks} harness={harness} picked={picked} lit={lit} moving={moving} />)}
+      {harness.wires.map((w) => {
+        const [a, b] = [g.ports.get(pointKey(w.a)), g.ports.get(pointKey(w.b))];
+        return a && b ? <WireName key={w.id} wire={w} at={a.dir ? a : b} faded={off(w.id) || moving.includes(w.id)} /> : null;
+      })}
+      {trunks.trunks.flatMap((t) => [...t.inner, t]).map(({ id, label }) => {
+        const group = harness.cables.find((c) => c.id === id)!;
+        return <Tag key={id} id={id} at={label} text={group.designator} selected={picked.has(id)} faded={lit !== null && !group.wires.some((w) => lit.has(w))} />;
       })}
       {g.cards.map((c) => (
         <EndCard key={c.end.id} asked={asked} card={c} harness={harness} selected={picked.has(c.end.id)} pin={pin} from={from} moving={moving} faded={lit !== null && !touched.has(c.end.id)}
@@ -268,6 +321,8 @@ export function WiringCanvas(props: WiringCanvasProps) {
     return { ...document, layout: { ...document.layout, [`${harness.id}/${live.id}`]: { ...document.layout?.[`${harness.id}/${live.id}`], ...live.at } } };
   }, [document, harness.id, live]);
   const g = useMemo(() => wiringGeometry(placed, harness, open, missing), [placed, harness, open, missing]);
+  const [kept] = useState<Kept>(() => new Map());
+  const trunks = useMemo(() => trunksOf(harness, g.ports, kept), [harness, g, kept]);
   const settled = useMemo(() => wiringGeometry(document, harness, open, missing).bounds, [document, harness, open, missing]);
   const { host, size, camera, setCamera, zoomBy, world, viewBox, pan, panning } = useSvgViewport(settled, {
     fitRequest: props.fitRequest, minZoom: 0.1, maxZoom: 4, fitPadding: 0.95, maxFitZoom: 1.2, ignoreWheelSelector: "[data-overlay]",
@@ -360,7 +415,7 @@ export function WiringCanvas(props: WiringCanvasProps) {
     if (live.kind === "box" && live.moved) {
       const [at, had] = [world(event), new Set(many ? selected : [])];
       if (!at) return;
-      const touched = new Set(wiresIn(harness, g, boxOf(live.from, at)));
+      const touched = new Set(wiresIn(harness, g, trunks.strands, boxOf(live.from, at)));
       return props.onSelect(harness.wires.map((w) => w.id).filter((id) => had.has(id) || touched.has(id)));
     }
     const more = hit?.closest("[data-more]")?.getAttribute("data-more");
@@ -413,7 +468,7 @@ export function WiringCanvas(props: WiringCanvasProps) {
 
   const box = live?.kind === "box" && live.moved && camera
     ? boxOf(live.from, { x: camera.cx + (live.x - size.w / 2) / camera.zoom, y: camera.cy + (live.y - size.h / 2) / camera.zoom }) : null;
-  const taken = new Set(box ? wiresIn(harness, g, box) : []);
+  const taken = new Set(box ? wiresIn(harness, g, trunks.strands, box) : []);
   const ghost = live?.kind === "wire" && live.moved ? live : null;
   const start = ghost && (g.ports.get(pointKey(ghost.from)) ?? null);
   const ends = ghost?.over && g.ports.get(pointKey(ghost.over));
@@ -438,11 +493,11 @@ export function WiringCanvas(props: WiringCanvasProps) {
       }}>
       {viewBox ? (
         <svg className="absolute inset-0 size-full" viewBox={viewBox}>
-          <Drawing missing={missing} harness={harness} g={g} selected={box && live?.kind === "box" && !live.add ? NONE : selected} pin={pin} lit={lit} from={still.from} moving={still.moving} canEdit={canEdit} pending={pending} />
+          <Drawing missing={missing} harness={harness} g={g} trunks={trunks} selected={box && live?.kind === "box" && !live.add ? NONE : selected} pin={pin} lit={lit} from={still.from} moving={still.moving} canEdit={canEdit} pending={pending} />
           {box && camera ? (
             <g pointerEvents="none">
               <path fill="none" strokeWidth={11} strokeLinecap="round" className="stroke-primary/40"
-                d={harness.wires.flatMap((w) => { const [a, b] = [g.ports.get(pointKey(w.a)), g.ports.get(pointKey(w.b))]; return taken.has(w.id) && a && b ? [path(curve(a, b))] : []; }).join("")} />
+                d={harness.wires.flatMap((w) => { const [a, b] = [g.ports.get(pointKey(w.a)), g.ports.get(pointKey(w.b))]; return taken.has(w.id) && a && b ? [trunks.strands.get(w.id)?.d ?? path(curve(a, b))] : []; }).join("")} />
               <BoxMark box={box} zoom={camera.zoom} count={taken.size} one="wire" />
             </g>
           ) : null}

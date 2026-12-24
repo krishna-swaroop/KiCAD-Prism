@@ -135,7 +135,7 @@ export function CrossSection({ discs, diameterMm, covers = [], children, onPick 
         {covers.map((kind, i) => ({ kind, i })).reverse().map(({ kind, i }) => <circle key={i} r={diameterMm / 2 + ring * (i + 1)} fill={COVER[kind] ?? COVER.tape} stroke="hsl(var(--background))" strokeWidth={ring * 0.12}><title>{kind.charAt(0).toUpperCase() + kind.slice(1)}</title></circle>)}
         <circle r={diameterMm / 2} className="fill-background" />
         {discs.map((d) => (d.group ? (
-          <circle key={d.id} cx={d.x} cy={d.y} r={d.d / 2} className={d.group === "cable" ? "fill-muted stroke-foreground/70" : "fill-none stroke-foreground/25"} strokeWidth={d.group === "cable" ? diameterMm * 0.025 : diameterMm * 0.012} strokeDasharray={d.group === "twist" ? `${diameterMm * 0.04}` : undefined} />
+          <circle key={d.id} cx={d.x} cy={d.y} r={d.d / 2} className={d.group === "cable" ? "fill-muted stroke-foreground/70" : "fill-foreground/10"} strokeWidth={d.group === "cable" ? diameterMm * 0.025 : 0} />
         ) : (
           <g key={d.id} role={onPick ? "button" : undefined} aria-label={d.title} className={cn(onPick && "cursor-pointer [&:hover>circle]:stroke-primary")} onClick={() => onPick?.(d.id)}>
             <title>{d.title}</title>

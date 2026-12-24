@@ -3,7 +3,8 @@ import { expect, it } from "vitest";
 import type { Op, SystemDocument, ViewHarness, ViewPin } from "../api";
 import { fitView } from "../use-system";
 import { preview } from "../working-copy";
-import { curve, groupMarks, wiringGeometry } from "./geometry";
+import { curve, wiringGeometry } from "./geometry";
+import { trunksOf } from "./trunks";
 import { loom, stack } from "./loom";
 import { landing, layoutDraft, planned } from "./layout-edit";
 import { facings, joined, places, startOps, unrouted } from "./layout-model";
@@ -84,7 +85,8 @@ it("lists used pins first, and draws a wire between the facing sides", () => {
   const [a, , , b] = curve(g.ports.get("c1/1")!, g.ports.get("c2/1")!);
   expect(a.x).toBeLessThan(b.x);
   const twisted = preview(BASE, groupOps(BASE, shown(BASE), "twist", shown(BASE).wires).ops);
-  expect(groupMarks(shown(twisted), wiringGeometry(twisted, shown(twisted), new Set()))).toHaveLength(1);
+  const { trunks, strands } = trunksOf(shown(twisted), wiringGeometry(twisted, shown(twisted), new Set()).ports);
+  expect([trunks.length, [...strands.keys()]]).toEqual([1, shown(twisted).wires.map((w) => w.id)]);
 });
 
 it("turns each end to its bundle, and counts the wires no bundle carries", () => {

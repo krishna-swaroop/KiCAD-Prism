@@ -2,6 +2,7 @@
 import type { ViewHarness } from "../api";
 import { takesLine, type SelectBox } from "../select-box";
 import { CARD, ROW, along, curve, type Point, type WiringGeometry } from "./geometry";
+import type { Strand } from "./trunks";
 import { pointKey } from "./model";
 import { sizeOf, type RunLine, type WiringModel } from "./system-wiring-geometry";
 
@@ -9,10 +10,12 @@ const STEPS = 32;
 const takes = (box: SelectBox, line: [Point, Point, Point, Point]) => takesLine(box, Array.from({ length: STEPS + 1 }, (_, i) => along(line, i / STEPS)));
 
 /** The wires the box takes. It touches one by its line or by the row of a pin it is on. */
-export function wiresIn(harness: ViewHarness, g: WiringGeometry, box: SelectBox): string[] {
+export function wiresIn(harness: ViewHarness, g: WiringGeometry, strands: ReadonlyMap<string, Strand>, box: SelectBox): string[] {
   const rows = new Set(!box.touching ? [] : g.cards.flatMap((c) => (c.x > box.x + box.w || c.x + CARD < box.x ? [] : c.rows.filter((r) => r.y + ROW / 2 > box.y && r.y - ROW / 2 < box.y + box.h).map((r) => pointKey(r.point)))));
   return harness.wires.filter((w) => {
     if (rows.has(pointKey(w.a)) || rows.has(pointKey(w.b))) return true;
+    const strand = strands.get(w.id);
+    if (strand) return takesLine(box, strand.points);
     const [a, b] = [g.ports.get(pointKey(w.a)), g.ports.get(pointKey(w.b))];
     return !!a && !!b && takes(box, curve(a, b));
   }).map((w) => w.id);

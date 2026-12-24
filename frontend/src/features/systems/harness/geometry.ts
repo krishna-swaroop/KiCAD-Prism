@@ -56,7 +56,8 @@ export function wiringGeometry(document: SystemDocument, h: ViewHarness, open: R
     const own = document.layout?.[`${h.id}/${end.id}`];
     const x = own?.x ?? (c === 0 ? 0 : CARD + middle);
     const y = own?.y ?? heights[c];
-    if (own?.y === undefined) heights[c] += height + GAP;
+    // One that has been moved leaves its place empty, so the others stay where they are.
+    heights[c] += height + GAP;
     return { end, x, y, h: height, side: 1, hidden, open: open.has(end.id), rows: points.map((point, i) => ({ point, y: y + HEAD + ROW * (i + 0.5) })) };
   });
   const centre = new Map(cards.map((c) => [c.end.id, c.x + CARD / 2]));
@@ -106,28 +107,4 @@ export function along([a, b, c, d]: [Point, Point, Point, Point], t: number): Po
   const u = 1 - t;
   const mix = (k: "x" | "y") => u * u * u * a[k] + 3 * u * u * t * b[k] + 3 * u * t * t * c[k] + t * t * t * d[k];
   return { x: mix("x"), y: mix("y") };
-}
-
-/** Where each cable and twisted group is marked: a capsule across its wires, side by side when several overlap. */
-export function groupMarks(h: ViewHarness, g: WiringGeometry): { id: string; x: number; top: number; bottom: number }[] {
-  const placed: { x: number; top: number; bottom: number }[] = [];
-  return h.cables.flatMap((cable) => {
-    const curves = h.wires.filter((w) => cable.wires.includes(w.id)).flatMap((w) => {
-      const [a, b] = [g.ports.get(pointKey(w.a)), g.ports.get(pointKey(w.b))];
-      return a && b ? [curve(a, b)] : [];
-    });
-    if (!curves.length) return [];
-    const base = cable.kind === "cable" ? 0.3 : 0.7;
-    let best = { x: 0, top: 0, bottom: 0 };
-    for (let i = 0; i < 12; i += 1) {
-      const points = curves.map((c) => along(c, base + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.05));
-      best = {
-        x: points.reduce((sum, p) => sum + p.x, 0) / points.length,
-        top: Math.min(...points.map((p) => p.y)) - 8, bottom: Math.max(...points.map((p) => p.y)) + 8,
-      };
-      if (!placed.some((p) => Math.abs(p.x - best.x) < 26 && p.top < best.bottom + 14 && p.bottom > best.top - 14)) break;
-    }
-    placed.push(best);
-    return [{ id: cable.id, ...best }];
-  });
 }
