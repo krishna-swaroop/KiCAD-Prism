@@ -91,11 +91,21 @@ function accessorOf(json, bin, accessor) {
   const start = (view.byteOffset || 0) + (accessor.byteOffset || 0);
   if (start + accessor.count * step > bin.byteLength) return null;
   let values = null;
+  const getArray = () => (values ??= new Values(bin.slice(start, start + accessor.count * step).buffer));
   return {
     getCount: () => accessor.count,
     getNormalized: () => false,
     // Copied out: a view needs its start aligned, and the file's bytes are let go.
-    getArray: () => (values ??= new Values(bin.slice(start, start + accessor.count * step).buffer)),
+    getArray,
+    getElement(index, target = []) {
+      const array = getArray();
+      const base = index * size;
+      for (let i = 0; i < size; i += 1) target[i] = array[base + i];
+      return target;
+    },
+    getScalar(index) {
+      return getArray()[index * size];
+    },
   };
 }
 

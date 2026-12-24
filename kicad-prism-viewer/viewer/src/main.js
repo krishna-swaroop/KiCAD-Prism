@@ -1475,6 +1475,7 @@ async function loadModel({ key: glbKey, url }) {
     if (!loaded.primitives.length) throw new Error("no primitives");
     const renderer = system.scene.asset(`model:${glbKey}`);
     renderer.model = true;
+    renderer.setLodOverride(LOD_FULL);
     const bounds = loaded.bounds || [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
     for (const primitive of loaded.primitives) {
       renderer.addPrimitive(primitive, {
@@ -1578,7 +1579,7 @@ function frameSystem(now, token) {
     const layerZOffsets = b.analytic ? analyticStackupOffsets(b, separation) : stackupSteps(b);
     if (b.scene.copperRealism !== copperRealism(b)) applyCopperColors(b);
     // As on the 3D tab (SB2-85): all inner copper once the board is exploded or hidden, else only lit nets'.
-    b.renderer.setInnerCopperMode(innerCopperMode(!state.showBoard || boardSeparated(b) || xray, lit.size > 0));
+    b.renderer.setInnerCopperMode(innerCopperMode(!state.showBoard || boardSeparated(b) || (xray && lit.size > 0), lit.size > 0));
     // Copper of boards with nothing lit dims too while any net is lit anywhere.
     b.renderer.dimCopper = emphasis;
     const selected = b === board;
@@ -3698,6 +3699,18 @@ function manageSystemTiers(now) {
     b.gpuBytes = b.renderer.gpuMemoryBytes();
   }
   totalGpu = system.scene.gpuMemoryBytes();
+  const detailReclaimThreshold = 450 * 1024 * 1024;
+  if (totalGpu > detailReclaimThreshold) {
+    for (const b of [...boards].sort((a, c) => (a.analytic?.analytic?.lastWallUseAt || 0) - (c.analytic?.analytic?.lastWallUseAt || 0))) {
+      if (totalGpu <= detailReclaimThreshold) break;
+      const analytic = b.analytic?.analytic;
+      if (!analytic || now - (analytic.lastWallUseAt || 0) <= 5000) continue;
+      if (analytic.evictDetailBuffers?.()) {
+        b.gpuBytes = b.renderer.gpuMemoryBytes();
+        totalGpu = system.scene.gpuMemoryBytes();
+      }
+    }
+  }
   if (totalGpu <= budget) return;
   // Pass 1: evict idle Tier 2 deferred copper walls and conformal steps (oldest first).
   for (const b of [...boards].sort((a, c) => (a.analytic?.analytic?.lastWallUseAt || 0) - (c.analytic?.analytic?.lastWallUseAt || 0))) {
@@ -4969,7 +4982,10 @@ function setLayerVisible(layerId, visible, placementKey = null) {
 function applyLayerPreset(preset, placementKey = null) {
   if (system) {
     if (preset === "inner") {
-      for (const b of systemBoards()) b.analytic?.analytic?.ensureInnerSlices?.();
+      const boards = placementKey != null
+        ? [system.placements.get(String(placementKey))?.board].filter(Boolean)
+        : systemBoards();
+      for (const b of boards) b.analytic?.analytic?.ensureInnerSlices?.();
     }
     setPlacementLayers(placementKey == null ? null : [placementKey], (hidden, b) => {
       const layers = b?.scene.copperLayers || [];
@@ -4992,7 +5008,11 @@ function applyLayerPreset(preset, placementKey = null) {
     if (include) target.add(Number(layer.id));
   }
   if (state.mode === "3d") {
-    if (preset === "inner") board.analytic?.analytic?.ensureInnerSlices?.();
+    const analytic = board.analytic?.analytic;
+    if (analytic?.hasInnerSlices) {
+      const outer = analytic.outerLayerIds;
+      if (!outer || [...target].some((id) => !outer.has(id))) analytic.ensureInnerSlices();
+    }
     board.renderer?.invalidate?.();
   }
   else beginCompareLayerTransition(target);
@@ -5142,7 +5162,11 @@ function showNetLayers() {
     if (names.has(layer.name)) target.add(Number(layer.id));
   }
   if (state.mode === "3d") {
-    if (preset === "inner") board.analytic?.analytic?.ensureInnerSlices?.();
+    const analytic = board.analytic?.analytic;
+    if (analytic?.hasInnerSlices) {
+      const outer = analytic.outerLayerIds;
+      if (!outer || [...target].some((id) => !outer.has(id))) analytic.ensureInnerSlices();
+    }
     board.renderer?.invalidate?.();
   }
   else beginCompareLayerTransition(target);

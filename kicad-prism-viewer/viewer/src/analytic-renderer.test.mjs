@@ -881,3 +881,50 @@ test("bucketLoweredSlice marks prebucketed metadata across a2 encode/decode and 
   assert.equal(opened, 1);
 });
 
+test("quiet X-ray skips Tier 1 inner slices, conformal mask gates bare copper walls, and prepareStepOpenings prebuckets", async () => {
+  const fs = await import("node:fs");
+  const { prepareStepOpenings } = await import("./analytic-prepare.js");
+  const { decodeLowered, encodeLowered } = await import("./analytic-lower-cache.js");
+  const step = prepareStepOpenings(
+    { shapes: new Uint32Array(0), subtractShapes: 0, contourEdges: new Float32Array(0), contourEdgeOperations: new Uint32Array(0), outlineEdges: new Float32Array(0), outlineShapes: new Uint32Array(0) },
+    { shapes: new Uint32Array(0), subtractShapes: 0 },
+  );
+  assert.equal(step.edgesRemapped, true);
+  assert.equal(decodeLowered(encodeLowered(step)).edgesRemapped, true);
+
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  renderer.hasInnerSlices = true;
+  renderer.innerLoaded = false;
+  renderer.separated = false;
+  renderer.renderer = { innerCopperMode: "none", canvas: { width: 1000, height: 1000, clientHeight: 1000 } };
+  assert.equal(renderer.innerNeeded({ xray: true, quiet: true }), false);
+  assert.equal(renderer.innerNeeded({ xray: true, quiet: false }), true);
+
+  const copper = { role: "copper", mark: true, faceDown: false, layerId: 0, z: 0, zBottom: 0, zTop: 0.001, wallsLoaded: false, regionEdges: 1, skirtEdges: 0, bindGroup: {} };
+  const mask = { role: "mask", faceDown: false };
+  const entry = { foot: {}, copper, stepLoaded: false, stepPending: false };
+  renderer.slices = [copper, mask];
+  renderer.twins = new Map([[mask, entry]]);
+  renderer.context = { showBoard: true, assemblyOpacity: 1, xray: false, interactive: false };
+  renderer.stencil = false;
+  renderer.wallPixels = () => 10;
+  let requestedStep = 0;
+  let loadedWalls = 0;
+  let drew = 0;
+  renderer.ensureMaskStep = () => { requestedStep += 1; return false; };
+  renderer.ensureSliceWalls = () => { loadedWalls += 1; copper.wallsLoaded = true; return true; };
+  const pass = { setBindGroup() {}, setStencilReference() {}, setPipeline() {}, draw() { drew += 1; } };
+  renderer.encodeSlabWalls(pass, { regionWall: {}, skirt: {} }, copper, null);
+  assert.equal(requestedStep, 1, "requests conformal step off-thread first");
+  assert.equal(loadedWalls, 0, "does not upload bare copper walls before mask step is ready");
+  assert.equal(drew, 0, "does not draw uncoated bare copper walls");
+  entry.stepLoaded = true;
+  renderer.encodeSlabWalls(pass, { regionWall: {}, skirt: {} }, copper, null);
+  assert.equal(loadedWalls, 1, "uploads copper walls once conformal step is ready");
+  assert.equal(drew, 1, "draws copper walls once conformal step is ready");
+
+  const mainSource = fs.readFileSync(new URL("./main.js", import.meta.url), "utf8");
+  const showNetBody = mainSource.slice(mainSource.indexOf("function showNetLayers()"), mainSource.indexOf("function showNetLayers()") + 600);
+  assert.doesNotMatch(showNetBody, /\bpreset\b/, "showNetLayers must not reference undefined preset");
+});
+

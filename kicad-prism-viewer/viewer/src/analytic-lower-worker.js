@@ -27,18 +27,53 @@ import { lowerPackSlice } from "./analytic-pack.js";
 import { rasterizeBoardClip } from "./analytic-clip.js";
 import { ASSET_CACHE_DIRECTORY, fileNameFor } from "./asset-cache.js";
 import { encodeLowered, loweredSliceKey } from "./analytic-lower-cache.js";
-import { bucketLoweredSlice, dilateClip, planOpenings } from "./analytic-prepare.js";
+import { bucketLoweredSlice, dilateClip, prepareStepOpenings } from "./analytic-prepare.js";
+
+const MAX_OPEN_PACKS = 6;
+const MAX_OPEN_PACK_BYTES = 64 * 1024 * 1024;
 
 let ready = null;
-let pack = null;
-let opened = null;
+const packs = new Map(); // packKey -> { pack, header, byteLength }
+let totalPackBytes = 0;
+let opened = Promise.resolve();
 
-async function open(bytes, wasmUrl, wasmModule) {
+function getPackEntry(packKey = "default") {
+  const key = packKey || "default";
+  const entry = packs.get(key);
+  if (!entry) return null;
+  packs.delete(key);
+  packs.set(key, entry);
+  return entry;
+}
+
+function clearPacks() {
+  for (const entry of packs.values()) entry.pack.free();
+  packs.clear();
+  totalPackBytes = 0;
+}
+
+function evictPacks() {
+  for (const [key, entry] of packs) {
+    if (packs.size <= MAX_OPEN_PACKS && (totalPackBytes <= MAX_OPEN_PACK_BYTES || packs.size <= 1)) break;
+    entry.pack.free();
+    totalPackBytes -= entry.byteLength;
+    packs.delete(key);
+  }
+}
+
+async function open(bytes, wasmUrl, wasmModule, packKey = "default") {
+  const key = packKey || "default";
+  const existing = getPackEntry(key);
+  if (existing) return existing.header;
   ready ??= init({ module_or_path: wasmModule || wasmUrl });
   await ready;
-  pack?.free();
-  pack = new AnalyticPack(new Uint8Array(bytes));
-  return JSON.parse(pack.headerJson());
+  const view = new Uint8Array(bytes);
+  const pack = new AnalyticPack(view);
+  const header = JSON.parse(pack.headerJson());
+  packs.set(key, { pack, header, byteLength: view.byteLength });
+  totalPackBytes += view.byteLength;
+  evictPacks();
+  return header;
 }
 
 let cacheDirectory = null;
@@ -72,7 +107,7 @@ async function storeAll(store, copies) {
 }
 
 const ANSWERS = {
-  lower({ keys, toleranceNm, store, edgeKeys }) {
+  lower({ keys, toleranceNm, store, edgeKeys }, pack) {
     const wantEdges = Array.isArray(edgeKeys) ? new Set(edgeKeys) : null;
     const lowered = {};
     const transfer = [];
@@ -87,7 +122,7 @@ const ANSWERS = {
     return [{ lowered }, transfer, () => storeAll(store, copies)];
   },
   step({ key, copper, mask, store }) {
-    const step = encodeLowered(planOpenings(copper, mask));
+    const step = encodeLowered(prepareStepOpenings(copper, mask));
     const copies = store ? [[key, step.slice()]] : [];
     return [{ step }, [step.buffer], () => storeAll(store, copies)];
   },
@@ -105,7 +140,7 @@ const ANSWERS = {
     };
     return [{ clip }, [clip.data.buffer]];
   },
-  barrels() {
+  barrels(_data, pack) {
     const records = pack.barrelRecords();
     try {
       const barrels = { floats: new Float32Array(records.floats()), words: new Uint32Array(records.words()), skipped: records.skipped() };
@@ -114,18 +149,18 @@ const ANSWERS = {
       records.free();
     }
   },
-  netIndices({ count }) {
+  netIndices({ count }, pack) {
     const indices = new Uint32Array(pack.operationNetIndices(count));
     return [{ indices }, [indices.buffer]];
   },
-  binding({ index }) {
+  binding({ index }, pack) {
     return [{ binding: JSON.parse(pack.bindingJson(index)) }, []];
   },
 };
 
 self.onmessage = async ({ data }) => {
   if (data.type === "open") {
-    opened = open(data.bytes, data.wasmUrl, data.wasmModule);
+    opened = open(data.bytes, data.wasmUrl, data.wasmModule, data.packKey);
     try {
       self.postMessage({ id: 0, header: await opened });
     } catch (error) {
@@ -134,8 +169,7 @@ self.onmessage = async ({ data }) => {
     return;
   }
   if (data.type === "close") {
-    pack?.free();
-    pack = null;
+    clearPacks();
     return;
   }
   const { id } = data;
@@ -143,13 +177,16 @@ self.onmessage = async ({ data }) => {
   let stored = [];
   try {
     // Planning a step or rasterizing a clip needs no pack.
+    let pack = null;
     if (data.type !== "step" && data.type !== "clip") {
       await opened;
-      if (!pack) throw new Error("no pack is open");
+      const entry = getPackEntry(data.packKey);
+      if (!entry) throw new Error("no pack is open");
+      pack = entry.pack;
     }
     const answer = ANSWERS[data.type];
     if (!answer) throw new Error(`unknown message ${data.type}`);
-    const [body, transfer, after] = await answer(data);
+    const [body, transfer, after] = await answer(data, pack);
     self.postMessage({ id, ...body }, transfer);
     answered = true;
     if (after) stored = await after();

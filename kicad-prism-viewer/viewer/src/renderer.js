@@ -956,6 +956,7 @@ export class Renderer {
     this.setSlot(0, 0, 4);
     this.setSlot(1, 0, 4);
     this.cull = null;
+    this.cullStale = true;
     this.box = null;
     this.boardBounds = null;
     this.selectedOccurrence = -1; // the copy holding the selection, or -1
@@ -1116,6 +1117,7 @@ export class Renderer {
     this.device.queue.writeBuffer(this.argsBuffer, 0, args);
     this.device.queue.writeBuffer(this.classesBuffer, 0, classes);
     if (this.cull) this.cull.bindGroup = this.makeCullBindGroup();
+    this.cullStale = true;
     this.bundleCache?.clear();
   }
 
@@ -1176,6 +1178,7 @@ export class Renderer {
     }
     // New occurrences start without history: no hysteresis carried over.
     if (this.cull) this.device.queue.writeBuffer(this.cull.lods, 0, new Uint32Array(this.occurrenceCapacity).fill(LOD_CULLED));
+    this.cullStale = true;
     if (this.selectedOccurrence >= next.length) this.selectedOccurrence = -1;
     this.bundleCache.clear();
     this.invalidate();
@@ -1222,12 +1225,14 @@ export class Renderer {
       if (!entry.innerCopper) continue;
       entry.drawClass = drawClassOf(entry, atFull);
       this.setSlot(entry.slot, entry.indexCount, entry.drawClass);
-    }    this.invalidate();
+    }    this.cullStale = true;
+    this.invalidate();
   }
 
   /** The board's box in its own frame (runtime units), for culling and the box stand-in. */
   setBoardBounds(bounds) {
     this.boardBounds = bounds ? [...bounds] : null;
+    this.cullStale = true;
     this.invalidate();
   }
 
@@ -1262,6 +1267,7 @@ export class Renderer {
 
   setLodOverride(lod) {
     this.lodOverride = lod == null ? null : Number(lod);
+    this.cullStale = true;
     this.invalidate();
   }
 
@@ -1399,6 +1405,7 @@ export class Renderer {
     pass.setPipeline(cull.writeArgs);
     pass.dispatchWorkgroups(Math.ceil(this.nextSlot / 64));
     pass.end();
+    this.cullStale = false;
     const now = performance.now();
     if (!cull.reading && now - cull.readAt > 250) {
       encoder.copyBufferToBuffer(cull.counters, 0, cull.readback, 0, 16);
@@ -1992,6 +1999,7 @@ export class Renderer {
       bindGroup,
     };
     this.entries.push(entry);
+    this.cullStale = true;
     this.bundleCache.clear();
     this.invalidate();
     return entry;
@@ -2981,6 +2989,7 @@ export class Renderer {
     const pixelY = Math.max(0, Math.min(this.canvas.height - 1, Math.floor(y)));
     this.uploadLayerOffsetsIfChanged(options.layerOffsets);
     const encoder = this.device.createCommandEncoder();
+    if (!this.identityOnly && this.cullStale) this.encodeCull(encoder, panel);
     const pass = encoder.beginRenderPass({
       colorAttachments: [{ view: this.pickTextureView || this.pickTexture.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: "clear", storeOp: "store" }],
       depthStencilAttachment: this.depthAttachment(true),

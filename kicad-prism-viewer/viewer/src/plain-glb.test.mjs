@@ -3,7 +3,7 @@ import test from "node:test";
 import { Document, VertexLayout, WebIO } from "@gltf-transform/core";
 
 import { featureBounds } from "./component-models.js";
-import { parseGltfModelsBytes } from "./gltf-loader.js";
+import { parseGltfModelsBytes, parseModelGlbBytes } from "./gltf-loader.js";
 import { plainGlb } from "./plain-glb.js";
 
 /** Two parts of one shape and one of another, the first inside a turned, moved and scaled assembly. */
@@ -85,4 +85,30 @@ test("a part has one box over all its faces", () => {
     { placements: [placement("U1", [0, 0, 0, 1, 1, 1]), placement("", [9, 9, 9, 9, 9, 9])] },
     { placements: [placement("U1", [-1, 0, 0, 0, 2, 1]), placement("U2", [5, 5, 5, 6, 6, 6])] },
   ]), [["U1", [-1, 0, 0, 1, 2, 1]], ["U2", [5, 5, 5, 6, 6, 6]]]);
+});
+
+test("plain-glb accessors provide getElement and getScalar and parseModelGlbBytes matches library", async () => {
+  const bytes = await parts();
+  const doc = plainGlb(bytes);
+  assert.ok(doc);
+  const firstNode = doc.getRoot().listScenes()[0].listChildren()[0].listChildren()[0];
+  const prim = firstNode.getMesh().listPrimitives()[0];
+  const pos = prim.getAttribute("POSITION");
+  const idx = prim.getIndices();
+  const out = [];
+  assert.deepEqual(pos.getElement(1, out), [1, 0, 0]);
+  assert.equal(idx.getScalar(2), 2);
+
+  const parsed = await parseModelGlbBytes(bytes);
+  const expected = await parseModelGlbBytes(forLibrary(bytes));
+  assert.ok(parsed.primitives.length >= 2, "distinct materials produce merged primitives");
+  assert.equal(parsed.primitives.length, expected.primitives.length);
+  parsed.primitives.forEach((p, i) => {
+    const q = expected.primitives[i];
+    assert.deepEqual(p.material, q.material);
+    assert.deepEqual(p.indices, q.indices);
+    p.position.forEach((v, k) => assert.ok(Math.abs(v - q.position[k]) < 1e-6));
+    p.normal.forEach((v, k) => assert.ok(Math.abs(v - q.normal[k]) < 1e-6));
+  });
+  parsed.bounds.forEach((v, k) => assert.ok(Math.abs(v - expected.bounds[k]) < 1e-6));
 });

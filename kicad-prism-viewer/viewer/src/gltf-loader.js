@@ -320,16 +320,28 @@ export async function parseModelGlbBytes(bytesInput, options = {}) {
         const indices = primitive.getIndices()?.getArray();
         if (!positionAccessor || !indices) continue;
         const count = positionAccessor.getCount();
+        const rawPosition = new Float32Array(count * 3);
+        const rawNormal = new Float32Array(count * 3);
         const position = new Float32Array(count * 3);
         const normal = new Float32Array(count * 3);
         const netId = new Uint32Array(count);
         const objectFeatureId = new Uint32Array(count);
+        readVec3Accessor(positionAccessor, count, rawPosition, 0);
+        readVec3Accessor(normalAccessor, count, rawNormal, 1);
+        readScalarUint32(netAccessor, count, netId);
+        readScalarUint32(objectAccessor, count, objectFeatureId);
+        if (!objectAccessor && options.defaultFeatureId) {
+          objectFeatureId.fill(Number(options.defaultFeatureId));
+        }
         const bounds = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-        const value = [];
+        const point = [0, 0, 0];
         for (let index = 0; index < count; index += 1) {
-          positionAccessor.getElement(index, value);
-          transformPoint(position, index * 3, value, matrix);
-          const x = position[index * 3], y = position[index * 3 + 1], z = position[index * 3 + 2];
+          const at = index * 3;
+          point[0] = rawPosition[at];
+          point[1] = rawPosition[at + 1];
+          point[2] = rawPosition[at + 2];
+          transformPoint(position, at, point, matrix);
+          const x = position[at], y = position[at + 1], z = position[at + 2];
           if (x < bounds[0]) bounds[0] = x;
           if (y < bounds[1]) bounds[1] = y;
           if (z < bounds[2]) bounds[2] = z;
@@ -337,13 +349,15 @@ export async function parseModelGlbBytes(bytesInput, options = {}) {
           if (y > bounds[4]) bounds[4] = y;
           if (z > bounds[5]) bounds[5] = z;
           if (normalAccessor) {
-            normalAccessor.getElement(index, value);
-            transformNormal(normal, index * 3, value, matrix);
+            point[0] = rawNormal[at];
+            point[1] = rawNormal[at + 1];
+            point[2] = rawNormal[at + 2];
+            transformNormal(normal, at, point, matrix);
           } else {
-            normal.set([0, 0, 1], index * 3);
+            normal[at] = 0;
+            normal[at + 1] = 0;
+            normal[at + 2] = 1;
           }
-          netId[index] = Number(netAccessor?.getScalar(index) || 0);
-          objectFeatureId[index] = Number(objectAccessor?.getScalar(index) || options.defaultFeatureId || 0);
         }
         raw.push({
           position,

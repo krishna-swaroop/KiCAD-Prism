@@ -565,6 +565,33 @@ export function planOpenings(copper, mask, growMm = 0.05) {
 }
 
 /**
+ * Plan conformal mask step openings and pre-bucket region/skirt edges into
+ * 8x8 spatial tiles so uploading on the main thread is a pure buffer write.
+ */
+export function prepareStepOpenings(copper, mask, growMm = 0.05) {
+  const planned = planOpenings(copper, mask, growMm);
+  const { edgeWords, cutWords, regionEdges, skirtEdges } = planned;
+  let uploadedWords = edgeWords;
+  let regionTiles = null;
+  let skirtTiles = null;
+  if (regionEdges >= EDGE_TILE_MIN_COUNT || skirtEdges >= EDGE_TILE_MIN_COUNT) {
+    uploadedWords = new Uint32Array(edgeWords);
+    if (regionEdges >= EDGE_TILE_MIN_COUNT) regionTiles = bucketEdgeRange(edgeWords, uploadedWords, 0, regionEdges);
+    if (skirtEdges >= EDGE_TILE_MIN_COUNT) skirtTiles = bucketEdgeRange(edgeWords, uploadedWords, regionEdges, skirtEdges);
+  }
+  return {
+    shapes: planned.shapes,
+    edgeWords: uploadedWords,
+    cutWords,
+    regionEdges,
+    skirtEdges,
+    regionTiles,
+    skirtTiles,
+    edgesRemapped: true,
+  };
+}
+
+/**
  * The conformal mask steps a board draws: each mask with a lower face
  * (`zLow`) and its side's outer copper (the copper slice that marks the
  * stencil, on the same face side), as `[mask, copper]` pairs of slices.

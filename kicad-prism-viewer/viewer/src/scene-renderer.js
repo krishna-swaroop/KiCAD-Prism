@@ -218,10 +218,11 @@ export class SceneRenderer {
     const pixelX = Math.max(0, Math.min(this.canvas.width - 1, Math.floor(x)));
     const pixelY = Math.max(0, Math.min(this.canvas.height - 1, Math.floor(y)));
     const steps = [];
+    const staleRenderers = [];
     for (const renderer of this.renderers) {
       if (renderer.occurrenceCount === 0) continue;
+      if (!renderer.identityOnly && renderer.cullStale) staleRenderers.push(renderer);
       const options = optionsFor(renderer);
-      if (!rendererMayCoverPixel(renderer, panel, this.canvas, pixelX, pixelY, options)) continue;
       writeLayerOffsets(renderer, options);
       if (renderer.analytic) renderer.analytic.viewport = clampedViewport(panel.viewport, this.canvas);
       // A solid board stops a click: its body first, so what lies on it still wins.
@@ -229,7 +230,7 @@ export class SceneRenderer {
       steps.push({ kind: "asset", renderer, draw: (pass) => renderer.encodePick(pass, panel, options) });
     }
     if (this.tubes?.counts.segments) steps.push({ kind: "tube", renderer: null, draw: (pass) => this.tubes.drawPick(pass, panel.matrix, host.pickTexture.format) });
-    const texels = await this.pickTexels(panel, pixelX, pixelY, steps);
+    const texels = await this.pickTexels(panel, pixelX, pixelY, steps, staleRenderers);
     const nearest = lastHit(texels);
     if (nearest < 0) return { occurrenceIndex: -1, occurrenceKey: null, featureId: 0, kind: "empty", renderer: null, standIn: false };
     const { kind, renderer } = steps[nearest];
@@ -253,10 +254,11 @@ export class SceneRenderer {
   }
 
   /** Run `steps` over the one picked pixel, sharing depth: the texel each left there. */
-  async pickTexels(panel, pixelX, pixelY, steps) {
+  async pickTexels(panel, pixelX, pixelY, steps, staleRenderers = []) {
     if (!steps.length) return [];
     const host = this.host;
     const encoder = this.device.createCommandEncoder({ label: "scene-pick" });
+    for (const renderer of staleRenderers) renderer.encodeCull(encoder, panel);
     const buffer = this.device.createBuffer({ label: "pick-readback", size: 256 * steps.length, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     const view = host.pickTexture.createView();
     steps.forEach((step, index) => {

@@ -18,7 +18,7 @@ import {
 import { lowerSlicesInWorkers, sliceWeights } from "./analytic-lower-client.js";
 import { BOARD_RECORD_KEY, CLIP_RECORD_KEY, boardRecord, decodeLowered, loweredSliceKey, markLoweringCached, markTier0Cached, readLowered, writeLowered } from "./analytic-lower-cache.js";
 import { rasterizeBoardClip } from "./analytic-clip.js";
-import { maskSteps, planOpenings, stepKey } from "./analytic-prepare.js";
+import { maskSteps, prepareStepOpenings, stepKey } from "./analytic-prepare.js";
 import { ANALYTIC_OPERATION_FEATURES } from "./analytic-scene.js";
 import { AnalyticRenderer } from "./analytic-renderer.js";
 
@@ -188,9 +188,40 @@ export async function attachAnalyticPack({
         return hit;
       }
     }
-    const plannedStep = planOpenings(copper.lowered, mask.lowered);
+    let plannedStep = null;
+    if (globalPool) {
+      try {
+        const fields = (loweredSlice, names) => Object.fromEntries(names.map((name) => [name, ArrayBuffer.isView(loweredSlice[name]) ? loweredSlice[name].slice() : loweredSlice[name]]));
+        const copperFields = ["shapes", "subtractShapes", "contourEdges", "contourEdgeOperations", "outlineEdges", "outlineShapes"];
+        const res = await globalPool.ask(packKey || cacheIdentity?.cacheKey || "", null, wasmUrl, "step", {
+          key,
+          store: null,
+          copper: fields(copper.lowered, copperFields),
+          mask: fields(mask.lowered, ["shapes", "subtractShapes"]),
+        });
+        if (res?.step) {
+          plannedStep = decodeLowered(res.step);
+          if (cacheIdentity) void writeLowered(cache.store, cacheIdentity, new Map([[key, res.step]]));
+        }
+      } catch {
+        plannedStep = null;
+      }
+    } else if (pool?.members?.length) {
+      try {
+        const [sent] = await pool.steps([[copper.lowered, mask.lowered]], null, [key]);
+        if (sent) {
+          plannedStep = decodeLowered(sent);
+          if (cacheIdentity) void writeLowered(cache.store, cacheIdentity, new Map([[key, sent]]));
+        }
+      } catch {
+        plannedStep = null;
+      }
+    }
+    if (!plannedStep) {
+      plannedStep = prepareStepOpenings(copper.lowered, mask.lowered);
+      if (cacheIdentity) void writeLowered(cache.store, cacheIdentity, new Map([[key, plannedStep]]));
+    }
     sharedSteps.set(key, plannedStep);
-    if (cacheIdentity) void writeLowered(cache.store, cacheIdentity, new Map([[key, plannedStep]]));
     return plannedStep;
   };
   let innerPromise = null;
@@ -316,12 +347,24 @@ export async function attachAnalyticPack({
   return { cacheWrites, pack, analytic, unmatched, lowerMs, timings, zOffset, operations: operationCount(pack.header), overlay: null, netIds, featuresBySource, barrelOperations, lowered, loadInner, clipMask, steps: sharedSteps };
 }
 
+function cachedBinding(state, operationIndex) {
+  const cache = (state.bindingCache ||= new Map());
+  if (!cache.has(operationIndex)) {
+    const pending = Promise.resolve().then(() => state.pack.binding(operationIndex)).catch((error) => {
+      cache.delete(operationIndex);
+      throw error;
+    });
+    cache.set(operationIndex, pending);
+  }
+  return cache.get(operationIndex);
+}
+
 /**
  * The viewer feature an operation came from (by its binding's source uid,
  * preferring one on the operation's net), or 0: what a click on it selects.
  */
 export async function analyticFeatureId(state, operationIndex) {
-  const source = (await state.pack.binding(operationIndex))?.source_uid;
+  const source = (await cachedBinding(state, operationIndex))?.source_uid;
   const candidates = source ? state.featuresBySource?.get(source) || [] : [];
   const net = state.netIds?.[operationIndex] || 0;
   const feature = candidates.find((item) => Number(item.netId) === net) || candidates[0];
@@ -340,7 +383,7 @@ export async function analyticFeatureId(state, operationIndex) {
 export async function analyticOperationFeature(state, operationIndex, scene) {
   const id = ANALYTIC_OPERATION_FEATURES + operationIndex;
   if (scene.features.has(id)) return id;
-  const binding = await state.pack.binding(operationIndex);
+  const binding = await cachedBinding(state, operationIndex);
   if (!binding) return 0;
   const reference = String(binding.refdes || "");
   const pad = String(binding.pad_number || "");

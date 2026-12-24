@@ -1501,7 +1501,7 @@ export class AnalyticRenderer {
   /** Whether the current frame/view requires Tier 1 inner copper and inner dielectric slices. */
   innerNeeded(context, visibleLayers = null) {
     if (!this.hasInnerSlices) return false;
-    if (context?.compareMode || context?.xray) return true;
+    if (context?.compareMode || (context?.xray && !context?.quiet)) return true;
     if (context && context.showBoard === false) return true;
     if (this.renderer?.innerCopperMode && this.renderer.innerCopperMode !== "none") return true;
     if (this.separated) return true;
@@ -2336,12 +2336,29 @@ export class AnalyticRenderer {
     return WALL_MIN_PIXELS * dpr;
   }
 
+  /** The conformal solder mask and twin entry coating `slice`, when currently active on this frame. */
+  activeConformalMaskFor(slice, context) {
+    if (!slice?.mark || !this.twins?.size || !this.boardShown(context)) return null;
+    if (context.xray || (context.assemblyOpacity ?? 1) <= 0.01) return null;
+    for (const mask of this.slices) {
+      if (mask.role !== "mask" || mask.faceDown !== slice.faceDown) continue;
+      if (hiddenBoardLayer(context.hiddenBoardLayers, mask)) continue;
+      const entry = this.twins.get(mask);
+      if (entry?.foot && entry.copper === slice) return { mask, entry };
+    }
+    return null;
+  }
+
   /**
    * A copper slab's side walls: its regions' edges and its shapes' exact
    * walls. Frustum-culled and height-gated per 8x8 spatial tile so high-zoom
    * views only shade nearby visible edges instead of the whole board.
    */
   encodeSlabWalls(pass, pipelines, slice, layerOffsets = null) {
+    if (this._frustumPlanes && this.extent) {
+      const [lo, hi] = this.extent;
+      if (boxOutsidePlanes(this._frustumPlanes, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2])) return;
+    }
     const offsetLayers = slice.offsetLayers;
     const a = offsetLayers ? offsetLayers[0] : slice.layerId;
     const b = offsetLayers ? offsetLayers[1] : slice.layerId;
@@ -2353,8 +2370,18 @@ export class AnalyticRenderer {
     const skirtMin = this.wallMinPixels("skirt");
     const minNeeded = Math.min(regionMin, skirtMin);
     const maxPx = this.wallPixels(height);
+    const conformal = this.activeConformalMaskFor(slice, this.context || {});
+    if (conformal) {
+      // Never flash uncoated bare-gold copper walls during interactive zoom or before
+      // the conformal solder mask step has been prepared and uploaded.
+      if (this.context?.interactive) return;
+      if (conformal.entry.stepLoaded === false) {
+        if (maxPx >= minNeeded * 0.95) this.ensureMaskStep(conformal.mask, conformal.entry);
+        return;
+      }
+    }
     if (slice.wallsLoaded === false) {
-      if (maxPx < minNeeded * 0.65) return;
+      if (this.context?.interactive || maxPx < minNeeded * 0.95) return;
       if (!this.ensureSliceWalls(slice)) return;
       pass.setBindGroup(0, slice.bindGroup);
     }
@@ -2507,7 +2534,7 @@ export class AnalyticRenderer {
     const footHeight = footZ1 - footZ0;
     const footMaxPx = this.wallPixels(footHeight);
     let stepReady = !footEntry || footEntry.stepLoaded !== false;
-    if (footEntry && footEntry.stepLoaded === false && footMaxPx >= minNeeded * 0.65) {
+    if (footEntry && footEntry.stepLoaded === false && footMaxPx >= minNeeded * 0.95) {
       stepReady = this.ensureMaskStep(mask, footEntry);
       if (stepReady) pass.setBindGroup(0, foot.bindGroup);
     }
