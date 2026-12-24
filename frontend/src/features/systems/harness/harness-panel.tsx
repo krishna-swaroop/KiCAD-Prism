@@ -1,4 +1,5 @@
 /** A harness in the side panel: its links, its connectors with their housings, its bundles with their lengths, its wire defaults. */
+import { useMemo } from "react";
 import { Maximize2, X } from "lucide-react";
 import { toast } from "sonner";
 
@@ -39,8 +40,22 @@ export function harnessState(harness: ViewHarness | undefined, runs: Run[]): str
 
 /** Makes what is missing of some links, all of them or the part a harness carries. */
 export function WireMissing({ document, model, pins, links, harness, onApply }: Omit<Wired, "view" | "canEdit"> & { links: string[]; harness?: string }) {
-  const { ops, refused } = wireOps(document, pins, links, { harness });
-  const count = links.reduce((n, link) => n + openIn(model.runs.filter((r) => r.link === link && r.harness && (!harness || r.harness === harness))), 0);
+  const linkKey = links.join("\u0000");
+  const { ops, refused } = useMemo(() => wireOps(document, pins, links, { harness }), [document, pins, linkKey, harness]); // eslint-disable-line react-hooks/exhaustive-deps
+  const count = useMemo(() => {
+    const wanted = new Set(links);
+    const openByLink = new Map<string, Run[]>();
+    for (const r of model.runs) {
+      if (wanted.has(r.link) && r.harness && (!harness || r.harness === harness)) {
+        let list = openByLink.get(r.link);
+        if (!list) openByLink.set(r.link, (list = []));
+        list.push(r);
+      }
+    }
+    let total = 0;
+    for (const link of links) total += openIn(openByLink.get(link) ?? []);
+    return total;
+  }, [model.runs, linkKey, harness]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!count || (!ops.length && !refused.length)) return null;
   return (
     <Button size="xs" onClick={() => {

@@ -90,18 +90,23 @@ export function loom(all: Place[], h: ViewHarness): Loom {
   // Wires across each tail, left to right looking away from its place. What lies left on one side of a branch
   // or bundle lies right on the other, so an order is carried on by reversing it.
   const order = new Map<string, string[]>();
+  const orderIndex = new Map<string, Map<string, number>>();
   const rank = new Map(h.wires.map((w, i) => [w.id, i]));
   const decide = (t: Tail) => {
-    const far = order.get(key(t.bundle.id, t.bundle.a === t.place ? t.bundle.b : t.bundle.a));
+    const farKey = key(t.bundle.id, t.bundle.a === t.place ? t.bundle.b : t.bundle.a);
+    const farIdx = orderIndex.get(farKey);
     const sorted = t.bundle.wires.filter((w) => paths.has(w)).map((w) => {
       const next = onward.get(`${w} ${key(t.bundle.id, t.place)}`);
       const way = next && tails.get(key(next, t.place))!.way;
       // How far the way on lies to the right, looking away from the place.
       const turn = way ? Math.atan2(t.way.x * way.y - t.way.y * way.x, -t.way.x * way.x - t.way.y * way.y) : 0;
-      const before = (next && order.get(key(next, t.place))) || far;
-      return { w, turn, tie: before ? -before.indexOf(w) : rank.get(w)! };
+      const beforeIdx = (next && orderIndex.get(key(next, t.place))) || farIdx;
+      return { w, turn, tie: beforeIdx ? -(beforeIdx.get(w) ?? -1) : rank.get(w)! };
     }).sort((p, q) => (Math.abs(p.turn - q.turn) > 1e-6 ? p.turn - q.turn : p.tie - q.tie));
-    order.set(key(t.bundle.id, t.place), sorted.map((s) => s.w));
+    const list = sorted.map((s) => s.w);
+    const tKey = key(t.bundle.id, t.place);
+    order.set(tKey, list);
+    orderIndex.set(tKey, new Map(list.map((w, i) => [w, i])));
   };
   const queue: string[] = [];
   const seen = new Set<string>();
@@ -119,8 +124,10 @@ export function loom(all: Place[], h: ViewHarness): Loom {
   }
 
   const across = (t: Tail, wire: string, width = t.width - STRAND) => {
-    const lanes = order.get(key(t.bundle.id, t.place))!;
-    return lanes.length < 2 ? 0 : width / 2 - (lanes.indexOf(wire) * width) / (lanes.length - 1);
+    const tKey = key(t.bundle.id, t.place);
+    const lanes = order.get(tKey)!;
+    const idx = orderIndex.get(tKey)?.get(wire) ?? -1;
+    return lanes.length < 2 ? 0 : width / 2 - (idx * width) / (lanes.length - 1);
   };
   const turnOf = (from: Tail, to: Tail, a: number, b: number) => {
     const p = place.get(from.place)!;
@@ -149,14 +156,42 @@ export function loom(all: Place[], h: ViewHarness): Loom {
 
   const joins: Join[] = [];
   for (const [node, here] of meeting) {
-    here.forEach((t, i) => here.slice(i + 1).forEach((u) => {
-      const shared = (order.get(key(t.bundle.id, node)) ?? []).filter((w) => onward.get(`${w} ${key(t.bundle.id, node)}`) === u.bundle.id);
-      if (!shared.length) return;
-      const span = (tail: Tail) => { const lanes = shared.map((w) => across(tail, w)); return [Math.min(...lanes), Math.max(...lanes)]; };
-      const [a, b] = [span(t), span(u)];
-      const { start, curve } = turnOf(t, u, (a[0] + a[1]) / 2, (b[0] + b[1]) / 2);
-      joins.push({ node, d: `M${at(start)}${curve}`, width: Math.max(a[1] - a[0], b[1] - b[0]) + STRAND });
-    }));
+    const byNextBundle = new Map<string, Tail[]>();
+    for (const u of here) {
+      let list = byNextBundle.get(u.bundle.id);
+      if (!list) byNextBundle.set(u.bundle.id, (list = []));
+      list.push(u);
+    }
+    for (let i = 0; i < here.length; i += 1) {
+      const t = here[i];
+      const tKey = key(t.bundle.id, node);
+      const tOrder = order.get(tKey) ?? [];
+      const sharedByDest = new Map<string, string[]>();
+      for (const w of tOrder) {
+        const dest = onward.get(`${w} ${tKey}`);
+        if (!dest) continue;
+        let list = sharedByDest.get(dest);
+        if (!list) sharedByDest.set(dest, (list = []));
+        list.push(w);
+      }
+      for (let j = i + 1; j < here.length; j += 1) {
+        const u = here[j];
+        const shared = sharedByDest.get(u.bundle.id);
+        if (!shared?.length) continue;
+        const span = (tail: Tail) => {
+          let lo = Infinity, hi = -Infinity;
+          for (const w of shared) {
+            const v = across(tail, w);
+            if (v < lo) lo = v;
+            if (v > hi) hi = v;
+          }
+          return [lo, hi];
+        };
+        const [a, b] = [span(t), span(u)];
+        const { start, curve } = turnOf(t, u, (a[0] + a[1]) / 2, (b[0] + b[1]) / 2);
+        joins.push({ node, d: `M${at(start)}${curve}`, width: Math.max(a[1] - a[0], b[1] - b[0]) + STRAND });
+      }
+    }
   }
   const runs = h.bundles.flatMap((bundle): Run[] => {
     const [p, q] = [tails.get(key(bundle.id, bundle.a)), tails.get(key(bundle.id, bundle.b))];

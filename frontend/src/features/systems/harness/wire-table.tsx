@@ -1,8 +1,9 @@
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { toast } from "sonner";
 
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { useVirtualViewport } from "@/hooks/use-virtual-viewport";
 import { cn } from "@/lib/utils";
 
 import type { Op, ViewHarness, ViewWire } from "../api";
@@ -20,6 +21,8 @@ export function WireSwatch({ wire }: { wire: { color?: string; stripe?: string }
 }
 
 const CELL = "h-6 w-full rounded-none border-transparent bg-transparent px-1.5 text-xs shadow-none hover:border-input disabled:opacity-100 dark:bg-transparent";
+const WIRE_ROW_HEIGHT = 28;
+const WIRE_OVERSCAN = 10;
 
 /** The harness as a table, one wire a row; the last row makes a new one. Cells take a block from a spreadsheet. */
 export function WireTable({ harness, selected, canEdit, onSelect, onApply }: {
@@ -102,8 +105,15 @@ export function WireTable({ harness, selected, canEdit, onSelect, onApply }: {
     );
   };
   const all = wires.length > 0 && wires.every((w) => picked.has(w.id));
+  const { viewportRef, onScroll, height, scrollTop } = useVirtualViewport({ rowHeight: WIRE_ROW_HEIGHT });
+  const virtualize = wires.length > 100;
+  const startRow = virtualize ? Math.max(0, Math.floor(scrollTop / WIRE_ROW_HEIGHT) - WIRE_OVERSCAN) : 0;
+  const endRow = virtualize ? Math.min(wires.length, Math.ceil((scrollTop + height) / WIRE_ROW_HEIGHT) + WIRE_OVERSCAN) : wires.length;
+  const visibleRows = useMemo(() => wires.slice(startRow, endRow), [wires, startRow, endRow]);
+  const topPad = virtualize ? startRow * WIRE_ROW_HEIGHT : 0;
+  const bottomPad = virtualize ? Math.max(0, (wires.length - endRow) * WIRE_ROW_HEIGHT) : 0;
   return (
-    <div className="h-full overflow-auto">
+    <div ref={viewportRef} onScroll={onScroll} className="h-full overflow-auto">
       <table ref={table} className="w-full min-w-max border-collapse text-xs" aria-label="Wires">
         <thead className="sticky top-0 z-10 bg-card text-left text-muted-foreground">
           <tr className="border-b [&>th]:px-1.5 [&>th]:py-1 [&>th]:font-medium">
@@ -115,7 +125,10 @@ export function WireTable({ harness, selected, canEdit, onSelect, onApply }: {
           </tr>
         </thead>
         <tbody>
-          {wires.map((wire, row) => (
+          {topPad > 0 ? <tr aria-hidden><td colSpan={COLUMNS.length + 4} style={{ height: topPad, padding: 0 }} /></tr> : null}
+          {visibleRows.map((wire, offset) => {
+            const row = startRow + offset;
+            return (
             <tr key={wire.id} aria-selected={picked.has(wire.id)} className="border-b hover:bg-accent/50 aria-selected:bg-primary/10 [&>td]:p-0">
               <td className="!px-1.5"><Checkbox aria-label={`Select ${wire.designator}`} checked={picked.has(wire.id)}
                 onCheckedChange={() => onSelect(picked.has(wire.id) ? selected.filter((x) => x !== wire.id) : [...selected, wire.id])} /></td>
@@ -124,7 +137,9 @@ export function WireTable({ harness, selected, canEdit, onSelect, onApply }: {
               <td className="!px-1.5 font-mono text-muted-foreground">{[wire.cable && `${designator(wire.cable)}-${wire.core}`, wire.twist && designator(wire.twist)].filter(Boolean).join(" ")}</td>
               <td className="max-w-64 truncate !px-1.5" title={wire.signal ?? undefined}>{wire.signal}</td>
             </tr>
-          ))}
+            );
+          })}
+          {bottomPad > 0 ? <tr aria-hidden><td colSpan={COLUMNS.length + 4} style={{ height: bottomPad, padding: 0 }} /></tr> : null}
           {canEdit ? (
             <tr className="[&>td]:p-0">
               <td /><td className="!px-1.5 text-muted-foreground">New</td>

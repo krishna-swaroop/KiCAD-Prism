@@ -205,7 +205,16 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
   const move = (event: ReactPointerEvent) => {
     const point = world(event);
     if (!point || !camera) return;
-    if (!live) { if (canEdit) setCursor(point); return; }
+    if (!live) {
+      if (canEdit && !(flat && tool === "select")) {
+        if (tool === "select") {
+          const nextSpot = under(point);
+          if ("board" in nextSpot && (!cursor || "board" in under(cursor))) return;
+        }
+        setCursor(point);
+      }
+      return;
+    }
     const [dx, dy] = [point.x - live.start.x, point.y - live.start.y];
     if (!live.moved && Math.hypot(dx, dy) * camera.zoom < 4) return;
     if (live.kind === "box") {

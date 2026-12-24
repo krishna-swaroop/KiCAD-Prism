@@ -7,6 +7,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useVirtualViewport } from "@/hooks/use-virtual-viewport";
 import { useServerState } from "@/lib/server-state";
 import { cn } from "@/lib/utils";
 
@@ -100,9 +101,18 @@ function Parts({ systemId, document, sizes, below, file, onApply, onOpenChange, 
   const [markedOnly, setMarkedOnly] = useState(false);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const work = useWork(onBusy);
-  const rows = nameRows(tree, marks, filter, markedOnly);
-  const picks = picksOf(tree, marks, left, targets, document);
-  const picked = new Map(picks.map((p) => [p.part.path, p]));
+  const rows = useMemo(() => nameRows(tree, marks, filter, markedOnly), [tree, marks, filter, markedOnly]);
+  const picks = useMemo(() => picksOf(tree, marks, left, targets, document), [tree, marks, left, targets, document]);
+  const picked = useMemo(() => new Map(picks.map((p) => [p.part.path, p])), [picks]);
+  const ROW_H = 36;
+  const OVERSCAN = 8;
+  const { viewportRef, onScroll, height, scrollTop } = useVirtualViewport({ rowHeight: ROW_H });
+  const virtualize = rows.length > 80 && open.size === 0;
+  const startRow = virtualize ? Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN) : 0;
+  const endRow = virtualize ? Math.min(rows.length, Math.ceil((scrollTop + height) / ROW_H) + OVERSCAN) : rows.length;
+  const shownRows = virtualize ? rows.slice(startRow, endRow) : rows;
+  const topPad = virtualize ? startRow * ROW_H : 0;
+  const bottomPad = virtualize ? Math.max(0, (rows.length - endRow) * ROW_H) : 0;
   const waiting = picks.filter((p) => lacks(p, pins));
   const taken = new Map(Object.entries(document.assemblyParts ?? {}).map(([id, p]) => [p.path, id]));
   const names = thingNames(document);
@@ -141,8 +151,9 @@ function Parts({ systemId, document, sizes, below, file, onApply, onOpenChange, 
         <div role="row" className={cn(GRID, "h-8 shrink-0 border-b font-semibold")}>
           <span /><span role="columnheader">Part</span><span role="columnheader">In</span><span role="columnheader" className="pr-1 text-right">Count</span><span role="columnheader">Use</span><span role="columnheader">Is</span>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {rows.map((r) => {
+        <div ref={viewportRef} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto">
+          {topPad > 0 ? <div aria-hidden style={{ height: topPad }} /> : null}
+          {shownRows.map((r) => {
             const many = r.parts.length > 1;
             const shown = many && open.has(r.name);
             const use = marks[r.name];
@@ -177,6 +188,7 @@ function Parts({ systemId, document, sizes, below, file, onApply, onOpenChange, 
               </div>
             );
           })}
+          {bottomPad > 0 ? <div aria-hidden style={{ height: bottomPad }} /> : null}
           {rows.length ? null : <div className="p-4 text-center text-muted-foreground">No matches</div>}
         </div>
       </div>

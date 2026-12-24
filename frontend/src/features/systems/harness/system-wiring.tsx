@@ -385,13 +385,31 @@ export function SystemWiring(props: SystemWiringProps) {
     for (const r of model.runs) if (r.harness) out.set(r.harness, [...(out.get(r.harness) ?? []), r]);
     return out;
   }, [model]);
-  const seatsOf = (card: SystemCard): Seat[] => model.runs.flatMap((run) => {
-    const line = g.lines.get(run.key)!;
-    return [...(run.a === card.key ? [{ run, side: line.d, y: line.y1 - card.y, far: false }] : []), ...(run.b === card.key ? [{ run, side: line.d > 0 ? -1 as const : 1 as const, y: line.y2 - card.y, far: true }] : [])];
-  });
+  const seatsByCard = useMemo(() => {
+    const map = new Map<string, Seat[]>();
+    for (const run of model.runs) {
+      const line = g.lines.get(run.key);
+      if (!line) continue;
+      const ca = g.cards.get(run.a);
+      if (ca) {
+        let list = map.get(run.a);
+        if (!list) map.set(run.a, (list = []));
+        list.push({ run, side: line.d, y: line.y1 - ca.y, far: false });
+      }
+      const cb = g.cards.get(run.b);
+      if (cb) {
+        let list = map.get(run.b);
+        if (!list) map.set(run.b, (list = []));
+        list.push({ run, side: line.d > 0 ? -1 : 1, y: line.y2 - cb.y, far: true });
+      }
+    }
+    return map;
+  }, [model.runs, g]);
+  const runByLink = useMemo(() => new Map(model.runs.map((r) => [r.link, r])), [model.runs]);
+  const seatsOf = (card: SystemCard): Seat[] => seatsByCard.get(card.key) ?? [];
 
   const links = live?.kind === "link" ? live : null;
-  const rightward = (link: string) => g.lines.get(model.runs.find((r) => r.link === link)!.key)!.d > 0;
+  const rightward = (link: string) => g.lines.get(runByLink.get(link)!.key)!.d > 0;
   const outcome = (d: LinkDrag, key: string): Outcome => {
     const name = `${key} ${d.turn}`;
     if (!d.outcomes.has(name)) d.outcomes.set(name, dropOnto(document, pins, d.links, targetOf(key), d.turn, rightward));

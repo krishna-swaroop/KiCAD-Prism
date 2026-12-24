@@ -36,6 +36,13 @@ export interface Routed {
 
 const cell = (v: number) => Math.round(v / GRID);
 
+// Reusable scratch buffers across routeAll calls to avoid allocating tens of MB per drag frame.
+let pooledWall = new Uint8Array(0);
+let pooledOwner = new Int32Array(0);
+let pooledUsed = new Uint8Array(0);
+let pooledDist = new Int32Array(0);
+let pooledPrev = new Int32Array(0);
+
 /** Where a wire is free to turn: `reach` out of its end, on the grid. */
 function outward({ end, side }: Port, reach: number): Point {
   const x = end.x + (side === "right" ? reach : -reach);
@@ -75,20 +82,31 @@ export function routeAll(pairs: [Port, Port][], walls: Box[], vias: (readonly Vi
     return wayOut(p, full).some((c) => claims.get(c)!.size > 1) ? outward(p, GRID) : full;
   });
 
-  const wall = new Uint8Array(W * H);
+  const FAR = 0x7fffffff;
+  const cells = W * H;
+  const states = cells * 4;
+  if (pooledWall.length < cells) pooledWall = new Uint8Array(cells);
+  if (pooledOwner.length < cells) pooledOwner = new Int32Array(cells);
+  if (pooledUsed.length < cells) pooledUsed = new Uint8Array(cells);
+  if (pooledDist.length < states) pooledDist = new Int32Array(states).fill(FAR);
+  if (pooledPrev.length < states) pooledPrev = new Int32Array(states);
+  const wall = pooledWall.subarray(0, cells);
+  wall.fill(0);
   for (const box of walls) {
     const lo = [Math.ceil((box.x - CLEAR) / GRID) - i0, Math.ceil((box.y - CLEAR) / GRID) - j0];
     const hi = [Math.floor((box.x + box.w + CLEAR) / GRID) - i0, Math.floor((box.y + box.h + CLEAR) / GRID) - j0];
     for (let j = lo[1]; j <= hi[1]; j += 1) wall.fill(1, j * W + lo[0], j * W + hi[0] + 1);
   }
   // The way out of each end belongs to that end's wires.
-  const owner = new Int32Array(W * H);
+  const owner = pooledOwner.subarray(0, cells);
+  owner.fill(0);
   const ownerOf = ports.map((p) => at(p.end) + 1);
   ports.forEach((p, n) => {
     for (const c of wayOut(p, turns[n])) owner[c] = ownerOf[n];
   });
   /** What runs through each cell: 1 across, 2 down, 3 a turn or a crossing. */
-  const used = new Uint8Array(W * H);
+  const used = pooledUsed.subarray(0, cells);
+  used.fill(0);
   const step = [1, W, -1, -W];
   // Out to the border nothing is drawn, so a path that stays off it never wraps round a row.
   const edge = (c: number) => c < W || c >= W * (H - 1) || c % W === 0 || c % W === W - 1;
@@ -103,9 +121,8 @@ export function routeAll(pairs: [Port, Port][], walls: Box[], vias: (readonly Vi
     return true;
   };
 
-  const FAR = 0x7fffffff;
-  const dist = new Int32Array(W * H * 4).fill(FAR);
-  const prev = new Int32Array(W * H * 4);
+  const dist = pooledDist.subarray(0, states);
+  const prev = pooledPrev.subarray(0, states);
   /** The states a search reached: only these are put back for the next one, not the whole sheet. */
   const reached: number[] = [];
   const reach = (k: number, cost: number, from: number) => {
@@ -216,19 +233,24 @@ export function routeAll(pairs: [Port, Port][], walls: Box[], vias: (readonly Vi
   };
 
   const out: (Routed | null)[] = pairs.map(() => null);
-  vias.forEach((given, pair) => {
-    const path = given?.length ? throughVias(pair * 2, given) : null;
-    if (path) out[pair] = { points: lay(pair * 2, path), held: true };
-  });
-  pairs.forEach((_, pair) => {
-    if (out[pair]) return;
-    const n = pair * 2;
-    const [start, goal] = [at(turns[n]), at(turns[n + 1])];
-    const open = !shutIn(start, goal) && !shutIn(goal, start);
-    const round = open ? search(n, leaving(n), goal, home(n), false) : null;
-    const found = round ?? search(n, leaving(n), goal, home(n), true);
-    if (found) out[pair] = { points: lay(n, found.path), ...(round ? {} : { blocked: true }) };
-  });
+  try {
+    vias.forEach((given, pair) => {
+      const path = given?.length ? throughVias(pair * 2, given) : null;
+      if (path) out[pair] = { points: lay(pair * 2, path), held: true };
+    });
+    pairs.forEach((_, pair) => {
+      if (out[pair]) return;
+      const n = pair * 2;
+      const [start, goal] = [at(turns[n]), at(turns[n + 1])];
+      const open = !shutIn(start, goal) && !shutIn(goal, start);
+      const round = open ? search(n, leaving(n), goal, home(n), false) : null;
+      const found = round ?? search(n, leaving(n), goal, home(n), true);
+      if (found) out[pair] = { points: lay(n, found.path), ...(round ? {} : { blocked: true }) };
+    });
+  } finally {
+    for (const k of reached) dist[k] = FAR;
+    reached.length = 0;
+  }
   return out;
 }
 

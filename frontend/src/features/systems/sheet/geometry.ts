@@ -136,12 +136,11 @@ function origin(document: SystemDocument, id: string, index: number): Point {
  * number, odd right and even left. Its side depends on no other connector, so connecting,
  * adding or removing one never moves another across.
  */
-function sides(occurrence: ViewOccurrence, centres: Map<string, number>, connections: ViewConnection[]): Map<string, Side> {
+function sides(occurrence: ViewOccurrence, centres: Map<string, number>, firstLinkByEnd: Map<string, ViewConnection>): Map<string, Side> {
   const out = new Map<string, Side>();
   const here = centres.get(occurrence.id) ?? 0;
   for (const connector of occurrence.connectors) {
-    const link = connections.find((c) => (c.a.occ === occurrence.id && c.a.conn === connector.name)
-      || (c.b.occ === occurrence.id && c.b.conn === connector.name));
+    const link = firstLinkByEnd.get(connectorKey(occurrence.id, connector.name));
     if (link) {
       const other = link.a.occ === occurrence.id && link.a.conn === connector.name ? link.b.occ : link.a.occ;
       out.set(connector.name, (centres.get(other) ?? here) >= here ? "right" : "left");
@@ -224,16 +223,34 @@ function marksOf(routes: Point[][]): Point[] {
     const p = points[i];
     return { x: Math.min(p.x, q.x) - 0.1, y: Math.min(p.y, q.y) - 0.1, w: Math.abs(q.x - p.x) + 0.2, h: Math.abs(q.y - p.y) + 0.2 };
   }));
+  const bboxes = lines.map((segs): Box | null => {
+    if (!segs.length) return null;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const s of segs) {
+      if (s.x < x0) x0 = s.x;
+      if (s.y < y0) y0 = s.y;
+      if (s.x + s.w > x1) x1 = s.x + s.w;
+      if (s.y + s.h > y1) y1 = s.y + s.h;
+    }
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  });
   const taken: Box[] = [];
   return routes.map((points, n) => {
     const runs = points.slice(1).flatMap((q, i) => (q.y === points[i].y ? [{ from: Math.min(q.x, points[i].x), to: Math.max(q.x, points[i].x), y: q.y }] : []))
       .sort((p, q) => (q.to - q.from) - (p.to - p.from));
     if (!runs.length) return points[0];
     const middle = { x: (runs[0].from + runs[0].to) / 2, y: runs[0].y };
-    const others = lines.filter((_, m) => m !== n).flat();
     const free = (at: Point) => {
       const [mark, warned] = [placedAt(MARK, at), placedAt(MARK_WARNED, at)];
-      return !taken.some((t) => hits(t, warned)) && !others.some((l) => hits(l, mark));
+      for (let i = 0; i < taken.length; i += 1) if (hits(taken[i], warned)) return false;
+      for (let m = 0; m < lines.length; m += 1) {
+        if (m === n) continue;
+        const bb = bboxes[m];
+        if (!bb || !hits(bb, mark)) continue;
+        const segs = lines[m];
+        for (let s = 0; s < segs.length; s += 1) if (hits(segs[s], mark)) return false;
+      }
+      return true;
     };
     const spots = runs.flatMap(({ from, to, y }) => {
       const x = (from + to) / 2;
@@ -263,10 +280,17 @@ function labels(document: SystemDocument, pins: Map<string, SheetPin>, branches:
   return out;
 }
 
-export function sheetGeometry(document: SystemDocument, view: SystemView | undefined): SheetGeometry {
+export function sheetGeometry(document: SystemDocument, view: SystemView | undefined, options: { preview?: boolean } = {}): SheetGeometry {
   const patched = patchedLinks(document);
   const occurrences = view?.occurrences ?? (document.occurrences ?? []).map((o) => ({ ...o, status: "pending", connectors: [] }));
   const connections = view?.connections ?? [];
+  const firstLinkByEnd = new Map<string, ViewConnection>();
+  for (const c of connections) {
+    const ka = connectorKey(c.a.occ, c.a.conn);
+    const kb = connectorKey(c.b.occ, c.b.conn);
+    if (!firstLinkByEnd.has(ka)) firstLinkByEnd.set(ka, c);
+    if (!firstLinkByEnd.has(kb)) firstLinkByEnd.set(kb, c);
+  }
   const origins = new Map(occurrences.map((o, i) => [o.id, origin(document, o.id, i)]));
   const centres = new Map([...origins].map(([id, at]) => [id, at.x]));
   const isOpen = (occ: string, conn: string) => (document.layout?.[occ]?.unfolded ?? []).includes(conn);
@@ -275,7 +299,7 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     const key = connectorKey(sp.occ, sp.conn);
     subportsOf.set(key, [...(subportsOf.get(key) ?? []), sp]);
   }
-  const items = occurrences.map((o) => item(o, origins.get(o.id)!, sides(o, centres, connections),
+  const items = occurrences.map((o) => item(o, origins.get(o.id)!, sides(o, centres, firstLinkByEnd),
     (conn, pins) => rowsBelow(pins, subportsOf.get(connectorKey(o.id, conn)) ?? [], isOpen(o.id, conn))));
   const pins = new Map(items.flatMap((i) => i.pins.map((p) => [connectorKey(p.occ, p.conn), p] as const)));
   const buses: SheetBus[] = [];
@@ -313,9 +337,13 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     ...connections.map((c) => ({ kind: "wire" as const, c, a: portOf(c.a), b: portOf(c.b) })),
     ...(view?.suggestions ?? []).map((c) => ({ kind: "ghost" as const, c, a: pins.get(connectorKey(c.a.occ, c.a.conn)), b: pins.get(connectorKey(c.b.occ, c.b.conn)) })),
   ].filter((p): p is typeof p & { a: Port; b: Port } => p.a != null && p.b != null);
-  const routes = routeAll(placed.map((p) => [p.a, p.b]), walls, placed.map((p) => (p.kind === "wire" ? document.layout?.[p.c.id]?.route : undefined)))
-    .map((found, i) => found ?? { points: route(placed[i].a, placed[i].b), blocked: true, held: false });
-  const marks = marksOf(routes.map((r) => r.points));
+  const routes = options.preview
+    ? placed.map((p) => ({ points: route(p.a, p.b), blocked: false, held: false }))
+    : routeAll(placed.map((p) => [p.a, p.b]), walls, placed.map((p) => (p.kind === "wire" ? document.layout?.[p.c.id]?.route : undefined)))
+      .map((found, i) => found ?? { points: route(placed[i].a, placed[i].b), blocked: true, held: false });
+  const marks = options.preview
+    ? routes.map((r) => r.points[Math.floor(r.points.length / 2)] ?? r.points[0])
+    : marksOf(routes.map((r) => r.points));
 
   const wires: SheetWire[] = [];
   const ghosts: SheetGhost[] = [];

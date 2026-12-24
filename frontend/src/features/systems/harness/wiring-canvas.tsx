@@ -92,8 +92,25 @@ function EndCard({ card, harness, selected, pin, from, moving, faded, canEdit, p
   asked: ReadonlySet<string>; card: Card; harness: ViewHarness; selected: boolean; pin: string | null; from: WireEnd | null; moving: string[]; faded: boolean; canEdit: boolean; pending: Pending | null;
 }) {
   const { end, x, y, side } = card;
+  const { wiresByPoint, pinsByKey } = useMemo(() => {
+    const wbp = new Map<string, ViewWire[]>();
+    for (const w of harness.wires) {
+      for (const ep of [w.a, w.b]) {
+        const k = pointKey(ep);
+        let list = wbp.get(k);
+        if (!list) wbp.set(k, (list = []));
+        list.push(w);
+      }
+    }
+    const pbk = new Map<string, ViewHarness["ends"][number]["pins"][number]>();
+    for (const e of harness.ends) {
+      for (const p of e.pins) pbk.set(`${e.id}/${p.number}`, p);
+    }
+    return { wiresByPoint: wbp, pinsByKey: pbk };
+  }, [harness.wires, harness.ends]);
+  const fastPinOf = (point: WireEnd) => (point.cavity ? pinsByKey.get(`${point.at}/${point.cavity}`) : undefined);
   const netOf = (point: WireEnd) => {
-    const known = pinOf(harness, point);
+    const known = fastPinOf(point);
     return known && !unconnected(known.net) ? leaf(known.net) : (end.kind === "patch" ? netAt(harness, point) : null) ?? (known?.name === point.cavity ? undefined : known?.name) ?? point.land ?? "";
   };
   const short = shortenedApart(card.rows.map((r) => netOf(r.point)), 24);
@@ -112,14 +129,15 @@ function EndCard({ card, harness, selected, pin, from, moving, faded, canEdit, p
         ))}
       </g>
       {card.rows.map(({ point, y: at }) => {
-        const known = pinOf(harness, point);
-        const wires = wiresAt(harness, point);
+        const pk = pointKey(point);
+        const known = fastPinOf(point);
+        const wires = wiresByPoint.get(pk) ?? [];
         const ok = from !== null && !refusal(harness, from, point, moving);
-        const picked = pin === pointKey(point);
+        const picked = pin === pk;
         const [to, ...others] = destinations(harness, point);
         const place = pending && samePoint(pending.from, point) ? pending.at : to?.to.at;
         const cavity = place === to?.to.at ? to?.to.cavity ?? to?.to.land : undefined;
-        const open = !wires.length && !place && asked.has(pointKey(point));
+        const open = !wires.length && !place && asked.has(pk);
         const [first, second] = others.length ? [`${others.length + 1} wires`, ""] : [place ? placeCode(harness, place) : open ? "Not wired" : "", pinText(cavity ?? "")];
         return (
           <g key={pointKey(point)} data-point={pointKey(point)} className="cursor-crosshair" opacity={from && !ok && !samePoint(from, point) ? 0.35 : 1}>

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 
 import {
   GRID, PIN_LENGTH, PITCH, TEXT, type Point, type SheetBus, type SheetGeometry, type SheetGroup, type SheetItem, type SheetLabel,
@@ -299,7 +299,7 @@ export interface SheetSvgProps {
 const NONE: ReadonlySet<string> = new Set();
 
 /** Everything on the sheet, in millimetres; the caller wraps it in the camera's transform. */
-export function SheetSvg({ geometry, title, revision, selected, several = NONE, trace, hot, drawing, targets, picked }: SheetSvgProps) {
+export const SheetSvg = memo(function SheetSvg({ geometry, title, revision, selected, several = NONE, trace, hot, drawing, targets, picked }: SheetSvgProps) {
   return (
     <g>
       <Worksheet page={geometry.page} title={title} revision={revision} />
@@ -327,4 +327,4 @@ export function SheetSvg({ geometry, title, revision, selected, several = NONE, 
       {drawing ? <Ghost points={drawing.points} colour={drawing.ok ? "#16a34a" : SELECT} selected /> : null}
     </g>
   );
-}
+});
