@@ -21,7 +21,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .schemes import DNS_01, DNS_PROVIDERS, EXTERNAL_PROXY, HTTP_01, TAILSCALE
+from .schemes import DNS_01, DNS_PROVIDERS, EXTERNAL_PROXY, HTTP_01, INTERNAL_CA, TAILSCALE
 
 ACME_PRODUCTION = "https://acme-v02.api.letsencrypt.org/directory"
 TAILSCALE_CONTROL = "https://controlplane.tailscale.com/health"
@@ -347,6 +347,10 @@ def check_caddy_config(answers: dict, root) -> Result:
 
     command = ["docker", "run", "--rm", "-v", f"{caddyfile}:/etc/caddy/Caddyfile:ro"]
     with contextlib.ExitStack() as stack:
+        if answers["scheme"] == INTERNAL_CA and answers.get("certificate_dir"):
+            raw_cert_dir = Path(answers["certificate_dir"])
+            cert_dir = raw_cert_dir if raw_cert_dir.is_absolute() else (Path(root) / raw_cert_dir).resolve()
+            command += ["-v", f"{cert_dir}:/certs:ro"]
         if answers["scheme"] == DNS_01:
             provider = DNS_PROVIDERS[answers["dns_provider"]]
             values = {provider.env_var: answers["dns_credential"]}
