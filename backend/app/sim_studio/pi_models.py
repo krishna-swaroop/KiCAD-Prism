@@ -255,7 +255,7 @@ class PiAcSettings(Strict):
 
 
 class PiAcAnalysis(Strict):
-    """The impedance check and plane noise of rails, on one extraction per board and port set."""
+    """The impedance check of rails, on one extraction per board and port set."""
 
     id: Slug
     kind: Literal["pi-ac"]

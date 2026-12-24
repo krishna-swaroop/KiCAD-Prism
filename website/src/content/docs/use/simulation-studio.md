@@ -11,10 +11,10 @@ rails and loads) and answers these questions from it:
 
 - **DC drop**: does each load get enough voltage, and which copper carries too
   much current?
-- **Impedance** and **Plane noise**: does each load see a low enough impedance,
-  and which plane resonances are behind it?
+- **Impedance**: does each load see a low enough impedance, and which
+  capacitors or planes are behind its peaks?
 - **Decoupling**: which capacitors matter, and which set would do?
-- **Droop**: how far does the voltage dip when a load's current steps?
+- **Droop**: how far does the voltage move when a load's current comes and goes?
 - **Thermal**: how hot do the parts and the board get?
 - **Converter layout**: how tight is each switching converter's hot loop, and
   which capacitor carries its current?
@@ -70,8 +70,10 @@ The **Overview** tab shows the power tree as a canvas.
   - a load: its **Steady** current, its fastest current step and rise time, its
     heat and its highest temperatures;
   - a converter: its rails, type (**Switching (efficiency)** or **Linear
-    (passes its current)**), efficiency, switching frequency, current rating,
-    output impedance and heat;
+    (passes its current)**), efficiency, current rating, heat, and under
+    **Regulation** its switching frequency, output inductor, control bandwidth
+    and where it senses its output (see
+    [Describe a step-down converter](#describe-a-step-down-converter));
   - a source: its output impedance and current rating.
 - The word beside a value says where it came from: **User**, **Datasheet**,
   **Measured**, **Project** or **Assumed**. Select it to change the source or
@@ -103,6 +105,26 @@ the tree.
 Prism saves each edit as a new revision of the setup. If someone else saved
 the setup since you opened it, your edit is refused instead of overwriting
 theirs; reload and try again.
+
+### Describe a step-down converter
+
+Prism models a switching step-down converter by its control loop, so that the
+impedance and droop answers include how fast it reacts. It needs:
+
+- **Output inductor**, read from the board where its value states one.
+- **Switching** frequency, from the datasheet.
+- **Control bandwidth**, the frequency up to which the loop holds the voltage.
+  Left empty, a tenth of the switching frequency is used and shown as
+  **Assumed**. It decides how deep a slow droop goes, so take it from the
+  datasheet or your compensation network when you can.
+- **Senses at**, the pads where the converter measures its output. Prism
+  proposes the feedback divider it finds in the netlist. The converter holds the
+  voltage right there, so copper before that point costs the load nothing.
+
+The model leaves out output ripple, light-load modes, phase shedding, the current
+limit, and converters that cannot take current back from the rail. If you
+have a measured output impedance, enter it under **Measured output impedance**;
+it is used instead.
 
 ## Check and run
 
@@ -176,6 +198,21 @@ tolerances or assembly variants. The report says so.
 - **Assumed or left out** lists what the solver had to assume, such as a typical
   laminate, and what it could not include.
 
+Every tab has the same layout: the board or plot on the left, and on the right one
+list of loads, parts or converters with the details of the selected row under it.
+
+### Measure with cursors
+
+Plots and boards have two cursors:
+
+- Click to place cursor **A**. Hold `Shift` and click, or select **Cursor B**, to
+  place **B**.
+- Drag a cursor, or move it with the arrow keys. On a plot it snaps to a peak or
+  limit close by.
+- The table below reads every line at both cursors, and the difference
+  between them. On a board it gives the value, the layer and the place.
+- `Esc` removes both.
+
 ### DC drop
 
 Open the **DC drop** tab. It shows a spinner while a run is queued or
@@ -183,21 +220,18 @@ running. With more than one run, pick the one to show from the run list.
 
 ![Results for the same board: the copper coloured by voltage on the +0V9 rail with its scale, a power-flow chart from the input through each rail to the loads and losses, and the Loads table with each load's drop, supply and return share against its budget](../../../assets/screenshots/sim-results.jpg)
 
-- The board view colours the copper by voltage drop, current density or power
-  density, with optional current arrows. **Colours and arrows** adjusts how
-  they look.
-- **Checks** in the side panel lists each load's drop, its limit, its worst pin
-  and its verdict, then the findings. Results from before these checks existed
-  open without it.
-- **Drop budget** in the analysis drawer shows where a rail's millivolts go:
-  the copper of each layer, the vias and the series parts, on the supply and
-  on the return.
+- The board shows the copper of one net from above, coloured by **Voltage**,
+  **Current** density or **Power** density. **Arrows** adds the direction of the
+  current, and **Look** changes the colours.
+- The list gives each load's drop, its limit and what is left, by rail. Select a
+  load to see how much it loses on the supply and on the return, and
+  **Where it is lost**: the copper of each layer, the vias and the series parts.
 - **Hot spots** lists where the current density is highest, with the copper
-  width there. Select a row, or its number on the board, to see it. **Vias**
-  lists the current in each via against its limit.
-- The analysis drawer also has the power budget (supply, converter loss, copper
-  loss), via currents, convergence, and a **Profile**: draw a line on the
-  copper to plot the field along it.
+  width there. Select one to see it on the board.
+- The strip below the board opens tables and plots of the whole run: **Rails**,
+  **Converters**, **Power flow**, **Vias**, **A to B** (the voltage or
+  current along the line between the two cursors), **Current density** (how much
+  copper carries more than a given density) and **Mesh**.
 - **Back to setup** returns to the setup that produced the run.
 
 <div class="prism-pair">
@@ -222,22 +256,25 @@ part reruns in seconds.
 
 ![The Impedance tab on Cynthion's +1V1 rail: IC1's impedance with parts and without derating against a 50 mΩ target from 1 to 100 MHz, findings pinned on the curve, the nine decoupling parts ranked by what removing each costs (models from Samsung's published data for their part numbers), and the plane voltage on In3.Cu at 99.2 MHz](../../../assets/screenshots/sim-impedance.jpg)
 
-- The rail list shows each rail's worst margin to its targets.
-- The chart plots a load's impedance **With parts**, **Without derating**, on
-  the **Bare board**, and its **Target**, with the findings pinned on it.
-  Below the chart, **Board at** shows the plane voltage for 1 A drawn by the
-  load, at the worst finding's frequency; select a point on the chart to
-  pick another. The board shows one copper layer at a time from above,
-  starting on the rail's plane; pick another layer in its corner. Drag to
-  turn the board and scroll to zoom; the blue **Z** on the axes returns to
-  the view from above.
-- **Parts** lists every two-pin part between the rail and ground, with its
-  value and model, and after a run, how much the margin drops if each is
-  removed. **Findings** lists what the check found, such as a load over its
-  target or an anti-resonance between two parts. **Target** shows what the load
-  is judged against: the rail's ripple limit divided by the load's current
-  step, up to the frequency its rise time reaches. To judge a load against
-  another impedance, set its **Own impedance target** on the power tree.
+- The list gives, by rail, the frequency at which each load comes closest to its
+  target, and the margin there.
+- The plot shows the selected load's impedance against its target, with the
+  peaks named and the part over the target shaded. **Without derating** and
+  **Bare board** add those curves to compare with.
+- **Peaks** lists each peak. Select one to mark it on the plot.
+- **Board at** shows the voltage between the planes for 1 A into the load, at the
+  marked frequency. The board opens on the rail's plane; pick another
+  layer in its corner.
+- **Resonances of the planes** lists the frequencies at which the planes
+  themselves ring, and the load where each is strongest. Select one to see
+  its voltage on the board.
+- **Capacitors and regulator** lists every two-pin part between the rail and
+  ground, with its value and model, and after a run, how much the margin drops
+  if each is removed.
+- **Target** shows what the load is judged against: the rail's ripple limit
+  divided by the load's current step, up to the frequency its rise time
+  reaches. To judge a load against another impedance, set its **Own target** on
+  the power tree.
 
 ### Give parts a model
 
@@ -248,18 +285,17 @@ its capacitance falls with voltage and temperature. The capacitance starts
 from the part's value when the value states one; ESR and ESL come from the part's datasheet and
 are never filled in for you. Parts with the same value and footprint are
 listed together and share a model; **Applies to** picks one of them. In
-**Parts**, a model whose capacitance is more than a factor of two from the
+**Capacitors and regulator**, a model whose capacitance is more than a factor of two from the
 part's value is marked.
 
 The rail's regulator is listed above the parts; a rail fed straight from the
 board's input lists the part where the supply enters as its **source**. A
-switching regulator whose output reaches the rail through its inductor has
-its port at the inductor's output, against the regulator's ground pins.
-Without a model its port is left open, so nothing holds the impedance down
-at low frequency. Under **Output impedance** on the converter or source, give
-it a **Network** model (R0, L out, R flat and L skew, from its output
-impedance) or an **AVP** model (the droop resistance inside the control loop's band,
-and the loop's band) from its datasheet or a measurement.
+step-down converter is modelled from its facts on the tree, as described
+[above](#describe-a-step-down-converter). Any other regulator or source needs an
+output impedance: a **Network** model (R0, L out, R flat and L skew) or an
+**AVP** model (the droop resistance inside the control loop's band, and the
+loop's band), from its datasheet or a measurement. Without one its port is
+left open, so nothing holds the impedance down at low frequency.
 
 A part can also take its model from the vendor's file: in its editor choose
 **File** and pick a Touchstone file (`.s2p`, with how it was measured,
@@ -269,48 +305,50 @@ Prism stores the file with the project and the setup pins its exact
 contents, so a later run reads the same file. A file model holds its own
 DC-bias behaviour: use the vendor's file for the rail's voltage.
 
-## Read the plane noise
-
-The **Plane noise** tab lists each rail's plane resonances (modes), with
-their frequency, quality factor and the load where each is strongest, and the
-coupling between loads. Select a mode to see its voltage on the board.
-
 ## Improve the decoupling
 
 The **Decoupling** tab shows what each capacitor of a rail is worth. It uses
 the rail's impedance check and needs the same facts.
 
-- The curves compare each load's impedance as fitted with the target, with the
-  last what-if, and with the set the search proposes.
-- The table lists the capacitors, the one that costs most to remove first:
-  the margin lost without it, the band it works in, its loop inductance to the
-  load and its capacitance at the rail's voltage. **Idle** marks one that can
-  be removed alone without losing margin. Several idle capacitors together may
-  still matter, so try them as a what-if first.
-- **Findings** ends with single changes that help. **Use** puts one in the
-  what-if.
-- **What-if** removes or swaps capacitors on the sites you pick. **Run
-  what-if** scores the changed set beside the fitted one, without changing the
-  setup.
+- The plot compares the load's impedance as fitted with its target, and with
+  the changed set when you try one.
+- **Capacitors** lists them, the one that costs most to remove first. Select one
+  for the band it works in, its capacitance at the rail's voltage and its
+  loop to the load's pins. **Idle** marks one that can be removed alone without
+  losing margin. Several idle capacitors together may still matter, so try that
+  first. **Try without it** does so.
+- Under **What-if**, remove or swap capacitors on the sites you pick, then
+  run it. This scores the changed set beside the fitted one, without changing the
+  setup. **Single changes** lists those that help most.
 - **Search** looks for a set that meets the target with the fewest parts, part
   types, area or cost, or for the best margin with a set number of parts. It
-  uses the capacitors listed under **Board** on the **Overview** tab.
-- **Trade-off** plots each set the search kept: how many parts it takes against
-  its worst margin. Select a point to load its changes into the what-if.
+  uses the capacitors listed under **Board** on the **Overview** tab. It plots
+  each set it kept, by what it takes against its worst margin. Select a
+  point to load its changes.
 
 ## Check the droop
 
-The **Droop** tab shows each load's voltage when its current steps, and in the
-worst pattern of steps the rail can meet.
+The **Droop** tab shows each load's voltage when its current steps up and later
+drops again, and in the worst pattern of steps the rail can meet.
 
-- The table gives the droop, overshoot and margin of both cases.
-- **Load step** and **Worst case** pick the waveform. **Edge** shows the first
-  nanoseconds of a step, and **Deepest dip** the stretch around the lowest point
-  of the worst case. **Settle** shows the voltage until it is steady. Drag on a
-  chart to zoom in further.
-- **Resonances behind it** lists the resonances that make the droop. Select a
+- The list gives each load's dip on the step, its rise on the release, the worst
+  case, and the margin to the rail's limits.
+- **Load pulse** plots the voltage over the load's current, with the step at time
+  zero. **Step** and **Release** show the stretch around each. **Worst case**
+  plots the pattern that moves the voltage furthest, and **Worst point** the
+  stretch around it. Drag on a plot to zoom in further.
+- The current changes over the rise time you give, with rounded corners as a real
+  load's do. The voltage settles lower while the load draws current because of the
+  resistance between the point the converter senses and the load.
+- For a step-down converter the lower plot also shows its inductor's current. A
+  converter can only change that current as fast as its input and output
+  voltage allow. **Inductor at its limit** gives how long it could not keep up,
+  which is often what makes a release overshoot.
+- **Control bandwidth** and **Phase margin** describe the converter's loop on
+  this board's capacitors. A loop that would oscillate is a finding.
+- **Resonances behind it** lists what rings after the step. Select a
   frequency to open it in the **Impedance** tab.
-- **Capacitor ripple current** compares each capacitor's current with its
+- **Ripple current of the capacitors** compares each capacitor's current with its
   rating.
 - **Fit quality** says how closely the model behind the waveforms follows the
   impedance.
@@ -378,19 +416,18 @@ The **Converter layout** tab shows the hot loop of each switching converter: the
 path the current jumps between when the switches change over. A smaller loop
 rings less and radiates less.
 
-- The list on the left gives each converter's loop inductance, the largest
-  first. Give the converter a highest loop inductance to have it judged; without
-  one it stays **Not judged**.
+- The list gives each converter's loop inductance, the largest first. Give the
+  converter a **Loop limit** on the power tree to have it judged.
+- The board shows the loop's path and the current density for 1 A in the loop,
+  per net and layer.
+- **Capacitors** gives each one's share of the current. Select one for the loop
+  through it alone and the loop without it. The plot shows how the shares move
+  with frequency.
 - **Findings** names a change that makes the loop at least 5 % smaller, with the
   predicted inductance: a capacitor on a free footprint, two capacitors
   exchanged, more vias at the return pads, or a return plane on the next layer.
-- The table shows, for each capacitor, its share of the current, the loop
-  through it alone, the loop without it, and its distance from the switches. The
-  chart shows how the shares move with frequency.
-- The board shows the loop's path and the current density for 1 A in the loop,
-  per net and layer.
-- **Details** shows the inductance and resistance over frequency, and the
-  capacitors that sit on the same nets but not in this loop.
+- **Copper over frequency** gives the loop's inductance and resistance, and
+  **On the same nets, not in the loop** the capacitors that do not take part.
 
 It needs each converter's return pins and switching frequency. Without models of
 the capacitors, the shares follow from the copper alone and exchanging
@@ -433,7 +470,7 @@ names in a setup.
 
 ## Limits
 
-- The impedance sweep starts at 30 kHz.
+- The impedance sweep starts at 1 kHz.
 - Decoupling, Droop, Thermal and Converter layout need a simulation engine that
   has them. With an older engine their runs fail.
 - Converter layout looks at buck and boost converters.

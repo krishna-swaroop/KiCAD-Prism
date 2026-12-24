@@ -223,7 +223,7 @@ export interface PiAcLoad {
     target?: string;
 }
 
-/** The impedance check and plane noise of rails (one per rail, from the power tree). */
+/** The impedance check of rails (one per rail, from the power tree). */
 export interface PiAcAnalysis {
     id: string;
     kind: "pi-ac";

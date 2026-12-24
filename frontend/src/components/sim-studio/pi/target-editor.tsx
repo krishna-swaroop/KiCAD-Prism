@@ -21,7 +21,7 @@ export function TargetEditor({ analysis, loadId, target, canEdit, onSetup }: {
         const sweep = analysis.settings ?? {};
         const id = target?.id ?? `${loadId}-z`.slice(0, 80);
         const next: ImpedanceTarget = { id, port: loadId, kind: "flat", z_ohm: ohm!,
-            ...(top || from ? { band: { f_min_hz: from ?? (sweep.f_min_hz as number | undefined) ?? 3e4, f_max_hz: top ?? (sweep.f_max_hz as number | undefined) ?? 2e9 } } : {}) };
+            ...(top || from ? { band: { f_min_hz: from ?? (sweep.f_min_hz as number | undefined) ?? 1e3, f_max_hz: top ?? (sweep.f_max_hz as number | undefined) ?? 2e9 } } : {}) };
         return {
             ...setup,
             targets: [...(setup.targets ?? []).filter((item) => item.id !== id), next],

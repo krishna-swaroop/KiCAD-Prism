@@ -129,7 +129,7 @@ export interface SimStudioScriptApi {
     /** Show a finished run's result in the Studio. */
     view(runId: string): void;
 
-    // Impedance and plane noise (pi-ac)
+    // Impedance (pi-ac)
     /** Rebuild the per-rail impedance checks (`z-<rail>`) from the power tree; keeps targets, probes and settings. */
     refreshImpedance(setupId: string): Promise<SetupRecord>;
     /** A pi-ac run's summary: extraction, each load's worst margin and verdict, parts, modes, couplings and findings. */

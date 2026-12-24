@@ -12,7 +12,7 @@ CATALOG: tuple[CatalogEntry, ...] = (
     CatalogEntry(
         kind="dc-drop",
         display_name="Power integrity",
-        summary="One power tree per board: DC drop, the impedance each load sees against its target, and plane noise.",
+        summary="One power tree per board: DC drop, the impedance each load sees against its target, decoupling, droop, temperature and converter loops.",
         status="available",
     ),
     CatalogEntry(
