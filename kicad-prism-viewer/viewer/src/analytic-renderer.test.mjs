@@ -453,7 +453,7 @@ test("AnalyticRenderer.destroy succeeds when lazy arrow resources were never ini
   renderer.slices = [];
   renderer.onTopTwins = null;
   renderer.twins = new Map();
-  renderer.twinBuffers = [];
+  renderer.held = new Set();
   renderer.fieldCache = null;
   renderer.barrels = null;
   renderer.walls = null;

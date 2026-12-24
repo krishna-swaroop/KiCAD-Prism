@@ -71,6 +71,7 @@ import {
 import { harnessOverlayItems, harnessSignature, harnessTubes, tubeColor } from "./harness-descriptor.js";
 import { carryHarnesses, moveDeltas } from "./harness-carry.js";
 import { LoadQueue } from "./load-queue.js";
+import { sharedHold } from "./shared-geometry.js";
 import { STRAND_SAMPLE_BUDGET, drawnTubes } from "./harness-strands.js";
 import { advanceHarnessDrag, beginHarnessDrag, settleHarnessDrag } from "./harness-drag.js";
 import { pickTube } from "./tube-pick.js";
@@ -785,6 +786,13 @@ async function fetchAssetBytesOnce(url, b) {
  * worker, on `b.analyticSource` for the board's attach.
  */
 async function openAnalyticSource(b, token, performanceTimings) {
+  const drawn = system && systemBoards().find((other) => other !== b && other.bundleUrl === b.bundleUrl && other.analytic);
+  if (drawn) {
+    const { pack, stackup } = drawn.analytic;
+    b.analyticSource = { bytes: null, pack: pack.again(), stackup, pool: null, attaching: false, copyOf: drawn.analytic };
+    b.scene.manifest = analyticSceneManifest(pack.header, stackup);
+    return true;
+  }
   const assets = b.semanticGeometry.assets || {};
   if (!assets.analytic_pack) throw new Error("The analytic bundle names no pack");
   // Start downloading and streaming-compiling the analytic WASM immediately
@@ -824,15 +832,8 @@ async function openAnalyticSource(b, token, performanceTimings) {
     pool?.close();
     return false;
   }
-  // Freed by whichever of attach, unmount or a failed load gets there first.
-  const free = pack.free.bind(pack);
-  let freed = false;
-  pack.free = () => {
-    if (freed) return;
-    freed = true;
-    free();
-  };
-  b.analyticSource = { bytes, pack, stackup, pool, attaching: false };
+  // Freed once its last board is: by whichever of attach, unmount or a failed load gets there first.
+  b.analyticSource = { bytes, pack: sharedHold(pack), stackup, pool, attaching: false, copyOf: null };
   b.scene.manifest = analyticSceneManifest(pack.header, stackup);
   return true;
 }
@@ -861,6 +862,7 @@ async function loadAnalyticBoard(token, b, performanceTimings) {
     nets: b.scene.nets,
     cache: b.assetCache && cacheKey ? { store: b.assetCache, cacheKey } : null,
     pool: source.pool,
+    copyOf: source.copyOf,
   };
   const started = performance.now();
   let full;
@@ -889,6 +891,7 @@ async function loadAnalyticBoard(token, b, performanceTimings) {
     return null;
   }
   b.renderer.setAnalytic(full.analytic);
+  full.stackup = source.stackup;
   b.analytic = full;
   performanceTimings.analytic_board_ms = performance.now() - started;
   performanceTimings.analytic_board = full.timings;
@@ -1152,7 +1155,7 @@ async function loadSystemBoard(b, token) {
   await system.loads.run(b.bundleUrl, () => loadSystemBoardNow(b, token));
 }
 
-/** Load `b`; `stored` settles when what was decoded for it is in the cache. */
+/** Load `b`: a copy of a board already drawn takes that one's artwork. */
 async function loadSystemBoardNow(b, token) {
   const current = () => viewerSessionActive(token) && system?.boards.get(b.key) === b && !b.abort.signal.aborted;
   if (!current() || b.loadState !== "loading") return undefined;
@@ -1183,7 +1186,7 @@ async function loadSystemBoardNow(b, token) {
     placeSystem();
     // An analytic board shows once, whole: its parts arrive next (V2a).
     void loadComponents(token, b).catch((error) => console.warn("Failed to load components", error));
-    return { stored: b.analytic?.cacheWrites };
+    return undefined;
   } catch (error) {
     if (!current()) return undefined;
     console.warn(`[prism-semantic-viewer] system board ${b.key} failed to load`, error);

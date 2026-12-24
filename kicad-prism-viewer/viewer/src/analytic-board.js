@@ -68,7 +68,7 @@ export function copperPlane(entries, layerId, bottom = false) {
 // still current: lowering is asynchronous, and attaching a stale board would destroy the current one.
 export async function attachAnalyticPack({
   renderer, layers, colorFor, bytes, wasm, toleranceNm, nets = [], features = [], boardZOffsetMm = 0,
-  pack: openPack = null, cache = null, pool = null, netIds: knownNetIds = null,
+  pack: openPack = null, cache = null, pool = null, netIds: knownNetIds = null, copyOf = null,
 }) {
   // Milliseconds per phase, reported in the stats: where a large board's load goes.
   const timings = {};
@@ -93,7 +93,8 @@ export async function attachAnalyticPack({
   // whatever the worker cannot give is lowered here, as before.
   const keys = [...new Set(planned.map((slice) => slice.key))];
   const tolerance = toleranceNm ?? DEFAULT_TOLERANCE_NM;
-  const lowered = new Map();
+  // A copy of a board already drawn takes what was prepared for that one.
+  const lowered = new Map(copyOf?.lowered);
   const cacheIdentity = cache ? { cacheKey: cache.cacheKey, wasmKey: analyticWasmKey(), toleranceNm: tolerance } : null;
   if (cacheIdentity) {
     const pending = keys.filter((key) => !lowered.has(key));
@@ -133,7 +134,8 @@ export async function attachAnalyticPack({
   // The conformal masks' steps, planned in the workers and cached with the slices.
   const steps = maskSteps(slices);
   const stepKeys = steps.map(([mask, copper]) => stepKey(mask, copper));
-  const storedSteps = cacheIdentity ? await readLowered(cache.store, cacheIdentity, stepKeys) : new Map();
+  const storedSteps = new Map(copyOf?.steps);
+  if (cacheIdentity) for (const [key, value] of await readLowered(cache.store, cacheIdentity, stepKeys.filter((key) => !storedSteps.has(key)))) storedSteps.set(key, value);
   const unplanned = steps.filter((_, index) => !storedSteps.has(stepKeys[index]));
   const fromPool = unplanned.length && pool
     ? await pool.steps(unplanned.map(([mask, copper]) => [copper.lowered, mask.lowered]), store, unplanned.map(([mask, copper]) => stepKey(mask, copper)))
@@ -179,7 +181,7 @@ export async function attachAnalyticPack({
   lap("nets");
   // With the board's record, every slice and step stored: say so, for the next open.
   let cacheWrites = Promise.resolve();
-  if (cacheIdentity) {
+  if (cacheIdentity && !copyOf) {
     const record = netIndices ? writeLowered(cache.store, cacheIdentity, new Map([[BOARD_RECORD_KEY, boardRecord(pack.header, barrels, netIndices)]])) : Promise.resolve();
     // Complete only once every slice and step the workers made is adopted.
     const workerKeys = store ? [...fresh.keys(), ...freshSteps.keys()].filter(fromWorker) : [];
@@ -197,7 +199,7 @@ export async function attachAnalyticPack({
   lap("features");
   if (local && local !== pack) local.free();
   // `cacheWrites` settles once the cache holds this board (the workers' writes included).
-  return { cacheWrites, pack, analytic, unmatched, lowerMs, timings, zOffset, operations: operationCount(pack.header), overlay: null, netIds, featuresBySource, barrelOperations, lowered };
+  return { cacheWrites, pack, analytic, unmatched, lowerMs, timings, zOffset, operations: operationCount(pack.header), overlay: null, netIds, featuresBySource, barrelOperations, lowered, steps: new Map(steps.flatMap(([mask], index) => (mask.step ? [[stepKeys[index], mask.step]] : []))) };
 }
 
 /**

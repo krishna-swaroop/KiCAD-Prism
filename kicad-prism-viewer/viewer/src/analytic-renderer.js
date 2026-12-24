@@ -1,3 +1,4 @@
+import { SharedGeometry } from "./shared-geometry.js";
 import {
   ABSENT_VALUE,
   ANALYTIC_ARROW_SHADER,
@@ -583,11 +584,14 @@ export function bucketShapeRange(srcWords, dstWords, firstShape, count, oldToNew
 const SHARED = new WeakMap();
 // Compiled pipeline sets per device, by format, samples and stencil.
 const PIPELINES = new WeakMap();
+// Each dielectric's plain slab (see `makePlainSlabs`), made once for a design's copies.
+const PLAIN_SLABS = new WeakMap();
 
 function sharedFor(device) {
   let shared = SHARED.get(device);
   if (!shared) {
     shared = {
+      geometry: new SharedGeometry(),
       layout: device.createBindGroupLayout({
         label: "analytic",
         entries: [
@@ -820,6 +824,9 @@ export class AnalyticRenderer {
     const shared = sharedFor(this.device);
     this.layout = shared.layout;
     this.module = shared.module;
+    // Artwork this board draws, shared with the other copies of its design.
+    this.geometry = shared.geometry;
+    this.held = new Set();
     // The board clip (setBoardClipMask); a 1×1 stand-in until there is one.
     this.boardClip = null;
     this.emptyClip = this.device.createTexture({ label: "analytic-clip-none", size: [1, 1], format: "r8uint", usage: GPUTextureUsage.TEXTURE_BINDING });
@@ -1285,8 +1292,7 @@ export class AnalyticRenderer {
   /** Replace the drawn slices. */
   setSlices(slices) {
     this.releaseSlices();
-    const shared = new Map();
-    this.slices = slices.map((slice) => this.uploadSlice(slice, shared));
+    this.slices = slices.map((slice) => this.uploadSlice(slice));
     // Identify 2-sided opaque copper slabs so encodeInto can skip the back-facing
     // face (always occluded by the solid front face 35 um away) while still
     // encoding the slab's side walls once on whichever face is drawn.
@@ -1303,7 +1309,7 @@ export class AnalyticRenderer {
         slice.pairedSlab = true;
       }
     }
-    this.makePlainSlabs(shared);
+    this.makePlainSlabs();
     this.makeTwins();
     // The board's extent in the world (before exploded offsets), for how big
     // a slab's walls can look (see `wallPixels`).
@@ -1328,8 +1334,6 @@ export class AnalyticRenderer {
    * its face over laminate.
    */
   makeTwins() {
-    this.twinBuffers?.forEach((buffer) => buffer.destroy());
-    this.twinBuffers = [];
     const twin = (slice, changes) => {
       const gpu = {
         ...slice,
@@ -1368,18 +1372,27 @@ export class AnalyticRenderer {
    */
   uploadOpenings(copper, mask, step = null) {
     const planned = step || planOpenings(copper.lowered, mask.lowered);
-    const uploaded = this.uploadEdges(planned, `${copper.key}-step`);
-    const shapeBuffer = this.buffer(planned.shapes, GPUBufferUsage.STORAGE, `analytic-step-shapes-${copper.key}`);
-    this.twinBuffers.push(shapeBuffer, uploaded.edges, uploaded.cuts);
     // Step shapes are concatenated with mask openings; never reuse copper's remapped shape tiles.
-    return { ...uploaded, shapes: shapeBuffer, subtractShapeTiles: null, addShapeTiles: null };
+    return this.hold(planned, () => ({
+      ...this.uploadEdges(planned, `${copper.key}-step`),
+      shapes: this.buffer(planned.shapes, GPUBufferUsage.STORAGE, `analytic-step-shapes-${copper.key}`),
+      subtractShapeTiles: null,
+      addShapeTiles: null,
+    }));
   }
 
-  uploadSlice(slice, shared = new Map()) {
+  /** What is on the graphics card for `source`, held until `releaseSlices`. */
+  hold(source, upload) {
+    if (this.held.has(source)) return this.geometry.entries.get(source).uploaded;
+    this.held.add(source);
+    return this.geometry.take(source, upload);
+  }
+
+  uploadSlice(slice) {
     const { lowered } = slice;
     const usage = GPUBufferUsage.STORAGE;
-    // Slices lowered once (a dielectric's two faces) share their buffers.
-    if (!shared.has(lowered)) {
+    // Slices lowered once (a dielectric's two faces, a design's copies) share their buffers.
+    const uploaded = this.hold(lowered, () => {
       const batches = [];
       let fanData = lowered.fanVertices;
       let copiedFans = false;
@@ -1416,7 +1429,7 @@ export class AnalyticRenderer {
           if (!addShapeTiles) addMap = null;
         }
       }
-      shared.set(lowered, {
+      return {
         shapes: this.buffer(shapeWords, usage, `analytic-shapes-${slice.key}`),
         subtractShapeTiles,
         addShapeTiles,
@@ -1424,11 +1437,11 @@ export class AnalyticRenderer {
         fans: fanData.length ? this.buffer(fanData, GPUBufferUsage.VERTEX, `analytic-fans-${slice.key}`) : null,
         batches,
         ...this.uploadEdges(lowered, slice.key, { subMap, addMap, addCount }),
-      });
-    }
+      };
+    });
     const gpu = {
       ...slice,
-      ...shared.get(lowered),
+      ...uploaded,
       uniform: this.device.createBuffer({ label: `analytic-slice-${slice.key}`, size: SLICE_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
       shapeCount: lowered.shapes.length / SHAPE_WORDS,
       subtractShapes: lowered.subtractShapes,
@@ -2520,12 +2533,8 @@ export class AnalyticRenderer {
     let bytes = this.valuesBuffer === this.emptyValues ? 0 : this.valuesBuffer.size;
     if (this.barrels) bytes += this.barrels.count * BARREL_INSTANCE_BYTES;
     if (this.walls) bytes += this.walls.count * WALL_INSTANCE_BYTES;
-    // A slab's faces share their buffers: each counts once.
-    const buffers = new Set();
-    for (const slice of this.slices.flatMap((slice) => (slice.plain ? [slice, slice.plain] : [slice]))) {
-      for (const buffer of [slice.shapes, slice.covers, slice.fans, slice.uniform, slice.edges, slice.cuts]) if (buffer) buffers.add(buffer);
-    }
-    for (const buffer of buffers) bytes += buffer.size;
+    for (const slice of this.slices) bytes += slice.uniform.size + (slice.plain?.uniform.size || 0);
+    for (const source of this.held) bytes += this.geometry.bytes(source);
     return bytes + this.fieldCache.bytes();
   }
 
@@ -2557,13 +2566,12 @@ export class AnalyticRenderer {
    * draws in its place. Faces lowered once share theirs, as they share
    * their buffers.
    */
-  makePlainSlabs(shared) {
-    const plains = new Map();
+  makePlainSlabs() {
     for (const slice of this.slices) {
       if (slice.role !== "dielectric" || !slice.lowered) continue;
-      if (!plains.has(slice.lowered)) plains.set(slice.lowered, plainSlab(slice.lowered));
-      const plain = plains.get(slice.lowered);
-      if (plain) slice.plain = this.uploadSlice({ ...slice, lowered: plain, plain: null }, shared);
+      if (!PLAIN_SLABS.has(slice.lowered)) PLAIN_SLABS.set(slice.lowered, plainSlab(slice.lowered));
+      const plain = PLAIN_SLABS.get(slice.lowered);
+      if (plain) slice.plain = this.uploadSlice({ ...slice, lowered: plain, plain: null });
     }
   }
 
@@ -2576,14 +2584,13 @@ export class AnalyticRenderer {
     for (const twin of this.onTopTwins?.values() || []) twin.uniform.destroy();
     this.onTopTwins = null;
     for (const entry of this.twins?.values() || []) for (const twin of Object.values(entry)) twin.uniform.destroy();
-    this.twinBuffers?.forEach((buffer) => buffer.destroy());
-    this.twinBuffers = [];
     this.twins = new Map();
-    const buffers = new Set();
-    for (const slice of this.slices.flatMap((slice) => (slice.plain ? [slice, slice.plain] : [slice]))) {
-      for (const buffer of [slice.shapes, slice.covers, slice.fans, slice.uniform, slice.edges, slice.cuts]) if (buffer) buffers.add(buffer);
+    for (const slice of this.slices) {
+      slice.uniform.destroy();
+      slice.plain?.uniform.destroy();
     }
-    for (const buffer of buffers) buffer.destroy();
+    for (const source of this.held) this.geometry.release(source);
+    this.held.clear();
     this.fieldCache?.clear();
     this.slices = [];
   }
