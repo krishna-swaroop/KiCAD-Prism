@@ -164,6 +164,7 @@ def dirty_files(repo: Path) -> dict:
     # exactly these paths.
     out = _git(repo, "status", "--porcelain", "-z", strip=False)
     staged, modified, untracked, unmerged = [], [], [], []
+    renamed_from: dict[str, str] = {}
 
     entries = [e for e in out.split("\0") if e]
     i = 0
@@ -177,7 +178,10 @@ def dirty_files(repo: Path) -> dict:
         # A rename or copy emits its ORIGINAL path as the next entry, with no status
         # prefix. Consume it, or the loop reads a bare filename as a status line and
         # invents a file whose name is its own third character onwards.
+        orig = ""
         if x in ("R", "C") or y in ("R", "C"):
+            if i < len(entries):
+                orig = entries[i]
             i += 1
 
         if x == "?" and y == "?":
@@ -187,6 +191,8 @@ def dirty_files(repo: Path) -> dict:
         else:
             if x != " ":
                 staged.append(path)
+                if x == "R" and orig:
+                    renamed_from[path] = orig
             if y != " ":
                 modified.append(path)
 
@@ -195,6 +201,7 @@ def dirty_files(repo: Path) -> dict:
         "modified": modified,
         "untracked": untracked,
         "unmerged": unmerged,
+        "renamed_from": renamed_from,
         # Untracked deliberately excluded: they survive a checkout, so they are not a
         # reason to refuse one.
         "blocking": sorted(set(staged) | set(modified)),
@@ -381,6 +388,7 @@ def status(repo: str | Path, ref: str = "") -> dict:
         "detached": detached,
         "head": head,
         "target": target,
+        "clobbered": [],
         **dirt,
     }
 
@@ -403,19 +411,9 @@ def status(repo: str | Path, ref: str = "") -> dict:
         )
         return result
 
-    if dirt["blocking"]:
-        # THE one that loses data. A commit can always be recovered; an uncommitted edit
-        # to a board cannot. So this is a refusal, not a warning.
-        result.update(
-            can=False,
-            reason="dirty",
-            message=(
-                f"{len(dirt['blocking'])} file(s) have uncommitted changes. "
-                "Commit or stash them first."
-            ),
-        )
-        return result
-
+    # Validate the target ref BEFORE reporting 'dirty' so a caller that clears dirty
+    # changes (stash or discard) never touches uncommitted work for an invalid or
+    # already-checked-out target.
     if ref and not target.get("found"):
         result.update(
             can=False,
@@ -444,12 +442,27 @@ def status(repo: str | Path, ref: str = "") -> dict:
             return result
 
     # An untracked file the TARGET also has. Git refuses these outright, and it is right
-    # to: writing the committed version would destroy the local one. We have to catch it
-    # ourselves, because otherwise git's own "Aborting" is all the user ever sees, and it
-    # names neither the file nor the way out.
+    # to: writing the committed version would destroy the local one. Compute BEFORE
+    # returning 'dirty' so callers clearing a dirty tree also know about colliding
+    # untracked files and clear both together instead of discarding/stashing edits and
+    # then failing on the collision.
     clobbered = would_be_overwritten(path, target.get("sha", ""), dirt["untracked"])
+    result["clobbered"] = clobbered
+
+    if dirt["blocking"]:
+        # THE one that loses data. A commit can always be recovered; an uncommitted edit
+        # to a board cannot. So this is a refusal, not a warning.
+        result.update(
+            can=False,
+            reason="dirty",
+            message=(
+                f"{len(dirt['blocking'])} file(s) have uncommitted changes. "
+                "Commit or stash them first."
+            ),
+        )
+        return result
+
     if clobbered:
-        result["clobbered"] = clobbered
         result.update(
             can=False,
             reason="untracked_collision",
@@ -462,7 +475,6 @@ def status(repo: str | Path, ref: str = "") -> dict:
         )
         return result
 
-    result["clobbered"] = []
     return result
 
 
@@ -582,22 +594,50 @@ def discard(repo: str | Path, also: list[str] | None = None) -> dict:
     if not losing:
         raise CheckoutError("There are no uncommitted changes to discard.")
 
-    # Tracked files: back to what HEAD says. `--` so a path that looks like a flag or a
-    # ref cannot be reinterpreted as one.
-    if dirt["blocking"]:
-        _git(path, "checkout", "HEAD", "--", *dirt["blocking"])
+    has_head = _ok(path, "rev-parse", "--verify", "--quiet", "HEAD")
+    orig_paths = list((dirt.get("renamed_from") or {}).values())
 
-    # Untracked ones have no committed version to restore, so they are deleted. Only the
-    # named ones, and only because the checkout would have clobbered them regardless.
+    # Unstage first so staged new files and renames leave the index before we restore
+    # HEAD's paths or delete newly added files.
+    if dirt["staged"]:
+        staged_paths = sorted(set(dirt["staged"]) | set(orig_paths))
+        if has_head:
+            _git(path, "reset", "-q", "HEAD", "--", *staged_paths)
+        else:
+            _git(path, "rm", "--cached", "-q", "--", *dirt["staged"])
+
+    if has_head and dirt["blocking"]:
+        head_files = set(
+            _git(path, "ls-tree", "-r", "-z", "--name-only", "HEAD", strip=False)
+            .split("\0")
+        )
+        head_files.discard("")
+    else:
+        head_files = set()
+
+    tracked_candidates = sorted(set(dirt["blocking"]) | set(orig_paths))
+    in_head = [p for p in tracked_candidates if p in head_files]
+    new_only = [p for p in dirt["blocking"] if p not in head_files]
+
+    # Newly added staged files (including rename destinations not in HEAD) and colliding
+    # untracked files have no committed version to restore, so delete them first. Doing
+    # this before `git checkout HEAD` also keeps case-only renames safe on
+    # case-insensitive filesystems.
     deleted = []
-    for rel in also:
+    for rel in sorted(set(new_only) | set(also)):
         target = path / rel
         try:
-            if target.is_file():
+            if target.is_file() or target.is_symlink():
                 target.unlink()
                 deleted.append(rel)
         except OSError as exc:
             raise CheckoutError(f"Couldn't delete {rel}: {exc}") from exc
+
+    # Tracked files that exist in HEAD (including original paths of staged renames): back
+    # to what HEAD says. `--` so a path that looks like a flag or a ref cannot be
+    # reinterpreted as one.
+    if in_head:
+        _git(path, "checkout", "HEAD", "--", *in_head)
 
     log.info("Discarded %d file(s) in %s", len(losing), path)
     return {"ok": True, "discarded": losing, "deleted": deleted, "count": len(losing)}
@@ -650,7 +690,19 @@ def stash(
         # not the user's gerber exports and 3D renders that merely happen to be lying
         # around. Without `-u`, git refuses a path that is not tracked ("Did you forget
         # to 'git add'?"), so it is required here, not optional.
-        _git(path, "stash", "push", "-u", "-m", f"{STASH_PREFIX}{encoded}", "--", *taking)
+        pathspecs = sorted(
+            set(taking) | set((dirt.get("renamed_from") or {}).values())
+        )
+        _git(
+            path,
+            "stash",
+            "push",
+            "-u",
+            "-m",
+            f"{STASH_PREFIX}{encoded}",
+            "--",
+            *pathspecs,
+        )
     else:
         _git(path, "stash", "push", "-m", f"{STASH_PREFIX}{encoded}")
 
@@ -895,6 +947,9 @@ def checkout(
     saw a moment ago. The user may have saved a board in KiCad in between, and a stale
     "it was clean" is exactly how the data loss happens.
     """
+    if not ref or not ref.strip():
+        raise CheckoutError("No commit or branch given.")
+
     path = Path(repo)
     state = status(path, ref)
 

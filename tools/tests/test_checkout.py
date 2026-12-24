@@ -507,6 +507,165 @@ def test_discarding_reports_what_it_destroyed(repo):
     assert result["count"] == 2
 
 
+def test_dirty_tree_with_unknown_ref_does_not_discard_or_stash(repo):
+    """Target resolution must run before clearing a dirty tree, or a bad ref destroys or
+    stashes the user's edits even though the checkout fails."""
+    (repo / "board.kicad_pcb").write_text("(kicad_pcb precious)")
+
+    state = checkout.status(repo, "no-such-ref")
+    assert state["can"] is False
+    assert state["reason"] == "unknown_ref"
+
+    with pytest.raises(CheckoutError, match="not a commit, branch or tag"):
+        checkout.checkout(repo, "no-such-ref", discard_changes=True)
+    assert (repo / "board.kicad_pcb").read_text() == "(kicad_pcb precious)"
+
+    with pytest.raises(CheckoutError, match="not a commit, branch or tag"):
+        checkout.checkout(repo, "no-such-ref", stash_message="wip")
+    assert (repo / "board.kicad_pcb").read_text() == "(kicad_pcb precious)"
+    assert checkout.stashes(repo) == []
+
+
+def test_dirty_tree_already_here_does_not_discard_or_stash(repo):
+    """Checking out the current commit/branch must fail as already_here without
+    discarding or stashing uncommitted edits."""
+    (repo / "board.kicad_pcb").write_text("(kicad_pcb precious)")
+
+    state = checkout.status(repo, "main")
+    assert state["can"] is False
+    assert state["reason"] == "already_here"
+
+    with pytest.raises(CheckoutError, match="already at this commit"):
+        checkout.checkout(repo, "main", discard_changes=True)
+    assert (repo / "board.kicad_pcb").read_text() == "(kicad_pcb precious)"
+
+    with pytest.raises(CheckoutError, match="already at this commit"):
+        checkout.checkout(repo, "main", stash_message="wip")
+    assert (repo / "board.kicad_pcb").read_text() == "(kicad_pcb precious)"
+    assert checkout.stashes(repo) == []
+
+
+def test_dirty_tree_with_untracked_collision_stashes_both_safely(collision):
+    """When the tree has BOTH uncommitted tracked edits AND an untracked file the target
+    also contains, status() must report clobbered and checkout(..., stash_message=...)
+    must stash both together rather than stashing edits and then failing."""
+    (collision / "board.kicad_pcb").write_text("(kicad_pcb my wip)")
+    (collision / "gerbers.zip").write_text("my exports")
+
+    state = checkout.status(collision, collision.with_cache)
+    assert state["can"] is False
+    assert state["reason"] == "dirty"
+    assert state["blocking"] == ["board.kicad_pcb"]
+    assert state["clobbered"] == ["fp-info-cache"]
+
+    # Refused without stash/discard: neither file is touched.
+    with pytest.raises(CheckoutError, match="uncommitted"):
+        checkout.checkout(collision, collision.with_cache)
+    assert (collision / "board.kicad_pcb").read_text() == "(kicad_pcb my wip)"
+    assert (collision / "fp-info-cache").read_text() == "my local cache"
+
+    # With stash_message: clears both and completes checkout in one pass.
+    result = checkout.checkout(collision, collision.with_cache, stash_message="wip+cache")
+    assert result["sha"] == collision.with_cache
+    assert (collision / "fp-info-cache").read_text() == "committed version"
+    assert (collision / "gerbers.zip").read_text() == "my exports"
+
+    # Both the tracked edit and colliding untracked file are recoverable.
+    checkout.checkout(collision, "main")
+    checkout.restore(collision)
+    assert (collision / "board.kicad_pcb").read_text() == "(kicad_pcb my wip)"
+    assert (collision / "fp-info-cache").read_text() == "my local cache"
+
+
+def test_dirty_tree_with_untracked_collision_discards_both_safely(collision):
+    """With discard_changes=True, a dirty tree + colliding untracked file discards both
+    and completes checkout without touching unrelated untracked files."""
+    (collision / "board.kicad_pcb").write_text("(kicad_pcb throwaway)")
+    (collision / "gerbers.zip").write_text("my exports")
+
+    result = checkout.checkout(collision, collision.with_cache, discard_changes=True)
+    assert result["sha"] == collision.with_cache
+    assert (collision / "fp-info-cache").read_text() == "committed version"
+    assert (collision / "gerbers.zip").read_text() == "my exports"
+    assert checkout.stashes(collision) == []
+
+
+def test_discarding_a_staged_new_file_alongside_an_edit(repo):
+    """Staging a new file alongside an edit used to make `git checkout HEAD -- a new`
+    fail with a pathspec error and leave `a` modified."""
+    (repo / "board.kicad_pcb").write_text("(kicad_pcb edited)")
+    (repo / "new_sheet.kicad_sch").write_text("(kicad_sch new)")
+    (repo / "gerbers.zip").write_text("untracked output")
+    git("add", "new_sheet.kicad_sch", cwd=repo)
+
+    result = checkout.discard(repo)
+
+    assert sorted(result["discarded"]) == ["board.kicad_pcb", "new_sheet.kicad_sch"]
+    assert result["deleted"] == ["new_sheet.kicad_sch"]
+    assert (repo / "board.kicad_pcb").read_text() == "(kicad_pcb v2)"
+    assert not (repo / "new_sheet.kicad_sch").exists()
+    assert (repo / "gerbers.zip").read_text() == "untracked output"
+    assert checkout.dirty_files(repo)["blocking"] == []
+
+
+def test_discarding_only_a_staged_new_file(repo):
+    (repo / "fresh.txt").write_text("brand new")
+    git("add", "fresh.txt", cwd=repo)
+
+    result = checkout.discard(repo)
+
+    assert result["discarded"] == ["fresh.txt"]
+    assert result["deleted"] == ["fresh.txt"]
+    assert not (repo / "fresh.txt").exists()
+    assert checkout.dirty_files(repo)["blocking"] == []
+
+
+def test_discarding_a_staged_rename(repo):
+    """A staged rename must restore the original path from HEAD and remove the renamed
+    destination, leaving the working tree clean."""
+    git("mv", "board.kicad_pcb", "renamed.kicad_pcb", cwd=repo)
+
+    result = checkout.discard(repo)
+
+    assert result["discarded"] == ["renamed.kicad_pcb"]
+    assert result["deleted"] == ["renamed.kicad_pcb"]
+    assert (repo / "board.kicad_pcb").read_text() == "(kicad_pcb v2)"
+    assert not (repo / "renamed.kicad_pcb").exists()
+    assert checkout.dirty_files(repo)["blocking"] == []
+
+
+def test_discarding_staged_rename_new_file_and_modified_tracked_together(repo):
+    commit(repo, "notes.md", "original notes", "add notes")
+    git("mv", "board.kicad_pcb", "moved.kicad_pcb", cwd=repo)
+    (repo / "moved.kicad_pcb").write_text("(kicad_pcb edited after rename)")
+    (repo / "notes.md").write_text("edited notes")
+    (repo / "brand_new.txt").write_text("staged new")
+    git("add", "brand_new.txt", cwd=repo)
+    (repo / "keep.zip").write_text("untracked")
+
+    checkout.discard(repo)
+
+    assert (repo / "board.kicad_pcb").read_text() == "(kicad_pcb v2)"
+    assert (repo / "notes.md").read_text() == "original notes"
+    assert not (repo / "moved.kicad_pcb").exists()
+    assert not (repo / "brand_new.txt").exists()
+    assert (repo / "keep.zip").read_text() == "untracked"
+    assert checkout.dirty_files(repo)["blocking"] == []
+
+
+def test_discarding_a_staged_rename_overwriting_an_existing_tracked_file(repo):
+    """If a staged rename overwrote another file that already exists in HEAD, both files
+    must be restored to their HEAD contents instead of deleting the destination."""
+    commit(repo, "other.kicad_pcb", "(kicad_pcb other)", "add other")
+    git("mv", "-f", "board.kicad_pcb", "other.kicad_pcb", cwd=repo)
+
+    checkout.discard(repo)
+
+    assert (repo / "board.kicad_pcb").read_text() == "(kicad_pcb v2)"
+    assert (repo / "other.kicad_pcb").read_text() == "(kicad_pcb other)"
+    assert checkout.dirty_files(repo)["blocking"] == []
+
+
 # -- stashing: the way out of the dirty guard ------------------------------
 
 
