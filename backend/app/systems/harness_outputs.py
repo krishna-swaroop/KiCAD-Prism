@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from typing import Any, Iterable, Mapping
 
 from app.core import errors
@@ -135,8 +136,17 @@ def end_rows(h: Mapping[str, Any], end: Mapping[str, Any]) -> list[Row]:
     return rows
 
 
+def in_order(ends: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """Connectors as they are looked up: C2 before C10. The harness keeps them as they were added."""
+    return sorted(ends, key=lambda e: _natural(e["designator"]))
+
+
+def _natural(name: str) -> tuple[Any, ...]:
+    return tuple((0, int(part), "") if part.isdigit() else (1, 0, part) for part in re.split(r"(\d+)", name) if part)
+
+
 def connector_rows(h: Mapping[str, Any]) -> list[Row]:
-    return [row for end in h["ends"] for row in end_rows(h, end)]
+    return [row for end in in_order(h["ends"]) for row in end_rows(h, end)]
 
 
 def mating_rows(h: Mapping[str, Any]) -> list[Row]:
@@ -144,7 +154,7 @@ def mating_rows(h: Mapping[str, Any]) -> list[Row]:
     harnesses on its other half. ``saver`` is the connector saver between them."""
     met = h.get("meets") or {}
     rows = []
-    for end in h["ends"]:
+    for end in in_order(h["ends"]):
         if end["kind"] not in ("connector", "patch"):
             continue
         saver, patch = end.get("saver"), met.get(end["id"]) or {}
@@ -162,7 +172,7 @@ def bom_rows(h: Mapping[str, Any]) -> list[Row]:
     return [{
         "kind": b["kind"], "mpn": b.get("mpn"), "manufacturer": b.get("manufacturer"), "description": b.get("description"),
         "quantity": b["quantity"], "total_length_mm": b.get("lengthMm") if b["quantity"] > b["unknownLengths"] else None,
-        "unknown_lengths": b["unknownLengths"], "used_on": b["items"],
+        "unknown_lengths": b["unknownLengths"], "used_on": sorted(b["items"], key=_natural),
     } for b in h["bom"]] + [
         {"kind": "housing", "mpn": parts[end], "description": f"Shared, comes with {other}", "quantity": 0, "unknown_lengths": 0, "used_on": [called[end]]}
         for end, other in (h.get("shared") or {}).items()]

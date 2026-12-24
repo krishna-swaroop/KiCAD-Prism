@@ -424,7 +424,8 @@ def draw_harness(builder: SheetBuilder, h: Mapping[str, Any], places: Mapping[st
                 # The side a bundle of another connector passes is the worse one.
                 others = [(at[b["a"]], at[b["b"]]) for b in h["bundles"] if key not in (b["a"], b["b"])]
                 above, under = (min((_from_line((x, y + side * (out * symbol + 6)), *line) for line in others), default=math.inf) for side in (-1, 1))
-                up = above >= 14 or above >= under
+                # Its own bundle runs up or down from here: the other side is clear of it.
+                up = under < 14 <= above if place.way[1] < -0.25 else above >= 14 or above >= under
             spot = (x, y + (-out if up else out) * symbol)
         else:
             # Above, unless a bundle runs up from here and none runs down.
@@ -476,7 +477,7 @@ def _table(title: str, columns: Sequence[tuple[str, float]], rows: Sequence[Sequ
 
 def _connector_tables(h: Mapping[str, Any]) -> list[Table]:
     out, names = [], outputs.place_names(h)
-    for end in h["ends"]:
+    for end in outputs.in_order(h["ends"]):
         rows = outputs.end_rows(h, end)
         # The cavities before and after a wire's own row say nothing new, so each is named once.
         printed = [(r["pin"] if r["pin"] != p.get("pin") else "", r.get("signal") or r["net"] or "", r.get("wire") or r["status"],
@@ -529,7 +530,7 @@ def _bundle_table(h: Mapping[str, Any]) -> list[Table]:
              len(b["wires"]), number(b.get("diameterMm")), number(b.get("minBendMm")),
              ", ".join(" ".join(filter(None, (_title_case(c["kind"]), c.get("part"), f"{number(c['lengthMm'])} mm" if c.get("lengthMm") else "")))
                        for c in b.get("coverings") or [])) for b in h["bundles"]]
-    return [_table("BUNDLES", (("BUNDLE", 16), ("NAME", 24), ("FROM", 14), ("TO", 14), ("LENGTH MM", 20), ("SOURCE", 15), ("WIRES", 13), ("DIA MM", 15),
+    return [_table("BUNDLES", (("BUNDLE", 16), ("NAME", 24), ("FROM", 14), ("TO", 14), ("LENGTH MM", 20), ("SOURCE", 20), ("WIRES", 13), ("DIA MM", 15),
                                ("MIN BEND MM", 23), ("COVERING", 50)), rows)] if rows else []
 
 

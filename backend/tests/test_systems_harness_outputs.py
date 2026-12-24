@@ -83,6 +83,10 @@ class HarnessOutputTests(unittest.TestCase):
         self.assertEqual(rows, [("C1", "1", "Wired", "W1", "C2", "7"), ("C1", "1", "Wired", "W2", "S1", ""), ("C1", "2", "Reserved", "", "", ""),
                                 ("C1", "3", "Plugged", "", "", ""), ("C1", "Backshell", "Wired", "W3", "S1", ""), ("C2", "7", "Wired", "W1", "C1", "1")])
 
+    def test_connectors_are_listed_as_they_are_looked_up(self) -> None:
+        ends = [{"designator": name} for name in ("C10", "C2", "BP1", "C1")]
+        self.assertEqual([e["designator"] for e in outputs.in_order(ends)], ["BP1", "C1", "C2", "C10"])
+
     def test_an_unknown_length_is_never_a_zero(self) -> None:
         wire, cable = self.read("bom.csv")
         self.assertEqual((wire["total_length_mm"], wire["unknown_lengths"]), ("170.5", "1"))
