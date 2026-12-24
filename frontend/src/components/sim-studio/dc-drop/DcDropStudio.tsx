@@ -37,7 +37,6 @@ import { DroopView } from "../droop/DroopView";
 import { ThermalView } from "../thermal/ThermalView";
 import { ConverterLayoutView } from "../converter-layout/ConverterLayoutView";
 import { ImpedanceView } from "../pi/ImpedanceView";
-import { NoiseView } from "../pi/NoiseView";
 import { FactProvider, type FactEditing, type FactFocus } from "./fact-context";
 import { acceptProposal, elementFor, gapsByNode, missingKeys } from "./readiness";
 import { SetupPanel, type SetupPanelTab } from "./SetupPanel";
@@ -489,7 +488,6 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                             {setupRuns.some((run) => run.status === "queued" || run.status === "running") && <Loader2 className="size-3 animate-spin" aria-hidden />}
                         </StudioTabsTrigger>
                         <StudioTabsTrigger value="impedance">Impedance</StudioTabsTrigger>
-                        <StudioTabsTrigger value="noise">Plane noise</StudioTabsTrigger>
                         <StudioTabsTrigger value="decoupling">Decoupling</StudioTabsTrigger>
                         <StudioTabsTrigger value="droop">Droop</StudioTabsTrigger>
                         <StudioTabsTrigger value="thermal">Thermal</StudioTabsTrigger>
@@ -562,14 +560,11 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                 </div>
                 </FactProvider>
                 )}
-                {(tab === "impedance" || tab === "noise") && record && (() => {
-                    const View = tab === "impedance" ? ImpedanceView : NoiseView;
-                    return (
-                        <View projectId={projectId} setupId={record.setup_id} setup={record.setup} runs={allSetupRuns} commit={boardCommit}
-                            canMutate={canMutate} visible={active} onRefresh={refreshImpedance} onRun={runAnalysis}
-                            running={submitting} rail={piRail} onRail={showRail} frequency={piHz} onFrequency={setPiHz} report={report} onFact={openFact} onElement={(node) => { onTabChange("setup"); selectNodes([node]); }} />
-                    );
-                })()}
+                {tab === "impedance" && record && (
+                    <ImpedanceView projectId={projectId} setupId={record.setup_id} setup={record.setup} revision={record.revision} runs={allSetupRuns} commit={boardCommit}
+                        canMutate={canMutate} visible={active} onRefresh={refreshImpedance} onRun={runAnalysis}
+                        running={submitting} rail={piRail} onRail={showRail} frequency={piHz} onFrequency={setPiHz} report={report} onFact={openFact} onElement={(node) => { onTabChange("setup"); selectNodes([node]); }} />
+                )}
                 {(tab === "decoupling" || tab === "droop" || tab === "thermal" || tab === "converter-layout") && record && (() => {
                     const View = SUITE_VIEWS[tab];
                     return (

@@ -70,7 +70,6 @@ export function ResultsView({ projectId, run, canMutate, onViewer, visible = tru
 
     const [board, setBoard] = useState<BoardState>({ quantity: "voltage_v", net: null, arrows: false });
     const changeBoard = useCallback((change: Partial<BoardState>) => setBoard((current) => ({ ...current, ...change })), []);
-    const [profiling, setProfiling] = useState(false);
     const [points, setPoints] = useState<[ProfilePoint, ProfilePoint] | null>(null);
     const [tab, setTab] = useState<DrawerTab>("loads");
     const [open, setOpen] = useState(storedOpen);
@@ -144,9 +143,8 @@ export function ResultsView({ projectId, run, canMutate, onViewer, visible = tru
                         canMutate={canMutate}
                         board={board}
                         onBoard={changeBoard}
-                        profiling={profiling}
-                        onProfiling={(on) => { setProfiling(on); if (on) showTab("profile"); }}
-                        onProfile={(next) => { setPoints(next); if (next) showTab("profile"); }}
+                        onLine={setPoints}
+                        onProfile={() => showTab("profile")}
                         viewer={viewer}
                         attachViewer={registerViewer}
                         pack={pack}

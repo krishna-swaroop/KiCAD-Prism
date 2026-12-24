@@ -14,6 +14,23 @@ export function waveform(result: DroopResult, id: string): Waveform | null {
     return { t: field.axes[0]?.values ?? [], v: field.values.values };
 }
 
+/** A waveform as its change from `start`. */
+export const about = (wave: Waveform | null, start: number): Waveform | null => wave && { t: wave.t, v: wave.v.map((v) => v - start) };
+
+/** The lowest point of a change, and its highest when that is worth a word beside it. */
+export function extremesOf(wave: Waveform): { t: number; v: number }[] {
+    const at = (pick: (a: number, b: number) => boolean) => wave.v.reduce((held, v, k) => (pick(v, wave.v[held]) ? k : held), 0);
+    const [low, high] = [at((a, b) => a < b), at((a, b) => a > b)];
+    const swing = wave.v[high] - wave.v[low];
+    return [low, high].filter((k) => swing > 0 && Math.abs(wave.v[k]) > 0.1 * swing).map((k) => ({ t: wave.t[k], v: wave.v[k] }));
+}
+
+/** What a load has left to its limit, at the worse of its two patterns. */
+export function marginOf(load: DroopLoad): number | undefined {
+    const margins = [load.step?.margin_v, load.worst_case?.margin_v].filter((v): v is number => v !== undefined);
+    return margins.length ? Math.min(...margins) : undefined;
+}
+
 /** A waveform's value at `t`: linear between samples, held after its last one. */
 export function valueAt(wave: Waveform, t: number): number | null {
     const n = wave.t.length;

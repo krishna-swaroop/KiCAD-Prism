@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { PiFinding } from "../pi/pi-result";
 import type { MissingFact, SetupReadiness, SimSetup } from "../types";
 
-import { logTicks, niceTicks, resample } from "./curves";
+import { logTicks, niceTicks, resample, spread } from "./curves";
 import { fixValue, rankFindings } from "./finding-list";
 import { factsBehind, gapsFor, loadNodes } from "./gaps";
 import { celsius, describePi, formatFarad, formatHenry, formatTime, formatUnit } from "./quantities";
@@ -88,5 +88,17 @@ describe("chart axes", () => {
     it("puts curves of different runs on one frequency list, with gaps outside", () => {
         const z = resample({ f: [10, 1000], z: [1, 100] }, [1, 10, 100, 1000, 1e4]);
         expect(z.map((value) => value && Math.round(value * 1e6) / 1e6)).toEqual([null, 1, 10, 100, null]);
+    });
+});
+
+describe("names at the ends of lines", () => {
+    it("stay where they are wanted when there is room", () => {
+        expect(spread([10, 40, 90], 0, 100)).toEqual([10, 40, 90]);
+    });
+
+    it("move apart around where they meet, and stay inside the plot", () => {
+        expect(spread([50, 50, 50], 0, 100)).toEqual([36, 50, 64]);
+        expect(spread([96, 98], 0, 100)).toEqual([86, 100]);
+        expect(spread([2, 3, 30], 0, 100)).toEqual([0, 14, 30]);
     });
 });

@@ -6,6 +6,9 @@ import type { Finding, Fix } from "./summaries";
 /** Whole degrees: a board model is not good to tenths. */
 export const celsius = (value?: number) => (value === undefined || !Number.isFinite(value) ? "–" : `${Math.round(value)} °C`);
 
+/** A change of temperature. */
+export const kelvin = (change: number) => { const size = Math.round(Math.abs(change)); return `${size === 0 ? "" : change > 0 ? "+" : "−"}${size} K`; };
+
 /** Seconds as ns, µs or ms. */
 export function formatTime(seconds: number): string {
     const size = Math.abs(seconds);

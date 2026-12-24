@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 import { packNets, packOf } from "../quantity-pack";
-import { packOverlay, runBase } from "../run-overlay";
+import { gridOf, packOverlay, runBase, type LoadedGrid } from "../run-overlay";
 import { useViewerBoard, useViewerReady } from "../viewer-board";
 
 import { layerName } from "./quantities";
@@ -11,7 +11,7 @@ import { layerName } from "./quantities";
 export type BoardMap =
     | { phase: "off" | "loading" }
     | { phase: "failed"; error: string }
-    | { phase: "ready"; range: [number, number]; layers: string[]; nets: string[]; axis: number[] };
+    | { phase: "ready"; grid: LoadedGrid["grid"] | null; range: [number, number]; layers: string[]; nets: string[]; axis: number[] };
 
 /**
  * Colours the board with one quantity pack of a run, one copper layer at a time (`layer`; null shows them all).
@@ -31,13 +31,14 @@ export function useBoardMap(viewer: PrismSemanticViewerElement | null, projectId
         packOf(runBase(projectId, runId), path)
             .then((pack) => {
                 if (cancelled) return;
-                const { overlay, range } = packOverlay(pack, net, Math.min(plane, Math.max(0, (pack.header.axis?.values.length ?? 1) - 1)));
+                const at = Math.min(plane, Math.max(0, (pack.header.axis?.values.length ?? 1) - 1));
+                const { overlay, range } = packOverlay(pack, net, at);
                 viewer.setAnalyticOverlay(overlay);
                 // the copper alone: solder mask and parts would cover the colours
                 viewer.setShowBoard?.(false);
                 viewer.setShowComponents?.(false);
                 const slices = overlay.kind === "field_grid" ? overlay.grid.slices.map((slice) => layerName(slice.slice_key)) : [];
-                setState({ phase: "ready", range, layers: [...new Set(slices)], nets: packNets(pack).filter((item): item is string => item !== null), axis: pack.header.axis?.values ?? [] });
+                setState({ phase: "ready", grid: gridOf(pack, net, at)?.grid ?? null, range, layers: [...new Set(slices)], nets: packNets(pack).filter((item): item is string => item !== null), axis: pack.header.axis?.values ?? [] });
             })
             .catch((error) => { if (!cancelled) setState({ phase: "failed", error: error instanceof Error ? error.message : String(error) }); });
         return () => {

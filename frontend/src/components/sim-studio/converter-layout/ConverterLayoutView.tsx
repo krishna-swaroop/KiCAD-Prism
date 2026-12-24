@@ -1,18 +1,20 @@
-import { useEffect, useMemo, useState } from "react";
-import { ChevronRight } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { ResizablePanel } from "@/components/ui/resizable-panel";
 import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
+import { density } from "../dc-drop/results/results-model";
 import { needOf } from "../dc-drop/readiness";
 import { formatHz, formatOhm } from "../pi/pi-result";
 import { useResultLook } from "../result-look";
+import { gridField } from "../suite/board-cursors";
 import type { BoardMarker, BoardPath } from "../suite/board-markers";
 import { FindingList, RunNotes } from "../suite/finding-list";
 import { gapsFor } from "../suite/gaps";
 import { MapLegend, MapSelect } from "../suite/map-controls";
-import { NavList } from "../suite/nav-list";
+import { Disclosure } from "../suite/disclosure";
+import { Facts, ItemList } from "../suite/item-list";
 import { formatHenry, layerName, type ShownFinding } from "../suite/quantities";
 import { ResultBoard } from "../suite/result-board";
 import { NoRunYet, RunBar, RunFailure, type SuiteViewProps } from "../suite/run-view";
@@ -23,7 +25,7 @@ import { useRunSetup } from "../suite/use-run-setup";
 import { MissingLinks, VerdictBadge } from "../suite/verdict";
 import type { LoopInductanceAnalysis, MissingFact, SetupReadiness, SimSetup } from "../types";
 
-import { LoopCapacitors } from "./loop-capacitors";
+import { LoopCapacitorFacts, LoopCapacitorList } from "./loop-capacitors";
 import { densityPath, findingsOf, leaf, limitFact, loopRows, mainCapacitor, mainLayer, pathOf, shareAt, viasOf, type LoopResult, type LoopRow } from "./loop-model";
 import { ShareChart } from "./share-chart";
 
@@ -63,31 +65,45 @@ function LoopsResult(props: SuiteViewProps & { row: Row }) {
     const loops = useMemo(() => loopRows(result.summary, ran), [ran, result]);
     const [picked, setPicked] = useState<string | null>(null);
     const shown = loops.find((item) => item.id === picked) ?? loops[0] ?? null;
-    const gaps = shown ? gapsOf(report, shown, ran) : [];
+    const list = (
+        <ItemList head={["Converter", "Hot loop", "Limit"]} selected={shown?.id} onSelect={setPicked} groups={[{
+            id: "converters",
+            rows: loops.map((item) => {
+                const limit = item.loop?.limit_h;
+                const over = item.loop?.verdict === "fail";
+                return {
+                    id: item.id, name: item.name, mono: true,
+                    cells: [
+                        <span className={over ? "font-medium text-destructive" : undefined}>{item.inductanceH === undefined ? "Not solved" : formatHenry(item.inductanceH)}</span>,
+                        <span className="text-muted-foreground">{limit === undefined ? "–" : formatHenry(limit)}</span>,
+                    ],
+                };
+            }),
+        }]} />
+    );
+    if (shown?.loop) return <LoopPane key={shown.id} {...props} result={result} ran={ran} shown={shown} loop={shown.loop} list={list} />;
     return (
         <div className="flex min-h-0 min-w-0 flex-1">
-            <NavList label="Converters" selected={shown?.id ?? null} onSelect={setPicked} items={loops.map((item) => {
-                const count = findingsOf(result.summary, item).length;
-                return {
-                    id: item.id, title: item.name, state: item.inductanceH === undefined ? "–" : formatHenry(item.inductanceH),
-                    detail: [item.loop ? TOPOLOGY[item.loop.topology] : "Not solved", count > 0 && `${count} ${count === 1 ? "finding" : "findings"}`].filter(Boolean).join(", "),
-                };
-            })} />
             <div className="flex min-w-0 flex-1 flex-col">
-                <RunBar title={shown?.name ?? TITLE} shown={run} revision={revision} busy={running || isBusy(row.run)} canRun={canMutate} onRun={() => void onRun(row.analysis.id)}>
-                    {shown?.loop && <Headline row={shown} />}
-                    <VerdictBadge verdict={shown?.loop?.verdict ?? "unjudged"} />
-                    {shown?.loop?.limit_h !== undefined && <span className="tabular-nums text-muted-foreground">Limit {formatHenry(shown.loop.limit_h)}</span>}
-                    <MissingLinks facts={gaps.length || !shown?.loop || shown.loop.limit_h !== undefined ? gaps : [limitFact(shown.converter)]} onFact={onFact} />
-                </RunBar>
+                <RunBar title={shown?.name ?? TITLE} shown={run} revision={revision} busy={running || isBusy(row.run)} canRun={canMutate} onRun={() => void onRun(row.analysis.id)} />
                 {row.run?.status === "failed" && <div className="p-2"><RunFailure run={row.run} /></div>}
-                {shown?.loop
-                    ? <LoopPane key={shown.id} {...props} result={result} ran={ran} shown={shown} loop={shown.loop} />
-                    : shown && <div className="w-full max-w-xl p-4"><FindingList findings={findingsOf(result.summary, shown)} /></div>}
+                {shown && (
+                    <div className="w-full max-w-xl space-y-3 p-4 text-xs">
+                        <FindingList findings={findingsOf(result.summary, shown)} />
+                        <MissingLinks facts={gapsOf(report, shown, ran)} onFact={onFact} />
+                    </div>
+                )}
             </div>
+            <Side>{list}</Side>
         </div>
     );
 }
+
+const Side = ({ children }: { children: ReactNode }) => (
+    <ResizablePanel side="left" storageKey="prism.sim.loops.side" defaultWidth={340} minWidth={280} maxWidth={560} aria-label="Converters" className="border-l">
+        <div className="h-full space-y-5 overflow-y-auto p-3 text-xs">{children}</div>
+    </ResizablePanel>
+);
 
 const TOPOLOGY = { buck: "Buck", boost: "Boost" } as const;
 const ROLE: Record<ConverterLoop["parts"][number]["role"], string> = { "high-side": "High-side switch", "low-side": "Low-side switch", "switch-pair": "Switches", inductor: "Inductor" };
@@ -95,22 +111,6 @@ const ROLE: Record<ConverterLoop["parts"][number]["role"], string> = { "high-sid
 /** The facts whose absence leaves a converter's loop unsolved or short of an answer. */
 const gapsOf = (report: SetupReadiness | null, row: LoopRow, setup: SimSetup) =>
     gapsFor(report, QUESTION, [`converter:${row.converter}`], setup.converters.filter((item) => item.id === row.converter).map((item) => item.component));
-
-/** The loop's inductance, and the capacitor that carries it. */
-function Headline({ row }: { row: LoopRow }) {
-    const main = mainCapacitor(row);
-    const top = row.loop!.impedance.at(-1)?.f_hz;
-    return (
-        <>
-            {row.inductanceH !== undefined && <span className="tabular-nums"><span className="font-semibold">{formatHenry(row.inductanceH)}</span>{top !== undefined && ` at ${formatHz(top)}`}</span>}
-            {main && (
-                <span className="tabular-nums text-muted-foreground">
-                    <span className="font-mono text-foreground">{leaf(main.component)}</span> carries {Math.round(main.percent)} %{main.withoutH !== undefined && `, without it ${formatHenry(main.withoutH)}`}
-                </span>
-            )}
-        </>
-    );
-}
 
 /** The smallest view of a loop, metres: a loop of a few millimetres still shows the parts around it. */
 const NEAREST_M = 0.012;
@@ -129,8 +129,8 @@ function useFrame(viewer: PrismSemanticViewerElement | null, ready: boolean, rou
     }, [ready, route, viewer]);
 }
 
-function LoopPane({ projectId, commit, canMutate, visible, report, onFact, row, result, ran, shown, loop }: SuiteViewProps & {
-    row: Row; result: LoopResult; ran: SimSetup; shown: LoopRow; loop: ConverterLoop;
+function LoopPane({ projectId, commit, revision, running, canMutate, visible, report, onFact, onRun, row, result, ran, shown, loop, list }: SuiteViewProps & {
+    list: ReactNode; row: Row; result: LoopResult; ran: SimSetup; shown: LoopRow; loop: ConverterLoop;
 }) {
     const run = row.shown!;
     const route = useMemo(() => pathOf(result, loop.loop), [loop, result]);
@@ -143,6 +143,7 @@ function LoopPane({ projectId, commit, canMutate, visible, report, onFact, row, 
     const [net, setNet] = useState<string | null>(() => leaf(loop.hot_net));
     const [selected, setSelected] = useState<string | null>(null);
     const map = useBoardMap(viewer, projectId, run.run_id, densityPath(result, loop), layer, { net });
+    const field = useMemo(() => (viewer && map.phase === "ready" && map.grid ? gridField(viewer, map.grid, { name: "Current density", format: (value) => `${density(value)}` }) : null), [map, viewer]);
     const look = useResultLook(viewer, map.phase === "ready");
     useFrame(viewer, map.phase === "ready", route);
 
@@ -150,16 +151,16 @@ function LoopPane({ projectId, commit, canMutate, visible, report, onFact, row, 
         const capacitors = loop.capacitors.map((item): BoardMarker => {
             const share = shareAt(item, loop.field_f_hz);
             const text = share === undefined ? leaf(item.component) : `${leaf(item.component)} ${Math.round(share)} %`;
-            return { id: item.component, reference: leaf(item.component), tone: item.component === main ? "plain" : "quiet", text, title: text };
+            return { id: item.component, reference: leaf(item.component), tone: item.component === main ? "plain" : "quiet", name: leaf(item.component), value: share === undefined ? undefined : `${Math.round(share)} %`, title: text };
         });
         const parts = loop.parts.map((item): BoardMarker => ({
-            id: item.component, reference: leaf(item.component), tone: "quiet", text: leaf(item.component), title: `${ROLE[item.role]} ${leaf(item.component)}`,
+            id: item.component, reference: leaf(item.component), tone: "quiet", name: leaf(item.component), title: `${ROLE[item.role]} ${leaf(item.component)}`,
         }));
         const known = new Set([...capacitors, ...parts].map((item) => item.id));
         // A free footprint a finding proposes is not a part of the loop yet.
         const free = [...new Set(findings.filter((item) => item.kind === "far-capacitor").flatMap((item) => item.objects))].filter((ref) => !known.has(ref))
-            .map((ref): BoardMarker => ({ id: ref, reference: leaf(ref), tone: "quiet", text: leaf(ref), title: `Free place ${leaf(ref)}` }));
-        return [...parts, ...capacitors, ...free, ...vias.map((at, k): BoardMarker => ({ id: `via-${k}`, at, tone: "plain", text: "+", title: `Add a via, ${k + 1} of ${vias.length}` }))];
+            .map((ref): BoardMarker => ({ id: ref, reference: leaf(ref), tone: "quiet", name: leaf(ref), value: "free", title: `Free place ${leaf(ref)}` }));
+        return [...parts, ...capacitors, ...free, ...vias.map((at, k): BoardMarker => ({ id: `via-${k}`, at, tone: "plain", sign: "+", title: `Add a via, ${k + 1} of ${vias.length}` }))];
     }, [findings, loop, main, vias]);
     const paths = useMemo<BoardPath[]>(() => (route.length ? [{ id: "loop", points: route }] : []), [route]);
     const pick = (id: string) => {
@@ -172,15 +173,21 @@ function LoopPane({ projectId, commit, canMutate, visible, report, onFact, row, 
         if (id) pick(id);
     };
     const ready = map.phase === "ready" ? map : null;
-    const capacitor = loop.capacitors.some((item) => item.component === selected) ? selected : main;
+    const capacitor = loop.capacitors.find((item) => item.component === (selected ?? main)) ?? loop.capacitors.find((item) => item.component === main) ?? null;
+    const gaps = gapsOf(report, shown, ran);
+    const top = loop.impedance.at(-1)?.f_hz;
     return (
         <div className="flex min-h-0 min-w-0 flex-1">
             <div className="flex min-w-0 flex-1 flex-col">
+                <RunBar title={<>Hot loop of <span className="font-mono">{shown.name}</span></>} shown={run} revision={revision} busy={running || isBusy(row.run)} canRun={canMutate} onRun={() => void onRun(row.analysis.id)}>
+                    {loop.verdict && loop.verdict !== "unjudged" && <VerdictBadge verdict={loop.verdict} />}
+                </RunBar>
+                {row.run?.status === "failed" && <div className="p-2"><RunFailure run={row.run} /></div>}
                 <div className="min-h-0 flex-[3]">
                     <ResultBoard projectId={projectId} commit={run.commit ?? commit} canMutate={canMutate} visible={visible} viewer={viewer} attachViewer={setViewer}
-                        markers={markers} paths={paths} selected={selected} onSelect={pick}>
+                        markers={markers} paths={paths} field={field} selected={selected} onSelect={pick}>
                         {ready && (
-                            <div className="absolute right-3 top-3 z-20 flex gap-2">
+                            <div className="absolute left-3 top-3 z-20 flex gap-2">
                                 {ready.nets.length > 1 && <MapSelect label="Net" value={net} options={ready.nets.map((item) => ({ value: item, label: item }))} onChange={setNet} />}
                                 {ready.layers.length > 1 && <MapSelect label="Layer" value={layer} all="All layers" options={ready.layers.map((item) => ({ value: item, label: item }))} onChange={setLayer} />}
                             </div>
@@ -188,22 +195,37 @@ function LoopPane({ projectId, commit, canMutate, visible, report, onFact, row, 
                         <MapLegend map={map} title={`Current density for 1 A${loop.field_f_hz ? ` at ${formatHz(loop.field_f_hz)}` : ""} (A/mm²)`} stops={look.fieldStops} format={(value) => String(Number((value * 1e-6).toPrecision(3)))} />
                     </ResultBoard>
                 </div>
-                <div className="flex min-h-0 flex-[2] border-t">
-                    <div className="min-w-0 flex-1 overflow-auto">
-                        <LoopCapacitors loop={loop} inductanceH={shown.inductanceH} main={main} idle={idle} selected={selected} onSelect={pick} />
-                    </div>
-                    <div className="hidden w-80 shrink-0 border-l xl:block"><ShareChart loop={loop} selected={capacitor} /></div>
-                </div>
+                <div className="min-h-0 flex-[2] border-t"><ShareChart loop={loop} selected={capacitor?.component ?? null} onSelect={pick} /></div>
             </div>
-            <aside className="flex w-80 shrink-0 flex-col gap-4 overflow-y-auto border-l p-3 text-xs">
-                <section className="space-y-1.5">
+            <Side>
+                {list}
+                <section className="space-y-2">
+                    <h3 className="font-mono text-sm font-semibold">{shown.name}</h3>
+                    <LoopFacts loop={loop} ran={ran} inductanceH={shown.inductanceH} top={top} />
+                    <MissingLinks facts={gaps.length || loop.limit_h !== undefined ? gaps : [limitFact(shown.converter)]} onFact={onFact} />
+                </section>
+                <LoopCapacitorList loop={loop} idle={idle} selected={capacitor?.component ?? null} onSelect={pick} />
+                {capacitor && <LoopCapacitorFacts capacitor={capacitor} inductanceH={shown.inductanceH} />}
+                <CapacitorModels report={report} loop={loop} onFact={onFact} />
+                <section className="space-y-1">
                     <h3 className="font-semibold">Findings</h3>
                     {findings.length ? <FindingList findings={findings} onShow={show} /> : <NothingFound loop={loop} />}
                 </section>
-                <CapacitorModels report={report} loop={loop} onFact={onFact} />
-                <LoopFacts loop={loop} ran={ran} />
-                <RunNotes warnings={result.warnings} />
-            </aside>
+                <div className="space-y-2">
+                    <Disclosure title="Copper over frequency" count={loop.impedance.length}>
+                        <table className="w-full">
+                            <thead className="text-muted-foreground"><tr><th className="pb-1 text-left font-normal">Frequency</th><th className="text-right font-normal">Inductance</th><th className="text-right font-normal">Resistance</th></tr></thead>
+                            <tbody>{loop.impedance.map((item) => (
+                                <tr key={item.f_hz} className="border-t border-border/60"><td className="py-1">{formatHz(item.f_hz)}</td><td className="text-right">{formatHenry(item.inductance_h)}</td><td className="text-right">{formatOhm(item.resistance_ohm)}</td></tr>
+                            ))}</tbody>
+                        </table>
+                    </Disclosure>
+                    {!!loop.left_out_capacitors?.length && (
+                        <Disclosure title="On the same nets, not in the loop" count={loop.left_out_capacitors.length}><p className="break-words font-mono">{loop.left_out_capacitors.map(leaf).join(", ")}</p></Disclosure>
+                    )}
+                    <RunNotes warnings={result.warnings} />
+                </div>
+            </Side>
         </div>
     );
 }
@@ -211,7 +233,7 @@ function LoopPane({ projectId, commit, canMutate, visible, report, onFact, row, 
 /** What was looked at when nothing was found: the engine reports a change from 5 % on. */
 function NothingFound({ loop }: { loop: ConverterLoop }) {
     return (
-        <div className="space-y-1.5 rounded-md border px-2.5 py-2">
+        <div className="space-y-1">
             <p>No change tried makes this loop 5 % smaller.</p>
             <ul className="list-inside list-disc text-muted-foreground">
                 <li>A capacitor on a free footprint</li>
@@ -237,42 +259,19 @@ function CapacitorModels({ report, loop, onFact }: { report: SetupReadiness | nu
     );
 }
 
-function LoopFacts({ loop, ran }: { loop: ConverterLoop; ran: SimSetup }) {
+function LoopFacts({ loop, ran, inductanceH, top }: { loop: ConverterLoop; ran: SimSetup; inductanceH?: number; top?: number }) {
     const hz = ran.converters.find((item) => item.id === loop.converter)?.switching_hz;
     const assumed = ran.provenance?.[`converters/${loop.converter}/switching_hz`]?.source === "assumed";
-    const facts: [string, string][] = [
-        ...loop.parts.map((part): [string, string] => [ROLE[part.role], leaf(part.component)]),
-        ["Loop net", leaf(loop.hot_net)], ["Switch node", leaf(loop.switch_net)], ["Return net", leaf(loop.return_net)],
-        ...(loop.switch_node_area_m2 ? [["Switch node copper", `${(loop.switch_node_area_m2 * 1e6).toFixed(1)} mm²`] as [string, string]] : []),
-    ];
+    const mono = (ref: string) => <span className="break-all font-mono">{leaf(ref)}</span>;
     return (
-        <>
-            <section className="space-y-1">
-                <h3 className="font-semibold">Loop</h3>
-                <dl className="space-y-1">
-                    {facts.map(([name, value]) => <div key={`${name}:${value}`} className="flex justify-between gap-3"><dt className="shrink-0 text-muted-foreground">{name}</dt><dd className="min-w-0 break-all text-right">{value}</dd></div>)}
-                    <div className="flex justify-between gap-3">
-                        <dt className="text-muted-foreground">Switching</dt>
-                        <dd className="tabular-nums">{hz ? formatHz(hz) : "Not known"}{assumed && <span className="ml-1 text-warning">assumed</span>}</dd>
-                    </div>
-                </dl>
-            </section>
-            <Collapsible>
-                <CollapsibleTrigger className="group flex items-center gap-1 text-muted-foreground hover:text-foreground">
-                    <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" aria-hidden /> Details
-                </CollapsibleTrigger>
-                <CollapsibleContent className="space-y-3 pt-2 tabular-nums">
-                    <table className="w-full">
-                        <thead className="text-muted-foreground"><tr><th className="py-1 text-left font-normal">Copper at</th><th className="text-right font-normal">Inductance</th><th className="text-right font-normal">Resistance</th></tr></thead>
-                        <tbody>{loop.impedance.map((item) => (
-                            <tr key={item.f_hz} className="border-t"><td className="py-1">{formatHz(item.f_hz)}</td><td className="text-right">{formatHenry(item.inductance_h)}</td><td className="text-right">{formatOhm(item.resistance_ohm)}</td></tr>
-                        ))}</tbody>
-                    </table>
-                    {!!loop.left_out_capacitors?.length && (
-                        <div><p className="text-muted-foreground">Same nets, not in this loop</p><p className="break-words font-mono">{loop.left_out_capacitors.map(leaf).join(", ")}</p></div>
-                    )}
-                </CollapsibleContent>
-            </Collapsible>
-        </>
+        <Facts items={[
+            ["Loop inductance", inductanceH !== undefined && `${formatHenry(inductanceH)}${top === undefined ? "" : ` at ${formatHz(top)}`}`],
+            ["Limit", loop.limit_h !== undefined && formatHenry(loop.limit_h)],
+            ["Topology", TOPOLOGY[loop.topology]],
+            ["Switches at", <>{hz ? formatHz(hz) : "Not known"}{assumed && <span className="ml-1 text-warning">assumed</span>}</>],
+            ...loop.parts.map((part) => [ROLE[part.role], mono(part.component)] as const),
+            ["Loop net", mono(loop.hot_net)], ["Switch node", mono(loop.switch_net)], ["Return net", mono(loop.return_net)],
+            ["Switch node copper", !!loop.switch_node_area_m2 && `${(loop.switch_node_area_m2 * 1e6).toFixed(1)} mm²`],
+        ]} />
     );
 }

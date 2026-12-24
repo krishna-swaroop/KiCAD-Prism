@@ -6,6 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { formatDb } from "../pi/pi-result";
 import { ChartTip, GRID, SERIES, TICK } from "../suite/chart-parts";
 import { niceTicks } from "../suite/curves";
+import { BAD, LimitName } from "../suite/plot";
 import type { DecouplingSummary, SiteChange } from "../suite/summaries";
 
 import { COST_TERMS, costTerms, frontPoints, sameChanges, type CostTerm, type FrontPoint } from "./decoupling-model";
@@ -48,10 +49,8 @@ export function FrontChart({ summary, guard, picked, onPick }: {
     };
     return (
         <div className="flex h-full min-h-0 flex-col">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 pt-1.5 text-xs">
-                <span className="font-medium">Trade-off</span>
-                <span className="flex items-center gap-1.5 text-muted-foreground"><Dot met /> meets the target</span>
-                <span className="flex items-center gap-1.5 text-muted-foreground"><Dot /> misses it</span>
+            <div className="flex h-8 shrink-0 items-center gap-2 px-3 pt-1 text-xs">
+                <span>Worst margin</span>
                 {terms.length > 1 && (
                     <Select value={shown} onValueChange={(value) => setTerm(value as CostTerm)}>
                         <SelectTrigger size="sm" aria-label="Compare by" className="ml-auto h-6 text-xs"><SelectValue /></SelectTrigger>
@@ -62,7 +61,7 @@ export function FrontChart({ summary, guard, picked, onPick }: {
             <div className="min-h-0 flex-1">
                 <ResponsiveContainer width="100%" height="100%">
                     <ScatterChart margin={{ top: 10, right: 20, bottom: 16, left: 4 }}>
-                        <CartesianGrid {...GRID} />
+                        <CartesianGrid {...GRID} vertical={false} />
                         <XAxis type="number" dataKey="x" name={COST_TERMS[shown]} domain={[Math.min(...xs) - room, Math.max(...xs) + room]} tick={TICK} ticks={niceTicks(Math.min(...xs) - room, Math.max(...xs) + room, 6).filter((v) => v >= 0 && (shown === "cost" || shown === "area_mm2" || Number.isInteger(v)))}
                             tickFormatter={(v: number) => String(Number(v.toPrecision(3)))}
                             label={{ value: COST_TERMS[shown], position: "insideBottom", offset: -8, ...TICK }} />
@@ -75,16 +74,12 @@ export function FrontChart({ summary, guard, picked, onPick }: {
                                 { key: "c", name: "Changes", color: SERIES.quiet, value: String(point.step.changes.length) },
                             ]} /> : null;
                         }} />
-                        <ReferenceLine y={guard} stroke={SERIES.limit} strokeWidth={1.5} strokeDasharray="5 4"
-                            label={{ value: guard ? `Target + ${guard} dB` : "Target", position: "insideBottomRight", ...TICK }} />
+                        <ReferenceLine y={guard} stroke={BAD} strokeWidth={1} />
+                        <LimitName value={guard} text={guard ? `Target + ${guard} dB` : "Target"} side="below" />
                         <Scatter data={points} shape={dot} isAnimationActive={false} />
                     </ScatterChart>
                 </ResponsiveContainer>
             </div>
         </div>
     );
-}
-
-function Dot({ met = false }: { met?: boolean }) {
-    return <svg width="10" height="10" aria-hidden><circle cx="5" cy="5" r="3.5" fill={met ? SERIES.board : "hsl(var(--background))"} stroke={SERIES.board} strokeWidth="2" /></svg>;
 }

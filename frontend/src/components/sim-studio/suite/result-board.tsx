@@ -6,10 +6,12 @@ import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 import { useBoardBundle, useViewerReady } from "../viewer-board";
 
+import { BoardCursors, type BoardField, type Spot } from "./board-cursors";
 import { BoardMarkers, type BoardMarker, type BoardPath } from "./board-markers";
+import { useCursors } from "./cursors";
 
 /** The board a result was computed on, with markers over it. */
-export function ResultBoard({ projectId, commit, canMutate, visible, viewer, attachViewer, markers, paths, selected, onSelect, children }: {
+export function ResultBoard({ projectId, commit, canMutate, visible, viewer, attachViewer, markers, paths, field = null, selected, onSelect, children }: {
     projectId: string;
     commit: string | undefined;
     canMutate: boolean;
@@ -18,6 +20,8 @@ export function ResultBoard({ projectId, commit, canMutate, visible, viewer, att
     attachViewer: (viewer: PrismSemanticViewerElement | null) => void;
     markers: BoardMarker[];
     paths?: BoardPath[];
+    /** What the board is coloured by, for the cursors to read. */
+    field?: BoardField | null;
     selected: string | null;
     onSelect: (id: string) => void;
     children?: ReactNode;
@@ -25,6 +29,7 @@ export function ResultBoard({ projectId, commit, canMutate, visible, viewer, att
     const { bundleUrl, pending, build } = useBoardBundle(projectId, commit, visible);
     // The element has no methods until the viewer's script has loaded.
     const ready = useViewerReady(viewer);
+    const cursors = useCursors<Spot>();
     const [host, setHost] = useState<HTMLDivElement | null>(null);
     return (
         <div ref={setHost} className="relative h-full min-h-0 overflow-hidden bg-muted/40">
@@ -38,6 +43,7 @@ export function ResultBoard({ projectId, commit, canMutate, visible, viewer, att
                 </div>
             )}
             <BoardMarkers viewer={ready ? viewer : null} host={host} markers={markers} paths={paths} selected={selected} onSelect={onSelect} />
+            <BoardCursors viewer={ready ? viewer : null} host={host} active={visible} field={field} cursors={cursors} />
             {children}
         </div>
     );

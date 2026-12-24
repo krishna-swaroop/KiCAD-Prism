@@ -46,11 +46,11 @@ export const viaId = (operation: number) => `via-${operation}`;
 export function checkMarkers(checks: DcChecks, selected: string | null): BoardMarker[] {
     return [
         ...checks.hot_spots.map((spot, k): BoardMarker => ({
-            id: spotId(k), at: spot.at, tone: spot.verdict === "fail" ? "bad" : "plain", text: String(k + 1),
+            id: spotId(k), at: spot.at, tone: spot.verdict === "fail" ? "bad" : "plain", sign: String(k + 1),
             title: `Hot spot ${k + 1}: ${spot.peak_a_per_mm2.toFixed(1)} A/mm² on ${leaf(spot.net)}, ${layerOf(spot.slice_key)}`,
         })),
         ...checks.vias.filter((via) => via.verdict === "fail" || viaId(via.operation_index) === selected).map((via): BoardMarker => ({
-            id: viaId(via.operation_index), at: via.at, tone: via.verdict === "fail" ? "bad" : "plain", text: "via", title: `Via ${via.operation_index} on ${leaf(via.net)}: ${amps(via.current_a)}`,
+            id: viaId(via.operation_index), at: via.at, tone: via.verdict === "fail" ? "bad" : "plain", name: "Via", value: amps(via.current_a), title: `Via ${via.operation_index} on ${leaf(via.net)}: ${amps(via.current_a)}`,
         })),
     ];
 }

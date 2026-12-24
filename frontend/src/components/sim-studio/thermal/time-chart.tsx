@@ -1,10 +1,12 @@
 import { useMemo } from "react";
-import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, usePlotArea, useXAxisScale, useYAxisScale, XAxis, YAxis } from "recharts";
+import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, usePlotArea, useXAxisScale, XAxis, YAxis } from "recharts";
 
 import { formatSpan, spanTicks } from "../dc-drop/phases-model";
 import { ChartTip, GRID, SERIES, TICK } from "../suite/chart-parts";
-import { niceTicks } from "../suite/curves";
-import { celsius } from "../suite/quantities";
+import { niceTicks, valueAlong } from "../suite/curves";
+import { CursorLines, CursorReadout, useCursors, type Cursors, type ReadLine } from "../suite/cursors";
+import { BAD, EndNames, LimitName, NAMES } from "../suite/plot";
+import { celsius, kelvin } from "../suite/quantities";
 
 import { decisive, type Curves, type PartRow } from "./thermal-model";
 
@@ -12,11 +14,7 @@ import { decisive, type Curves, type PartRow } from "./thermal-model";
 const OTHERS = 6;
 /** More phases than this are not marked one by one. */
 const MARKED = 40;
-const ROOM = { top: 26, right: 118, bottom: 0, left: 0 };
-const LINE_HEIGHT = 14;
-const BAD = "hsl(var(--destructive))";
-/** Keeps a label readable where it crosses a line. */
-const HALO = { stroke: "hsl(var(--background))", strokeWidth: 4, strokeLinejoin: "round", paintOrder: "stroke" } as const;
+const ROOM = { top: 26, right: NAMES, bottom: 0, left: 0 };
 
 interface Drawn { key: string; id: string | null; name: string; values: number[]; role: "focus" | "under" | "other" }
 type Span = { id: string; from: number; to: number };
@@ -43,56 +41,20 @@ function PhaseStrip({ spans, end }: { spans: Span[]; end: number }) {
     );
 }
 
-/** Places as near as they can be to where they are wanted, `LINE_HEIGHT` apart and inside `low` to `high`; `wanted` rises. */
-export function spread(wanted: number[], low: number, high: number): number[] {
-    const groups: { sum: number; count: number }[] = [];
-    const top = (group: { sum: number; count: number }) => Math.max(low, Math.min(high - (group.count - 1) * LINE_HEIGHT, group.sum / group.count));
-    for (const at of wanted) {
-        let group = { sum: at, count: 1 };
-        for (let last = groups[groups.length - 1]; last && top(last) + last.count * LINE_HEIGHT > top(group); last = groups[groups.length - 1]) {
-            groups.pop();
-            group = { sum: last.sum + group.sum - group.count * last.count * LINE_HEIGHT, count: last.count + group.count };
-        }
-        groups.push(group);
-    }
-    return groups.flatMap((group) => Array.from({ length: group.count }, (_, k) => top(group) + k * LINE_HEIGHT));
-}
-
-/** Each line's name at its end, moved apart where ends meet and led back to its line. */
-function EndLabels({ lines, onSelect }: { lines: Drawn[]; onSelect: (id: string) => void }) {
+/** The time the board above is shown at, on the axis. */
+function ShownAt({ time }: { time: number }) {
     const plot = usePlotArea();
-    const y = useYAxisScale();
-    if (!plot || !y) return null;
-    const ends = lines.map((line) => ({ line, end: Number(y(line.values[line.values.length - 1])) })).filter(({ end }) => Number.isFinite(end)).sort((a, b) => a.end - b.end);
-    const places = spread(ends.map(({ end }) => end), plot.y + 4, plot.y + plot.height - 4);
-    const edge = plot.x + plot.width;
-    return (
-        <g>
-            {ends.map(({ line, end }, k) => {
-                const pickable = line.role === "other" && line.id;
-                return (
-                    <g key={line.key} className={pickable ? "cursor-pointer" : undefined} onClick={pickable ? (event) => { event.stopPropagation(); onSelect(line.id!); } : undefined}>
-                        <path d={`M${edge + 2},${end} L${edge + 14},${places[k]}`} fill="none" stroke={line.role === "other" ? SERIES.quiet : SERIES.board} strokeOpacity={0.6} />
-                        <text x={edge + 18} y={places[k] + 4} fontSize={TICK.fontSize} fontWeight={line.role === "focus" ? 600 : 400}
-                            fill={line.role === "focus" ? "hsl(var(--foreground))" : TICK.fill} className={pickable ? "hover:fill-foreground" : undefined}>{line.name}</text>
-                    </g>
-                );
-            })}
-        </g>
-    );
-}
-
-function LimitName({ value }: { value: number }) {
-    const plot = usePlotArea();
-    const y = useYAxisScale();
-    if (!plot || !y) return null;
-    return <text x={plot.x + plot.width - 6} y={Number(y(value)) - 6} textAnchor="end" fontSize={TICK.fontSize} fill={BAD} {...HALO}>Limit {value} °C</text>;
+    const x = useXAxisScale();
+    const at = x ? Number(x(time)) : NaN;
+    if (!plot || !Number.isFinite(at)) return null;
+    const y = plot.y + plot.height;
+    return <path d={`M${at},${y - 7} l5,7 h-10 z`} fill={SERIES.limit}><title>{`Board shown at ${formatSpan(time)}`}</title></path>;
 }
 
 /**
  * The part in focus through the phases, with the board under it, its limit and
- * the time it spends over that; the other parts stay behind it. A click shows
- * the board at the nearest time there is a map for.
+ * the time it spends over that; the other parts stay behind it. Cursor A also
+ * shows the board at the nearest time there is a map for.
  */
 export function TimeChart({ curves, parts, focus, boardLimitC, spans, times, at, onSelect, onAt }: {
     curves: Curves;
@@ -132,13 +94,20 @@ export function TimeChart({ curves, parts, focus, boardLimitC, spans, times, at,
     }, [limit, lines]);
     const end = t[t.length - 1] ?? 1;
     const ticks = niceTicks(low, high, 5);
-    const pick = (time: number) => {
-        const nearest = times.reduce((held, value, k) => (Math.abs(value - time) < Math.abs(times[held] - time) ? k : held), 0);
-        if (times.length > 1 && Number.isFinite(time)) onAt(nearest);
+    const pair = useCursors();
+    const cursors: Cursors = {
+        ...pair, set: (which, time) => {
+            pair.set(which, time);
+            if (which === "a" && time !== null && times.length > 1) onAt(times.reduce((held, value, k) => (Math.abs(value - time) < Math.abs(times[held] - time) ? k : held), 0));
+        },
     };
+    const read = [...lines].reverse().map((line): ReadLine => ({
+        key: line.key, name: line.name, color: line.role === "other" ? SERIES.quiet : SERIES.board, dash: line.role === "under" ? "4 3" : undefined,
+        at: (time) => valueAlong(t, line.values, time), format: celsius, change: (a, b) => kelvin(b - a),
+    }));
     return (
-        <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={data} margin={ROOM} className={times.length > 1 ? "cursor-pointer" : undefined} onClick={(state) => pick(Number(state?.activeLabel))}>
+        <div className="flex h-full min-h-0 flex-col"><div className="min-h-0 flex-1"><ResponsiveContainer width="100%" height="100%">
+            <ComposedChart data={data} margin={ROOM} className="cursor-crosshair">
                 <CartesianGrid {...GRID} vertical={false} />
                 <XAxis dataKey="t" type="number" domain={[0, end]} ticks={spanTicks(end)} tick={TICK} height={24} tickLine={false} axisLine={GRID} tickFormatter={formatSpan} />
                 <YAxis domain={[low, high]} ticks={ticks} allowDataOverflow tick={TICK} width={56} tickLine={false} axisLine={false}
@@ -146,7 +115,6 @@ export function TimeChart({ curves, parts, focus, boardLimitC, spans, times, at,
                 <PhaseStrip spans={spans} end={end} />
                 {limit !== undefined && <Area type="linear" dataKey="over" stroke="none" fill={BAD} fillOpacity={0.22} isAnimationActive={false} activeDot={false} />}
                 {limit !== undefined && <ReferenceLine y={limit} stroke={BAD} strokeWidth={1} />}
-                {at !== null && <ReferenceLine x={at} stroke={SERIES.limit} strokeWidth={1} />}
                 {lines.map((line) => (
                     <Line key={line.key} type="linear" dataKey={line.key} dot={false} activeDot={line.role === "focus" ? { r: 3 } : false} isAnimationActive={false}
                         stroke={line.role === "other" ? SERIES.quiet : SERIES.board} strokeOpacity={line.role === "other" ? 0.45 : 1}
@@ -160,9 +128,15 @@ export function TimeChart({ curves, parts, focus, boardLimitC, spans, times, at,
                         }))} />
                     );
                 }} />
-                {limit !== undefined && <LimitName value={limit} />}
-                <EndLabels lines={lines} onSelect={onSelect} />
+                {limit !== undefined && <LimitName value={limit} text={`Limit ${limit} °C`} />}
+                <EndNames lines={lines.map((line) => ({
+                    key: line.key, name: line.name, value: line.values[line.values.length - 1], color: line.role === "other" ? SERIES.quiet : SERIES.board,
+                    strong: line.role === "focus", onPick: line.role === "other" && line.id ? () => onSelect(line.id!) : undefined,
+                }))} />
+                {at !== null && times.length > 1 && <ShownAt time={at} />}
+                <CursorLines cursors={cursors} lines={read} snaps={spans.length > MARKED ? undefined : spans.map((span) => span.from)} />
             </ComposedChart>
-        </ResponsiveContainer>
+        </ResponsiveContainer></div>
+        <CursorReadout cursors={cursors} name="Time" format={formatSpan} apart={(a, b) => formatSpan(Math.abs(b - a))} lines={read} range={{ low: 0, high: end }} /></div>
     );
 }

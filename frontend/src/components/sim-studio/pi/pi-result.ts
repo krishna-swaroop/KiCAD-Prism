@@ -195,3 +195,20 @@ export function formatDb(db: number): string {
     if (shown === "0.0") return "0.0 dB";
     return `${db >= 0 ? "+" : "−"}${shown} dB`;
 }
+
+/** A curve's value at `hz`, from its nearest sample. */
+export function impedanceAt(curve: Curve, hz: number): number | undefined {
+    let best = 0;
+    for (let k = 1; k < curve.f.length; k += 1) if (Math.abs(Math.log(curve.f[k] / hz)) < Math.abs(Math.log(curve.f[best] / hz))) best = k;
+    return curve.z[best];
+}
+
+export const targetAt = (target: ImpedanceTarget, hz: number): number | null => targetCurve(target, [hz])[0];
+
+/** The peaks of one load's impedance, by frequency, against the target where it holds. */
+export function peaksOf(summary: PiAcSummary, load: string): { hz: number; ohm: number; limit?: number; over: boolean }[] {
+    return summary.findings
+        .filter((item) => (item.kind === "anti_resonance" || item.kind === "vrm_peak") && item.load === load && item.at_hz !== undefined && item.value_ohm !== undefined)
+        .map((item) => ({ hz: item.at_hz!, ohm: item.value_ohm!, limit: item.limit_ohm, over: item.limit_ohm !== undefined && item.value_ohm! > item.limit_ohm }))
+        .sort((a, b) => a.hz - b.hz);
+}

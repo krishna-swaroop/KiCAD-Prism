@@ -1,8 +1,10 @@
 import { useMemo, useState } from "react";
-import { CartesianGrid, Line, LineChart, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, CartesianGrid, ComposedChart, Line, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { ChartTip, GRID, SERIES, TICK } from "../suite/chart-parts";
 import { niceTicks } from "../suite/curves";
+import { CursorLines, type Cursors, type ReadLine } from "../suite/cursors";
+import { BAD, LimitName, Marks, PlotName, type Mark } from "../suite/plot";
 import { formatTime } from "../suite/quantities";
 
 import { cut, valueAt, voltageRange, type TimeWindow, type Waveform } from "./droop-model";
@@ -15,52 +17,66 @@ const at = (state: { activeLabel?: string | number } | null) => {
     return state?.activeLabel !== undefined && Number.isFinite(t) ? t : null;
 };
 
-/** One quantity against time over a window. Dragging picks a narrower window; the crosshair is shared with the chart beside it. */
-export function WaveChart({ wave, name, color, window, format, limits, showTime, onWindow }: {
+/** One quantity against time over a window. Dragging picks a narrower window; the pointer and the cursors are shared with the chart beside it. */
+export function WaveChart({ wave, line, name, window, tick, limits, limitText, marks, cursors, lines, zero, showTime, onWindow }: {
     wave: Waveform;
+    /** How the wave is drawn and read. */
+    line: ReadLine;
     name: string;
-    color: string;
     window: TimeWindow;
-    format: (value: number) => string;
+    /** An axis label; `top` is the highest, which carries the unit. */
+    tick: (value: number, top: boolean) => string;
     limits?: { low: number; high: number } | null;
+    limitText?: (value: number) => string;
+    marks?: Mark[];
+    cursors: Cursors;
+    /** Every wave the cursors read, for the points on this one. */
+    lines: ReadLine[];
+    /** A line at zero: where the wave starts from. */
+    zero?: boolean;
     showTime?: boolean;
     onWindow: (window: TimeWindow) => void;
 }) {
-    const data = useMemo(() => cut(wave, window), [wave, window]);
-    const { range: domain, limitsShown } = useMemo(() => voltageRange(data.map((p) => p.v), limits ?? null), [data, limits]);
+    const points = useMemo(() => cut(wave, window), [wave, window]);
+    const { range: domain, limitsShown } = useMemo(() => voltageRange(points.map((p) => p.v), limits ?? null), [points, limits]);
+    const data = useMemo(() => points.map(({ t, v }) => ({
+        t, v, ...(limits && limitsShown ? { under: [Math.min(v, limits.low), limits.low], over: [limits.high, Math.max(v, limits.high)] } : {}),
+    })), [limits, limitsShown, points]);
     const [drag, setDrag] = useState<{ a: number; b: number } | null>(null);
     const finish = () => {
         if (drag && Math.abs(drag.b - drag.a) > (window.to - window.from) / 100) onWindow({ from: Math.min(drag.a, drag.b), to: Math.max(drag.a, drag.b) });
         setDrag(null);
     };
+    const ticks = niceTicks(domain[0], domain[1], showTime && !zero ? 2 : 4);
     return (
-        <div className="flex h-full min-h-0 select-none flex-col">
-            <div className="px-3 pt-1.5 text-xs font-medium">{name}{limits && !limitsShown && <span className="ml-2 font-normal tabular-nums text-muted-foreground">Limits {format(limits.low)} to {format(limits.high)}</span>}</div>
-            <div className="min-h-0 flex-1">
-                <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={data} syncId={SYNC} syncMethod={(_, { activeLabel }) => nearest(data, Number(activeLabel))}
-                        margin={{ top: 8, right: 24, bottom: 0, left: 12 }} className="cursor-crosshair"
-                        onMouseDown={(state) => { const t = at(state); if (t !== null) setDrag({ a: t, b: t }); }}
-                        onMouseMove={(state) => { const t = at(state); if (drag && t !== null) setDrag({ ...drag, b: t }); }}
-                        onMouseUp={finish} onMouseLeave={() => setDrag(null)}>
-                        <CartesianGrid {...GRID} />
-                        <XAxis dataKey="t" type="number" domain={[window.from, window.to]} ticks={niceTicks(window.from, window.to, 6)} allowDataOverflow
-                            tick={TICK} height={showTime ? 26 : 8} tickFormatter={showTime ? formatTime : () => ""} />
-                        <YAxis domain={domain} ticks={niceTicks(domain[0], domain[1], 4)} allowDataOverflow tick={TICK} width={64} tickFormatter={format} />
-                        <Tooltip isAnimationActive={false} content={({ active, label }) => {
-                            const value = active && label !== undefined ? valueAt(wave, Number(label)) : null;
-                            return value === null ? null : <ChartTip title={formatTime(Number(label))} rows={[{ key: "v", name, color, value: format(value) }]} />;
-                        }} />
-                        {limits && limitsShown && [["low", limits.low], ["high", limits.high]].map(([key, value]) => (
-                            <ReferenceLine key={key} y={value as number} stroke={SERIES.limit} strokeWidth={1.5} strokeDasharray="5 4"
-                                label={{ value: `Limit ${format(value as number)}`, position: key === "low" ? "insideBottomRight" : "insideTopRight", ...TICK }} />
-                        ))}
-                        <Line type="linear" dataKey="v" stroke={color} strokeWidth={2} dot={false} isAnimationActive={false} />
-                        {drag && drag.a !== drag.b && <ReferenceArea x1={Math.min(drag.a, drag.b)} x2={Math.max(drag.a, drag.b)} fill="hsl(var(--primary))" fillOpacity={0.12} />}
-                    </LineChart>
-                </ResponsiveContainer>
-            </div>
-        </div>
+        <ResponsiveContainer width="100%" height="100%">
+            <ComposedChart data={data} syncId={SYNC} syncMethod={(_, { activeLabel }) => nearest(data, Number(activeLabel))}
+                margin={{ top: 8, right: 24, bottom: 0, left: 0 }} className="cursor-crosshair select-none"
+                onMouseDown={(state) => { const t = at(state); if (t !== null) setDrag({ a: t, b: t }); }}
+                onMouseMove={(state) => { const t = at(state); if (drag && t !== null) setDrag({ ...drag, b: t }); }}
+                onMouseUp={finish} onMouseLeave={() => setDrag(null)}>
+                <CartesianGrid {...GRID} vertical={false} />
+                <XAxis dataKey="t" type="number" domain={[window.from, window.to]} ticks={niceTicks(window.from, window.to, 6)} allowDataOverflow
+                    tick={showTime ? TICK : false} height={showTime ? 24 : 6} tickLine={false} axisLine={showTime ? GRID : false} tickFormatter={formatTime} />
+                <YAxis domain={domain} ticks={ticks} allowDataOverflow tick={TICK} width={60} tickLine={false} axisLine={false} tickFormatter={(value: number) => tick(value, value === ticks[ticks.length - 1])} />
+                {limits && limitsShown && [["under", limits.low], ["over", limits.high]].map(([key, value]) => (
+                    <Area key={key} type="linear" dataKey={key as string} baseValue={value as number} stroke="none" fill={BAD} fillOpacity={0.22} isAnimationActive={false} activeDot={false} />
+                ))}
+                {limits && limitsShown && [limits.low, limits.high].map((value) => <ReferenceLine key={value} y={value} stroke={BAD} strokeWidth={1} />)}
+                {zero && <ReferenceLine y={0} stroke={SERIES.quiet} strokeWidth={1} strokeOpacity={0.7} />}
+                <Line type="linear" dataKey="v" stroke={line.color} strokeWidth={2} dot={false} activeDot={{ r: 3 }} isAnimationActive={false} />
+                <Tooltip isAnimationActive={false} cursor={{ stroke: SERIES.quiet, strokeOpacity: 0.5 }} content={({ active, label }) => {
+                    const value = active && label !== undefined ? valueAt(wave, Number(label)) : null;
+                    return value === null ? null : <ChartTip title={formatTime(Number(label))} rows={[{ key: "v", name: line.name, color: line.color, value: line.format(value) }]} />;
+                }} />
+                {limits && limitsShown && limitText && <LimitName value={limits.low} text={limitText(limits.low)} side="below" />}
+                {limits && limitsShown && limitText && <LimitName value={limits.high} text={limitText(limits.high)} side="above" />}
+                {marks && <Marks marks={marks.filter((mark) => mark.x >= window.from && mark.x <= window.to)} />}
+                <PlotName note={limits && !limitsShown && limitText ? limitText(limits.low) : undefined}>{name}</PlotName>
+                {drag && drag.a !== drag.b && <ReferenceArea x1={Math.min(drag.a, drag.b)} x2={Math.max(drag.a, drag.b)} fill="hsl(var(--primary))" fillOpacity={0.12} />}
+                <CursorLines cursors={cursors} lines={lines.filter((item) => item.key === line.key)} snaps={marks?.map((mark) => mark.x)} />
+            </ComposedChart>
+        </ResponsiveContainer>
     );
 }
 

@@ -1,6 +1,9 @@
 import type { CapacitorSummary, DecouplingScore, DecouplingSettings, DecouplingStep, DecouplingSummary, SiteChange, SuiteResult } from "../suite/summaries";
 import type { DecouplingAnalysis, JsonPatchOperation, SimSetup } from "../types";
 
+/** "main:C1" is C1. */
+export const leaf = (ref: string) => ref.split(":").pop()!;
+
 export type DecouplingResult = SuiteResult<DecouplingSummary>;
 
 /** Capacitors by what removing each costs, the dearest first. */

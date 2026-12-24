@@ -13,6 +13,19 @@ export function resample(curve: Curve, f: number[]): (number | null)[] {
     });
 }
 
+/** `values` at `x` along the rising `xs`: linear between them, null outside. */
+export function valueAlong(xs: number[], values: (number | null)[], x: number): number | null {
+    if (!xs.length || x < xs[0] || x > xs[xs.length - 1]) return null;
+    let [low, high] = [0, xs.length - 1];
+    while (high - low > 1) {
+        const mid = (low + high) >> 1;
+        if (xs[mid] <= x) low = mid; else high = mid;
+    }
+    const [a, b] = [values[low], values[high]];
+    if (a === null || b === null) return null;
+    return xs[high] === xs[low] ? b : a + ((x - xs[low]) / (xs[high] - xs[low])) * (b - a);
+}
+
 /** Round steps (1, 2, 5 times a power of ten) that fall inside a linear range. */
 export function niceTicks(min: number, max: number, count = 5): number[] {
     const raw = (max - min) / count;
@@ -36,4 +49,22 @@ export function logTicks(min: number, max: number): number[] {
     };
     const decades = steps([1]);
     return decades.length >= 3 ? decades : steps([1, 2, 5]);
+}
+
+/** Pixels between two names under each other. */
+const LINE_HEIGHT = 14;
+
+/** Places as near as they can be to where they are wanted, `LINE_HEIGHT` apart and inside `low` to `high`; `wanted` rises. */
+export function spread(wanted: number[], low: number, high: number): number[] {
+    const groups: { sum: number; count: number }[] = [];
+    const top = (group: { sum: number; count: number }) => Math.max(low, Math.min(high - (group.count - 1) * LINE_HEIGHT, group.sum / group.count));
+    for (const at of wanted) {
+        let group = { sum: at, count: 1 };
+        for (let last = groups[groups.length - 1]; last && top(last) + last.count * LINE_HEIGHT > top(group); last = groups[groups.length - 1]) {
+            groups.pop();
+            group = { sum: last.sum + group.sum - group.count * last.count * LINE_HEIGHT, count: last.count + group.count };
+        }
+        groups.push(group);
+    }
+    return groups.flatMap((group) => Array.from({ length: group.count }, (_, k) => top(group) + k * LINE_HEIGHT));
 }

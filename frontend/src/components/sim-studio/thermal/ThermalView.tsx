@@ -9,12 +9,13 @@ import { formatSpan } from "../dc-drop/phases-model";
 import { watts } from "../dc-drop/results/results-model";
 import { useResultLook } from "../result-look";
 import { quantityArtifact } from "../run-overlay";
+import { gridField } from "../suite/board-cursors";
 import type { BoardMarker } from "../suite/board-markers";
 import { Disclosure } from "../suite/disclosure";
 import { FindingList, RunNotes } from "../suite/finding-list";
 import { factsBehind, gapsFor } from "../suite/gaps";
 import { MapLegend, MapSelect } from "../suite/map-controls";
-import { celsius, layerName, type ShownFinding } from "../suite/quantities";
+import { celsius, kelvin, layerName, type ShownFinding } from "../suite/quantities";
 import { ResultBoard } from "../suite/result-board";
 import { NoRunYet, RunBar, RunFailure, type SuiteViewProps } from "../suite/run-view";
 import type { ThermalSummary } from "../suite/summaries";
@@ -74,6 +75,7 @@ function BoardResult({ projectId, revision, commit, canMutate, visible, report, 
     const [moment, setMoment] = useState<number | null>(null);
     const plane = moment ?? 0;
     const map = useBoardMap(viewer, projectId, run.run_id, quantityArtifact(result.artifacts ?? [], timed ? "temperature_over_time_c" : "temperature_c")?.path ?? null, layer, { plane });
+    const field = useMemo(() => (viewer && map.phase === "ready" && map.grid ? gridField(viewer, map.grid, { name: "Temperature", format: celsius, change: kelvin }) : null), [map, viewer]);
     const look = useResultLook(viewer, map.phase === "ready");
     const board = timed?.board ?? summary;
     const boardLimit = frozen?.limits?.board_c;
@@ -84,7 +86,7 @@ function BoardResult({ projectId, revision, commit, canMutate, visible, report, 
     const heated = useMemo(() => new Set(summary.components.filter((part) => part.power_w).map((part) => part.component)), [summary]);
     const markers = useMemo<BoardMarker[]>(() => parts.filter((part) => heated.has(part.component) || part.verdict === "fail").map((part): BoardMarker => {
         const { valueC } = decisive(part);
-        return { id: part.component, reference: part.name, tone: part.verdict === "fail" ? "bad" : "plain", text: part.name, title: `${part.name}: ${celsius(valueC)}` };
+        return { id: part.component, reference: part.name, tone: part.verdict === "fail" ? "bad" : "plain", name: part.name, value: celsius(valueC), title: `${part.name}: ${celsius(valueC)}` };
     }), [heated, parts]);
     const pick = (component: string | null) => {
         setPicked(component);
@@ -116,7 +118,7 @@ function BoardResult({ projectId, revision, commit, canMutate, visible, report, 
                 {row.run?.status === "failed" && <div className="p-2"><RunFailure run={row.run} /></div>}
                 <div className="min-h-0 flex-[3]">
                     <ResultBoard projectId={projectId} commit={run.commit ?? commit} canMutate={canMutate} visible={visible} viewer={viewer} attachViewer={setViewer}
-                        markers={markers} selected={focus?.component ?? null} onSelect={pick}>
+                        markers={markers} field={field} selected={focus?.component ?? null} onSelect={pick}>
                         {map.phase === "ready" && (map.layers.length > 1 || map.axis.length > 1) && (
                             <div className="absolute left-3 top-3 z-20 flex gap-2">
                                 {map.axis.length > 1 && (

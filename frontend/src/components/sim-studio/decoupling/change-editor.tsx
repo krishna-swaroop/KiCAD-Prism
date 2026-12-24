@@ -106,18 +106,18 @@ export function ScoreTable({ columns }: { columns: { name: string; score: Decoup
 /** Proposed steps with the score after each; "Use" loads one into the what-if. */
 export function StepList({ steps, setup, onUse }: { steps: DecouplingStep[]; setup: SimSetup; onUse: (changes: SiteChange[]) => void }) {
     return (
-        <ol className="space-y-1">
+        <ol>
             {steps.map((step) => {
                 const [first, ...rest] = groupChanges(step.changes, setup);
                 const text = step.changes.length > 3 ? `${step.changes.length} changes`
                     : [first, ...rest].map((group) => (group.text === "Remove" ? `Remove ${group.sites.join(", ")}` : `${group.sites.join(", ")}: ${group.text}`)).join("; ");
                 return (
-                    <li key={step.changes.map((item) => `${item.site}${item.part ?? item.like ?? ""}`).join()} className="flex items-center gap-2 rounded-md border px-2 py-1">
+                    <li key={step.changes.map((item) => `${item.site}${item.part ?? item.like ?? ""}`).join()} className="flex items-center gap-2 border-t border-border/60 py-1 first:border-t-0">
                         <span className="min-w-0 flex-1 break-words">{text}</span>
                         <span className="shrink-0 tabular-nums text-muted-foreground" title="Worst margin after it">
-                            {step.score.worst_margin_db !== undefined ? formatDb(step.score.worst_margin_db) : ""} · {step.score.count} parts
+                            {step.score.worst_margin_db !== undefined ? formatDb(step.score.worst_margin_db) : ""}, {step.score.count} parts
                         </span>
-                        <Button variant="outline" size="xs" className="h-6" onClick={() => onUse(step.changes)}>Use</Button>
+                        <Button variant="outline" size="xs" onClick={() => onUse(step.changes)}>Use</Button>
                     </li>
                 );
             })}

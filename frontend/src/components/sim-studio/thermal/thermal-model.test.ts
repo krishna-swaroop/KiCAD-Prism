@@ -4,7 +4,6 @@ import thermal from "../suite/fixtures/thermal.json";
 import { layerName } from "../suite/quantities";
 import type { SimSetup } from "../types";
 
-import { spread } from "./time-chart";
 import { curvesOf, decisive, findingsOf, heatShares, hotSpots, partRows, phaseSpans, verdictOf, type PartRow, type ThermalResult } from "./thermal-model";
 
 const result = thermal as unknown as ThermalResult;
@@ -75,17 +74,5 @@ describe("thermal results", () => {
         expect(hotSpots(result).map((spot) => layerName(spot.slice_key))).toEqual(["F.Cu"]);
         expect(hotSpots({ ...result, fields: undefined })).toEqual([]);
         expect(["copper.back", "copper.in2", "dielectric.1", undefined].map(layerName)).toEqual(["B.Cu", "In2.Cu", "dielectric.1", "?"]);
-    });
-});
-
-describe("names at the ends of lines", () => {
-    it("stay where they are wanted when there is room", () => {
-        expect(spread([10, 40, 90], 0, 100)).toEqual([10, 40, 90]);
-    });
-
-    it("move apart around where they meet, and stay inside the plot", () => {
-        expect(spread([50, 50, 50], 0, 100)).toEqual([36, 50, 64]);
-        expect(spread([96, 98], 0, 100)).toEqual([86, 100]);
-        expect(spread([2, 3, 30], 0, 100)).toEqual([0, 14, 30]);
     });
 });
