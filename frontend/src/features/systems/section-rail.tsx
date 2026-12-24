@@ -49,10 +49,10 @@ export function SectionPanel({ id, document, canEdit, onApply, onSelect }: Edit 
   const inside = Object.entries(document.inSection ?? {}).filter(([, s]) => s === id).map(([thing]) => thing);
   return (
     <>
-      <Head kind="Section" name={<Title label="Name" name={section.name} canEdit={canEdit} onRename={(name) => onApply([{ op: "rename-section", id, name }])} />}
+      <Head type="section" name={<Title label="Name" name={section.name} canEdit={canEdit} onRename={(name) => onApply([{ op: "rename-section", id, name }])} />}
         onDelete={canEdit ? () => { onApply([{ op: "remove-section", id }]); onSelect(null); } : undefined} />
       {document.assemblyParts?.[id] ? <Section><AssemblyFact id={id} document={document} /></Section> : null}
-      {inside.length ? <Section title="In it">{inside.map((thing) => <Item key={thing} onClick={() => onSelect(thing)}>{names.get(thing)}</Item>)}</Section> : null}
+      {inside.length ? <Section title="Contains" count={inside.length}>{inside.map((thing) => <Item key={thing} onClick={() => onSelect(thing)}>{names.get(thing)}</Item>)}</Section> : null}
     </>
   );
 }

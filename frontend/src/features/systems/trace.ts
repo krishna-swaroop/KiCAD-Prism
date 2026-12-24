@@ -114,14 +114,17 @@ export function isWire(document: SystemDocument | undefined, selected: string | 
   return !rest.length && Boolean(document?.harnesses?.find((h) => h.id === harness)?.wires?.some((w) => w.id === id));
 }
 
-/** Segments in reading order, each followed by what was reached from it, with how deep it is. */
-export function traceTree(segments: TraceSegment[]): { segment: TraceSegment; index: number; depth: number }[] {
-  const out: { segment: TraceSegment; index: number; depth: number }[] = [];
-  const visit = (index: number, depth: number) => {
-    out.push({ segment: segments[index], index, depth });
-    segments.forEach((s, i) => { if (s.from?.segment === index) visit(i, depth + 1); });
+/** One segment in reading order and where its line runs: the last way on from a board keeps its lane, the others turn off it. */
+export interface TraceRow { segment: TraceSegment; index: number; lane: number; /** Lanes that pass it by. */ past: number[]; turns: boolean; goesOn: boolean }
+
+export function traceRows(segments: TraceSegment[]): TraceRow[] {
+  const out: TraceRow[] = [];
+  const visit = (index: number, lane: number, past: number[], turns: boolean) => {
+    const next = segments.flatMap((s, i) => (s.from?.segment === index ? [i] : []));
+    out.push({ segment: segments[index], index, lane, past, turns, goesOn: next.length > 0 });
+    next.forEach((i, n) => (n === next.length - 1 ? visit(i, lane, past, false) : visit(i, lane + 1, [...past, lane], true)));
   };
-  if (segments.length) visit(0, 0);
+  if (segments.length) visit(0, 0, [], false);
   return out;
 }
 

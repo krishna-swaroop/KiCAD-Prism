@@ -263,7 +263,7 @@ export interface EndPin {
   plug: string | null;
 }
 /** Where a connector is in 3D, and what says so. */
-export interface Seat { pointMm: Point3; normal: Point3; source: "catalog" | "marked" | "body" | "pads"; /** Where each wired contact is, by number. */ pins?: Record<string, Point3>; /** On a harness's end: the body of its connector. */ housing?: Housing }
+export interface Seat { pointMm: Point3; normal: Point3; source: "catalog" | "marked" | "body" | "pads"; /** Where each contact is, by number. */ pins?: Record<string, Point3>; /** On a harness's end: the body of its connector. */ housing?: Housing }
 /** About as big as what it mates needs. `key` runs along its rows towards pin 1; the size is along them, across them and out. */
 export interface Housing { atMm: Point3; key: Point3; sizeMm: Point3 }
 export type Point3 = [number, number, number];

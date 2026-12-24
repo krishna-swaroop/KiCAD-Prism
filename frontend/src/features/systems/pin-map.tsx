@@ -33,7 +33,7 @@ const matches = (filter: string, ...pins: ViewPin[]) => {
 };
 
 /** A connector's pins; a click follows that pin's net, or on a unit where the pin goes. */
-export function ConnectorPins({ pins, unit, onTrace }: { pins: ViewPin[]; unit?: boolean; onTrace: (pin: string) => void }) {
+export function ConnectorPins({ pins, unit, takenBy, onTrace }: { pins: ViewPin[]; unit?: boolean; /** The connections a pin is joined in, by its number. */ takenBy?: ReadonlyMap<string, string>; onTrace: (pin: string) => void }) {
   const [filter, setFilter] = useState("");
   return (
     <div className="space-y-2 text-xs">
@@ -44,7 +44,7 @@ export function ConnectorPins({ pins, unit, onTrace }: { pins: ViewPin[]; unit?:
             <button type="button" disabled={!unit && unconnected(pin)} aria-label={`Trace ${pin.number} ${label(pin)}`} onClick={() => onTrace(pin.number)}
               className="group flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 text-left enabled:hover:bg-accent">
               <Cell pin={pin} tone={unit ? "text-foreground" : undefined} />
-              <Waypoints className="size-3 shrink-0 text-muted-foreground opacity-0 group-enabled:group-hover:opacity-100" aria-hidden />
+              <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground"><Waypoints className="size-3 opacity-0 group-enabled:group-hover:opacity-100" aria-hidden /><span className="font-mono">{takenBy?.get(pin.number)}</span></span>
             </button>
           </li>
         ))}
@@ -198,23 +198,13 @@ export function PinMap({ connection, names, canEdit, onMap, onTrace }: {
       ) : null}
       </TabsContent>
       <TabsContent value="joined">
-        <NetList label="Joined pins" lines={lines}>{(run) => {
+        <NetList label="Joined pins" lines={lines} onPick={onTrace && ((ids) => onTrace(ids[0]))} tools={(run) => {
           const own = run.map((l) => l.id);
-          const [first, last] = [run[0].stops, run.at(-1)!.stops];
-          const span = (i: number) => (first[i].pin === last[i].pin ? first[i].pin : `${first[i].pin}–${last[i].pin}`);
-          return (
-            <>
-              <span className="min-w-0 flex-1 font-mono text-muted-foreground"><span className="text-foreground">{span(0)}</span>{` → ${span(1)}`}</span>
-              {onTrace ? (
-                <Button variant="ghost" size="icon-xs" className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100" title="Trace" aria-label={`Trace ${own[0]}`} onClick={() => onTrace(own[0])}><Waypoints /></Button>
-              ) : null}
-              {canEdit && connection.basis !== "wires" ? (
-                <Button variant="ghost" size="icon-xs" className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100" title="Separate" aria-label={`Separate ${span(0)}`}
-                  onClick={() => store(Object.fromEntries(Object.entries(current).filter(([n]) => !own.includes(n))))}><X /></Button>
-              ) : null}
-            </>
-          );
-        }}</NetList>
+          return [
+            ...(onTrace ? [{ name: "Trace", icon: Waypoints, run: () => onTrace(own[0]) }] : []),
+            ...(canEdit && connection.basis !== "wires" ? [{ name: "Separate", icon: X, run: () => store(Object.fromEntries(Object.entries(current).filter(([n]) => !own.includes(n)))) }] : []),
+          ];
+        }} />
       </TabsContent>
     </Tabs>
   );

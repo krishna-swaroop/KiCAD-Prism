@@ -7050,7 +7050,7 @@ impl ::std::default::Default for SystemSaver {
 ///      "minItems": 3
 ///    },
 ///    "pins": {
-///      "description": "Where each wired contact comes to the mating face, mm; absent when not known. Keys: pin numbers. Order: x, y, z.",
+///      "description": "Where each contact comes to the mating face, mm; absent when not known. Keys: pin numbers. Order: x, y, z.",
 ///      "$ref": "#/$defs/RecordArrayFloat64"
 ///    },
 ///    "pointMm": {
@@ -7081,7 +7081,7 @@ pub struct SystemSeat {
     pub normal: [f64; 3usize],
     ///What says so.
     pub source: SystemSeatSource,
-    ///Where each wired contact comes to the mating face, mm; absent when not known. Keys: pin numbers. Order: x, y, z.
+    ///Where each contact comes to the mating face, mm; absent when not known. Keys: pin numbers. Order: x, y, z.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub pins: ::std::option::Option<RecordArrayFloat64>,
     ///The mating part on it, for the end of a harness.

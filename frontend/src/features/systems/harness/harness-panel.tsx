@@ -6,7 +6,8 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 
 import { connectionName, type HarnessCad, type Op, type Stretch, type SystemDocument, type SystemView, type ViewBundle, type ViewEnd, type ViewHarness } from "../api";
-import { AddMenu, Between, Head, Item, Section, State, Title } from "../rail-parts";
+import { Figure, Progress } from "../rail-figures";
+import { AddMenu, Between, Head, Issues, Item, Section, State, Title } from "../rail-parts";
 import { setItems, designator, endTitle } from "./model";
 import { NumberField, PartField, useAdded } from "./fields";
 import { wireOps, type LinkPins } from "./route";
@@ -87,6 +88,8 @@ export function BundleLengths({ harness, bundles, from, canEdit, onSelect, onApp
   );
 }
 
+/** Said by the progress. */
+const SAID = ["harness.no-housing", "harness.no-contact", "harness.link-unwired"];
 const EXTRA = { odMm: "Diameter", endAllowanceMm: "Extra per end", bendRatio: "Bend radius" };
 
 export function HarnessPanel(props: Wired & {
@@ -103,13 +106,29 @@ export function HarnessPanel(props: Wired & {
   const nameOf = (s: Stretch) => stretchName(document, linkOf(document, s.link), s);
   const ends = harness?.ends ?? [];
   const others = ends.filter((e) => !housed(e));
+  const seats = ends.filter(housed);
+  const filled = seats.flatMap((e) => e.pins.filter((p) => p.wires.length));
+  const bundles = harness?.bundles ?? [];
+  const unmeasured = bundles.find((b) => b.lengthMm === undefined);
+  const strands = model.runs.filter((r) => r.harness === id);
+  const openLink = strands.find((r) => r.done < r.strands.length);
+  const go = (end: ViewEnd | undefined) => end && (() => onEnd(end));
   const extras = (Object.keys(EXTRA) as (keyof typeof EXTRA)[]).filter((key) => defaults[key] !== undefined || added(key));
   return (
     <>
-      <Head name={<Title label="Harness name" name={own.name} canEdit={canEdit} onRename={(name) => onApply([{ op: "set-harness", id, name }])} />} kind={designator(id)}
+      <Head type="harness" name={<Title label="Harness name" name={own.name} canEdit={canEdit} onRename={(name) => onApply([{ op: "set-harness", id, name }])} />} note={designator(id)}
         action={onOpen ? <Button size="sm" variant="outline" onClick={onOpen}><Maximize2 /> Open</Button> : null} onDelete={canEdit ? onDelete : undefined} deleteLabel="Delete harness" />
-      {lengths && harness?.bundles.length ? <Section title="Bundles"><BundleLengths harness={harness} bundles={harness.bundles} canEdit={canEdit} onSelect={(b) => onBundle?.(b)} onApply={onApply} /></Section> : null}
-      <Section title="Links" action={canEdit ? (
+      <Figure>
+        <Progress rows={[
+          { label: "Wires", done: strands.reduce((n, r) => n + r.done, 0), of: strands.reduce((n, r) => n + r.strands.length, 0), onNext: openLink && onMissing ? () => onMissing(openLink.key) : undefined },
+          { label: "Housings", done: seats.filter((e) => e.part).length, of: seats.length, onNext: go(seats.find((e) => !e.part)) },
+          { label: "Contacts", done: filled.filter((p) => p.contact).length, of: filled.length, onNext: go(seats.find((e) => e.pins.some((p) => p.wires.length && !p.contact))) },
+          { label: "Lengths", done: bundles.filter((b) => b.lengthMm !== undefined).length, of: bundles.length, onNext: unmeasured && onBundle ? () => onBundle(unmeasured.id) : undefined },
+        ]} />
+      </Figure>
+      <Issues findings={view.findings} skip={SAID} about={(item) => item === id} />
+      {lengths && harness?.bundles.length ? <Section title="Bundles" count={bundles.length}><BundleLengths harness={harness} bundles={harness.bundles} canEdit={canEdit} onSelect={(b) => onBundle?.(b)} onApply={onApply} /></Section> : null}
+      <Section title="Links" count={own.links.length} action={canEdit ? (
         <span className="flex items-center gap-1">
           <WireMissing {...props} links={[...new Set(own.links.map((s) => s.link))]} harness={id} />
           <AddMenu label="Add a link" choices={freeStretches(document).map((s) => ({ key: stretchKey(s), name: `${connectionName(s.link)}  ${nameOf(s)}` }))}
@@ -123,20 +142,20 @@ export function HarnessPanel(props: Wired & {
           return (
             <div key={key} className="group flex items-center gap-1">
               <div className="min-w-0 flex-1">
-                <Item wrap code={connectionName(s.link)} onClick={() => onLink(s.link)} detail={open ? null : state}><Between>{nameOf(s)}</Between></Item>
+                <Item wrap code={connectionName(s.link)} onClick={() => onLink(s.link)}><Between>{nameOf(s)}</Between></Item>
               </div>
-              {open ? <button type="button" className="shrink-0 rounded text-xs hover:underline" onClick={() => onMissing(key)}>{state}</button> : null}
               {canEdit && harness && own.links.length > 1 && !holding(document, harness, [s]) ? (
                 <Button size="icon-xs" variant="ghost" className="-mr-1.5 opacity-0 focus-visible:opacity-100 group-hover:opacity-100" title="Take out" aria-label={`Take out ${connectionName(s.link)}`} onClick={() => relink(own.links.filter((x) => x !== s))}><X /></Button>
               ) : null}
+              {open ? <button type="button" className="shrink-0 rounded text-xs hover:underline" onClick={() => onMissing(key)}>{state}</button> : <span className="shrink-0 text-xs">{state}</span>}
             </div>
           );
         })}
       </Section>
       {ends.length ? (
-        <Section title="Connectors">
+        <Section title="Connectors" count={seats.length}>
           <div data-fields className="space-y-2">
-            {ends.filter(housed).map((e) => (
+            {seats.map((e) => (
               <div key={e.id}>
                 <Item wrap code={e.designator} onClick={() => onEnd(e)}><span className="text-foreground">{e.patch ? document.patches?.find((p) => p.id === e.patch)?.name : endTitle(e)}</span></Item>
                 <PartField bare label={`Housing of ${e.designator}`} missing="No housing" value={e.part} offered={e.proposedParts} disabled={!canEdit} onSave={(part) => onApply([setItems(harness!, "ends", [e.id], { part })])} />
@@ -145,7 +164,7 @@ export function HarnessPanel(props: Wired & {
           </div>
         </Section>
       ) : null}
-      {others.length ? <Section title="Terminals and leads">{others.map((e) => <Item key={e.id} code={e.designator} detail={e.part} onClick={() => onEnd(e)}>{endTitle(e)}</Item>)}</Section> : null}
+      {others.length ? <Section title="Terminals and leads" count={others.length}>{others.map((e) => <Item key={e.id} code={e.designator} detail={e.part} onClick={() => onEnd(e)}>{endTitle(e)}</Item>)}</Section> : null}
       <Section title="Wire defaults" action={canEdit ? <AddMenu label="Add a default" choices={Object.entries(EXTRA).filter(([key]) => !extras.includes(key as keyof typeof EXTRA)).map(([key, name]) => ({ key, name }))} onAdd={add} /> : null}>
         <NumberField label="Gauge" unit="AWG" whole min={-3} max={50} missing={harness?.wires.some((w) => w.gauge === null) ? "No gauge" : undefined} value={defaults.awg} disabled={!canEdit} onSave={(awg) => set({ awg })} />
         <PartField label="Part" value={defaults.part} disabled={!canEdit} onSave={(part) => set({ part })} />

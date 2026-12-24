@@ -11,8 +11,8 @@ import { designator, pinText, refusal } from "./model";
 import { PickList } from "./pick-list";
 
 /** Where wires finish: what they are on, by its designator, then its pin, each from a list that narrows as one types. */
-export function PointPick({ label, harness, from, value, wires, disabled, onMove }: {
-  label: string; harness: ViewHarness; /** Their other end, which the lists are put in order for. */ from: WireEnd; value: WireEnd; wires: string[]; disabled: boolean; onMove: (to: WireEnd) => void;
+export function PointPick({ label, bare, harness, from, value, wires, disabled, onMove }: {
+  label: string; /** Without the label beside it. */ bare?: boolean; harness: ViewHarness; /** Their other end, which the lists are put in order for. */ from: WireEnd; value: WireEnd; wires: string[]; disabled: boolean; onMove: (to: WireEnd) => void;
 }) {
   const [open, setOpen] = useState<"place" | "pin" | null>(null);
   const [place, setPlace] = useState(value.at);
@@ -41,10 +41,6 @@ export function PointPick({ label, harness, from, value, wires, disabled, onMove
         }}>{own}</PickList>
     );
   };
-  return (
-    <Row label={label}>
-      {button("place", designator(at), "min-w-0 flex-1")}
-      {pinsOf(harness, at) || value.cavity ? button("pin", at === value.at ? pinText(value.cavity ?? "—") : "—", "w-16 shrink-0") : null}
-    </Row>
-  );
+  const both = <>{button("place", designator(at), "min-w-0 flex-1")}{pinsOf(harness, at) || value.cavity ? button("pin", at === value.at ? pinText(value.cavity ?? "—") : "—", "w-16 shrink-0") : null}</>;
+  return bare ? <span className="flex items-center gap-1">{both}</span> : <Row label={label}>{both}</Row>;
 }

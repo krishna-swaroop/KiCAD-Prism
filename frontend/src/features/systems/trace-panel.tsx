@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { useState } from "react";
 import { CircuitBoard, FileText, Loader2, X } from "lucide-react";
 import { Link } from "react-router-dom";
 
@@ -6,8 +6,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-import { connectionName, connectorKey, type SystemDocument, type SystemTrace, type TracePin, type TraceSegment, type TraceStop } from "./api";
-import { boardUrl, itemName, traceTree, type TraceRequest } from "./trace";
+import { connectionName, connectorKey, type SystemDocument, type SystemTrace, type TracePin, type TraceStop } from "./api";
+import { Fact, Head, Section } from "./rail-parts";
+import { boardUrl, itemName, traceRows, type TraceRequest, type TraceRow } from "./trace";
 
 const SHOWN = 6;
 
@@ -48,11 +49,19 @@ function Few<T>({ items, children }: { items: T[]; children: (item: T) => React.
 
 const few = (all: string[]) => (all.length > SHOWN ? [...all.slice(0, SHOWN), `+${all.length - SHOWN}`] : all);
 
-function SegmentView({ segment, known, depth, request, onSelect, onTrace }: {
+const LANE = 14;
+/** How far down a board is that was reached from another: what it was reached through is above it. */
+const HOP = 48;
+const laneAt = (lane: number) => 16 + Math.min(lane, 8) * LANE;
+const LINE = "absolute w-0.5 bg-kind-link/60";
+
+function SegmentView({ row, known, request, onSelect, onTrace }: {
   /** The name at the top of the panel; a board that calls the net so does not say it again. */
   known: string | undefined;
-  segment: TraceSegment; depth: number; request: TraceRequest; onSelect: (id: string) => void; onTrace: (request: TraceRequest) => void;
+  row: TraceRow; request: TraceRequest; onSelect: (id: string) => void; onTrace: (request: TraceRequest) => void;
 }) {
+  const { segment, lane, past, turns, goesOn } = row;
+  const x = laneAt(lane);
   const [own, ...inner] = segment.at.split("/");
   const { from } = segment;
   const outer = from?.connection?.path === "";
@@ -68,21 +77,29 @@ function SegmentView({ segment, known, depth, request, onSelect, onTrace }: {
   const differs = segment.pins.filter((p) => p.schematicNet);
   const net = segment.net ?? ([...new Set(segment.pins.flatMap((p) => (p.name && p.name !== p.number ? [p.name] : [])))].join(", ") || (segment.source.projectId ? "No net" : "No name"));
   return (
-    <li className="border-b py-2 pr-3 text-xs" style={{ paddingLeft: 12 + Math.min(depth, 6) * 12 }}>
+    <li className="relative pb-3 pr-4 text-xs" style={{ paddingLeft: x + 20 }}>
+      <span aria-hidden>
+        {past.map((l) => <span key={l} className={cn(LINE, "inset-y-0")} style={{ left: laneAt(l) }} />)}
+        {turns ? <span className="absolute top-2 h-0.5 bg-kind-link/60" style={{ left: laneAt(lane - 1), width: LANE }} /> : null}
+        {from ? <span className={cn(LINE, turns ? "top-2" : "top-0", "bottom-0")} style={{ left: x, ...(goesOn ? {} : { bottom: "auto", height: turns ? HOP - 8 : HOP }) }} /> : goesOn ? <span className={cn(LINE, "bottom-0 top-3")} style={{ left: x }} /> : null}
+        <span className="absolute size-3.5 rounded-[4px] border-2 border-kind-link bg-card" style={{ left: x - 6, top: from ? HOP : 5 }} />
+      </span>
       {from ? (
-        <div className="mb-1 text-muted-foreground">
-          {from.connection ? (
-            <button type="button" disabled={!outer} className="font-medium enabled:hover:underline" onClick={() => onSelect(from.connection!.id)}>
-              {connectionName(from.connection.id)}
-            </button>
-          ) : <span className="font-medium">{from.part}</span>}
-          {carried ? <span className="text-foreground">{` · ${carried}`}</span> : null}
-          <span className={cn("font-mono", carried ? "block" : "ml-2")}>{`${from.a.conn}.${from.a.number} → ${from.b.conn}.${from.b.number}`}{from.pins > 1 ? ` · ${from.pins} pins` : null}</span>
+        <div className="flex flex-col justify-center overflow-hidden text-muted-foreground" style={{ height: HOP - 5 }}>
+          <div className="truncate">
+            {from.connection ? (
+              <button type="button" disabled={!outer} className="font-medium text-foreground enabled:hover:underline" onClick={() => onSelect(from.connection!.id)}>
+                {connectionName(from.connection.id)}
+              </button>
+            ) : <span className="font-medium text-foreground">{from.part}</span>}
+            {carried ? <span title={carried}>{` · ${carried}`}</span> : null}
+          </div>
+          <span className="truncate font-mono">{`${from.a.conn}.${from.a.number} → ${from.b.conn}.${from.b.number}`}{from.pins > 1 ? ` · ${from.pins} pins` : null}</span>
         </div>
       ) : null}
       <div className="flex min-h-6 items-center gap-1">
         <button type="button" className="min-w-0 flex-1 text-left text-[13px] font-semibold [overflow-wrap:anywhere] hover:underline" onClick={() => onSelect(own)}>
-          {[...segment.within.map((w) => (w.revision === null ? w.name : `${w.name} (rev ${w.revision})`)), segment.name].join(" › ")}
+          {segment.within.length ? <span className="font-normal text-muted-foreground">{`${segment.within.map((w) => (w.revision === null ? w.name : `${w.name} (rev ${w.revision})`)).join(" › ")} › `}</span> : null}{segment.name}
         </button>
         {sch ? <Button asChild variant="ghost" size="icon-xs"><Link to={sch} title="Schematic" aria-label={`Open ${segment.name} schematic`}><FileText /></Link></Button> : null}
         {pcb ? <Button asChild variant="ghost" size="icon-xs"><Link to={pcb} title="PCB" aria-label={`Open ${segment.name} PCB`}><CircuitBoard /></Link></Button> : null}
@@ -153,30 +170,20 @@ export function TracePanel({ request, patches, trace, error, onSelect, onTrace, 
   const pins = trace?.segments.reduce((n, s) => n + s.pins.length, 0) ?? 0;
   return (
     <section aria-label="Trace">
-      <header className="sticky top-0 z-10 flex items-start gap-2 border-b bg-card px-3 py-2">
-        <div className="min-w-0 flex-1">
-          <h2 className="font-mono text-sm font-semibold [overflow-wrap:anywhere]">
-            {names[0] ?? start.net ?? item ?? `${start.conn}.${start.pin}`}
-          </h2>
-          {item && names.length ? <div className="font-mono text-xs [overflow-wrap:anywhere]">{item}</div> : null}
-          {names.length > 1 ? <div className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{names.slice(1).join(", ")}</div> : null}
-          {trace ? (
-            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              {`${boards} ${boards === 1 ? "board" : "boards"} · ${pins} ${pins === 1 ? "pin" : "pins"}`}
-              {trace.status === "pending" ? <><Loader2 className="size-3 animate-spin" /> Reading boards</> : null}
-            </div>
-          ) : null}
-        </div>
-        <Button variant="ghost" size="icon-xs" title="Close (Esc)" aria-label="Close trace" onClick={onClose}><X /></Button>
-      </header>
+      <Head type="net" name={names[0] ?? start.net ?? item ?? `${start.conn}.${start.pin}`}
+        note={trace ? `${boards} ${boards === 1 ? "board" : "boards"}, ${pins} ${pins === 1 ? "pin" : "pins"}` : undefined}
+        action={<Button variant="ghost" size="icon-sm" title="Close (Esc)" aria-label="Close trace" onClick={onClose}><X /></Button>} />
+      {names.length > 1 || (item && names.length) ? (
+        <Section>
+          {item && names.length ? <Fact label="From"><span className="font-mono [overflow-wrap:anywhere]">{item}</span></Fact> : null}
+          {names.length > 1 ? <Fact label="Also called"><span className="font-mono [overflow-wrap:anywhere]">{names.slice(1).join(", ")}</span></Fact> : null}
+        </Section>
+      ) : null}
       {error ? <p role="alert" className="p-3 text-xs text-destructive">{error}</p> : null}
       {!trace && !error ? <div className="p-3"><Loader2 className="size-4 animate-spin text-muted-foreground" aria-label="Tracing" /></div> : null}
-      <ol aria-label="Boards">
-        {traceTree(trace?.segments ?? []).map(({ segment, index, depth }) => (
-          <Fragment key={index}>
-            <SegmentView segment={segment} known={names[0]} depth={depth} request={request} onSelect={onSelect} onTrace={onTrace} />
-          </Fragment>
-        ))}
+      {trace?.status === "pending" ? <p className="flex items-center gap-1.5 px-4 pt-3 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" /> Reading boards</p> : null}
+      <ol aria-label="Boards" className="pb-2 pt-3">
+        {traceRows(trace?.segments ?? []).map((row) => <SegmentView key={row.index} row={row} known={names[0]} request={request} onSelect={onSelect} onTrace={onTrace} />)}
       </ol>
     </section>
   );

@@ -19,7 +19,7 @@ export function PlaceSection({ id, document, item, pose, live, canEdit, onApply 
   const put = (next: Pose | null) => onApply([{ op: "set-poses", items: { [id]: next } }]);
   const via = own?.measured?.design ?? (own ? "Set by hand" : item?.source === "mate" ? "Mate" : "Not placed");
   return (
-    <Section title="Place" action={own && canEdit ? <Button size="xs" variant="ghost" onClick={() => put(null)}>Reset</Button> : null}>
+    <Section title="Position" action={own && canEdit ? <Button size="xs" variant="ghost" onClick={() => put(null)}>Reset</Button> : null}>
       <Fact label="From">{live ? "Not accepted" : via}</Fact>
       {AXES.map((axis, i) => (
         <NumberField key={axis} label={axis} unit="mm" min={-LIMIT} max={LIMIT} disabled={!canEdit} value={Math.round(pose.translationMm[i] * 1000) / 1000}
@@ -39,8 +39,8 @@ export function BodyPanel({ body, document, item, canEdit, onApply, onDelete }: 
   const box = item?.boundsMm;
   return (
     <>
-      <Head kind="Model" name={<Title label="Name" name={body.name} canEdit={canEdit} onRename={(name) => onApply([{ op: "set-body", id: body.id, name }])} />} onDelete={canEdit ? onDelete : undefined} />
-      <Section>
+      <Head type="model" name={<Title label="Name" name={body.name} canEdit={canEdit} onRename={(name) => onApply([{ op: "set-body", id: body.id, name }])} />} onDelete={canEdit ? onDelete : undefined} />
+      <Section title="Model">
         {item?.model ? <Fact label="File">{item.model.name}</Fact> : null}
         {box ? <Fact label="Size (mm)">{box.maxMm.map((v, i) => Number((v - box.minMm[i]).toFixed(1))).join(" × ")}</Fact> : null}
         <SectionField id={body.id} document={document} canEdit={canEdit} onApply={onApply} />
@@ -54,7 +54,7 @@ export function BodyPanel({ body, document, item, canEdit, onApply, onDelete }: 
 export function PlacedPatch({ patch, document, canEdit, pointing, onPoint, onApply, onOpen }: { patch: DocumentPatch; document: SystemDocument; canEdit: boolean; pointing: boolean; /** Absent without a shape to point at. */ onPoint?: (on: boolean) => void; onApply: (ops: Op[]) => void; onOpen: () => void }) {
   return (
     <>
-      <Head kind="Patch connector" name={<Title label="Name" name={patch.name} canEdit={canEdit} onRename={(name) => onApply([{ op: "set-patch", id: patch.id, set: { name } }])} />}
+      <Head type="patch" name={<Title label="Name" name={patch.name} canEdit={canEdit} onRename={(name) => onApply([{ op: "set-patch", id: patch.id, set: { name } }])} />}
         action={<Button size="sm" variant="ghost" onClick={onOpen}>Wiring</Button>} />
       <Section>
         <Fact label="Pins">{patch.pinCount}</Fact>
@@ -69,5 +69,5 @@ export function PlacedPatch({ patch, document, canEdit, pointing, onPoint, onApp
 /** The parts that are only on the 3D tab, which the sheet does not list. */
 export function BodyList({ document, onSelect }: { document: SystemDocument; onSelect: (id: string) => void }) {
   if (!document.bodies?.length) return null;
-  return <Section title="Models">{document.bodies.map((b) => <Item key={b.id} onClick={() => onSelect(b.id)}>{b.name}</Item>)}</Section>;
+  return <Section title="Models" count={document.bodies.length}>{document.bodies.map((b) => <Item key={b.id} type="model" onClick={() => onSelect(b.id)}>{b.name}</Item>)}</Section>;
 }

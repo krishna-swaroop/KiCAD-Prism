@@ -4439,7 +4439,7 @@
                 },
                 "pins": {
                     "$ref": "#/$defs/RecordArrayFloat64",
-                    "description": "Where each wired contact comes to the mating face, mm; absent when not known. Keys: pin numbers. Order: x, y, z."
+                    "description": "Where each contact comes to the mating face, mm; absent when not known. Keys: pin numbers. Order: x, y, z."
                 },
                 "housing": {
                     "$ref": "#/$defs/SystemHousing",

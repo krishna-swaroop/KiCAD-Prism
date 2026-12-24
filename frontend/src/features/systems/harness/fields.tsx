@@ -39,6 +39,9 @@ const within = (event: FocusEvent<HTMLElement>) => event.relatedTarget instanceo
 /** No border until it is pointed at or typed in. */
 const INPUT = "h-7 w-full border-transparent bg-input/30 px-2.5 text-xs shadow-none hover:border-input focus-visible:border-ring aria-invalid:border-destructive disabled:opacity-100 disabled:hover:border-transparent dark:bg-input/30";
 
+/** Marks an empty field something waits for. */
+const Wanted = () => <span aria-hidden className="pointer-events-none absolute inset-y-0 left-2.5 my-auto size-1.5 rounded-full bg-warning" />;
+
 /** On to the next field of a list of them, or out. */
 function leave(input: HTMLInputElement) {
   const all = [...(input.closest("[data-fields]")?.querySelectorAll<HTMLInputElement>("input:not(:disabled)") ?? [])];
@@ -63,14 +66,16 @@ export function TextField({ label, name, bare, missing, value, mixed, inherited,
     if (next !== (value ?? "") || (mixed && next)) onSave(next || null);
     return true;
   };
+  const wanted = missing && !mixed && !inherited && !(draft ?? value);
   const field = (
       <div className="relative w-full" onBlur={(event) => { if (!saved.current && !within(event)) save(); }}>
-        <Input className={cn(INPUT, "tabular-nums", mono && "font-mono", tool ? "pr-8" : unit && "pr-10", missing && !mixed && !inherited && "placeholder:font-sans placeholder:text-warning-text")} aria-label={label} aria-invalid={wrong || undefined} disabled={disabled} maxLength={120}
+        <Input className={cn(INPUT, "tabular-nums", mono && "font-mono", tool ? "pr-8" : unit && "pr-10", wanted && "pl-6 placeholder:font-sans")} aria-label={label} aria-invalid={wrong || undefined} disabled={disabled} maxLength={120}
           value={draft ?? value ?? ""} placeholder={mixed ? "Mixed" : inherited ?? missing} onChange={(event) => { setDraft(event.target.value); setWrong(false); }}
           onKeyDown={(event) => {
             if (event.key === "Enter" && save()) { saved.current = true; leave(event.currentTarget); saved.current = false; }
             if (event.key === "Escape") { event.stopPropagation(); setDraft(null); setWrong(false); }
           }} />
+        {wanted ? <Wanted /> : null}
         {tool ? <span className="absolute inset-y-0 right-0.5 flex items-center">{tool(draft ?? value ?? "")}</span>
           : unit ? <span className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-muted-foreground">{unit}</span> : null}
       </div>
@@ -160,8 +165,9 @@ export function PartList({ label, values, missing, disabled, offered = [], onSav
       {disabled && values.length ? null : (
         <Row label={values.length ? "" : label}>
           <div className="relative w-full" onBlur={(event) => { if (!within(event)) add(text); }}>
-            <Input className={cn(INPUT, "pr-8 font-mono", missing && !values.length && "placeholder:font-sans placeholder:text-warning-text")} aria-label={`Add to ${label}`} placeholder={values.length ? "Add another" : missing} disabled={disabled} value={text} maxLength={120}
+            <Input className={cn(INPUT, "pr-8 font-mono", missing && !values.length && !text && "pl-6 placeholder:font-sans")} aria-label={`Add to ${label}`} placeholder={values.length ? "Add another" : missing} disabled={disabled} value={text} maxLength={120}
               onChange={(event) => setText(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") add(text); }} />
+            {missing && !values.length && !text ? <Wanted /> : null}
             {disabled ? null : <span className="absolute inset-y-0 right-0.5 flex items-center"><PartSearch id={`list-${label}`} suggest={text} onPick={add} /></span>}
           </div>
         </Row>

@@ -48,7 +48,7 @@ export function EndParts({ document, view, harness, end, title = "Parts", saver 
     ) : null}>
       <div data-fields>
         {end.kind === "connector" ? <Fact label="Mates with"><span className="font-mono" title={board ?? undefined}>{board ?? "—"}</span></Fact> : null}
-        {cavities ? <Fact label="In 3D">{end.at ? SEATS[end.at.source] : "Not placed"}</Fact> : null}
+        {cavities && (shapes || !end.at) ? <Fact label="In 3D">{end.at ? SEATS[end.at.source] : "Not placed"}</Fact> : null}
         {cavities && shapes && end.at ? <Fact label="Shape">{shapes.get(end.id) ?? "Approximate"}</Fact> : null}
         {end.kind === "lead" ? null : <PartField label={cavities ? "Housing" : "Terminal"} missing={cavities ? "No housing" : "No terminal"} value={end.part} offered={end.proposedParts} disabled={!canEdit} onSave={(part) => set({ part })} />}
         {cavities ? <PartList label="Contacts" missing={end.pins.some((p) => p.wires.length && !p.contact) ? "No contacts" : undefined} offered={end.proposedContacts} values={end.contacts ?? []} disabled={!canEdit} onSave={(contacts) => set({ contacts: contacts.length ? contacts : null })} /> : null}

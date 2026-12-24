@@ -1,3 +1,4 @@
+import { useMemo, type ReactNode } from "react";
 import { CircleDashed, Waypoints, X } from "lucide-react";
 import { toast } from "sonner";
 
@@ -6,7 +7,9 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 
 import type { HarnessCad, TraceStart, ViewBundle, ViewCable, ViewEnd, ViewNode, ViewWire, WireEnd } from "../api";
-import { AddMenu, Between, Fact, Head, Item, NetName, Row, Section } from "../rail-parts";
+import { CrossSection, Face, Figure, Progress, Reading, Way } from "../rail-figures";
+import { faceOf, sectionOf } from "../rail-geometry";
+import { AddMenu, Fact, Head, Issues, Item, NetName, Row, Section } from "../rail-parts";
 import { cadProblem, shapedIn } from "./cad";
 import { EndParts } from "./end-parts";
 import { ChoiceField, ColourField, Coverings, NumberField, PartField, TextField, useAdded } from "./fields";
@@ -17,7 +20,7 @@ import { NetList } from "./net-list";
 import { PatchPanel } from "./patch-panel";
 import { PointPick } from "./point-pick";
 import { endsOf } from "./stretches";
-import { EndWires, SelectAll, WireThese, pinCount, wireLines } from "./wire-lines";
+import { EndWires, SelectAll, WireThese, wireLines } from "./wire-lines";
 import { WireSwatch } from "./wire-table";
 
 interface RailProps extends Wired {
@@ -71,8 +74,8 @@ function ManyPanel({ harness, selected, canEdit, onSelect, onApply, onDelete }: 
   const rest = selected.filter((id) => !bundles.some((b) => b.id === id));
   return (
     <>
-      <Head name={bundles.length === selected.length ? plural(bundles.length, "bundle") : `${selected.length} selected`} onDelete={canEdit ? () => onDelete(selected) : undefined} />
-      {bundles.length ? <Section><BundleLengths harness={harness} bundles={bundles} canEdit={canEdit} onSelect={(id) => onSelect([id])} onApply={onApply} /></Section> : null}
+      <Head type={bundles.length === selected.length ? "bundle" : "several"} name={bundles.length === selected.length ? plural(bundles.length, "bundle") : `${selected.length} selected`} of={{ word: "in", name: harness.name, onSelect: () => onSelect([]) }} onDelete={canEdit ? () => onDelete(selected) : undefined} />
+      {bundles.length ? <Section title="Lengths"><BundleLengths harness={harness} bundles={bundles} canEdit={canEdit} onSelect={(id) => onSelect([id])} onApply={onApply} /></Section> : null}
       {rest.length ? (
         <Section>
           {rest.map((id) => {
@@ -85,7 +88,7 @@ function ManyPanel({ harness, selected, canEdit, onSelect, onApply, onDelete }: 
   );
 }
 
-function WiresPanel({ harness, wires, canEdit, onSelect, onApply, onTrace, onDelete }: RailProps & { wires: ViewWire[] }) {
+function WiresPanel({ view, harness, wires, canEdit, onSelect, onApply, onTrace, onDelete }: RailProps & { wires: ViewWire[] }) {
   const [added, add] = useAdded();
   const ids = wires.map((w) => w.id);
   const set = (patch: object) => onApply([setItems(harness, "wires", ids, patch)]);
@@ -101,32 +104,46 @@ function WiresPanel({ harness, wires, canEdit, onSelect, onApply, onTrace, onDel
     const [here, there] = side === "a" ? [one!.a, one!.b] : [one!.b, one!.a];
     const pin = pinOf(harness, here);
     const own = pin && pinTitle(pin);
-    if (one!.core === "S" && endOf(harness, here.at)) return <ShieldEnd key={side} harness={harness} wire={one!} side={side} canEdit={canEdit} onApply={onApply} />;
-    return (
-      <div key={side}>
-        <PointPick label={side === "a" ? "From" : "To"} harness={harness} from={there} value={here} wires={[one!.id]} disabled={!canEdit} onMove={(to) => set({ [side]: to })} />
-        <Row label="">
-          <button type="button" className="min-w-0 pl-2.5 text-left hover:underline" onClick={() => onSelect([here.at])}>
-            {endOf(harness, here.at) ? endTitle(endOf(harness, here.at)!) : NODE_NAMES[nodeOf(harness, here.at)?.kind ?? "splice"]}
-            {own && own !== one!.signal ? <span className="block text-muted-foreground"><NetName>{own}</NetName></span> : null}
-          </button>
-        </Row>
-      </div>
-    );
+    const at = endOf(harness, here.at);
+    const node = nodeOf(harness, here.at);
+    const shield = one!.core === "S" && at;
+    return {
+      key: side, onSelect: () => onSelect([here.at]), name: at ? endTitle(at) : node ? `${node.designator} ${NODE_NAMES[node.kind]}` : designator(here.at),
+      detail: (
+        <>
+          {own && own !== one!.signal ? <span className="block"><NetName>{own}</NetName></span> : null}
+          <span className="mt-1 block max-w-52">
+            {shield ? <ShieldEnd harness={harness} wire={one!} side={side} canEdit={canEdit} onApply={onApply} />
+              : <PointPick bare label={side === "a" ? "From" : "To"} harness={harness} from={there} value={here} wires={[one!.id]} disabled={!canEdit} onMove={(to) => set({ [side]: to })} />}
+          </span>
+        </>
+      ),
+    };
   };
   return (
     <>
-      <Head name={one ? <h2 className="flex items-center gap-2 text-base font-semibold"><WireSwatch wire={one} />{one.designator}</h2> : plural(wires.length, "wire")} kind={one ? "Wire" : undefined}
-        detail={!net.mixed && net.value ? <NetName>{net.value}</NetName> : undefined}
+      <Head type={one ? "wire" : "several"} name={one ? one.designator : plural(wires.length, "wire")} of={{ word: "in", name: harness.name, onSelect: () => onSelect([]) }} note={!net.mixed && net.value ? net.value : undefined}
         action={start && one?.signal ? <Button size="xs" variant="outline" onClick={() => onTrace(start)}><Waypoints /> Trace</Button> : null} onDelete={canEdit ? () => onDelete(ids) : undefined} />
-      {one ? <Section>{point("a")}{point("b")}</Section> : null}
-      <Section title="Wire" action={canEdit ? <AddMenu label="Add to the wire" choices={Object.keys(EXTRA).filter((key) => !has(key) && (key !== "note" || one)).map((key) => ({ key, name: EXTRA[key] }))} onAdd={add} /> : null}>
+      {one ? (
+        <Figure>
+          <Way stops={[point("a"), point("b")]} legs={[{
+            look: one,
+            children: (
+              <>
+                {one.route.map((id) => <Button key={id} size="xs" variant="outline" className="font-mono" onClick={() => onSelect([id])}>{designator(id)}</Button>)}
+                {one.cutMm === null ? "No length" : `${mm(one.cutMm)} mm`}
+              </>
+            ),
+          }]} />
+        </Figure>
+      ) : null}
+      <Issues findings={view.findings} about={(item) => ids.some((id) => item === `${harness.id}/${id}`)} />
+      <Section title={one ? "Wire" : "All of them"} action={canEdit ? <AddMenu label="Add to the wire" choices={Object.keys(EXTRA).filter((key) => !has(key) && (key !== "note" || one)).map((key) => ({ key, name: EXTRA[key] }))} onAdd={add} /> : null}>
         <NumberField label="Gauge" unit="AWG" whole min={-3} max={50} missing="No gauge" value={field("awg").value} mixed={field("awg").mixed || (gauge.mixed && field("awg").value === undefined)} inherited={gauge.value?.toString()} disabled={!canEdit} onSave={(awg) => set({ awg })} />
         <ColourField label="Colour" {...field("color")} disabled={!canEdit} onSave={(color) => set({ color })} />
         {has("stripe") ? <ColourField label="Stripe" {...field("stripe")} disabled={!canEdit} onSave={(stripe) => set({ stripe })} /> : null}
         <PartField label="Part" {...field("part")} inherited={harness.defaults.part} disabled={!canEdit} onSave={(part) => set({ part })} />
         <NumberField label="Length" unit="mm" value={field("lengthMm").value} mixed={field("lengthMm").mixed || (cut.mixed && field("lengthMm").value === undefined)} missing="No length" inherited={cut.value === undefined ? undefined : mm(cut.value)} disabled={!canEdit} onSave={(lengthMm) => set({ lengthMm })} />
-        {one?.route.length ? <Fact label="Through">{one.route.map((id, i) => <span key={id}>{i ? ", " : ""}<button type="button" className="font-mono hover:underline" onClick={() => onSelect([id])}>{designator(id)}</button></span>)}</Fact> : null}
         {has("odMm") ? <NumberField label="Diameter" unit="mm" {...field("odMm")} inherited={one?.diameterMm ? mm(one.diameterMm) : undefined} disabled={!canEdit} onSave={(odMm) => set({ odMm })} /> : null}
         {has("markers") ? (
           <TextField label="Markers" value={field("markers").value?.join(", ")} mixed={field("markers").mixed} disabled={!canEdit}
@@ -149,7 +166,7 @@ function WiresPanel({ harness, wires, canEdit, onSelect, onApply, onTrace, onDel
         })}
       </Section>
       {one ? null : (
-        <Section title="Wires">
+        <Section title="Wires" count={wires.length}>
           {wires.map((w) => (
             <div key={w.id} className="group flex items-center gap-1">
               <div className="min-w-0 flex-1">
@@ -186,8 +203,9 @@ function PinPanel({ document, pins, missing, harness, end, number, canEdit, onSe
   const there = first && (first.a.at === end.id && first.a.cavity === number ? first.b : first.a);
   return (
     <>
-      <Head name={`${end.designator}-${pinText(number)}`} kind="Pin" detail={<button type="button" className="hover:underline" onClick={() => onSelect([end.id])}>{endTitle(end)}</button>}
+      <Head type="pin" name={`${end.designator}-${pinText(number)}`} of={{ word: "on", name: endTitle(end), onSelect: () => onSelect([end.id]) }}
         action={end.occ && end.conn && (unit || !unconnected(point.net)) ? <Button size="xs" variant="outline" onClick={() => onTrace({ at: end.occ!, conn: end.conn!, pin: number })}><Waypoints /> Trace</Button> : null} />
+      <EndFace harness={harness} end={end} missing={missing} picked={number} onPin={onPin} />
       <Section>
         <Row label={unit ? "Name" : "Net"}><span className="pl-2.5"><NetName>{unit || !unconnected(point.net) ? pinTitle(point) : ""}</NetName></span></Row>
         {point.reserved ? <Fact label="Reserved"><Badge variant="warning">Do not connect</Badge></Fact> : null}
@@ -228,9 +246,33 @@ function Cavity({ harness, end, number, what, inherited, canEdit, onApply }: Pic
   );
 }
 
+/** Said by the fields and the progress of the panel. */
+const SAID = ["harness.no-housing", "harness.no-contact", "harness.no-gauge", "harness.link-unwired"];
+
+/** A connector as its wires see it, where every contact's place is known, and how much of it is wired. */
+function EndFace({ harness, end, missing, picked, title, onPin }: Pick<RailProps, "harness" | "missing" | "onPin"> & { end: ViewEnd; picked?: string; title?: string }) {
+  if (!end.pins.length) return null;
+  const face = faceOf(end.at, end.pins.map((p) => p.number));
+  const wires = new Map(harness.wires.map((w) => [w.id, w]));
+  const asked = new Set(missing.flatMap((m) => [m.a, m.b].filter((e) => e.at === end.id).map((e) => e.cavity)));
+  if (picked !== undefined && !face) return null;
+  return (
+    <Figure className="space-y-2">
+      {title ? <div className="text-xs font-medium [overflow-wrap:anywhere]">{title}</div> : null}
+      {face ? (
+        <Face picked={picked} onPick={(number) => onPin({ at: end.id, cavity: number })} cavities={face.map((c) => {
+          const pin = end.pins.find((p) => p.number === c.number)!;
+          const wire = pin.wires.length ? wires.get(pin.wires[0]) ?? null : null;
+          return { ...c, title: [pinText(c.number), pinTitle(pin)].filter(Boolean).join(" "), look: wire, asked: asked.has(c.number) };
+        })} />
+      ) : null}
+      {picked === undefined ? <Progress rows={[{ label: "Pins wired", done: end.pins.filter((p) => p.wires.length).length, of: end.pins.length }]} /> : null}
+    </Figure>
+  );
+}
+
 function EndPanel(props: RailProps & { end: ViewEnd }) {
   const { document, view, harness, end, canEdit, onSelect, onApply, onDelete } = props;
-  const unused = end.pins.filter((p) => !p.wires.length).length;
   // A connector goes with the links that bring it; they stay on the Sheet.
   const brings = harness.links.filter((s) => endsOf(document, harness, s).includes(end));
   const takeOut = () => {
@@ -242,8 +284,10 @@ function EndPanel(props: RailProps & { end: ViewEnd }) {
   };
   return (
     <>
-      <Head name={end.designator} kind={endTitle(end)} detail={end.pins.length ? pinCount(end.pins.length, unused) : undefined}
+      <Head type={end.kind === "terminal" || end.kind === "lead" ? end.kind : "end"} name={end.designator} of={{ word: "in", name: harness.name, onSelect: () => onSelect([]) }}
         onDelete={canEdit && end.kind !== "connector" ? () => onDelete([end.id]) : undefined} onTakeOut={canEdit && end.kind === "connector" ? takeOut : undefined} />
+      <EndFace harness={harness} end={end} missing={props.missing} onPin={props.onPin} title={endTitle(end)} />
+      <Issues findings={view.findings} skip={SAID} about={(item) => item === `${harness.id}/${end.id}`} />
       {end.kind === "connector" && end.label === undefined ? null : (
         <Section><TextField label="Label" value={end.label} disabled={!canEdit} onSave={(label) => onApply([setItems(harness, "ends", [end.id], { label })])} /></Section>
       )}
@@ -253,7 +297,7 @@ function EndPanel(props: RailProps & { end: ViewEnd }) {
   );
 }
 
-function NodePanel({ harness, node, canEdit, onSelect, onApply, onDelete }: RailProps & { node: ViewNode }) {
+function NodePanel({ view, harness, node, canEdit, onSelect, onApply, onDelete }: RailProps & { node: ViewNode }) {
   const [added, add] = useAdded();
   const set = (patch: object) => onApply([setItems(harness, "nodes", [node.id], patch)]);
   const wires = harness.wires.filter((w) => w.a.at === node.id || w.b.at === node.id);
@@ -265,7 +309,7 @@ function NodePanel({ harness, node, canEdit, onSelect, onApply, onDelete }: Rail
   const near = (w: ViewWire) => (w.a.at === node.id ? w.a : w.b).cavity;
   return (
     <>
-      <Head name={node.designator} kind={NODE_NAMES[node.kind]} detail={!sides && !net.mixed && net.value ? <NetName>{net.value}</NetName> : undefined} onDelete={canEdit ? () => onDelete([node.id]) : undefined}
+      <Head type={node.kind} name={node.designator} of={{ word: "in", name: harness.name, onSelect: () => onSelect([]) }} note={!sides && !net.mixed && net.value ? net.value : undefined} onDelete={canEdit ? () => onDelete([node.id]) : undefined}
         action={canEdit && !labelled ? <AddMenu label="Add a label" choices={[{ key: "label", name: "Label" }]} onAdd={add} /> : null} />
       {node.kind === "branch" && !labelled ? null : (
         <Section>
@@ -274,10 +318,11 @@ function NodePanel({ harness, node, canEdit, onSelect, onApply, onDelete }: Rail
           {labelled ? <TextField label="Label" value={node.label} disabled={!canEdit} onSave={(label) => set({ label })} /> : null}
         </Section>
       )}
-      {bundles.length ? <Section title="Bundles"><BundleLengths harness={harness} bundles={bundles} from={node.id} canEdit={canEdit} onSelect={(id) => onSelect([id])} onApply={onApply} /></Section> : null}
+      <Issues findings={view.findings} about={(item) => item === `${harness.id}/${node.id}`} />
+      {bundles.length ? <Section title="Bundles" count={bundles.length}><BundleLengths harness={harness} bundles={bundles} from={node.id} canEdit={canEdit} onSelect={(id) => onSelect([id])} onApply={onApply} /></Section> : null}
       <Coverings kinds={COVERINGS} cut="Unknown" values={node.coverings ?? []} disabled={!canEdit} onSave={(coverings) => set({ coverings })} />
       {wires.length ? (
-        <Section title="Wires">
+        <Section title="Wires" count={wires.length}>
           {[...wires].sort((p, q) => (near(p) ?? "").localeCompare(near(q) ?? "")).map((w) => (
             <Item key={w.id} code={<span className="flex min-w-14 items-center gap-2">{near(w)?.toUpperCase()}<WireSwatch wire={w} />{w.designator}</span>} detail={<span className="font-mono">{far(w)}</span>} onClick={() => onSelect([w.id])} />
           ))}
@@ -287,34 +332,53 @@ function NodePanel({ harness, node, canEdit, onSelect, onApply, onDelete }: Rail
   );
 }
 
-function BundlePanel({ harness, bundle, cad, canEdit, onSelect, onApply, onDelete }: RailProps & { bundle: ViewBundle }) {
+/** What runs in a bundle, cable or twist. A click on a wire goes to it. */
+function CutThrough({ harness, wires, laid, covers, children, onSelect }: Pick<RailProps, "harness" | "onSelect"> & { wires: string[]; laid?: { id: string; x: number; y: number; d: number }[]; covers?: string[]; children: ReactNode }) {
+  const cut = useMemo(() => sectionOf(harness, wires, laid), [harness, wires, laid]);
+  const byId = new Map(harness.wires.map((w) => [w.id, w]));
+  if (!cut) return null;
+  return (
+    <Figure>
+      <CrossSection covers={covers} diameterMm={cut.diameterMm} onPick={(id) => onSelect([id])}
+        discs={cut.discs.map((d) => { const w = byId.get(d.id); return { ...d, title: w ? [w.designator, w.signal].filter(Boolean).join(" ") : "", look: { color: w?.color, stripe: w?.stripe } }; })}>{children}</CrossSection>
+    </Figure>
+  );
+}
+
+function BundlePanel({ view, harness, bundle, cad, canEdit, onSelect, onApply, onDelete }: RailProps & { bundle: ViewBundle }) {
   const set = (patch: object) => onApply([setItems(harness, "bundles", [bundle.id], patch)]);
   const routed = cad?.bundles.find((b) => b.bundle === bundle.id);
   const wires = harness.wires.filter((w) => bundle.wires.includes(w.id));
+  const at = (id: string) => <button type="button" className="font-mono hover:underline" onClick={() => onSelect([id])}>{designator(id)}</button>;
   return (
     <>
-      <Head name={bundle.designator} kind={<Between>{`${designator(bundle.a)} – ${designator(bundle.b)}`}</Between>} onDelete={canEdit ? () => onDelete([bundle.id]) : undefined} />
-      <Section>
+      <Head type="bundle" name={bundle.label ? `${bundle.designator} ${bundle.label}` : bundle.designator} of={{ word: "in", name: harness.name, onSelect: () => onSelect([]) }}
+        note={<>{at(bundle.a)} – {at(bundle.b)}</>} onDelete={canEdit ? () => onDelete([bundle.id]) : undefined} />
+      <CutThrough harness={harness} wires={bundle.wires} laid={bundle.run?.section} covers={(bundle.coverings ?? []).map((c) => c.kind)} onSelect={onSelect}>
+        <Reading label="Wires">{wires.length}</Reading>
+        {bundle.diameterMm === null ? null : <Reading label="Diameter">{mm(bundle.diameterMm)} mm</Reading>}
+        {bundle.minBendMm === null ? null : <Reading label="Min. bend">{mm(bundle.minBendMm)} mm</Reading>}
+      </CutThrough>
+      <Issues findings={view.findings} about={(item) => item === `${harness.id}/${bundle.id}`} />
+      <Section title="Bundle">
         {canEdit || bundle.label ? <TextField label="Name" value={bundle.label} disabled={!canEdit} onSave={(label) => set({ label })} /> : null}
         <NumberField label="Length" unit="mm" missing="No length" value={bundle.lengthMm} disabled={!canEdit} onSave={(lengthMm) => set({ lengthMm })} />
-        {bundle.measured ? <Fact label="From">{bundle.measured.design}</Fact> : null}
-        <Fact label="In 3D">{bundle.run ? (bundle.run.source === "cad" ? "As in CAD" : "Not routed") : "Not placed"}</Fact>
+        {bundle.measured ? <Fact label="Measured in">{bundle.measured.design}</Fact> : null}
+        <Fact label="Path in 3D">{bundle.run ? (bundle.run.source === "cad" ? "From CAD" : "Estimated") : "Not placed"}</Fact>
         {routed && routed.state !== "same" ? (
           <Row label="In CAD">
             <span className="min-w-0 flex-1 pl-2.5">{routed.lengthMm === null ? cadProblem(routed) : `${mm(routed.lengthMm)} mm`}</span>
             {canEdit && routed.lengthMm !== null ? <Button size="xs" variant="outline" onClick={() => set(shapedIn(cad!, routed))}>Use</Button> : null}
           </Row>
         ) : null}
-        {bundle.diameterMm !== null ? <Fact label="Diameter">{`${mm(bundle.diameterMm)} mm`}</Fact> : null}
-        {bundle.minBendMm !== null ? <Fact label="Min. bend">{`${mm(bundle.minBendMm)} mm`}</Fact> : null}
       </Section>
       <Coverings kinds={COVERINGS} cut={bundle.lengthMm === undefined ? "Unknown" : mm(bundle.lengthMm)} values={bundle.coverings ?? []} disabled={!canEdit} onSave={(coverings) => set({ coverings })} />
-      {wires.length ? <Section title="Wires" action={<SelectAll wires={wires} onSelect={onSelect} />}><NetList single label="Wires" lines={wireLines(wires)} onPick={onSelect} /></Section> : null}
+      {wires.length ? <Section title="Wires" count={wires.length} action={<SelectAll wires={wires} onSelect={onSelect} />}><NetList label="Wires" lines={wireLines(wires)} onPick={onSelect} /></Section> : null}
     </>
   );
 }
 
-function CablePanel({ harness, cable, canEdit, onSelect, onApply, onDelete }: RailProps & { cable: ViewCable }) {
+function CablePanel({ view, harness, cable, canEdit, onSelect, onApply, onDelete }: RailProps & { cable: ViewCable }) {
   const [added, add] = useAdded();
   const isCable = cable.kind === "cable";
   const set = (patch: object) => onApply([setItems(harness, "cables", [cable.id], patch)]);
@@ -332,7 +396,12 @@ function CablePanel({ harness, cable, canEdit, onSelect, onApply, onDelete }: Ra
   const lands = first && endOf(harness, first.a.at) && endOf(harness, first.b.at);
   return (
     <>
-      <Head name={cable.designator} kind={isCable ? "Cable" : "Twisted"} detail={cable.cutMm === null ? undefined : `${mm(cable.cutMm)} mm`} onDelete={canEdit ? () => onDelete([cable.id]) : undefined} />
+      <Head type={cable.kind} name={cable.designator} of={{ word: "in", name: harness.name, onSelect: () => onSelect([]) }} onDelete={canEdit ? () => onDelete([cable.id]) : undefined} />
+      <CutThrough harness={harness} wires={cable.wires} covers={cable.shielded ? ["braid"] : undefined} onSelect={onSelect}>
+        <Reading label={isCable ? "Cores" : "Wires"}>{cores.filter((w) => w.core !== "S").length}</Reading>
+        {cable.cutMm === null ? null : <Reading label="Length">{mm(cable.cutMm)} mm</Reading>}
+      </CutThrough>
+      <Issues findings={view.findings} about={(item) => item === `${harness.id}/${cable.id}`} />
       {isCable ? (
         <Section title="Cable" action={canEdit ? <AddMenu label="Add to the cable" choices={[...(cable.odMm === undefined && !added("odMm") ? [{ key: "odMm", name: "Diameter" }] : []), ...(cable.label === undefined && !added("label") ? [{ key: "label", name: "Label" }] : [])]} onAdd={add} /> : null}>
           <PartField label="Part" missing="No part" value={cable.part} disabled={!canEdit} onSave={(part) => set({ part })} />

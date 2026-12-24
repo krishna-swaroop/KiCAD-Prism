@@ -182,7 +182,7 @@ export function SystemPage({ user }: { user: User | null }) {
     copy.apply(ops);
     select(null);
   };
-  const pickItems = (ids: string[]) => { select(railed && ids.length ? `${railed.id}/${ids.join(",")}` : null); };
+  const pickItems = (ids: string[]) => { setPinned(null); select(railed && ids.length ? `${railed.id}/${ids.join(",")}` : null); };
   const pickPin = (point: WireEnd | null) => {
     if (!railed || !point) { select(null); return; }
     const id = `${railed.id}/${point.at}`;
@@ -418,7 +418,7 @@ export function SystemPage({ user }: { user: User | null }) {
                 onTrace={(start) => follow({ start, through: [] })} onDelete={removeItems} onOpenLink={(id) => openAll(id)} onOpenHarness={openHarness}
                 onDeleteHarness={() => { copy.apply([{ op: "remove-harness", id: railed.id }]); openAll(); }} />
             ) : inAll && model ? (
-              <SystemWiringRail document={document} view={view} model={model} pins={pins} selected={pickedAll} canEdit={canEdit} onSelect={(ids) => select(ids.join(",") || null)} onApply={applyInAll}
+              <SystemWiringRail system={record.name} document={document} view={view} model={model} pins={pins} selected={pickedAll} canEdit={canEdit} onSelect={(ids) => select(ids.join(",") || null)} onApply={applyInAll}
                 onDelete={removeInAll} onTrace={(start) => follow({ start, through: [] })} onOpen={openHarness} onSheet={(id) => closeHarness(id)} />
             ) : body ? (
               <BodyPanel body={body} document={document} item={sceneItem} canEdit={canEdit} onApply={copy.apply} onDelete={() => remove([body.id])} />

@@ -61,9 +61,9 @@ export function EndWires({ document, pins, harness, end, wires, missing, canEdit
   if (!lines.length) return null;
   const made = new Set(own.map((w) => w.id));
   return (
-    <Section title={title} action={<SelectAll wires={own} onSelect={onPick} />}>
+    <Section title={title} count={own.length} action={<SelectAll wires={own} onSelect={onPick} />}>
       <NetList label="Wires" lines={lines} onPick={(ids) => { const some = ids.filter((id) => made.has(id)); if (some.length) onPick(some); }}
-        action={(some) => (canEdit && !some[0].wire ? <WireThese document={document} pins={pins} harness={harness} wanted={some.map((l) => missing.find((m) => m.id === l.id)!)} onApply={onApply} /> : null)} />
+        action={(some) => { const open = some.filter((l) => !l.wire); return canEdit && open.length ? <WireThese document={document} pins={pins} harness={harness} wanted={open.map((l) => missing.find((m) => m.id === l.id)!)} onApply={onApply} /> : null; }} />
     </Section>
   );
 }

@@ -123,7 +123,7 @@ export function DeviceConnectors({ component, canMutate, draft, onDraft, onSaved
         </Section>
         {current ? (
           <div key={current.name}>
-            <Head name={current.name} kind="Connector" onDelete={canMutate ? () => { put(connectors.filter((_, i) => i !== at)); setPicked(null); } : undefined} />
+            <Head type="connector" name={current.name} onDelete={canMutate ? () => { put(connectors.filter((_, i) => i !== at)); setPicked(null); } : undefined} />
             <Section title="On the device">
               <div data-fields>
                 <TextField label="Name" mono value={current.name} disabled={!canMutate} onSave={rename} />

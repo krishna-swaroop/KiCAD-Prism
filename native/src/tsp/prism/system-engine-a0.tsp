@@ -1076,7 +1076,7 @@ model SystemSeat {
   /** What says so. */
   source: SystemSeatSource;
 
-  /** Where each wired contact comes to the mating face, mm; absent when not known. Keys: pin numbers. Order: x, y, z. */
+  /** Where each contact comes to the mating face, mm; absent when not known. Keys: pin numbers. Order: x, y, z. */
   pins?: Record<float64[]>;
 
   /** The mating part on it, for the end of a harness. */

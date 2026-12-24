@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { connectionName, type SystemDocument, type TraceSegment } from "./api";
-import { boardUrl, findingTrace, isWire, itemName, readTraceParams, sheetTrace, tracedWires, traceTree, wireStart, withTrace } from "./trace";
+import { boardUrl, findingTrace, isWire, itemName, readTraceParams, sheetTrace, tracedWires, wireStart, withTrace } from "./trace";
 
 const via = (id: string, path = "") => ({ id, kind: "mate" as const, path, harness: null });
 const pin = (conn: string, number: string, to: [number, string, string, ReturnType<typeof via>][] = []) => ({
@@ -33,11 +33,6 @@ describe("sheetTrace", () => {
     expect([...lit.ids].sort()).toEqual(["m1", "p"]);
     expect([...lit.pins]).toEqual(["p/PORT/9"]);
   });
-});
-
-it("lists each board under the one it was reached from", () => {
-  const order = traceTree([segment("a", []), segment("b", [], 0), segment("c", [], 0), segment("d", [], 1)]);
-  expect(order.map((o) => `${o.segment.at}${o.depth}`)).toEqual(["a0", "b1", "d2", "c1"]);
 });
 
 it("keeps a trace in the URL beside the rest of the page's state", () => {

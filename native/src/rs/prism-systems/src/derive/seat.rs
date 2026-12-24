@@ -12,7 +12,7 @@ use crate::harness::HarnessEnd;
 use crate::out::{BodyPose, Housing, Seat, SeatSource};
 use crate::patch::Half;
 use crate::pose::{Pose, Vec3, cross};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Seats in the system's frame.
 pub(super) struct Seats<'a> {
@@ -282,12 +282,11 @@ fn dot(a: Vec3, b: Vec3) -> f64 {
 }
 
 impl Seat {
-    /// With the contacts that have a wire, which are all a harness needs.
+    /// With the contacts of the pins its reader is shown, and no others.
     pub(super) fn of(mut self, pins: &[EndPin]) -> Self {
-        self.pins.retain(|number, _| {
-            pins.iter()
-                .any(|p| p.number == *number && !p.wires.is_empty())
-        });
+        let shown: HashSet<&str> = pins.iter().map(|p| p.number.as_str()).collect();
+        self.pins
+            .retain(|number, _| shown.contains(number.as_str()));
         self
     }
 }

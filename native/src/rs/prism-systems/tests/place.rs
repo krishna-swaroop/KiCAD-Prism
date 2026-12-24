@@ -354,6 +354,9 @@ fn a_harness_end_has_a_connector_round_all_its_contacts() {
     near(&body["key"], &[0.0, -1.0, 0.0]);
     near(&body["sizeMm"], &[9.8, 6.8, 10.0]);
     near(&found[1]["housing"]["key"], &[0.0, -1.0, 0.0]);
+    // Every contact has its place, with a wire or without.
+    let placed = found[0]["pins"].as_object().expect("contacts").len();
+    assert_eq!(placed, 4);
 }
 
 #[test]

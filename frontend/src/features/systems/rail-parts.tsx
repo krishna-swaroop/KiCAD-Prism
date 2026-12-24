@@ -1,18 +1,24 @@
-/** The rows and sections the selection rails are made of: one column of labels, one of values. */
+/** What the side panel is made of. Each panel opens with a `Head` that says what is shown and what it is part of, then draws
+ *  it (`rail-figures.tsx`), then says what is wrong, what it joins, what can be set and what is in it. */
 import { Fragment, useState, type ReactNode } from "react";
-import { Check, Plus, Trash2, X } from "lucide-react";
+import {
+  ArrowRightFromLine, Box, Boxes, Cable, Check, ChevronRight, CircleAlert, CircleDot, CircuitBoard, Component, Cpu, FileBox, GitFork, Group, Layers, Link2, Merge, Network, Plug, Plus, Spline, Trash2,
+  TriangleAlert, Unplug, X, type LucideIcon,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
-export function Section({ title, action, children }: { title?: ReactNode; /** Sits at the right of the title. */ action?: ReactNode; children?: ReactNode }) {
+import type { ViewFinding } from "./api";
+
+export function Section({ title, count, action, children }: { title?: ReactNode; /** How many are in it. */ count?: number; /** Sits at the right of the title. */ action?: ReactNode; children?: ReactNode }) {
   return (
     <section className="space-y-1 border-b px-4 py-3 last:border-b-0">
       {title ? (
         <div className="flex min-h-7 items-center justify-between gap-2">
-          <h3 className="text-xs font-semibold">{title}</h3>
+          <h3 className="flex min-w-0 items-baseline gap-1.5 text-xs font-semibold"><span className="truncate">{title}</span>{count === undefined ? null : <span className="font-normal tabular-nums text-muted-foreground">{count}</span>}</h3>
           {action}
         </div>
       ) : null}
@@ -21,26 +27,92 @@ export function Section({ title, action, children }: { title?: ReactNode; /** Si
   );
 }
 
-/** What is selected: its name, what it is, and what can be done with it. */
-export function Head({ name, kind, detail, action, onDelete, deleteLabel = "Delete", onTakeOut }: {
-  name: ReactNode; kind?: ReactNode; detail?: ReactNode; action?: ReactNode; /** Absent when it cannot be deleted. */ onDelete?: () => void; deleteLabel?: string;
-  /** Takes it out of its harness; it stays in the system. */ onTakeOut?: () => void;
-}) {
+/** A section that stays shut until it is asked for. */
+export function Folded({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
   return (
-    <header className="border-b px-4 py-3">
-      <div className="flex min-h-8 items-center gap-2">
-        <div className="flex min-w-0 flex-1 items-baseline gap-2">
-          {typeof name === "string" ? <h2 className="truncate text-base font-semibold">{name}</h2> : name}
-          {kind ? <span className="shrink-0 text-xs text-muted-foreground">{kind}</span> : null}
+    <section className="border-b px-4 py-1.5 last:border-b-0">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="-mx-2 flex h-8 w-[calc(100%+1rem)] items-center gap-1.5 rounded px-2 text-left text-xs font-semibold hover:bg-accent">
+        {title}{count === undefined ? null : <span className="font-normal tabular-nums text-muted-foreground">{count}</span>}
+        <ChevronRight aria-hidden className={cn("ml-auto size-3.5 text-muted-foreground transition-transform", open && "rotate-90")} />
+      </button>
+      {open ? <div className="space-y-1 pb-1.5 pt-1">{children}</div> : null}
+    </section>
+  );
+}
+
+const TINT = { board: "bg-kind-board/10 text-kind-board", module: "bg-kind-module/10 text-kind-module", subsystem: "bg-kind-subsystem/10 text-kind-subsystem", harness: "bg-kind-harness/10 text-kind-harness", link: "bg-kind-link/10 text-kind-link", plain: "bg-muted text-foreground" };
+/** Everything the panel can show: what people call it, its icon and the colour of its sort. */
+const TYPES = {
+  system: ["System", Boxes, "subsystem"], board: ["Board", CircuitBoard, "board"], device: ["Device", Cpu, "module"], package: ["Package", Box, "subsystem"],
+  connector: ["Connector", Plug, "plain"], pin: ["Pin", CircleDot, "plain"], subport: ["Sub-port", Plug, "plain"], export: ["Export", ArrowRightFromLine, "plain"],
+  mate: ["Mate", Unplug, "link"], link: ["Link", Link2, "link"], suggestion: ["Suggested mate", Unplug, "link"], net: ["Net", Network, "link"],
+  harness: ["Harness", Cable, "harness"], harnesses: ["Wiring", Cable, "harness"], patch: ["Patch connector", Unplug, "harness"], end: ["Connector", Plug, "harness"], terminal: ["Terminal", Plug, "harness"], lead: ["Flying lead", Plug, "harness"], wire: ["Wire", Spline, "harness"],
+  cable: ["Cable", Cable, "harness"], twist: ["Twisted wires", Spline, "harness"], bundle: ["Bundle", Spline, "harness"], branch: ["Branch", GitFork, "harness"], splice: ["Splice", Merge, "harness"],
+  resistor: ["Resistor", Component, "harness"], diode: ["Diode", Component, "harness"], section: ["Section", Group, "plain"], model: ["Model", FileBox, "plain"], several: ["Selection", Layers, "plain"],
+} satisfies Record<string, [string, LucideIcon, keyof typeof TINT]>;
+export type PanelType = keyof typeof TYPES;
+
+/** The icon of a sort of thing, small, at the start of a line. */
+export function TypeIcon({ type }: { type: PanelType }) {
+  const [, Icon, tint] = TYPES[type];
+  return <Icon aria-hidden className={cn("size-3.5 shrink-0", TINT[tint].split(" ")[1])} />;
+}
+
+/** What the panel shows: its name, what sort of thing it is, what it is part of, and what can be done with it. */
+export function Head({ type, name, of, mark, note, action, onDelete, deleteLabel = "Delete", onTakeOut }: {
+  type: PanelType; name: ReactNode; /** What it is part of, after `in` or `on`. */ of?: { word: "in" | "on"; name: ReactNode; onSelect?: () => void }; /** In place of the icon. */ mark?: ReactNode; /** After what it is. */ note?: ReactNode;
+  action?: ReactNode; /** Absent when it cannot be deleted. */ onDelete?: () => void; deleteLabel?: string; /** Takes it out of its harness; it stays in the system. */ onTakeOut?: () => void;
+}) {
+  const [word, Icon, tint] = TYPES[type];
+  return (
+    <header className="sticky top-0 z-10 flex items-center gap-3 border-b bg-card px-4 py-3">
+      <span aria-hidden className={cn("flex size-9 shrink-0 items-center justify-center rounded-md", TINT[tint])}>{mark ?? <Icon className="size-[18px]" />}</span>
+      <div className="min-w-0 flex-1">
+        {typeof name === "string" ? <h2 className="truncate text-sm font-semibold leading-5" title={name}>{name}</h2> : name}
+        <div className="truncate text-xs leading-4 text-muted-foreground">
+          {word}{of ? <>{` ${of.word} `}{of.onSelect ? <button type="button" className="text-foreground hover:underline" onClick={of.onSelect}>{of.name}</button> : <span className="text-foreground">{of.name}</span>}</> : null}{note ? <> · {note}</> : null}
         </div>
+      </div>
+      <div className="-mr-1.5 flex shrink-0 items-center gap-0.5">
         {action}
         {onDelete ? (
-          <Button size="icon-sm" variant="ghost" className="-mr-1.5 text-muted-foreground hover:text-destructive" title={deleteLabel} aria-label={deleteLabel} onClick={onDelete}><Trash2 /></Button>
+          <Button size="icon-sm" variant="ghost" className="text-muted-foreground hover:text-destructive" title={deleteLabel} aria-label={deleteLabel} onClick={onDelete}><Trash2 /></Button>
         ) : null}
-        {onTakeOut ? <Button size="icon-sm" variant="ghost" className="-mr-1.5 text-muted-foreground" title="Take out of harness" aria-label="Take out of harness" onClick={onTakeOut}><X /></Button> : null}
+        {onTakeOut ? <Button size="icon-sm" variant="ghost" className="text-muted-foreground" title="Take out of harness" aria-label="Take out of harness" onClick={onTakeOut}><X /></Button> : null}
       </div>
-      {detail ? <div className="text-xs text-muted-foreground">{detail}</div> : null}
     </header>
+  );
+}
+
+/** A finding beside what it is about, which need not be named again. */
+export function shortly({ code, message }: Pick<ViewFinding, "code" | "message">): string {
+  if (code === "conn.part-unresolved") return message.replace(/( is not in the catalog): .*$/, "$1");
+  const text = code.startsWith("harness.") ? message.slice(message.indexOf(": ") + 1).trim() : message;
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** What is wrong with what is shown, the worst first. Notes stay in the list at the bottom of the page. */
+export function Issues({ findings, about, skip = [] }: { findings: readonly ViewFinding[]; /** Whether a finding's item is what the panel shows. */ about: (item: string) => boolean; /** Codes the panel says in another way. */ skip?: string[] }) {
+  const [all, setAll] = useState(false);
+  const own = findings.filter((f) => f.severity !== "info" && !f.accepted && !skip.includes(f.code) && f.items.some(about)).sort((a, b) => Number(b.severity === "error") - Number(a.severity === "error"));
+  if (!own.length) return null;
+  const shown = all || own.length === 3 ? own : own.slice(0, 2);
+  return (
+    <section aria-label="Problems here" className="border-b px-4 py-2.5">
+      <ul className="space-y-1.5 text-xs">
+        {shown.map((f) => {
+          const Icon = f.severity === "error" ? CircleAlert : TriangleAlert;
+          return (
+            <li key={f.key} className="flex gap-2 leading-4">
+              <Icon aria-label={f.severity} className={cn("mt-px size-3.5 shrink-0", f.severity === "error" ? "text-destructive" : "text-warning-text")} />
+              <span className="min-w-0 [overflow-wrap:anywhere]" title={f.message}>{shortly(f)}</span>
+            </li>
+          );
+        })}
+      </ul>
+      {shown.length < own.length ? <Button size="xs" variant="ghost" className="-ml-1 mt-1 text-muted-foreground" onClick={() => setAll(true)}>{`${own.length - shown.length} more`}</Button> : null}
+    </section>
   );
 }
 
@@ -60,9 +132,10 @@ export function Fact({ label, children }: { label: string; children: ReactNode }
 }
 
 /** One line that selects something. */
-export function Item({ code, children, detail, wrap, onClick }: { /** Its designator. */ code?: ReactNode; /** Takes a second line rather than cut the text. */ wrap?: boolean; children?: ReactNode; detail?: ReactNode; onClick: () => void }) {
+export function Item({ type, code, children, detail, wrap, onClick }: { /** What sort of thing it is, where a list mixes them. */ type?: PanelType; /** Its designator. */ code?: ReactNode; /** Takes a second line rather than cut the text. */ wrap?: boolean; children?: ReactNode; detail?: ReactNode; onClick: () => void }) {
   return (
     <button type="button" onClick={onClick} className="-mx-2 flex min-h-7 w-[calc(100%+1rem)] items-center gap-2 rounded px-2 text-left text-xs hover:bg-accent">
+      {type ? <TypeIcon type={type} /> : null}
       {code ? <span className="min-w-9 shrink-0 font-mono font-medium">{code}</span> : null}
       <span className={cn("min-w-0 flex-1", wrap ? "py-1 leading-tight" : "truncate", code && "text-muted-foreground")}>{children}</span>
       {detail === undefined || detail === null ? null : <span className="max-w-[45%] shrink-0 truncate text-muted-foreground">{detail}</span>}
@@ -108,7 +181,7 @@ export function Title({ name, canEdit, label, onRename }: { name: string; canEdi
   };
   return (
     <Input aria-label={label} value={draft ?? name} disabled={!canEdit} maxLength={120} onChange={(event) => setDraft(event.target.value)} onBlur={save}
-      className="-ml-2 h-8 border-transparent bg-transparent px-2 text-base font-semibold shadow-none hover:border-input focus-visible:border-input disabled:opacity-100 dark:bg-transparent"
+      className="-ml-2 block h-5 rounded border-transparent bg-transparent px-2 py-0 text-sm font-semibold leading-5 shadow-none hover:border-input focus-visible:border-input disabled:opacity-100 dark:bg-transparent"
       onKeyDown={(event) => {
         if (event.key === "Enter") event.currentTarget.blur();
         if (event.key === "Escape") setDraft(null);
