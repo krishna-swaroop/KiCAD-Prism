@@ -5,6 +5,7 @@ import {
   KHRMeshQuantization,
 } from "@gltf-transform/extensions";
 import { MeshoptDecoder } from "meshoptimizer";
+import { plainGlb } from "./plain-glb.js";
 
 const io = new WebIO()
   .registerExtensions([EXTMeshFeatures, EXTMeshoptCompression, KHRMeshQuantization])
@@ -206,14 +207,18 @@ function readScalarUint32(accessor, count, out) {
   for (let i = 0; i < count; i += 1) out[i] = Number(accessor.getScalar(i) || 0);
 }
 
+async function readAnyGlb(bytes) {
+  await MeshoptDecoder.ready;
+  return io.readBinary(bytes);
+}
+
 /**
  * Parse component GLB bytes into deduplicated models + placements.
  * Separated from fetching so it can run inside a Web Worker off the main thread.
  */
 export async function parseGltfModelsBytes(bytesInput, options = {}) {
-  await MeshoptDecoder.ready;
   const bytes = bytesInput instanceof Uint8Array ? bytesInput : new Uint8Array(bytesInput);
-  const document = await io.readBinary(bytes);
+  const document = plainGlb(bytes) || await readAnyGlb(bytes);
   const componentFeatures = options.componentFeatures || new Map();
   const componentNodeCounts = new Map();
   const models = new Map();

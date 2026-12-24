@@ -31,6 +31,23 @@ export function componentDraws(models, minInstances = MIN_INSTANCES) {
   return { instanced, baked: mergePrimitivesByMaterial(baked) };
 }
 
+/** Each part's box over its placed faces, for the board to frame it by. */
+export function featureBounds(models) {
+  const boxes = new Map();
+  for (const { placements } of models) {
+    for (const { designator, bounds } of placements) {
+      if (!designator || !bounds) continue;
+      const box = boxes.get(designator);
+      if (!box) boxes.set(designator, [...bounds]);
+      else for (let axis = 0; axis < 3; axis += 1) {
+        box[axis] = Math.min(box[axis], bounds[axis]);
+        box[axis + 3] = Math.max(box[axis + 3], bounds[axis + 3]);
+      }
+    }
+  }
+  return [...boxes];
+}
+
 /** A model at one placement, in the board frame, as the flattening loader produced it. */
 export function bake(primitive, placement) {
   const { rows, featureId, bounds } = placement;

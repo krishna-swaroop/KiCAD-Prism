@@ -1,5 +1,5 @@
 import { parseGltfModelsBytes } from "./gltf-loader.js";
-import { componentDraws } from "./component-models.js";
+import { componentDraws, featureBounds } from "./component-models.js";
 
 function collectBuffers(draws) {
   const seen = new Set();
@@ -37,19 +37,11 @@ self.onmessage = async ({ data }) => {
       defaultFeatureId,
     });
     const draws = componentDraws(loaded.models);
-    const featureBounds = [];
-    for (const model of loaded.models) {
-      for (const placement of model.placements) {
-        if (placement.designator && placement.bounds) {
-          featureBounds.push([placement.designator, placement.bounds]);
-        }
-      }
-    }
     const payload = {
       id,
       byteLength: loaded.byteLength,
       draws,
-      featureBounds,
+      featureBounds: featureBounds(loaded.models),
       componentNodeCounts: [...loaded.componentNodeCounts.entries()],
     };
     const transfer = collectBuffers(draws);
