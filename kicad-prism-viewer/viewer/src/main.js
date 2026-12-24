@@ -843,7 +843,18 @@ async function openAnalyticSource(b, token, performanceTimings) {
   const drawn = system && systemBoards().find((other) => other !== b && other.bundleUrl === b.bundleUrl && other.analytic);
   if (drawn) {
     const { pack, stackup } = drawn.analytic;
-    b.analyticSource = { bytes: null, pack: pack.again(), stackup, pool: null, globalPool: null, packKey: "", ensureBytes: null, cachedClip: drawn.analytic.clipMask || null, attaching: false, copyOf: drawn.analytic };
+    b.analyticSource = {
+      bytes: null,
+      pack: pack.again(),
+      stackup,
+      pool: null,
+      globalPool: GlobalLowerPool.shared(),
+      packKey: b.semanticGeometry?.cache_key || "",
+      ensureBytes: null,
+      cachedClip: drawn.analytic.clipMask || null,
+      attaching: false,
+      copyOf: drawn.analytic,
+    };
     b.scene.manifest = analyticSceneManifest(pack.header, stackup);
     return true;
   }

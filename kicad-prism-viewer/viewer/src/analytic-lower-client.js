@@ -492,19 +492,31 @@ export class GlobalLowerPool {
     const member = needAll
       ? this.pickMember(live, null)
       : this.pickMember(live, packKey);
+    const key = packKey || "default";
     const highPriority = type === "binding" || type === "barrels" || type === "netIndices";
     this.inFlight += 1;
     try {
       return await this.runOn(member, async () => {
-        if (!needAll) {
-          const hdr = await this.ensureOpen(member, packKey, bytes, wasmUrl);
-          if (!hdr) throw new Error("could not open pack in global worker");
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          if (!needAll) {
+            const hdr = await this.ensureOpen(member, key, bytes, wasmUrl);
+            if (!hdr) throw new Error("could not open pack in global worker");
+          }
+          try {
+            return await new Promise((resolve, reject) => {
+              const id = this.nextId++;
+              member.pending.set(id, (data) => (data.error ? reject(new Error(data.error)) : resolve(data)));
+              member.worker.postMessage({ type, id, ...(!needAll ? { packKey: key } : {}), ...payload }, transfer);
+            });
+          } catch (error) {
+            if (!needAll && attempt === 0 && bytes && error?.message === "no pack is open") {
+              member.openPacks.delete(key);
+              continue;
+            }
+            throw error;
+          }
         }
-        return new Promise((resolve, reject) => {
-          const id = this.nextId++;
-          member.pending.set(id, (data) => (data.error ? reject(new Error(data.error)) : resolve(data)));
-          member.worker.postMessage({ type, id, ...(!needAll ? { packKey: packKey || "default" } : {}), ...payload }, transfer);
-        });
+        throw new Error("no pack is open");
       }, { highPriority });
     } finally {
       this.inFlight -= 1;
@@ -516,30 +528,39 @@ export class GlobalLowerPool {
     if (!keys.length) return new Map();
     const live = this.ensureWorkers(Math.min(this.maxWorkers, keys.length), wasmUrl);
     if (!live.length) return null;
-    const sticky = live.find((m) => m.openPacks.has(packKey || "default"));
+    const key = packKey || "default";
+    const sticky = live.find((m) => m.openPacks.has(key));
     // Keep a board's slices on its already-open worker when other workers are busy, avoiding pack thrash.
     const workers = sticky && live.some((m) => m !== sticky && m.depth > 0) ? [sticky] : live;
     const groups = shareSlices(keys, weights, workers.length);
-    const key = packKey || "default";
     this.inFlight += 1;
     try {
       const results = await Promise.all(groups.map((group, index) => {
         const member = workers[index % workers.length];
         return this.runOn(member, async () => {
-          const hdr = await this.ensureOpen(member, key, bytes, wasmUrl);
-          if (!hdr || !member.alive) return null;
-          return new Promise((resolve) => {
-            const id = this.nextId++;
-            if (store) {
-              store.writes.push(new Promise((done) => member.pending.set(-id, (data) => {
-                for (const [k, size] of data.stored || []) store.adopt(k, size);
-                done();
-              })));
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            const hdr = await this.ensureOpen(member, key, bytes, wasmUrl);
+            if (!hdr || !member.alive) return null;
+            const reply = await new Promise((resolve) => {
+              const id = this.nextId++;
+              if (store) {
+                store.writes.push(new Promise((done) => member.pending.set(-id, (data) => {
+                  for (const [k, size] of data.stored || []) store.adopt(k, size);
+                  done();
+                })));
+              }
+              member.pending.set(id, (data) => resolve(data));
+              const groupEdges = edgeKeys ? group.filter((k) => edgeKeys.has(k)) : undefined;
+              member.worker.postMessage({ type: "lower", id, packKey: key, keys: group, toleranceNm, store: store?.identity ?? null, ...(groupEdges ? { edgeKeys: groupEdges } : {}) });
+            });
+            if (!reply.error) return new Map(Object.entries(reply.lowered));
+            if (attempt === 0 && bytes && reply.error === "no pack is open") {
+              member.openPacks.delete(key);
+              continue;
             }
-            member.pending.set(id, (data) => resolve(data.error ? null : new Map(Object.entries(data.lowered))));
-            const groupEdges = edgeKeys ? group.filter((k) => edgeKeys.has(k)) : undefined;
-            member.worker.postMessage({ type: "lower", id, packKey: key, keys: group, toleranceNm, store: store?.identity ?? null, ...(groupEdges ? { edgeKeys: groupEdges } : {}) });
-          });
+            return null;
+          }
+          return null;
         });
       }));
       if (results.every((r) => r === null)) return null;
