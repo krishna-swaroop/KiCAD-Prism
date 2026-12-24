@@ -311,6 +311,25 @@ model SystemBoardSource {
   occurrences?: Prism.Contracts.OccurrencesA0.OccurrencesA0;
 }
 
+/** Where one thing in a system revision sits. */
+model SystemRevisionPlace {
+  /** Its origin, mm. Order: x, y, z. */
+  @minItems(3)
+  @maxItems(3)
+  translationMm: float64[];
+
+  /** Its unit quaternion. Order: x, y, z, w. */
+  @minItems(4)
+  @maxItems(4)
+  rotation: float64[];
+
+  /** The box round it in its own frame; absent when its size is not known or not the caller's to see. */
+  boundsMm?: SystemBounds;
+
+  /** Its name when it is a board the caller may see. */
+  board?: string;
+}
+
 /** A system revision as a nesting system reads it. */
 model SystemRevision {
   /** Its frozen exports, the package's ports, in the revision's order. */
@@ -320,7 +339,7 @@ model SystemRevision {
   contains?: string[];
 
   /** Where its occurrences and bodies sit, in any order; absent when it was made before they were kept. */
-  places?: SystemPlace[];
+  places?: SystemRevisionPlace[];
 
   /** True when the caller is not authorized to read this revision. */
   restricted?: boolean;

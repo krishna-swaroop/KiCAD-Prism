@@ -594,3 +594,87 @@ fn a_bundle_runs_as_it_was_shaped_and_goes_where_its_connectors_go() {
     );
     assert_eq!(read(&typed)["bundles"][0]["run"]["source"], "estimated");
 }
+
+#[test]
+fn a_mate_seats_halves_whose_rows_differ_a_little_and_ignores_a_pin_with_several_pads() {
+    let half = |bottom: bool, row: f64, shield: [f64; 2]| {
+        let mut b = board([10.0, 10.0], if bottom { "bottom" } else { "top" }, bottom);
+        let part = &mut b["systemInterface"]["components"][0];
+        let pads = part["geometry"]["pads"].as_array_mut().expect("pads");
+        for p in &mut pads[2..] {
+            p["positionMm"][1] = json!(10.0 + row);
+        }
+        for x in shield {
+            pads.push(json!({ "pad": "SH", "positionMm": [10.0 + x, 12.0] }));
+        }
+        let pins = part["pins"].as_array_mut().expect("pins");
+        pins.push(json!({ "pad": "SH", "nets": ["GND"] }));
+        b
+    };
+    let boards = [
+        ("low", half(false, 5.0, [-20.0, 20.0])),
+        ("high", half(true, 5.46, [-20.0, 20.0])),
+    ];
+    let (doc, sources) = system(&boards, &[("low", "high")]);
+    let view = prism_systems::view(&doc, &sources);
+    assert_eq!(place(&view, "high").source, "mate");
+    assert_eq!(place(&view, "high").via.as_deref(), Some("m1"));
+}
+
+/// Three boards, the third across the way from the first's J1 to the second's, and a harness.
+fn barred(z: f64) -> (Document, Sources) {
+    let boards = [
+        ("a", board([10.0, 10.0], "top", false)),
+        ("b", board([10.0, 10.0], "top", false)),
+        ("wall", board([90.0, 50.0], "top", false)),
+    ];
+    let (doc, sources) = system(&boards, &[]);
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let batch = json!([
+        { "op": "set-poses", "items": {
+            "a": { "translationMm": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0] },
+            "b": { "translationMm": [300.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0] },
+            // On its edge, square to the way between them.
+            "wall": { "translationMm": [200.0, -20.0, z], "rotation": [0.0, half, 0.0, half] },
+        } },
+        { "op": "connect", "id": "l1", "kind": "link", "a": { "occ": "a", "conn": "J1" }, "b": { "occ": "b", "conn": "J1" } },
+        { "op": "add-harness", "id": "h1", "name": "Main", "links": ["l1"] },
+        { "op": "add-harness-items", "harness": "h1", "list": "bundles", "items": [{ "a": "c1", "b": "c2" }] },
+    ]);
+    (apply(&doc, &batch).expect("it applies"), sources)
+}
+
+fn through(view: &View) -> Vec<(&str, &[String])> {
+    let found = view.findings.iter();
+    found
+        .filter(|f| f.code == "harness.through-board")
+        .map(|f| (f.message.as_str(), f.items.as_slice()))
+        .collect()
+}
+
+#[test]
+fn a_harness_shaped_through_a_board_is_a_problem() {
+    let (doc, sources) = barred(60.0);
+    let path = |y: f64| {
+        json!([{ "op": "set-harness-items", "harness": "h1", "list": "bundles", "ids": ["b1"],
+            "set": { "lengthMm": 320.0, "measured": { "tool": "solidcraft", "design": "Sat" },
+                "path": [[10.0, 10.0, 1.0], [10.0, y, 30.0], [310.0, y, 30.0], [310.0, 10.0, 1.0]] } }])
+    };
+    let shaped = apply(&doc, &path(10.0)).expect("it applies");
+    let items = ["h1", "h1/b1", "wall"].map(str::to_owned);
+    assert_eq!(
+        through(&prism_systems::view(&shaped, &sources)),
+        [("B1 passes through wall", items.as_slice())]
+    );
+    let beside = apply(&doc, &path(-60.0)).expect("it applies");
+    assert_eq!(through(&prism_systems::view(&beside, &sources)), []);
+}
+
+#[test]
+fn an_estimate_goes_round_a_board_in_its_way() {
+    let (doc, sources) = barred(120.0);
+    let view = prism_systems::view(&doc, &sources);
+    let run = json!(view.harnesses[0].bundles[0].run);
+    assert_eq!(run["source"], "estimated");
+    assert_eq!(through(&view), []);
+}

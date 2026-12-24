@@ -211,7 +211,9 @@ class _Gathering:
                            if self._hidden(stored["view"], export.get("end") or {}) else port)
         shown = {o["id"] for o in stored["view"].get("occurrences") or [] if self.sees_all([o])}
         shown |= {b["id"] for b in stored.get("bodies") or []}
-        places = [{**_present(place, ("translationMm", "rotation")), **(_present(place, ("boundsMm",)) if place["id"] in shown else {})}
+        boards = {o["id"]: {"board": o["name"]} for o in stored["view"].get("occurrences") or [] if o["kind"] == "board"}
+        places = [{**_present(place, ("translationMm", "rotation")),
+                   **({**_present(place, ("boundsMm",)), **boards.get(place["id"], {})} if place["id"] in shown else {})}
                   for place in stored["view"].get("places") or []]
         return {"exports": exports, "contains": sorted(set(stored["contains"])), "places": places}
 

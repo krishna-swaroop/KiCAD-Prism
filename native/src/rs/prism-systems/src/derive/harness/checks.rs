@@ -1,6 +1,7 @@
 //! What is wrong with a harness, each finding on the thing it is about.
 
-use super::out::{EndOut, ProposedWire, WireOut};
+use super::clear::{Solid, through};
+use super::out::{EndOut, HarnessOut, ProposedWire, WireOut};
 use super::parts::{combined_awg, on_cavity, takes_gauge};
 use super::{Findings, Shared, Work, intent, is_reserved, name_pairs, point_at};
 use crate::connector::Pin;
@@ -248,6 +249,27 @@ fn whole(
         ),
         items,
     );
+}
+
+/// Bundles that run through a board, as CAD has them or as they are estimated. A package's boards
+/// are named with the package.
+pub(in crate::derive) fn check_runs(h: &HarnessOut, solids: &[Solid], findings: &mut Findings<'_>) {
+    for bundle in &h.bundles {
+        let Some(run) = &bundle.run else { continue };
+        for board in through(&run.points, solids) {
+            findings.add(
+                "harness.through-board",
+                Severity::Warning,
+                &format!("{}/{}/{}", h.id, bundle.item.id, token(&board.name)),
+                format!("{} passes through {}", bundle.designator, board.name),
+                [
+                    h.id.clone(),
+                    format!("{}/{}", h.id, bundle.item.id),
+                    board.occ.clone(),
+                ],
+            );
+        }
+    }
 }
 
 /// Wires on cavities the connector does not have, that no link gives the harness, or that

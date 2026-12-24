@@ -3,6 +3,7 @@
 
 mod bom;
 mod checks;
+mod clear;
 mod continuity;
 mod out;
 mod parts;
@@ -15,6 +16,8 @@ pub use out::{
     NetCheck, NodeOut, PartCheck, ProposedWire, SystemBomLine, TestPoint, WireOut,
 };
 
+pub(super) use checks::check_runs;
+pub(super) use clear::Solid;
 pub(super) use runs::run;
 
 use super::findings::Findings;

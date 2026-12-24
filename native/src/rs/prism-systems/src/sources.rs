@@ -160,6 +160,9 @@ pub struct RevisionPlace {
     pub rotation: [f64; 4],
     #[serde(default, rename = "boundsMm")]
     pub bounds: Option<Bounds>,
+    /// Its name when it is a board.
+    #[serde(default)]
+    pub board: Option<String>,
 }
 
 impl RevisionPlace {
@@ -179,6 +182,17 @@ impl Revision {
             .iter()
             .filter_map(|p| Some(turned(&p.bounds?, &p.pose())));
         boxes.reduce(|a, b| a.with(&b))
+    }
+
+    fn boards(&self) -> Vec<InnerBoard> {
+        let boards = self.places.iter().filter_map(|p| {
+            Some(InnerBoard {
+                name: p.board.clone()?,
+                pose: p.pose(),
+                bounds: p.bounds?,
+            })
+        });
+        boards.collect()
     }
 }
 
@@ -439,6 +453,16 @@ pub struct Interface {
     pub board_diagnostics: Vec<board::BoardDiagnostic>,
     /// The box round it in its own frame, when its size is known.
     pub bounds: Option<Bounds>,
+    /// The boards in a package.
+    pub boards: Vec<InnerBoard>,
+}
+
+/// A board in a package: where it sits there, and its size.
+#[derive(Clone, Debug)]
+pub struct InnerBoard {
+    pub name: String,
+    pub pose: Pose,
+    pub bounds: Bounds,
 }
 
 impl Interface {
@@ -450,6 +474,7 @@ impl Interface {
             device_errors: Vec::new(),
             board_diagnostics: Vec::new(),
             bounds: None,
+            boards: Vec::new(),
         }
     }
 
@@ -461,6 +486,7 @@ impl Interface {
             device_errors: Vec::new(),
             board_diagnostics: Vec::new(),
             bounds: None,
+            boards: Vec::new(),
         }
     }
 
@@ -572,6 +598,7 @@ fn board_interface(
         device_errors: Vec::new(),
         board_diagnostics: si.diagnostics.clone(),
         bounds: board_bounds(si),
+        boards: Vec::new(),
     }
 }
 
@@ -614,6 +641,7 @@ fn typed_interface(connectors: &[TypedConnector]) -> Interface {
         device_errors: Vec::new(),
         board_diagnostics: Vec::new(),
         bounds: None,
+        boards: Vec::new(),
     }
 }
 
@@ -642,6 +670,7 @@ fn device_interface(occ: &Occurrence, sources: &Sources) -> Interface {
         device_errors: device.errors,
         board_diagnostics: Vec::new(),
         bounds: None,
+        boards: Vec::new(),
     }
 }
 
@@ -781,6 +810,7 @@ fn package_interface(occ: &Occurrence, sources: &Sources) -> Interface {
         device_errors: Vec::new(),
         board_diagnostics: Vec::new(),
         bounds: revision.bounds(),
+        boards: revision.boards(),
     }
 }
 

@@ -611,7 +611,7 @@
                 "places": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/$defs/SystemPlace"
+                        "$ref": "#/$defs/SystemRevisionPlace"
                     },
                     "description": "Where its occurrences and bodies sit, in any order; absent when it was made before they were kept."
                 },
@@ -713,28 +713,9 @@
             },
             "description": "An export with the pins it exposes."
         },
-        "SystemPlace": {
+        "SystemRevisionPlace": {
             "type": "object",
             "properties": {
-                "id": {
-                    "type": "string",
-                    "description": "The occurrence, body or patch connector."
-                },
-                "source": {
-                    "$ref": "#/$defs/SystemPlaceSource",
-                    "description": "What decided it."
-                },
-                "via": {
-                    "anyOf": [
-                        {
-                            "type": "string"
-                        },
-                        {
-                            "type": "null"
-                        }
-                    ],
-                    "description": "The mate that lined it up; null when none did."
-                },
                 "translationMm": {
                     "type": "array",
                     "items": {
@@ -753,42 +734,23 @@
                     "maxItems": 4,
                     "description": "Its unit quaternion. Order: x, y, z, w."
                 },
-                "measured": {
-                    "anyOf": [
-                        {
-                            "$ref": "#/$defs/SystemMeasured"
-                        },
-                        {
-                            "type": "null"
-                        }
-                    ],
-                    "description": "The CAD design it was read from; null when it was not."
-                },
                 "boundsMm": {
-                    "anyOf": [
-                        {
-                            "$ref": "#/$defs/SystemBounds"
-                        },
-                        {
-                            "type": "null"
-                        }
-                    ],
-                    "description": "The box round it in its own frame; null when its size is not known."
+                    "$ref": "#/$defs/SystemBounds",
+                    "description": "The box round it in its own frame; absent when its size is not known or not the caller's to see."
+                },
+                "board": {
+                    "type": "string",
+                    "description": "Its name when it is a board the caller may see."
                 }
             },
             "required": [
-                "id",
-                "source",
-                "via",
                 "translationMm",
-                "rotation",
-                "measured",
-                "boundsMm"
+                "rotation"
             ],
             "unevaluatedProperties": {
                 "not": {}
             },
-            "description": "Where an occurrence or body sits in the system's frame: right-handed, Z out of a board's top, a board's zero halfway through it."
+            "description": "Where one thing in a system revision sits."
         },
         "SystemPart": {
             "type": "object",
@@ -1058,36 +1020,6 @@
                 "not": {}
             },
             "description": "What a revision freezes for a package port."
-        },
-        "SystemPlaceSource": {
-            "type": "string",
-            "enum": [
-                "set",
-                "mate",
-                "unplaced"
-            ],
-            "description": "What decided where something sits."
-        },
-        "SystemMeasured": {
-            "type": "object",
-            "properties": {
-                "tool": {
-                    "type": "string",
-                    "description": "The CAD tool, such as `solidcraft`."
-                },
-                "design": {
-                    "type": "string",
-                    "description": "The design's name."
-                }
-            },
-            "required": [
-                "tool",
-                "design"
-            ],
-            "unevaluatedProperties": {
-                "not": {}
-            },
-            "description": "The CAD design a length came from."
         },
         "SystemBounds": {
             "type": "object",

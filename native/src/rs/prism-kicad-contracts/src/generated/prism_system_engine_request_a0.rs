@@ -5215,40 +5215,6 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemKeyRelation {
         value.parse()
     }
 }
-///The CAD design a length came from.
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "description": "The CAD design a length came from.",
-///  "type": "object",
-///  "required": [
-///    "design",
-///    "tool"
-///  ],
-///  "properties": {
-///    "design": {
-///      "description": "The design's name.",
-///      "type": "string"
-///    },
-///    "tool": {
-///      "description": "The CAD tool, such as `solidcraft`.",
-///      "type": "string"
-///    }
-///  },
-///  "additionalProperties": false
-///}
-/// ```
-/// </details>
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-#[serde(deny_unknown_fields)]
-pub struct SystemMeasured {
-    ///The CAD tool, such as `solidcraft`.
-    pub tool: ::std::string::String,
-    ///The design's name.
-    pub design: ::std::string::String,
-}
 ///The edited system and the revisions that contain it.
 ///
 /// <details><summary>JSON schema</summary>
@@ -5740,186 +5706,6 @@ pub struct SystemPin {
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub group: ::std::option::Option<i64>,
 }
-///Where an occurrence or body sits in the system's frame: right-handed, Z out of a board's top, a board's zero halfway through it.
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "description": "Where an occurrence or body sits in the system's frame: right-handed, Z out of a board's top, a board's zero halfway through it.",
-///  "type": "object",
-///  "required": [
-///    "boundsMm",
-///    "id",
-///    "measured",
-///    "rotation",
-///    "source",
-///    "translationMm",
-///    "via"
-///  ],
-///  "properties": {
-///    "boundsMm": {
-///      "description": "The box round it in its own frame; null when its size is not known.",
-///      "oneOf": [
-///        {
-///          "$ref": "#/$defs/SystemBounds"
-///        },
-///        {
-///          "type": "null"
-///        }
-///      ]
-///    },
-///    "id": {
-///      "description": "The occurrence, body or patch connector.",
-///      "type": "string"
-///    },
-///    "measured": {
-///      "description": "The CAD design it was read from; null when it was not.",
-///      "oneOf": [
-///        {
-///          "$ref": "#/$defs/SystemMeasured"
-///        },
-///        {
-///          "type": "null"
-///        }
-///      ]
-///    },
-///    "rotation": {
-///      "description": "Its unit quaternion. Order: x, y, z, w.",
-///      "type": "array",
-///      "items": {
-///        "type": "number"
-///      },
-///      "maxItems": 4,
-///      "minItems": 4
-///    },
-///    "source": {
-///      "description": "What decided it.",
-///      "$ref": "#/$defs/SystemPlaceSource"
-///    },
-///    "translationMm": {
-///      "description": "Its origin, mm. Order: x, y, z.",
-///      "type": "array",
-///      "items": {
-///        "type": "number"
-///      },
-///      "maxItems": 3,
-///      "minItems": 3
-///    },
-///    "via": {
-///      "description": "The mate that lined it up; null when none did.",
-///      "oneOf": [
-///        {
-///          "type": "string"
-///        },
-///        {
-///          "type": "null"
-///        }
-///      ]
-///    }
-///  },
-///  "additionalProperties": false
-///}
-/// ```
-/// </details>
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-#[serde(deny_unknown_fields)]
-pub struct SystemPlace {
-    ///The occurrence, body or patch connector.
-    pub id: ::std::string::String,
-    ///What decided it.
-    pub source: SystemPlaceSource,
-    ///The mate that lined it up; null when none did.
-    pub via: ::std::option::Option<::std::string::String>,
-    ///Its origin, mm. Order: x, y, z.
-    #[serde(rename = "translationMm")]
-    pub translation_mm: [f64; 3usize],
-    ///Its unit quaternion. Order: x, y, z, w.
-    pub rotation: [f64; 4usize],
-    ///The CAD design it was read from; null when it was not.
-    pub measured: ::std::option::Option<SystemMeasured>,
-    ///The box round it in its own frame; null when its size is not known.
-    #[serde(rename = "boundsMm")]
-    pub bounds_mm: ::std::option::Option<SystemBounds>,
-}
-///What decided where something sits.
-///
-/// <details><summary>JSON schema</summary>
-///
-/// ```json
-///{
-///  "description": "What decided where something sits.",
-///  "type": "string",
-///  "enum": [
-///    "set",
-///    "mate",
-///    "unplaced"
-///  ]
-///}
-/// ```
-/// </details>
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum SystemPlaceSource {
-    #[serde(rename = "set")]
-    Set,
-    #[serde(rename = "mate")]
-    Mate,
-    #[serde(rename = "unplaced")]
-    Unplaced,
-}
-impl ::std::fmt::Display for SystemPlaceSource {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::Set => f.write_str("set"),
-            Self::Mate => f.write_str("mate"),
-            Self::Unplaced => f.write_str("unplaced"),
-        }
-    }
-}
-impl ::std::str::FromStr for SystemPlaceSource {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "set" => Ok(Self::Set),
-            "mate" => Ok(Self::Mate),
-            "unplaced" => Ok(Self::Unplaced),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for SystemPlaceSource {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<&::std::string::String> for SystemPlaceSource {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for SystemPlaceSource {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///A system revision as a nesting system reads it.
 ///
 /// <details><summary>JSON schema</summary>
@@ -5950,7 +5736,7 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemPlaceSource {
 ///      "description": "Where its occurrences and bodies sit, in any order; absent when it was made before they were kept.",
 ///      "type": "array",
 ///      "items": {
-///        "$ref": "#/$defs/SystemPlace"
+///        "$ref": "#/$defs/SystemRevisionPlace"
 ///      }
 ///    },
 ///    "restricted": {
@@ -5972,7 +5758,7 @@ pub struct SystemRevision {
     pub contains: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
     ///Where its occurrences and bodies sit, in any order; absent when it was made before they were kept.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-    pub places: ::std::option::Option<::std::vec::Vec<SystemPlace>>,
+    pub places: ::std::option::Option<::std::vec::Vec<SystemRevisionPlace>>,
     ///True when the caller is not authorized to read this revision.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub restricted: ::std::option::Option<bool>,
@@ -6026,6 +5812,69 @@ pub struct SystemRevisionOperation {
     ///The system's id, to find a package that contains it.
     #[serde(rename = "systemId")]
     pub system_id: ::std::string::String,
+}
+///Where one thing in a system revision sits.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Where one thing in a system revision sits.",
+///  "type": "object",
+///  "required": [
+///    "rotation",
+///    "translationMm"
+///  ],
+///  "properties": {
+///    "board": {
+///      "description": "Its name when it is a board the caller may see.",
+///      "type": "string"
+///    },
+///    "boundsMm": {
+///      "description": "The box round it in its own frame; absent when its size is not known or not the caller's to see.",
+///      "$ref": "#/$defs/SystemBounds"
+///    },
+///    "rotation": {
+///      "description": "Its unit quaternion. Order: x, y, z, w.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      },
+///      "maxItems": 4,
+///      "minItems": 4
+///    },
+///    "translationMm": {
+///      "description": "Its origin, mm. Order: x, y, z.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      },
+///      "maxItems": 3,
+///      "minItems": 3
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemRevisionPlace {
+    ///Its origin, mm. Order: x, y, z.
+    #[serde(rename = "translationMm")]
+    pub translation_mm: [f64; 3usize],
+    ///Its unit quaternion. Order: x, y, z, w.
+    pub rotation: [f64; 4usize],
+    ///The box round it in its own frame; absent when its size is not known or not the caller's to see.
+    #[serde(
+        rename = "boundsMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub bounds_mm: ::std::option::Option<SystemBounds>,
+    ///Its name when it is a board the caller may see.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub board: ::std::option::Option<::std::string::String>,
 }
 ///Where a connector is, and the way its mating part comes off it.
 ///

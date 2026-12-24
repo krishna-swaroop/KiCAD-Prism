@@ -9,8 +9,9 @@
 //! reaches.
 
 use super::Context;
+use super::harness::Solid;
 use crate::connector::{Connector, Pad};
-use crate::document::Placed;
+use crate::document::{Kind, Placed};
 use crate::out::{BodyPose, Bounds, ConnectionOut};
 use crate::pose::Pose;
 use std::collections::BTreeMap;
@@ -19,8 +20,9 @@ use std::collections::BTreeMap;
 const GAP_MM: f64 = 10.0;
 /// The space between boards nobody has placed, mm.
 const ASIDE_MM: f64 = 20.0;
-/// How far a pad may miss its partner for two boards to count as lined up, mm.
-const FIT_MM: f64 = 0.2;
+/// How far a pad may miss its partner for two boards to count as lined up, mm. The two halves of
+/// a surface-mount connector often have rows a little apart: their leads bend out differently.
+const FIT_MM: f64 = 0.5;
 /// Sides given to a body whose size is not known, mm.
 const UNKNOWN_MM: f64 = 50.0;
 
@@ -87,6 +89,31 @@ pub(crate) fn places(cx: &Context<'_>, connections: &[ConnectionOut]) -> Vec<Bod
         .chain(&patches)
         .filter_map(|id| found.remove(id).map(sized))
         .collect()
+}
+
+/// Every board that is somewhere, those in packages with what they are in.
+pub(crate) fn solids(cx: &Context<'_>, places: &[BodyPose]) -> Vec<Solid> {
+    let mut found = Vec::new();
+    for at in places {
+        let Some(interface) = cx.interface(&at.id) else {
+            continue;
+        };
+        if cx.document.occurrence(&at.id).map(|o| o.kind) == Some(Kind::Board) {
+            found.extend(interface.bounds.map(|bounds| Solid {
+                occ: at.id.clone(),
+                name: cx.name(&at.id),
+                pose: at.pose,
+                bounds,
+            }));
+        }
+        found.extend(interface.boards.iter().map(|b| Solid {
+            occ: at.id.clone(),
+            name: format!("{} in {}", b.name, cx.name(&at.id)),
+            pose: at.pose.then(&b.pose),
+            bounds: b.bounds,
+        }));
+    }
+    found
 }
 
 /// Where everything sits while nobody has set anything. In each group that mates line up, the
@@ -198,11 +225,21 @@ fn aside<'a>(cx: &Context<'_>, ids: &[&'a str], found: &mut Found<'a>) {
 fn step(cx: &Context<'_>, c: &ConnectionOut) -> Option<Vec<Pose>> {
     let conn_a = cx.connector(&c.a.occ, &c.a.conn)?;
     let conn_b = cx.connector(&c.b.occ, &c.b.conn)?;
-    let pads: Vec<Pair> = c
-        .pins
-        .iter()
-        .filter_map(|row| Some((pad(conn_a, &row.a.number)?, pad(conn_b, &row.b.number)?)))
-        .collect();
+    let rows = |only: bool| -> Vec<Pair> {
+        let rows = c.pins.iter();
+        rows.filter_map(|row| {
+            Some((
+                pad(conn_a, &row.a.number, only)?,
+                pad(conn_b, &row.b.number, only)?,
+            ))
+        })
+        .collect()
+    };
+    // Of a pin with several pads, as a shield has, nothing says which meets which.
+    let mut pads = rows(true);
+    if pads.len() < 3 {
+        pads = rows(false);
+    }
     let (offset, turn, flipped) = fit(&pads)?;
     let thick = |occ: &str| cx.interface(occ)?.bounds.map(|b| b.max_mm[2] - b.min_mm[2]);
     let (ta, tb) = (thick(&c.a.occ)?, thick(&c.b.occ)?);
@@ -220,9 +257,12 @@ fn step(cx: &Context<'_>, c: &ConnectionOut) -> Option<Vec<Pose>> {
     })
 }
 
-fn pad(connector: &Connector, pin: &str) -> Option<[f64; 2]> {
+/// Where a pin's pad is: its first, or with `only` none unless it has just one.
+fn pad(connector: &Connector, pin: &str, only: bool) -> Option<[f64; 2]> {
     let pads: &[Pad] = &connector.board.as_ref()?.pads;
-    pads.iter().find(|p| p.pin == pin).map(|p| [p.x, p.y])
+    let mut of = pads.iter().filter(|p| p.pin == pin);
+    let first = of.next()?;
+    (!only || of.next().is_none()).then_some([first.x, first.y])
 }
 
 /// The offset, turn and flip that carry the second points onto the first; None unless exactly

@@ -2,14 +2,17 @@
 //!
 //! A bundle someone shaped in CAD runs where it does there, its ends taken along when what they
 //! are on has moved since. Any other is estimated: straight out of its connectors, then the
-//! shortest way, through whatever is there, each branch amid what it joins. That shows what
-//! joins what, not a route. A bundle with an end nobody has placed has no run.
+//! shortest way that a few points keep off the boards, each branch amid what it joins. That shows
+//! what joins what, not a route. A bundle with an end nobody has placed has no run.
 
+use super::clear::{Solid, detour, lifted};
 use super::out::{HarnessOut, Run, RunSource};
 use super::section::section;
 use crate::out::Seat;
-use crate::pose::{Vec3, cross};
+use crate::pose::cross;
 use std::collections::{HashMap, HashSet};
+
+pub(super) use crate::pose::Vec3;
 
 /// How far a bundle runs straight out of a connector, at least.
 const EXIT_MM: f64 = 20.0;
@@ -29,7 +32,7 @@ fn zip(a: Vec3, b: Vec3, f: impl Fn(f64, f64) -> f64) -> Vec3 {
     [f(a[0], b[0]), f(a[1], b[1]), f(a[2], b[2])]
 }
 
-fn plus(a: Vec3, b: Vec3, by: f64) -> Vec3 {
+pub(super) fn plus(a: Vec3, b: Vec3, by: f64) -> Vec3 {
     zip(a, b, |p, q| p + q * by)
 }
 
@@ -41,23 +44,23 @@ fn dot(a: Vec3, b: Vec3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn size(a: Vec3) -> f64 {
+pub(super) fn size(a: Vec3) -> f64 {
     dot(a, a).sqrt()
 }
 
-fn unit(a: Vec3) -> Option<Vec3> {
+pub(super) fn unit(a: Vec3) -> Option<Vec3> {
     let n = size(a);
     (n > 1e-9).then(|| a.map(|c| c / n))
 }
 
-/// Give every bundle its run, once the ends have their seats.
-pub(in crate::derive) fn run(h: &mut HarnessOut) {
+/// Give every bundle its run, once the ends have their seats, among the boards in `solids`.
+pub(in crate::derive) fn run(h: &mut HarnessOut, solids: &[Solid]) {
     let seats: HashMap<&str, &Seat> = h
         .ends
         .iter()
         .filter_map(|e| Some((e.item.id.as_str(), e.at.as_ref()?)))
         .collect();
-    let places = arrange(h, &seats);
+    let places = arrange(h, &seats, solids);
     let runs: Vec<Option<Run>> = h
         .bundles
         .iter()
@@ -72,7 +75,7 @@ pub(in crate::derive) fn run(h: &mut HarnessOut) {
                 None => {
                     let exits = [&b.item.a, &b.item.b]
                         .map(|id| seats.get(id.as_str()).map_or(0.0, |s| straight(s)));
-                    (estimated(a, z, exits), RunSource::Estimated)
+                    (clear_of(a, z, exits, solids), RunSource::Estimated)
                 }
             };
             let (section, diameter_mm) = section(h, &b.item.id);
@@ -99,7 +102,11 @@ pub(in crate::derive) fn run(h: &mut HarnessOut) {
 }
 
 /// A place for every end and branch that can have one.
-fn arrange<'a>(h: &'a HarnessOut, seats: &HashMap<&'a str, &Seat>) -> HashMap<&'a str, Vec3> {
+fn arrange<'a>(
+    h: &'a HarnessOut,
+    seats: &HashMap<&'a str, &Seat>,
+    solids: &[Solid],
+) -> HashMap<&'a str, Vec3> {
     let mut at: HashMap<&str, Vec3> = seats.iter().map(|(id, s)| (*id, s.point_mm)).collect();
     let mut beside: HashMap<&str, Vec<&str>> = HashMap::new();
     for b in &h.bundles {
@@ -157,6 +164,7 @@ fn arrange<'a>(h: &'a HarnessOut, seats: &HashMap<&'a str, &Seat>) -> HashMap<&'
             }
             at.insert(id, plus(here, [0.0, 0.0, 1.0], 2.0 * ROOM_MM));
         }
+        at.insert(id, lifted(at[id], solids));
     }
     at
 }
@@ -175,25 +183,47 @@ fn straight(seat: &Seat) -> f64 {
     (lead + FAN_MM.max(1.2 * spread)).max(EXIT_MM)
 }
 
-/// The points a bundle nobody has shaped is drawn through, straight for `exits` mm out of its ends.
-fn estimated((a, out_a): Side, (b, out_b): Side, exits: [f64; 2]) -> Vec<Vec3> {
+/// [`estimated`], by as few points as keep it off the boards.
+fn clear_of(a: Side, b: Side, exits: [f64; 2], solids: &[Solid]) -> Vec<Vec3> {
+    let draw = |by: &[Vec3]| estimated(a, b, exits, by);
+    let plain = draw(&[]);
+    // Between where it is out of its ends: that much of it is fixed.
+    let from = if a.1.is_some() { plain[1] } else { plain[0] };
+    let to = plain[plain.len() - if b.1.is_some() { 2 } else { 1 }];
+    let by = detour((from, to), solids, draw);
+    if by.is_empty() { plain } else { draw(&by) }
+}
+
+/// The points a bundle nobody has shaped is drawn through: straight for `exits` mm out of its
+/// ends, and past each of `by`.
+fn estimated((a, out_a): Side, (b, out_b): Side, exits: [f64; 2], by: &[Vec3]) -> Vec<Vec3> {
     let leave = |at: Vec3, out: Option<Vec3>, exit: f64, to: Vec3| {
         out.map(|n| plus(at, n, exit.min(size(minus(to, at)) / 3.0)))
     };
     let (exit_a, exit_b) = (leave(a, out_a, exits[0], b), leave(b, out_b, exits[1], a));
     let (p, q) = (exit_a.unwrap_or(a), exit_b.unwrap_or(b));
-    let across = minus(q, p);
-    let pull = size(across).max(EXIT_MM);
-    let from = out_a.map_or(across, |n| n.map(|c| c * pull));
-    let to = out_b.map_or(across, |n| n.map(|c| -c * pull));
-    let curve = (0..=CURVE).map(|i| {
-        let t = i as f64 / CURVE as f64;
-        let (t2, t3) = (t * t, t * t * t);
-        [0, 1, 2].map(|k| {
-            (2.0 * t3 - 3.0 * t2 + 1.0) * p[k]
-                + (t3 - 2.0 * t2 + t) * from[k]
-                + (3.0 * t2 - 2.0 * t3) * q[k]
-                + (t3 - t2) * to[k]
+    let knots: Vec<Vec3> = [&[p], by, &[q]].concat();
+    let last_span = knots.len() - 2;
+    // Which way it goes through each point: out of an end, or on from the one before to the next.
+    let way = |i: usize| match i {
+        0 => out_a,
+        _ if i > last_span => out_b.map(|n| n.map(|c| -c)),
+        _ => unit(minus(knots[i + 1], knots[i - 1])),
+    };
+    let curve = (0..=last_span).flat_map(|i| {
+        let (p, q) = (knots[i], knots[i + 1]);
+        let across = minus(q, p);
+        let pull = size(across).max(if by.is_empty() { EXIT_MM } else { 0.0 });
+        let [from, to] = [way(i), way(i + 1)].map(|w| w.map_or(across, |n| n.map(|c| c * pull)));
+        (usize::from(i > 0)..=CURVE).map(move |step| {
+            let t = step as f64 / CURVE as f64;
+            let (t2, t3) = (t * t, t * t * t);
+            [0, 1, 2].map(|k| {
+                (2.0 * t3 - 3.0 * t2 + 1.0) * p[k]
+                    + (t3 - 2.0 * t2 + t) * from[k]
+                    + (3.0 * t2 - 2.0 * t3) * q[k]
+                    + (t3 - t2) * to[k]
+            })
         })
     });
     let first = exit_a.map(|_| a);
@@ -274,7 +304,12 @@ mod tests {
 
     #[test]
     fn an_estimate_leaves_both_connectors_straight() {
-        let found = estimated(([0.0; 3], Some(Y)), ([90.0, 0.0, 0.0], None), [25.0, 0.0]);
+        let found = estimated(
+            ([0.0; 3], Some(Y)),
+            ([90.0, 0.0, 0.0], None),
+            [25.0, 0.0],
+            &[],
+        );
         close(found[0], [0.0; 3]);
         close(found[1], [0.0, 25.0, 0.0]);
         // It goes on the way it left before it turns.

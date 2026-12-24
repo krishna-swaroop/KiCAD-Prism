@@ -160,11 +160,13 @@ pub fn derive(
     let bom = harness::system_bom(&harnesses, patches::parts(&cx, &mut findings));
     let places = place::places(&cx, &connections);
     let seats = seat::Seats::new(&cx, &places);
+    let solids = place::solids(&cx, &places);
     for harness in &mut harnesses {
         for end in &mut harness.ends {
             end.at = seats.end(&end.item).map(|seat| seat.of(&end.pins));
         }
-        harness::run(harness);
+        harness::run(harness, &solids);
+        harness::check_runs(harness, &solids, &mut findings);
     }
     let exports = exports::exports(&cx, union, &seats, &mut findings);
     board_safety_findings(&cx, &mut findings);
@@ -249,6 +251,7 @@ fn not_read() -> Interface {
         device_errors: Vec::new(),
         board_diagnostics: Vec::new(),
         bounds: None,
+        boards: Vec::new(),
     }
 }
 
