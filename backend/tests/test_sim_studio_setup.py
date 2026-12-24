@@ -204,6 +204,19 @@ class ValidationTest(unittest.TestCase):
         both["analyses"][0]["rails"] = ["3v3", "12v"]
         self.assertIn("rail-without-source", codes(self.check(both, stage="preflight")))
 
+    def test_efficiency_curves_come_in_order(self) -> None:
+        document = single_net_setup()
+        document["rails"].append({"id": "12v", "net": "main:+12V", "voltage_v": 12})
+        document["terminals"].append({"id": "vin", "positive": ["main:U5.1"], "reference": ["main:U5.3"]})
+        point = lambda a: {"output_a": a, "efficiency": 0.9}  # noqa: E731
+        curves = [{"input_v": 5, "points": [point(0.1), point(1)]}, {"input_v": 12, "points": [point(0.1), point(1)]}]
+        document["converters"].append({"id": "buck", "component": "main:U5", "input_rail": "12v",
+                                       "input_terminal": "vin", "output_source": "vrm", "efficiency": curves})
+        self.assertEqual(codes(self.check(document)), set())
+        curves.reverse()
+        curves[0]["points"].reverse()
+        self.assertEqual(codes(self.check(document)), {"efficiency-curves-order", "efficiency-curve-order"})
+
     def test_report_shape(self) -> None:
         report = validation.report("validate", "a" * 64, self.check(single_net_setup()))
         self.assertEqual(report["ok"], True)

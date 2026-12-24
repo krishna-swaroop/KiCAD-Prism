@@ -70,13 +70,14 @@ The **Overview** tab shows the power tree as a canvas.
   - a load: its **Steady** current, its fastest current step and rise time, its
     heat and its highest temperatures;
   - a converter: its rails, type (**Switching (efficiency)** or **Linear
-    (passes its current)**), efficiency, current rating, heat, and under
+    (passes its current)**), efficiency (see
+    [Enter an efficiency curve](#enter-an-efficiency-curve)), current rating, heat, and under
     **Regulation** its switching frequency, output inductor, control bandwidth
     and where it senses its output (see
     [Describe a step-down converter](#describe-a-step-down-converter));
   - a source: its output impedance and current rating.
 - The word beside a value says where it came from: **User**, **Datasheet**,
-  **Measured**, **Project** or **Assumed**. Select it to change the source or
+  **Measured**, **Vendor tool**, **Project** or **Assumed**. Select it to change the source or
   add a note, such as the datasheet page.
 - **Infer** fills an empty canvas from the netlist (`Shift+I`). On a canvas
   that already has elements, choose **Add missing** to keep your elements and
@@ -105,6 +106,22 @@ the tree.
 Prism saves each edit as a new revision of the setup. If someone else saved
 the setup since you opened it, your edit is refused instead of overwriting
 theirs; reload and try again.
+
+### Enter an efficiency curve
+
+One efficiency holds for one load. A converter that runs at light load, or whose
+load changes, loses something else, and its input current and heat follow. Give
+it the curve from its datasheet, a measurement or the maker's design tool:
+
+1. Select the converter, and choose **Add efficiency curve**.
+2. Set the **Input voltage** the curve was taken at.
+3. Enter the points, or copy the two columns from a spreadsheet and paste them
+   into any of the fields: output current in amperes, then efficiency in percent.
+4. Choose **Save**, then set where the curve came from beside **Efficiency**.
+
+Add a curve for each input voltage you have. Between points Prism interpolates
+the loss. When the converter gives more than its curve reaches, or runs from
+another input voltage, the DC drop and thermal answers say so.
 
 ### Describe a step-down converter
 

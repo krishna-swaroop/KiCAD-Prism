@@ -67,7 +67,7 @@ def _field(name: str, meaning: str, unit: str | None = None, choices: list[str] 
     return FactField(name=name, meaning=meaning, unit=unit, choices=choices)
 
 
-SOURCE = _field("source", "Where the value comes from", choices=["user", "datasheet", "measurement", "project", "assumed"])
+SOURCE = _field("source", "Where the value comes from", choices=["user", "datasheet", "measurement", "vendor-tool", "project", "assumed"])
 MODEL_SOURCE = _field("source", "Where the model comes from", choices=["component-db", "override", "assumed"])
 
 _NUMBERS: dict[str, tuple[str, str | None, str, str]] = {
@@ -291,13 +291,18 @@ class Facts:
             return None
         if converter.kind == "linear":
             return amps, amps
-        if converter.efficiency is None:
+        efficiency = converter.efficiency
+        if isinstance(efficiency, list):  # near enough for a hint: the best the nearest curve gets to
+            nearest = min(efficiency, key=lambda curve: abs(curve.input_v - rails[converter.input_rail]))
+            efficiency = max(point.efficiency for point in nearest.points)
+        if efficiency is None:
             return None
-        return amps, amps * rails[out] / (converter.efficiency * rails[converter.input_rail])
+        return amps, amps * rails[out] / (efficiency * rails[converter.input_rail])
 
     def efficiency(self, converter: Converter) -> MissingFact:
         return self._number(f"/converters/{self.index('converters', converter.id)}", f"converters/{converter.id}/efficiency",
-                            f"converter:{converter.id}", "Efficiency", None, "Efficiency at this load, from 0 to 1",
+                            f"converter:{converter.id}", "Efficiency", None, "Efficiency at this load, from 0 to 1; or its curves against output current, one per input voltage: "
+                            '[{"input_v": 12, "points": [{"output_a": 0.1, "efficiency": 0.8}, …]}, …]',
                             "It sets the converter's input current and its heat.", f"Converter {converter.id} has no efficiency.")
 
     def switching(self, converter: Converter) -> MissingFact:

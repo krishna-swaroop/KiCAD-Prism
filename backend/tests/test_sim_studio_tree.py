@@ -457,7 +457,8 @@ class ReadinessTest(unittest.TestCase):
         self.assertEqual((fact.node, fact.path), ("converter:u5", "/converters/0/input_step"))
         self.assertNotIn("below", fact.fields[0].meaning)
         document["loads"][0]["step"] = {"amplitude_a": 0.25, "rise_time_s": 1e-8}
-        for facts, here in (({}, "0.25"), ({"kind": "switching", "efficiency": 0.5}, "0.14"), ({"kind": "switching", "efficiency": None}, None)):
+        for facts, here in (({}, "0.25"), ({"kind": "switching", "efficiency": 0.5}, "0.14"), ({"kind": "switching", "efficiency": None}, None),
+                            ({"efficiency": [{"input_v": 5, "points": [{"output_a": 0.1, "efficiency": 0.3}, {"output_a": 1, "efficiency": 0.5}]}]}, "0.14")):
             document["converters"][0] |= facts
             fact = asked()
             assert fact is not None

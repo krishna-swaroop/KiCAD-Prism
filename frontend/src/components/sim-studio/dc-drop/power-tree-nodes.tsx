@@ -9,6 +9,7 @@ import { CheckChip } from "../signoff/check-state";
 import type { SignoffCheck } from "../signoff/signoff-model";
 
 import { netLeaf } from "./board-index";
+import { efficiencyText } from "./efficiency";
 import { NEED_LABELS, NODE_WIDTH, type ElementKind, type TreeElement } from "./power-tree-model";
 
 /**
@@ -135,7 +136,7 @@ export const ConverterNode = memo(function ConverterNode({ data, selected }: Nod
         ["In → out", `${railLabel(element.input_rail)} → ${railLabel(element.output_rail)}`],
         linear
             ? ["Linear, Iq", amps(element.values.quiescent_current_a ?? 0)]
-            : ["Efficiency", element.values.efficiency !== undefined ? `${Math.round(element.values.efficiency * 1000) / 10} %` : "—"],
+            : ["Efficiency", efficiencyText(element.values.efficiency)],
     ];
     return (
         <Block data={data as ElementNodeData} selected={selected} icon={linear ? ChevronsRight : Zap} title={element.component ?? "Unassigned"}

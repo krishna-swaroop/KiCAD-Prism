@@ -9,10 +9,11 @@ import { Input } from "@/components/ui/input";
 import { RegulatorEditor } from "../pi/regulator-editor";
 import { withModelSource } from "../pi/site-models";
 import { TargetEditor } from "../pi/target-editor";
-import type { PiAcAnalysis, SimSetup, Source } from "../types";
+import type { Efficiency, PiAcAnalysis, SimSetup, Source } from "../types";
 
 import { BOARD_ID, type BoardIndex, netLeaf } from "./board-index";
 import { partItems, pickItems, type Candidates, type PickItem } from "./candidates";
+import { EfficiencyFields } from "./efficiency-fields";
 import { useFactJump, useFacts } from "./fact-context";
 import { Choice, FactNumber, FactSection, MissingDot, MoreFacts, NumberInput, Row, SourceTag } from "./fact-fields";
 import { CurrentRating, HeatFields, StepFields } from "./part-facts";
@@ -132,9 +133,10 @@ export function ElementInspector({ element, setup, board, candidates, canEdit, o
 /** The values an element that is not in the setup yet can already hold. */
 function PendingValues({ element, canEdit, onPatch }: { element: TreeElement; canEdit: boolean; onPatch: (patch: ElementPatch) => void }) {
     const { values, kind } = element;
+    const shown = (value: number | Efficiency | undefined) => (typeof value === "number" ? value : undefined);
     const field = (label: string, name: "voltage_v" | "current_a" | "efficiency", unit: string, scale = 1) => (
         <Row label={label} wide>
-            <NumberInput label={label} value={values[name]} scale={scale} min={0} max={name === "efficiency" ? 100 : undefined} optional={false} unit={unit} disabled={!canEdit}
+            <NumberInput label={label} value={shown(values[name])} scale={scale} min={0} max={name === "efficiency" ? 100 : undefined} optional={false} unit={unit} disabled={!canEdit}
                 onCommit={(value) => onPatch({ values: { [name]: value } })} />
         </Row>
     );
@@ -224,7 +226,7 @@ function ConverterFacts({ element, board }: { element: TreeElement; board: Board
         <>
             <FactSection title="Conversion">
                 {switching
-                    ? <FactNumber label="Efficiency" keys={[key("efficiency")]} unit="%" scale={100} min={1} max={100} />
+                    ? <EfficiencyFields key={converter.id} factKey={key("efficiency")} inputV={volts(converter.input_rail)} />
                     : <FactNumber label="Quiescent" keys={[key("quiescent_current_a")]} unit="mA" scale={1000} min={0} />}
                 <FactNumber label="Current rating" keys={[key("max_output_current_a")]} unit="A" min={0} />
                 {series.map((ref) => <CurrentRating key={ref} component={ref} label={`${ref.slice(ref.indexOf(":") + 1)} rating`} />)}

@@ -1,7 +1,4 @@
 import { useState } from "react";
-import { Plus, X } from "lucide-react";
-
-import { Button } from "@/components/ui/button";
 
 import { ModelEditor } from "../pi/model-editor";
 import { modelLabel, withDerating, withModel, withModelSource, type Derating } from "../pi/site-models";
@@ -9,7 +6,10 @@ import type { ComponentAssignment } from "../types";
 
 import { BOARD_ID, type CapacitorGroup } from "./board-index";
 import { useFacts } from "./fact-context";
-import { Choice, DraftNumber, FACT_LIST, FactItem, FactNumber, MoreFacts, Row } from "./fact-fields";
+import { Choice, FACT_LIST, FactItem, FactNumber, MoreFacts, Row } from "./fact-fields";
+import { PointsEditor, type PointColumn } from "./points-editor";
+
+const LEFT: PointColumn = { label: "Capacitance left", unit: "% left", scale: 100 };
 
 const ALL = "all";
 const FIELDS = ["max_voltage_v", "max_ripple_current_a"] as const;
@@ -73,9 +73,9 @@ function CapacitorFields({ group, refs }: { group: CapacitorGroup; refs: string[
             {source !== "ignored" && items.every((item) => item?.model?.ac) && (
                 <div data-fact={facts("model/derating").join(" ")}>
                     <MoreFacts title="Derating" facts={facts("model/derating")}>
-                        <DeratingPoints key={`v:${scope}:${JSON.stringify(model?.derating?.dc_bias)}`} title="DC bias" unit="V" points={(model?.derating?.dc_bias ?? []).map(({ v, c_ratio }) => [v, c_ratio])}
+                        <PointsEditor key={`v:${scope}:${JSON.stringify(model?.derating?.dc_bias)}`} title="DC bias" columns={[{ label: "DC bias", unit: "V" }, LEFT]} points={(model?.derating?.dc_bias ?? []).map(({ v, c_ratio }) => [v, c_ratio])}
                             onSave={(points) => onSetup((current) => withDerating(current, targets, { dc_bias: points.map(([v, c_ratio]) => ({ v, c_ratio })) }))} />
-                        <DeratingPoints key={`t:${scope}:${JSON.stringify(model?.derating?.temperature)}`} title="Temperature" unit="°C" points={(model?.derating?.temperature ?? []).map(({ t_c, c_ratio }) => [t_c, c_ratio])}
+                        <PointsEditor key={`t:${scope}:${JSON.stringify(model?.derating?.temperature)}`} title="Temperature" columns={[{ label: "Temperature", unit: "°C" }, LEFT]} points={(model?.derating?.temperature ?? []).map(({ t_c, c_ratio }) => [t_c, c_ratio])}
                             onSave={(points) => onSetup((current) => withDerating(current, targets, { temperature: points.map(([t_c, c_ratio]) => ({ t_c, c_ratio })) } satisfies Derating))} />
                     </MoreFacts>
                 </div>
@@ -103,48 +103,5 @@ export function ModelSource({ source, hasModel, leaveOpen, onChange }: {
         <Row label="Model source">
             <Choice label="Model source" value={source} options={options} disabled={!canEdit} placeholder="No model" onChange={onChange} />
         </Row>
-    );
-}
-
-interface PointDraft {
-    id: number;
-    at?: number;
-    ratio?: number;
-}
-
-/** A curve of capacitance left: pairs of the bias or temperature and a share. */
-function DeratingPoints({ title, unit, points, onSave }: {
-    title: string;
-    unit: string;
-    points: [number, number][];
-    onSave: (points: [number, number][]) => void;
-}) {
-    const { canEdit } = useFacts();
-    const [rows, setRows] = useState<PointDraft[]>(() => points.map(([at, ratio], id) => ({ id, at, ratio })));
-    const set = (id: number, change: Partial<PointDraft>) => setRows((current) => current.map((row) => (row.id === id ? { ...row, ...change } : row)));
-    const complete = rows.every((row) => row.at !== undefined && row.ratio !== undefined && row.ratio > 0);
-    const next = rows.map((row): [number, number] => [row.at!, row.ratio!]).sort((a, b) => a[0] - b[0]);
-    const changed = JSON.stringify(next) !== JSON.stringify(points);
-    return (
-        <form className="space-y-1" onSubmit={(event) => { event.preventDefault(); if (complete && changed) onSave(next); }}>
-            <div className="flex items-center gap-2 text-xs">
-                <span className="flex-1 text-muted-foreground">{title}</span>
-                <Button type="button" variant="ghost" size="xs" disabled={!canEdit}
-                    onClick={() => setRows((current) => [...current, { id: Math.max(-1, ...current.map((row) => row.id)) + 1 }])}>
-                    <Plus aria-hidden /> Point
-                </Button>
-                {(changed || rows.length > 0) && <Button type="submit" size="xs" disabled={!canEdit || !complete || !changed}>Save</Button>}
-            </div>
-            {rows.map((row) => (
-                <div key={row.id} className="flex items-center gap-1">
-                    <DraftNumber label={title} value={row.at} unit={unit} disabled={!canEdit} placeholder="" onChange={(at) => set(row.id, { at })} />
-                    <DraftNumber label="Capacitance left" value={row.ratio} scale={100} unit="% left" disabled={!canEdit} placeholder="" onChange={(ratio) => set(row.id, { ratio })} />
-                    <Button type="button" variant="ghost" size="icon-xs" title="Remove point" aria-label="Remove point" disabled={!canEdit}
-                        onClick={() => setRows((current) => current.filter((item) => item.id !== row.id))}>
-                        <X className="size-3" aria-hidden />
-                    </Button>
-                </div>
-            ))}
-        </form>
     );
 }

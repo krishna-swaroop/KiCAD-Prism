@@ -66,6 +66,15 @@ export interface Load {
     step?: LoadStep;
 }
 
+/** At one input voltage, by rising output current. */
+export interface EfficiencyCurve {
+    input_v: number;
+    points: { output_a: number; efficiency: number }[];
+}
+
+/** One fraction for every load, or curves by rising input voltage. */
+export type Efficiency = number | EfficiencyCurve[];
+
 export interface Converter {
     id: string;
     component: string;
@@ -75,7 +84,7 @@ export interface Converter {
     /** Absent means switching. */
     kind?: "switching" | "linear";
     /** Switching converters only. */
-    efficiency?: number;
+    efficiency?: Efficiency;
     /** Linear converters: the regulator's own input current. */
     quiescent_current_a?: number;
     /** The highest output current it is rated for. Absent: its current is not judged. */
@@ -196,7 +205,7 @@ export interface ThermalEnvironment {
     attachments?: ComponentSink[];
 }
 
-export type FactSource = "user" | "datasheet" | "measurement" | "project" | "assumed";
+export type FactSource = "user" | "datasheet" | "measurement" | "vendor-tool" | "project" | "assumed";
 
 export interface Provenance {
     source: FactSource;

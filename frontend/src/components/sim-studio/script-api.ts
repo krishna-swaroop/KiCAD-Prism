@@ -41,6 +41,8 @@ import type {
  *   const { elements } = await prismSimStudio.tree(s.setup_id);
  *   await prismSimStudio.updateElement(s.setup_id, "load:u1-0v9", { values: { current_a: 3 } });
  *   await prismSimStudio.updateElement(s.setup_id, "converter:u3-3v3", { values: { efficiency: 0.9, switching_hz: 5e5 }, source: "datasheet" });
+ *   await prismSimStudio.setFact(s.setup_id, "converters/u3-3v3/efficiency",      // or a curve, one per input voltage
+ *     [{ input_v: 12, points: [{ output_a: 0.1, efficiency: 0.85 }, { output_a: 3, efficiency: 0.9 }] }], { source: "datasheet" });
  *   const { missing } = await prismSimStudio.readiness(s.setup_id);   // every fact the questions still need
  *   await prismSimStudio.setFact(s.setup_id, "loads/u1-0v9/step", { amplitude_a: 2, rise_time_s: 1e-8 });
  *   await prismSimStudio.setFact(s.setup_id, "part_facts/main:U1/max_junction_c", 105, { source: "datasheet", note: "p. 7" });

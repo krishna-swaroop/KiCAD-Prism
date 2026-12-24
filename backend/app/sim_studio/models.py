@@ -216,6 +216,22 @@ class Load(Strict):
     step: Optional[LoadStep] = None
 
 
+class EfficiencyPoint(Strict):
+    output_a: PositiveFloat
+    efficiency: Fraction
+
+
+class EfficiencyCurve(Strict):
+    """Efficiency against output current at one input voltage, by rising current."""
+
+    input_v: PositiveFloat
+    points: Annotated[list[EfficiencyPoint], Field(min_length=2)]
+
+
+#: One fraction for every load, or curves by rising input voltage.
+Efficiency = Union[Fraction, Annotated[list[EfficiencyCurve], Field(min_length=1)]]
+
+
 class Converter(Strict):
     id: Slug
     component: ComponentRef
@@ -224,7 +240,7 @@ class Converter(Strict):
     output_source: Slug
     # Absent means switching; a linear regulator passes its output current.
     kind: Optional[Literal["switching", "linear"]] = None
-    efficiency: Optional[Fraction] = None
+    efficiency: Optional[Efficiency] = None
     quiescent_current_a: Optional[NonNegativeFloat] = None
     # The highest output current it is rated for. Without it the current is not judged.
     max_output_current_a: Optional[PositiveFloat] = None
@@ -258,7 +274,7 @@ class BoardLimits(Strict):
 
 
 class Provenance(Strict):
-    source: Literal["user", "datasheet", "measurement", "project", "assumed"]
+    source: Literal["user", "datasheet", "measurement", "vendor-tool", "project", "assumed"]
     note: Optional[str] = None
 
 

@@ -1,6 +1,7 @@
-import type { Converter, Load, LoadStep, PartFacts, Provenance, Rail, SimSetup, Source, Terminal } from "../types";
+import type { Converter, Efficiency, Load, LoadStep, PartFacts, Provenance, Rail, SimSetup, Source, Terminal } from "../types";
 
 import { BOARD_ID, type BoardIndex, compareNatural, netLeaf, railVoltage } from "./board-index";
+import { efficiencyProblem } from "./efficiency";
 import { dcAnalysis, editDcAnalysis } from "./settings";
 import { factAt, provenanceUnder, putFact, putProvenance, withoutFacts } from "./tree-facts";
 
@@ -28,7 +29,7 @@ export interface ElementValues {
     current_a?: number;
     step?: LoadStep;
     converter_kind?: "switching" | "linear";
-    efficiency?: number;
+    efficiency?: Efficiency;
     quiescent_current_a?: number;
     max_output_current_a?: number;
     switching_hz?: number;
@@ -195,7 +196,8 @@ function checkValues(values: ElementValues = {}) {
     const { voltage_v, current_a, efficiency, step, min_v, max_v } = values;
     if ("voltage_v" in values && !(voltage_v! > 0)) throw new Error("A rail's voltage must be above 0 V.");
     if ("current_a" in values && !(current_a! >= 0)) throw new Error("A load's current cannot be negative.");
-    if (efficiency !== undefined && !(efficiency > 0 && efficiency <= 1)) throw new Error("Efficiency is a fraction between 0 and 1.");
+    const wrong = efficiency !== undefined && efficiencyProblem(efficiency);
+    if (wrong) throw new Error(wrong);
     if (step && !(step.amplitude_a > 0 && step.rise_time_s > 0)) throw new Error("A current step needs an amplitude and a rise time above 0.");
     if (min_v !== undefined && max_v !== undefined && min_v >= max_v) throw new Error("The lowest voltage must be below the highest.");
 }

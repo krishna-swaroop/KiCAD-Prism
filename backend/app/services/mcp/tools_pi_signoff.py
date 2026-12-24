@@ -20,7 +20,7 @@ from app.services.mcp.tools_pi import _PROJECT_ID, _RESULT, _RUN_ID, _SETUP, _SE
 _READINESS = _SETUP + "/readiness"
 _SIGNOFF = _SETUP + "/signoff"
 _QUESTIONS = ["dc-drop", "impedance", "decoupling", "droop", "thermal", "converter-layout"]
-_FACT_SOURCES = ["user", "datasheet", "measurement", "project", "component-db", "override", "assumed"]
+_FACT_SOURCES = ["user", "datasheet", "measurement", "vendor-tool", "project", "component-db", "override", "assumed"]
 _KIND_OF = {"dc-drop": "dc-drop", "impedance": "pi-ac", "decoupling": "decoupling", "droop": "pdn-transient", "thermal": "thermal",
             "converter-layout": "loop-inductance"}
 #: How long the decoupling what-if waits for its score. The run works on a stored extraction, so it ends in seconds

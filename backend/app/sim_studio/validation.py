@@ -11,7 +11,7 @@ from typing import Any, Iterable
 
 from app.sim_studio import model_files, pi_validation, tree_validation
 from app.sim_studio.board_facts import BoardFacts, split_pin_ref, split_ref
-from app.sim_studio.models import DcDropAnalysis, PiAcAnalysis, SetupIssue, SimSetup
+from app.sim_studio.models import Converter, DcDropAnalysis, PiAcAnalysis, SetupIssue, SimSetup
 from app.sim_studio.tree_validation import escape as _escape
 
 
@@ -145,6 +145,24 @@ def _loads_at_a_source(setup: SimSetup, issues: _Issues) -> None:
                              "never crosses the board. Put the source on the part that supplies the rail, or remove the load.")
 
 
+def _efficiency_curves(converter: Converter, position: int, issues: _Issues) -> None:
+    """The engine reads curves by rising input voltage and their points by rising current."""
+
+    if not isinstance(converter.efficiency, list):
+        return
+    path = f"/converters/{position}/efficiency"
+
+    def rising(values: list[float]) -> bool:
+        return all(a < b for a, b in zip(values, values[1:]))
+
+    if not rising([curve.input_v for curve in converter.efficiency]):
+        issues.error("efficiency-curves-order", path, f"The efficiency curves of {converter.id!r} have to come by rising input voltage, one for each.")
+    for index, curve in enumerate(converter.efficiency):
+        if not rising([point.output_a for point in curve.points]):
+            issues.error("efficiency-curve-order", f"{path}/{index}/points",
+                         f"The points of {converter.id!r}'s efficiency curve at {curve.input_v:g} V have to come by rising output current.")
+
+
 def validate(setup: SimSetup, facts: BoardFacts) -> list[SetupIssue]:
     issues = _Issues()
     _duplicate_ids(setup, issues)
@@ -163,6 +181,7 @@ def validate(setup: SimSetup, facts: BoardFacts) -> list[SetupIssue]:
         if (converter.kind or "switching") == "switching" and converter.efficiency is None:
             issues.error("missing-efficiency", f"/converters/{position}/efficiency",
                          f"Switching converter {converter.id!r} needs its efficiency.")
+        _efficiency_curves(converter, position, issues)
         if converter.output_source not in source_ids:
             issues.error("unknown-source", f"/converters/{position}/output_source",
                          f"Converter {converter.id!r} outputs through {converter.output_source!r}, which is not a source.")
@@ -272,7 +291,7 @@ def _power_tree(setup: SimSetup, analysis_id: str, rails: Iterable[str], path: s
 
 #: Where a problem only touches some kinds of analysis: path prefix, codes (all when empty), the kinds.
 _ONLY_FOR: tuple[tuple[str, frozenset[str], frozenset[str]], ...] = (
-    ("/converters/", frozenset({"missing-efficiency"}), frozenset({"dc-drop", "thermal"})),
+    ("/converters/", frozenset({"missing-efficiency", "efficiency-curves-order", "efficiency-curve-order"}), frozenset({"dc-drop", "thermal"})),
     ("/thermal_environment", frozenset(), frozenset({"thermal"})),
     ("/part_facts/", frozenset(), frozenset({"thermal"})),
     ("/library/", frozenset(), frozenset({"decoupling"})),

@@ -13,7 +13,7 @@ type ListName = (typeof LISTS)[number];
 const isList = (name: string): name is ListName => (LISTS as readonly string[]).includes(name);
 
 export const FACT_SOURCES: Record<FactSource, string> = {
-    user: "User", datasheet: "Datasheet", measurement: "Measured", project: "Project", assumed: "Assumed",
+    user: "User", datasheet: "Datasheet", measurement: "Measured", "vendor-tool": "Vendor tool", project: "Project", assumed: "Assumed",
 };
 
 type Json = Record<string, unknown>;

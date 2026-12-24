@@ -182,7 +182,24 @@
       "input_terminal": "vrm-in",
       "output_source": "vrm",
       "kind": "switching",
-      "efficiency": 0.92,
+      "efficiency": [
+        {
+          "input_v": 5.0,
+          "points": [
+            {"output_a": 0.01, "efficiency": 0.82},
+            {"output_a": 0.5, "efficiency": 0.95},
+            {"output_a": 3.0, "efficiency": 0.9}
+          ]
+        },
+        {
+          "input_v": 12.0,
+          "points": [
+            {"output_a": 0.01, "efficiency": 0.74},
+            {"output_a": 0.5, "efficiency": 0.92},
+            {"output_a": 3.0, "efficiency": 0.88}
+          ]
+        }
+      ],
       "switching_hz": 1000000.0,
       "max_loop_inductance_h": 1.5e-09,
       "output_inductance_h": 2.2e-6,
