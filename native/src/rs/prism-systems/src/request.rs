@@ -6,8 +6,8 @@ use crate::view::{self, Filter};
 use crate::{assembly, cad, changes, ops, revision, trace};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Arc, RwLock};
 
 /// The request's schema id.
 pub const REQUEST_SCHEMA: &str = "prism.system_engine.request.a0";
@@ -37,20 +37,52 @@ impl From<InputError> for RunError {
     }
 }
 
-/// Bounded LRU cache of parsed board projections for `prism-kicad system --serve`.
-#[derive(Debug)]
+struct CacheSlot {
+    key: String,
+    board: Arc<CachedBoard>,
+    bytes: usize,
+    prev: Option<usize>,
+    next: Option<usize>,
+}
+
+/// Bounded O(1) LRU cache of parsed board projections for `prism-kicad system --serve`.
 pub struct BoardCache {
     capacity: usize,
-    entries: HashMap<String, Arc<CachedBoard>>,
-    order: VecDeque<String>,
+    max_bytes: usize,
+    total_bytes: usize,
+    entries: HashMap<String, usize>,
+    slots: Vec<Option<CacheSlot>>,
+    free: Vec<usize>,
+    head: Option<usize>,
+    tail: Option<usize>,
+}
+
+impl std::fmt::Debug for BoardCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BoardCache")
+            .field("capacity", &self.capacity)
+            .field("max_bytes", &self.max_bytes)
+            .field("total_bytes", &self.total_bytes)
+            .field("len", &self.entries.len())
+            .finish()
+    }
 }
 
 impl BoardCache {
     pub fn new(capacity: usize) -> Self {
+        Self::with_limits(capacity, usize::MAX)
+    }
+
+    pub fn with_limits(capacity: usize, max_bytes: usize) -> Self {
         Self {
             capacity: capacity.max(1),
+            max_bytes: max_bytes.max(1),
+            total_bytes: 0,
             entries: HashMap::new(),
-            order: VecDeque::new(),
+            slots: Vec::new(),
+            free: Vec::new(),
+            head: None,
+            tail: None,
         }
     }
 
@@ -62,34 +94,117 @@ impl BoardCache {
                 mpns.insert(mpn.to_owned());
             }
         }
-        self.touch(&key);
-        self.entries.insert(key, Arc::new(board));
+        let bytes = board.approx_bytes();
+        let board = Arc::new(board);
+        if let Some(&idx) = self.entries.get(&key) {
+            if let Some(slot) = self.slots[idx].as_mut() {
+                self.total_bytes = self.total_bytes.saturating_sub(slot.bytes);
+                slot.board = board;
+                slot.bytes = bytes;
+                self.total_bytes += bytes;
+            }
+            self.move_to_tail(idx);
+        } else {
+            let slot = CacheSlot {
+                key: key.clone(),
+                board,
+                bytes,
+                prev: self.tail,
+                next: None,
+            };
+            let idx = match self.free.pop() {
+                Some(free_idx) => {
+                    self.slots[free_idx] = Some(slot);
+                    free_idx
+                }
+                None => {
+                    self.slots.push(Some(slot));
+                    self.slots.len() - 1
+                }
+            };
+            if let Some(tail) = self.tail {
+                if let Some(tail_slot) = self.slots[tail].as_mut() {
+                    tail_slot.next = Some(idx);
+                }
+            } else {
+                self.head = Some(idx);
+            }
+            self.tail = Some(idx);
+            self.entries.insert(key, idx);
+            self.total_bytes += bytes;
+        }
         mpns.into_iter().collect()
     }
 
     /// Drop the boards used longest ago. Only once a request is done: it may name more than there
     /// is room for, and needs them all at once.
     fn trim(&mut self) {
-        while self.entries.len() > self.capacity {
-            let Some(oldest) = self.order.pop_front() else {
+        while self.entries.len() > self.capacity
+            || (self.entries.len() > 1 && self.total_bytes > self.max_bytes)
+        {
+            let Some(idx) = self.head else {
                 break;
             };
-            self.entries.remove(&oldest);
+            self.unlink(idx);
+            if let Some(slot) = self.slots[idx].take() {
+                self.entries.remove(&slot.key);
+                self.total_bytes = self.total_bytes.saturating_sub(slot.bytes);
+                self.free.push(idx);
+            }
         }
     }
 
     /// Look up a cached board, promoting it to most-recently-used.
     pub fn get(&mut self, key: &str) -> Option<Arc<CachedBoard>> {
-        let board = self.entries.get(key).cloned()?;
-        self.touch(key);
-        Some(board)
+        let &idx = self.entries.get(key)?;
+        self.move_to_tail(idx);
+        self.slots[idx].as_ref().map(|s| Arc::clone(&s.board))
     }
 
-    fn touch(&mut self, key: &str) {
-        if let Some(pos) = self.order.iter().position(|k| k == key) {
-            self.order.remove(pos);
+    fn unlink(&mut self, idx: usize) {
+        let (prev, next) = match self.slots[idx].as_ref() {
+            Some(s) => (s.prev, s.next),
+            None => return,
+        };
+        match prev {
+            Some(p) => {
+                if let Some(ps) = self.slots[p].as_mut() {
+                    ps.next = next;
+                }
+            }
+            None => self.head = next,
         }
-        self.order.push_back(key.to_owned());
+        match next {
+            Some(n) => {
+                if let Some(ns) = self.slots[n].as_mut() {
+                    ns.prev = prev;
+                }
+            }
+            None => self.tail = prev,
+        }
+        if let Some(s) = self.slots[idx].as_mut() {
+            s.prev = None;
+            s.next = None;
+        }
+    }
+
+    fn move_to_tail(&mut self, idx: usize) {
+        if self.tail == Some(idx) {
+            return;
+        }
+        self.unlink(idx);
+        if let Some(s) = self.slots[idx].as_mut() {
+            s.prev = self.tail;
+            s.next = None;
+        }
+        if let Some(tail) = self.tail {
+            if let Some(tail_slot) = self.slots[tail].as_mut() {
+                tail_slot.next = Some(idx);
+            }
+        } else {
+            self.head = Some(idx);
+        }
+        self.tail = Some(idx);
     }
 }
 
@@ -238,6 +353,21 @@ pub fn run_with_cache(request: Value, cache: &mut BoardCache) -> Result<Value, R
     Ok(execute(request.operation)?)
 }
 
+/// Run one raw JSON request directly against a shared [`BoardCache`], holding the write lock
+/// only while hydrating board `Arc`s and trimming the cache so requests execute in parallel.
+pub fn run_raw_with_shared_cache(raw: &str, cache: &RwLock<BoardCache>) -> Result<Value, RunError> {
+    let mut request: Request = serde_json::from_str(raw).map_err(|e| InputError {
+        field: "operation",
+        message: e.to_string(),
+    })?;
+    {
+        let mut guard = cache.write().unwrap_or_else(|e| e.into_inner());
+        hydrate_operation(&mut request.operation, &mut guard).map_err(RunError::CacheMiss)?;
+        guard.trim();
+    }
+    Ok(execute(request.operation)?)
+}
+
 fn compared(doc: &Document, harness: &str, link: &str) -> Result<Value, InputError> {
     let own = doc
         .harnesses
@@ -379,4 +509,37 @@ fn execute(operation: Operation) -> Result<Value, InputError> {
         } => compared(&document(&doc, "document")?, &harness, &link)?,
     };
     Ok(json!({ "schema": RESULT_SCHEMA, "result": result }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::{Occurrences, SystemInterface};
+
+    fn empty_board() -> CachedBoard {
+        CachedBoard::new(
+            serde_json::from_value::<SystemInterface>(json!({ "components": [] })).unwrap(),
+            &serde_json::from_value::<Occurrences>(json!({ "symbols": [] })).unwrap(),
+        )
+    }
+
+    #[test]
+    fn board_cache_evicts_lru_and_respects_byte_limit() {
+        let mut cache = BoardCache::new(2);
+        cache.put("a".into(), empty_board());
+        cache.put("b".into(), empty_board());
+        assert!(cache.get("a").is_some());
+        cache.put("c".into(), empty_board());
+        cache.trim();
+        assert!(cache.get("b").is_none());
+        assert!(cache.get("a").is_some());
+        assert!(cache.get("c").is_some());
+
+        let mut capped = BoardCache::with_limits(10, 1);
+        capped.put("x".into(), empty_board());
+        capped.put("y".into(), empty_board());
+        capped.trim();
+        assert!(capped.get("x").is_none());
+        assert!(capped.get("y").is_some());
+    }
 }

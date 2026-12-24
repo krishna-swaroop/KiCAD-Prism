@@ -19,7 +19,7 @@ use crate::document::Kind;
 use crate::out::SubportSuggestion;
 use crate::text::{connected, short, token};
 use serde_json::json;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Every suggestion of the system, in occurrence and connector order.
 pub(crate) fn suggestions(cx: &Context<'_>) -> Vec<SubportSuggestion> {
@@ -94,9 +94,10 @@ fn connector(cx: &Context<'_>, occ: &str, conn: &Connector, found: &mut Vec<Subp
 
 /// The connector's pin numbers, each once, in its order.
 fn numbers(conn: &Connector) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::with_capacity(conn.pins.len());
+    let mut out: Vec<String> = Vec::with_capacity(conn.pins.len());
     for pin in &conn.pins {
-        if !out.contains(&pin.number) {
+        if seen.insert(pin.number.as_str()) {
             out.push(pin.number.clone());
         }
     }
@@ -116,11 +117,15 @@ fn nets<'c>(
 
 /// Collect `(label, pin)` pairs into groups in first-seen order.
 fn collect(pairs: impl Iterator<Item = (String, String)>) -> Vec<(String, Vec<String>)> {
+    let mut index: HashMap<String, usize> = HashMap::new();
     let mut groups: Vec<(String, Vec<String>)> = Vec::new();
     for (label, pin) in pairs {
-        match groups.iter_mut().find(|(l, _)| *l == label) {
-            Some((_, pins)) => pins.push(pin),
-            None => groups.push((label, vec![pin])),
+        match index.get(&label).copied() {
+            Some(i) => groups[i].1.push(pin),
+            None => {
+                index.insert(label.clone(), groups.len());
+                groups.push((label, vec![pin]));
+            }
         }
     }
     groups
@@ -171,16 +176,16 @@ fn families(conn: &Connector, numbers: &[String]) -> Vec<Group> {
     let named: Vec<(&str, &str)> = nets(conn, numbers)
         .map(|(pin, net)| (pin, short(net)))
         .collect();
+    let net_of: HashMap<&str, &str> = named.iter().copied().collect();
     let pairs = named
         .iter()
         .filter_map(|(pin, name)| Some((stem(name)?.to_owned(), (*pin).to_owned())));
     collect(pairs)
         .into_iter()
         .filter(|(_, pins)| {
-            let distinct: BTreeSet<&str> = named
+            let distinct: HashSet<&str> = pins
                 .iter()
-                .filter(|(p, _)| pins.iter().any(|x| x == p))
-                .map(|(_, n)| *n)
+                .filter_map(|p| net_of.get(p.as_str()).copied())
                 .collect();
             distinct.len() > 1
         })

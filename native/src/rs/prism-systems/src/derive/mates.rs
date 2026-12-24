@@ -39,23 +39,25 @@ pub(crate) fn connections(
 }
 
 fn reused(cx: &Context<'_>, findings: &mut Findings<'_>) {
-    let mut usage: Vec<((&str, &str), Vec<&str>)> = Vec::new();
+    let mut usage: HashMap<(&str, &str), Vec<&str>> = HashMap::new();
+    let mut order: Vec<(&str, &str)> = Vec::new();
     for connection in cx.document.connections.iter().filter(|c| c.kind == "mate") {
         for end in [&connection.a, &connection.b] {
             let key = (end.occ.as_str(), end.conn.as_str());
-            match usage.iter_mut().find(|(k, _)| *k == key) {
-                Some((_, ids)) => ids.push(&connection.id),
-                None => usage.push((key, vec![&connection.id])),
-            }
+            let entry = usage.entry(key).or_insert_with(|| {
+                order.push(key);
+                Vec::new()
+            });
+            entry.push(&connection.id);
         }
     }
     for link in &cx.document.connections {
+        if link.kind != "link" || link.test_only {
+            continue;
+        }
         for end in [&link.a, &link.b] {
             let at = (end.occ.as_str(), end.conn.as_str());
-            let mated = usage.iter().find(|(k, _)| *k == at);
-            // A test link plugs in when the mate is apart.
-            let (Some((_, mates)), "link", false) = (mated, link.kind.as_str(), link.test_only)
-            else {
+            let Some(mates) = usage.get(&at) else {
                 continue;
             };
             let name = format!("{} {}", cx.name(at.0), at.1);
@@ -72,15 +74,18 @@ fn reused(cx: &Context<'_>, findings: &mut Findings<'_>) {
             );
         }
     }
-    for ((occ, conn), ids) in usage.into_iter().filter(|(_, ids)| ids.len() > 1) {
-        let message = format!("{} {conn} is used by {}", cx.name(occ), ids.join(", "));
-        findings.add(
-            "mate.conn-reused",
-            Severity::Error,
-            &format!("{occ}/{}", token(conn)),
-            message,
-            std::iter::once(occ).chain(ids),
-        );
+    for (occ, conn) in order {
+        let ids = &usage[&(occ, conn)];
+        if ids.len() > 1 {
+            let message = format!("{} {conn} is used by {}", cx.name(occ), ids.join(", "));
+            findings.add(
+                "mate.conn-reused",
+                Severity::Error,
+                &format!("{occ}/{}", token(conn)),
+                message,
+                std::iter::once(occ).chain(ids.iter().copied()),
+            );
+        }
     }
 }
 
@@ -194,8 +199,14 @@ pub(super) fn intent<'a>(
 /// one, so they are all there is to say which pin goes to which. `wiring` holds what the wires
 /// join. A link that goes through a patch connector needs a mapping to have pins there.
 pub(super) fn from_wires(cx: &Context<'_>, wiring: &mut Union, connections: &mut [ConnectionOut]) {
+    let by_id: HashMap<&str, &Connection> = cx
+        .document
+        .connections
+        .iter()
+        .map(|c| (c.id.as_str(), c))
+        .collect();
     for entry in connections {
-        let link = cx.document.connections.iter().find(|c| c.id == entry.id);
+        let link = by_id.get(entry.id.as_str()).copied();
         let Some(link) = link.filter(|c| c.kind == "link" && c.mapping.is_none()) else {
             continue;
         };
@@ -216,13 +227,13 @@ pub(super) fn from_wires(cx: &Context<'_>, wiring: &mut Union, connections: &mut
         let (Some(a), Some(b)) = (end(&link.a), end(&link.b)) else {
             continue;
         };
-        let mut met: HashMap<String, &Pin> = HashMap::new();
+        let mut met: HashMap<usize, &Pin> = HashMap::new();
         for pin in &cb.pins {
-            let root = wiring.find(&point_at(harness, &b.id, &pin.number));
+            let root = wiring.find_id(&point_at(harness, &b.id, &pin.number));
             met.entry(root).or_insert(pin);
         }
         for pin in &ca.pins {
-            let root = wiring.find(&point_at(harness, &a.id, &pin.number));
+            let root = wiring.find_id(&point_at(harness, &a.id, &pin.number));
             if let Some(far) = met.get(&root) {
                 entry.pins.push(PinRow {
                     a: pin.into(),

@@ -67,7 +67,7 @@ pub struct Step<'a> {
     shapes: HashMap<u32, Vec<u32>>,
     /// Products with geometry of their own.
     drawn: HashSet<u32>,
-    styled: Vec<u32>,
+    styled_by_item: HashMap<u32, Vec<(usize, u32)>>,
     root: u32,
     tree: Vec<Placement>,
 }
@@ -328,13 +328,19 @@ impl<'a> Step<'a> {
             children: HashMap::new(),
             shapes: HashMap::new(),
             drawn: HashSet::new(),
-            styled: Vec::new(),
+            styled_by_item: HashMap::new(),
             root: 0,
             tree: Vec::new(),
         };
         let kinds = step.index()?;
         step.assemble(&kinds)?;
-        step.styled = kinds.styled;
+        let mut styled_by_item: HashMap<u32, Vec<(usize, u32)>> = HashMap::new();
+        for (pos, &s) in kinds.styled.iter().enumerate() {
+            if let Some(item) = id(step.arguments(s).get(2)) {
+                styled_by_item.entry(item).or_default().push((pos, s));
+            }
+        }
+        step.styled_by_item = styled_by_item;
         Ok(step)
     }
 
@@ -710,16 +716,17 @@ impl<'a> Step<'a> {
         let mut kept = Kept::default();
         self.keep(placement.product, &mut kept);
         self.close(&mut kept);
-        let mut styles = Vec::new();
-        for s in &self.styled {
-            let item = id(self.arguments(*s).get(2));
-            if item.is_some_and(|i| kept.number.contains_key(&i)) {
-                styles.push(*s);
+        let mut styles: Vec<(usize, usize, u32)> = Vec::new();
+        for (&item, &order) in &kept.number {
+            if let Some(list) = self.styled_by_item.get(&item) {
+                for &(pos, s) in list {
+                    styles.push((order, pos, s));
+                }
             }
         }
-        styles.sort_by_key(|s| id(self.arguments(*s).get(2)).map(|i| kept.number[&i]));
-        for s in &styles {
-            kept.add(*s);
+        styles.sort_by_key(|&(order, pos, _)| (order, pos));
+        for &(_, _, s) in &styles {
+            kept.add(s);
         }
         self.close(&mut kept);
         let shift = placement.anchor.inverse().then(&placement.pose);
@@ -761,7 +768,7 @@ impl<'a> Step<'a> {
         if let (Some(context), false) = (context, styles.is_empty()) {
             let list: Vec<String> = styles
                 .iter()
-                .map(|s| format!("#{}", kept.number[s]))
+                .map(|(_, _, s)| format!("#{}", kept.number[s]))
                 .collect();
             writeln!(
                 out,

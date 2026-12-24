@@ -265,6 +265,14 @@ pub fn footprint_frame(
 
 /// Python's `round(value, 4)` (correctly rounded, ties to even), with −0 as 0.
 fn round4(value: f64) -> f64 {
+    if value.is_finite() && value.abs() < 1e6 {
+        let scaled = value * 10_000.0;
+        let frac = scaled - scaled.floor();
+        if (frac - 0.5).abs() > 1e-4 {
+            let rounded = scaled.round_ties_even() / 10_000.0;
+            return if rounded == 0.0 { 0.0 } else { rounded };
+        }
+    }
     let rounded: f64 = format!("{value:.4}").parse().unwrap_or(value);
     if rounded == 0.0 { 0.0 } else { rounded }
 }
@@ -393,6 +401,22 @@ pub fn connectors(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn round4_matches_format_precision() {
+        for v in [
+            0.0, -0.0, -0.00001, 0.00005, 0.00015, 0.00025, 1.23454, 1.23455, 1.23456, -12.34565,
+            123.456749, 123.456751, 99999.99995, 1.5e7, f64::NAN,
+        ] {
+            let expected: f64 = format!("{v:.4}").parse().unwrap_or(v);
+            let expected = if expected == 0.0 { 0.0 } else { expected };
+            let got = round4(v);
+            assert!(
+                (got.is_nan() && expected.is_nan()) || got.to_bits() == expected.to_bits(),
+                "round4({v}) = {got}, expected {expected}"
+            );
+        }
+    }
 
     fn found(
         lib_id: &str,

@@ -283,6 +283,23 @@ fn one(
             )
         })
         .collect();
+    let mut by_bundle: HashMap<&str, Vec<&WireOut>> = HashMap::new();
+    let mut by_cable: HashMap<&str, Vec<&WireOut>> = HashMap::new();
+    let mut cable_counts: HashMap<&str, usize> = HashMap::new();
+    for w in &wires {
+        for b in &w.route {
+            by_bundle.entry(b.as_str()).or_default().push(w);
+        }
+        if let Some(c) = w.item.cable.as_deref() {
+            *cable_counts.entry(c).or_default() += 1;
+            by_cable.entry(c).or_default().push(w);
+        }
+        if let Some(t) = w.item.twist.as_deref()
+            && w.item.cable.as_deref() != Some(t)
+        {
+            by_cable.entry(t).or_default().push(w);
+        }
+    }
     let ends: Vec<EndOut> = h
         .ends
         .iter()
@@ -291,7 +308,10 @@ fn one(
     let bundles = h
         .bundles
         .iter()
-        .map(|b| bundle_out(work, b, &wires))
+        .map(|b| {
+            let inside = by_bundle.get(b.id.as_str()).map_or(&[][..], Vec::as_slice);
+            bundle_out(work, b, inside, &cable_counts)
+        })
         .collect();
     let proposed = checks::links(work, wiring, findings);
     checks::harness(work, &ends, &wires, findings);
@@ -311,7 +331,14 @@ fn one(
                 item: n.clone(),
             })
             .collect(),
-        cables: h.cables.iter().map(|c| cable_out(c, &wires)).collect(),
+        cables: h
+            .cables
+            .iter()
+            .map(|c| {
+                let inside = by_cable.get(c.id.as_str()).map_or(&[][..], Vec::as_slice);
+                cable_out(c, inside)
+            })
+            .collect(),
         ends,
         bundles,
         wires,
@@ -336,7 +363,7 @@ fn assemblies(h: &Harness) -> HashMap<&str, usize> {
     for (a, b) in runs.chain(h.bundles.iter().map(|b| (&b.a, &b.b))) {
         union.union(a, b);
     }
-    let mut numbers: HashMap<String, usize> = HashMap::new();
+    let mut numbers: HashMap<usize, usize> = HashMap::new();
     let held = held(h);
     let ends = h.ends.iter().map(|e| e.id.as_str());
     let ids = ends.chain(h.nodes.iter().map(|n| n.id.as_str()));
@@ -346,7 +373,7 @@ fn assemblies(h: &Harness) -> HashMap<&str, usize> {
         .chain(bare)
         .map(|id| {
             let next = numbers.len() + 1;
-            (id, *numbers.entry(union.find(id)).or_insert(next))
+            (id, *numbers.entry(union.find_id(id)).or_insert(next))
         })
         .collect()
 }
@@ -451,21 +478,27 @@ fn wire_out(
 /// How much wider than its wires' area a bundle comes out.
 const PACKING: f64 = 1.2;
 
-fn bundle_out(work: &Work<'_>, bundle: &crate::harness::Bundle, wires: &[WireOut]) -> BundleOut {
-    let inside: Vec<&WireOut> = wires
-        .iter()
-        .filter(|w| w.route.contains(&bundle.id))
-        .collect();
+fn bundle_out(
+    work: &Work<'_>,
+    bundle: &crate::harness::Bundle,
+    inside: &[&WireOut],
+    cable_counts: &HashMap<&str, usize>,
+) -> BundleOut {
+    let mut here_counts: HashMap<&str, usize> = HashMap::new();
+    for wire in inside {
+        if let Some(id) = wire.item.cable.as_deref() {
+            *here_counts.entry(id).or_default() += 1;
+        }
+    }
     let (mut sizes, mut whole): (Vec<Option<f64>>, HashSet<&str>) = (Vec::new(), HashSet::new());
-    for wire in &inside {
+    for wire in inside {
         // A cable with a known diameter counts once, in its jacket, while all of it is here.
         let jacket = wire.item.cable.as_deref().and_then(|id| {
             let cable = work.harness.cable(id)?;
             let of = |mpn: &str| work.cx.catalog.facts(mpn)?.od_mm;
             let size = cable.od_mm.or_else(|| cable.part.as_deref().and_then(of))?;
-            let core = |w: &&Wire| w.cable.as_deref() == Some(id);
-            let all = work.harness.wires.iter().filter(core).count();
-            let here = inside.iter().filter(|w| core(&&w.item)).count();
+            let all = cable_counts.get(id).copied().unwrap_or(0);
+            let here = here_counts.get(id).copied().unwrap_or(0);
             (all == here).then_some((id, size))
         });
         match jacket {
@@ -504,11 +537,7 @@ fn rounded(mm: f64) -> f64 {
     (mm * 1000.0).round() / 1000.0
 }
 
-fn cable_out(cable: &crate::harness::Cable, wires: &[WireOut]) -> CableOut {
-    let inside: Vec<&WireOut> = wires
-        .iter()
-        .filter(|w| [&w.item.cable, &w.item.twist].contains(&&Some(cable.id.clone())))
-        .collect();
+fn cable_out(cable: &crate::harness::Cable, inside: &[&WireOut]) -> CableOut {
     let lengths: Option<Vec<f64>> = inside.iter().map(|w| w.cut_mm).collect();
     CableOut {
         designator: designator(&cable.id),

@@ -14,15 +14,19 @@ use crate::inputs;
 use prism_bundle::{Failure, LimitName, Outcome, schema};
 use prism_kicad_core::{bare_board::bare_board, sexpr::utf8_text};
 use prism_systems::board::{Occurrences, SystemInterface};
-use prism_systems::request::{BoardCache, REQUEST_SCHEMA, RunError, run as engine, run_with_cache};
+use prism_systems::request::{
+    BoardCache, REQUEST_SCHEMA, RunError, run as engine, run_raw_with_shared_cache,
+};
 use prism_systems::sources::CachedBoard;
 use prism_systems::step::Step;
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json, value::RawValue};
 use std::io::{self, BufRead, Write};
 use std::path::Path;
+use std::sync::{Arc, Mutex, RwLock, mpsc};
 
 const BOARD_CACHE_CAPACITY: usize = 64;
+const BOARD_CACHE_MAX_BYTES: usize = 512 * 1024 * 1024;
 
 /// `system --board`: a KiCad board cut down to its bare laminate, for a CAD tool.
 pub fn board(args: &Args, file: &str) -> Outcome<Value> {
@@ -120,23 +124,31 @@ pub fn run(args: &Args) -> Outcome<(Value, u8)> {
 }
 
 #[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-enum ServeCommand {
-    #[serde(rename_all = "camelCase")]
-    PutBoard {
-        key: String,
-        #[serde(default)]
-        system_interface_path: Option<String>,
-        #[serde(default)]
-        occurrences_path: Option<String>,
-        #[serde(default)]
-        system_interface: Option<SystemInterface>,
-        #[serde(default)]
-        occurrences: Option<Occurrences>,
-    },
-    Run {
-        request: Value,
-    },
+#[serde(rename_all = "camelCase")]
+struct ServeFrame {
+    kind: String,
+    #[serde(default)]
+    req_id: Option<Value>,
+    #[serde(default)]
+    key: Option<String>,
+    #[serde(default)]
+    system_interface_path: Option<String>,
+    #[serde(default)]
+    occurrences_path: Option<String>,
+    #[serde(default)]
+    system_interface: Option<SystemInterface>,
+    #[serde(default)]
+    occurrences: Option<Occurrences>,
+    #[serde(default)]
+    request: Option<Box<RawValue>>,
+}
+
+#[derive(Serialize)]
+struct RunReplyOk<'a> {
+    ok: bool,
+    #[serde(rename = "reqId", skip_serializing_if = "Option::is_none")]
+    req_id: Option<&'a Value>,
+    document: &'a Value,
 }
 
 fn read_json_file<T: serde::de::DeserializeOwned>(path: &str, label: &str) -> Result<T, String> {
@@ -145,8 +157,15 @@ fn read_json_file<T: serde::de::DeserializeOwned>(path: &str, label: &str) -> Re
     serde_json::from_slice(&bytes).map_err(|e| format!("could not parse {label} at {path}: {e}"))
 }
 
+fn with_req_id(mut reply: Value, req_id: Option<&Value>) -> Value {
+    if let (Some(id), Some(obj)) = (req_id, reply.as_object_mut()) {
+        obj.insert("reqId".to_owned(), id.clone());
+    }
+    reply
+}
+
 fn handle_put_board(
-    cache: &mut BoardCache,
+    cache: &RwLock<BoardCache>,
     key: String,
     si_path: Option<String>,
     occ_path: Option<String>,
@@ -165,10 +184,11 @@ fn handle_put_board(
     };
     match (si, occ) {
         (Ok(system_interface), Ok(occurrences)) => {
-            let mpns = cache.put(
-                key.clone(),
-                CachedBoard::new(system_interface, &occurrences),
-            );
+            let cached = CachedBoard::new(system_interface, &occurrences);
+            let mpns = cache
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .put(key.clone(), cached);
             json!({ "ok": true, "key": key, "mpns": mpns })
         }
         (Err(message), _) | (_, Err(message)) => {
@@ -177,74 +197,200 @@ fn handle_put_board(
     }
 }
 
-fn handle_line(line: &str, cache: &mut BoardCache) -> Value {
-    let command: ServeCommand = match serde_json::from_str(line) {
-        Ok(cmd) => cmd,
-        Err(error) => {
-            return json!({
-                "ok": false,
-                "code": "input-invalid",
-                "message": format!("serve command is not valid JSON: {error}")
-            });
+fn write_run_reply(
+    out: &Mutex<io::BufWriter<io::Stdout>>,
+    raw: &str,
+    req_id: Option<&Value>,
+    cache: &RwLock<BoardCache>,
+) -> io::Result<()> {
+    let mut buf = Vec::with_capacity(4096);
+    match run_raw_with_shared_cache(raw, cache) {
+        Ok(document) => {
+            let reply = RunReplyOk {
+                ok: true,
+                req_id,
+                document: &document,
+            };
+            let _ = serde_json::to_writer(&mut buf, &reply);
         }
-    };
-    match command {
-        ServeCommand::PutBoard {
-            key,
-            system_interface_path,
-            occurrences_path,
-            system_interface,
-            occurrences,
-        } => handle_put_board(
-            cache,
-            key,
-            system_interface_path,
-            occurrences_path,
-            system_interface,
-            occurrences,
-        ),
-        ServeCommand::Run { request } => match run_with_cache(request, cache) {
-            Ok(document) => json!({ "ok": true, "document": document }),
-            Err(RunError::CacheMiss(missing)) => {
-                json!({ "ok": false, "code": "cache-miss", "missing": missing })
-            }
-            Err(RunError::Input(error)) => {
+        Err(RunError::CacheMiss(missing)) => {
+            let reply = with_req_id(
+                json!({ "ok": false, "code": "cache-miss", "missing": missing }),
+                req_id,
+            );
+            let _ = serde_json::to_writer(&mut buf, &reply);
+        }
+        Err(RunError::Input(error)) => {
+            let reply = with_req_id(
                 json!({
                     "ok": false,
                     "code": "input-invalid",
                     "field": error.field,
                     "message": error.message
-                })
-            }
-        },
+                }),
+                req_id,
+            );
+            let _ = serde_json::to_writer(&mut buf, &reply);
+        }
+    }
+    buf.push(b'\n');
+    let mut guard = out.lock().unwrap_or_else(|e| e.into_inner());
+    guard.write_all(&buf)?;
+    guard.flush()
+}
+
+fn write_value_reply(out: &Mutex<io::BufWriter<io::Stdout>>, reply: &Value) -> io::Result<()> {
+    let mut buf = Vec::with_capacity(256);
+    let _ = serde_json::to_writer(&mut buf, reply);
+    buf.push(b'\n');
+    let mut guard = out.lock().unwrap_or_else(|e| e.into_inner());
+    guard.write_all(&buf)?;
+    guard.flush()
+}
+
+struct RunJob {
+    req_id: Value,
+    request: Box<RawValue>,
+}
+
+fn serve_workers() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get().clamp(2, 4))
+        .unwrap_or(2)
+}
+
+fn spawn_workers(
+    rx: Arc<Mutex<mpsc::Receiver<RunJob>>>,
+    cache: Arc<RwLock<BoardCache>>,
+    out: Arc<Mutex<io::BufWriter<io::Stdout>>>,
+) -> Vec<std::thread::JoinHandle<()>> {
+    (0..serve_workers())
+        .map(|_| {
+            let rx = Arc::clone(&rx);
+            let cache = Arc::clone(&cache);
+            let out = Arc::clone(&out);
+            std::thread::spawn(move || {
+                while let Ok(job) = rx.lock().unwrap_or_else(|e| e.into_inner()).recv() {
+                    if write_run_reply(&out, job.request.get(), Some(&job.req_id), &cache).is_err() {
+                        break;
+                    }
+                }
+            })
+        })
+        .collect()
+}
+
+fn handle_run_frame(
+    request: Option<Box<RawValue>>,
+    req_id: Option<Value>,
+    tx: &mpsc::Sender<RunJob>,
+    cache: &RwLock<BoardCache>,
+    out: &Mutex<io::BufWriter<io::Stdout>>,
+) -> io::Result<()> {
+    let Some(request) = request else {
+        let reply = with_req_id(
+            json!({
+                "ok": false,
+                "code": "input-invalid",
+                "message": "run requires request"
+            }),
+            req_id.as_ref(),
+        );
+        return write_value_reply(out, &reply);
+    };
+    match req_id {
+        Some(id) => tx
+            .send(RunJob {
+                req_id: id,
+                request,
+            })
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "worker pool closed")),
+        None => write_run_reply(out, request.get(), None, cache),
+    }
+}
+
+fn dispatch_frame(
+    trimmed: &str,
+    tx: &mpsc::Sender<RunJob>,
+    cache: &RwLock<BoardCache>,
+    out: &Mutex<io::BufWriter<io::Stdout>>,
+) -> io::Result<()> {
+    let frame: ServeFrame = match serde_json::from_str(trimmed) {
+        Ok(frame) => frame,
+        Err(error) => {
+            let reply = json!({
+                "ok": false,
+                "code": "input-invalid",
+                "message": format!("serve command is not valid JSON: {error}")
+            });
+            return write_value_reply(out, &reply);
+        }
+    };
+    let req_id = frame.req_id;
+    match frame.kind.as_str() {
+        "put-board" => {
+            let reply = match frame.key {
+                Some(key) => handle_put_board(
+                    cache,
+                    key,
+                    frame.system_interface_path,
+                    frame.occurrences_path,
+                    frame.system_interface,
+                    frame.occurrences,
+                ),
+                None => json!({
+                    "ok": false,
+                    "code": "input-invalid",
+                    "message": "put-board requires key"
+                }),
+            };
+            write_value_reply(out, &with_req_id(reply, req_id.as_ref()))
+        }
+        "run" => handle_run_frame(frame.request, req_id, tx, cache, out),
+        other => {
+            let reply = json!({
+                "ok": false,
+                "code": "input-invalid",
+                "message": format!("unknown serve command kind: {other}")
+            });
+            write_value_reply(out, &with_req_id(reply, req_id.as_ref()))
+        }
     }
 }
 
 /// `system --serve`: read newline-delimited commands from stdin and emit one JSON line per reply.
+/// Commands carrying `reqId` execute concurrently on a small thread pool sharing one board cache.
 pub fn serve() -> u8 {
     let stdin = io::stdin();
-    let stdout = io::stdout();
     let mut reader = io::BufReader::new(stdin.lock());
-    let mut out = io::BufWriter::new(stdout.lock());
-    let mut cache = BoardCache::new(BOARD_CACHE_CAPACITY);
+    let out = Arc::new(Mutex::new(io::BufWriter::new(io::stdout())));
+    let cache = Arc::new(RwLock::new(BoardCache::with_limits(
+        BOARD_CACHE_CAPACITY,
+        BOARD_CACHE_MAX_BYTES,
+    )));
+    let (tx, rx) = mpsc::channel::<RunJob>();
+    let workers = spawn_workers(Arc::new(Mutex::new(rx)), Arc::clone(&cache), Arc::clone(&out));
     let mut line = String::new();
+    let mut status = 0u8;
     loop {
         line.clear();
         match reader.read_line(&mut line) {
-            Ok(0) => return 0,
+            Ok(0) => break,
             Ok(_) => {}
-            Err(_) => return 6,
+            Err(_) => {
+                status = 6;
+                break;
+            }
         }
         let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let reply = handle_line(trimmed, &mut cache);
-        if serde_json::to_writer(&mut out, &reply).is_err()
-            || out.write_all(b"\n").is_err()
-            || out.flush().is_err()
-        {
-            return 6;
+        if !trimmed.is_empty() && dispatch_frame(trimmed, &tx, &cache, &out).is_err() {
+            status = 6;
+            break;
         }
     }
+    drop(tx);
+    for worker in workers {
+        let _ = worker.join();
+    }
+    status
 }

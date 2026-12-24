@@ -28,22 +28,22 @@ pub(super) fn continuity(h: &Harness, ends: &[EndOut]) -> Continuity {
     found.sort_by_key(|(place, ..)| *place);
 
     let mut nets: Vec<NetCheck> = Vec::new();
-    let mut index: HashMap<String, usize> = HashMap::new();
-    let mut net = |root: String, nets: &mut Vec<NetCheck>| {
+    let mut index: HashMap<usize, usize> = HashMap::new();
+    let mut net = |root: usize, nets: &mut Vec<NetCheck>| {
         *index.entry(root).or_insert_with(|| {
             nets.push(NetCheck::default());
             nets.len() - 1
         })
     };
     for (_, name, probe) in found {
-        let own = net(union.find(&name), &mut nets);
+        let own = net(union.find_id(&name), &mut nets);
         // Wires that share a contact share its point.
         if !nets[own].points.contains(&probe) {
             nets[own].points.push(probe);
         }
     }
     for wire in &h.wires {
-        let own = net(union.find(&at(&wire.id, "a", &wire.a)), &mut nets);
+        let own = net(union.find_id(&at(&wire.id, "a", &wire.a)), &mut nets);
         nets[own].wires.push(wire.id.clone());
     }
     let parts = h
@@ -57,7 +57,7 @@ pub(super) fn continuity(h: &Harness, ends: &[EndOut]) -> Continuity {
                 .sides()
                 .iter()
                 .map(|side| {
-                    let root = union.find(&format!("{}/{}/{side}", h.id, node.id));
+                    let root = union.find_id(&format!("{}/{}/{side}", h.id, node.id));
                     index.get(&root).copied()
                 })
                 .collect(),

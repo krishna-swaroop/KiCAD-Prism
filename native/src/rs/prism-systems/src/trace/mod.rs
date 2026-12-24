@@ -14,7 +14,7 @@ pub use graph::{ConnectionRef, Level, Within};
 pub use search::{Found, Hit, search};
 pub use wires::HarnessRef;
 
-use crate::derive::derive;
+use crate::derive::derive_for_trace;
 use crate::document::{Document, Source};
 use crate::names::{self, Rail};
 use crate::sources::{self, Sources};
@@ -170,7 +170,7 @@ fn graph(
     items: bool,
 ) -> Graph {
     let interfaces = sources::interfaces(document, sources);
-    let view = derive(document, &interfaces, sources, &BTreeMap::new());
+    let view = derive_for_trace(document, &interfaces, sources);
     Graph::new(&Level::from(&view), sources, packages, through, items)
 }
 

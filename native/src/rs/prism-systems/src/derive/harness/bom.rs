@@ -157,7 +157,14 @@ impl Bom<'_> {
             .iter()
             .filter(|c| c.kind == crate::harness::CableKind::Cable)
         {
-            let made = super::cable_out(cable, wires);
+            let inside: Vec<&WireOut> = wires
+                .iter()
+                .filter(|w| {
+                    w.item.cable.as_deref() == Some(cable.id.as_str())
+                        || w.item.twist.as_deref() == Some(cable.id.as_str())
+                })
+                .collect();
+            let made = super::cable_out(cable, &inside);
             let cores = made.wires.len()
                 - usize::from(
                     h.wires

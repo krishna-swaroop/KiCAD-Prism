@@ -38,6 +38,10 @@ impl On<'_> {
 struct Parts<'a> {
     on: HashMap<(&'a str, &'a str), Vec<On<'a>>>,
     names: HashMap<&'a str, HashSet<&'a str>>,
+    /// `(occ, net)` → connector names touching that net, plus sets of connected/exported connectors.
+    conns_on_net: HashMap<(&'a str, &'a str), Vec<&'a str>>,
+    connected_conns: HashSet<(&'a str, &'a str)>,
+    exported_conns: HashSet<(&'a str, &'a str)>,
 }
 
 /// One occurrence's name for a system net.
@@ -70,9 +74,29 @@ impl<'a> Parts<'a> {
             .flat_map(|n| &n.nets)
             .map(|l| (l.occ.as_str(), l.net.as_str()))
             .collect();
+        let connected_conns: HashSet<(&str, &str)> = cx
+            .document
+            .connections
+            .iter()
+            .flat_map(|x| {
+                [
+                    (x.a.occ.as_str(), x.a.conn.as_str()),
+                    (x.b.occ.as_str(), x.b.conn.as_str()),
+                ]
+            })
+            .collect();
+        let exported_conns: HashSet<(&str, &str)> = cx
+            .document
+            .exports
+            .iter()
+            .map(|e| (e.end.occ.as_str(), e.end.conn.as_str()))
+            .collect();
         let mut found = Self {
             on: HashMap::new(),
             names: HashMap::new(),
+            conns_on_net: HashMap::new(),
+            connected_conns,
+            exported_conns,
         };
         for occ in &cx.document.occurrences {
             let names = found.names.entry(occ.id.as_str()).or_default();
@@ -81,8 +105,20 @@ impl<'a> Parts<'a> {
                 .into_iter()
                 .flat_map(|i| &i.connectors)
             {
-                let own = connector.pins.iter().filter_map(called);
-                names.extend(own);
+                for pin in &connector.pins {
+                    if let Some(net) = pin.net.as_deref() {
+                        let list = found
+                            .conns_on_net
+                            .entry((occ.id.as_str(), net))
+                            .or_default();
+                        if list.last() != Some(&connector.name.as_str()) {
+                            list.push(connector.name.as_str());
+                        }
+                    }
+                    if let Some(own) = called(pin) {
+                        names.insert(own);
+                    }
+                }
             }
             let board = sources.boards.get(&board_key(&occ.source));
             let Some(interface) = board
@@ -476,8 +512,10 @@ impl Check<'_, '_> {
     }
 
     fn is_connector(&self, on: &On<'_>) -> bool {
-        let reference = py_str(&on.component.reference);
-        self.cx.connector(on.occ, &reference).is_some()
+        match &on.component.reference {
+            serde_json::Value::String(s) => self.cx.connector(on.occ, s).is_some(),
+            other => self.cx.connector(on.occ, &py_str(other)).is_some(),
+        }
     }
 
     /// The net also leaves by a device or package, whose insides are not here, by a connector
@@ -491,20 +529,16 @@ impl Check<'_, '_> {
         elsewhere
             || self.at_a_part
             || self.net.nets.iter().any(|l| {
-                let board = self.cx.interface(&l.occ).into_iter();
-                let mut meets = board.flat_map(|i| &i.connectors).filter(|c| {
-                    let mut pins = c.pins.iter();
-                    pins.any(|p| p.net.as_deref() == Some(l.net.as_str()))
-                });
-                meets.any(|c| {
-                    let is = |occ: &str, conn: &str| occ == l.occ && conn == c.name;
-                    let joined = document
-                        .connections
-                        .iter()
-                        .any(|x| is(&x.a.occ, &x.a.conn) || is(&x.b.occ, &x.b.conn));
-                    let mut exports = document.exports.iter();
-                    !joined || exports.any(|e| is(&e.end.occ, &e.end.conn))
-                })
+                self.parts
+                    .conns_on_net
+                    .get(&(l.occ.as_str(), l.net.as_str()))
+                    .into_iter()
+                    .flatten()
+                    .any(|conn| {
+                        let key = (l.occ.as_str(), *conn);
+                        !self.parts.connected_conns.contains(&key)
+                            || self.parts.exported_conns.contains(&key)
+                    })
             })
     }
 }

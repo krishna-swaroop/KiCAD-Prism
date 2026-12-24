@@ -79,13 +79,13 @@ fn subports(cx: &Context<'_>, findings: &mut Findings<'_>) {
 /// naming a net of a board the reader may not see.
 struct Groups {
     union: Union,
-    numbers: HashMap<String, u32>,
+    numbers: HashMap<usize, u32>,
 }
 
 impl Groups {
     fn of(&mut self, node: &str) -> Option<u32> {
         let next = u32::try_from(self.numbers.len()).ok()?;
-        Some(*self.numbers.entry(self.union.find(node)).or_insert(next))
+        Some(*self.numbers.entry(self.union.find_id(node)).or_insert(next))
     }
 }
 

@@ -13,7 +13,7 @@ use crate::sources::{self, Sources, Status};
 use crate::view::{Delta, delta};
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Pads or datum origins closer than this are not a move, mm.
 pub const MOVE_TOLERANCE_MM: f64 = 0.01;
@@ -239,22 +239,32 @@ fn connector_change(a: &Connector, b: &Connector, joined: &[Joins; 2]) -> Option
     has_connector_change(&entry).then_some(entry)
 }
 
+fn connectors_by_name(list: &[Connector]) -> HashMap<&str, &Connector> {
+    let mut map = HashMap::with_capacity(list.len());
+    for c in list {
+        map.insert(c.name.as_str(), c);
+    }
+    map
+}
+
 /// The connector differences between two interfaces of one occurrence.
 pub fn interface_diff(before: &[Connector], after: &[Connector]) -> InterfaceDiff {
-    let names = |list: &[Connector]| {
-        list.iter()
-            .map(|c| c.name.clone())
-            .collect::<BTreeSet<String>>()
-    };
-    let (old, new) = (names(before), names(after));
+    let (old_map, new_map) = (connectors_by_name(before), connectors_by_name(after));
+    let old: BTreeSet<&str> = old_map.keys().copied().collect();
+    let new: BTreeSet<&str> = new_map.keys().copied().collect();
     let joined = [joins(before), joins(after)];
-    let last = |list: &[Connector], name: &str| list.iter().rev().find(|c| c.name == name).cloned();
     InterfaceDiff {
-        connectors_added: new.difference(&old).cloned().collect(),
-        connectors_removed: old.difference(&new).cloned().collect(),
+        connectors_added: new
+            .difference(&old)
+            .map(|n| (*n).to_owned())
+            .collect(),
+        connectors_removed: old
+            .difference(&new)
+            .map(|n| (*n).to_owned())
+            .collect(),
         connectors_changed: old
             .intersection(&new)
-            .filter_map(|n| connector_change(&last(before, n)?, &last(after, n)?, &joined))
+            .filter_map(|n| connector_change(old_map[n], new_map[n], &joined))
             .collect(),
     }
 }
@@ -273,31 +283,50 @@ pub fn moved(document: &Document, occ_id: &str, candidate: &Source) -> Document 
 
 /// The wires on a removed connector, or on a changed one's pins that went or changed.
 fn touched_wires(document: &Document, occ: &str, diff: &InterfaceDiff) -> Vec<String> {
-    let hit = |conn: &str, cavity: &str| {
-        let gone = diff.connectors_removed.iter().any(|c| c == conn);
-        gone || diff
-            .connectors_changed
+    let removed: HashSet<&str> = diff.connectors_removed.iter().map(String::as_str).collect();
+    let mut changed_pins: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for c in &diff.connectors_changed {
+        let mut pins = HashSet::new();
+        for p in &c.pins_removed {
+            pins.insert(p.as_str());
+        }
+        for p in c
+            .pins_renamed
             .iter()
-            .filter(|c| c.name == conn)
-            .any(|c| {
-                let changed = [
-                    &c.pins_renamed,
-                    &c.nets_changed,
-                    &c.pin_types_changed,
-                    &c.pin_joins_changed,
-                ];
-                c.pins_removed.iter().any(|p| p == cavity)
-                    || changed.into_iter().flatten().any(|p| p.pin == cavity)
-            })
+            .chain(&c.nets_changed)
+            .chain(&c.pin_types_changed)
+            .chain(&c.pin_joins_changed)
+        {
+            pins.insert(p.pin.as_str());
+        }
+        if !pins.is_empty() {
+            changed_pins.insert(c.name.as_str(), pins);
+        }
+    }
+    let hit = |conn: &str, cavity: &str| {
+        removed.contains(conn)
+            || changed_pins
+                .get(conn)
+                .is_some_and(|pins| pins.contains(cavity))
     };
     let mut found = Vec::new();
     for harness in &document.harnesses {
+        let ends: HashMap<&str, Option<&str>> = harness
+            .ends
+            .iter()
+            .map(|e| {
+                let conn = (e.occ.as_deref() == Some(occ))
+                    .then_some(e.conn.as_deref())
+                    .flatten();
+                (e.id.as_str(), conn)
+            })
+            .collect();
         for wire in &harness.wires {
             let touched = wire.ends().into_iter().any(|end| {
-                let at = harness.end(&end.at);
-                let conn = at.filter(|e| e.occ.as_deref() == Some(occ));
-                let conn = conn.and_then(|e| e.conn.as_deref());
-                conn.zip(end.cavity.as_deref())
+                ends.get(end.at.as_str())
+                    .copied()
+                    .flatten()
+                    .zip(end.cavity.as_deref())
                     .is_some_and(|(conn, cavity)| hit(conn, cavity))
             });
             if touched {
@@ -312,6 +341,7 @@ fn touched_wires(document: &Document, occ: &str, diff: &InterfaceDiff) -> Vec<St
 pub fn review(document: &Document, sources: &Sources, occurrence: Option<&str>) -> Vec<Change> {
     let interfaces = sources::interfaces(document, sources);
     let candidates = sources::candidates(document, sources);
+    let mpns = sources::connector_mpns(sources);
     let before = derive(document, &interfaces, sources, &candidates);
     let mut items = Vec::new();
     for (occ_id, candidate) in &candidates {
@@ -322,13 +352,14 @@ pub fn review(document: &Document, sources: &Sources, occurrence: Option<&str>) 
             continue;
         };
         let candidate_doc = moved(document, occ_id, candidate);
-        let after_interfaces = sources::interfaces(&candidate_doc, sources);
-        let after = derive(
-            &candidate_doc,
-            &after_interfaces,
-            sources,
-            &sources::candidates(&candidate_doc, sources),
-        );
+        let mut after_interfaces = interfaces.clone();
+        if let Some(moved_occ) = candidate_doc.occurrence(occ_id) {
+            let updated = sources::interface_for(&candidate_doc, moved_occ, sources, &mpns);
+            after_interfaces.insert(occ_id.clone(), updated);
+        }
+        let mut after_candidates = candidates.clone();
+        after_candidates.remove(occ_id);
+        let after = derive(&candidate_doc, &after_interfaces, sources, &after_candidates);
         let source = after_interfaces.get(occ_id.as_str());
         let empty = Vec::new();
         let old = interfaces

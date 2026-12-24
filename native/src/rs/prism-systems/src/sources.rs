@@ -80,6 +80,20 @@ impl CachedBoard {
     pub fn system_interface(&self) -> &SystemInterface {
         &self.system_interface
     }
+
+    /// Rough heap footprint estimate for bounding the persistent worker board cache.
+    pub fn approx_bytes(&self) -> usize {
+        let mut bytes = std::mem::size_of::<Self>()
+            + self.detected.len() * std::mem::size_of::<Detected>()
+            + self.system_interface.diagnostics.len() * 128;
+        for c in &self.system_interface.components {
+            bytes += 256 + c.pins.len() * 192;
+            if let Some(g) = &c.geometry {
+                bytes += 128 + g.pads.len() * 96;
+            }
+        }
+        bytes
+    }
 }
 
 /// A board at one commit: its two projections when ready.
@@ -486,28 +500,38 @@ pub fn revision_key(source: &Source) -> String {
     )
 }
 
-/// Every occurrence's interface.
-pub fn interfaces(document: &Document, sources: &Sources) -> Interfaces {
-    let connector_mpns: Vec<String> = sources
+/// Casefolded MPNs the catalog marks as connectors.
+pub(crate) fn connector_mpns(sources: &Sources) -> Vec<String> {
+    sources
         .catalog
         .parts
         .iter()
         .filter(|(_, part)| part.connector)
         .map(|(key, _)| crate::text::casefold(key.trim()))
-        .collect();
+        .collect()
+}
+
+/// One occurrence's interface, using precomputed `connector_mpns`.
+pub(crate) fn interface_for(
+    document: &Document,
+    occ: &Occurrence,
+    sources: &Sources,
+    connector_mpns: &[String],
+) -> Interface {
+    match occ.kind {
+        Kind::Board => board_interface(occ, sources, connector_mpns, &document.named_ends(&occ.id)),
+        Kind::Device => device_interface(occ, sources),
+        Kind::Package => package_interface(occ, sources),
+    }
+}
+
+/// Every occurrence's interface.
+pub fn interfaces(document: &Document, sources: &Sources) -> Interfaces {
+    let mpns = connector_mpns(sources);
     document
         .occurrences
         .iter()
-        .map(|occ| {
-            let interface = match occ.kind {
-                Kind::Board => {
-                    board_interface(occ, sources, &connector_mpns, &document.named_ends(&occ.id))
-                }
-                Kind::Device => device_interface(occ, sources),
-                Kind::Package => package_interface(occ, sources),
-            };
-            (occ.id.clone(), interface)
-        })
+        .map(|occ| (occ.id.clone(), interface_for(document, occ, sources, &mpns)))
         .collect()
 }
 

@@ -225,21 +225,20 @@ fn joined(graph: &Graph) -> Vec<usize> {
 fn hit(graph: &Graph, segment: usize, found: Match, members: &[usize]) -> Hit {
     let unit = &graph.units[graph.segments[segment].unit];
     let mut names: Vec<String> = Vec::new();
-    let mut boards: Vec<usize> = Vec::new();
+    let mut seen_names: HashSet<String> = HashSet::new();
+    let mut boards: HashSet<usize> = HashSet::new();
     let mut pins = 0;
     for &m in members {
         let s = &graph.segments[m];
         for name in graph.called(m) {
             if name != found.label
                 && !found.label.ends_with(&format!(" {name}"))
-                && !names.contains(&name)
+                && seen_names.insert(name.clone())
             {
                 names.push(name);
             }
         }
-        if !boards.contains(&s.unit) {
-            boards.push(s.unit);
-        }
+        boards.insert(s.unit);
         let on = &graph.units[s.unit];
         pins += s
             .pins

@@ -65,19 +65,25 @@ pub fn py_str(value: &Value) -> String {
 
 /// Natural order: digit runs compare as numbers, the rest as text, a number before text.
 pub fn natural(a: &str, b: &str) -> Ordering {
-    let (left, right) = (chunks(a), chunks(b));
-    for (x, y) in left.iter().zip(&right) {
-        let order = match (x, y) {
-            (Chunk::Number(p), Chunk::Number(q)) => numeric(p, q),
-            (Chunk::Text(p), Chunk::Text(q)) => p.cmp(q),
-            (Chunk::Number(_), Chunk::Text(_)) => Ordering::Less,
-            (Chunk::Text(_), Chunk::Number(_)) => Ordering::Greater,
-        };
-        if order != Ordering::Equal {
-            return order;
+    let (mut left, mut right) = (Chunks::new(a), Chunks::new(b));
+    loop {
+        match (left.next(), right.next()) {
+            (Some(x), Some(y)) => {
+                let order = match (x, y) {
+                    (Chunk::Number(p), Chunk::Number(q)) => numeric(p, q),
+                    (Chunk::Text(p), Chunk::Text(q)) => p.cmp(q),
+                    (Chunk::Number(_), Chunk::Text(_)) => Ordering::Less,
+                    (Chunk::Text(_), Chunk::Number(_)) => Ordering::Greater,
+                };
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+            (None, None) => return Ordering::Equal,
+            (Some(_), None) => return Ordering::Greater,
+            (None, Some(_)) => return Ordering::Less,
         }
     }
-    left.len().cmp(&right.len())
 }
 
 enum Chunk<'a> {
@@ -85,29 +91,53 @@ enum Chunk<'a> {
     Text(&'a str),
 }
 
-/// Python's `re.split(r"(\d+)", text)`: text, digits, text, …, starting and ending with text.
-fn chunks(text: &str) -> Vec<Chunk<'_>> {
-    let mut found = Vec::new();
-    let mut start = 0;
-    let bytes = text.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index].is_ascii_digit() {
-            let end = index
-                + bytes[index..]
-                    .iter()
-                    .take_while(|b| b.is_ascii_digit())
-                    .count();
-            found.push(Chunk::Text(&text[start..index]));
-            found.push(Chunk::Number(&text[index..end]));
-            start = end;
-            index = end;
-        } else {
-            index += 1;
+/// Zero-allocation iterator matching Python's `re.split(r"(\d+)", text)`:
+/// text, digits, text, …, starting and ending with text.
+struct Chunks<'a> {
+    text: &'a str,
+    index: usize,
+    expect_text: bool,
+    done: bool,
+}
+
+impl<'a> Chunks<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            index: 0,
+            expect_text: true,
+            done: false,
         }
     }
-    found.push(Chunk::Text(&text[start..]));
-    found
+}
+
+impl<'a> Iterator for Chunks<'a> {
+    type Item = Chunk<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.done {
+            return None;
+        }
+        let bytes = self.text.as_bytes();
+        let start = self.index;
+        if self.expect_text {
+            while self.index < bytes.len() && !bytes[self.index].is_ascii_digit() {
+                self.index += 1;
+            }
+            if self.index == bytes.len() {
+                self.done = true;
+            } else {
+                self.expect_text = false;
+            }
+            Some(Chunk::Text(&self.text[start..self.index]))
+        } else {
+            while self.index < bytes.len() && bytes[self.index].is_ascii_digit() {
+                self.index += 1;
+            }
+            self.expect_text = true;
+            Some(Chunk::Number(&self.text[start..self.index]))
+        }
+    }
 }
 
 fn numeric(a: &str, b: &str) -> Ordering {

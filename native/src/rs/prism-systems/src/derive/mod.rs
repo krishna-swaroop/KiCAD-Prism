@@ -191,6 +191,56 @@ pub fn derive(
     }
 }
 
+/// Reduced derivation for trace and net search: produces the exact occurrences, connections,
+/// exports, harnesses, and patches that [`crate::trace::Level`] reads without computing BOMs,
+/// 3D placements, seats, cable runs, electrical checks, or suggestions.
+pub(crate) fn derive_for_trace(
+    document: &Document,
+    interfaces: &Interfaces,
+    sources: &Sources,
+) -> View {
+    let cx = Context {
+        document,
+        interfaces,
+        catalog: &sources.catalog,
+    };
+    let empty_changes = BTreeMap::new();
+    let mut findings = Findings::new(&document.accepted_findings);
+    let occurrences = document
+        .occurrences
+        .iter()
+        .map(|occ| occurrence(&cx, occ, &empty_changes, &mut findings))
+        .collect();
+    let (mut connections, mut union) = mates::connections(&cx, &mut findings);
+    harness::join(&cx, &mut union);
+    nets::join_inside(&cx, &mut union, false);
+    let mut wiring = harness::wiring(&cx);
+    mates::from_wires(&cx, &mut wiring, &mut connections);
+    let nets = nets::nets(&union, &mut connections);
+    let harnesses = harness::harnesses(&cx, &mut union, &mut wiring, &nets, &mut findings);
+    patches::progress(&cx, &mut wiring, &mut connections);
+    let patches = patches::patches(&cx, &mut findings);
+    let seats = seat::Seats::new(&cx, &[]);
+    let exports = exports::exports(&cx, union, &seats, &mut findings);
+    let (findings, counts) = findings.finish();
+    let pending = interfaces.values().any(|i| i.status == Status::Pending);
+    View {
+        status: if pending { "pending" } else { "ready" },
+        occurrences,
+        connections,
+        nets,
+        exports,
+        harnesses,
+        patches,
+        bom: Vec::new(),
+        places: Vec::new(),
+        subport_suggestions: Vec::new(),
+        suggestions: Vec::new(),
+        findings,
+        counts,
+    }
+}
+
 fn not_read() -> Interface {
     Interface {
         status: Status::Failed,

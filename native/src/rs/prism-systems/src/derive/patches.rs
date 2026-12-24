@@ -12,15 +12,16 @@ use crate::harness::Harness;
 use crate::out::{ConnectionOut, PatchOut, PatchPinOut, Severity, StretchOut};
 use crate::patch::{Half, Patch, PatchKind, PatchPin, Stretch};
 use crate::text::{connected, short, token};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 /// What a link pin joins, by what `of` says of a pin: its `a` side's, then its `b` side's.
 fn sides(
     cx: &Context<'_>,
+    links: &HashMap<&str, &Connection>,
     on: &PatchPin,
     of: impl Fn(&Pin) -> Option<String>,
 ) -> [Option<String>; 2] {
-    let link = cx.document.connections.iter().find(|c| c.id == on.link);
+    let link = links.get(on.link.as_str()).copied();
     let Some((a, b, mapping)) = link.and_then(|l| intent(cx, l)) else {
         return [None, None];
     };
@@ -29,8 +30,8 @@ fn sides(
 }
 
 /// The names of the nets a link pin joins.
-fn nets(cx: &Context<'_>, on: &PatchPin) -> [Option<String>; 2] {
-    sides(cx, on, |pin| {
+fn nets(cx: &Context<'_>, links: &HashMap<&str, &Connection>, on: &PatchPin) -> [Option<String>; 2] {
+    sides(cx, links, on, |pin| {
         let net = pin.net.as_deref().filter(|n| connected(Some(n)))?;
         Some(short(net).to_owned())
     })
@@ -38,12 +39,27 @@ fn nets(cx: &Context<'_>, on: &PatchPin) -> [Option<String>; 2] {
 
 /// What a patch pin carries: a net, or else what a unit calls its own pin.
 pub(super) fn signal(cx: &Context<'_>, patch: &Patch, pin: &str) -> Option<String> {
+    let links: HashMap<&str, &Connection> = cx
+        .document
+        .connections
+        .iter()
+        .map(|c| (c.id.as_str(), c))
+        .collect();
+    signal_indexed(cx, &links, patch, pin)
+}
+
+fn signal_indexed(
+    cx: &Context<'_>,
+    links: &HashMap<&str, &Connection>,
+    patch: &Patch,
+    pin: &str,
+) -> Option<String> {
     let on = patch.pins.get(pin)?;
-    let own = |p: &PatchPin| sides(cx, p, |pin| pin.own_name().map(str::to_owned));
+    let own = |p: &PatchPin| sides(cx, links, p, |pin| pin.own_name().map(str::to_owned));
     let first = |of: &dyn Fn(&PatchPin) -> [Option<String>; 2]| {
         on.iter().find_map(|p| of(p).into_iter().flatten().next())
     };
-    first(&|p| nets(cx, p)).or_else(|| first(&own))
+    first(&|p| nets(cx, links, p)).or_else(|| first(&own))
 }
 
 /// Where `pin` of `link` is at one end of a stretch, in the harness that carries it.
@@ -72,8 +88,21 @@ fn at(
 /// Say on every link which harness carries each stretch, and how many of its pins are wired.
 /// `wiring` holds what the wires of all the harnesses join.
 pub(super) fn progress(cx: &Context<'_>, wiring: &mut Union, connections: &mut [ConnectionOut]) {
+    let by_id: HashMap<&str, &Connection> = cx
+        .document
+        .connections
+        .iter()
+        .map(|c| (c.id.as_str(), c))
+        .collect();
+    let mut stretches_by_link: HashMap<&str, Vec<&Stretch>> = HashMap::new();
+    for stretch in cx.document.harnesses.iter().flat_map(|h| &h.links) {
+        stretches_by_link
+            .entry(stretch.link.as_str())
+            .or_default()
+            .push(stretch);
+    }
     for entry in connections.iter_mut().filter(|c| c.kind == "link") {
-        let Some(link) = cx.document.connections.iter().find(|c| c.id == entry.id) else {
+        let Some(&link) = by_id.get(entry.id.as_str()) else {
             continue;
         };
         let mut found: Vec<StretchOut> = Vec::new();
@@ -111,7 +140,7 @@ pub(super) fn progress(cx: &Context<'_>, wiring: &mut Union, connections: &mut [
                     .and_then(|h| at(cx, h, link, &stretch, (a, b)));
                 let joined = points
                     .as_ref()
-                    .is_some_and(|[x, y]| wiring.find(x) == wiring.find(y));
+                    .is_some_and(|[x, y]| wiring.same(x, y));
                 found[row].pins += 1;
                 found[row].wired += usize::from(joined);
                 whole &= joined;
@@ -121,10 +150,12 @@ pub(super) fn progress(cx: &Context<'_>, wiring: &mut Union, connections: &mut [
             }
             entry.wired += usize::from(whole && ends.is_some());
         }
-        for stretch in cx.document.harnesses.iter().flat_map(|h| &h.links) {
-            let same = |s: &StretchOut| s.from == stretch.from && s.to == stretch.to;
-            if stretch.link == link.id && !found.iter().any(same) {
-                found.push(blank(stretch.clone()));
+        if let Some(extras) = stretches_by_link.get(link.id.as_str()) {
+            for stretch in extras {
+                let same = |s: &StretchOut| s.from == stretch.from && s.to == stretch.to;
+                if !found.iter().any(same) {
+                    found.push(blank((*stretch).clone()));
+                }
             }
         }
         entry.stretches = found;
@@ -134,10 +165,15 @@ pub(super) fn progress(cx: &Context<'_>, wiring: &mut Union, connections: &mut [
 /// Every patch connector, and what is wrong with it.
 pub(super) fn patches(cx: &Context<'_>, findings: &mut Findings<'_>) -> Vec<PatchOut> {
     let doc = cx.document;
+    let links: HashMap<&str, &Connection> = doc
+        .connections
+        .iter()
+        .map(|c| (c.id.as_str(), c))
+        .collect();
     doc.patches
         .iter()
         .map(|patch| {
-            conflicts(cx, patch, findings);
+            conflicts(cx, &links, patch, findings);
             unassigned(cx, patch, findings);
             if patch.kind == PatchKind::FeedThrough && patch.part.is_none() {
                 findings.add(
@@ -169,18 +205,24 @@ pub(super) fn patches(cx: &Context<'_>, findings: &mut Findings<'_>) -> Vec<Patc
                     );
                 }
             }
-            let wires = |half: usize, pin: &str| -> Vec<String> {
-                let on = halves[half].iter().flat_map(|(h, e)| {
-                    let here = |w: &&crate::harness::Wire| {
-                        w.ends()
-                            .iter()
-                            .any(|x| x.at == e.id && x.cavity.as_deref() == Some(pin))
-                    };
-                    let wires = h.wires.iter().filter(here);
-                    wires.map(|w| format!("{}/{}", h.id, w.id))
-                });
-                on.collect()
+            let index_half = |half: usize| {
+                let mut map: HashMap<&str, Vec<String>> = HashMap::new();
+                for (h, e) in &halves[half] {
+                    for w in &h.wires {
+                        for x in w.ends() {
+                            if x.at == e.id
+                                && let Some(pin) = x.cavity.as_deref()
+                            {
+                                map.entry(pin)
+                                    .or_default()
+                                    .push(format!("{}/{}", h.id, w.id));
+                            }
+                        }
+                    }
+                }
+                map
             };
+            let [mut wires_a, mut wires_b] = [index_half(0), index_half(1)];
             PatchOut {
                 id: patch.id.clone(),
                 name: patch.name.clone(),
@@ -194,9 +236,9 @@ pub(super) fn patches(cx: &Context<'_>, findings: &mut Findings<'_>) -> Vec<Patc
                         let number = n.to_string();
                         PatchPinOut {
                             on: patch.pins.get(&number).cloned().unwrap_or_default(),
-                            net: signal(cx, patch, &number),
-                            a: wires(0, &number),
-                            b: wires(1, &number),
+                            net: signal_indexed(cx, &links, patch, &number),
+                            a: wires_a.remove(number.as_str()).unwrap_or_default(),
+                            b: wires_b.remove(number.as_str()).unwrap_or_default(),
                             number,
                         }
                     })
@@ -207,11 +249,16 @@ pub(super) fn patches(cx: &Context<'_>, findings: &mut Findings<'_>) -> Vec<Patc
 }
 
 /// Pins with nets on them that do not meet: no name in common.
-fn conflicts(cx: &Context<'_>, patch: &Patch, findings: &mut Findings<'_>) {
+fn conflicts(
+    cx: &Context<'_>,
+    links: &HashMap<&str, &Connection>,
+    patch: &Patch,
+    findings: &mut Findings<'_>,
+) {
     let mut wrong = Vec::new();
     for (pin, on) in patch.pins.iter().filter(|(_, on)| on.len() > 1) {
         let sets = on.iter().map(|p| {
-            let names = nets(cx, p).into_iter().flatten();
+            let names = nets(cx, links, p).into_iter().flatten();
             names.collect::<BTreeSet<_>>()
         });
         let sets: Vec<_> = sets.filter(|s| !s.is_empty()).collect();

@@ -130,13 +130,29 @@ pub(super) fn end_out(
             numbers.push(number);
         }
     }
+    let mut by_cavity: std::collections::HashMap<&str, Vec<&Wire>> =
+        std::collections::HashMap::new();
+    for wire in &work.harness.wires {
+        if wire.ends().iter().any(|e| e.at == end.id) {
+            for e in wire.ends() {
+                if e.at == end.id
+                    && let Some(cavity) = e.cavity.as_deref()
+                {
+                    let list = by_cavity.entry(cavity).or_default();
+                    if list.last().is_none_or(|prev| prev.id != wire.id) {
+                        list.push(wire);
+                    }
+                }
+            }
+        }
+    }
     let place = end.place();
     let owns = place.is_none_or(|p| shared.owns(p, &work.harness.id));
     let pins = numbers
         .into_iter()
         .map(|number| {
             let pin = connector.and_then(|c| c.pin(&number));
-            let wires = on_cavity(work, &end.id, &number);
+            let wires = by_cavity.get(number.as_str()).map_or(&[][..], Vec::as_slice);
             let used = place.is_some_and(|(occ, conn)| {
                 shared.cavities.contains_key(&(occ, conn, number.as_str()))
             });
@@ -148,9 +164,9 @@ pub(super) fn end_out(
                 }),
                 reserved: pin.is_some_and(is_reserved),
                 contact: fitted
-                    .then(|| contact(work, end, &number, &wires))
+                    .then(|| contact(work, end, &number, wires))
                     .flatten(),
-                seal: fitted.then(|| seal(work, end, &number, &wires)).flatten(),
+                seal: fitted.then(|| seal(work, end, &number, wires)).flatten(),
                 plug: end.plug.clone().filter(|_| !fitted && !used && owns),
                 wires: wires.iter().map(|w| w.id.clone()).collect(),
                 number,
