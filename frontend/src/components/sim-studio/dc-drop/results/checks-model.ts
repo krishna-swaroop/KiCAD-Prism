@@ -2,7 +2,7 @@ import type { BoardMarker } from "../../suite/board-markers";
 import type { BudgetItem, DcChecks, DropBudget, FieldPoint, LoadCheck, Verdict } from "../../suite/summaries";
 import type { SimSetup } from "../../types";
 
-import { amps } from "./results-model";
+import { amps } from "./format";
 
 const RANK: Record<Verdict, number> = { fail: 0, unjudged: 1, pass: 2 };
 const used = (item: LoadCheck) => (item.limit_drop_v ? item.drop_v / item.limit_drop_v : 0);

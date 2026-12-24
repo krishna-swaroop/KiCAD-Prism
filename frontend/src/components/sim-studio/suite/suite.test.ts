@@ -3,9 +3,10 @@ import { describe, expect, it } from "vitest";
 import type { PiFinding } from "../pi/pi-result";
 import type { MissingFact, SetupReadiness, SimSetup } from "../types";
 
-import { logTicks, niceTicks, resample, spread } from "./curves";
+import { logTicks, niceTicks, resample, spread, valueAlong } from "./curves";
 import { fixValue, rankFindings } from "./finding-list";
 import { factsBehind, gapsFor, loadNodes } from "./gaps";
+import { nearestOn, placeTags } from "./label-places";
 import { celsius, describePi, formatFarad, formatHenry, formatTime, formatUnit } from "./quantities";
 import { factLabel } from "./verdict";
 
@@ -100,5 +101,41 @@ describe("names at the ends of lines", () => {
         expect(spread([50, 50, 50], 0, 100)).toEqual([36, 50, 64]);
         expect(spread([96, 98], 0, 100)).toEqual([86, 100]);
         expect(spread([2, 3, 30], 0, 100)).toEqual([0, 14, 30]);
+    });
+});
+
+describe("reading a curve between its samples", () => {
+    it("draws a line between them and stops at the ends and at gaps", () => {
+        const read = (x: number) => valueAlong([1, 2, 4], [10, 20, null], x);
+        expect([read(0.9), read(1), read(1.5), read(3), read(5)]).toEqual([null, 10, 15, null, null]);
+        expect(valueAlong([], [], 1)).toBeNull();
+    });
+});
+
+describe("tags over a board", () => {
+    const size = { width: 400, height: 300 };
+    const tag = (x: number, y: number) => ({ x, y, width: 60, height: 20 });
+    const apart = (a: { left: number; top: number }, b: { left: number; top: number }) => Math.abs(a.left - b.left) >= 60 || Math.abs(a.top - b.top) >= 20;
+
+    it("keeps clear of each other and of every dot", () => {
+        const tags = [tag(200, 150), tag(204, 152), tag(208, 148), tag(212, 154)];
+        const places = placeTags(tags, tags, size);
+        places.forEach((place, k) => {
+            expect(place).not.toBeNull();
+            for (const other of places.slice(0, k)) expect(apart(place!, other!)).toBe(true);
+            for (const dot of tags) expect(dot.x > place!.left && dot.x < place!.left + 60 && dot.y > place!.top && dot.y < place!.top + 20).toBe(false);
+        });
+    });
+
+    it("stays on the board's view, keeps its side while that fits, and gives up without room", () => {
+        const [edge] = placeTags([tag(395, 150)], [], size);
+        expect(edge!.left + 60).toBeLessThanOrEqual(size.width);
+        const [held] = placeTags([tag(200, 150)], [], size, [1]);
+        expect([held!.slot, held!.left < 200]).toEqual([1, true]);
+        expect(placeTags([tag(20, 10)], [], { width: 40, height: 20 })).toEqual([null]);
+    });
+
+    it("leads from the dot to the tag's nearest edge", () => {
+        expect(nearestOn(tag(0, 10), { left: 30, top: 0, slot: 0 })).toEqual({ x: 30, y: 10 });
     });
 });

@@ -305,6 +305,12 @@ class Facts:
                             f"converter:{converter.id}", "Switching frequency", "Hz", "Switching frequency",
                             "The hot loop's inductance is taken at it.", f"Converter {converter.id} has no switching frequency.")
 
+    def output_inductance(self, converter: Converter) -> MissingFact:
+        return self._number(f"/converters/{self.index('converters', converter.id)}", f"converters/{converter.id}/output_inductance_h",
+                            f"converter:{converter.id}", "Output inductor", "H", "Inductance of the output inductor, all phases in parallel",
+                            "What it still delivers when the loads fall back sets the least the rail rises.",
+                            f"Converter {converter.id} has no output inductance.")
+
     def output_rating(self, converter: Converter) -> MissingFact:
         return self._number(f"/converters/{self.index('converters', converter.id)}", f"converters/{converter.id}/max_output_current_a",
                             f"converter:{converter.id}", "Current rating", "A", "Highest output current the converter is rated for",

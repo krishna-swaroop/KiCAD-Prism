@@ -6,7 +6,7 @@ import { SEGMENT_GROUP, segmentItem } from "@/components/ui/studio-tabs";
 import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 import { formatSpan } from "../dc-drop/phases-model";
-import { watts } from "../dc-drop/results/results-model";
+import { watts } from "../dc-drop/results/format";
 import { useResultLook } from "../result-look";
 import { quantityArtifact } from "../run-overlay";
 import { gridField } from "../suite/board-cursors";

@@ -1,5 +1,5 @@
 import { formatSpan } from "../dc-drop/phases-model";
-import { watts } from "../dc-drop/results/results-model";
+import { watts } from "../dc-drop/results/format";
 import { gapsFor } from "../suite/gaps";
 import { Facts, ItemList } from "../suite/item-list";
 import { celsius } from "../suite/quantities";

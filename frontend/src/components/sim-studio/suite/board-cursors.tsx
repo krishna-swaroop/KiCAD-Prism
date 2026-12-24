@@ -53,6 +53,20 @@ export function gridField(viewer: PrismSemanticViewerElement, grid: LoadedGrid["
     };
 }
 
+/** A field drawn on a mesh pack's copper, such as the planes' voltage. */
+export function meshField(viewer: PrismSemanticViewerElement, fieldName: string, look: Pick<BoardField, "name" | "format" | "change">): BoardField {
+    const read = (x: number, y: number): Reading | null => {
+        const hit = viewer.meshElementAt?.(x, y);
+        const value = hit?.copper.map((item) => item.fields?.[fieldName]).find((item) => typeof item === "number");
+        return hit && typeof value === "number" ? { mm: hit.pointMm, sliceKey: hit.sliceKey, world: [hit.pointMm[0] / 1e3, -hit.pointMm[1] / 1e3, 0], value } : null;
+    };
+    return {
+        ...look, read,
+        // the pack has no lookup by place: read where the spot shows now
+        at: (spot) => { const shown = viewer.projectPoint(spot.world); return shown && (read(shown.x, shown.y)?.value ?? null); },
+    };
+}
+
 const place = ({ mm }: Spot) => `${mm[0].toFixed(2)}, ${mm[1].toFixed(2)} mm`;
 
 /**

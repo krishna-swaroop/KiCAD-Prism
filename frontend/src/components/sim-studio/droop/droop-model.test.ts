@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import droop from "../suite/fixtures/droop.json";
 import type { SimSetup } from "../types";
 
-import { cut, limitsOf, valueAt, voltageRange, waveform, windowOf, type DroopResult } from "./droop-model";
+import { about, cut, extremesOf, limitsOf, marginOf, valueAt, voltageRange, waveform, windowOf, withLead, type DroopResult } from "./droop-model";
 
 const result = droop as unknown as DroopResult;
 const setup = { rails: [{ id: "1v1", net: "main:+1V1", voltage_v: 1.1, tolerance_pct: 5, limits: { ripple_pct: 3 } }] } as unknown as SimSetup;
@@ -34,10 +34,33 @@ describe("waveforms", () => {
     });
 });
 
+describe("a voltage as its change", () => {
+    it("holds the starting level before the loads change", () => {
+        const wave = withLead(about({ t: [0, 0, 5, 10], v: [3, 3, 2.5, 2.9] }, 3), 10)!;
+        expect(wave.t[0]).toBeLessThan(0);
+        expect(valueAt(wave, wave.t[0] / 2)).toBe(0);
+        expect(valueAt(wave, 5)).toBeCloseTo(-0.5);
+    });
+
+    it("names the lowest and the highest point, not a trace of ripple", () => {
+        expect(extremesOf({ t: [0, 1, 2, 3], v: [0, -5, 3, 0] })).toEqual([{ t: 1, v: -5 }, { t: 2, v: 3 }]);
+        expect(extremesOf({ t: [0, 1, 2, 3], v: [0, -5, 0.2, 0] })).toEqual([{ t: 1, v: -5 }]);
+        expect(extremesOf({ t: [0, 1], v: [0, 0] })).toEqual([]);
+    });
+
+    it("counts the loads falling back among a load's margins", () => {
+        const load = result.summary.loads[0];
+        const extreme = { min_v: 1, max_v: 1.1, droop_v: 0, overshoot_v: 0.1 };
+        expect(marginOf({ ...load, step: { ...extreme, margin_v: 0.03 }, release: { ...extreme, margin_v: -0.01 }, worst_case: undefined })).toBe(-0.01);
+        expect(marginOf({ ...load, step: extreme, release: undefined, worst_case: undefined })).toBeUndefined();
+    });
+});
+
 describe("time windows", () => {
     it("opens the edge on nanoseconds and the settling on microseconds", () => {
         const [edge, settle, all] = (["edge", "settle", "all"] as const).map((view) => windowOf(view, voltage, current));
-        expect(edge.from).toBe(0);
+        // the change itself is inside the window
+        for (const window of [edge, settle, all]) expect(window.from).toBeCloseTo(-0.12 * window.to, 12);
         expect(edge.to).toBeLessThan(1e-7);
         expect(settle.to).toBeGreaterThan(100 * edge.to);
         expect(all.to).toBeGreaterThanOrEqual(settle.to);

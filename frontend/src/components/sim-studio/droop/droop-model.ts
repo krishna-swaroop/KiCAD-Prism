@@ -17,6 +17,16 @@ export function waveform(result: DroopResult, id: string): Waveform | null {
 /** A waveform as its change from `start`. */
 export const about = (wave: Waveform | null, start: number): Waveform | null => wave && { t: wave.t, v: wave.v.map((v) => v - start) };
 
+/** The share of a window that shows the time before the loads change. */
+const LEAD = 0.12;
+
+/** A waveform with the level it starts from before time zero, so that the change is inside the plot of a run that lasts until `end`. */
+export const withLead = (wave: Waveform | null, end: number): Waveform | null =>
+    wave && { t: [-LEAD * end, ...wave.t], v: [wave.v[0], ...wave.v] };
+
+/** When the last sample of any of the waveforms is. */
+export const endOf = (...waves: (Waveform | null)[]) => Math.max(0, ...waves.map((wave) => wave?.t[wave.t.length - 1] ?? 0));
+
 /** The lowest point of a change, and its highest when that is worth a word beside it. */
 export function extremesOf(wave: Waveform): { t: number; v: number }[] {
     const at = (pick: (a: number, b: number) => boolean) => wave.v.reduce((held, v, k) => (pick(v, wave.v[held]) ? k : held), 0);
@@ -25,9 +35,9 @@ export function extremesOf(wave: Waveform): { t: number; v: number }[] {
     return [low, high].filter((k) => swing > 0 && Math.abs(wave.v[k]) > 0.1 * swing).map((k) => ({ t: wave.t[k], v: wave.v[k] }));
 }
 
-/** What a load has left to its limit, at the worse of its two patterns. */
+/** What a load has left to its limit, at the worst of its patterns. */
 export function marginOf(load: DroopLoad): number | undefined {
-    const margins = [load.step?.margin_v, load.worst_case?.margin_v].filter((v): v is number => v !== undefined);
+    const margins = [load.step?.margin_v, load.release?.margin_v, load.worst_case?.margin_v].filter((v): v is number => v !== undefined);
     return margins.length ? Math.min(...margins) : undefined;
 }
 
@@ -87,22 +97,24 @@ function settled(wave: Waveform, share = 0.02): number {
 
 /**
  * The windows worth opening on: `edge` the current's fast change and the first
- * dip (for a pattern of steps, the stretch around the deepest dip), `settle`
- * until the voltage stays within 2 % of its swing, `all` every sample.
+ * swing (for a pattern of steps, the stretch around the deepest dip), `settle`
+ * until the voltage stays within 2 % of its swing, `all` every sample. Each
+ * opens a little before the loads change.
  */
 export function windowOf(view: View, voltage: Waveform, current: Waveform | null): TimeWindow {
-    const end = Math.max(voltage.t[voltage.t.length - 1], current?.t[current.t.length - 1] ?? 0);
-    if (view === "all") return { from: 0, to: end };
-    if (view === "settle") return { from: 0, to: Math.min(end, settled(voltage) * 1.1 || end) };
+    const end = endOf(voltage, current);
+    const opening = (to: number) => ({ from: -LEAD * to, to });
+    if (view === "all") return opening(end);
+    if (view === "settle") return opening(Math.min(end, settled(voltage) * 1.1 || end));
     const stop = current?.t[current.t.length - 1] ?? 0;
-    if (current && current.t.length <= 3) return { from: 0, to: Math.min(end, stop > 0 ? stop * 12 : end / 50) };
+    if (current && current.t.length <= 3) return opening(Math.min(end, stop > 0 ? stop * 12 : end / 50));
     const dip = voltage.t[voltage.v.indexOf(Math.min(...voltage.v))];
     const half = end / 40;
-    return { from: Math.max(0, dip - 1.5 * half), to: Math.min(end, dip + half) };
+    return { from: Math.max(-LEAD * end, dip - 1.5 * half), to: Math.min(end, dip + half) };
 }
 
-/** The lowest and highest voltage a load may see: the rail's ripple limit about the starting voltage, inside the rail's own band. */
-export function limitsOf(setup: SimSetup | null, load: DroopLoad): { low: number; high: number } | null {
+/** The lowest and highest voltage a load may see: the rail's ripple limit about the voltage before the change, inside the rail's own band. */
+export function limitsOf(setup: SimSetup | null, load: Pick<DroopLoad, "rail" | "start_v">): { low: number; high: number } | null {
     const rail = setup?.rails.find((item) => item.id === load.rail);
     if (!rail) return null;
     const { voltage_v: nominal, tolerance_pct: tolerance, limits } = rail;
@@ -118,13 +130,14 @@ export function limitsOf(setup: SimSetup | null, load: DroopLoad): { low: number
 /**
  * The voltage axis. The limits are on it unless they lie so far out that the
  * waveform would be a flat line; then they are only written beside its name.
+ * `head` is the room above, as a share of the range.
  */
-export function voltageRange(values: number[], limits: { low: number; high: number } | null): { range: [number, number]; limitsShown: boolean } {
+export function voltageRange(values: number[], limits: { low: number; high: number } | null, head = 0.08): { range: [number, number]; limitsShown: boolean } {
     const low = values.reduce((a, b) => Math.min(a, b), Infinity);
     const high = values.reduce((a, b) => Math.max(a, b), -Infinity);
     const swing = high - low;
     const limitsShown = !!limits && swing > 0.2 * (Math.max(high, limits.high) - Math.min(low, limits.low));
     const [a, b] = limitsShown ? [Math.min(low, limits.low), Math.max(high, limits.high)] : [low, high];
-    const pad = (b - a || Math.abs(b) * 1e-3 || 1) * 0.08;
-    return { range: [a - pad, b + pad], limitsShown };
+    const span = b - a || Math.abs(b) * 1e-3 || 1;
+    return { range: [a - 0.08 * span, b + head * span], limitsShown };
 }

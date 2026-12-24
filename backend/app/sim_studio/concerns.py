@@ -190,6 +190,9 @@ class _Reader:
             if ident in self.rails:
                 self.take("rails", self.rails[ident], _BAND)
         self.currents(rails, switching=True)
+        for converter in self.document.get("converters") or []:
+            if _value(self.sources.get(converter["output_source"], {}), "rail") in rails:
+                self.take("converters", converter, ("output_source", "output_inductance_h"))
         waveforms = {item["id"]: item for item in self.document.get("stimuli") or []}
         for name in analysis.get("stimuli") or []:
             self.put(f"stimuli/{name}", waveforms.get(name, name))
@@ -295,7 +298,7 @@ _FIELDS = {
     "model": "model", "dc": "resistance", "dissipation_w": "heat", "thermal": "thermal model", "body": "body size",
     "emissivity": "case emissivity", "heat_capacity_j_per_k": "heat capacity", "over_time": "phases", "max_junction_c": "junction limit",
     "max_case_c": "case limit", "max_ripple_current_a": "ripple current rating", "max_voltage_v": "voltage rating",
-    "max_current_a": "current rating", "max_output_current_a": "current rating", "settings": "settings",
+    "max_current_a": "current rating", "max_output_current_a": "current rating", "output_inductance_h": "output inductor", "settings": "settings",
     "vrm": "regulator", "vrm_terminal": "regulator pins", "converters": "converters", "frequencies": "frequencies", "component": "part",
 }
 _OWNERS = {

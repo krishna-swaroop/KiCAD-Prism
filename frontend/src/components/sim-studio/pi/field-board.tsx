@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -10,8 +10,11 @@ import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 import * as api from "../api";
 import { gradientOf } from "../result-look";
+import { BoardCursors, meshField, type Spot } from "../suite/board-cursors";
+import { useCursors } from "../suite/cursors";
 import type { SimRun } from "../types";
 import { useBoardBundle, useViewerReady } from "../viewer-board";
+import { volts } from "../dc-drop/results/format";
 
 import { formatHz, type PiResult } from "./pi-result";
 
@@ -32,16 +35,14 @@ export function layerOf(path: string): string | null {
 
 /**
  * The board with a pi-ac field run's plane voltage over it (`v_abs`, V per A
- * into the drive). `run` is the field child; null shows `empty` instead.
+ * into the drive), one copper layer at a time. `run` is the field child.
  */
-export function FieldBoard({ projectId, commit, run, net, canMutate, visible, empty }: {
+export function FieldBoard({ projectId, commit, run, net, canMutate, visible }: {
     projectId: string;
-    /** What stands in the board's place before any field: the action that asks for one. */
-    empty?: ReactNode;
     /** The rail's net: the board opens on the inner layer carrying most of it. */
     net?: string;
     commit: string | undefined;
-    run: SimRun | null;
+    run: SimRun;
     canMutate: boolean;
     visible: boolean;
 }) {
@@ -51,10 +52,10 @@ export function FieldBoard({ projectId, commit, run, net, canMutate, visible, em
     const [shown, setShown] = useState<Shown | null>(null);
     const [layer, setLayer] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
-    const loading = run?.status === "succeeded" && shown?.runId !== run.run_id && !error;
+    const loading = run.status === "succeeded" && shown?.runId !== run.run_id && !error;
 
     useEffect(() => {
-        if (!viewer || !ready || run?.status !== "succeeded" || typeof viewer.loadMeshPack !== "function") return;
+        if (!viewer || !ready || run.status !== "succeeded" || typeof viewer.loadMeshPack !== "function") return;
         let cancelled = false;
         const keys: string[] = [];
         (async () => {
@@ -95,21 +96,25 @@ export function FieldBoard({ projectId, commit, run, net, canMutate, visible, em
             viewer.setMeshPack?.(null);
             for (const key of keys) viewer.unloadMeshPack?.(key);
         };
-    }, [net, projectId, ready, run?.run_id, run?.status, viewer]);
+    }, [net, projectId, ready, run.run_id, run.status, viewer]);
 
+    // the layer the viewer shows now: the reading is made anew with it
+    const [drawn, setDrawn] = useState<string | null>(null);
     // one layer at a time, coloured on its own range
-    const shownLayer = shown?.runId === run?.run_id ? shown?.layers.find((item) => item.name === layer) ?? null : null;
+    const shownLayer = shown?.runId === run.run_id ? shown?.layers.find((item) => item.name === layer) ?? null : null;
     useEffect(() => {
         if (!viewer || !shownLayer) return;
         for (const item of viewer.getViewState?.()?.layers ?? []) viewer.setLayerVisible?.(item.id, item.name === shownLayer.name);
         viewer.setMeshStyle?.({ colorBy: "v_abs", colormap: STOPS, edges: "off", markers: true, range: [0, shownLayer.range[1]] });
+        setDrawn(shownLayer.key);
     }, [shownLayer, viewer]);
-    const field = run?.variant && "field" in run.variant ? run.variant.field : null;
+    const reading = useMemo(() => (viewer && drawn ? meshField(viewer, "v_abs", { name: "Voltage at 1 A", format: volts }) : null), [drawn, viewer]);
+    const cursors = useCursors<Spot>();
+    const [host, setHost] = useState<HTMLDivElement | null>(null);
+    const field = run.variant && "field" in run.variant ? run.variant.field : null;
     return (
-        <div className="relative h-full min-h-0 overflow-hidden bg-muted/40">
-            {!run ? (
-                <div className="flex h-full items-center justify-center">{empty}</div>
-            ) : bundleUrl ? (
+        <div ref={setHost} className="relative h-full min-h-0 overflow-hidden bg-muted/40">
+            {bundleUrl ? (
                 // hidden until the field is on it: the bare board, tilted, would show first
                 <div className={cn("h-full w-full", shown?.runId !== run.run_id && "invisible")}>
                     <prism-semantic-viewer key={bundleUrl} ref={setViewer} bundle-url={bundleUrl} workspace="pcb"
@@ -121,7 +126,7 @@ export function FieldBoard({ projectId, commit, run, net, canMutate, visible, em
                     {!pending && canMutate && <Button size="sm" onClick={() => void build()}>Build 3D view</Button>}
                 </div>
             )}
-            {shown && shown.runId === run?.run_id && (
+            {shown && shown.runId === run.run_id && (
                 <div className="absolute right-3 top-3 z-10">
                     <Select value={layer ?? ""} onValueChange={setLayer}>
                         <SelectTrigger size="sm" aria-label="Layer" className="h-7 bg-background/95 text-xs"><SelectValue /></SelectTrigger>
@@ -131,14 +136,15 @@ export function FieldBoard({ projectId, commit, run, net, canMutate, visible, em
                     </Select>
                 </div>
             )}
-            {(loading || run?.status === "queued" || run?.status === "running") && (
+            {(loading || run.status === "queued" || run.status === "running") && (
                 <Badge variant="secondary" className="absolute left-3 top-3 z-10 gap-1">
                     <Loader2 className="size-3 animate-spin" aria-hidden /> {field ? formatHz(field.f_hz) : ""}
                 </Badge>
             )}
-            {(error || run?.status === "failed") && (
-                <Badge variant="destructive" className="absolute left-3 top-3 z-10">{error ?? run?.message ?? "Failed"}</Badge>
+            {(error || run.status === "failed") && (
+                <Badge variant="destructive" className="absolute left-3 top-3 z-10">{error ?? run.message ?? "Failed"}</Badge>
             )}
+            <BoardCursors viewer={viewer} host={host} active={visible && !!shownLayer} field={reading} cursors={cursors} />
             {field && shownLayer && (
                 <div className="absolute bottom-3 right-3 z-10 rounded-md border bg-background/95 px-3 py-2 text-xs shadow-sm backdrop-blur">
                     <div className="mb-1 font-medium">|V| on {shownLayer.name}, 1 A at {field.drive}, {formatHz(field.f_hz)}</div>

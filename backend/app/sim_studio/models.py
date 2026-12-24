@@ -230,6 +230,8 @@ class Converter(Strict):
     switching_hz: Optional[PositiveFloat] = None
     # The most inductance the copper of its hot loop may have. Optional: without it the loop is not judged.
     max_loop_inductance_h: Optional[PositiveFloat] = None
+    # Its output inductor, phases in parallel: how far the rail must rise when the loads fall back.
+    output_inductance_h: Optional[PositiveFloat] = None
     # How the input current changes when the output load steps; the control loop sets how fast.
     input_step: Optional[LoadStep] = None
 

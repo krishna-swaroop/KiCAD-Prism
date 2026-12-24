@@ -12,10 +12,9 @@ import { useViewerBoard, useViewerReady } from "../../viewer-board";
 
 import { BoardPane, type BoardState, type ProfilePoint } from "./board-pane";
 import { checkMarkers, leaf, markOf, spotId, viaId } from "./checks-model";
-import { ChecksPanel } from "./checks-panel";
 import { Drawer, type DrawerTab } from "./drawer";
-import { buildResultsModel } from "./results-model";
-import { SidePanel, type Focus } from "./side-panel";
+import { LoadPanel } from "./load-panel";
+import { buildResultsModel, type Focus, type LoadRow } from "./results-model";
 
 const DRAWER_KEY = "prism.sim.dc.results-drawer";
 
@@ -30,11 +29,17 @@ function storedHeight(): number {
 
 function storedOpen(): boolean {
     try {
-        return window.localStorage.getItem(`${DRAWER_KEY}.open`) !== "false";
+        return window.localStorage.getItem(`${DRAWER_KEY}.open`) === "true";
     } catch {
-        return true;
+        return false;
     }
 }
+
+/** The load nearest its limit over all rails; the largest drop where none has one. */
+const orderedFirst = (loads: LoadRow[]) => loads.reduce<LoadRow | null>((held, load) => {
+    const used = (item: LoadRow) => (item.verdict === "fail" ? 1e3 : 0) + (item.limitV ? item.dropV / item.limitV : 0);
+    return !held || used(load) > used(held) || (used(load) === used(held) && load.dropV > held.dropV) ? load : held;
+}, null);
 
 type Props = {
     projectId: string;
@@ -50,8 +55,8 @@ type Props = {
 };
 
 /**
- * One run's results: the board under its toolbar, a side panel
- * that suits the setup's shape, and an analysis drawer below.
+ * One run's results: the board under its toolbar, the loads and what was found
+ * beside it, and a drawer of tables and plots below.
  */
 export function ResultsView({ projectId, run, canMutate, onViewer, visible = true, report, onFact }: Props) {
     const [data, setData] = useState<{ result: RunResult; setup: SimSetup } | null>(null);
@@ -71,7 +76,7 @@ export function ResultsView({ projectId, run, canMutate, onViewer, visible = tru
     const [board, setBoard] = useState<BoardState>({ quantity: "voltage_v", net: null, arrows: false });
     const changeBoard = useCallback((change: Partial<BoardState>) => setBoard((current) => ({ ...current, ...change })), []);
     const [points, setPoints] = useState<[ProfilePoint, ProfilePoint] | null>(null);
-    const [tab, setTab] = useState<DrawerTab>("loads");
+    const [tab, setTab] = useState<DrawerTab>("rails");
     const [open, setOpen] = useState(storedOpen);
     const openDrawer = useCallback((next: boolean) => {
         setOpen(next);
@@ -99,6 +104,9 @@ export function ResultsView({ projectId, run, canMutate, onViewer, visible = tru
 
     const [mark, setMark] = useState<string | null>(null);
     const checks = model?.checks ?? null;
+    const [picked, setPicked] = useState<string | null>(null);
+    const loads = useMemo(() => model?.rails.flatMap((rail) => rail.loads) ?? [], [model]);
+    const load = loads.find((item) => item.id === picked) ?? orderedFirst(loads);
     const markers = useMemo(() => (checks ? checkMarkers(checks, mark) : []), [checks, mark]);
     const showMark = useCallback((id: string) => {
         setMark(id);
@@ -154,11 +162,14 @@ export function ResultsView({ projectId, run, canMutate, onViewer, visible = tru
                         onMark={showMark}
                     />
                 </div>
-                <ResizablePanel side="left" storageKey="prism.sim.dc.results-side" defaultWidth={380} minWidth={280} maxWidth={720}
-                    aria-label="Result summary" className="border-l">
-                    <SidePanel model={model} onFocus={focus} checks={checks && (
-                        <ChecksPanel checks={checks} warnings={data.result.warnings} setup={data.setup} report={report} onFact={onFact} onFocus={focus} onShow={showFinding} />
-                    )} />
+                <ResizablePanel side="left" storageKey="prism.sim.dc.results-side" defaultWidth={380} minWidth={300} maxWidth={640}
+                    aria-label="Loads" className="border-l">
+                    <LoadPanel model={model} setup={data.setup} load={load} warnings={data.result.warnings} report={report} mark={mark} onMark={showMark} onFact={onFact} onFocus={focus} onShow={showFinding}
+                        onLoad={(id) => {
+                            setPicked(id);
+                            const next = loads.find((item) => item.id === id);
+                            focus({ component: next?.part, net: model.rails.find((rail) => rail.id === next?.rail)?.net });
+                        }} />
                 </ResizablePanel>
             </div>
             {open ? (

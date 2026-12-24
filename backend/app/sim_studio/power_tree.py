@@ -28,7 +28,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
-from app.sim_studio.board_facts import BoardFacts, split_ref
+from app.sim_studio.board_facts import BoardFacts, split_pin_ref, split_ref
 from app.sim_studio import stated_facts
 from app.sim_studio.drafting import _CONTROL, _GROUND, _SIGNAL, _slug, rail_voltage
 
@@ -402,6 +402,23 @@ def _part_facts(board: _Board, draft: Draft) -> None:
         for item in stated_facts.carrier(facts.fields.get(split_ref(converter["component"])[1], {})):
             converter["max_output_current_a"] = item.value
             draft.provenance[f"converters/{converter['id']}/max_output_current_a"] = {"source": item.source, "note": item.note}
+    _output_inductors(board, draft)
+
+
+def _output_inductors(board: _Board, draft: Draft) -> None:
+    """Each switching converter's output inductance, when the values of all its inductors state one."""
+
+    pins = {terminal["id"]: terminal["positive"] for terminal in draft.terminals}
+    outputs = {source["id"]: {split_pin_ref(pin)[1] for pin in pins.get(source["terminal"], ())} for source in draft.sources}
+    for converter in draft.converters:
+        refs = sorted(ref for ref in outputs.get(converter["output_source"], ()) if _prefix(ref) == "L")
+        values = {ref: board.facts.parts.get(ref, {}).get("value", "") for ref in refs}
+        henries = [stated_facts.inductance_h(value) for value in values.values()]
+        if converter["kind"] != "switching" or not henries or not all(henries):
+            continue
+        converter["output_inductance_h"] = float(f"{1 / sum(1 / item for item in henries if item):.6g}")
+        draft.provenance[f"converters/{converter['id']}/output_inductance_h"] = {
+            "source": "project", "note": ", ".join(f"{ref}: {value}" for ref, value in values.items())}
 
 
 def _named_rails(board: _Board) -> dict[str, float]:

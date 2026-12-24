@@ -193,6 +193,7 @@ export interface DroopExtreme {
     droop_v: number;
     overshoot_v: number;
     t_min_s?: number;
+    t_max_s?: number;
     margin_v?: number;
 }
 
@@ -202,6 +203,10 @@ export interface DroopLoad {
     rail: string;
     start_v: number;
     step?: DroopExtreme;
+    /** Every load falls back together after its step has settled. */
+    release?: DroopExtreme;
+    /** The least the rail rises on release: what the converter's output inductor still delivers, however fast it reacts. */
+    inductor_rise_v?: number;
     worst_case?: DroopExtreme;
     verdict: Verdict;
     contributions: { frequency_hz: number; q: number; share: number }[];

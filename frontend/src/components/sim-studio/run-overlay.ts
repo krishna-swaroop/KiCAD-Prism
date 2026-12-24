@@ -156,7 +156,7 @@ export interface RunResult {
         max_current_density_a_per_m2?: number;
         probes: { probe: string; voltage_v: number }[];
         nets?: { net: string; copper_loss_w: number; max_current_density_a_per_m2: number }[];
-        /** Verdicts against the tree's limits; absent from older engines' results. */
+        /** Verdicts against the tree's limits. */
         checks?: DcChecks;
     };
     realization?: RunRealization;

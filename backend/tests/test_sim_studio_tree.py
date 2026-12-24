@@ -40,6 +40,21 @@ def small_board() -> BoardFacts:
     })
 
 
+def inductor_board(value: str) -> BoardFacts:
+    """12 V in on J1, U5 switching it down to 3V3 for U1 through L1."""
+
+    kinds = {"U5.1": ("VIN", "power_in"), "U5.2": ("SW", "power_out"), "U5.3": ("GND", "power_in"), "U1.1": ("VDD", "power_in")}
+    nets = ("+12V", "+3V3", "Net-(U5-SW)", "GND")
+    pads = (("J1", "1", "+12V"), ("J1", "2", "GND"), ("U5", "1", "+12V"), ("U5", "2", "Net-(U5-SW)"), ("U5", "3", "GND"),
+            ("L1", "1", "Net-(U5-SW)"), ("L1", "2", "+3V3"), ("U1", "1", "+3V3"), ("U1", "2", "GND"))
+    return from_semantic_index({
+        "components": [{"reference": ref, "pcbRefs": [{}], "value": value if ref == "L1" else ""} for ref in ("J1", "U5", "L1", "U1")],
+        "nets": [{"name": name} for name in nets],
+        "terminals": [{"reference": ref, "pin": pad, "netName": net, "pcbPadUuid": f"{ref}-{pad}",
+                       **dict(zip(("pinName", "pinType"), kinds.get(f"{ref}.{pad}", ())))} for ref, pad, net in pads],
+    })
+
+
 def small_setup() -> dict[str, Any]:
     def terminal(ref: str, positive: str, reference: str) -> dict[str, Any]:
         return {"id": f"{ref.lower()}-{positive}", "positive": [f"main:{ref}.{positive}"], "reference": [f"main:{ref}.{reference}"]}
@@ -155,6 +170,13 @@ class StatedFactsTest(unittest.TestCase):
             with self.subTest(text):
                 self.assertIsNone(stated_facts.capacitance_f(text))
 
+        for text, henries in (("2.2uH", 2.2e-6), ("4u7", 4.7e-6), ("470nH_5A", 4.7e-7), ("10 µH", 1e-5), ("1u", 1e-6)):
+            with self.subTest(text):
+                self.assertAlmostEqual(stated_facts.inductance_h(text) or 0, henries, delta=henries * 1e-9)
+        for text in ("2R2", "600R@100MHz", "SRP1265A", "", "10"):
+            with self.subTest(text):
+                self.assertIsNone(stated_facts.inductance_h(text))
+
     def test_ratings_come_from_text_that_states_them(self) -> None:
         def facts(items: list[stated_facts.Stated]) -> dict[str, Any]:
             return {item.name: item.value for item in items}
@@ -168,6 +190,14 @@ class StatedFactsTest(unittest.TestCase):
         self.assertEqual(both["thermal"], {"kind": "two-resistor", "theta_jc_k_per_w": 2, "theta_jb_k_per_w": 8})
         (heat,) = stated_facts.heat({"Power Dissipation (W)": "1.2", "Max Power": "5W"})
         self.assertEqual((heat.name, heat.value, heat.source), ("dissipation_w", 1.2, "assumed"))
+
+    def test_the_output_inductor_is_read_from_its_value(self) -> None:
+        tree = power_tree.infer(inductor_board("2.2uH")).document()
+        (converter,) = tree["converters"]
+        self.assertEqual((converter["kind"], converter["output_inductance_h"]), ("switching", 2.2e-6))
+        self.assertEqual(tree["provenance"][f"converters/{converter['id']}/output_inductance_h"], {"source": "project", "note": "L1: 2.2uH"})
+        (silent,) = power_tree.infer(inductor_board("SRP1265A")).document()["converters"]
+        self.assertNotIn("output_inductance_h", silent)
 
     def test_the_proposed_tree_says_where_everything_came_from(self) -> None:
         for name in ("rs-usb-pd", "rs-cynthion"):
@@ -261,7 +291,7 @@ ANSWERS: dict[str, Any] = {
     "x_mm": 3, "y_mm": 3, "height_mm": 1,
     "voltage_v": 5.0, "positive": None, "reference": None, "component": None, "current_a": 0.1, "amplitude_a": 0.05, "rise_time_s": 1e-6,
     "efficiency": 0.9, "switching_hz": 1e6, "tolerance_pct": 5.0, "ripple_pct": 2.0, "dissipation_w": 0.0, "max_junction_c": 105.0,
-    "max_voltage_v": 25.0, "max_current_a": 3.0, "max_output_current_a": 3.0, "max_ripple_current_a": 1.0, "theta_jc_k_per_w": 5.0, "theta_jb_k_per_w": 10.0,
+    "max_voltage_v": 25.0, "max_current_a": 3.0, "max_output_current_a": 3.0, "output_inductance_h": 2.2e-6, "max_ripple_current_a": 1.0, "theta_jc_k_per_w": 5.0, "theta_jb_k_per_w": 10.0,
     "esr_ohm": 0.01, "esl_h": 5e-10, "capacitance_f": 1e-6, "r0_ohm": 0.001, "l_out_h": 1e-8, "r_flat_ohm": 0.01, "l_skew_h": 1e-9,
     "dc_bias": [{"v": 0, "c_ratio": 1}, {"v": 5, "c_ratio": 0.6}], "current_density_a_per_mm2": 50.0, "via_current_a": 1.0, "board_c": 85.0,
     "part": "GRM", "medium": "air", "ambient_c": 25.0, "kind": "none", "emissivity": 0.9,
@@ -369,6 +399,15 @@ class ReadinessTest(unittest.TestCase):
         self.assertEqual(facts["components/main:C1/model"].patch[0].value["model"]["ac"]["capacitance_f"], 1e-5)
         self.assertEqual(self.status(report).pop("converter-layout"), "off")
         self.assertLessEqual(set(self.status(report).values()), {"blocked", "partial", "off"})
+
+    def test_only_a_step_down_converter_is_asked_for_its_inductor(self) -> None:
+        def need(change: dict[str, Any]) -> str | None:
+            document = buck_setup()
+            document["converters"][0] |= change
+            fact = next((item for item in self.read(document, buck_board()).missing if item.key == "converters/u5/output_inductance_h"), None)
+            return fact and next(item.need for item in fact.needed_for if item.question == "droop")
+
+        self.assertEqual([need({}), need({"kind": "linear"}), need({"output_inductance_h": 2.2e-6})], ["accuracy", None, None])
 
     def test_what_a_converters_loop_lacks(self) -> None:
         document = buck_setup()

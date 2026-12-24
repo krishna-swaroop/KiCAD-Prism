@@ -1,4 +1,4 @@
-import { watts } from "../dc-drop/results/results-model";
+import { watts } from "../dc-drop/results/format";
 import { Bar } from "../suite/bar";
 import { celsius } from "../suite/quantities";
 import type { ThermalSummary } from "../suite/summaries";

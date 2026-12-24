@@ -64,8 +64,8 @@ export function FrontChart({ summary, guard, picked, onPick }: {
                         <CartesianGrid {...GRID} vertical={false} />
                         <XAxis type="number" dataKey="x" name={COST_TERMS[shown]} domain={[Math.min(...xs) - room, Math.max(...xs) + room]} tick={TICK} ticks={niceTicks(Math.min(...xs) - room, Math.max(...xs) + room, 6).filter((v) => v >= 0 && (shown === "cost" || shown === "area_mm2" || Number.isInteger(v)))}
                             tickFormatter={(v: number) => String(Number(v.toPrecision(3)))}
-                            label={{ value: COST_TERMS[shown], position: "insideBottom", offset: -8, ...TICK }} />
-                        <YAxis type="number" dataKey="margin" name="Worst margin" domain={[Math.min(...margins) - pad, Math.max(...margins) + pad]} ticks={niceTicks(Math.min(...margins) - pad, Math.max(...margins) + pad)} tick={TICK} width={52}
+                            label={{ value: COST_TERMS[shown], position: "insideBottom", offset: -8, ...TICK }} tickLine={false} axisLine={GRID} />
+                        <YAxis type="number" dataKey="margin" name="Worst margin" domain={[Math.min(...margins) - pad, Math.max(...margins) + pad]} ticks={niceTicks(Math.min(...margins) - pad, Math.max(...margins) + pad)} tick={TICK} width={52} tickLine={false} axisLine={false}
                             tickFormatter={(v: number) => `${Math.round(v)} dB`} />
                         <Tooltip isAnimationActive={false} cursor={false} content={({ active, payload }) => {
                             const point = active ? payload?.[0]?.payload as FrontPoint | undefined : undefined;

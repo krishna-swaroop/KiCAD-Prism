@@ -17,6 +17,9 @@ _SCALE = {"p": 1e-12, "n": 1e-9, "u": 1e-6, "U": 1e-6, "µ": 1e-6, "μ": 1e-6, "
 _CAP_INNER = re.compile(r"^(\d+)([pnuUµμ])(\d+)F?(?![A-Za-z])")
 # Case matters: "M" is mega (a resistor); "m" is milli only as "mF".
 _CAP_PLAIN = re.compile(r"^(\d+(?:\.\d+)?)(?:([pnuUµμ])F?|(m)F)(?![A-Za-z])")
+# "2R2" and "R47" are how inductors print microhenries, but a resistor's value too, so they need the unit.
+_IND_INNER = re.compile(r"^(\d+)([nuUµμ])(\d+)H?(?![A-Za-z])")
+_IND_PLAIN = re.compile(r"^(\d+(?:\.\d+)?)(?:([nuUµμ])H?|(m)H)(?![A-Za-z])")
 _VOLTS_IN_VALUE = re.compile(r"(?:^|[\s_/,;-])(\d+)(?:\.(\d+)V|V(\d+)|V)(?:DC)?(?=$|[\s_/,;-])", re.IGNORECASE)
 _UNIT = re.compile(r"\(([^)]*)\)")
 
@@ -48,10 +51,20 @@ def _scaled(number: str, prefix: str) -> float:
 def capacitance_f(value: str) -> Optional[float]:
     """Capacitance a value field states ("100nF", "4u7", "10uF_50V_1210"), else ``None``."""
 
+    return _reactance(value, _CAP_INNER, _CAP_PLAIN)
+
+
+def inductance_h(value: str) -> Optional[float]:
+    """Inductance an inductor's value field states ("2.2uH", "4u7", "470nH_5A"), else ``None``."""
+
+    return _reactance(value, _IND_INNER, _IND_PLAIN)
+
+
+def _reactance(value: str, inner_form: re.Pattern[str], plain_form: re.Pattern[str]) -> Optional[float]:
     text = re.sub(r"\s+", "", value)
-    if inner := _CAP_INNER.match(text):
+    if inner := inner_form.match(text):
         return _scaled(f"{inner[1]}.{inner[3]}", inner[2])
-    if plain := _CAP_PLAIN.match(text):
+    if plain := plain_form.match(text):
         return _scaled(plain[1], plain[2] or plain[3])
     return None
 

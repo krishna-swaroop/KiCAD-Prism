@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { ResizablePanel } from "@/components/ui/resizable-panel";
 import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
-import { density } from "../dc-drop/results/results-model";
+import { density } from "../dc-drop/results/format";
 import { needOf } from "../dc-drop/readiness";
 import { formatHz, formatOhm } from "../pi/pi-result";
 import { useResultLook } from "../result-look";

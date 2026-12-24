@@ -184,7 +184,7 @@ def _present_tree(arguments: dict[str, Any], result: dict[str, Any]) -> dict[str
         "rails": rows("rails", "id", "net", "voltage_v", "tolerance_pct", "limits"),
         "sources": rows("sources", "id", "rail", "component"),
         "loads": rows("loads", "id", "rail", "component", "current_a", "step"),
-        "converters": rows("converters", "id", "component", "input_rail", "output_source", "kind", "efficiency", "quiescent_current_a", "max_output_current_a", "switching_hz", "max_loop_inductance_h", "input_step"),
+        "converters": rows("converters", "id", "component", "input_rail", "output_source", "kind", "efficiency", "quiescent_current_a", "max_output_current_a", "switching_hz", "max_loop_inductance_h", "output_inductance_h", "input_step"),
         "parts": [
             {"component": ref, "source": item.get("source"), "ac": (item.get("model") or {}).get("ac"),
              "derating": (item.get("model") or {}).get("derating")}

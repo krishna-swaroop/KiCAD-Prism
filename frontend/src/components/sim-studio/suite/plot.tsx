@@ -51,9 +51,18 @@ export function LimitName({ value, text, side = "above", end = "right" }: { valu
     );
 }
 
-export interface Mark { key: string; x: number; y: number; name: string; value?: string; tone?: "bad" | "plain"; onPick?: () => void }
+/** The name of a level that is no limit, on its line at the right. */
+export function LevelName({ value, text }: { value: number; text: string }) {
+    const plot = usePlotArea();
+    const y = useYAxisScale();
+    const at = y ? Number(y(value)) : NaN;
+    if (!plot || !Number.isFinite(at)) return null;
+    return <text x={plot.x + plot.width - 6} y={at - 6} textAnchor="end" fontSize={TICK.fontSize} fill={INK} {...HALO}>{text}</text>;
+}
 
-/** Points worth a word, named where there is room: above the point, else below it, else only the dot. */
+export interface Mark { key: string; x: number; y: number; name: string; value?: string; tone?: "bad" | "plain"; /** Named under the point if there is room: a low one. */ below?: boolean; onPick?: () => void }
+
+/** Points worth a word, named where there is room: above the point, else below it (a low one the other way round), else only the dot. */
 export function Marks({ marks }: { marks: Mark[] }) {
     const plot = usePlotArea();
     const [x, y] = [useXAxisScale(), useYAxisScale()];
@@ -64,7 +73,7 @@ export function Marks({ marks }: { marks: Mark[] }) {
         if (!Number.isFinite(px) || !Number.isFinite(py) || px < plot.x - 1 || px > plot.x + plot.width + 1) return [];
         const width = 6.4 * (mark.name.length + (mark.value ? mark.value.length + 1 : 0)) + 6;
         const left = Math.min(Math.max(px - width / 2, plot.x + 2), plot.x + plot.width - width);
-        const box = [py - 22, py + 9].map((top) => ({ left, right: left + width, top, bottom: top + 14 }))
+        const box = (mark.below ? [py + 9, py - 22] : [py - 22, py + 9]).map((top) => ({ left, right: left + width, top, bottom: top + 14 }))
             .find((one) => one.top >= plot.y - 12 && one.bottom <= plot.y + plot.height && !taken.some((other) => one.left < other.right && other.left < one.right && one.top < other.bottom && other.top < one.bottom));
         if (box) taken.push(box);
         return [{ mark, px, py, box }];

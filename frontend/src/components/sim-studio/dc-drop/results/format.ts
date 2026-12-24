@@ -20,3 +20,40 @@ export function formatChange(value: number, units?: string): string {
     if (units === "V") return `${sign}${+(Math.abs(value) * 1e3).toPrecision(3)} mV`;
     return `${sign}${formatValue(Math.abs(value), units)}`;
 }
+
+export function volts(v?: number): string {
+    if (v === undefined || !Number.isFinite(v)) return "–";
+    const a = Math.abs(v);
+    if (a > 0 && a < 1e-3) return `${+(v * 1e6).toPrecision(3)} µV`;
+    if (a < 1) return `${+(v * 1000).toPrecision(3)} mV`;
+    return `${+v.toPrecision(4)} V`;
+}
+
+export function amps(a?: number): string {
+    if (a === undefined || !Number.isFinite(a)) return "–";
+    const m = Math.abs(a);
+    if (m === 0) return "0 A";
+    if (m < 1e-3) return `${+(a * 1e6).toPrecision(3)} µA`;
+    if (m < 1) return `${+(a * 1000).toPrecision(3)} mA`;
+    return `${+a.toPrecision(3)} A`;
+}
+
+export function watts(w?: number): string {
+    if (w === undefined || !Number.isFinite(w)) return "–";
+    const m = Math.abs(w);
+    if (m === 0) return "0 W";
+    if (m < 1) return `${+(w * 1000).toPrecision(3)} mW`;
+    return `${+w.toPrecision(4)} W`;
+}
+
+/** A/m² as A/mm². */
+export function density(j?: number): string {
+    if (j === undefined || !Number.isFinite(j)) return "–";
+    return `${+(j * 1e-6).toPrecision(3)} A/mm²`;
+}
+
+export function percent(share?: number, digits = 1): string {
+    if (share === undefined || !Number.isFinite(share)) return "–";
+    const least = 10 ** -digits;
+    return share > 0 && share * 100 < least / 2 ? `<${least} %` : `${(share * 100).toFixed(digits)} %`;
+}

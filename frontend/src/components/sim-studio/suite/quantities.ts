@@ -1,5 +1,5 @@
 import { formatDb, formatHz, formatOhm, type PiFinding } from "../pi/pi-result";
-import { amps, volts, watts } from "../dc-drop/results/results-model";
+import { amps, volts, watts } from "../dc-drop/results/format";
 
 import type { Finding, Fix } from "./summaries";
 

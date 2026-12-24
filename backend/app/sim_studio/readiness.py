@@ -313,6 +313,15 @@ class _Reader:
                 self.ledger.ask("impedance", key, "verdict", fact)
                 self.ledger.ask("decoupling", key, "verdict" if any_target else "answer", fact)
             self.ledger.ask("droop", key, "verdict", fact)
+        for converter in self.setup.converters:
+            if self.stepping_down(converter, rail) and converter.output_inductance_h is None:
+                self.ledger.ask("droop", key, "accuracy", self.facts.output_inductance(converter))
+
+    def stepping_down(self, converter: Converter, rail: Rail) -> bool:
+        """Whether ``converter`` switches its input down to ``rail``."""
+
+        fed = any(source.id == converter.output_source and source.rail == rail.id for source in self.setup.sources)
+        return fed and converter.kind != "linear" and self.rails[converter.input_rail].voltage_v > rail.voltage_v
 
     def _library(self, key: Key) -> None:
         if ("decoupling", key) in self.ledger.off:

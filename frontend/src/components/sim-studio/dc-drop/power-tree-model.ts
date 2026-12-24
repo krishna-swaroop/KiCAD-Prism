@@ -33,6 +33,7 @@ export interface ElementValues {
     max_output_current_a?: number;
     switching_hz?: number;
     max_loop_inductance_h?: number;
+    output_inductance_h?: number;
     input_step?: LoadStep;
 }
 
@@ -45,7 +46,7 @@ const VALUE_FIELDS: Record<ElementKind, Partial<Record<keyof ElementValues, stri
     },
     load: { current_a: "current_a", step: "step" },
     converter: {
-        converter_kind: "kind", efficiency: "efficiency", quiescent_current_a: "quiescent_current_a", max_output_current_a: "max_output_current_a", switching_hz: "switching_hz", max_loop_inductance_h: "max_loop_inductance_h", input_step: "input_step",
+        converter_kind: "kind", efficiency: "efficiency", quiescent_current_a: "quiescent_current_a", max_output_current_a: "max_output_current_a", switching_hz: "switching_hz", max_loop_inductance_h: "max_loop_inductance_h", output_inductance_h: "output_inductance_h", input_step: "input_step",
     },
 };
 
