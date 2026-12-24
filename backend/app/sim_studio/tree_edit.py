@@ -153,6 +153,11 @@ class _Editor:
     def _taken(self, collection: str) -> set[str]:
         return {item["id"] for item in self.document[collection]}
 
+    def _draws(self) -> set[str]:
+        """What draws from a rail shares one set of ids."""
+
+        return self._taken("loads") | self._taken("converters")
+
     def _terminal(self, name: str, positive: list[str], reference: list[str]) -> str:
         ident = _slug(name, self._taken("terminals"))
         self.document["terminals"].append({"id": ident, "positive": positive, "reference": reference})
@@ -222,7 +227,7 @@ class _Editor:
         if any(load["rail"] == rail["id"] and load.get("component") == f"{self.facts.board_id}:{part}" for load in self.document["loads"]):
             raise TreeEditError(f"{part} is already a load on {rail['id']}.")
         pads = self._supply_pads(part, rail)
-        ident = _slug(f"{part}-{rail['id']}", self._taken("loads"))
+        ident = _slug(f"{part}-{rail['id']}", self._draws())
         self.document["loads"].append({
             "id": ident, "rail": rail["id"], "terminal": self._terminal(f"{ident}-t", pads, self.board.ground_pads(part)),
             "current_a": 0.0, "distribution": "uniform", "component": f"{self.facts.board_id}:{part}",
@@ -240,7 +245,7 @@ class _Editor:
                 raise TreeEditError(f"{part} is on {out['id']} with no inductor between: say type linear, or switching for a module with its inductor inside.")
             kind = "switching"
         supply, ground = self._supply_pads(part, into), self.board.ground_pads(part)
-        ident = _slug(f"{part}-{out['id']}", self._taken("converters"))
+        ident = _slug(f"{part}-{out['id']}", self._draws())
         output = {"id": _slug(f"{ident}-out", self._taken("sources")), "rail": out["id"], "terminal": self._terminal(f"{ident}-out", pads, ground),
                   "component": f"{self.facts.board_id}:{part}"}
         self.document["sources"].append(output)

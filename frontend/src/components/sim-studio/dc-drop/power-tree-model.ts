@@ -172,6 +172,9 @@ const refOf = (component?: string) => (component ? component.slice(component.ind
 export const netOf = (net: string) => net.slice(net.indexOf(":") + 1);
 const clone = <T>(value: T): T => structuredClone(value);
 
+/** A converter and a load never share an id: results name what draws from a rail by it. */
+const drawIds = (setup: SimSetup) => [...setup.converters, ...setup.loads].map((item) => item.id);
+
 export function slug(text: string, taken: Iterable<string>): string {
     const used = new Set(taken);
     const base = (text.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[-._]+|[-._]+$/g, "") || "item").slice(0, 72);
@@ -594,7 +597,7 @@ function commit(state: TreeState, board: BoardIndex, item: PendingElement): stri
         const input = pinsFor(board, setup, item.component, item.input_rail, "supply", false);
         const output = pinsFor(board, setup, item.component, item.output_rail, "output", false);
         if (!input.length || !output.length) return null;
-        const id = slug(`${item.component}-${item.output_rail}`, setup.converters.map((c) => c.id));
+        const id = slug(`${item.component}-${item.output_rail}`, drawIds(setup));
         const sourceId = slug(`${id}-out`, setup.sources.map((s) => s.id));
         const component = `${BOARD_ID}:${item.component}`;
         const inTerminal = addTerminal(setup, `${id}-in`, input, ground);
@@ -618,7 +621,7 @@ function commit(state: TreeState, board: BoardIndex, item: PendingElement): stri
         setup.sources.push({ id, rail: item.rail, terminal: addTerminal(setup, `${id}-in`, pins, ground), component });
         return id;
     }
-    const id = slug(`${item.component}-${item.rail}`, setup.loads.map((l) => l.id));
+    const id = slug(`${item.component}-${item.rail}`, drawIds(setup));
     setup.loads.push({
         id, rail: item.rail, terminal: addTerminal(setup, `${id}-t`, pins, ground),
         current_a: 0, distribution: "uniform", component,
@@ -746,7 +749,7 @@ export function mergeInferred(state: TreeState, tree: InferredTree, mode: "repla
         if (haveConverters.has(key(converter.component, outRail))) continue;
         const sourceId = slug(output.id, setup.sources.map((s) => s.id));
         setup.sources.push({ ...clone(output), id: sourceId, rail: outRail, ...terminalsOf(output) });
-        const id = slug(converter.id, setup.converters.map((c) => c.id));
+        const id = slug(converter.id, drawIds(setup));
         added.set(`sources/${output.id}`, sourceId).set(`converters/${converter.id}`, id);
         setup.converters.push({
             ...clone(converter), id,
@@ -757,7 +760,7 @@ export function mergeInferred(state: TreeState, tree: InferredTree, mode: "repla
     for (const load of tree.loads) {
         const rail = railMap.get(load.rail)!;
         if (haveLoads.has(key(load.component, rail))) continue;
-        const id = slug(load.id, setup.loads.map((l) => l.id));
+        const id = slug(load.id, drawIds(setup));
         setup.loads.push({ ...clone(load), id, rail, terminal: takeTerminal(load.terminal) });
         added.set(`loads/${load.id}`, id);
     }

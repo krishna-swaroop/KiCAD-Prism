@@ -271,11 +271,11 @@ def infer(facts: BoardFacts) -> Draft:
     converters += passed
     joins = {ref for conv in passed for ref in conv["joins"]}
     fed = {conv["output_net"] for conv in converters}
-    # Ids are unique within each collection, as the setup contract requires.
+    # Ids are unique within each collection, and a converter and a load never
+    # share one: both draw from a rail, and results name what draws by its id.
     taken_rails: set[str] = set()
     taken_sources: set[str] = set()
-    taken_converters: set[str] = set()
-    taken_loads: set[str] = set()
+    taken_draws: set[str] = set()
     rail_id = {net: _slug(net.rsplit("/", 1)[-1].lstrip("+"), taken_rails) for net in sorted(named)}
     terminal_ids: set[str] = set()
 
@@ -333,7 +333,7 @@ def infer(facts: BoardFacts) -> Draft:
         feeding.setdefault(conv["output_net"], set()).add(conv["output_pads"][0])
         ref, out_net, in_net = conv["ref"], conv["output_net"], conv["input_net"]
         out_rail, in_rail = rail_id[out_net], rail_id[in_net]
-        cid = _slug(f"{ref}-{out_rail}", taken_converters)
+        cid = _slug(f"{ref}-{out_rail}", taken_draws)
         out_ref, out_pads = conv["output_pads"]
         across = conv.get("joins", ())
         out_tid = terminal(f"{cid}-out", [pad for part in across for pad in board.on(part, out_net)]
@@ -370,11 +370,11 @@ def infer(facts: BoardFacts) -> Draft:
                 continue
             if board.filters(ref) or board.links(ref):
                 if ref not in feeding.get(net, ()):
-                    _filtered_branch(board, draft, net, ref, rail_id[net], taken_loads, terminal, set(named) - filtered)
+                    _filtered_branch(board, draft, net, ref, rail_id[net], taken_draws, terminal, set(named) - filtered)
                 continue
             if _is_passive(ref) or not (connector or any(p.type == "POWER_IN" for p in pins)):
                 continue
-            lid = _slug(f"{ref}-{rail_id[net]}", taken_loads)
+            lid = _slug(f"{ref}-{rail_id[net]}", taken_draws)
             pads = [facts.pin_ref(ref, p.pad) for p in pins] if mine else board.on(ref, net)
             tid = terminal(f"{lid}-t", pads, board.ground_pads(ref))
             draft.loads.append({"id": lid, "rail": rail_id[net], "terminal": tid, "current_a": 0.0,

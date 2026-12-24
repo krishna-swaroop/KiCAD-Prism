@@ -55,6 +55,18 @@ class ElementsTest(unittest.TestCase):
         self.assertNotIn("sense_terminal", back["sources"][0])
         self.assertNotIn("u5-3v3-sense", {item["id"] for item in back["terminals"]})
 
+    def test_a_load_and_a_converter_of_one_part_have_ids_of_their_own(self) -> None:
+        """Results name what draws from a rail by its id, whichever it is."""
+
+        document, _ = self.edit(
+            BLANK, {"op": "add", "kind": "converter", "part": "U5", "input_net": "+12V", "output_net": "+3V3", "type": "linear"},
+            {"op": "add", "kind": "load", "part": "U5", "net": "+3V3"})
+        self.assertEqual((document["converters"][0]["id"], document["loads"][0]["id"]), ("u5-3v3", "u5-3v3-2"))
+        document["loads"][0]["id"] = "u5-3v3"
+        setup = SimSetup.model_validate(document)
+        shared = [item.path for item in validation.validate(setup, small_board()) if item.code == "duplicate-id"]
+        self.assertEqual(shared, ["/loads/0/id"])
+
     def test_the_same_tree_as_the_netlist_proposes(self) -> None:
         """On a real board: every inferred load and source, added by name, takes the same pads."""
 

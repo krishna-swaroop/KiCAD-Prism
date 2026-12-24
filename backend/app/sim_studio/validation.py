@@ -36,6 +36,10 @@ def _duplicate_ids(setup: SimSetup, issues: _Issues) -> None:
         for position, item in enumerate(items):
             if counts[item.id] > 1:
                 issues.error("duplicate-id", f"/{collection}/{position}/id", f"{collection} id {item.id!r} is used more than once.")
+    converters = {item.id for item in setup.converters}
+    for position, load in enumerate(setup.loads):
+        if load.id in converters:
+            issues.error("duplicate-id", f"/loads/{position}/id", f"A load and a converter share the id {load.id!r}; results could not tell them apart.")
 
 
 def _board(ref: str, facts: BoardFacts, path: str, issues: _Issues) -> bool:
