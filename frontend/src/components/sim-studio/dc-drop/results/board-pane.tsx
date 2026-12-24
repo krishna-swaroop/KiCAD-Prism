@@ -11,7 +11,7 @@ import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 import { LookPanel, gradientOf, useResultLook } from "../../result-look";
 import { FIELD_QUANTITIES, gridOf, type FieldQuantity, type RunOverlayState } from "../../run-overlay";
-import { useBoardBundle, type ViewerBoardState } from "../../viewer-board";
+import { useBoardBundle, useCopperOnly, type ViewerBoardState } from "../../viewer-board";
 import { BoardCursors, gridField, type Spot } from "../../suite/board-cursors";
 import { BoardMarkers, type BoardMarker } from "../../suite/board-markers";
 import { useCursors } from "../../suite/cursors";
@@ -69,6 +69,7 @@ export function BoardPane({ projectId, run, canMutate, board, onBoard, onLine, o
     const { bundleUrl, pending, build } = useBoardBundle(projectId, run.commit, visible);
 
     const live = overlay.phase === "ready";
+    useCopperOnly(viewer, live);
     const [host, setHost] = useState<HTMLDivElement | null>(null);
     const look = useResultLook(viewer, live);
     const catalog = viewer?.analyticColormaps?.()?.colormaps ?? null;

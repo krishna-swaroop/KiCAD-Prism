@@ -4,7 +4,7 @@ import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 import { packNets, packOf } from "../quantity-pack";
 import { gridOf, packOverlay, runBase, type LoadedGrid } from "../run-overlay";
-import { useViewerBoard, useViewerReady } from "../viewer-board";
+import { useCopperOnly, useViewerBoard, useViewerReady } from "../viewer-board";
 
 import { layerName } from "./quantities";
 
@@ -21,6 +21,7 @@ export function useBoardMap(viewer: PrismSemanticViewerElement | null, projectId
     const board = useViewerBoard(viewer, useViewerReady(viewer));
     const [state, setState] = useState<BoardMap>({ phase: "off" });
     const drawn = board.phase === "ready";
+    useCopperOnly(viewer, drawn && !!path);
     useEffect(() => {
         if (!viewer || !drawn || !path) {
             setState({ phase: "off" });
@@ -34,9 +35,6 @@ export function useBoardMap(viewer: PrismSemanticViewerElement | null, projectId
                 const at = Math.min(plane, Math.max(0, (pack.header.axis?.values.length ?? 1) - 1));
                 const { overlay, range } = packOverlay(pack, net, at);
                 viewer.setAnalyticOverlay(overlay);
-                // the copper alone: solder mask and parts would cover the colours
-                viewer.setShowBoard?.(false);
-                viewer.setShowComponents?.(false);
                 const slices = overlay.kind === "field_grid" ? overlay.grid.slices.map((slice) => layerName(slice.slice_key)) : [];
                 setState({ phase: "ready", grid: gridOf(pack, net, at)?.grid ?? null, range, layers: [...new Set(slices)], nets: packNets(pack).filter((item): item is string => item !== null), axis: pack.header.axis?.values ?? [] });
             })
@@ -44,8 +42,6 @@ export function useBoardMap(viewer: PrismSemanticViewerElement | null, projectId
         return () => {
             cancelled = true;
             viewer.setAnalyticOverlay?.(null);
-            viewer.setShowBoard?.(true);
-            viewer.setShowComponents?.(true);
         };
     }, [drawn, net, path, plane, projectId, runId, viewer]);
     const ready = state.phase === "ready";

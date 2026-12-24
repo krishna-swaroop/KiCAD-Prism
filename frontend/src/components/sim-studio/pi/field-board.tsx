@@ -3,15 +3,15 @@ import { Loader2 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { fetchApi } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 import * as api from "../api";
-import { gradientOf } from "../result-look";
 import { BoardCursors, meshField, type Spot } from "../suite/board-cursors";
 import { useCursors } from "../suite/cursors";
+import { MapSelect, ScaleLegend } from "../suite/map-controls";
+import { layerName } from "../suite/quantities";
 import type { SimRun } from "../types";
 import { useBoardBundle, useViewerReady } from "../viewer-board";
 import { volts } from "../dc-drop/results/format";
@@ -24,13 +24,10 @@ const STOPS = ["#440154", "#3b528b", "#21918c", "#5ec962", "#fde725"];
 type Layer = { key: string; name: string; range: [number, number]; rail: number };
 type Shown = { runId: string; keys: string[]; layers: Layer[] };
 
-/** The board layer a field pack's slice is ("copper-front" → F.Cu, "copper-in3" → In3.Cu). */
-export function layerOf(path: string): string | null {
-    const slice = path.split("/").pop()?.replace(/\.meshpack$/, "") ?? "";
-    if (slice === "copper-front") return "F.Cu";
-    if (slice === "copper-back") return "B.Cu";
-    const inner = /^copper-in(\d+)$/.exec(slice);
-    return inner ? `In${inner[1]}.Cu` : null;
+/** The board layer a field pack's slice is ("out/copper-in3.meshpack" is In3.Cu); null for what is no copper layer. */
+function copperLayer(path: string): string | null {
+    const name = layerName(path.split("/").pop()?.replace(/\.meshpack$/, ""));
+    return name.endsWith(".Cu") ? name : null;
 }
 
 /**
@@ -61,7 +58,7 @@ export function FieldBoard({ projectId, commit, run, net, canMutate, visible }: 
         (async () => {
             const result = await api.readResult<PiResult>(projectId, run.run_id);
             // the copper layers' packs (the distant reference planes would cover the view)
-            const packs = (result.artifacts ?? []).filter((artifact) => artifact.kind === "mesh-pack" && layerOf(artifact.path));
+            const packs = (result.artifacts ?? []).filter((artifact) => artifact.kind === "mesh-pack" && copperLayer(artifact.path));
             const layers: Layer[] = [];
             for (const artifact of packs) {
                 const response = await fetchApi(api.runFileUrl(projectId, run.run_id, artifact.path));
@@ -74,7 +71,7 @@ export function FieldBoard({ projectId, commit, run, net, canMutate, visible }: 
                 // the rail's copper on this layer (mm²; triangle counts on an older viewer)
                 const rail = (summary.layers ?? []).filter((item) => !!net && item.netKey === net)
                     .reduce((sum, item) => sum + (item.areaMm2 ?? item.pieceTriangles), 0);
-                if (field?.range) layers.push({ key: summary.key, name: layerOf(artifact.path)!, range: field.range, rail });
+                if (field?.range) layers.push({ key: summary.key, name: copperLayer(artifact.path)!, range: field.range, rail });
             }
             if (cancelled) return;
             if (!keys.length || !layers.length) throw new Error("The run wrote no field");
@@ -126,14 +123,9 @@ export function FieldBoard({ projectId, commit, run, net, canMutate, visible }: 
                     {!pending && canMutate && <Button size="sm" onClick={() => void build()}>Build 3D view</Button>}
                 </div>
             )}
-            {shown && shown.runId === run.run_id && (
-                <div className="absolute right-3 top-3 z-10">
-                    <Select value={layer ?? ""} onValueChange={setLayer}>
-                        <SelectTrigger size="sm" aria-label="Layer" className="h-7 bg-background/95 text-xs"><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                            {shown.layers.map((item) => <SelectItem key={item.name} value={item.name} className="text-xs">{item.name}</SelectItem>)}
-                        </SelectContent>
-                    </Select>
+            {shown && shown.runId === run.run_id && shown.layers.length > 1 && (
+                <div className="absolute left-3 top-3 z-20">
+                    <MapSelect label="Layer" value={layer} options={shown.layers.map((item) => ({ value: item.name, label: item.name }))} onChange={setLayer} />
                 </div>
             )}
             {(loading || run.status === "queued" || run.status === "running") && (
@@ -146,13 +138,7 @@ export function FieldBoard({ projectId, commit, run, net, canMutate, visible }: 
             )}
             <BoardCursors viewer={viewer} host={host} active={visible && !!shownLayer} field={reading} cursors={cursors} />
             {field && shownLayer && (
-                <div className="absolute bottom-3 right-3 z-10 rounded-md border bg-background/95 px-3 py-2 text-xs shadow-sm backdrop-blur">
-                    <div className="mb-1 font-medium">|V| on {shownLayer.name}, 1 A at {field.drive}, {formatHz(field.f_hz)}</div>
-                    <div className="h-2 w-48 rounded-sm" style={{ background: gradientOf(STOPS) }} />
-                    <div className="mt-1 flex justify-between font-mono text-muted-foreground">
-                        <span>0</span><span>{(shownLayer.range[1] * 1e3).toPrecision(3)} mV</span>
-                    </div>
-                </div>
+                <ScaleLegend title={`Voltage for 1 A into ${field.drive} at ${formatHz(field.f_hz)}`} stops={STOPS} ends={[volts(0), volts(shownLayer.range[1])]} />
             )}
         </div>
     );

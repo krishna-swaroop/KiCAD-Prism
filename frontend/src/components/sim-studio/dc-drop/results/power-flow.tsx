@@ -6,7 +6,7 @@ import type { Focus, ResultsModel } from "./results-model";
 
 /** Loads shown on their own: at most this many, each drawing at least this share of the input. */
 const MAX_LOADS = 8;
-const SMALL_SHARE = 0.02;
+const SMALL_SHARE = 0.04;
 
 interface FlowNode {
     name: string;
@@ -127,7 +127,7 @@ export function PowerFlow({ model, onFocus }: { model: ResultsModel; onFocus: (f
             <Sankey
                 data={{ nodes: graph.nodes, links: graph.links }}
                 nodeWidth={10}
-                nodePadding={8}
+                nodePadding={12}
                 iterations={0}
                 margin={{ top: 8, right: 108, bottom: 8, left: 4 }}
                 link={{ stroke: "hsl(var(--muted-foreground))", strokeOpacity: 0.25 }}

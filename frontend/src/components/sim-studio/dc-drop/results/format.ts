@@ -10,13 +10,14 @@ export function formatValue(value: number, units?: string, withUnit = true): str
     const { scale, unit } = displayUnit(units);
     const shown = value * scale;
     const magnitude = Math.abs(shown);
-    const text = magnitude !== 0 && (magnitude < 1e-2 || magnitude >= 1e4) ? shown.toExponential(3) : shown.toPrecision(4);
+    const text = magnitude === 0 ? "0" : (magnitude < 1e-2 || magnitude >= 1e4) ? shown.toExponential(3) : shown.toPrecision(4);
     return withUnit && unit ? `${text} ${unit}` : text;
 }
 
 /** A signed difference in the field: voltages in mV, which is what a drop is read in. */
 export function formatChange(value: number, units?: string): string {
     const sign = value >= 0 ? "+" : "−";
+    if (Math.abs(value) < 1e-12) return "0";
     if (units === "V") return `${sign}${+(Math.abs(value) * 1e3).toPrecision(3)} mV`;
     return `${sign}${formatValue(Math.abs(value), units)}`;
 }
@@ -34,7 +35,7 @@ export function volts(v?: number): string {
 export function amps(a?: number): string {
     if (a === undefined || !Number.isFinite(a)) return "–";
     const m = Math.abs(a);
-    if (m === 0) return "0 A";
+    if (m < 1e-9) return "0 A";
     if (m < 1e-3) return `${+(a * 1e6).toPrecision(3)} µA`;
     if (m < 1) return `${+(a * 1000).toPrecision(3)} mA`;
     return `${+a.toPrecision(3)} A`;
@@ -43,7 +44,8 @@ export function amps(a?: number): string {
 export function watts(w?: number): string {
     if (w === undefined || !Number.isFinite(w)) return "–";
     const m = Math.abs(w);
-    if (m === 0) return "0 W";
+    if (m < 1e-9) return "0 W";
+    if (m < 1e-3) return `${+(w * 1e6).toPrecision(3)} µW`;
     if (m < 1) return `${+(w * 1000).toPrecision(3)} mW`;
     return `${+w.toPrecision(4)} W`;
 }
@@ -51,7 +53,7 @@ export function watts(w?: number): string {
 /** A/m² as A/mm². */
 export function density(j?: number): string {
     if (j === undefined || !Number.isFinite(j)) return "–";
-    return `${+(j * 1e-6).toPrecision(3)} A/mm²`;
+    return `${Math.abs(j) < 1 ? 0 : +(j * 1e-6).toPrecision(3)} A/mm²`;
 }
 
 export function percent(share?: number, digits = 1): string {

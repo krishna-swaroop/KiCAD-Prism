@@ -7,16 +7,16 @@ import { ChartTip, GRID, SERIES, TICK } from "../../suite/chart-parts";
 import { CursorLines, CursorReadout, signed, useCursors, type ReadLine } from "../../suite/cursors";
 import { logTicks, niceTicks } from "../../suite/curves";
 import { BAD, Marks, PlotName } from "../../suite/plot";
+import { layerName } from "../../suite/quantities";
 import type { SimRun } from "../../types";
 
 import type { ProfilePoint } from "./board-pane";
-import { layerOf } from "./checks-model";
 import { formatChange, percent } from "./format";
 import { fieldArtifact, gridFor, histogram, profile } from "./grids";
 
 const MARGIN = { top: 8, right: 24, bottom: 0, left: 0 } as const;
 const mm = (value: number) => `${Number(value.toPrecision(3))} mm`;
-const mm2 = (value: number) => `${Number(value.toPrecision(3))} mm²`;
+const mm2 = (value: number) => `${Number(value.toPrecision(3))}\u00a0mm²`;
 const perMm2 = (value: number) => `${Number(value.toPrecision(3))} A/mm²`;
 const thousands = (value: number) => value.toLocaleString("en", { maximumFractionDigits: 0 });
 
@@ -58,12 +58,12 @@ export function ProfilePlot({ quantity, points, ...of }: GridOf & { quantity: st
     if (!points) return <Note>Put cursors A and B on the board</Note>;
     if (!grid || !line) return <Waiting />;
     const values = data.flatMap(({ v }) => (v === null ? [] : [v]));
-    if (!values.length) return <Note>No copper between A and B on {layerOf(line.slice)}</Note>;
+    if (!values.length) return <Note>No copper between A and B on {layerName(line.slice)}</Note>;
     const text = (value: number) => (change ? formatChange(value / scale, "V") : `${Number(value.toPrecision(3))} ${unit}`);
     const [low, high] = [change ? Math.min(...values) : 0, Math.max(...values)];
     const pad = (high - low || 1) * 0.1;
     const domain: [number, number] = [change ? low - pad : 0, high + 2 * pad];
-    const other = points[1].sliceKey && points[1].sliceKey !== line.slice ? `B stands on ${layerOf(points[1].sliceKey)}` : undefined;
+    const other = points[1].sliceKey && points[1].sliceKey !== line.slice ? `B stands on ${layerName(points[1].sliceKey)}` : undefined;
     return (
         <ResponsiveContainer width="100%" height="100%">
             <LineChart data={data} margin={MARGIN}>
@@ -76,7 +76,7 @@ export function ProfilePlot({ quantity, points, ...of }: GridOf & { quantity: st
                     const value = payload?.[0]?.value;
                     return active && typeof value === "number" ? <ChartTip title={`${mm(Number(label))} from A`} rows={[{ key: "v", name, color: SERIES.board, value: text(value) }]} /> : null;
                 }} />
-                <PlotName note={other}>{`${name}, ${layerOf(line.slice)}`}</PlotName>
+                <PlotName note={other}>{`${name}, on ${layerName(line.slice)}`}</PlotName>
             </LineChart>
         </ResponsiveContainer>
     );
@@ -103,8 +103,10 @@ export function DistributionPlot({ limit, ...of }: GridOf & { limit?: number }) 
     const { above, p95, p99, total, max } = found;
     const top = max * 1.02;
     const least = Math.max(above[above.length - 1].area / 1.5, total * 1e-6);
+    // room above the line for what is plotted
+    const roof = total * 4;
     const at = (x: number) => Number(lines[0].at(x));
-    const marks = [["5 % of the copper", p95], ["1 %", p99]].map(([name, x]) => ({ key: `${name}`, x: Number(x), y: at(Number(x)), name: `${name}`, value: `above ${perMm2(Number(x))}` }));
+    const marks = [["5 % of the copper", p95], ["1 %", p99]].map(([name, x]) => ({ key: `${name}`, x: Number(x), y: at(Number(x)), name: `${name}`, value: `above ${perMm2(Number(x))}`, after: true }));
     return (
         <div className="flex h-full min-h-0 flex-col">
             <div className="min-h-0 flex-1">
@@ -113,7 +115,7 @@ export function DistributionPlot({ limit, ...of }: GridOf & { limit?: number }) 
                         <CartesianGrid {...GRID} vertical={false} />
                         {limit !== undefined && limit < top && <ReferenceArea x1={limit} x2={top} fill={BAD} fillOpacity={0.12} />}
                         <XAxis dataKey="x" type="number" domain={[0, top]} ticks={niceTicks(0, top, 8)} allowDataOverflow tick={TICK} height={24} tickLine={false} axisLine={GRID} tickFormatter={perMm2} />
-                        <YAxis scale="log" type="number" domain={[least, total * 1.6]} ticks={logTicks(least, total * 1.6)} allowDataOverflow tick={TICK} width={76} tickLine={false} axisLine={false} tickFormatter={mm2} />
+                        <YAxis scale="log" type="number" domain={[least, roof]} ticks={logTicks(least, roof)} allowDataOverflow tick={TICK} width={76} tickLine={false} axisLine={false} tickFormatter={mm2} />
                         <Area type="stepAfter" dataKey="area" stroke={SERIES.board} strokeWidth={2} fill={SERIES.board} fillOpacity={0.08} dot={false} activeDot={{ r: 3 }} isAnimationActive={false} />
                         {limit !== undefined && limit < top && <ReferenceLine x={limit} stroke={BAD} strokeWidth={1} label={{ value: `Limit ${perMm2(limit)}`, position: "insideTopLeft", fill: BAD, fontSize: TICK.fontSize }} />}
                         <Tooltip isAnimationActive={false} cursor={{ stroke: SERIES.quiet, strokeOpacity: 0.5 }} content={({ active, label, payload }) => {

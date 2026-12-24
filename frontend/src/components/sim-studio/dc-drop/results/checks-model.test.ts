@@ -23,7 +23,7 @@ describe("DC drop checks", () => {
     it("split a rail's drop by layer and vias, supply before return, losing none", () => {
         const budget = checks.budgets.find((item) => item.rail === "3v3")!;
         const rows = budgetRows(budget);
-        expect(rows[0].label).toBe("Copper, in2");
+        expect(rows[0].label).toBe("Copper on In2.Cu");
         expect(rows.filter((row) => row.label.startsWith("Vias")).length).toBeLessThanOrEqual(2);
         const firstReturn = rows.findIndex((row) => row.path === "return");
         expect(rows.slice(firstReturn).every((row) => row.path === "return")).toBe(true);
@@ -32,9 +32,10 @@ describe("DC drop checks", () => {
     });
 
     it("mark hot spots, and a via only when it fails or is selected", () => {
-        expect(checkMarkers(checks, null).map((item) => [item.id, item.tone])).toEqual([[spotId(0), "bad"]]);
+        expect(checkMarkers(checks, null, null).map((item) => [item.id, item.tone])).toEqual([[spotId(0), "bad"]]);
         const via = viaId(checks.vias[0].operation_index);
-        expect(checkMarkers(checks, via).map((item) => item.id)).toEqual([spotId(0), via]);
+        expect(checkMarkers(checks, "no such net", null)).toEqual([]);
+        expect(checkMarkers(checks, null, via).map((item) => item.id)).toEqual([spotId(0), via]);
     });
 
     it("find the mark a finding is about", () => {

@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { Plus, X } from "lucide-react";
 import { usePlotArea, useXAxisInverseScale, useXAxisScale, useYAxisScale } from "recharts";
 
 import { Button } from "@/components/ui/button";
+
+import { useLatest } from "../use-latest";
 
 import { SERIES } from "./chart-parts";
 
@@ -46,11 +48,10 @@ export function CursorLines({ cursors, lines, snaps }: { cursors: Cursors; lines
     const plot = usePlotArea();
     const [x, y, inverse] = [useXAxisScale(), useYAxisScale(), useXAxisInverseScale()];
     const group = useRef<SVGGElement>(null);
-    const latest = useRef({ plot, x, inverse, snaps, set: cursors.set });
-    latest.current = { plot, x, inverse, snaps, set: cursors.set };
+    const latest = useLatest({ plot, x, inverse, snaps, set: cursors.set });
 
     /** The value at a client x: a point of interest nearby, else exactly there, inside the plot. */
-    const valueAt = (clientX: number): number | null => {
+    const valueAt = useCallback((clientX: number): number | null => {
         const now = latest.current;
         const svg = group.current?.ownerSVGElement;
         if (!svg || !now.plot || !now.x || !now.inverse) return null;
@@ -58,7 +59,7 @@ export function CursorLines({ cursors, lines, snaps }: { cursors: Cursors; lines
         const near = (now.snaps ?? []).map((value) => ({ value, off: Math.abs(Number(now.x!(value)) - px) })).filter((item) => item.off <= SNAP).sort((a, b) => a.off - b.off)[0];
         const value = near?.value ?? Number(now.inverse(px));
         return Number.isFinite(value) ? value : null;
-    };
+    }, [latest]);
 
     useEffect(() => {
         const svg = group.current?.ownerSVGElement;
@@ -84,7 +85,7 @@ export function CursorLines({ cursors, lines, snaps }: { cursors: Cursors; lines
             svg.removeEventListener("pointerdown", press);
             svg.removeEventListener("click", click);
         };
-    }, []);
+    }, [latest, valueAt]);
 
     const shown = (["b", "a"] as const).flatMap((which) => {
         const at = cursors[which];

@@ -107,7 +107,8 @@ export function ResultsView({ projectId, run, canMutate, onViewer, visible = tru
     const [picked, setPicked] = useState<string | null>(null);
     const loads = useMemo(() => model?.rails.flatMap((rail) => rail.loads) ?? [], [model]);
     const load = loads.find((item) => item.id === picked) ?? orderedFirst(loads);
-    const markers = useMemo(() => (checks ? checkMarkers(checks, mark) : []), [checks, mark]);
+    const shownNet = overlay.phase === "ready" ? overlay.net : null;
+    const markers = useMemo(() => (checks ? checkMarkers(checks, shownNet, mark) : []), [checks, mark, shownNet]);
     const showMark = useCallback((id: string) => {
         setMark(id);
         const spot = checks?.hot_spots.find((_, k) => spotId(k) === id);
@@ -195,7 +196,7 @@ export function ResultsView({ projectId, run, canMutate, onViewer, visible = tru
                     open={open}
                     onTab={setTab}
                     onOpen={openDrawer}
-                    net={overlay.phase === "ready" ? overlay.net : null}
+                    net={shownNet}
                     quantity={board.quantity}
                     profilePoints={points}
                     onFocus={focus}

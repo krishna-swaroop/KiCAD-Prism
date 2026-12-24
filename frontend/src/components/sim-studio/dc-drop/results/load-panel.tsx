@@ -4,12 +4,12 @@ import { Bar } from "../../suite/bar";
 import { FindingList, RunNotes } from "../../suite/finding-list";
 import { factsBehind, gapsFor, loadNodes } from "../../suite/gaps";
 import { Facts, ItemList } from "../../suite/item-list";
-import type { ShownFinding } from "../../suite/quantities";
+import { layerName, type ShownFinding } from "../../suite/quantities";
 import type { DropBudget, HotSpot, ResultWarning } from "../../suite/summaries";
 import { MissingLinks } from "../../suite/verdict";
 import type { MissingFact, SetupReadiness, SimSetup } from "../../types";
 
-import { budgetRows, layerOf, leaf, spotId } from "./checks-model";
+import { budgetRows, leaf, spotId } from "./checks-model";
 import { amps, percent, volts } from "./format";
 import type { Focus, LoadRow, ResultsModel } from "./results-model";
 
@@ -79,7 +79,7 @@ function Budget({ budget, onFocus }: { budget: DropBudget; onFocus: (focus: Focu
                 <tbody>
                     {rows.map((row) => (
                         <tr key={row.key} onClick={row.reference ? () => onFocus({ component: row.reference }) : undefined} className={cn(row.reference && "cursor-pointer hover:bg-muted/60")}>
-                            <td className="py-0.5 pr-2">{row.path === "return" ? `Return, ${row.label.toLowerCase()}` : row.label}</td>
+                            <td className="py-0.5 pr-2">{row.path === "return" ? `Return, ${row.label.charAt(0).toLowerCase()}${row.label.slice(1)}` : row.label}</td>
                             <td className="w-20 pr-2"><Bar share={row.share / top} tone={row.path === "return" ? "quiet" : "plain"} /></td>
                             <td className="pr-2 text-right">{volts(row.drop_v)}</td>
                             <td className="text-right text-muted-foreground">{percent(row.share, 0)}</td>
@@ -102,7 +102,7 @@ function HotSpots({ spots, mark, onMark }: { spots: HotSpot[]; mark: string | nu
                 id: "spots",
                 rows: spots.map((spot, k) => ({
                     id: spotId(k), name: `${k + 1}  ${leaf(spot.net)}`, mono: true, title: spot.limit_a_per_mm2 === undefined ? undefined : `Limit ${perMm2(spot.limit_a_per_mm2)}`,
-                    cells: [layerOf(spot.slice_key), <span className={spot.verdict === "fail" ? "font-medium text-destructive" : undefined}>{perMm2(spot.peak_a_per_mm2)}</span>, spot.width_mm === undefined ? "–" : `${spot.width_mm.toFixed(2)} mm`],
+                    cells: [layerName(spot.slice_key), <span className={spot.verdict === "fail" ? "font-medium text-destructive" : undefined}>{perMm2(spot.peak_a_per_mm2)}</span>, spot.width_mm === undefined ? "–" : `${spot.width_mm.toFixed(2)} mm`],
                 })),
             }]} />
         </section>
