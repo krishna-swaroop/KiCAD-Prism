@@ -548,7 +548,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                             onCheck={(item, element) => openCheck(item, element.kind === "rail" ? parseNode(element.node).id : element.rail ?? element.output_rail)}
                         />
                     </div>
-                    <ResizablePanel side="right" storageKey="prism.sim.dc.settings-width" defaultWidth={380} minWidth={300} maxWidth={720}
+                    <ResizablePanel side="right" storageKey="prism.sim.dc.settings-width" defaultWidth={380} minWidth={340} maxWidth={720}
                         aria-label="Power tree facts and settings">
                         <SetupPanel tab={panel} onTab={(next) => { setPanel(next); setFactFocus(null); }} setup={state.setup} canEdit={canMutate}
                             readiness={readiness} stale={report?.revision !== record?.revision} onOpen={openFact} onAccept={acceptFact} onIssue={selectIssue}

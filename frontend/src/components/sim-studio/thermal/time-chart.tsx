@@ -18,6 +18,12 @@ const LOOK: Record<Timeline["lines"][number]["key"], { color: string; dash?: str
 const NAMED = 8;
 const DRAWN = 60;
 
+/** A phase's name at the top of its band, when the band has room for it. */
+function BandName({ name, viewBox }: { name: string; viewBox?: { x: number; y: number; width: number } }) {
+    if (!viewBox || viewBox.width < name.length * TICK.fontSize * 0.6) return null;
+    return <text x={viewBox.x + viewBox.width / 2} y={viewBox.y + 13} textAnchor="middle" {...TICK}>{name}</text>;
+}
+
 /** Temperatures through the phases, against the part's limits. `at` marks the time the board shows. */
 export function TimeChart({ timeline, limits, spans, at }: {
     timeline: Timeline;
@@ -43,7 +49,7 @@ export function TimeChart({ timeline, limits, spans, at }: {
                         <CartesianGrid {...GRID} />
                         {spans.length <= DRAWN && spans.map((span, k) => (
                             <ReferenceArea key={span.from} x1={span.from} x2={Math.min(span.to, end)} fill="hsl(var(--muted-foreground))" fillOpacity={k % 2 ? 0.08 : 0} ifOverflow="hidden"
-                                label={spans.length <= NAMED ? { value: span.id, position: "insideTop", ...TICK } : undefined} />
+                                label={spans.length <= NAMED ? <BandName name={span.id} /> : undefined} />
                         ))}
                         <XAxis dataKey="t" type="number" domain={[0, end]} ticks={spanTicks(end)} tick={TICK} height={26} tickFormatter={formatSpan} />
                         <YAxis domain={[low, high]} ticks={niceTicks(low, high, 5)} allowDataOverflow tick={TICK} width={56} tickFormatter={(value: number) => `${value} °C`} />

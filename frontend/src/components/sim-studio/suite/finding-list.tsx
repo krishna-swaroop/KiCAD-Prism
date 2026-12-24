@@ -57,7 +57,7 @@ export function FindingList({ findings, onShow, onFrequency, factsOf, onFact }: 
                     <div className="min-w-0 flex-1 space-y-1">
                         <p className="break-words leading-snug">{item.text}</p>
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 tabular-nums text-muted-foreground">
-                            {item.value !== undefined && item.limit !== undefined && (
+                            {item.value !== undefined && item.limit !== undefined && !item.text.includes(formatUnit(item.value, item.unit)) && (
                                 <span>{formatUnit(item.value, item.unit)}, limit {formatUnit(item.limit, item.unit)}</span>
                             )}
                             {onFrequency && item.at_hz !== undefined && (

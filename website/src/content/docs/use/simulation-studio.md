@@ -341,7 +341,7 @@ has none.
 Under **Board**:
 
 - **Add mount** holds the board at a temperature. Choose **Screws** and name
-  the mounting holes, or **Parts or pads**. **Through** is the resistance from the
+  the mounting holes, or **Parts or pads**. **Resistance** is that from the
   board to what holds it.
 - **Add heatsink** puts a heatsink on a part and holds it at a temperature.
 

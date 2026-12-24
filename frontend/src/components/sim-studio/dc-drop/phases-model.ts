@@ -9,7 +9,7 @@ import { netLeaf } from "./board-index";
 // As backend `derivation.py` names it; the server adds the rest of the analysis.
 const THERMAL_ID = "thermal";
 
-export const STARTS: Record<ThermalStart, string> = { ambient: "Switched on cold", steady: "Already settled", average: "Cycling for long" };
+export const STARTS: Record<ThermalStart, string> = { ambient: "Switched on cold", steady: "Settled", average: "Cycling for long" };
 
 const thermalOf = (setup: SimSetup) => setup.analyses.find((item): item is ThermalAnalysis => item.kind === "thermal");
 

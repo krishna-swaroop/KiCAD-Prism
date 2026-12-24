@@ -1,5 +1,5 @@
-import { useId, useState, type ReactNode } from "react";
-import { ChevronRight } from "lucide-react";
+import { useId, useState, type ComponentProps, type ReactNode } from "react";
+import { ChevronRight, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -18,21 +18,29 @@ import { FACT_SOURCES, factAt, withFacts, withSourceOf } from "./tree-facts";
 
 const SOURCES = Object.entries(FACT_SOURCES) as [FactSource, string][];
 
-export function Row({ label, htmlFor, facts, missing, children }: {
-    label: string;
+const ROW = "grid grid-cols-[7rem_minmax(0,1fr)_4rem] items-center gap-x-2";
+
+/** A label, its control, and what goes with it: the source, or a button. `wide` rows have none of these and give the control its room. */
+export function Row({ label, htmlFor, facts, missing, aside, wide, children }: {
+    label: ReactNode;
     htmlFor?: string;
     /** Fact keys the row holds, for a jump to it. */
     facts?: string[];
     missing?: boolean;
+    aside?: ReactNode;
+    wide?: boolean;
     children: ReactNode;
 }) {
     return (
-        <div className="grid grid-cols-[7.5rem_1fr] items-center gap-2" data-fact={facts?.join(" ")}>
-            <label htmlFor={htmlFor} className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                {label}
-                {missing && <MissingDot />}
-            </label>
-            {children}
+        <div className={ROW} data-fact={facts?.join(" ")}>
+            {typeof label === "string" ? (
+                <label htmlFor={htmlFor} title={label} className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                    <span className="truncate">{label}</span>
+                    {missing && <MissingDot />}
+                </label>
+            ) : label}
+            <div className={cn("min-w-0", wide && "col-span-2")}>{children}</div>
+            {aside}
         </div>
     );
 }
@@ -41,7 +49,17 @@ export function MissingDot() {
     return <span role="img" title="Missing" aria-label="Missing" className="size-1.5 shrink-0 rounded-full bg-warning" />;
 }
 
-export function NumberInput({ id, value, scale = 1, min, max, optional = true, disabled, placeholder, unit, label, narrow, onCommit }: {
+/** A number and, inside the field, its unit. */
+function UnitField({ unit, className, ...props }: ComponentProps<typeof Input> & { unit?: string }) {
+    return (
+        <div className="relative min-w-0 flex-1">
+            <Input type="number" step="any" className={cn("h-7 px-2 text-xs tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none", className)} style={unit ? { paddingRight: `${unit.length / 2 + 1}rem` } : undefined} {...props} />
+            {unit && <span className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-xs text-muted-foreground">{unit}</span>}
+        </div>
+    );
+}
+
+export function NumberInput({ id, value, scale = 1, min, max, optional = true, disabled, placeholder, unit, label, onCommit }: {
     id?: string;
     value?: number;
     /** Shown value = stored value × scale. */
@@ -54,34 +72,28 @@ export function NumberInput({ id, value, scale = 1, min, max, optional = true, d
     placeholder?: string;
     unit?: string;
     label?: string;
-    /** One of several side by side: no room for the step arrows. */
-    narrow?: boolean;
     onCommit: (value: number | undefined) => void;
 }) {
     const shown = value === undefined ? "" : String(+(value * scale).toPrecision(6));
     return (
-        <div className="flex min-w-0 flex-1 items-center gap-1">
-            <Input id={id} key={shown} type="number" step="any" min={min} max={max} aria-label={label} disabled={disabled} placeholder={placeholder}
-                className={cn("h-7 min-w-0 flex-1 text-right text-xs tabular-nums", narrow && "px-1.5 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none")} defaultValue={shown}
-                onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
-                onBlur={(event) => {
-                    const input = event.currentTarget;
-                    const text = input.value.trim();
-                    if (text === shown) return;
-                    if (text === "") {
-                        if (optional) onCommit(undefined);
-                        else input.value = shown;
-                        return;
-                    }
-                    if (!input.checkValidity()) { input.reportValidity(); return; }
-                    onCommit(Number(text) / scale);
-                }} />
-            {unit !== undefined && <span className="w-9 shrink-0 text-xs text-muted-foreground">{unit}</span>}
-        </div>
+        <UnitField id={id} key={shown} unit={unit} min={min} max={max} aria-label={label} disabled={disabled} placeholder={placeholder} defaultValue={shown}
+            onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
+            onBlur={(event) => {
+                const input = event.currentTarget;
+                const text = input.value.trim();
+                if (text === shown) return;
+                if (text === "") {
+                    if (optional) onCommit(undefined);
+                    else input.value = shown;
+                    return;
+                }
+                if (!input.checkValidity()) { input.reportValidity(); return; }
+                onCommit(Number(text) / scale);
+            }} />
     );
 }
 
-/** A number of a form with its own Save button: reports every keystroke. */
+/** A number of a form with its own button: reports every keystroke. */
 export function DraftNumber({ value, scale = 1, unit, label, disabled, placeholder = "Not set", onChange }: {
     value?: number;
     scale?: number;
@@ -93,15 +105,34 @@ export function DraftNumber({ value, scale = 1, unit, label, disabled, placehold
 }) {
     const [text, setText] = useState(value === undefined ? "" : String(+(value * scale).toPrecision(6)));
     return (
-        <div className="flex min-w-0 flex-1 items-center gap-1">
-            <Input type="number" step="any" aria-label={label} className="h-7 min-w-0 flex-1 text-right text-xs tabular-nums" value={text} disabled={disabled} placeholder={placeholder}
-                onChange={(event) => {
-                    setText(event.target.value);
-                    const next = Number(event.target.value);
-                    onChange(event.target.value.trim() === "" || !Number.isFinite(next) ? undefined : next / scale);
-                }} />
-            {unit !== undefined && <span className="w-9 shrink-0 text-xs text-muted-foreground">{unit}</span>}
-        </div>
+        <UnitField unit={unit} aria-label={label} value={text} disabled={disabled} placeholder={placeholder}
+            onChange={(event) => {
+                setText(event.target.value);
+                const next = Number(event.target.value);
+                onChange(event.target.value.trim() === "" || !Number.isFinite(next) ? undefined : next / scale);
+            }} />
+    );
+}
+
+/** Text of a form with its own button. */
+export function DraftText({ label, value, disabled, placeholder, mono, onChange }: { label: string; value: string; disabled?: boolean; placeholder?: string; mono?: boolean; onChange: (text: string) => void }) {
+    return <Input className={cn("h-7 px-2 text-xs", mono && "font-mono")} aria-label={label} value={value} disabled={disabled} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} />;
+}
+
+/** Text that is saved when the field is left. */
+export function TextInput({ label, value, disabled, placeholder = "Not set", mono, onCommit }: {
+    label: string;
+    value: string;
+    disabled: boolean;
+    placeholder?: string;
+    /** For references and pins. */
+    mono?: boolean;
+    onCommit: (text: string) => void;
+}) {
+    return (
+        <Input key={value} className={cn("h-7 px-2 text-xs", mono && "font-mono")} aria-label={label} defaultValue={value} disabled={disabled} placeholder={placeholder}
+            onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
+            onBlur={(event) => { const text = event.target.value.trim(); if (text !== value) onCommit(text); }} />
     );
 }
 
@@ -116,7 +147,7 @@ export function Choice<T extends string>({ id, label, value, options, disabled, 
 }) {
     return (
         <Select value={value ?? ""} onValueChange={(next) => onChange(next as T)} disabled={disabled}>
-            <SelectTrigger id={id} size="sm" aria-label={label} className="h-7 w-full min-w-0 text-xs"><SelectValue placeholder={placeholder ?? "Pick one"} /></SelectTrigger>
+            <SelectTrigger id={id} size="sm" aria-label={label} className="w-full min-w-0 pl-2 text-xs data-[size=sm]:h-7 *:data-[slot=select-value]:!block *:data-[slot=select-value]:truncate"><SelectValue placeholder={placeholder ?? "Pick one"} /></SelectTrigger>
             <SelectContent>
                 {options.map(([key, text]) => <SelectItem key={key} value={key} className="text-xs">{text}</SelectItem>)}
             </SelectContent>
@@ -153,22 +184,18 @@ export function FactNumber({ label, keys, unit, scale, min, max, optional = true
     const { value, mixed } = useShared(keys);
     const number = typeof value === "number" && !unset ? value : undefined;
     return (
-        <Row label={label} htmlFor={id} facts={keys} missing={keys.some((key) => missing.has(key))}>
-            <div className="flex items-center gap-1">
-                <NumberInput id={id} value={number} scale={scale} min={min} max={max} optional={optional} disabled={!canEdit} unit={unit}
-                    placeholder={mixed ? "Mixed" : placeholder ?? "Not set"}
-                    onCommit={onCommit ?? ((next) => onSetup((setup) => withFacts(setup, keys, next)))} />
-                <SourceTag keys={keys} shown={number !== undefined} />
-            </div>
+        <Row label={label} htmlFor={id} facts={keys} missing={keys.some((key) => missing.has(key))} aside={number !== undefined && <SourceTag keys={keys} />}>
+            <NumberInput id={id} value={number} scale={scale} min={min} max={max} optional={optional} disabled={!canEdit} unit={unit}
+                placeholder={mixed ? "Mixed" : placeholder ?? "Not set"}
+                onCommit={onCommit ?? ((next) => onSetup((setup) => withFacts(setup, keys, next)))} />
         </Row>
     );
 }
 
 /** Where a value came from, and the way to change that. */
-export function SourceTag({ keys, shown = true }: { keys: string[]; shown?: boolean }) {
+export function SourceTag({ keys }: { keys: string[] }) {
     const { setup, canEdit, onSetup } = useFacts();
     const provenance: Provenance | undefined = setup.provenance?.[keys[0]];
-    if (!shown) return <span className="w-16 shrink-0" />;
     const label = provenance ? FACT_SOURCES[provenance.source] : "No source";
     const look = cn("w-16 shrink-0 truncate px-1 text-left text-[11px]", provenance?.source === "assumed" ? "text-warning" : "text-muted-foreground");
     if (!canEdit) return <span className={look} title={provenance?.note}>{label}</span>;
@@ -198,10 +225,10 @@ export function SourceTag({ keys, shown = true }: { keys: string[]; shown?: bool
     );
 }
 
-export function FactSection({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+export function FactSection({ title, fact, aside, children }: { title: string; /** The key the whole section answers. */ fact?: string; aside?: ReactNode; children: ReactNode }) {
     return (
-        <section className="space-y-2 border-t pt-3 first:border-t-0 first:pt-0">
-            <div className="flex min-h-5 items-center gap-2">
+        <section className="space-y-2 border-t pt-3 first:border-t-0 first:pt-0" data-fact={fact}>
+            <div className="flex h-6 items-center gap-2">
                 <h3 className="flex-1 text-xs font-semibold">{title}</h3>
                 {aside}
             </div>
@@ -210,10 +237,48 @@ export function FactSection({ title, aside, children }: { title: string; aside?:
     );
 }
 
-/** Fields most people never need; opens by itself when one of them is asked for. `facts` are key prefixes. */
-export function MoreFacts({ title = "More", facts, children }: { title?: ReactNode; facts: string[]; children: ReactNode }) {
-    const { focus, missing } = useFacts();
-    const holds = (key: string) => facts.some((prefix) => key.startsWith(prefix));
+/** A section holding a list the user adds to. `form` is what adds one. */
+export function ListSection({ title, noun, fact, empty, form, children }: {
+    title: string;
+    noun: string;
+    fact?: string;
+    empty: boolean;
+    form: (close: () => void) => ReactNode;
+    children: ReactNode;
+}) {
+    const { canEdit, missing } = useFacts();
+    const [adding, setAdding] = useState(false);
+    return (
+        <FactSection title={title} fact={fact} aside={(
+            <>
+                {fact && missing.has(fact) && <MissingDot />}
+                {canEdit && !adding && <Button variant="ghost" size="xs" className="-mr-2" onClick={() => setAdding(true)}><Plus aria-hidden /> Add {noun}</Button>}
+            </>
+        )}>
+            {!empty ? children : !adding && <p className="text-xs text-muted-foreground">No {noun}s yet</p>}
+            {adding && form(() => setAdding(false))}
+        </FactSection>
+    );
+}
+
+export const FACT_LIST = "divide-y overflow-hidden rounded-md border";
+
+/** The form that adds one of a list. */
+export function AddForm({ noun, complete, onAdd, onClose, children }: { noun: string; complete: boolean; onAdd: () => void; onClose: () => void; children: ReactNode }) {
+    return (
+        <form className="space-y-2 rounded-md border p-2" onSubmit={(event) => { event.preventDefault(); if (complete) onAdd(); }}>
+            {children}
+            <div className="flex gap-2">
+                <Button type="submit" size="xs" disabled={!complete}>Add {noun}</Button>
+                <Button type="button" variant="ghost" size="xs" onClick={onClose}>Cancel</Button>
+            </div>
+        </form>
+    );
+}
+
+/** Open once the user is sent to one of the facts inside; `holds` tells which are. */
+function useOpenFor(holds: (key: string) => boolean): [boolean, (open: boolean) => void] {
+    const { focus } = useFacts();
     const wanted = focus && holds(focus.key) ? focus.seq : null;
     const [open, setOpen] = useState(wanted !== null);
     const [seen, setSeen] = useState(wanted);
@@ -221,10 +286,49 @@ export function MoreFacts({ title = "More", facts, children }: { title?: ReactNo
         setSeen(wanted);
         setOpen(true);
     }
+    return [open, setOpen];
+}
+
+const none = () => false;
+
+/** One of a list: a line that says what it is, and its fields under it. */
+export function FactItem({ name, detail, summary, title, holds = none, children }: {
+    name: string;
+    detail?: ReactNode;
+    summary: string;
+    title?: string;
+    holds?: (key: string) => boolean;
+    children: ReactNode;
+}) {
+    const { missing } = useFacts();
+    const [open, setOpen] = useOpenFor(holds);
+    return (
+        <li>
+            <Collapsible open={open} onOpenChange={setOpen}>
+                <CollapsibleTrigger asChild>
+                    <button type="button" className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs hover:bg-muted" title={title}>
+                        <ChevronRight className={cn("size-3 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} aria-hidden />
+                        <span className="max-w-[60%] shrink-0 truncate font-medium">{name}</span>
+                        {detail !== undefined && <span className="shrink-0 tabular-nums text-muted-foreground">{detail}</span>}
+                        <span className="min-w-0 flex-1 truncate text-right tabular-nums text-muted-foreground">{summary}</span>
+                        {[...missing].some(holds) && <MissingDot />}
+                    </button>
+                </CollapsibleTrigger>
+                <CollapsibleContent className="space-y-2 border-t bg-muted/30 p-2">{children}</CollapsibleContent>
+            </Collapsible>
+        </li>
+    );
+}
+
+/** Fields most people never need; opens by itself when one of them is asked for. `facts` are key prefixes. */
+export function MoreFacts({ title = "More", facts, children }: { title?: ReactNode; facts: string[]; children: ReactNode }) {
+    const { missing } = useFacts();
+    const holds = (key: string) => facts.some((prefix) => key.startsWith(prefix));
+    const [open, setOpen] = useOpenFor(holds);
     return (
         <Collapsible open={open} onOpenChange={setOpen}>
             <CollapsibleTrigger asChild>
-                <Button variant="ghost" size="xs" className="-ml-2 max-w-full justify-start font-normal text-muted-foreground">
+                <Button variant="ghost" size="xs" className="-ml-2 max-w-full justify-start font-normal text-muted-foreground aria-expanded:bg-transparent">
                     <ChevronRight className={cn("size-3 shrink-0 transition-transform", open && "rotate-90")} aria-hidden />
                     {title}
                     {!open && [...missing].some(holds) && <MissingDot />}

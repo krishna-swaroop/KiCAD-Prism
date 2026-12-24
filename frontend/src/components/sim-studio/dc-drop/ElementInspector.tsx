@@ -3,6 +3,7 @@ import { Trash2, X } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 
 import { RegulatorEditor } from "../pi/regulator-editor";
@@ -13,7 +14,7 @@ import type { PiAcAnalysis, SimSetup } from "../types";
 import { BOARD_ID, type BoardIndex, netLeaf } from "./board-index";
 import { partItems, pickItems, type Candidates, type PickItem } from "./candidates";
 import { useFactJump, useFacts } from "./fact-context";
-import { FactNumber, FactSection, MissingDot, MoreFacts, NumberInput, Row } from "./fact-fields";
+import { Choice, FactNumber, FactSection, MissingDot, MoreFacts, NumberInput, Row } from "./fact-fields";
 import { CurrentRating, HeatFields, StepFields } from "./part-facts";
 import { filterItems, PickList, useListKeys } from "./pick-list";
 import { ModelSource, RailCapacitors } from "./rail-capacitors";
@@ -93,13 +94,10 @@ export function ElementInspector({ element, setup, board, candidates, canEdit, o
                     <>
                         <RailField label="Input rail" value={element.input_rail} rails={rails} disabled={!canEdit} onCommit={(input_rail) => onPatch({ input_rail })} />
                         <RailField label="Output rail" value={element.output_rail} rails={rails} disabled={!canEdit} onCommit={(output_rail) => onPatch({ output_rail })} />
-                        <Row label="Type">
-                            <select aria-label="Type" className="h-7 w-full rounded-md border bg-background px-2 text-xs" disabled={!canEdit}
-                                value={element.values.converter_kind ?? "switching"}
-                                onChange={(event) => onPatch({ values: { converter_kind: event.target.value as "switching" | "linear" } })}>
-                                <option value="switching">Switching (efficiency)</option>
-                                <option value="linear">Linear (passes its current)</option>
-                            </select>
+                        <Row label="Type" wide>
+                            <Choice<"switching" | "linear"> label="Type" value={element.values.converter_kind ?? "switching"} disabled={!canEdit}
+                                options={[["switching", "Switching (efficiency)"], ["linear", "Linear (passes its current)"]]}
+                                onChange={(converter_kind) => onPatch({ values: { converter_kind } })} />
                         </Row>
                     </>
                 )}
@@ -135,7 +133,7 @@ export function ElementInspector({ element, setup, board, candidates, canEdit, o
 function PendingValues({ element, canEdit, onPatch }: { element: TreeElement; canEdit: boolean; onPatch: (patch: ElementPatch) => void }) {
     const { values, kind } = element;
     const field = (label: string, name: "voltage_v" | "current_a" | "efficiency", unit: string, scale = 1) => (
-        <Row label={label}>
+        <Row label={label} wide>
             <NumberInput label={label} value={values[name]} scale={scale} min={0} max={name === "efficiency" ? 100 : undefined} optional={false} unit={unit} disabled={!canEdit}
                 onCommit={(value) => onPatch({ values: { [name]: value } })} />
         </Row>
@@ -161,7 +159,7 @@ function RailFacts({ element, onPatch, onSolved }: { element: TreeElement; onPat
                     <FactNumber label="Highest voltage" keys={[key("limits/max_v")]} unit="V" min={0} />
                 </MoreFacts>
                 <label className="flex items-center gap-2 text-xs" data-fact={solve}>
-                    <input type="checkbox" checked={element.solved ?? false} disabled={!canEdit} onChange={(event) => onSolved(event.target.checked)} />
+                    <Checkbox checked={element.solved ?? false} disabled={!canEdit} onCheckedChange={(value) => onSolved(value === true)} />
                     Solve this rail
                     {missing.has(solve) && <MissingDot />}
                 </label>
@@ -199,9 +197,11 @@ function LoadFacts({ element }: { element: TreeElement }) {
             </FactSection>
             {component && <HeatFields component={component} computed={load.current_a > 0 && volts ? String(+(volts * load.current_a).toPrecision(3)) : "Not set"} />}
             {analysis && (
-                <MoreFacts title="Own impedance target" facts={[]}>
-                    <TargetEditor key={JSON.stringify(target)} analysis={analysis} loadId={load.id} target={target} canEdit={canEdit} onSetup={onSetup} />
-                </MoreFacts>
+                <FactSection title="Impedance">
+                    <MoreFacts title="Own target" facts={[]}>
+                        <TargetEditor key={JSON.stringify(target)} analysis={analysis} loadId={load.id} target={target} canEdit={canEdit} onSetup={onSetup} />
+                    </MoreFacts>
+                </FactSection>
             )}
         </>
     );
@@ -243,13 +243,11 @@ function OutputImpedance({ component }: { component: string }) {
     const item = setup.components[component];
     const key = `components/${component}/model`;
     return (
-        <div data-fact={key}>
-            <FactSection title="Output impedance" aside={missing.has(key) && <MissingDot />}>
-                <ModelSource source={item?.source} hasModel={!!item?.model} onChange={(source) => onSetup((current) => withModelSource(current, [component], source))} />
-                <RegulatorEditor key={JSON.stringify(item?.model?.ac)} part={component.slice(component.indexOf(":") + 1)} ac={item?.model?.ac} boardId={BOARD_ID}
-                    canEdit={canEdit} onSave={onSetup} />
-            </FactSection>
-        </div>
+        <FactSection title="Output impedance" fact={key} aside={missing.has(key) && <MissingDot />}>
+            <ModelSource source={item?.source} hasModel={!!item?.model} onChange={(source) => onSetup((current) => withModelSource(current, [component], source))} />
+            <RegulatorEditor key={JSON.stringify(item?.model?.ac)} part={component.slice(component.indexOf(":") + 1)} ac={item?.model?.ac} boardId={BOARD_ID}
+                canEdit={canEdit} onSave={onSetup} />
+        </FactSection>
     );
 }
 
@@ -285,10 +283,10 @@ function PickField({ label, value, items, disabled, onText, onPick }: {
     };
     const keys = useListKeys(shown.length, (index) => pick(shown[index]), () => { setOpen(false); setText(value ?? ""); });
     return (
-        <Row label={label} htmlFor={id}>
+        <Row label={label} htmlFor={id} wide>
             <div className="relative">
                 <Input id={id} role="combobox" aria-expanded={open} aria-controls={`${id}-list`} aria-autocomplete="list"
-                    className="h-7 font-mono text-xs" value={text} disabled={disabled} autoComplete="off"
+                    className="h-7 px-2 font-mono text-xs" value={text} disabled={disabled} autoComplete="off"
                     placeholder={`Pick a ${label.toLowerCase()}`}
                     onFocus={() => setOpen(true)}
                     onChange={(event) => { setText(event.target.value); setOpen(true); }}
@@ -316,12 +314,8 @@ function RailField({ label, value, rails, disabled, onCommit }: {
 }) {
     const id = useId();
     return (
-        <Row label={label} htmlFor={id}>
-            <select id={id} className="h-7 w-full rounded-md border bg-background px-2 text-xs" disabled={disabled}
-                value={value ?? ""} onChange={(event) => event.target.value && onCommit(event.target.value)}>
-                <option value="">Not connected</option>
-                {rails.map((rail) => <option key={rail.id} value={rail.id}>{rail.label}</option>)}
-            </select>
+        <Row label={label} htmlFor={id} wide>
+            <Choice id={id} label={label} value={value || undefined} options={rails.map((rail): [string, string] => [rail.id, rail.label])} disabled={disabled} placeholder="Not connected" onChange={onCommit} />
         </Row>
     );
 }

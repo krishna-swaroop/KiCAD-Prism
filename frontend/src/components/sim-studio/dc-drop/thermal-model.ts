@@ -1,4 +1,4 @@
-import type { BoardAxis, Convection, FaceBoundary, SimSetup, ThermalEnvironment, ThermalMount } from "../types";
+import type { BoardAxis, Convection, FaceBoundary, SimSetup, ThermalEnvironment, ThermalModel, ThermalMount } from "../types";
 
 import { BOARD_ID, type BoardIndex } from "./board-index";
 import { putProvenance } from "./tree-facts";
@@ -9,7 +9,7 @@ import { putProvenance } from "./tree-facts";
 export type Cooling = "none" | "flat" | "upright" | "forced" | "fixed";
 
 export const COOLINGS: Record<Cooling, string> = {
-    none: "No airflow", flat: "Still air, board flat", upright: "Still air, board upright", forced: "Fan", fixed: "Known coefficient",
+    none: "No airflow", flat: "Still air, flat", upright: "Still air, upright", forced: "Fan", fixed: "Known coefficient",
 };
 
 export const AXES: BoardAxis[] = ["+x", "-x", "+y", "-y"];
@@ -107,4 +107,27 @@ export function padRefs(reference: string, text: string, board: BoardIndex | nul
         if (!known.has(pin)) throw new Error(`${reference} has no pad ${pin}.`);
         return `${BOARD_ID}:${reference}.${pin}`;
     });
+}
+
+/** A part's thermal model as it is typed in; the fields of both kinds, so that switching loses nothing. */
+export interface PartModelDraft {
+    kind: ThermalModel["kind"];
+    jc?: number;
+    jb?: number;
+    sa?: number;
+    groups: { pads: string; theta?: number }[];
+}
+
+export function partModelDraft(model: ThermalModel | undefined): PartModelDraft {
+    if (!model) return { kind: "two-resistor", groups: [] };
+    const jc = model.theta_jc_k_per_w;
+    if (model.kind === "two-resistor") return { kind: model.kind, jc, jb: model.theta_jb_k_per_w, sa: model.theta_sa_k_per_w, groups: [] };
+    return { kind: model.kind, jc, groups: model.groups.map((group) => ({ pads: group.pads.map((pad) => pad.slice(pad.lastIndexOf(".") + 1)).join(", "), theta: group.theta_k_per_w })) };
+}
+
+/** The draft as a contract value, or null while something it needs is not given. Throws when a pad is not the part's. */
+export function partModelOf({ kind, jc, jb, sa, groups }: PartModelDraft, reference: string, board: BoardIndex | null): ThermalModel | null {
+    if (kind === "two-resistor") return jc && jb ? { kind, theta_jc_k_per_w: jc, theta_jb_k_per_w: jb, ...(sa ? { theta_sa_k_per_w: sa } : {}) } : null;
+    if (!groups.length || !groups.every((group) => group.pads.trim() && group.theta)) return null;
+    return { kind, groups: groups.map((group) => ({ pads: padRefs(reference, group.pads, board), theta_k_per_w: group.theta! })), ...(jc ? { theta_jc_k_per_w: jc } : {}) };
 }

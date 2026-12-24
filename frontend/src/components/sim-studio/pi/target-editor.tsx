@@ -1,9 +1,8 @@
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 
+import { DraftNumber, Row } from "../dc-drop/fact-fields";
 import type { ImpedanceTarget, PiAcAnalysis, SimSetup } from "../types";
 
 /** A load's own target, in place of the one the tree gives: impedance and, optionally, a band. */
@@ -15,17 +14,14 @@ export function TargetEditor({ analysis, loadId, target, canEdit, onSetup }: {
     onSetup: (change: (setup: SimSetup) => SimSetup) => void;
 }) {
     const flat = target?.kind === "flat" ? target : null;
-    const [milliohm, setMilliohm] = useState(flat ? String(flat.z_ohm * 1e3) : "");
-    const [topMhz, setTopMhz] = useState(flat?.band ? String(flat.band.f_max_hz / 1e6) : "");
-    const [fromMhz, setFromMhz] = useState(flat?.band ? String(flat.band.f_min_hz / 1e6) : "");
+    const [ohm, setOhm] = useState(flat?.z_ohm);
+    const [from, setFrom] = useState(flat?.band?.f_min_hz);
+    const [top, setTop] = useState(flat?.band?.f_max_hz);
     const save = () => onSetup((setup) => {
-        const z = Number(milliohm) / 1e3;
         const sweep = analysis.settings ?? {};
-        const top = topMhz ? Number(topMhz) * 1e6 : ((sweep.f_max_hz as number | undefined) ?? 2e9);
-        const from = fromMhz ? Number(fromMhz) * 1e6 : ((sweep.f_min_hz as number | undefined) ?? 3e4);
         const id = target?.id ?? `${loadId}-z`.slice(0, 80);
-        const next: ImpedanceTarget = { id, port: loadId, kind: "flat", z_ohm: z,
-            ...(topMhz || fromMhz ? { band: { f_min_hz: from, f_max_hz: top } } : {}) };
+        const next: ImpedanceTarget = { id, port: loadId, kind: "flat", z_ohm: ohm!,
+            ...(top || from ? { band: { f_min_hz: from ?? (sweep.f_min_hz as number | undefined) ?? 3e4, f_max_hz: top ?? (sweep.f_max_hz as number | undefined) ?? 2e9 } } : {}) };
         return {
             ...setup,
             targets: [...(setup.targets ?? []).filter((item) => item.id !== id), next],
@@ -44,25 +40,13 @@ export function TargetEditor({ analysis, loadId, target, canEdit, onSetup }: {
             })),
         };
     });
-    const valid = Number(milliohm) > 0 && (!topMhz || Number(topMhz) > 0) && (!fromMhz || Number(fromMhz) > 0)
-        && (!topMhz || !fromMhz || Number(fromMhz) < Number(topMhz));
+    const positive = (value: number | undefined) => value === undefined || value > 0;
+    const valid = !!ohm && ohm > 0 && positive(from) && positive(top) && (!from || !top || from < top);
     return (
-        <form className="space-y-3 text-xs" onSubmit={(event) => { event.preventDefault(); if (valid) save(); }}>
-            <Label className="flex items-center justify-between gap-2 font-normal">
-                Impedance, mΩ
-                <Input className="h-7 w-24 text-right text-xs" inputMode="decimal" value={milliohm} disabled={!canEdit}
-                    onChange={(event) => setMilliohm(event.target.value)} />
-            </Label>
-            <Label className="flex items-center justify-between gap-2 font-normal">
-                From, MHz
-                <Input className="h-7 w-24 text-right text-xs" inputMode="decimal" value={fromMhz} disabled={!canEdit}
-                    placeholder="all" onChange={(event) => setFromMhz(event.target.value)} />
-            </Label>
-            <Label className="flex items-center justify-between gap-2 font-normal">
-                Up to, MHz
-                <Input className="h-7 w-24 text-right text-xs" inputMode="decimal" value={topMhz} disabled={!canEdit}
-                    placeholder="all" onChange={(event) => setTopMhz(event.target.value)} />
-            </Label>
+        <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); if (valid) save(); }}>
+            <Row label="Impedance"><DraftNumber label="Impedance" value={ohm} scale={1e3} unit="mΩ" disabled={!canEdit} onChange={setOhm} /></Row>
+            <Row label="From"><DraftNumber label="From" value={from} scale={1e-6} unit="MHz" disabled={!canEdit} placeholder="Lowest" onChange={setFrom} /></Row>
+            <Row label="Up to"><DraftNumber label="Up to" value={top} scale={1e-6} unit="MHz" disabled={!canEdit} placeholder="Highest" onChange={setTop} /></Row>
             <div className="flex gap-2">
                 <Button type="submit" size="xs" disabled={!canEdit || !valid}>Save</Button>
                 {target && <Button type="button" variant="ghost" size="xs" disabled={!canEdit} onClick={clear}>Use the tree's</Button>}

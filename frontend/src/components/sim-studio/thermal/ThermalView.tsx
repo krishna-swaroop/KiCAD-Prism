@@ -86,13 +86,18 @@ function BoardResult({ projectId, revision, commit, canMutate, visible, report, 
             id: part.component, reference: part.name, tone: part.verdict === "fail" ? "bad" : "plain", text: `${part.name} ${Math.round(part.junctionC ?? part.caseC ?? part.boardC ?? NaN) || ""}`.trim(),
             title: `${part.name}: ${celsius(part.junctionC ?? part.caseC ?? part.boardC)}`,
         })),
-        ...spots.map((spot, k): BoardMarker => ({ id: `spot-${k}`, at: spot, tone: "quiet", text: String(k + 1), title: `Hot spot ${k + 1}: ${celsius(spot.value)} on ${layerName(spot.slice_key)}` })),
+        // A spot under a part is already named by it.
+        ...spots.flatMap((spot, k): BoardMarker[] => (spot.refs?.some((ref) => parts.some((part) => part.component === ref)) ? [] : [
+            { id: `spot-${k}`, at: spot, tone: "quiet", text: String(k + 1), title: `Hot spot ${k + 1}: ${celsius(spot.value)} on ${layerName(spot.slice_key)}` },
+        ])),
     ], [parts, spots]);
     const pick = (id: string) => {
         setSelected(id);
         const part = parts.find((item) => item.component === id);
         if (part) viewer?.setSelection?.({ reference: part.name });
         const spot = id.startsWith("spot-") ? spots[Number(id.slice(5))] : undefined;
+        const under = spot?.refs?.find((ref) => parts.some((item) => item.component === ref));
+        if (under) viewer?.setSelection?.({ reference: under.split(":").pop()! });
         if (spot && map.phase === "ready" && map.layers.includes(layerName(spot.slice_key))) setLayer(layerName(spot.slice_key));
     };
     const show = (finding: ShownFinding) => {
@@ -146,16 +151,16 @@ function BoardResult({ projectId, revision, commit, canMutate, visible, report, 
                     <FindingList findings={findingsOf(summary, timed !== null)} onShow={show} onFact={onFact} factsOf={(finding) => factsBehind(report, "thermal", finding)} />
                 </section>
                 {!timed && focus && <HeatedBy summary={summary} component={focus.component} onSelect={pick} />}
-                {timed ? <Phases over={timed} /> : <HeatOut summary={summary} />}
+                {timed ? <Phases over={timed} /> : <HeatOut summary={summary} setup={frozen} />}
                 {spots.length > 0 && (
                     <section className="space-y-1">
                         <h3 className="font-semibold">Hot spots</h3>
-                        <ol>
+                        <ol className="-mx-2">
                             {spots.map((spot, k) => (
                                 <li key={`${spot.x_m}:${spot.y_m}:${spot.slice_key}`}>
                                     <button type="button" aria-pressed={selected === `spot-${k}`} onClick={() => pick(`spot-${k}`)}
                                         className={cn("flex w-full gap-2 rounded px-2 py-1 text-left tabular-nums hover:bg-muted", selected === `spot-${k}` && "bg-primary/5")}>
-                                        <span className="text-muted-foreground">{k + 1}</span><span>{layerName(spot.slice_key)}</span>
+                                        <span className="w-3.5 text-muted-foreground">{k + 1}</span><span>{layerName(spot.slice_key)}</span>
                                         <span className="truncate font-mono text-muted-foreground">{spot.refs?.map((ref) => ref.split(":").pop()).join(", ")}</span>
                                         <span className="ml-auto">{celsius(spot.value)}</span>
                                     </button>
@@ -193,7 +198,7 @@ function Phases({ over }: { over: NonNullable<ThermalSummary["over_time"]> }) {
                     <tr key={phase.phase} className="border-t"><td className="py-1">{phase.phase}</td><td className="text-right">{formatSpan(phase.end_s)}</td><td className="text-right">{watts(phase.heat_w)}</td><td className="text-right">{celsius(phase.board_c)}</td></tr>
                 ))}</tbody>
             </table>
-            {over.cycle_drift_k !== undefined && <p className="text-muted-foreground">Last cycle changed by {over.cycle_drift_k.toFixed(1)} K</p>}
+            {over.cycle_drift_k !== undefined && over.cycle_drift_k >= 0.05 && <p className="text-muted-foreground">Last cycle changed by {over.cycle_drift_k.toFixed(1)} K</p>}
         </section>
     );
 }
@@ -214,11 +219,13 @@ function PartTable({ parts, report, selected, onSelect, onFact }: {
 }) {
     const timed = parts.some((part) => part.atS !== undefined);
     return (
-        <table className="w-full text-xs tabular-nums">
+        <table className="w-full whitespace-nowrap text-xs tabular-nums">
             <thead className="sticky top-0 z-10 bg-background text-muted-foreground">
                 <tr>
                     {["Part", "Verdict"].map((name) => <th key={name} className="px-3 py-1.5 text-left font-medium">{name}</th>)}
                     {["Margin", "Junction / limit", "Case / limit", "Board under it", ...(timed ? ["Hottest at", "Over limit from"] : ["Power"])].map((name) => <th key={name} className="px-3 text-right font-medium">{name}</th>)}
+                    {/* Takes the room that is left, so the numbers stay beside their part. */}
+                    <th className="w-full" aria-hidden />
                 </tr>
             </thead>
             <tbody>
@@ -236,6 +243,7 @@ function PartTable({ parts, report, selected, onSelect, onFact }: {
                                 <td className="px-3 text-right">{part.overFromS === undefined ? "–" : <span className="text-destructive">{formatSpan(part.overFromS)}</span>}</td>
                             </>
                         ) : <td className="px-3 text-right">{part.powerW === undefined ? "–" : watts(part.powerW)}</td>}
+                        <td aria-hidden />
                     </tr>
                 ))}
             </tbody>

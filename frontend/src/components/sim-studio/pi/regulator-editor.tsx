@@ -1,45 +1,28 @@
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { StudioTabsList, StudioTabsTrigger } from "@/components/ui/studio-tabs";
-import { Tabs } from "@/components/ui/tabs";
 
+import { Choice, DraftNumber, Row } from "../dc-drop/fact-fields";
 import type { SimSetup } from "../types";
 
 import { regulatorComponent } from "./site-models";
 
 type Kind = "network" | "avp";
-type Field = { key: string; label: string; scale: number };
+type Values = Record<string, number | undefined>;
 
-/** Each form's fields: label and the factor from the entered unit to SI. */
-const FIELDS: Record<Kind, Field[]> = {
-    network: [
-        { key: "r0_ohm", label: "R0, mΩ", scale: 1e-3 },
-        { key: "l_out_h", label: "L out, nH", scale: 1e-9 },
-        { key: "r_flat_ohm", label: "R flat, mΩ", scale: 1e-3 },
-        { key: "l_skew_h", label: "L skew, nH", scale: 1e-9 },
-    ],
-    avp: [
-        { key: "f_loop_lo_hz", label: "Loop from, kHz", scale: 1e3 },
-        { key: "f_loop_hi_hz", label: "Loop to, kHz", scale: 1e3 },
-        { key: "r_droop_ohm", label: "R droop, mΩ", scale: 1e-3 },
-        { key: "l_out_h", label: "L out, nH", scale: 1e-9 },
-        { key: "l_skew_h", label: "L skew, nH", scale: 1e-9 },
-    ],
+const KINDS: [Kind, string][] = [["network", "R and L"], ["avp", "Voltage positioning"]];
+
+/** Each form's fields: key, label, unit and the shown value for one in SI. */
+const FIELDS: Record<Kind, [string, string, string, number][]> = {
+    network: [["r0_ohm", "R0", "mΩ", 1e3], ["l_out_h", "L out", "nH", 1e9], ["r_flat_ohm", "R flat", "mΩ", 1e3], ["l_skew_h", "L skew", "nH", 1e9]],
+    avp: [["f_loop_lo_hz", "Loop from", "kHz", 1e-3], ["f_loop_hi_hz", "Loop to", "kHz", 1e-3], ["r_droop_ohm", "R droop", "mΩ", 1e3], ["l_out_h", "L out", "nH", 1e9], ["l_skew_h", "L skew", "nH", 1e9]],
 };
 
-/** The values a model holds, in the form's units ("" where it has none). */
-function initial(ac: Record<string, unknown> | undefined): { kind: Kind; values: Record<string, string> } {
+/** The values a model holds. */
+function initial(ac: Record<string, unknown> | undefined): { kind: Kind; values: Values } {
     const kind: Kind = ac?.kind === "vrm-avp" ? "avp" : "network";
-    const source = ac?.kind === "vrm" ? ((ac.phases as Record<string, number>[] | undefined)?.[0] ?? {}) : (ac ?? {});
-    const values: Record<string, string> = {};
-    for (const field of FIELDS[kind]) {
-        const v = (source as Record<string, unknown>)[field.key];
-        values[field.key] = typeof v === "number" ? String(Number((v / field.scale).toPrecision(6))) : "";
-    }
-    return { kind, values };
+    const source: Record<string, unknown> = ac?.kind === "vrm" ? ((ac.phases as Record<string, number>[] | undefined)?.[0] ?? {}) : (ac ?? {});
+    return { kind, values: Object.fromEntries(FIELDS[kind].map(([key]) => [key, typeof source[key] === "number" ? source[key] : undefined])) };
 }
 
 /**
@@ -56,11 +39,11 @@ export function RegulatorEditor({ part, ac, boardId, canEdit, onSave }: {
 }) {
     const start = initial(ac);
     const [kind, setKind] = useState<Kind>(start.kind);
-    const [values, setValues] = useState<Record<string, string>>(start.values);
+    const [values, setValues] = useState(start.values);
     const fields = FIELDS[kind];
-    const numbers = Object.fromEntries(fields.map((f) => [f.key, Number(values[f.key]) * f.scale]));
-    const valid = fields.every((f) => values[f.key] !== "" && Number(values[f.key]) >= 0)
-        && (kind === "network" || (numbers.f_loop_lo_hz > 0 && numbers.f_loop_lo_hz < numbers.f_loop_hi_hz));
+    const numbers = Object.fromEntries(fields.map(([key]) => [key, values[key]]));
+    const valid = fields.every(([key]) => values[key] !== undefined && values[key] >= 0)
+        && (kind === "network" || (values.f_loop_lo_hz! > 0 && values.f_loop_lo_hz! < values.f_loop_hi_hz!));
     const ref = `${boardId}:${part}`;
     const save = () => onSave((setup) => ({
         ...setup,
@@ -78,20 +61,12 @@ export function RegulatorEditor({ part, ac, boardId, canEdit, onSave }: {
     });
     return (
         <form className="space-y-2 rounded-md border bg-background p-2" onSubmit={(event) => { event.preventDefault(); if (valid) save(); }}>
-            <Tabs value={kind} onValueChange={(v) => setKind(v as Kind)}>
-                <StudioTabsList>
-                    <StudioTabsTrigger value="network" disabled={!canEdit}>Network</StudioTabsTrigger>
-                    <StudioTabsTrigger value="avp" disabled={!canEdit}>AVP</StudioTabsTrigger>
-                </StudioTabsList>
-            </Tabs>
-            <div className="grid grid-cols-2 gap-x-3 gap-y-2">
-                {fields.map((field) => (
-                    <Label key={`${kind}:${field.key}`} className="flex-col items-start gap-1 text-xs font-normal">{field.label}
-                        <Input className="h-7 text-xs" inputMode="decimal" value={values[field.key] ?? ""} disabled={!canEdit}
-                            onChange={(e) => setValues((current) => ({ ...current, [field.key]: e.target.value }))} />
-                    </Label>
-                ))}
-            </div>
+            <Row label="Model" wide><Choice label="Model" value={kind} options={KINDS} disabled={!canEdit} onChange={setKind} /></Row>
+            {fields.map(([key, label, unit, scale]) => (
+                <Row key={`${kind}:${key}`} label={label} wide>
+                    <DraftNumber label={label} value={values[key]} scale={scale} unit={unit} disabled={!canEdit} onChange={(value) => setValues((current) => ({ ...current, [key]: value }))} />
+                </Row>
+            ))}
             <div className="flex gap-2">
                 <Button type="submit" size="xs" disabled={!canEdit || !valid}>Save</Button>
                 {ac && <Button type="button" variant="ghost" size="xs" disabled={!canEdit} onClick={() => clear()}>Remove model</Button>}

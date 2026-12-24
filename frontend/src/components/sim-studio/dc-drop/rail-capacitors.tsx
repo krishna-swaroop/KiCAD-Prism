@@ -1,9 +1,7 @@
 import { useState } from "react";
-import { ChevronRight, Plus, X } from "lucide-react";
+import { Plus, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { cn } from "@/lib/utils";
 
 import { ModelEditor } from "../pi/model-editor";
 import { modelLabel, withDerating, withModel, withModelSource, type Derating } from "../pi/site-models";
@@ -11,7 +9,7 @@ import type { ComponentAssignment } from "../types";
 
 import { BOARD_ID, type CapacitorGroup } from "./board-index";
 import { useFacts } from "./fact-context";
-import { Choice, DraftNumber, FactNumber, MissingDot, MoreFacts, Row } from "./fact-fields";
+import { Choice, DraftNumber, FACT_LIST, FactItem, FactNumber, MoreFacts, Row } from "./fact-fields";
 
 const ALL = "all";
 const FIELDS = ["max_voltage_v", "max_ripple_current_a"] as const;
@@ -23,42 +21,22 @@ export function RailCapacitors({ net }: { net: string }) {
     const groups = board?.capacitorsOn(net) ?? [];
     if (!groups.length) return <p className="text-xs text-muted-foreground">No capacitors to ground</p>;
     return (
-        <ul className="divide-y rounded-md border">
-            {groups.map((group) => <CapacitorRow key={`${group.value}:${group.footprint}`} group={group} />)}
+        <ul className={FACT_LIST}>
+            {groups.map((group) => <CapacitorItem key={`${group.value}:${group.footprint}`} group={group} />)}
         </ul>
     );
 }
 
-function CapacitorRow({ group }: { group: CapacitorGroup }) {
-    const { setup, focus, missing } = useFacts();
+function CapacitorItem({ group }: { group: CapacitorGroup }) {
+    const { setup } = useFacts();
     const refs = group.parts.map((part) => `${BOARD_ID}:${part}`);
     const keys = new Set(refs.flatMap(keysOf));
-    const holds = (key: string) => keys.has(key);
-    const wanted = focus && holds(focus.key) ? focus.seq : null;
-    const [open, setOpen] = useState(wanted !== null);
-    const [seen, setSeen] = useState(wanted);
-    if (wanted !== null && wanted !== seen) {
-        setSeen(wanted);
-        setOpen(true);
-    }
     const labels = new Set(refs.map((ref) => stateOf(setup.components[ref])));
     return (
-        <li>
-            <Collapsible open={open} onOpenChange={setOpen}>
-                <CollapsibleTrigger asChild>
-                    <button type="button" className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs hover:bg-muted" title={group.parts.join(", ")}>
-                        <ChevronRight className={cn("size-3 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} aria-hidden />
-                        <span className="shrink-0 font-medium">{group.value || "No value"}</span>
-                        <span className="shrink-0 tabular-nums text-muted-foreground">{group.parts.length > 1 ? `×${group.parts.length}` : group.parts[0]}</span>
-                        <span className="min-w-0 flex-1 truncate text-right text-muted-foreground">{labels.size > 1 ? "Mixed" : [...labels][0]}</span>
-                        {[...missing].some(holds) && <MissingDot />}
-                    </button>
-                </CollapsibleTrigger>
-                <CollapsibleContent className="space-y-2 border-t bg-muted/30 p-2">
-                    <CapacitorFields group={group} refs={refs} />
-                </CollapsibleContent>
-            </Collapsible>
-        </li>
+        <FactItem name={group.value || "No value"} detail={group.parts.length > 1 ? `×${group.parts.length}` : group.parts[0]} summary={labels.size > 1 ? "Mixed" : [...labels][0]}
+            title={group.parts.join(", ")} holds={(key) => keys.has(key)}>
+            <CapacitorFields group={group} refs={refs} />
+        </FactItem>
     );
 }
 

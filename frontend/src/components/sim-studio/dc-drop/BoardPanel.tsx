@@ -1,10 +1,7 @@
 import { useState } from "react";
-import { ChevronRight, Plus, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
 
 import { ModelEditor } from "../pi/model-editor";
 import { modelLabel } from "../pi/site-models";
@@ -12,7 +9,7 @@ import type { FaceBoundary, LibraryPart, SimSetup, ThermalEnvironment } from "..
 
 import { Heatsinks, Mounts } from "./contacts";
 import { useFacts } from "./fact-context";
-import { Choice, DraftNumber, FactNumber, FactSection, MissingDot, MoreFacts, NumberInput, Row, SourceTag } from "./fact-fields";
+import { Choice, DraftNumber, DraftText, FACT_LIST, FactItem, FactNumber, FactSection, ListSection, MissingDot, MoreFacts, NumberInput, Row, SourceTag, TextInput } from "./fact-fields";
 import { PhasesSection } from "./phases";
 import { slug } from "./power-tree-model";
 import { AXES, convectionOf, COOLINGS, draftOf, newEnvironment, putEnvironment, withEnvironment, type Cooling, type CoolingDraft } from "./thermal-model";
@@ -20,14 +17,17 @@ import { withoutFacts } from "./tree-facts";
 
 /** What belongs to the whole board: its limits, the capacitors a proposal may use, and how it loses heat. */
 export function BoardPanel() {
+    const environment = useFacts().setup.thermal_environment;
     return (
-        <div className="space-y-4 p-4">
+        <div className="space-y-3 p-3">
             <FactSection title="Limits">
                 <FactNumber label="Current density" keys={["limits/current_density_a_per_mm2"]} unit="A/mm²" min={0} />
                 <FactNumber label="Via current" keys={["limits/via_current_a"]} unit="A" min={0} />
                 <FactNumber label="Board temperature" keys={["limits/board_c"]} unit="°C" />
             </FactSection>
             <Surroundings />
+            {environment && <Mounts mounts={environment.mounts ?? []} />}
+            {environment && <Heatsinks sinks={environment.attachments ?? []} />}
             <PhasesSection />
             <CapacitorLibrary />
         </div>
@@ -43,11 +43,9 @@ function Surroundings() {
     const { setup, missing } = useFacts();
     const environment = setup.thermal_environment;
     return (
-        <div data-fact={ENVIRONMENT}>
-            <FactSection title="Surroundings" aside={missing.has(ENVIRONMENT) ? <MissingDot /> : environment && <SourceTag keys={[ENVIRONMENT]} />}>
-                {environment ? <EnvironmentFields environment={environment} /> : <NewEnvironment />}
-            </FactSection>
-        </div>
+        <FactSection title="Surroundings" fact={ENVIRONMENT} aside={missing.has(ENVIRONMENT) ? <MissingDot /> : environment && <SourceTag keys={[ENVIRONMENT]} />}>
+            {environment ? <EnvironmentFields environment={environment} /> : <NewEnvironment />}
+        </FactSection>
     );
 }
 
@@ -88,17 +86,15 @@ function EnvironmentFields({ environment }: { environment: ThermalEnvironment })
             </Row>
             <Face name="top" label="Top" face={environment.top} vacuum={environment.medium === "vacuum"} />
             <Face name="bottom" label="Bottom" face={environment.bottom} vacuum={environment.medium === "vacuum"} />
-            <Mounts mounts={environment.mounts ?? []} />
-            <MoreFacts title="Heatsinks, edges and radiation" facts={[`${ENVIRONMENT}/top/emissivity`, `${ENVIRONMENT}/bottom/emissivity`, `${ENVIRONMENT}/edges`]}>
-                <FactNumber label="Emissivity, top" keys={[`${ENVIRONMENT}/top/emissivity`]} unit="" min={0} max={1} />
-                <FactNumber label="Emissivity, bottom" keys={[`${ENVIRONMENT}/bottom/emissivity`]} unit="" min={0} max={1} />
+            <MoreFacts title="Edges and radiation" facts={[`${ENVIRONMENT}/top/emissivity`, `${ENVIRONMENT}/bottom/emissivity`, `${ENVIRONMENT}/edges`]}>
+                <FactNumber label="Emissivity, top" keys={[`${ENVIRONMENT}/top/emissivity`]} unit="0–1" min={0} max={1} />
+                <FactNumber label="Emissivity, bottom" keys={[`${ENVIRONMENT}/bottom/emissivity`]} unit="0–1" min={0} max={1} />
                 <Row label="Radiates to">
                     <NumberInput label="Temperature of the surfaces around" value={environment.surroundings_c} unit="°C" disabled={!canEdit} placeholder={String(environment.ambient_c)}
                         onCommit={(surroundings_c) => change(({ surroundings_c: _old, ...value }) => (surroundings_c === undefined ? value : { ...value, surroundings_c }))} />
                 </Row>
                 <Face name="edges" label="Edges" face={environment.edges} vacuum={environment.medium === "vacuum"} />
-                {environment.edges && <FactNumber label="Emissivity, edges" keys={[`${ENVIRONMENT}/edges/emissivity`]} unit="" min={0} max={1} />}
-                <Heatsinks sinks={environment.attachments ?? []} />
+                {environment.edges && <FactNumber label="Emissivity, edges" keys={[`${ENVIRONMENT}/edges/emissivity`]} unit="0–1" min={0} max={1} />}
             </MoreFacts>
         </>
     );
@@ -106,7 +102,7 @@ function EnvironmentFields({ environment }: { environment: ThermalEnvironment })
 
 /** One face's cooling: saved as soon as it is complete. */
 function Face({ name, label, face, vacuum }: { name: "top" | "bottom" | "edges"; label: string; face: FaceBoundary | undefined; vacuum: boolean }) {
-    const { canEdit, onSetup } = useFacts();
+    const { onSetup } = useFacts();
     const [draft, setDraft] = useState(() => draftOf(face?.convection));
     const saved = JSON.stringify(face?.convection);
     const [seen, setSeen] = useState(saved);
@@ -120,27 +116,26 @@ function Face({ name, label, face, vacuum }: { name: "top" | "bottom" | "edges";
         if (convection) onSetup((setup) => withEnvironment(setup, (value) => ({ ...value, [name]: { ...value[name], convection } })));
     };
     if (vacuum) return null;
-    return (
-        <>
-            <CoolingFields label={label} draft={draft} unset={name === "edges" ? "As the top" : undefined} onChange={change} />
-            {/* The edges may be left out; the two faces may not. */}
-            {name === "edges" && face && canEdit && (
-                <Button variant="ghost" size="xs" onClick={() => onSetup((setup) => withoutFacts(withEnvironment(setup, ({ edges: _old, ...value }) => value), `${ENVIRONMENT}/edges/`))}>
-                    <Trash2 aria-hidden /> Cool the edges as the top
-                </Button>
-            )}
-        </>
-    );
+    // The edges may be left out; the two faces may not.
+    const follow = name === "edges" ? () => {
+        setDraft({});
+        onSetup((setup) => withoutFacts(withEnvironment(setup, ({ edges: _old, ...value }) => value), `${ENVIRONMENT}/edges/`));
+    } : undefined;
+    return <CoolingFields label={label} draft={draft} onFollow={follow} onChange={change} />;
 }
 
-function CoolingFields({ label, draft, unset, onChange }: { label: string; draft: CoolingDraft; unset?: string; onChange: (draft: CoolingDraft) => void }) {
+const FOLLOW = "follow";
+const COOLING_OPTIONS = Object.entries(COOLINGS) as [Cooling, string][];
+
+/** `onFollow` cools it as the top. */
+function CoolingFields({ label, draft, onFollow, onChange }: { label: string; draft: CoolingDraft; onFollow?: () => void; onChange: (draft: CoolingDraft) => void }) {
     const { canEdit } = useFacts();
     const { cooling } = draft;
     return (
         <>
             <Row label={label}>
-                <Choice label={`${label} cooling`} value={cooling} options={Object.entries(COOLINGS) as [Cooling, string][]} disabled={!canEdit} placeholder={unset}
-                    onChange={(next) => onChange({ cooling: next })} />
+                <Choice<Cooling | typeof FOLLOW> label={`${label} cooling`} value={cooling ?? (onFollow && FOLLOW)} options={onFollow ? [[FOLLOW, "As the top"], ...COOLING_OPTIONS] : COOLING_OPTIONS} disabled={!canEdit}
+                    onChange={(next) => (next === FOLLOW ? onFollow?.() : onChange({ cooling: next }))} />
             </Row>
             {(cooling === "forced" || cooling === "fixed") && (
                 <Row label={cooling === "forced" ? "Air speed" : "Coefficient"}>
@@ -166,95 +161,56 @@ function editLibrary(setup: SimSetup, change: (library: LibraryPart[]) => Librar
 }
 
 function CapacitorLibrary() {
-    const { projectId, setup, canEdit, onSetup, missing } = useFacts();
-    const [adding, setAdding] = useState(false);
-    const [name, setName] = useState("");
-    const library = setup.library ?? [];
+    const library = useFacts().setup.library ?? [];
     return (
-        <div data-fact="library">
-            <FactSection title="Capacitor library" aside={(
-                <>
-                    {missing.has("library") && <MissingDot />}
-                    {canEdit && !adding && <Button variant="ghost" size="xs" onClick={() => setAdding(true)}><Plus aria-hidden /> Add part</Button>}
-                </>
-            )}>
-                {library.length > 0 && (
-                    <ul className="divide-y rounded-md border">{library.map((part) => <LibraryRow key={part.id} part={part} />)}</ul>
-                )}
-                {!library.length && !adding && <p className="text-xs text-muted-foreground">No parts yet</p>}
-                {adding && (
-                    <div className="space-y-2 rounded-md border p-2">
-                        <Row label="Part number">
-                            <Input className="h-7 text-xs" aria-label="Part number" value={name} onChange={(event) => setName(event.target.value)} />
-                        </Row>
-                        <ModelEditor projectId={projectId} model={null} value="" canEdit={canEdit && !!name.trim()} onModel={(model) => {
-                            if (!model) return;
-                            onSetup((current) => editLibrary(current, (list) => [...list, { id: slug(name, list.map((item) => item.id)), part: name.trim(), model }]));
-                            setName("");
-                            setAdding(false);
-                        }} />
-                        <Button variant="ghost" size="xs" onClick={() => { setName(""); setAdding(false); }}>Cancel</Button>
-                    </div>
-                )}
-            </FactSection>
+        <ListSection title="Capacitor library" noun="part" fact="library" empty={!library.length} form={(close) => <NewPart onClose={close} />}>
+            <ul className={FACT_LIST}>{library.map((part) => <LibraryItem key={part.id} part={part} />)}</ul>
+        </ListSection>
+    );
+}
+
+function NewPart({ onClose }: { onClose: () => void }) {
+    const { projectId, canEdit, onSetup } = useFacts();
+    const [name, setName] = useState("");
+    return (
+        <div className="space-y-2 rounded-md border p-2">
+            <Row label="Part number" wide><DraftText label="Part number" value={name} onChange={setName} /></Row>
+            <ModelEditor projectId={projectId} model={null} value="" canEdit={canEdit && !!name.trim()} onModel={(model) => {
+                if (!model) return;
+                onSetup((current) => editLibrary(current, (list) => [...list, { id: slug(name, list.map((item) => item.id)), part: name.trim(), model }]));
+                onClose();
+            }} />
+            <Button variant="ghost" size="xs" onClick={onClose}>Cancel</Button>
         </div>
     );
 }
 
-function LibraryRow({ part }: { part: LibraryPart }) {
-    const { projectId, canEdit, onSetup, focus, missing } = useFacts();
+function LibraryItem({ part }: { part: LibraryPart }) {
+    const { projectId, canEdit, onSetup } = useFacts();
     const prefix = `library/${part.id}/`;
-    const wanted = focus?.key.startsWith(prefix) ? focus.seq : null;
-    const [open, setOpen] = useState(wanted !== null);
-    const [seen, setSeen] = useState(wanted);
-    if (wanted !== null && wanted !== seen) {
-        setSeen(wanted);
-        setOpen(true);
-    }
     const change = (edit: (item: LibraryPart) => LibraryPart) =>
         onSetup((setup) => editLibrary(setup, (list) => list.map((item) => (item.id === part.id ? edit(item) : item))));
     return (
-        <li>
-            <Collapsible open={open} onOpenChange={setOpen}>
-                <CollapsibleTrigger asChild>
-                    <button type="button" className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs hover:bg-muted">
-                        <ChevronRight className={cn("size-3 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} aria-hidden />
-                        <span className="min-w-0 flex-1 truncate font-medium">{part.part}</span>
-                        <span className="truncate text-muted-foreground">{modelLabel(part.model)}</span>
-                        {[...missing].some((key) => key.startsWith(prefix)) && <MissingDot />}
-                    </button>
-                </CollapsibleTrigger>
-                <CollapsibleContent className="space-y-2 border-t bg-muted/30 p-2">
-                    <TextRow label="Part number" value={part.part} onCommit={(text) => text && change((item) => ({ ...item, part: text }))} />
-                    <FactNumber label="Voltage rating" keys={[`${prefix}max_voltage_v`]} unit="V" min={0} />
-                    <ModelEditor key={JSON.stringify(part.model.ac)} projectId={projectId} model={part.model} value="" canEdit={canEdit} removable={false}
-                        onModel={(model) => model && change((item) => ({ ...item, model: { ...model, ...(item.model.derating ? { derating: item.model.derating } : {}) } }))} />
-                    <MoreFacts title="Footprints, cost and area" facts={[`${prefix}cost`, `${prefix}area_mm2`]}>
-                        <TextRow label="Footprints" value={(part.footprints ?? []).join(", ")} onCommit={(text) => change(({ footprints: _old, ...item }) => {
-                            const footprints = text.split(",").map((name) => name.trim()).filter(Boolean);
-                            return footprints.length ? { ...item, footprints } : item;
-                        })} />
-                        <FactNumber label="Cost" keys={[`${prefix}cost`]} unit="each" min={0} />
-                        <FactNumber label="Board area" keys={[`${prefix}area_mm2`]} unit="mm²" min={0} />
-                    </MoreFacts>
-                    {canEdit && (
-                        <Button variant="ghost" size="xs" onClick={() => onSetup((setup) => withoutFacts(editLibrary(setup, (list) => list.filter((item) => item.id !== part.id)), prefix))}>
-                            <Trash2 aria-hidden /> Remove part
-                        </Button>
-                    )}
-                </CollapsibleContent>
-            </Collapsible>
-        </li>
-    );
-}
-
-function TextRow({ label, value, onCommit }: { label: string; value: string; onCommit: (text: string) => void }) {
-    const { canEdit } = useFacts();
-    return (
-        <Row label={label}>
-            <Input key={value} className="h-7 text-xs" aria-label={label} defaultValue={value} disabled={!canEdit} placeholder="Not set"
-                onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
-                onBlur={(event) => { const text = event.target.value.trim(); if (text !== value) onCommit(text); }} />
-        </Row>
+        <FactItem name={part.part} summary={modelLabel(part.model)} holds={(key) => key.startsWith(prefix)}>
+            <Row label="Part number"><TextInput label="Part number" value={part.part} disabled={!canEdit} onCommit={(text) => text && change((item) => ({ ...item, part: text }))} /></Row>
+            <FactNumber label="Voltage rating" keys={[`${prefix}max_voltage_v`]} unit="V" min={0} />
+            <ModelEditor key={JSON.stringify(part.model.ac)} projectId={projectId} model={part.model} value="" canEdit={canEdit} removable={false}
+                onModel={(model) => model && change((item) => ({ ...item, model: { ...model, ...(item.model.derating ? { derating: item.model.derating } : {}) } }))} />
+            <MoreFacts title="Footprints, cost and area" facts={[`${prefix}cost`, `${prefix}area_mm2`]}>
+                <Row label="Footprints">
+                    <TextInput label="Footprints" value={(part.footprints ?? []).join(", ")} disabled={!canEdit} onCommit={(text) => change(({ footprints: _old, ...item }) => {
+                        const footprints = text.split(",").map((name) => name.trim()).filter(Boolean);
+                        return footprints.length ? { ...item, footprints } : item;
+                    })} />
+                </Row>
+                <FactNumber label="Cost" keys={[`${prefix}cost`]} unit="each" min={0} />
+                <FactNumber label="Board area" keys={[`${prefix}area_mm2`]} unit="mm²" min={0} />
+            </MoreFacts>
+            {canEdit && (
+                <Button variant="ghost" size="xs" className="-ml-2" onClick={() => onSetup((setup) => withoutFacts(editLibrary(setup, (list) => list.filter((item) => item.id !== part.id)), prefix))}>
+                    <Trash2 aria-hidden /> Remove part
+                </Button>
+            )}
+        </FactItem>
     );
 }

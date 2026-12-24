@@ -3,6 +3,7 @@ import { cn } from "@/lib/utils";
 import { watts } from "../dc-drop/results/results-model";
 import { celsius } from "../suite/quantities";
 import type { ThermalSummary } from "../suite/summaries";
+import type { SimSetup } from "../types";
 
 import { heatShares, sinkName } from "./thermal-model";
 
@@ -20,7 +21,7 @@ export function HeatedBy({ summary, component, onSelect }: { summary: ThermalSum
                 {heated.shares.map((item) => {
                     const other = item.component && item.component !== component ? item.component : null;
                     return (
-                        <li key={item.name} className="grid grid-cols-[1fr_5rem_3.5rem] items-center gap-2 tabular-nums" title={item.kPerW === undefined ? undefined : `${Number(item.kPerW.toPrecision(3))} K/W`}>
+                        <li key={item.name} className="grid grid-cols-[minmax(0,1fr)_5rem_3.5rem] items-center gap-2 tabular-nums" title={item.kPerW === undefined ? undefined : `${Number(item.kPerW.toPrecision(3))} K/W`}>
                             {other
                                 ? <button type="button" onClick={() => onSelect(other)} className="truncate text-left font-mono text-primary underline-offset-2 hover:underline">{item.name}</button>
                                 : <span className="truncate">{item.name}</span>}
@@ -37,11 +38,11 @@ export function HeatedBy({ summary, component, onSelect }: { summary: ThermalSum
 }
 
 /** Where the board's heat goes: to the air, by radiation, and out through each mount and heatsink. */
-export function HeatOut({ summary }: { summary: ThermalSummary }) {
+export function HeatOut({ summary, setup }: { summary: ThermalSummary; setup: SimSetup | null }) {
     const { energy_balance: energy, sinks = [] } = summary;
     const rows: [string, number, string][] = [
         ["Air", energy.convection_w, ""], ["Radiation", energy.radiation_w, ""],
-        ...sinks.map((sink): [string, number, string] => [sinkName(sink), sink.heat_w, `Held at ${celsius(sink.temperature_c)}, touches ${celsius(sink.contact_max_c)}`]),
+        ...sinks.map((sink): [string, number, string] => [sinkName(sink, setup), sink.heat_w, `Held at ${celsius(sink.temperature_c)}, touches ${celsius(sink.contact_max_c)}`]),
     ];
     return (
         <section className="space-y-1.5">

@@ -3,28 +3,32 @@ import { Plus, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 
 import type { LoadStep, PartBody, ThermalModel } from "../types";
 
 import { useFacts } from "./fact-context";
-import { Choice, DraftNumber, FactNumber, FactSection, MoreFacts, NumberInput, Row, SourceTag, useShared } from "./fact-fields";
-import { padRefs } from "./thermal-model";
-import { withFact, withFacts } from "./tree-facts";
+import { Choice, FactNumber, FactSection, MoreFacts, NumberInput, Row, SourceTag, TextInput, useShared } from "./fact-fields";
+import { partModelDraft, partModelOf, type PartModelDraft } from "./thermal-model";
+import { withFact } from "./tree-facts";
 
 /** Facts of a part on the tree: its current step, its heat and temperatures, its rating. */
+
+/** What is typed for a fact of several fields. Emptying one removes the fact; the others stay to be completed. */
+function useDraft<T, D>(saved: T | undefined, draftOf: (saved: T | undefined) => D): [D, (draft: D) => void] {
+    const [draft, setDraft] = useState(() => draftOf(saved));
+    const text = JSON.stringify(saved);
+    const [seen, setSeen] = useState(text);
+    if (seen !== text) {
+        setSeen(text);
+        if (saved) setDraft(draftOf(saved));
+    }
+    return [draft, setDraft];
+}
 
 /** A current step, of a load or a converter's input; saved once it has both a size and a rise time. */
 export function StepFields({ step, factKey: key, label = "Step", rise = "ns" }: { step?: LoadStep; factKey: string; label?: string; rise?: "ns" | "µs" }) {
     const { canEdit, onSetup, missing } = useFacts();
-    const [draft, setDraft] = useState<Partial<LoadStep>>(step ?? {});
-    const saved = JSON.stringify(step);
-    const [seen, setSeen] = useState(saved);
-    if (seen !== saved) {
-        setSeen(saved);
-        // Emptying a field removes the step; what is left of it stays to be completed.
-        if (step) setDraft(step);
-    }
+    const [draft, setDraft] = useDraft<LoadStep, Partial<LoadStep>>(step, (value) => value ?? {});
     const set = (field: keyof LoadStep, value: number | undefined) => {
         const { [field]: _old, ...rest } = draft;
         const next: Partial<LoadStep> = value === undefined ? rest : { ...rest, [field]: value };
@@ -33,12 +37,10 @@ export function StepFields({ step, factKey: key, label = "Step", rise = "ns" }: 
         if (complete || step) onSetup((setup) => withFact(setup, key, complete ? next : undefined));
     };
     const field = (name: keyof LoadStep, title: string, unit: string, scale = 1, min = 0) => (
-        <Row label={title} facts={name === "from_a" ? [`${key}/from_a`] : [key]} missing={name !== "from_a" && draft[name] === undefined && missing.has(key)}>
-            <div className="flex items-center gap-1">
-                <NumberInput label={title} value={draft[name]} scale={scale} min={min} unit={unit} disabled={!canEdit} placeholder="Not set"
-                    onCommit={(value) => set(name, value)} />
-                <SourceTag keys={[key]} shown={name === "amplitude_a" && !!step} />
-            </div>
+        <Row label={title} facts={name === "from_a" ? [`${key}/from_a`] : [key]} missing={name !== "from_a" && draft[name] === undefined && missing.has(key)}
+            aside={name === "amplitude_a" && step && <SourceTag keys={[key]} />}>
+            <NumberInput label={title} value={draft[name]} scale={scale} min={min} unit={unit} disabled={!canEdit} placeholder="Not set"
+                onCommit={(value) => set(name, value)} />
         </Row>
     );
     return (
@@ -55,14 +57,14 @@ export function HeatFields({ component, computed }: { component: string; compute
     const key = (field: string) => `part_facts/${component}/${field}`;
     return (
         <FactSection title="Heat">
-            <FactNumber label="Heat" keys={[key("dissipation_w")]} unit="W" min={0} placeholder={computed} />
+            <FactNumber label="Power" keys={[key("dissipation_w")]} unit="W" min={0} placeholder={computed} />
             <FactNumber label="Highest junction" keys={[key("max_junction_c")]} unit="°C" />
             <MoreFacts title="Case and thermal model" facts={["max_case_c", "body", "emissivity", "heat_capacity_j_per_k", "thermal"].map(key)}>
                 <FactNumber label="Highest case" keys={[key("max_case_c")]} unit="°C" />
-                <BodyFields factKey={key("body")} />
-                <FactNumber label="Case emissivity" keys={[key("emissivity")]} unit="" min={0} max={1} />
+                <BodyFields key={`${component}:body`} factKey={key("body")} />
+                <FactNumber label="Case emissivity" keys={[key("emissivity")]} unit="0–1" min={0} max={1} />
                 <FactNumber label="Heat capacity" keys={[key("heat_capacity_j_per_k")]} unit="J/K" min={0} placeholder="From its size" />
-                <ThermalModelForm component={component} factKey={key("thermal")} />
+                <ThermalModelFields key={`${component}:thermal`} component={component} factKey={key("thermal")} />
             </MoreFacts>
         </FactSection>
     );
@@ -72,116 +74,74 @@ const SIDES: [keyof PartBody, string][] = [["x_mm", "Length"], ["y_mm", "Width"]
 
 /** The case's size, saved once all three sides are given. */
 function BodyFields({ factKey }: { factKey: string }) {
-    const { value } = useShared([factKey]);
-    return <BodyEditor key={JSON.stringify(value) ?? ""} factKey={factKey} body={value as PartBody | undefined} />;
-}
-
-function BodyEditor({ factKey, body }: { factKey: string; body: PartBody | undefined }) {
     const { canEdit, onSetup, missing } = useFacts();
-    const [draft, setDraft] = useState<Partial<PartBody>>(body ?? {});
+    const body = useShared([factKey]).value as PartBody | undefined;
+    const [draft, setDraft] = useDraft<PartBody, Partial<PartBody>>(body, (value) => value ?? {});
     const set = (side: keyof PartBody, value: number | undefined) => {
         const next = { ...draft, [side]: value };
         setDraft(next);
         const complete = SIDES.every(([name]) => next[name]);
         if (complete || body) onSetup((setup) => withFact(setup, factKey, complete ? next : undefined));
     };
-    return (
-        <Row label="Case size, mm" facts={[factKey]} missing={missing.has(factKey)}>
-            <div className="flex items-center gap-1">
-                {SIDES.map(([side, name]) => (
-                    <NumberInput key={side} label={`Case ${name.toLowerCase()}, mm`} value={draft[side]} min={0} narrow disabled={!canEdit} placeholder={name[0]} onCommit={(value) => set(side, value)} />
-                ))}
-                <SourceTag keys={[factKey]} shown={!!body} />
-            </div>
+    return SIDES.map(([side, name], k) => (
+        <Row key={side} label={`Case ${name.toLowerCase()}`} facts={[factKey]} missing={draft[side] === undefined && missing.has(factKey)} aside={k === 0 && body && <SourceTag keys={[factKey]} />}>
+            <NumberInput label={`Case ${name.toLowerCase()}`} value={draft[side]} min={0} unit="mm" disabled={!canEdit} placeholder="Not set" onCommit={(value) => set(side, value)} />
         </Row>
-    );
+    ));
 }
 
-type ThermalKind = ThermalModel["kind"];
-const KINDS: [ThermalKind, string][] = [["two-resistor", "Two resistances"], ["pad-resolved", "Per group of pads"]];
+const KINDS: [ThermalModel["kind"], string][] = [["two-resistor", "Two resistances"], ["pad-resolved", "Per group of pads"]];
 
-interface GroupDraft {
-    id: number;
-    pads: string;
-    theta?: number;
-}
-
-const local = (ref: string) => ref.slice(ref.indexOf(":") + 1);
-
-function ThermalModelForm({ component, factKey }: { component: string; factKey: string }) {
-    const { value } = useShared([factKey]);
-    return <ThermalModelEditor key={JSON.stringify(value) ?? ""} component={component} factKey={factKey} model={value as ThermalModel | undefined} />;
-}
-
-function ThermalModelEditor({ component, factKey, model }: { component: string; factKey: string; model: ThermalModel | undefined }) {
+/** How far the junction is above the case and the board, saved once it is complete. */
+function ThermalModelFields({ component, factKey }: { component: string; factKey: string }) {
     const { board, canEdit, onSetup, missing } = useFacts();
-    const part = local(component);
-    const two = model?.kind === "two-resistor" ? model : undefined;
-    const [kind, setKind] = useState<ThermalKind>(model?.kind ?? "two-resistor");
-    const [jc, setJc] = useState(model?.theta_jc_k_per_w);
-    const [jb, setJb] = useState(two?.theta_jb_k_per_w);
-    const [sa, setSa] = useState(two?.theta_sa_k_per_w);
-    const [groups, setGroups] = useState<GroupDraft[]>(model?.kind === "pad-resolved"
-        ? model.groups.map((group, id) => ({ id, pads: group.pads.map((pad) => pad.slice(component.length + 1)).join(", "), theta: group.theta_k_per_w }))
-        : [{ id: 0, pads: "" }]);
-    const setGroup = (id: number, change: Partial<GroupDraft>) =>
-        setGroups((current) => current.map((group) => (group.id === id ? { ...group, ...change } : group)));
-    const complete = kind === "two-resistor" ? jc! > 0 && jb! > 0 && (sa === undefined || sa > 0) : (jc === undefined || jc > 0) && groups.length > 0 && groups.every((group) => group.pads.trim() && group.theta! > 0);
-    const save = () => {
+    const model = useShared([factKey]).value as ThermalModel | undefined;
+    const [draft, setDraft] = useDraft(model, partModelDraft);
+    const change = (part: Partial<PartModelDraft>) => {
+        const next = { ...draft, ...part };
+        setDraft(next);
         try {
-            const next: ThermalModel = kind === "two-resistor"
-                ? { kind, theta_jc_k_per_w: jc!, theta_jb_k_per_w: jb!, ...(sa ? { theta_sa_k_per_w: sa } : {}) }
-                : { kind, groups: groups.map((group) => ({ pads: padRefs(part, group.pads, board), theta_k_per_w: group.theta! })), ...(jc ? { theta_jc_k_per_w: jc } : {}) };
-            onSetup((setup) => withFact(setup, factKey, next));
+            const value = partModelOf(next, component.slice(component.indexOf(":") + 1), board);
+            // Another kind replaces the saved model only once it is complete.
+            if (value || model?.kind === next.kind) onSetup((setup) => withFact(setup, factKey, value ?? undefined));
         } catch (error) {
             toast.error(error instanceof Error ? error.message : String(error));
         }
     };
-    const resistance = (label: string, value: number | undefined, set: (value: number | undefined) => void) => (
+    const resistance = (label: string, field: "jc" | "jb" | "sa", placeholder = "Not set") => (
         <Row label={label}>
-            <DraftNumber label={label} value={value} unit="K/W" disabled={!canEdit} onChange={set} />
+            <NumberInput label={label} value={draft[field]} min={0} unit="K/W" disabled={!canEdit} placeholder={placeholder} onCommit={(value) => change({ [field]: value })} />
         </Row>
     );
+    const setGroup = (at: number, part: Partial<PartModelDraft["groups"][number]>) => change({ groups: draft.groups.map((group, k) => (k === at ? { ...group, ...part } : group)) });
     return (
-        <form className="space-y-2 rounded-md border bg-background p-2" data-fact={factKey} onSubmit={(event) => { event.preventDefault(); if (complete) save(); }}>
-            <Row label="Thermal model" missing={missing.has(factKey)}>
-                <div className="flex items-center gap-1">
-                    <Choice label="Thermal model" value={kind} options={KINDS} disabled={!canEdit} onChange={setKind} />
-                    <SourceTag keys={[factKey]} shown={!!model} />
-                </div>
+        <>
+            <Row label="Thermal model" facts={[factKey]} missing={missing.has(factKey)} aside={model && <SourceTag keys={[factKey]} />}>
+                <Choice label="Thermal model" value={draft.kind} options={KINDS} disabled={!canEdit}
+                    onChange={(kind) => change({ kind, groups: kind === "pad-resolved" && !draft.groups.length ? [{ pads: "" }] : draft.groups })} />
             </Row>
-            {resistance("Junction to case", jc, setJc)}
-            {kind === "two-resistor" ? (
+            {draft.kind === "two-resistor" ? (
                 <>
-                    {resistance("Junction to board", jb, setJb)}
-                    {resistance("Heatsink to air", sa, setSa)}
+                    {resistance("Junction to case", "jc")}
+                    {resistance("Junction to board", "jb")}
+                    {resistance("Heatsink to air", "sa", "No heatsink")}
                 </>
             ) : (
                 <>
-                    {groups.map((group) => (
-                        <div key={group.id} className="flex items-center gap-1">
-                            <Input className="h-7 min-w-0 flex-1 font-mono text-xs" aria-label="Pads" placeholder="Pads: 1, 2" value={group.pads} disabled={!canEdit}
-                                onChange={(event) => setGroup(group.id, { pads: event.target.value })} />
-                            <DraftNumber label="Resistance to these pads" value={group.theta} unit="K/W" disabled={!canEdit} placeholder=""
-                                onChange={(theta) => setGroup(group.id, { theta })} />
-                            <Button type="button" variant="ghost" size="icon-xs" title="Remove group" aria-label="Remove group" disabled={!canEdit}
-                                onClick={() => setGroups((current) => current.filter((item) => item.id !== group.id))}>
-                                <X className="size-3" aria-hidden />
+                    {draft.groups.map((group, k) => (
+                        <Row key={k} label={<TextInput label="Pads" value={group.pads} disabled={!canEdit} placeholder="Pads: 1, 2" mono onCommit={(pads) => setGroup(k, { pads })} />} aside={(
+                            <Button variant="ghost" size="icon-xs" title="Remove group" aria-label={`Remove group ${group.pads}`} disabled={!canEdit} onClick={() => change({ groups: draft.groups.filter((_group, at) => at !== k) })}>
+                                <X aria-hidden />
                             </Button>
-                        </div>
+                        )}>
+                            <NumberInput label={`Junction to pads ${group.pads}`} value={group.theta} min={0} unit="K/W" disabled={!canEdit} placeholder="Not set" onCommit={(theta) => setGroup(k, { theta })} />
+                        </Row>
                     ))}
-                    <Button type="button" variant="ghost" size="xs" disabled={!canEdit}
-                        onClick={() => setGroups((current) => [...current, { id: Math.max(-1, ...current.map((item) => item.id)) + 1, pads: "" }])}>
-                        <Plus aria-hidden /> Add group
-                    </Button>
+                    {canEdit && <Button variant="ghost" size="xs" className="-ml-2" onClick={() => setDraft({ ...draft, groups: [...draft.groups, { pads: "" }] })}><Plus aria-hidden /> Add group</Button>}
+                    {resistance("Junction to case", "jc", "Optional")}
                 </>
             )}
-            <div className="flex gap-2">
-                <Button type="submit" size="xs" disabled={!canEdit || !complete}>Save</Button>
-                {model && <Button type="button" variant="ghost" size="xs" disabled={!canEdit}
-                    onClick={() => onSetup((setup) => withFacts(setup, [factKey], undefined))}>Remove model</Button>}
-            </div>
-        </form>
+        </>
     );
 }
 

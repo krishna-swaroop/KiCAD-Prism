@@ -1,15 +1,14 @@
 import { useState, type ReactNode } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 
 import type { ComponentSink, SimSetup, ThermalMount } from "../types";
 
 import { BOARD_ID } from "./board-index";
 import { useFacts } from "./fact-context";
-import { Choice, DraftNumber, NumberInput } from "./fact-fields";
+import { AddForm, Choice, DraftNumber, DraftText, FACT_LIST, FactItem, ListSection, NumberInput, Row } from "./fact-fields";
 import { slug } from "./power-tree-model";
 import { regionOf, regionText, screwRegion, withEnvironment } from "./thermal-model";
 
@@ -32,135 +31,135 @@ type MountKind = "screws" | "area";
 const MOUNT_KINDS: [MountKind, string][] = [["screws", "Screws"], ["area", "Parts or pads"]];
 
 export function Mounts({ mounts }: { mounts: ThermalMount[] }) {
-    const { board, canEdit, onSetup } = useFacts();
-    const [kind, setKind] = useState<MountKind>("screws");
-    const [head, setHead] = useState<number>();
-    const change = (id: string, edit: (mount: ThermalMount) => ThermalMount) =>
-        onSetup((setup) => editMounts(setup, (list) => list.map((item) => (item.id === id ? edit(item) : item))));
+    const { onSetup } = useFacts();
     return (
-        <Contacts title="Mounts" add="Add mount" where={kind === "screws" ? "Holes: H1, H2" : "Parts or pads: U5, J3.1"}
-            items={mounts.map((mount) => ({
-                key: mount.id, where: regionText(mount.region), celsius: mount.temperature_c, resistance: mount.resistance_k_per_w,
-                more: <MountMore mount={mount} disabled={!canEdit} onChange={(edit) => change(mount.id, edit)} />,
-            }))}
-            ready={kind === "area" || !!head}
-            form={(
-                <>
-                    <Choice label="Held by" value={kind} options={MOUNT_KINDS} disabled={false} onChange={setKind} />
-                    {kind === "screws" && <DraftNumber label="Screw head or standoff diameter" scale={MM} unit="mm" disabled={false} placeholder="Head diameter" onChange={setHead} />}
-                </>
-            )}
-            onAdd={(where, temperature_c, resistance_k_per_w) => {
-                const region = kind === "screws" ? screwRegion(where, board, head!) : regionOf(where, board);
-                onSetup((setup) => editMounts(setup, (list) => [...list, { id: slug("mount", list.map((item) => item.id)), region, temperature_c, resistance_k_per_w }]));
-                setHead(undefined);
-            }}
-            onChange={(id, next) => change(id, (item) => ({
-                ...item, temperature_c: next.celsius ?? item.temperature_c, resistance_k_per_w: next.resistance ?? item.resistance_k_per_w,
-            }))}
-            onRemove={(id) => onSetup((setup) => editMounts(setup, (list) => list.filter((item) => item.id !== id)))} />
+        <ListSection title="Mounts" noun="mount" empty={!mounts.length} form={(close) => <NewMount onClose={close} />}>
+            <ul className={FACT_LIST}>
+                {mounts.map((mount) => (
+                    <MountItem key={mount.id} mount={mount}
+                        onChange={(edit) => onSetup((setup) => editMounts(setup, (list) => list.map((item) => (item.id === mount.id ? edit(item) : item))))}
+                        onRemove={() => onSetup((setup) => editMounts(setup, (list) => list.filter((item) => item.id !== mount.id)))} />
+                ))}
+            </ul>
+        </ListSection>
     );
 }
 
-/** The contact itself: what presses on the board, and what lies between. */
-function MountMore({ mount, disabled, onChange }: { mount: ThermalMount; disabled: boolean; onChange: (edit: (mount: ThermalMount) => ThermalMount) => void }) {
+function MountItem({ mount, onChange, onRemove }: { mount: ThermalMount; onChange: (edit: (mount: ThermalMount) => ThermalMount) => void; onRemove: () => void }) {
+    const { canEdit } = useFacts();
     const { holes } = mount.region;
-    const field = "grid grid-cols-[1fr_7rem] items-center gap-2 pl-3 text-xs text-muted-foreground";
     return (
-        <>
+        <Held where={regionText(mount.region)} noun="mount" celsius={mount.temperature_c} resistance={mount.resistance_k_per_w} onRemove={onRemove}
+            onCelsius={(temperature_c) => onChange((item) => ({ ...item, temperature_c }))} onResistance={(resistance_k_per_w) => onChange((item) => ({ ...item, resistance_k_per_w }))}>
             {holes && (
-                <div className={field}>
-                    Head diameter
-                    <NumberInput label="Screw head or standoff diameter" value={holes[0].contact_diameter_m} scale={MM} min={0} optional={false} unit="mm" disabled={disabled}
+                <Row label="Head diameter" wide>
+                    <NumberInput label="Screw head or standoff diameter" value={holes[0].contact_diameter_m} scale={MM} min={0} optional={false} unit="mm" disabled={!canEdit}
                         onCommit={(contact_diameter_m) => onChange((item) => ({ ...item, region: { ...item.region, holes: item.region.holes?.map((hole) => ({ ...hole, contact_diameter_m: contact_diameter_m! })) } }))} />
-                </div>
+                </Row>
             )}
-            <div className={field}>
-                Gap pad, K·cm²/W
-                <NumberInput label="Contact resistance by area" value={mount.contact_k_m2_per_w} scale={CM2} min={0} unit="" disabled={disabled} placeholder="None"
+            <Row label="Gap pad" wide>
+                <NumberInput label="Contact resistance by area" value={mount.contact_k_m2_per_w} scale={CM2} min={0} unit="K·cm²/W" disabled={!canEdit} placeholder="None"
                     onCommit={(contact_k_m2_per_w) => onChange(({ contact_k_m2_per_w: _old, ...item }) => (contact_k_m2_per_w === undefined ? item : { ...item, contact_k_m2_per_w }))} />
-            </div>
-        </>
+            </Row>
+        </Held>
     );
 }
 
 export function Heatsinks({ sinks }: { sinks: ComponentSink[] }) {
-    const { board, onSetup } = useFacts();
+    const { onSetup } = useFacts();
+    const change = (component: string, next: Partial<ComponentSink>) => onSetup((setup) => editSinks(setup, (list) => list.map((item) => (item.component === component ? { ...item, ...next } : item))));
     return (
-        <Contacts title="Heatsinks" add="Add heatsink" where="Part: U5"
-            items={sinks.map((sink) => ({ key: sink.component, where: sink.component.slice(sink.component.indexOf(":") + 1), celsius: sink.sink_c, resistance: sink.resistance_k_per_w }))}
-            onAdd={(where, sink_c, resistance_k_per_w) => {
-                const part = where.trim();
-                if (!board?.parts.has(part)) throw new Error(`${part} is not a part on the board.`);
-                const component = `${BOARD_ID}:${part}`;
-                onSetup((setup) => editSinks(setup, (list) => [...list.filter((item) => item.component !== component), { component, resistance_k_per_w, sink_c }]));
-            }}
-            onChange={(component, change) => onSetup((setup) => editSinks(setup, (list) => list.map((item) => (item.component === component ? {
-                ...item, sink_c: change.celsius ?? item.sink_c, resistance_k_per_w: change.resistance ?? item.resistance_k_per_w,
-            } : item))))}
-            onRemove={(component) => onSetup((setup) => editSinks(setup, (list) => list.filter((item) => item.component !== component)))} />
+        <ListSection title="Heatsinks" noun="heatsink" empty={!sinks.length} form={(close) => <NewHeatsink onClose={close} />}>
+            <ul className={FACT_LIST}>
+                {sinks.map(({ component, sink_c, resistance_k_per_w }) => (
+                    <Held key={component} where={component.slice(component.indexOf(":") + 1)} noun="heatsink" celsius={sink_c} resistance={resistance_k_per_w}
+                        onCelsius={(value) => change(component, { sink_c: value })} onResistance={(value) => change(component, { resistance_k_per_w: value })}
+                        onRemove={() => onSetup((setup) => editSinks(setup, (list) => list.filter((item) => item.component !== component)))} />
+                ))}
+            </ul>
+        </ListSection>
     );
 }
 
-function Contacts({ title, add, where, items, form, ready = true, onAdd, onChange, onRemove }: {
-    title: string;
-    add: string;
+/** One place held at a temperature through a resistance. */
+function Held({ where, noun, celsius, resistance, children, onCelsius, onResistance, onRemove }: {
     where: string;
-    items: { key: string; where: string; celsius: number; resistance: number; more?: ReactNode }[];
-    /** Further fields of the form that adds one, and whether they are filled in. */
-    form?: ReactNode;
+    noun: string;
+    celsius: number;
+    resistance: number;
+    children?: ReactNode;
+    onCelsius: (value: number) => void;
+    onResistance: (value: number) => void;
+    onRemove: () => void;
+}) {
+    const { canEdit } = useFacts();
+    return (
+        <FactItem name={where} title={where} summary={`${celsius} °C · ${resistance} K/W`}>
+            <Row label="Held at" wide><NumberInput label={`${where} temperature`} value={celsius} optional={false} unit="°C" disabled={!canEdit} onCommit={(value) => onCelsius(value!)} /></Row>
+            <Row label="Resistance" wide><NumberInput label={`${where} resistance`} value={resistance} min={0} optional={false} unit="K/W" disabled={!canEdit} onCommit={(value) => onResistance(value!)} /></Row>
+            {children}
+            {canEdit && <Button variant="ghost" size="xs" className="-ml-2" onClick={onRemove}><Trash2 aria-hidden /> Remove {noun}</Button>}
+        </FactItem>
+    );
+}
+
+function NewMount({ onClose }: { onClose: () => void }) {
+    const { board, onSetup } = useFacts();
+    const [kind, setKind] = useState<MountKind>("screws");
+    const [head, setHead] = useState<number>();
+    const screws = kind === "screws";
+    return (
+        <NewHeld noun="mount" label={screws ? "Holes" : "Parts or pads"} example={screws ? "H1, H2" : "U5, J3.1"} ready={!screws || !!head} onClose={onClose}
+            before={<Row label="Held by" wide><Choice label="Held by" value={kind} options={MOUNT_KINDS} disabled={false} onChange={setKind} /></Row>}
+            after={screws && <Row label="Head diameter" wide><DraftNumber label="Screw head or standoff diameter" scale={MM} unit="mm" disabled={false} onChange={setHead} /></Row>}
+            onAdd={(where, temperature_c, resistance_k_per_w) => {
+                const region = screws ? screwRegion(where, board, head!) : regionOf(where, board);
+                onSetup((setup) => editMounts(setup, (list) => [...list, { id: slug("mount", list.map((item) => item.id)), region, temperature_c, resistance_k_per_w }]));
+            }} />
+    );
+}
+
+function NewHeatsink({ onClose }: { onClose: () => void }) {
+    const { board, onSetup } = useFacts();
+    return (
+        <NewHeld noun="heatsink" label="Part" example="U5" onClose={onClose} onAdd={(where, sink_c, resistance_k_per_w) => {
+            if (!board?.parts.has(where)) throw new Error(`${where} is not a part on the board.`);
+            const component = `${BOARD_ID}:${where}`;
+            onSetup((setup) => editSinks(setup, (list) => [...list.filter((item) => item.component !== component), { component, resistance_k_per_w, sink_c }]));
+        }} />
+    );
+}
+
+function NewHeld({ noun, label, example, before, after, ready = true, onAdd, onClose }: {
+    noun: string;
+    label: string;
+    example: string;
+    /** Further fields round the place's name, and whether they are filled in. */
+    before?: ReactNode;
+    after?: ReactNode;
     ready?: boolean;
     /** Throws with the reason when `where` does not name anything on the board. */
     onAdd: (where: string, celsius: number, resistance: number) => void;
-    onChange: (key: string, change: { celsius?: number; resistance?: number }) => void;
-    onRemove: (key: string) => void;
+    onClose: () => void;
 }) {
-    const { canEdit } = useFacts();
-    const [adding, setAdding] = useState(false);
-    const [text, setText] = useState("");
+    const [where, setWhere] = useState("");
     const [celsius, setCelsius] = useState<number>();
     const [resistance, setResistance] = useState<number>();
-    const complete = ready && text.trim() && celsius !== undefined && resistance !== undefined && resistance >= 0;
-    const close = () => { setAdding(false); setText(""); setCelsius(undefined); setResistance(undefined); };
-    const save = () => {
-        try {
-            onAdd(text, celsius!, resistance!);
-            close();
-        } catch (error) {
-            toast.error(error instanceof Error ? error.message : String(error));
-        }
-    };
+    const complete = ready && !!where.trim() && celsius !== undefined && resistance !== undefined && resistance >= 0;
     return (
-        <div className="space-y-1.5">
-            <div className="flex h-6 items-center text-xs text-muted-foreground">
-                <span className="flex-1">{title}</span>
-                {canEdit && !adding && <Button variant="ghost" size="xs" onClick={() => setAdding(true)}><Plus aria-hidden /> {add}</Button>}
-            </div>
-            {items.map((item) => (
-                <div key={item.key} className="space-y-1">
-                    <div className="flex items-center gap-1">
-                        <span className="min-w-0 flex-1 truncate font-mono text-xs" title={item.where}>{item.where}</span>
-                        <NumberInput label={`${item.where} temperature`} value={item.celsius} optional={false} unit="°C" disabled={!canEdit} onCommit={(value) => onChange(item.key, { celsius: value })} />
-                        <NumberInput label={`${item.where} resistance`} value={item.resistance} min={0} optional={false} unit="K/W" disabled={!canEdit} onCommit={(value) => onChange(item.key, { resistance: value })} />
-                        <Button variant="ghost" size="icon-xs" title="Remove" aria-label={`Remove ${item.where}`} disabled={!canEdit} onClick={() => onRemove(item.key)}><Trash2 aria-hidden /></Button>
-                    </div>
-                    {item.more}
-                </div>
-            ))}
-            {adding && (
-                <form className="space-y-2 rounded-md border p-2" onSubmit={(event) => { event.preventDefault(); if (complete) save(); }}>
-                    {form}
-                    <Input className="h-7 font-mono text-xs" aria-label="Where" placeholder={where} value={text} onChange={(event) => setText(event.target.value)} />
-                    <div className="flex gap-1">
-                        <DraftNumber label="Temperature" unit="°C" disabled={false} placeholder="Held at" onChange={setCelsius} />
-                        <DraftNumber label="Resistance" unit="K/W" disabled={false} placeholder="Through" onChange={setResistance} />
-                    </div>
-                    <div className="flex gap-2">
-                        <Button type="submit" size="xs" disabled={!complete}>{add}</Button>
-                        <Button type="button" variant="ghost" size="xs" onClick={close}>Cancel</Button>
-                    </div>
-                </form>
-            )}
-        </div>
+        <AddForm noun={noun} complete={complete} onClose={onClose} onAdd={() => {
+            try {
+                onAdd(where.trim(), celsius!, resistance!);
+                onClose();
+            } catch (error) {
+                toast.error(error instanceof Error ? error.message : String(error));
+            }
+        }}>
+            {before}
+            <Row label={label} wide><DraftText label={label} placeholder={example} value={where} mono onChange={setWhere} /></Row>
+            {after}
+            <Row label="Held at" wide><DraftNumber label="Temperature" unit="°C" disabled={false} onChange={setCelsius} /></Row>
+            <Row label="Resistance" wide><DraftNumber label="Resistance" unit="K/W" disabled={false} onChange={setResistance} /></Row>
+        </AddForm>
     );
 }

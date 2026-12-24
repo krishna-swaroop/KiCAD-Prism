@@ -2,14 +2,16 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { FileInput } from "@/components/ui/file-input";
 
 import * as api from "../api";
+import { Choice, DraftText, Row } from "../dc-drop/fact-fields";
 import type { ComponentAssignment } from "../types";
 
 import { fileComponent, isTouchstone } from "./site-models";
+
+type Mount = "series-through" | "shunt-through";
+const MOUNTS: [Mount, string][] = [["series-through", "Series-through"], ["shunt-through", "Shunt-through"]];
 
 const ACCEPT = ".s1p,.s2p,.ts,.cir,.ckt,.sp,.spi,.lib,.mod,.sub";
 
@@ -22,7 +24,7 @@ export function FileModelForm({ projectId, model: before, canEdit, onModel }: {
 }) {
     const current = before?.ac?.kind === "touchstone" || before?.ac?.kind === "spice" ? before.ac : null;
     const [file, setFile] = useState<File | null>(null);
-    const [mount, setMount] = useState<"series-through" | "shunt-through">(
+    const [mount, setMount] = useState<Mount>(
         current?.mount === "shunt-through" ? "shunt-through" : "series-through");
     const [subcircuit, setSubcircuit] = useState(String(current?.subcircuit ?? ""));
     const [busy, setBusy] = useState(false);
@@ -45,32 +47,11 @@ export function FileModelForm({ projectId, model: before, canEdit, onModel }: {
         }
     };
     return (
-        <form className="grid grid-cols-2 gap-x-3 gap-y-2" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-            <Label className="col-span-2 flex-col items-start gap-1 text-xs font-normal">File
-                <Input type="file" accept={ACCEPT} className="h-7 text-xs" disabled={!canEdit || busy}
-                    onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
-            </Label>
-            {current && !file && <div className="col-span-2 truncate font-mono text-muted-foreground">{String(current.file)}</div>}
-            {twoPort && (
-                <Label className="flex-col items-start gap-1 text-xs font-normal">Measured
-                    <Select value={mount} onValueChange={(v) => setMount(v as typeof mount)} disabled={!canEdit || busy}>
-                        <SelectTrigger size="sm" className="h-7 w-full text-xs"><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="series-through" className="text-xs">Series-through</SelectItem>
-                            <SelectItem value="shunt-through" className="text-xs">Shunt-through</SelectItem>
-                        </SelectContent>
-                    </Select>
-                </Label>
-            )}
-            {name && !isTouchstone(name) && (
-                <Label className="flex-col items-start gap-1 text-xs font-normal">Subcircuit
-                    <Input className="h-7 text-xs" value={subcircuit} placeholder="first" disabled={!canEdit || busy}
-                        onChange={(event) => setSubcircuit(event.target.value)} />
-                </Label>
-            )}
-            <div className="col-span-2">
-                <Button type="submit" size="xs" disabled={!canEdit || busy || !file}>Save</Button>
-            </div>
+        <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+            <FileInput accept={ACCEPT} aria-label="Model file" className="h-7 overflow-hidden rounded-md" value={file} onValueChange={setFile} disabled={!canEdit || busy} placeholder={name || undefined} />
+            {twoPort && <Row label="Measured" wide><Choice label="Measured" value={mount} options={MOUNTS} disabled={!canEdit || busy} onChange={setMount} /></Row>}
+            {name && !isTouchstone(name) && <Row label="Subcircuit" wide><DraftText label="Subcircuit" value={subcircuit} placeholder="First in the file" disabled={!canEdit || busy} onChange={setSubcircuit} /></Row>}
+            <Button type="submit" size="xs" disabled={!canEdit || busy || !file}>Save</Button>
         </form>
     );
 }

@@ -4,7 +4,7 @@ import type { SimSetup, ThermalPhase } from "../types";
 
 import type { BoardIndex } from "./board-index";
 import { changesOf, formatSpan, offers, overTimeOf, spanTicks, withChange, withPhases } from "./phases-model";
-import { regionText, screwRegion } from "./thermal-model";
+import { partModelDraft, partModelOf, regionText, screwRegion } from "./thermal-model";
 
 const setup = {
     rails: [{ id: "3v3", net: "main:/power/+3V3", voltage_v: 3.3 }],
@@ -56,5 +56,23 @@ describe("screw mounts", () => {
         expect(region).toEqual({ holes: [{ component: "main:H1", contact_diameter_m: 6e-3 }, { component: "main:H2", contact_diameter_m: 6e-3 }] });
         expect(regionText(region)).toBe("H1, H2");
         expect(() => screwRegion("H1 H9", board, 6e-3)).toThrow("H9 is not a part on the board.");
+    });
+});
+
+describe("a part's thermal model", () => {
+    const board = { padsOf: () => [{ pin: "1" }, { pin: "EP" }] } as unknown as BoardIndex;
+
+    it("is saved only once it is complete", () => {
+        const draft = { ...partModelDraft(undefined), jc: 5 };
+        expect(partModelOf(draft, "U1", board)).toBeNull();
+        expect(partModelOf({ ...draft, jb: 10 }, "U1", board)).toEqual({ kind: "two-resistor", theta_jc_k_per_w: 5, theta_jb_k_per_w: 10 });
+    });
+
+    it("keeps its groups of pads through an edit", () => {
+        const model = { kind: "pad-resolved" as const, groups: [{ pads: ["main:U1.1", "main:U1.EP"], theta_k_per_w: 2 }], theta_jc_k_per_w: 8 };
+        const draft = partModelDraft(model);
+        expect(draft.groups).toEqual([{ pads: "1, EP", theta: 2 }]);
+        expect(partModelOf(draft, "U1", board)).toEqual(model);
+        expect(() => partModelOf({ ...draft, groups: [{ pads: "7", theta: 2 }] }, "U1", board)).toThrow("U1 has no pad 7.");
     });
 });

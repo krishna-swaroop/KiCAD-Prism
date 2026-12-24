@@ -28,7 +28,7 @@ describe("thermal results", () => {
     it("say what heats a part, its own heat by name and small shares together", () => {
         const heated = heatShares(result.summary, "main:U1")!;
         expect(heated.riseK).toBe(46.5);
-        expect(heated.shares.map((item) => [item.name, item.riseK])).toEqual([["Its own heat", 43.89], ["Copper loss", 2.31], ["1 more", 0.3]]);
+        expect(heated.shares.map((item) => [item.name, item.riseK])).toEqual([["Its own heat", 43.89], ["Copper loss", 2.31], ["Mounts and heatsinks", 0.3]]);
         expect(heatShares(result.summary, "main:U9")).toBeNull();
     });
 

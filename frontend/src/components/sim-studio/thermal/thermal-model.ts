@@ -1,3 +1,4 @@
+import { regionText } from "../dc-drop/thermal-model";
 import type { SeriesField } from "../pi/pi-result";
 import type { FieldPoint, PartPeak, PartTemperature, PointsField, SinkHeat, SuiteResult, ThermalSummary, Verdict } from "../suite/summaries";
 import type { SimSetup, ThermalOverTime } from "../types";
@@ -79,18 +80,25 @@ export function heatShares(summary: ThermalSummary, component: string): { riseK:
     const every: HeatShare[] = [
         ...heating.by.map((item) => ({ component: item.component, name: item.component === component ? "Its own heat" : local(item.component), riseK: item.rise_k, kPerW: item.k_per_w })),
         { name: "Copper loss", riseK: heating.copper_loss_k },
-        { name: "Mounts, heatsinks and surroundings", riseK: heating.held_k },
+        { name: summary.sinks?.length ? "Mounts and heatsinks" : "Surroundings", riseK: heating.held_k },
     ].filter((item) => item.riseK !== 0);
     const least = SMALL * Math.max(...every.map((item) => Math.abs(item.riseK)), 0);
-    const shown = every.filter((item) => Math.abs(item.riseK) >= least).sort((a, b) => b.riseK - a.riseK);
-    const rest = every.filter((item) => Math.abs(item.riseK) < least);
+    const sorted = every.sort((a, b) => b.riseK - a.riseK);
+    const small = sorted.filter((item) => Math.abs(item.riseK) < least);
+    const rest = small.length > 1 ? small : [];
+    const shown = sorted.filter((item) => !rest.includes(item));
     const other = rest.reduce((sum, item) => sum + item.riseK, 0);
     return { riseK: heating.rise_k, shares: rest.length ? [...shown, { name: `${rest.length} more`, riseK: other }] : shown };
 }
 
 const local = (ref: string) => ref.slice(ref.indexOf(":") + 1);
 
-export const sinkName = (sink: SinkHeat) => (sink.mount ? `Mount ${sink.mount}` : `Heatsink on ${local(sink.component ?? "")}`);
+/** As the Board panel names it: a mount by what it touches. */
+export function sinkName(sink: SinkHeat, setup: SimSetup | null): string {
+    if (!sink.mount) return `Heatsink on ${local(sink.component ?? "")}`;
+    const mount = setup?.thermal_environment?.mounts?.find((item) => item.id === sink.mount);
+    return `Mount ${(mount && regionText(mount.region)) || sink.mount}`;
+}
 
 /** Temperatures at the same instants. */
 export interface Timeline {
