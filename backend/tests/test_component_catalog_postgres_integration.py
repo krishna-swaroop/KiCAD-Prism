@@ -1754,6 +1754,8 @@ class ComponentCatalogPostgresIntegrationTests(unittest.TestCase):
         component = self._component("upgrade-" + uuid.uuid4().hex[:8])
 
         with self.service.connection() as conn:
+            # Such a database has only parts. Other tests leave devices in this one, and their history cannot be deleted.
+            conn.execute("UPDATE components SET kind = 'part' WHERE kind = 'device'")
             conn.execute("DROP TABLE IF EXISTS catalog_schema_versions")
             conn.execute("DROP TABLE IF EXISTS catalog_schema_migrations")
             conn.commit()
