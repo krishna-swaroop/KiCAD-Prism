@@ -53,9 +53,10 @@ export function PartList({ parts, board, report, selected, onSelect, onFact }: {
     );
 }
 
+const of = (value?: number, limit?: number) => value !== undefined && `${celsius(value)}${limit === undefined ? "" : ` of ${limit}`}`;
+
 /** One part's temperatures, its heat, and over time when it is hottest and first over its limit. */
 export function PartFacts({ part }: { part: PartRow }) {
-    const of = (value?: number, limit?: number) => value !== undefined && `${celsius(value)}${limit === undefined ? "" : ` of ${limit}`}`;
     const facts = ([
         ["Junction", of(part.junctionC, part.junctionLimitC)], ["Case", of(part.caseC, part.caseLimitC)], ["Board under it", of(part.boardC)],
         ["Heat", part.powerW !== undefined && watts(part.powerW)], ["Hottest at", part.atS !== undefined && formatSpan(part.atS)],
