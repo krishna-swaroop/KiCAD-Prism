@@ -427,7 +427,10 @@ class RestoreStageTests(unittest.TestCase):
             self.assertFalse((root / "data/.projects.incoming").exists())
             self.assertNotIn("Restore complete", output)
             self.assertIn("Nothing was changed", output)
-            self.assertFalse(any("--wait" in call for call in compose_calls), "no startup after an aborted restore")
+            self.assertFalse(
+                any(call[-3:] == ["up", "-d", "--wait"] for call in compose_calls),
+                "no full startup after an aborted restore",
+            )
 
     def test_a_failed_startup_is_a_failure_after_the_data_was_replaced(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -486,6 +489,20 @@ class RestoreStageTests(unittest.TestCase):
             self.assertEqual(len(pg_calls), 1)
             self.assertIn("Restore complete", output)
             self.assertEqual((root / "data/ssh/restored.txt").read_text(encoding="utf-8"), "restored")
+
+    def test_restore_waits_for_postgres_health_before_reading_schema_versions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, archive = self._deployment(tmp)
+            code, compose_calls, _, _ = self._restore(root, archive, failing=set())
+
+            self.assertEqual(code, 0)
+            up_pg_idx = next(
+                i for i, call in enumerate(compose_calls) if call[-4:] == ["up", "-d", "--wait", "postgres"]
+            )
+            exec_idx = next(
+                i for i, call in enumerate(compose_calls) if compose_verb(call) == "exec"
+            )
+            self.assertLess(up_pg_idx, exec_idx)
 
 
 
@@ -652,7 +669,8 @@ def make_deployment(tmp: str) -> Path:
 
 
 class CreateTests(unittest.TestCase):
-    def _create(self, root: Path, output: Path):
+    def _create(self, root: Path, output: Path, *, failing: set[str] | None = None):
+        failing_verbs = failing or set()
         calls: list[list[str]] = []
         staging_dirs: list[str] = []
         real_temporary_directory = prism_backup.tempfile.TemporaryDirectory
@@ -675,7 +693,9 @@ class CreateTests(unittest.TestCase):
                 stdout = json.dumps(INSPECTED).encode("utf-8")
             elif verb == "exec":
                 stdout = b"7 2\n"
-            return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr=b"")
+            return subprocess.CompletedProcess(
+                command, 1 if verb in failing_verbs else 0, stdout=stdout, stderr=b""
+            )
 
         def fake_subprocess_run(command, **kwargs):
             calls.append(command)
@@ -686,18 +706,19 @@ class CreateTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, stderr=b"")
 
         args = argparse.Namespace(root=root, env_file=None, compose_file=None, output=output, hot=False)
+        out = io.StringIO()
         with patch.object(prism_backup, "run", fake_run), patch.object(
             prism_backup.subprocess, "run", fake_subprocess_run
         ), patch.object(prism_backup.tempfile, "TemporaryDirectory", recording_temporary_directory), \
-                contextlib.redirect_stdout(io.StringIO()):
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             code = prism_backup.create(args)
-        return code, calls, staging_dirs
+        return code, calls, staging_dirs, out.getvalue()
 
     def test_archive_holds_identity_and_every_payload_and_stages_beside_the_output(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = make_deployment(tmp)
             output = Path(tmp) / "backups" / "out.tar.gz"
-            code, calls, staging_dirs = self._create(root, output)
+            code, calls, staging_dirs, _ = self._create(root, output)
 
             self.assertEqual(code, 0)
             self.assertEqual(staging_dirs, [output.parent.resolve()])
@@ -724,6 +745,21 @@ class CreateTests(unittest.TestCase):
             self.assertLess(verbs.index("stop"), verbs.index("start"))
             caddy_call = next(i for i, call in enumerate(calls) if "--entrypoint" in call)
             self.assertLess(verbs.index("start"), caddy_call)
+
+            verify_args = argparse.Namespace(archive=output)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(prism_backup.verify(verify_args), 0)
+
+    def test_a_failed_restart_writes_the_archive_but_returns_nonzero(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_deployment(tmp)
+            output = Path(tmp) / "backups" / "out.tar.gz"
+            code, calls, _, out = self._create(root, output, failing={"start"})
+
+            self.assertEqual(code, 1)
+            self.assertTrue(output.is_file(), "archive must still be written when restart fails")
+            self.assertIn("did not restart", out)
+            self.assertTrue(any(compose_verb(call) == "start" for call in calls))
 
             verify_args = argparse.Namespace(archive=output)
             with contextlib.redirect_stdout(io.StringIO()):

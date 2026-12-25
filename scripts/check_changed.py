@@ -49,8 +49,10 @@ def _git_changed_files(root: Path, base: str | None) -> list[str]:
     paths: set[str] = set()
     diff_cmd = ["git", "diff", "--name-only", base, "HEAD"] if base else ["git", "diff", "--name-only", "HEAD"]
     res = subprocess.run(diff_cmd, cwd=root, capture_output=True, text=True, check=False)
-    if res.returncode == 0:
-        paths.update(line.strip() for line in res.stdout.splitlines() if line.strip())
+    if res.returncode != 0:
+        detail = res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}"
+        raise RuntimeError(f"git diff failed: {detail}")
+    paths.update(line.strip() for line in res.stdout.splitlines() if line.strip())
     if not base:
         untracked = subprocess.run(
             ["git", "ls-files", "--others", "--exclude-standard"],
@@ -59,8 +61,10 @@ def _git_changed_files(root: Path, base: str | None) -> list[str]:
             text=True,
             check=False,
         )
-        if untracked.returncode == 0:
-            paths.update(line.strip() for line in untracked.stdout.splitlines() if line.strip())
+        if untracked.returncode != 0:
+            detail = untracked.stderr.strip() or untracked.stdout.strip() or f"exit {untracked.returncode}"
+            raise RuntimeError(f"git ls-files failed: {detail}")
+        paths.update(line.strip() for line in untracked.stdout.splitlines() if line.strip())
     return sorted(paths)
 
 
@@ -96,7 +100,8 @@ def _backend_test_targets(root: Path, files: list[str]) -> tuple[bool, list[str]
     for path in backend_py:
         rel = path[len("backend/"):]
         if rel.startswith("tests/") and Path(rel).name.startswith("test_"):
-            targets.add(rel)
+            if (root / path).exists():
+                targets.add(rel)
             continue
         stem = Path(rel).stem
         if stem in {"__init__", "conftest", "main", "config", "deps", "models", "database"}:
@@ -107,7 +112,7 @@ def _backend_test_targets(root: Path, files: list[str]) -> tuple[bool, list[str]
             targets.update(matched)
         else:
             unmatched = True
-    return unmatched, sorted(targets)
+    return unmatched, sorted(t for t in targets if (root / "backend" / t).exists())
 
 
 def _script_test_targets(root: Path, files: list[str]) -> list[str]:
@@ -120,7 +125,8 @@ def _script_test_targets(root: Path, files: list[str]) -> list[str]:
     for path in script_py:
         name = Path(path).name
         if name.startswith("test_"):
-            targets.add(path)
+            if (root / path).exists():
+                targets.add(path)
         else:
             stem = Path(path).stem
             matched = [f"scripts/{t}" for t in all_tests if stem in t]
@@ -128,7 +134,7 @@ def _script_test_targets(root: Path, files: list[str]) -> list[str]:
                 targets.update(matched)
             else:
                 targets.update(f"scripts/{t}" for t in all_tests)
-    return sorted(targets)
+    return sorted(t for t in targets if (root / t).exists())
 
 
 def plan_steps(
@@ -199,7 +205,7 @@ def plan_steps(
                     CommandStep(
                         "frontend vitest (related)",
                         fe_dir,
-                        ("npx", "vitest", "run", "--passWithNoTests", "--related", *non_tests, *direct_tests),
+                        ("npx", "vitest", "related", "--run", "--passWithNoTests", *non_tests, *direct_tests),
                     )
                 )
             elif direct_tests:
@@ -262,7 +268,11 @@ def main(argv: list[str] | None = None) -> int:
         raw = sys.stdin.read() if args.files_from == "-" else Path(args.files_from).read_text(encoding="utf-8")
         files = [line.strip() for line in raw.splitlines() if line.strip()]
     else:
-        files = _git_changed_files(ROOT, args.base)
+        try:
+            files = _git_changed_files(ROOT, args.base)
+        except RuntimeError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
 
     steps = plan_steps(files, root=ROOT, skip_lint=args.skip_lint, skip_tests=args.skip_tests)
     if not steps:
