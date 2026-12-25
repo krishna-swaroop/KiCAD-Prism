@@ -226,6 +226,30 @@ def _resolve_pat_user(row: dict) -> AuthenticatedUser:
     )
 
 
+def _token_owner(payload: dict[str, Any], auth_type: str, *, with_user_id: bool = False) -> AuthenticatedUser:
+    """Build the caller from an already validated agent, MCP or provider token.
+
+    The token carries scopes, not identity: the owner and their role are re-read
+    now, so a role change or removed account takes effect at once. Without
+    ``with_user_id`` the caller has no user id, and tracker audits name the owner
+    by email.
+    """
+    current, role = _resolve_allowed_user_and_role(str(payload["email"]))
+    if current is None or role is None:
+        raise HTTPException(status_code=401, detail="Invalid bearer token")
+    return AuthenticatedUser(
+        email=str(current["email"]),
+        name=str(current["name"]),
+        picture=str(current.get("picture") or ""),
+        role=role,
+        auth_type=auth_type,
+        client_id=str(payload.get("client_id") or ""),
+        token_id=str(payload.get("jti") or ""),
+        scopes=str(payload.get("scope") or "").split(),
+        user_id=str(current.get("user_id") or "") if with_user_id else "",
+    )
+
+
 def _resolve_bearer_user(token: str) -> AuthenticatedUser:
     # Personal access tokens are recognisably prefixed rather than signed, so they
     # are checked before the ``v1.`` envelope and never fall through to it.
@@ -246,59 +270,16 @@ def _resolve_bearer_user(token: str) -> AuthenticatedUser:
             # Best-effort, throttled: keep the registry's "last used" column honest
             # without a DB write on every request. Never fails the request.
             agent_auth_service.touch_agent_token(payload)
-            # Like MCP and provider tokens: re-read the owner and their role now,
-            # so a role change or removed account takes effect at once.
-            current, role = _resolve_allowed_user_and_role(str(payload["email"]))
-            if current is None or role is None:
-                raise HTTPException(status_code=401, detail="Invalid bearer token")
-            return AuthenticatedUser(
-                email=str(current["email"]),
-                name=str(current["name"]),
-                picture=str(current.get("picture") or ""),
-                role=role,
-                auth_type="agent",
-                client_id=str(payload.get("client_id") or ""),
-                token_id=str(payload.get("jti") or ""),
-                scopes=str(payload.get("scope") or "").split(),
-            )
+            return _token_owner(payload, "agent")
 
         if token_type == "mcp":
             payload = mcp_auth_service.validate_access_token(token, verified_payload=verified)
-            # MCP tokens carry scopes, not identity: re-read the owner and their
-            # role now, so a role change or removed account takes effect at once.
-            current, role = _resolve_allowed_user_and_role(str(payload["email"]))
-            if current is None or role is None:
-                raise HTTPException(status_code=401, detail="Invalid bearer token")
-            return AuthenticatedUser(
-                email=str(current["email"]),
-                name=str(current["name"]),
-                picture=str(current.get("picture") or ""),
-                role=role,
-                auth_type=policy.MCP_AUTH_TYPE,
-                client_id=str(payload.get("client_id") or ""),
-                token_id=str(payload.get("jti") or ""),
-                scopes=str(payload.get("scope") or "").split(),
-                user_id=str(current.get("user_id") or ""),
-            )
+            # The person owns what their MCP client writes, so audits name them by id.
+            return _token_owner(payload, policy.MCP_AUTH_TYPE, with_user_id=True)
 
         if token_type == "access":
             payload = provider_auth_service.validate_access_token(token, verified_payload=verified)
-            scopes = str(payload.get("scope") or "").split()
-            # Provider tokens carry scopes, not identity: re-read the owner and
-            # their role now, so a role change or removed account takes effect at once.
-            current, role = _resolve_allowed_user_and_role(str(payload["email"]))
-            if current is None or role is None:
-                raise HTTPException(status_code=401, detail="Invalid bearer token")
-            return AuthenticatedUser(
-                email=str(current["email"]),
-                name=str(current["name"]),
-                picture=str(current.get("picture") or ""),
-                role=role,
-                auth_type="kicad_provider",
-                client_id=str(payload.get("client_id") or ""),
-                token_id=str(payload.get("jti") or ""),
-                scopes=scopes,
-            )
+            return _token_owner(payload, policy.PROVIDER_AUTH_TYPE)
 
         if token_type == "service_access":
             payload = service_client_service.validate_service_access_token(token)
