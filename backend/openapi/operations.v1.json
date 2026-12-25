@@ -1039,6 +1039,11 @@
     "path": "/api/v1/projects/{project_id}/design/3d-models",
     "typed": true
   },
+  "get_monorepo_structure": {
+    "method": "GET",
+    "path": "/api/v1/projects/monorepos/{repo_name}/structure",
+    "typed": true
+  },
   "get_number_endings": {
     "method": "GET",
     "path": "/api/v1/supply/settings/number-endings",
@@ -1207,6 +1212,11 @@
   "get_project_tracker": {
     "method": "GET",
     "path": "/api/v1/projects/{project_id}/tracker",
+    "typed": true
+  },
+  "get_project_variants": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/variants",
     "typed": true
   },
   "get_project_viewer_support_files": {
@@ -1589,6 +1599,11 @@
     "path": "/api/v1/catalog/components/{component_id}/models",
     "typed": true
   },
+  "list_monorepos": {
+    "method": "GET",
+    "path": "/api/v1/projects/monorepos",
+    "typed": true
+  },
   "list_my_sessions": {
     "method": "GET",
     "path": "/api/v1/auth/sessions",
@@ -1947,6 +1962,11 @@
   "project_state": {
     "method": "GET",
     "path": "/api/v1/supply/tracking/projects/{project_id}",
+    "typed": true
+  },
+  "project_tracker_health": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/tracker/health",
     "typed": true
   },
   "promote_comment_to_tracker": {
@@ -2547,6 +2567,16 @@
   "test_webhook": {
     "method": "POST",
     "path": "/api/v1/settings/webhooks/{webhook_id}/test",
+    "typed": true
+  },
+  "thread_sync_history": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/comments/{comment_id}/tracker/history",
+    "typed": true
+  },
+  "thread_sync_status": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/comments/{comment_id}/tracker",
     "typed": true
   },
   "token": {

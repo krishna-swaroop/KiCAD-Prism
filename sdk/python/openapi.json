@@ -28290,6 +28290,157 @@
         "title": "MoneyOther",
         "type": "object"
       },
+      "Monorepo": {
+        "properties": {
+          "last_synced": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Synced"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "project_count": {
+            "title": "Project Count",
+            "type": "integer"
+          },
+          "repo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Url"
+          }
+        },
+        "required": [
+          "name",
+          "project_count",
+          "last_synced",
+          "repo_url"
+        ],
+        "title": "Monorepo",
+        "type": "object"
+      },
+      "MonorepoFolder": {
+        "properties": {
+          "item_count": {
+            "title": "Item Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "item_count"
+        ],
+        "title": "MonorepoFolder",
+        "type": "object"
+      },
+      "MonorepoProject": {
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "has_thumbnail": {
+            "title": "Has Thumbnail",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_modified": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Modified"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "relative_path": {
+            "title": "Relative Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "display_name",
+          "relative_path",
+          "has_thumbnail",
+          "last_modified"
+        ],
+        "title": "MonorepoProject",
+        "type": "object"
+      },
+      "MonorepoStructure": {
+        "properties": {
+          "current_path": {
+            "title": "Current Path",
+            "type": "string"
+          },
+          "folders": {
+            "items": {
+              "$ref": "#/components/schemas/MonorepoFolder"
+            },
+            "title": "Folders",
+            "type": "array"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/MonorepoProject"
+            },
+            "title": "Projects",
+            "type": "array"
+          },
+          "repo_name": {
+            "title": "Repo Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo_name",
+          "current_path",
+          "folders",
+          "projects"
+        ],
+        "title": "MonorepoStructure",
+        "type": "object"
+      },
       "MoveProjectRequest": {
         "properties": {
           "folder_id": {
@@ -34454,6 +34605,59 @@
           "variants"
         ],
         "title": "ProjectTrackingState",
+        "type": "object"
+      },
+      "ProjectVariantCatalog": {
+        "additionalProperties": true,
+        "description": "The revision's variant catalog and its diagnostics.",
+        "properties": {
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
+          },
+          "diagnostics": {
+            "items": {
+              "$ref": "#/components/schemas/VariantCatalogDiagnostic"
+            },
+            "title": "Diagnostics",
+            "type": "array"
+          },
+          "projectId": {
+            "title": "Projectid",
+            "type": "string"
+          },
+          "schema": {
+            "title": "Schema",
+            "type": "string"
+          },
+          "sourceRevisionKey": {
+            "title": "Sourcerevisionkey",
+            "type": "string"
+          },
+          "variants": {
+            "items": {
+              "$ref": "#/components/schemas/VariantCatalogEntry"
+            },
+            "title": "Variants",
+            "type": "array"
+          }
+        },
+        "required": [
+          "schema",
+          "projectId",
+          "commit",
+          "sourceRevisionKey",
+          "variants",
+          "diagnostics"
+        ],
+        "title": "ProjectVariantCatalog",
         "type": "object"
       },
       "Promises": {
@@ -49760,6 +49964,113 @@
         "title": "VariableUsage",
         "type": "object"
       },
+      "VariantCatalogDiagnostic": {
+        "additionalProperties": true,
+        "description": "A catalog-builder diagnostic, in today's key order.",
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "detail": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Severity"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "title": "VariantCatalogDiagnostic",
+        "type": "object"
+      },
+      "VariantCatalogEntry": {
+        "additionalProperties": true,
+        "description": "One named design variant in the catalog order.",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "sources"
+        ],
+        "title": "VariantCatalogEntry",
+        "type": "object"
+      },
       "VendorProfileList": {
         "additionalProperties": true,
         "properties": {
@@ -59138,6 +59449,83 @@
         ]
       }
     },
+    "/api/v1/projects/monorepos": {
+      "get": {
+        "operationId": "list_monorepos",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Monorepo"
+                  },
+                  "title": "Response List Monorepos",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List repositories that hold several projects",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/monorepos/{repo_name}/structure": {
+      "get": {
+        "operationId": "get_monorepo_structure",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "repo_name",
+            "required": true,
+            "schema": {
+              "title": "Repo Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "subpath",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Subpath",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonorepoStructure"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Folders and projects under one monorepo path",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
     "/api/v1/projects/search": {
       "get": {
         "description": "Search across all projects (standalone and monorepo sub-projects).\nUses SQL LIKE \u2014 no full hydration needed. An empty query lists every project\nthe caller may see, by name, up to ``limit``.",
@@ -61194,6 +61582,112 @@
         "summary": "Get one comment thread for a live refresh",
         "tags": [
           "comments"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/comments/{comment_id}/tracker": {
+      "get": {
+        "operationId": "thread_sync_status",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "comment_id",
+            "required": true,
+            "schema": {
+              "title": "Comment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Thread Sync Status",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Thread Sync Status",
+        "tags": [
+          "tracker-sync"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/comments/{comment_id}/tracker/history": {
+      "get": {
+        "operationId": "thread_sync_history",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "comment_id",
+            "required": true,
+            "schema": {
+              "title": "Comment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Thread Sync History",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Thread Sync History",
+        "tags": [
+          "tracker-sync"
         ]
       }
     },
@@ -69121,6 +69615,108 @@
         "summary": "Acknowledge Project Tracker",
         "tags": [
           "project-trackers"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/tracker/health": {
+      "get": {
+        "operationId": "project_tracker_health",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Project Tracker Health",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Project Tracker Health",
+        "tags": [
+          "tracker-sync"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/variants": {
+      "get": {
+        "operationId": "get_project_variants",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "commit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Commit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectVariantCatalog"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The revision's ordered design-variant catalog",
+        "tags": [
+          "variants"
         ]
       }
     },

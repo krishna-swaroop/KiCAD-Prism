@@ -1,6 +1,6 @@
-"""Wire-format tracker projections, retry and unlink (TR-35, C5/C7/C8).
+"""Wire-format tracker projections, retry and sync history (TR-35, C5/C7/C8).
 
-Builds comment-embedded ``tracker`` objects.
+Builds comment-embedded ``tracker`` objects plus sanitized sync-op history.
 Observed remote state, pending local intent and link existence stay separate
 fields so the UI never collapses inaccessible/deleted/transferred/paused/failed
 into one ambiguous badge.
@@ -353,6 +353,28 @@ def attach_tracker_projection(
     )[0]
 
 
+def wire_sync_op(row: Mapping[str, Any]) -> dict:
+    """Sanitized SyncOp DTO for history responses."""
+
+    payload = {
+        "opId": str(row.get("id") or ""),
+        "trackedThreadId": str(row.get("tracked_thread_id") or ""),
+        "op": str(row.get("op") or ""),
+        "state": str(row.get("state") or ""),
+        "createdAt": _iso8601(row.get("created_at")),
+        "sentAt": _iso8601(row.get("sent_at")),
+        "localRevision": row.get("local_revision"),
+        "destinationGeneration": int(row.get("destination_generation") or 1),
+        "actorUserId": row.get("actor_user_id"),
+        "expectedRemoteState": row.get("expected_remote_state"),
+        "attempts": int(row.get("attempts") or 0),
+        "nextAttemptAt": _iso8601(row.get("next_attempt_at")),
+        "externalResultId": row.get("external_result_id"),
+        "lastError": _wire_provider_error(row.get("last_error")),
+    }
+    return payload
+
+
 def can_retry_projection(tracker: Mapping[str, Any] | None) -> bool:
     if not tracker:
         return False
@@ -396,6 +418,18 @@ def _retryable_op(conn: Any, thread_id: str) -> Optional[dict]:
         (thread_id, list(RETRYABLE_OP_STATES)),
     ).fetchone()
     return dict(row) if row else None
+
+
+def list_thread_history(conn: Any, thread_id: str) -> list[dict]:
+    rows = conn.execute(
+        """
+        SELECT * FROM sync_ops
+        WHERE tracked_thread_id = %s
+        ORDER BY created_at ASC, id ASC
+        """,
+        (thread_id,),
+    ).fetchall()
+    return [wire_sync_op(row) for row in rows]
 
 
 def retry_thread_sync(
@@ -575,11 +609,60 @@ def repromote_thread_sync(
     )["tracker"]
 
 
+def _comment_thread(conn: Any, project_id: str, comment_id: str) -> dict | None:
+    comment = conn.execute(
+        "SELECT id FROM comments WHERE project_id = %s AND id = %s AND deleted_at IS NULL",
+        (project_id, comment_id),
+    ).fetchone()
+    if comment is None:
+        raise KeyError("comment_not_found")
+    return _live_thread(conn, comment_id)
+
+
+def load_thread_history(conn: Any, *, project_id: str, comment_id: str) -> dict:
+    thread = _comment_thread(conn, project_id, comment_id)
+    return {
+        "commentId": comment_id,
+        "trackedThreadId": str(thread["id"]) if thread else None,
+        "operations": list_thread_history(conn, str(thread["id"])) if thread else [],
+    }
+
+
+def load_thread_status(
+    conn: Any,
+    *,
+    project_id: str,
+    comment_id: str,
+) -> dict:
+    thread = _comment_thread(conn, project_id, comment_id)
+    projection = attach_tracker_projection(
+        conn, project_id, _comment_for_projection(conn, project_id, comment_id),
+    )
+    tracker = projection.get("tracker") or {}
+    history_count = 0
+    if thread is not None:
+        row = conn.execute(
+            "SELECT COUNT(*) AS n FROM sync_ops WHERE tracked_thread_id = %s",
+            (thread["id"],),
+        ).fetchone()
+        history_count = int((row or {}).get("n") or 0)
+    return {
+        "commentId": comment_id,
+        "trackedThreadId": str(thread["id"]) if thread else None,
+        "tracker": tracker,
+        "historyCount": history_count,
+    }
+
+
 __all__ = [
     "attach_tracker_projection",
     "attach_tracker_projections",
     "can_retry_projection",
+    "list_thread_history",
+    "load_thread_history",
+    "load_thread_status",
     "repromote_thread_sync",
     "retry_thread_sync",
     "unlink_thread_sync",
+    "wire_sync_op",
 ]
