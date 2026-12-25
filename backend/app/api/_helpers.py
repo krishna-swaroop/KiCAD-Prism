@@ -300,6 +300,13 @@ def gzip_json_response(
         if etag_matches(request, etag):
             return Response(status_code=304, headers=response_headers)
     body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return gzip_json_bytes(request, body, response_headers)
+
+
+def gzip_json_bytes(request: Request, body: bytes, headers: Dict[str, str]) -> Response:
+    """A JSON ``body`` that is already serialized, gzipped here when the client takes it."""
+
+    response_headers = dict(headers)
     threshold = min(COMMIT_FILE_STREAM_BYTES, _WORKER_GZIP_JSON_BYTES)
     if len(body) >= threshold and _accepts_gzip(request):
         body = gzip.compress(body, compresslevel=file_service.GZIP_COPY_LEVEL, mtime=0)
