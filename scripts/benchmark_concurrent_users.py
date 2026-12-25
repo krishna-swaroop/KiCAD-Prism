@@ -560,7 +560,7 @@ async def run_design_compare_job(
             metrics,
             "projects.design_compare.result",
         )
-        if isinstance(result, dict) and result.get("schema") == "prism.design_compare_bundle_v1":
+        if isinstance(result, dict) and result.get("schema") == "prism.design_compare_bundle_v2":
             await asyncio.gather(
                 *(
                     fetch_json(
