@@ -75,6 +75,7 @@ import {
     logComparisonDebug,
     logComparisonDebugError,
 } from "./comparison-debug-log";
+import { buildDiffResolutionReport } from "./diff-resolution-report";
 
 type ComparisonPresentationShellProps = {
     projectId: string;
@@ -118,8 +119,6 @@ const ignoreRightRailChange = () => undefined;
  * a hang into an error, not to police performance.
  */
 const PREPARE_COMPARISON_TIMEOUT_MS = 45_000;
-/** The debug-log endpoint rejects events over 128 KiB. */
-const MAX_LOGGED_DIAGNOSTICS = 200;
 
 function normalizedPath(value: string): string {
     return value.replace(/\\/g, "/").replace(/^\.\//, "");
@@ -720,15 +719,10 @@ export const ComparisonPresentationShell = memo(function ComparisonPresentationS
                 metrics: next.getMetrics(),
                 viewerState: viewerState(primaryViewer),
             });
-            logComparisonDebug("session.prepare.resolution", {
-                documentPath: next.preparation.document.path,
-                context: next.preparation.context,
-                prepareMs: next.preparation.prepareMs,
-                sourceCacheHit: next.preparation.sourceCacheHit,
-                ...next.preparation.resolution,
-                diagnosticCount: next.preparation.diagnostics?.length ?? 0,
-                diagnostics: next.preparation.diagnostics?.slice(0, MAX_LOGGED_DIAGNOSTICS),
-            });
+            logComparisonDebug(
+                "session.prepare.resolution",
+                buildDiffResolutionReport(next.preparation),
+            );
         }).catch((caught) => {
             if (
                 cancelled

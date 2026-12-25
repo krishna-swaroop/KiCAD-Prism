@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 
 import { isDialogSubmitShortcut } from "@/lib/dialog-shortcuts";
 import { Button } from "@/components/ui/button";
@@ -37,6 +37,7 @@ export function FolderNameDialog({
   // Mounted only while open (see workspace.tsx), so each open is a fresh
   // component and the initial value is already the reset.
   const [name, setName] = useState(initialName);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   const submit = () => {
     const trimmed = name.trim();
@@ -61,12 +62,21 @@ export function FolderNameDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent onKeyDown={handleDialogKeyDown}>
+      <DialogContent
+        onKeyDown={handleDialogKeyDown}
+        onOpenAutoFocus={(event) => {
+          // The default selects the whole name, so typing a suffix would replace it.
+          event.preventDefault();
+          inputRef.current?.focus();
+          inputRef.current?.setSelectionRange(initialName.length, initialName.length);
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         <Input
+          ref={inputRef}
           value={name}
           onChange={(event) => setName(event.target.value)}
           onKeyDown={(event) => {
