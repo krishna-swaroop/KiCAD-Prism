@@ -430,6 +430,18 @@ class GitHubIdentityAdapterTests(_AdapterContract, unittest.TestCase):
             ["https://ghe.example/login/oauth/access_token", "https://ghe.example/api/v3/user"],
         )
 
+    def test_separate_api_and_web_hosts_are_both_reachable(self) -> None:
+        self.adapter = self.make_adapter(self.make_app(
+            instance_kind="ghes", base_url="https://api.example/api/v3", web_url="https://web.example",
+        ))
+        self.forge.reply(200, {"access_token": self.access})
+        self.forge.reply(200, {"id": 7, "login": "ada"})
+        self.adapter.whoami(self.exchange())
+        self.assertEqual(
+            [call["url"] for call in self.forge.calls],
+            ["https://web.example/login/oauth/access_token", "https://api.example/api/v3/user"],
+        )
+
     def test_insecure_roots_are_refused(self) -> None:
         for overrides in ({"web_url": "http://github.example"}, {"instance_kind": "ghes", "base_url": ""}):
             with self.subTest(overrides=overrides), self.assertRaises(ProviderError) as caught:
