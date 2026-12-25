@@ -31,7 +31,7 @@ pub const REVIEW_SIDECAR_SCHEMA: &str = "prism.design_compare_review_v1";
 /// in `REVIEW_GROUPS_VERSION` of `backend/app/services/design_query/review_groups.py`
 /// and in `fixtures/review-groups/groups-version.txt`. The backend serves a
 /// precomputed sidecar only when its recorded version equals its own.
-pub const REVIEW_GROUPS_VERSION: u32 = 1;
+pub const REVIEW_GROUPS_VERSION: u32 = 2;
 
 /// Review domain (`"sch"` or `"pcb"`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

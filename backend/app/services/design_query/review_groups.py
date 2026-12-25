@@ -70,7 +70,7 @@ from app.services.design_query.review_evidence import (
 #: (``native/src/rs/prism-projections/src/compare/review_groups/mod.rs``) and in
 #: ``fixtures/review-groups/groups-version.txt``. The review route serves a
 #: sidecar only when its recorded version equals this one.
-REVIEW_GROUPS_VERSION = 1
+REVIEW_GROUPS_VERSION = 2
 
 
 def _net_rename_identity(old_name: str, new_name: str) -> dict[str, Any]:

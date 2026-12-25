@@ -455,42 +455,108 @@ pub(crate) fn component_identity(
     }
 }
 
+#[derive(Default)]
+struct NetEvidence {
+    copper_new_to_olds: HashMap<String, HashSet<String>>,
+    all_old_to_news: HashMap<String, HashSet<String>>,
+    all_new_to_olds: HashMap<String, HashSet<String>>,
+    old_nets: HashSet<String>,
+    new_nets: HashSet<String>,
+}
+
+impl NetEvidence {
+    fn record_change(&mut self, change: &Map<String, Value>) {
+        if change.get("domain").and_then(Value::as_str) != Some("pcb") {
+            return;
+        }
+        let is_copper = is_pcb_copper(&object_kind(change));
+        let pair_keys: &[&str] = if is_copper {
+            &["Net", "name"]
+        } else {
+            &["Net"]
+        };
+        if let Some((old_raw, new_raw)) = string_field_pair(change, pair_keys) {
+            self.record_pair(old_raw.trim(), new_raw.trim(), is_copper);
+            return;
+        }
+        let net = text(change.get("net"));
+        let net = net.trim();
+        if net.is_empty() {
+            return;
+        }
+        match change.get("kind").and_then(Value::as_str) {
+            Some("removed") => {
+                self.old_nets.insert(net.to_owned());
+            }
+            Some("added") => {
+                self.new_nets.insert(net.to_owned());
+            }
+            _ => {
+                self.old_nets.insert(net.to_owned());
+                self.new_nets.insert(net.to_owned());
+            }
+        }
+    }
+
+    fn record_pair(&mut self, old_name: &str, new_name: &str, is_copper: bool) {
+        if !old_name.is_empty() {
+            self.old_nets.insert(old_name.to_owned());
+        }
+        if !new_name.is_empty() {
+            self.new_nets.insert(new_name.to_owned());
+        }
+        if old_name.is_empty() || new_name.is_empty() || old_name == new_name {
+            return;
+        }
+        self.all_old_to_news
+            .entry(old_name.to_owned())
+            .or_default()
+            .insert(new_name.to_owned());
+        self.all_new_to_olds
+            .entry(new_name.to_owned())
+            .or_default()
+            .insert(old_name.to_owned());
+        if is_copper {
+            self.copper_new_to_olds
+                .entry(new_name.to_owned())
+                .or_default()
+                .insert(old_name.to_owned());
+        }
+    }
+}
+
 pub(crate) fn build_net_aliases(
     changes: &[Cow<'_, Map<String, Value>>],
 ) -> HashMap<String, String> {
-    let mut canonical: HashMap<String, String> = HashMap::new();
+    let mut evidence = NetEvidence::default();
     for change in changes {
-        let change = change.as_ref();
-        if change.get("domain").and_then(Value::as_str) != Some("pcb") {
+        evidence.record_change(change.as_ref());
+    }
+
+    let mut aliases = HashMap::new();
+    for (new_name, copper_olds) in evidence.copper_new_to_olds {
+        if copper_olds.len() != 1 {
             continue;
         }
-        if !is_pcb_copper(&object_kind(change)) {
-            continue;
-        }
-        let Some((old_raw, new_raw)) = string_field_pair(change, &["Net", "name"]) else {
+        let Some(old_name) = copper_olds.into_iter().next() else {
             continue;
         };
-        let new_name = new_raw.trim();
-        let old_name = old_raw.trim();
-        if new_name.is_empty() || old_name.is_empty() || new_name == old_name {
+        if evidence
+            .all_new_to_olds
+            .get(&new_name)
+            .is_none_or(|s| s.len() != 1)
+            || evidence
+                .all_old_to_news
+                .get(&old_name)
+                .is_none_or(|s| s.len() != 1)
+            || evidence.old_nets.contains(&new_name)
+            || evidence.new_nets.contains(&old_name)
+        {
             continue;
         }
-        canonical.insert(new_name.to_owned(), old_name.to_owned());
+        aliases.insert(new_name, old_name);
     }
-    let mut resolved = HashMap::with_capacity(canonical.len());
-    for name in canonical.keys() {
-        let mut seen = HashSet::new();
-        seen.insert(name.as_str());
-        let mut current = name.as_str();
-        while let Some(following) = canonical.get(current) {
-            if !seen.insert(following.as_str()) {
-                break;
-            }
-            current = following.as_str();
-        }
-        resolved.insert(name.clone(), current.to_owned());
-    }
-    resolved
+    aliases
 }
 
 pub(crate) fn canonical_net_name(

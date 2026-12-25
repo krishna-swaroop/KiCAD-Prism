@@ -3,7 +3,7 @@ import { Download, File, FileText, Package, Image as ImageIcon, Folder, ChevronR
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { FileItem, TreeNode, formatBytes, buildFileTree, calculateTotalSize } from "@/lib/file-utils";
-import { fetchApi } from "@/lib/api";
+import { fetchApi, readApiError } from "@/lib/api";
 import { FabricationDialog } from "@/components/fabrication-viewer/fabrication-dialog";
 import { RepositoryModels, outputModelPath, useModelSelection, useRepositoryModels } from "@/components/repository-models/repository-models";
 import { holdsLayers, isLayerName, outputsSource, type OutputType } from "@/components/fabrication-viewer/sources";
@@ -213,6 +213,8 @@ function TreeNodeComponent({
 export function AssetsPortal({ projectId, commit }: AssetsPortalProps) {
     const [designFiles, setDesignFiles] = useState<FileItem[]>([]);
     const [mfgFiles, setMfgFiles] = useState<FileItem[]>([]);
+    const [designError, setDesignError] = useState<string | null>(null);
+    const [mfgError, setMfgError] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     const [viewing, setViewing] = useState<FabricationTarget | null>(null);
     const models = useRepositoryModels(projectId, commit);
@@ -236,6 +238,10 @@ export function AssetsPortal({ projectId, commit }: AssetsPortalProps) {
 
         const fetchFiles = async () => {
             setLoading(true);
+            setDesignFiles([]);
+            setMfgFiles([]);
+            setDesignError(null);
+            setMfgError(null);
             try {
                 const [designRes, mfgRes] = await Promise.all([
                     fetchApi(appendCommit(`/api/projects/${projectId}/files?type=design`), { signal }),
@@ -246,15 +252,26 @@ export function AssetsPortal({ projectId, commit }: AssetsPortalProps) {
 
                 if (designRes.ok) {
                     const data = await designRes.json();
-                    setDesignFiles(data);
+                    if (!signal.aborted) setDesignFiles(data);
+                } else {
+                    const message = (await readApiError(designRes, "Failed to load design outputs")) || "Failed to load design outputs";
+                    if (!signal.aborted) setDesignError(message);
                 }
+
                 if (mfgRes.ok) {
                     const data = await mfgRes.json();
-                    setMfgFiles(data);
+                    if (!signal.aborted) setMfgFiles(data);
+                } else {
+                    const message = (await readApiError(mfgRes, "Failed to load manufacturing outputs")) || "Failed to load manufacturing outputs";
+                    if (!signal.aborted) setMfgError(message);
                 }
             } catch (err) {
                 if (err instanceof DOMException && err.name === "AbortError") return;
-                console.error("Failed to fetch files", err);
+                if (!signal.aborted) {
+                    const message = err instanceof Error && err.message ? err.message : "Failed to load output files";
+                    setDesignError(message);
+                    setMfgError(message);
+                }
             } finally {
                 // The abort guard is required: an unconditional reset would let
                 // the stale, aborted effect clear the replacement effect's spinner.
@@ -314,7 +331,9 @@ export function AssetsPortal({ projectId, commit }: AssetsPortalProps) {
                     </div>
                 </div>
                 <div className="border rounded-lg p-4 max-h-[600px] overflow-y-auto">
-                    {designFiles.length === 0 ? (
+                    {designError ? (
+                        <p role="alert" className="text-sm text-destructive text-center py-8">{designError}</p>
+                    ) : designFiles.length === 0 ? (
                         <p className="text-sm text-muted-foreground text-center py-8">No files found</p>
                     ) : (
                         <div className="space-y-1">
@@ -349,7 +368,9 @@ export function AssetsPortal({ projectId, commit }: AssetsPortalProps) {
                     </div>
                 </div>
                 <div className="border rounded-lg p-4 max-h-[600px] overflow-y-auto">
-                    {mfgFiles.length === 0 ? (
+                    {mfgError ? (
+                        <p role="alert" className="text-sm text-destructive text-center py-8">{mfgError}</p>
+                    ) : mfgFiles.length === 0 ? (
                         <p className="text-sm text-muted-foreground text-center py-8">No files found</p>
                     ) : (
                         <div className="space-y-1">

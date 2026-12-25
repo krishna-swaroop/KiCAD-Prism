@@ -56,7 +56,7 @@ interface CommentPanelProps {
     comments: Comment[];
     onClose: () => void;
     onResolve: (commentId: string, resolved: boolean) => void;
-    onReply: (commentId: string, content: string) => Promise<void>;
+    onReply: (commentId: string, content: string) => Promise<boolean>;
     onDelete: (commentId: string) => Promise<void>;
     onCommentClick: (comment: Comment) => void;
     canModify: boolean;
@@ -281,7 +281,7 @@ const PanelCommentCard = memo(function PanelCommentCard({
     unread: boolean;
     onSeen: (comment: Comment) => void;
     onResolve: (id: string, resolved: boolean) => void;
-    onReply: (id: string, content: string) => Promise<void>;
+    onReply: (id: string, content: string) => Promise<boolean>;
     onDelete: (id: string) => Promise<void>;
     onClick: (comment: Comment) => void;
     canModify: boolean;
@@ -573,7 +573,7 @@ function PanelReplyComposer({
     restoredDraft?: string;
     autoFocus: boolean;
     onDraftChange: (markdown: string) => void;
-    onReply: (id: string, content: string) => Promise<void>;
+    onReply: (id: string, content: string) => Promise<boolean>;
     onSeen: (comment: Comment) => void;
     onClose: () => void;
 }) {
@@ -585,9 +585,10 @@ function PanelReplyComposer({
         if (!canSendReply) return;
         setIsSubmitting(true);
         try {
-            await onReply(comment.id, draft.markdown);
-            onClose();
-            onSeen(comment);
+            if (await onReply(comment.id, draft.markdown)) {
+                onClose();
+                onSeen(comment);
+            }
         } finally {
             setIsSubmitting(false);
         }

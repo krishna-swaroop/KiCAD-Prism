@@ -32,7 +32,7 @@ interface CommentCardProps {
     canModify: boolean;
     onClose: () => void;
     onResolve: (commentId: string, resolved: boolean) => void;
-    onReply: (commentId: string, content: string) => Promise<void>;
+    onReply: (commentId: string, content: string) => Promise<boolean>;
     onDelete: (commentId: string) => Promise<void>;
     onPromote?: (commentId: string) => Promise<void>;
     onRetrySync?: (commentId: string) => Promise<void>;
@@ -249,7 +249,7 @@ function CardReplyComposer({
     projectId: string;
     commentId: string;
     seed?: string;
-    onReply: (commentId: string, content: string) => Promise<void>;
+    onReply: (commentId: string, content: string) => Promise<boolean>;
     onClose: () => void;
 }) {
     const [draft, setDraft] = useState<RichComposerState>(EMPTY_DRAFT);
@@ -260,8 +260,9 @@ function CardReplyComposer({
         if (!canSendReply) return;
         setBusy(true);
         try {
-            await onReply(commentId, draft.markdown);
-            onClose();
+            if (await onReply(commentId, draft.markdown)) {
+                onClose();
+            }
         } finally {
             setBusy(false);
         }

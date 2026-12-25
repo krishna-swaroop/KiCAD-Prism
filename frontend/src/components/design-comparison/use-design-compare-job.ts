@@ -6,12 +6,12 @@ import type { DesignCompareBundle, DesignCompareResult } from "./types";
 
 /**
  * The comparison job's whole life: start it, poll it, hydrate each result
- * version as it lands, and release it on unmount.
+ * version as it lands, and stop polling locally on unmount.
  *
- * Kept together because these four effects are one conversation with the
- * backend, not four independent ones — the poll only exists because the POST
- * returned a job id, and the DELETE only matters because the POST created
- * something to delete.
+ * Kept together because these effects are one conversation with the backend:
+ * the poll only exists because the POST returned a job id, and unmount aborts
+ * the local poll without cancelling the server-side job (which may be
+ * deduplicated and shared with other viewers).
  *
  * The job publishes results progressively: schematic and BOM are usable while
  * PCB and fabrication are still building, so the result is replaced whenever
@@ -47,12 +47,12 @@ export function useDesignCompareJob(
     const [status, setStatus] = useState<PrismJobStatus | null>(null);
     const [result, setResult] = useState<DesignCompareResult | null>(null);
     const [error, setError] = useState<string | null>(null);
-    const jobIdRef = useRef<string | null>(null);
     const resultVersionRef = useRef(0);
 
     useEffect(() => {
         const controller = new AbortController();
         let cancelled = false;
+        setJobId(null);
         setResult(null);
         setStatus(null);
         setError(null);
@@ -80,7 +80,6 @@ export function useDesignCompareJob(
                 }
                 const data = (await response.json()) as { job_id: string };
                 if (cancelled) return;
-                jobIdRef.current = data.job_id;
                 setJobId(data.job_id);
             } catch (caught) {
                 if (caught instanceof DOMException && caught.name === "AbortError") {
@@ -151,20 +150,6 @@ export function useDesignCompareJob(
         });
         return () => controller.abort();
     }, [jobId, projectId]);
-
-    // Release the server-side job when the workspace closes. Keyed on the ref
-    // rather than on `jobId` so the cleanup does not fire on every poll.
-    useEffect(() => {
-        return () => {
-            const id = jobIdRef.current;
-            if (id) {
-                void fetchApi(
-                    `/api/projects/${projectId}/design-compare/${id}`,
-                    { method: "DELETE" },
-                );
-            }
-        };
-    }, [projectId]);
 
     return { result, status, error };
 }

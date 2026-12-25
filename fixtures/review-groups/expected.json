@@ -613,13 +613,23 @@
     {
       "id": "pcb:nets:net:A",
       "kind": "changed",
-      "title": "A → C routing",
+      "title": "A → B routing",
+      "summary": "Net: A → B",
+      "impact": "electrical",
+      "section": "nets",
+      "changeIds": [
+        "pcb-chain-b"
+      ]
+    },
+    {
+      "id": "pcb:nets:net:B",
+      "kind": "changed",
+      "title": "B → C routing",
       "summary": "Net: B → C",
       "impact": "electrical",
       "section": "nets",
       "changeIds": [
-        "pcb-chain-a",
-        "pcb-chain-b"
+        "pcb-chain-a"
       ]
     },
     {
@@ -649,6 +659,30 @@
         "pcb-ic1-pad-4",
         "pcb-ic1-pad-5",
         "pcb-ic1-pad-6"
+      ]
+    },
+    {
+      "id": "pcb:nets:net:RAIL_DST",
+      "kind": "changed",
+      "title": "RAIL_DST routing",
+      "summary": "1 added · 1 removed",
+      "impact": "electrical",
+      "section": "nets",
+      "changeIds": [
+        "pcb-reassign-dst-added",
+        "pcb-reassign-dst-removed"
+      ]
+    },
+    {
+      "id": "pcb:nets:net:RAIL_SRC",
+      "kind": "changed",
+      "title": "RAIL_SRC → RAIL_DST routing",
+      "summary": "Net: RAIL_SRC → RAIL_DST",
+      "impact": "electrical",
+      "section": "nets",
+      "changeIds": [
+        "pcb-reassign-src-added",
+        "pcb-reassign-track"
       ]
     },
     {
@@ -698,6 +732,17 @@
       "section": "nets",
       "changeIds": [
         "pcb-vbus-vcc"
+      ]
+    },
+    {
+      "id": "pcb:nets:net:VCC",
+      "kind": "added",
+      "title": "VCC routing",
+      "summary": "",
+      "impact": "electrical",
+      "section": "nets",
+      "changeIds": [
+        "pcb-vcc-added"
       ]
     },
     {
