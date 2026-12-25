@@ -112,6 +112,7 @@ def _row_to_project(row: dict) -> project_service.Project:
         sub_path=row.get("relative_path") if row.get("relative_path") != "." else None,
         project_file=row.get("project_file_rel") or None,
         import_branch=row.get("import_branch"),
+        path_settings=row.get("path_settings"),
         parent_repo=row.get("parent_repo"),
         repo_url=row.get("repo_url"),
         origin_url=row.get("origin_url"),
