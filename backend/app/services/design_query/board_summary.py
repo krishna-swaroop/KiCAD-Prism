@@ -232,16 +232,20 @@ def load(project: Any, commit: str) -> tuple[dict[str, Any], dict[str, Any]]:
             _store_members(members_key, members, _members_size(read, ready_paths))
 
     archive_path = getattr(archive, "path", None) if archive is not None else None
-    archive_stamp = design_index.archive_stat_stamp(archive_path)
+    stat_stamp_fn = getattr(archive, "stat_stamp", None) if archive is not None else None
+    opened_stamp = stat_stamp_fn() if callable(stat_stamp_fn) else None
+    aliased = bool(getattr(opened, "aliased", False)) if opened is not None else False
     if (
         commit_key is not None
         and members_key is not None
+        and not aliased
         and not headers
         and getattr(opened, "generator_digest", None) == gen_digest
         and archive_path is not None
-        and archive_stamp is not None
+        and opened_stamp is not None
+        and design_index.archive_stat_stamp(archive_path) == opened_stamp
     ):
-        _store_commit(commit_key, _CommitSummaryEntry(members_key, dict(headers), archive_path, archive_stamp))
+        _store_commit(commit_key, _CommitSummaryEntry(members_key, dict(headers), archive_path, opened_stamp))
     return members, headers
 
 

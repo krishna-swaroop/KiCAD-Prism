@@ -145,6 +145,7 @@ def _workspace_row_to_project(row: dict) -> Project:
         # the workspace, reading the other converter, showed the right one.
         project_file=row.get("project_file_rel") or None,
         import_branch=row.get("import_branch"),
+        path_settings=row.get("path_settings"),
         parent_repo=row.get("parent_repo"),
         repo_url=row.get("repo_url"),
         import_type=row.get("import_type"),

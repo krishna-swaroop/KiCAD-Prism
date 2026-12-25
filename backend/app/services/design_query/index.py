@@ -109,12 +109,13 @@ _COMMIT_KEY_MAX = 256
 class _CommitCacheEntry:
     """Cached mapping from a resolved commit to its parsed index key and archive stat."""
 
-    cache_key: tuple[str, str]
+    cache_key: tuple[str, str, str]
     archive_path: Path
     archive_stamp: tuple[int, int, int]
 
 
-_CACHE: "OrderedDict[tuple[str, str], tuple[_IndexedDocument, int, tuple[int, int, int] | None]]" = OrderedDict()
+#: (archive_revision_key, generator_digest, manifest_sha256) -> (document, raw_bytes)
+_CACHE: "OrderedDict[tuple[str, str, str], tuple[_IndexedDocument, int]]" = OrderedDict()
 _COMMIT_KEY_CACHE: "OrderedDict[tuple[str, str, str, str], _CommitCacheEntry]" = OrderedDict()
 _CACHE_BYTES = 0
 _CACHE_LOCK = threading.Lock()
@@ -186,7 +187,7 @@ def load(project: Any, commit: str) -> tuple[dict[str, Any], str | None]:
         entry = _cached_commit(commit_key)
         if entry is not None:
             if archive_stat_stamp(entry.archive_path) == entry.archive_stamp:
-                cached = _cached(entry.cache_key, entry.archive_stamp)
+                cached = _cached(entry.cache_key)
                 if cached is not None:
                     return cached, entry.cache_key[0] or None
             else:
@@ -196,9 +197,12 @@ def load(project: Any, commit: str) -> tuple[dict[str, Any], str | None]:
     path, revision_key = artifact
     artifact_gen = str(getattr(artifact, "generator", "") or "")
     archive_path = getattr(artifact, "archive_path", None)
-    archive_stamp = archive_stat_stamp(archive_path)
-    key = (str(revision_key), artifact_gen)
-    cached = _cached(key, archive_stamp)
+    opened_stamp = getattr(artifact, "archive_stamp", None)
+    archive_rev = str(getattr(artifact, "archive_revision_key", "") or revision_key)
+    manifest_sha = str(getattr(artifact, "manifest_sha256", "") or "")
+    aliased = bool(getattr(artifact, "aliased", False))
+    key = (archive_rev, artifact_gen, manifest_sha)
+    cached = _cached(key)
     if cached is None:
         file_path = Path(path)
         try:
@@ -207,14 +211,16 @@ def load(project: Any, commit: str) -> tuple[dict[str, Any], str | None]:
             raw_bytes = 0
         with file_path.open("r", encoding="utf-8") as handle:
             cached = _IndexedDocument(json.load(handle))
-        _store(key, cached, raw_bytes, archive_stamp)
+        _store(key, cached, raw_bytes)
     if (
         commit_key is not None
+        and not aliased
         and artifact_gen == gen_digest
         and archive_path is not None
-        and archive_stamp is not None
+        and opened_stamp is not None
+        and archive_stat_stamp(archive_path) == opened_stamp
     ):
-        _store_commit(commit_key, _CommitCacheEntry(key, archive_path, archive_stamp))
+        _store_commit(commit_key, _CommitCacheEntry(key, archive_path, opened_stamp))
     return cached, str(revision_key) or None
 
 
@@ -238,15 +244,18 @@ def invalidate_bundle(
     """Drop cached entries referencing a deleted or rebuilt bundle."""
 
     global _CACHE_BYTES
-    target_key = (str(revision_key), str(generator_digest))
+    rev = str(revision_key)
+    gen = str(generator_digest)
     with _CACHE_LOCK:
         stale_commit_keys: list[tuple[str, str, str, str]] = []
-        evicted_cache_keys: set[tuple[str, str]] = {target_key}
+        evicted_cache_keys: set[tuple[str, str, str]] = {
+            ck for ck in _CACHE if ck[0] == rev and ck[1] == gen
+        }
         for ckey, entry in _COMMIT_KEY_CACHE.items():
             if (
-                entry.cache_key == target_key
+                entry.cache_key in evicted_cache_keys
                 or (archive_path is not None and entry.archive_path == archive_path)
-                or (ckey[0] == project_id and entry.cache_key[0] == revision_key and entry.cache_key[1] == generator_digest)
+                or (ckey[0] == project_id and entry.cache_key[0] == rev and entry.cache_key[1] == gen)
             ):
                 stale_commit_keys.append(ckey)
                 evicted_cache_keys.add(entry.cache_key)
@@ -298,7 +307,7 @@ def _store_commit(key: tuple[str, str, str, str], entry: _CommitCacheEntry) -> N
             _COMMIT_KEY_CACHE.popitem(last=False)
 
 
-def _evict_commit_entry(commit_key: tuple[str, str, str, str], cache_key: tuple[str, str]) -> None:
+def _evict_commit_entry(commit_key: tuple[str, str, str, str], cache_key: tuple[str, str, str]) -> None:
     global _CACHE_BYTES
     with _CACHE_LOCK:
         _COMMIT_KEY_CACHE.pop(commit_key, None)
@@ -307,22 +316,19 @@ def _evict_commit_entry(commit_key: tuple[str, str, str, str], cache_key: tuple[
             _CACHE_BYTES -= existing[1]
 
 
-def _cached(key: tuple[str, str], archive_stamp: tuple[int, int, int] | None = None) -> dict[str, Any] | None:
+def _cached(key: tuple[str, str, str]) -> dict[str, Any] | None:
     with _CACHE_LOCK:
         entry = _CACHE.get(key)
         if entry is None:
-            return None
-        if archive_stamp is not None and entry[2] is not None and entry[2] != archive_stamp:
             return None
         _CACHE.move_to_end(key)
         return entry[0]
 
 
 def _store(
-    key: tuple[str, str],
+    key: tuple[str, str, str],
     index: _IndexedDocument,
     size_bytes: int = 0,
-    archive_stamp: tuple[int, int, int] | None = None,
 ) -> None:
     global _CACHE_BYTES
     weight = max(1, int(size_bytes))
@@ -330,11 +336,11 @@ def _store(
         existing = _CACHE.pop(key, None)
         if existing is not None:
             _CACHE_BYTES -= existing[1]
-        _CACHE[key] = (index, weight, archive_stamp)
+        _CACHE[key] = (index, weight)
         _CACHE_BYTES += weight
         _CACHE.move_to_end(key)
         while len(_CACHE) > CACHE_SIZE or (_CACHE_BYTES > CACHE_MAX_BYTES and len(_CACHE) > 1):
-            _, (_, evicted_bytes, _) = _CACHE.popitem(last=False)
+            _, (_, evicted_bytes) = _CACHE.popitem(last=False)
             _CACHE_BYTES -= evicted_bytes
 
 
@@ -415,7 +421,7 @@ def colliding_net_names_of(design_key: str | None) -> frozenset[str]:
     if not design_key:
         return frozenset()
     with _CACHE_LOCK:
-        for (key, _generator), (document, _size, _stamp) in reversed(_CACHE.items()):
+        for (key, _generator, _manifest), (document, _size) in reversed(_CACHE.items()):
             if key == str(design_key):
                 return document.net_collisions
     return frozenset()
