@@ -64,15 +64,14 @@ def workspace_schema(conn: Any) -> str:
 def resolve_actor_role(
     conn: Any,
     op: Mapping[str, Any],
-    *,
-    schema: str | None = None,
 ) -> Role:
     """Role used for D7 publication re-check at dispatch.
 
     Prefer a role snapshotted on the op at enqueue. Otherwise resolve from
-    ``user_roles`` (by ``user_id``, then email). Missing actors default to
-    ``designer`` (legacy system ops). Known but unresolvable actors default to
-    ``viewer`` so a raised ``promote_min_role`` can deny.
+    ``user_roles`` in ``workspace_schema(conn)`` (by ``user_id``, then email).
+    Missing actors default to ``designer`` (legacy system ops). Known but
+    unresolvable actors default to ``viewer`` so a raised ``promote_min_role``
+    can deny. Unexpected SQL errors propagate so authorization fails closed.
     """
 
     snapshotted = normalize_role(str(op.get("actor_role") or "") or None)
@@ -85,75 +84,40 @@ def resolve_actor_role(
         # visibility and connector pauses remain reachable in D7.
         return "designer"
 
-    schema_candidates: list[str] = []
-    if schema:
-        schema_candidates.append(schema)
-    schema_candidates.append("workspace")
-    current = workspace_schema(conn)
-    if current not in schema_candidates:
-        schema_candidates.append(current)
-
-    saw_missing_schema = False
-    for schema_name in schema_candidates:
-        try:
-            role = _lookup_role_in_schema(conn, schema_name, actor_user_id)
-        except _RoleSchemaMissing:
-            saw_missing_schema = True
-            continue
-        if role is not None:
-            return role
-    if saw_missing_schema:
-        # Disposable test schemas often omit identity tables; keep designer so
-        # D7 visibility/connector pauses remain observable for enqueued actors.
-        return "designer"
+    role = _lookup_role_in_schema(conn, workspace_schema(conn), actor_user_id)
+    if role is not None:
+        return role
     # Known actor_user_id that cannot be resolved: fail closed.
     return "viewer"
 
 
 def _lookup_role_in_schema(conn: Any, schema_name: str, actor_user_id: str) -> Role | None:
-    """Best-effort role lookup. Uses a savepoint so missing tables do not abort the txn.
+    """Resolve ``actor_user_id`` against ``user_roles`` / ``users`` in ``schema_name``.
 
-    Returns the role when found. Returns None when the user is absent. Raises
-    ``_RoleSchemaMissing`` when the schema/table is unavailable so callers can
-    try the next candidate or fall back.
+    Returns the role when found, or ``None`` when the user is absent. SQL
+    errors propagate so send-time authorization fails closed.
     """
 
-    sp = f"actor_role_{abs(hash(schema_name)) % 10_000_000}"
-    try:
-        conn.execute(f"SAVEPOINT {sp}")
-        row = conn.execute(
-            f'SELECT role FROM "{schema_name}".user_roles WHERE user_id = %s LIMIT 1',
-            (actor_user_id,),
-        ).fetchone()
-        if row is not None:
-            conn.execute(f"RELEASE SAVEPOINT {sp}")
-            return normalize_role(str(row["role"])) or "viewer"
-        user = conn.execute(
-            f'SELECT email FROM "{schema_name}".users WHERE user_id = %s LIMIT 1',
-            (actor_user_id,),
-        ).fetchone()
-        if user is not None:
-            email = str(user.get("email") or "").strip().lower()
-            if email:
-                by_email = conn.execute(
-                    f'SELECT role FROM "{schema_name}".user_roles WHERE email = %s LIMIT 1',
-                    (email,),
-                ).fetchone()
-                if by_email is not None:
-                    conn.execute(f"RELEASE SAVEPOINT {sp}")
-                    return normalize_role(str(by_email["role"])) or "viewer"
-        conn.execute(f"RELEASE SAVEPOINT {sp}")
-        return None
-    except Exception as exc:
-        try:
-            conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
-        except Exception:
-            pass
-        raise _RoleSchemaMissing(schema_name) from exc
-
-
-class _RoleSchemaMissing(Exception):
-    """Identity tables are unavailable in the candidate schema."""
+    row = conn.execute(
+        f'SELECT role FROM "{schema_name}".user_roles WHERE user_id = %s LIMIT 1',
+        (actor_user_id,),
+    ).fetchone()
+    if row is not None:
+        return normalize_role(str(row["role"])) or "viewer"
+    user = conn.execute(
+        f'SELECT email FROM "{schema_name}".users WHERE user_id = %s LIMIT 1',
+        (actor_user_id,),
+    ).fetchone()
+    if user is not None:
+        email = str(user.get("email") or "").strip().lower()
+        if email:
+            by_email = conn.execute(
+                f'SELECT role FROM "{schema_name}".user_roles WHERE email = %s LIMIT 1',
+                (email,),
+            ).fetchone()
+            if by_email is not None:
+                return normalize_role(str(by_email["role"])) or "viewer"
+    return None
 
 
 def provider_error_for_dispatch_pause(exc: DispatchPause) -> ProviderError:

@@ -258,6 +258,7 @@ class AdversarialPostgresSuite(unittest.TestCase):
             destination_generation=2,
             local_revision=2,
             actor_user_id="u_designer",
+            actor_role="designer",
             expected_remote_state=expected_state,
             expected_remote_version=expected_version,
         )
@@ -626,6 +627,7 @@ class AdversarialPostgresSuite(unittest.TestCase):
             destination_generation=2,
             expected_remote_state=encode_reply_target(REPLY_ID),
             actor_user_id="u_designer",
+            actor_role="designer",
         )
         claimed = self.ops.claim("worker-a")
         self.ops.mark_sent(OP_REPLY, int(claimed["fence"]))
@@ -1530,6 +1532,7 @@ class AdversarialPostgresSuite(unittest.TestCase):
             destination_generation=2,
             local_revision=2,
             actor_user_id="u_designer",
+            actor_role="designer",
         )
         claimed = self.ops.claim("worker-a")
         self.ops.mark_sent("op_update", int(claimed["fence"]))
@@ -1605,6 +1608,7 @@ class AdversarialPostgresSuite(unittest.TestCase):
             op="post_note",
             destination_generation=2,
             actor_user_id="u_designer",
+            actor_role="designer",
         )
         claimed = self.ops.claim("worker-a")
         self.ops.mark_sent(op_id, int(claimed["fence"]))
@@ -1625,6 +1629,7 @@ class AdversarialPostgresSuite(unittest.TestCase):
             destination_generation=2,
             local_revision=1,
             actor_user_id="u_admin",
+            actor_role="admin",
         )
         self.conn.execute(
             "UPDATE sync_ops SET state = 'confirmed', external_result_id = %s WHERE id = %s",
@@ -1863,6 +1868,255 @@ class AdversarialPostgresSuite(unittest.TestCase):
         )
         self.conn.commit()
         assert_inbound_suppresses_outbound(self.conn, before=before)
+
+    def test_reply_edit_before_initial_sync_publishes_updated_body(self) -> None:
+        self._seed_linked_thread()
+        self._insert_prism_reply(content="initial v1", revision=1)
+        added = after_reply_added(
+            self.conn,
+            project_id=PROJECT_ID,
+            comment={"id": COMMENT_ID, "revision": 1, "replies": []},
+            reply={"id": REPLY_ID, "revision": 1, "content": "initial v1", "origin": "prism", "author": "Priya"},
+            actor=DESIGNER,
+            workspace_schema=self.scratch.name,
+        )
+        self.assertEqual(added.action, "enqueued")
+        assert added.op_id is not None
+
+        self.conn.execute(
+            "UPDATE comment_replies SET revision = 2, content = 'updated v2' WHERE id = %s",
+            (REPLY_ID,),
+        )
+        edited = after_reply_edited(
+            self.conn,
+            project_id=PROJECT_ID,
+            comment={"id": COMMENT_ID, "revision": 1, "replies": []},
+            reply={"id": REPLY_ID, "revision": 2, "content": "updated v2", "origin": "prism", "author": "Priya"},
+            actor=DESIGNER,
+            workspace_schema=self.scratch.name,
+        )
+        self.conn.commit()
+        self.assertEqual(edited.action, "enqueued")
+        self.assertNotEqual(edited.op_id, added.op_id)
+        self.assertEqual(self.ops.get(added.op_id)["state"], "superseded")
+        fresh_op = self.ops.get(str(edited.op_id))
+        self.assertEqual(fresh_op["op"], "add_comment")
+        self.assertEqual(fresh_op["local_revision"], 2)
+        self.assertEqual(fresh_op["expected_body_hash"], body_hash("updated v2"))
+
+        claimed = self.ops.claim("worker-a")
+        assert claimed is not None
+        self.assertEqual(claimed["id"], edited.op_id)
+        self.ops.mark_sent(str(claimed["id"]), int(claimed["fence"]))
+        self.conn.commit()
+        execute_claimed_op(self.ops.get(str(claimed["id"])))
+        self.conn.commit()
+
+        self.assertEqual(self.ops.get(str(edited.op_id))["state"], "confirmed")
+        self.assertEqual(len(self.forge.comment_calls), 1)
+        remote = next(iter(self.forge.comments.values()))
+        self.assertIn("updated v2", remote.body)
+        self.assertNotIn("initial v1", remote.body)
+
+    def test_reply_edit_while_create_issue_pending_publishes_updated_body(self) -> None:
+        self._seed_pending_create()
+        self._insert_prism_reply(content="queued v1", revision=1)
+        added = after_reply_added(
+            self.conn,
+            project_id=PROJECT_ID,
+            comment={"id": COMMENT_ID, "revision": 1, "replies": []},
+            reply={"id": REPLY_ID, "revision": 1, "content": "queued v1", "origin": "prism", "author": "Priya"},
+            actor=DESIGNER,
+            workspace_schema=self.scratch.name,
+        )
+        self.assertEqual(added.action, "enqueued")
+        assert added.op_id is not None
+
+        self.conn.execute(
+            "UPDATE comment_replies SET revision = 2, content = 'revised while pending' WHERE id = %s",
+            (REPLY_ID,),
+        )
+        edited = after_reply_edited(
+            self.conn,
+            project_id=PROJECT_ID,
+            comment={"id": COMMENT_ID, "revision": 1, "replies": []},
+            reply={
+                "id": REPLY_ID,
+                "revision": 2,
+                "content": "revised while pending",
+                "origin": "prism",
+                "author": "Priya",
+            },
+            actor=DESIGNER,
+            workspace_schema=self.scratch.name,
+        )
+        self.conn.commit()
+        self.assertEqual(edited.action, "enqueued")
+        self.assertEqual(self.ops.get(added.op_id)["state"], "superseded")
+        self.assertEqual(self.ops.get(str(edited.op_id))["op"], "add_comment")
+        self.assertEqual(self.ops.get(str(edited.op_id))["local_revision"], 2)
+
+        # Confirm root create_issue first, then dispatch the updated reply add_comment.
+        create_claim = self.ops.claim("worker-a")
+        assert create_claim is not None
+        self.assertEqual(create_claim["op"], "create_issue")
+        self.ops.mark_sent(str(create_claim["id"]), int(create_claim["fence"]))
+        self.conn.commit()
+        execute_claimed_op(self.ops.get(str(create_claim["id"])))
+        self.conn.commit()
+        self.assertEqual(self.ops.get(str(create_claim["id"]))["state"], "confirmed")
+
+        reply_claim = self.ops.claim("worker-a")
+        assert reply_claim is not None
+        self.assertEqual(reply_claim["id"], edited.op_id)
+        self.ops.mark_sent(str(reply_claim["id"]), int(reply_claim["fence"]))
+        self.conn.commit()
+        execute_claimed_op(self.ops.get(str(reply_claim["id"])))
+        self.conn.commit()
+
+        self.assertEqual(self.ops.get(str(edited.op_id))["state"], "confirmed")
+        self.assertEqual(len(self.forge.comment_calls), 1)
+        remote = next(iter(self.forge.comments.values()))
+        self.assertIn("revised while pending", remote.body)
+
+    def test_reply_edit_while_add_comment_sent_queues_edit_without_duplicating(self) -> None:
+        self._seed_linked_thread()
+        self._insert_prism_reply(content="sent v1", revision=1)
+        added = after_reply_added(
+            self.conn,
+            project_id=PROJECT_ID,
+            comment={"id": COMMENT_ID, "revision": 1, "replies": []},
+            reply={"id": REPLY_ID, "revision": 1, "content": "sent v1", "origin": "prism", "author": "Priya"},
+            actor=DESIGNER,
+            workspace_schema=self.scratch.name,
+        )
+        self.conn.commit()
+        assert added.op_id is not None
+
+        add_claim = self.ops.claim("worker-a")
+        assert add_claim is not None
+        self.ops.mark_sent(str(add_claim["id"]), int(add_claim["fence"]))
+        self.conn.commit()
+
+        # Edit the reply while add_comment is already in 'sent' state.
+        self.conn.execute(
+            "UPDATE comment_replies SET revision = 2, content = 'edited after sent' WHERE id = %s",
+            (REPLY_ID,),
+        )
+        edited = after_reply_edited(
+            self.conn,
+            project_id=PROJECT_ID,
+            comment={"id": COMMENT_ID, "revision": 1, "replies": []},
+            reply={
+                "id": REPLY_ID,
+                "revision": 2,
+                "content": "edited after sent",
+                "origin": "prism",
+                "author": "Priya",
+            },
+            actor=DESIGNER,
+            workspace_schema=self.scratch.name,
+        )
+        self.conn.commit()
+
+        # The in-flight add_comment must stay 'sent' (not superseded) and an edit_comment queues behind it.
+        self.assertEqual(self.ops.get(added.op_id)["state"], "sent")
+        self.assertEqual(edited.action, "enqueued")
+        self.assertNotEqual(edited.op_id, added.op_id)
+        edit_row = self.ops.get(str(edited.op_id))
+        self.assertEqual(edit_row["op"], "edit_comment")
+        self.assertEqual(edit_row["state"], "pending")
+        self.assertEqual(edit_row["local_revision"], 2)
+
+        # Executing the in-flight add_comment must create the link (not supersede) and post once.
+        execute_claimed_op(self.ops.get(added.op_id))
+        self.conn.commit()
+        self.assertEqual(self.ops.get(added.op_id)["state"], "confirmed")
+        self.assertEqual(len(self.forge.comment_calls), 1)
+
+        # Now the queued edit_comment runs against the created link without posting a second comment.
+        edit_claim = self.ops.claim("worker-a")
+        assert edit_claim is not None
+        self.assertEqual(edit_claim["id"], edited.op_id)
+        self.ops.mark_sent(str(edit_claim["id"]), int(edit_claim["fence"]))
+        self.conn.commit()
+        execute_claimed_op(self.ops.get(str(edit_claim["id"])))
+        self.conn.commit()
+
+        self.assertEqual(self.ops.get(str(edited.op_id))["state"], "confirmed")
+        self.assertEqual(len(self.forge.comment_calls), 1)
+        self.assertEqual(len(self.forge.comments), 1)
+        remote = next(iter(self.forge.comments.values()))
+        self.assertIn("edited after sent", remote.body)
+
+    def test_reply_edit_while_add_comment_sent_and_recovered_applies_edit_without_duplicating(self) -> None:
+        self._seed_linked_thread()
+        self._insert_prism_reply(content="sent v1", revision=1)
+        added = after_reply_added(
+            self.conn,
+            project_id=PROJECT_ID,
+            comment={"id": COMMENT_ID, "revision": 1, "replies": []},
+            reply={"id": REPLY_ID, "revision": 1, "content": "sent v1", "origin": "prism", "author": "Priya"},
+            actor=DESIGNER,
+            workspace_schema=self.scratch.name,
+        )
+        self.conn.commit()
+        assert added.op_id is not None
+
+        add_claim = self.ops.claim("worker-a")
+        assert add_claim is not None
+        self.ops.mark_sent(str(add_claim["id"]), int(add_claim["fence"]))
+        self.conn.commit()
+
+        # Simulate the remote comment already having been created before a worker crash.
+        marker = build_marker(
+            connector_id=CONNECTOR,
+            container_id=CONTAINER,
+            reply_id=REPLY_ID,
+            op_id=added.op_id,
+        )
+        self.forge.seed_comment(external_comment_id="8801", body=f"sent v1\n\n{marker}")
+
+        # Edit arrives while add_comment is still unconfirmed in 'sent'.
+        self.conn.execute(
+            "UPDATE comment_replies SET revision = 2, content = 'recovered then edited' WHERE id = %s",
+            (REPLY_ID,),
+        )
+        edited = after_reply_edited(
+            self.conn,
+            project_id=PROJECT_ID,
+            comment={"id": COMMENT_ID, "revision": 1, "replies": []},
+            reply={
+                "id": REPLY_ID,
+                "revision": 2,
+                "content": "recovered then edited",
+                "origin": "prism",
+                "author": "Priya",
+            },
+            actor=DESIGNER,
+            workspace_schema=self.scratch.name,
+        )
+        self.conn.commit()
+        self.assertEqual(self.ops.get(added.op_id)["state"], "sent")
+        self.assertEqual(self.ops.get(str(edited.op_id))["op"], "edit_comment")
+
+        # Recovery confirms the original add_comment link; queued edit updates the existing comment.
+        execute_claimed_op({**self.ops.get(added.op_id), "dispatch": RECOVERY_DISPATCH})
+        self.conn.commit()
+        self.assertEqual(self.ops.get(added.op_id)["state"], "confirmed")
+
+        edit_claim = self.ops.claim("worker-a")
+        assert edit_claim is not None
+        self.assertEqual(edit_claim["id"], edited.op_id)
+        self.ops.mark_sent(str(edit_claim["id"]), int(edit_claim["fence"]))
+        self.conn.commit()
+        execute_claimed_op(self.ops.get(str(edit_claim["id"])))
+        self.conn.commit()
+
+        self.assertEqual(self.ops.get(str(edited.op_id))["state"], "confirmed")
+        self.assertEqual(len(self.forge.comment_calls), 0)
+        self.assertEqual(len(self.forge.comments), 1)
+        self.assertIn("recovered then edited", self.forge.comments["8801"].body)
 
 
 if __name__ == "__main__":

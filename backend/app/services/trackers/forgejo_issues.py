@@ -50,7 +50,11 @@ from app.services.trackers.forgejo_auth import (
 from app.services.trackers.github_recovery import IssuePage, IssuePageFetcher, RecoveryCandidate
 from app.services.trackers.github_updates import parse_iso8601
 from app.services.trackers.http import TrackerHttp
-from app.services.trackers._shared import compose_body as _compose_body
+from app.services.trackers._shared import (
+    PRISM_LABEL_PREFIXES as _PRISM_LABEL_PREFIXES,
+    compose_body as _compose_body,
+    is_prism_managed_label,
+)
 
 # Fresh poll checkpoints start here and are never sent as ``since``.
 DEFAULT_SINCE = "1970-01-01T00:00:00Z"
@@ -60,7 +64,6 @@ _TIMELINE_STATE_EVENTS = {
     "reopen": "reopened",
     "reopened": "reopened",
 }
-_PRISM_LABEL_PREFIXES = ("severity:", "class:", "board:")
 
 
 class ForgejoIssueAdapter:
@@ -509,8 +512,7 @@ def _non_prism_label_ids(labels: Any) -> list[int]:
     for item in labels or []:
         if not isinstance(item, dict) or item.get("id") is None:
             continue
-        name = str(item.get("name") or "").strip().casefold()
-        if name == "prism" or name.startswith(_PRISM_LABEL_PREFIXES):
+        if is_prism_managed_label(str(item.get("name") or "")):
             continue
         preserved.append(int(item["id"]))
     return preserved

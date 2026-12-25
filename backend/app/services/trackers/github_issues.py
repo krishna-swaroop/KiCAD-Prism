@@ -39,6 +39,7 @@ from app.services.trackers._shared import (
     compose_body as _compose_body,
     github_forge_user as _forge_user,
     github_owner_repo as _owner_repo,
+    merge_prism_labels,
 )
 
 # Fresh poll checkpoints start here; never sent to GitHub as ``since`` (see list_updates).
@@ -218,7 +219,13 @@ class GitHubIssueAdapter:
             body["body"] = patch.proseBlock
         if patch.labels is not None:
             self.ensure_labels(dest, patch.labels)
-            body["labels"] = list(patch.labels)
+            current_payload = self.client.json_object(
+                self.client.request("GET", self.auth.url(f"/repos/{owner}/{repo}/issues/{ext_id}"))
+            )
+            if _is_pull_request(current_payload):
+                raise ProviderError("not_found_uncertain", "GitHub issue is a pull request.")
+            current = self._issue_from(current_payload, dest, etag=None)
+            body["labels"] = merge_prism_labels(current.labels, patch.labels)
         headers = self.client.headers()
         # D1: GitHub PATCH /issues does not honour If-Match. Never send it.
         headers.pop("If-Match", None)

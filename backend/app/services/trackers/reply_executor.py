@@ -31,11 +31,11 @@ from app.services.trackers.github_recovery import (
     recover_add_comment,
 )
 from app.services.trackers.markers import build_marker
-from app.services.trackers.op_store import EXECUTE_DISPATCH, RECOVERY_DISPATCH, OpStore
+from app.services.trackers.op_store import EXECUTE_DISPATCH, LIVE_STATES, RECOVERY_DISPATCH, OpStore
 from app.services.trackers.provenance import body_hash, stored_hash_matches
 from app.services.trackers.connector_runtime import connector_runtime
 from app.services.trackers.providers import comment_web_url
-from app.services.trackers.reply_mutations import decode_reply_target
+from app.services.trackers.reply_mutations import decode_reply_target, encode_reply_target
 from app.services.trackers.store import TrackerStore, issue_number_for_api
 
 logger = logging.getLogger(__name__)
@@ -223,14 +223,39 @@ def _stale_intent(conn: Any, ctx: _ReplyContext, ops: OpStore) -> bool:
     if current is None:
         ops.supersede(str(ctx.op["id"]), int(ctx.op["fence"]), reason="reply missing")
         return True
-    op_revision = int(ctx.op.get("local_revision") or 0)
-    live_revision = int(current.get("revision") or 0)
-    if op_revision < live_revision:
-        ops.supersede(str(ctx.op["id"]), int(ctx.op["fence"]), reason="stale local revision")
-        return True
     op_kind = str(ctx.op.get("op") or "")
     if op_kind in {"add_comment", "edit_comment"} and current.get("deleted_at") is not None:
         ops.supersede(str(ctx.op["id"]), int(ctx.op["fence"]), reason="reply tombstoned")
+        return True
+    op_revision = int(ctx.op.get("local_revision") or 0)
+    live_revision = int(current.get("revision") or 0)
+    if op_revision < live_revision:
+        if op_kind == "add_comment":
+            # Only supersede a stale add_comment when a newer live add_comment
+            # exists to create the reply link; if an edit_comment was queued
+            # behind this already-sent add_comment, let this op create the link.
+            replacement = conn.execute(
+                """
+                SELECT 1 FROM sync_ops
+                WHERE tracked_thread_id = %s
+                  AND op = 'add_comment'
+                  AND state = ANY(%s)
+                  AND expected_remote_state = %s
+                  AND id <> %s
+                  AND COALESCE(local_revision, 0) > %s
+                LIMIT 1
+                """,
+                (
+                    str(ctx.thread["id"]),
+                    list(LIVE_STATES),
+                    encode_reply_target(ctx.reply_id),
+                    str(ctx.op["id"]),
+                    op_revision,
+                ),
+            ).fetchone()
+            if replacement is None:
+                return False
+        ops.supersede(str(ctx.op["id"]), int(ctx.op["fence"]), reason="stale local revision")
         return True
     return False
 

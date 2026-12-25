@@ -11,7 +11,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 
-from app.services.trackers.op_store import LIVE_STATES, OpStore
+from app.services.trackers.op_store import LIVE_STATES, RECOVERY_STATES, OpStore
 from app.services.trackers.promotion import (
     DispatchPause,
     PublicationDenied,
@@ -113,6 +113,9 @@ def _supersede_stale_ops(
     for row in _live_reply_ops(conn, thread_id, reply_id):
         if except_op_id and str(row["id"]) == except_op_id:
             continue
+        # D2: never supersede an op already in sent/recovering/quarantine.
+        if str(row.get("state") or "") != "pending":
+            continue
         if int(row.get("local_revision") or 0) < min_revision:
             ops.supersede(str(row["id"]), int(row["fence"]), reason="superseded by newer local revision")
 
@@ -132,7 +135,13 @@ def _enqueue_reply_op(
     reply_id = str(reply["id"])
     revision = int(reply.get("revision") or 1)
     _supersede_stale_ops(conn, thread_id=thread_id, reply_id=reply_id, min_revision=revision)
-    pending = _live_reply_ops(conn, thread_id, reply_id, op_kinds=(op_kind,))
+    pending = [
+        row
+        for row in _live_reply_ops(conn, thread_id, reply_id, op_kinds=(op_kind,))
+        if int(row.get("local_revision") or 0) >= revision
+        or op_kind == "delete_comment"
+        or (op_kind == "add_comment" and str(row.get("state") or "") in RECOVERY_STATES)
+    ]
     if pending:
         return ReplyMutationResult(
             action="existing",
@@ -243,7 +252,7 @@ def after_reply_edited(
     workspace_schema: str = WORKSPACE_SCHEMA,
 ) -> ReplyMutationResult:
     thread = _live_thread(conn, str(comment["id"]))
-    if thread is None or not _thread_ready(thread):
+    if thread is None or not _thread_enqueueable(thread):
         return ReplyMutationResult(action="skipped")
     if thread.get("unlinked_at") is not None:
         return ReplyMutationResult(action="skipped", reason="unlinked")
@@ -252,7 +261,19 @@ def after_reply_edited(
 
     link = _reply_link(conn, str(reply["id"]))
     if link is None:
-        return ReplyMutationResult(action="skipped", reason="not_synced")
+        live_adds = _live_reply_ops(
+            conn, str(thread["id"]), str(reply["id"]), op_kinds=("add_comment",)
+        )
+        if not live_adds:
+            return ReplyMutationResult(action="skipped", reason="not_synced")
+        # Never supersede an already-sent/recovering add_comment (would risk a
+        # duplicate remote comment); queue an edit_comment behind it instead.
+        in_flight = any(str(op.get("state") or "") in RECOVERY_STATES for op in live_adds)
+        op_kind = "edit_comment" if in_flight else "add_comment"
+    else:
+        if not _thread_ready(thread):
+            return ReplyMutationResult(action="skipped")
+        op_kind = "edit_comment"
 
     policy = load_policy_row(conn, project_id, workspace_schema=workspace_schema)
     if policy is None:
@@ -271,7 +292,7 @@ def after_reply_edited(
         conn,
         thread=thread,
         reply=reply,
-        op_kind="edit_comment",
+        op_kind=op_kind,
         actor=actor,
         expected_body_hash=body_hash(content),
     )
