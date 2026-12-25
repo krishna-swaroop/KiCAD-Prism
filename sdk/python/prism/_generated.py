@@ -4931,6 +4931,35 @@ class MoneyOther(TypedDict, total=True):
     share: float
 
 
+class Monorepo(TypedDict, total=True):
+    last_synced: str | None
+    name: str
+    project_count: int
+    repo_url: str | None
+
+
+class MonorepoFolder(TypedDict, total=True):
+    item_count: int
+    name: str
+    path: str
+
+
+class MonorepoProject(TypedDict, total=True):
+    display_name: str | None
+    has_thumbnail: bool
+    id: str
+    last_modified: str | None
+    name: str
+    relative_path: str
+
+
+class MonorepoStructure(TypedDict, total=True):
+    current_path: str
+    folders: list[MonorepoFolder]
+    projects: list[MonorepoProject]
+    repo_name: str
+
+
 class MoveProjectRequest(TypedDict, total=False):
     folder_id: str | None
 
@@ -6011,6 +6040,16 @@ class ProjectTrackingState(TypedDict, total=False):
     has_usage: bool
     tracked: TrackedProject | None
     variants: list[str]
+
+
+class ProjectVariantCatalog(TypedDict, total=True):
+    """The revision's variant catalog and its diagnostics."""
+    commit: str | None
+    diagnostics: list[VariantCatalogDiagnostic]
+    projectId: str
+    schema: str
+    sourceRevisionKey: str
+    variants: list[VariantCatalogEntry]
 
 
 class Promises(TypedDict, total=True):
@@ -8639,6 +8678,23 @@ class VariableUsage(TypedDict, total=True):
     variable: str
 
 
+class VariantCatalogDiagnostic(TypedDict, total=False):
+    """A catalog-builder diagnostic, in today's key order."""
+    code: str | None
+    detail: Any
+    message: str | None
+    path: str | None
+    severity: str | None
+    source: str | None
+
+
+class VariantCatalogEntry(TypedDict, total=True):
+    """One named design variant in the catalog order."""
+    description: str | None
+    name: str
+    sources: list[str]
+
+
 class VendorProfileList(TypedDict, total=True):
     profiles: list[VendorProfileOut]
 
@@ -10656,6 +10712,15 @@ class GeneratedClient:
             query={"revision": revision, "status": status, "format": format, "limit": limit, "cursor": cursor},
         )
 
+    def get_monorepo_structure(self, repo_name: str, *, subpath: str = '') -> MonorepoStructure:
+        """Folders and projects under one monorepo path"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/monorepos/{repo_name}/structure",
+            path_params={"repo_name": repo_name},
+            query={"subpath": subpath},
+        )
+
     def get_number_endings(self) -> Items_SupplyNumberEnding_:
         """Get Number Endings"""
         return self._request(
@@ -10944,6 +11009,15 @@ class GeneratedClient:
             "GET",
             "/api/v1/projects/{project_id}/tracker",
             path_params={"project_id": project_id},
+        )
+
+    def get_project_variants(self, project_id: str, *, commit: str | None = None) -> ProjectVariantCatalog:
+        """The revision's ordered design-variant catalog"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/variants",
+            path_params={"project_id": project_id},
+            query={"commit": commit},
         )
 
     def get_project_viewer_support_files(self, project_id: str, *, commit: str | None = None) -> ViewerSupportFiles:
@@ -11559,6 +11633,13 @@ class GeneratedClient:
             query={"revisionId": revisionId},
         )
 
+    def list_monorepos(self) -> list[Monorepo]:
+        """List repositories that hold several projects"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/monorepos",
+        )
+
     def list_my_sessions(self) -> list[ActiveSession]:
         """List My Sessions"""
         return self._request(
@@ -12132,6 +12213,14 @@ class GeneratedClient:
         return self._request(
             "GET",
             "/api/v1/supply/tracking/projects/{project_id}",
+            path_params={"project_id": project_id},
+        )
+
+    def project_tracker_health(self, project_id: str) -> dict[str, Any]:
+        """Project Tracker Health"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/tracker/health",
             path_params={"project_id": project_id},
         )
 
@@ -13113,6 +13202,22 @@ class GeneratedClient:
             "POST",
             "/api/v1/settings/webhooks/{webhook_id}/test",
             path_params={"webhook_id": webhook_id},
+        )
+
+    def thread_sync_history(self, project_id: str, comment_id: str) -> dict[str, Any]:
+        """Thread Sync History"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/comments/{comment_id}/tracker/history",
+            path_params={"project_id": project_id, "comment_id": comment_id},
+        )
+
+    def thread_sync_status(self, project_id: str, comment_id: str) -> dict[str, Any]:
+        """Thread Sync Status"""
+        return self._request(
+            "GET",
+            "/api/v1/projects/{project_id}/comments/{comment_id}/tracker",
+            path_params={"project_id": project_id, "comment_id": comment_id},
         )
 
     def token(self) -> ServiceToken:

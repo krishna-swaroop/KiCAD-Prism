@@ -1,4 +1,4 @@
-"""Project-scoped tracker sync actions (TR-35)."""
+"""Project-scoped tracker sync status, history, retry and health (TR-35)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,10 @@ from app.core.security import AuthenticatedUser, require_comment_writer, require
 from app.services import comment_permissions
 from app.services.comment_permissions import ActorIdentity, CommentPermissionError
 from app.services.comments_store_service import comments_store
+from app.services.trackers.health import aggregate_project_health
 from app.services.trackers.projections import (
+    load_thread_history,
+    load_thread_status,
     repromote_thread_sync,
     retry_thread_sync,
     unlink_thread_sync,
@@ -54,6 +57,41 @@ def _publication_response(exc: PublicationDenied) -> JSONResponse:
 
 def _dispatch_response(exc: DispatchPause) -> JSONResponse:
     return error_response(exc.refusal())
+
+
+@router.get("/{project_id}/tracker/health")
+async def project_tracker_health(
+    project_id: str,
+    user: AuthenticatedUser = Depends(require_viewer),
+) -> dict[str, Any]:
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
+
+    def read() -> dict[str, Any]:
+        with comments_store._connect() as conn:
+            try:
+                return aggregate_project_health(conn, project_id)
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail="Project tracker settings not found") from exc
+
+    return await _run(read)
+
+
+@router.get("/{project_id}/comments/{comment_id}/tracker")
+async def thread_sync_status(
+    project_id: str,
+    comment_id: str,
+    user: AuthenticatedUser = Depends(require_viewer),
+) -> dict[str, Any]:
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
+
+    def read() -> dict[str, Any]:
+        with comments_store._connect() as conn:
+            try:
+                return load_thread_status(conn, project_id=project_id, comment_id=comment_id)
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail="Comment not found") from exc
+
+    return await _run(read)
 
 
 @router.post(
@@ -111,6 +149,24 @@ async def share_reply_to_tracker(
         return _publication_response(exc)
     except DispatchPause as exc:
         return _dispatch_response(exc)
+
+
+@router.get("/{project_id}/comments/{comment_id}/tracker/history")
+async def thread_sync_history(
+    project_id: str,
+    comment_id: str,
+    user: AuthenticatedUser = Depends(require_viewer),
+) -> dict[str, Any]:
+    await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
+
+    def read() -> dict[str, Any]:
+        with comments_store._connect() as conn:
+            try:
+                return load_thread_history(conn, project_id=project_id, comment_id=comment_id)
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail="Comment not found") from exc
+
+    return await _run(read)
 
 
 @router.post(
