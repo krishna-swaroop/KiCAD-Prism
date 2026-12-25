@@ -10,27 +10,11 @@ function Dialog({
     return <DialogPrimitive.Root data-slot="dialog" {...props} />
 }
 
-const DialogTrigger = React.forwardRef<
-    React.ElementRef<typeof DialogPrimitive.Trigger>,
-    React.ComponentPropsWithoutRef<typeof DialogPrimitive.Trigger>
->(({ ...props }, ref) => (
-    <DialogPrimitive.Trigger ref={ref} data-slot="dialog-trigger" {...props} />
-))
-DialogTrigger.displayName = DialogPrimitive.Trigger.displayName
-
 function DialogPortal({
     ...props
 }: React.ComponentProps<typeof DialogPrimitive.Portal>) {
     return <DialogPrimitive.Portal data-slot="dialog-portal" {...props} />
 }
-
-const DialogClose = React.forwardRef<
-    React.ElementRef<typeof DialogPrimitive.Close>,
-    React.ComponentPropsWithoutRef<typeof DialogPrimitive.Close>
->(({ ...props }, ref) => (
-    <DialogPrimitive.Close ref={ref} data-slot="dialog-close" {...props} />
-))
-DialogClose.displayName = DialogPrimitive.Close.displayName
 
 const DialogOverlay = React.forwardRef<
     React.ElementRef<typeof DialogPrimitive.Overlay>,
@@ -134,10 +118,6 @@ DialogDescription.displayName = DialogPrimitive.Description.displayName
 
 export {
     Dialog,
-    DialogPortal,
-    DialogOverlay,
-    DialogClose,
-    DialogTrigger,
     DialogContent,
     DialogHeader,
     DialogFooter,

@@ -38,10 +38,6 @@ function capitalize(text: string): string {
 import { buildUpdatePayload, destinationChanged, draftFromSettings, type TrackerSettingsDraft } from "./project-tracker-settings-model";
 import { ProjectTrackerPolicySection } from "./project-tracker-policy";
 
-export { autoPromoteSummary, promoteRoleExplanation } from "./project-tracker-policy";
-
-export { destinationIsProjectRepo } from "./project-tracker-settings-model";
-
 export type ProjectTrackerSettingsPhase = "loading" | "ready" | "offline" | "unconfigured";
 
 export interface ProjectTrackerSettingsPanelProps {

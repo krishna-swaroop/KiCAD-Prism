@@ -59,7 +59,6 @@ export interface PanelSupplySource {
   kind: "vendor" | "local";
   id: string;
   display_name: string;
-  /** Vendor sources carry pricing; local sources carry quantity + uom. */
   stock: number;
   uom: string;
   stock_status: string;
@@ -69,11 +68,6 @@ export interface PanelSupplySource {
   mixed_status?: boolean;
   mixed_fetch?: boolean;
   mixed_freshness?: boolean;
-  unit_price?: number;
-  currency?: string;
-  price_break_qty?: number;
-  price_breaks?: { qty: number; price: number }[];
-  product_url?: string;
 }
 
 /** The one-line standing of a component's manufacturer part, from the distributors. Absent when Prism does not track it. */

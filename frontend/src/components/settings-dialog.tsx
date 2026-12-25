@@ -20,7 +20,7 @@ import { ConnectedAccounts } from "@/features/code-hosts/connected-accounts";
 import { KicadLibrariesSettings } from "@/features/kicad-libraries/kicad-libraries-settings";
 import { BomPresetsSettings } from "@/features/bom-presets/bom-presets-settings";
 import { User, UserRole } from "@/types/auth";
-import { fetchApi, readApiError } from "@/lib/api";
+import { fetchApi, fetchJson, readApiError } from "@/lib/api";
 import { changeOwnPassword, fetchAuthConfig } from "@/lib/auth";
 import { ROLE_OPTIONS, canAdministerWorkspace, roleLabel } from "@/lib/roles";
 import { AgentTokensForUser, useAgentTokens, type AgentToken } from "@/components/agent-tokens";
@@ -694,11 +694,9 @@ function AccessControlSettings({
 
         setLoading(true);
         try {
-            const response = await fetchApi("/api/settings/access/users");
-            if (!response.ok) {
-                throw new Error(await readApiError(response, "Failed to load role assignments"));
-            }
-            const data = (await response.json()) as RoleAssignment[];
+            const data = await fetchJson<RoleAssignment[]>(
+                "/api/settings/access/users", undefined, "Failed to load role assignments",
+            );
             // The signed-in admin may hold their role from OIDC without a stored
             // assignment or a bootstrap entry, so the listing would omit their own
             // account. Merge it in, marked as the live session, so an admin always

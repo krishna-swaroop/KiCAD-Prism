@@ -19,7 +19,7 @@ import { ConfirmDialog, useConfirmTarget } from "@/components/ui/confirm-dialog"
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { fetchApi, readApiError } from "@/lib/api";
+import { fetchApi, fetchJson, readApiError } from "@/lib/api";
 
 /** Every event kind a webhook may subscribe to; keep in step with event_log.EVENT_KINDS. */
 const EVENT_KINDS = [
@@ -109,11 +109,7 @@ export function WebhookSettings() {
     const load = useCallback(async (signal?: AbortSignal) => {
         setLoading(true);
         try {
-            const response = await fetchApi("/api/settings/webhooks", { signal });
-            if (!response.ok) {
-                throw new Error(await readApiError(response, "Failed to load webhooks"));
-            }
-            const value = (await response.json()) as WebhookRegistration[];
+            const value = await fetchJson<WebhookRegistration[]>("/api/settings/webhooks", { signal }, "Failed to load webhooks");
             if (!signal?.aborted) setWebhooks(value);
         } catch (error) {
             if (error instanceof DOMException && error.name === "AbortError") return;
@@ -154,23 +150,16 @@ export function WebhookSettings() {
         setSaving(true);
         try {
             const creating = formId === "new";
-            const response = await fetchApi(
+            const saved = await fetchJson<CreatedWebhook>(
                 creating ? "/api/settings/webhooks" : `/api/settings/webhooks/${encodeURIComponent(formId ?? "")}`,
                 {
                     method: creating ? "POST" : "PATCH",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify(values),
                 },
+                creating ? "Failed to create webhook" : "Failed to update webhook",
             );
-            if (!response.ok) {
-                throw new Error(await readApiError(response, creating ? "Failed to create webhook" : "Failed to update webhook"));
-            }
-            if (creating) {
-                const created = (await response.json()) as CreatedWebhook;
-                setSecret(created.secret);
-            } else {
-                await response.json();
-            }
+            if (creating) setSecret(saved.secret);
             setFormId(null);
             await load();
             toast.success(creating ? "Webhook created" : "Webhook updated");
@@ -201,14 +190,11 @@ export function WebhookSettings() {
 
     const rotate = async (webhook: WebhookRegistration) => {
         try {
-            const response = await fetchApi(
+            const rotated = await fetchJson<{ secret: string }>(
                 `/api/settings/webhooks/${encodeURIComponent(webhook.id)}/rotate-secret`,
                 { method: "POST" },
+                "Failed to rotate the signing secret",
             );
-            if (!response.ok) {
-                throw new Error(await readApiError(response, "Failed to rotate the signing secret"));
-            }
-            const rotated = (await response.json()) as { secret: string };
             setSecret(rotated.secret);
             toast.success("Signing secret rotated");
         } catch (error) {
@@ -219,14 +205,11 @@ export function WebhookSettings() {
     const test = async (webhook: WebhookRegistration) => {
         setTesting(webhook.id);
         try {
-            const response = await fetchApi(
+            const result = await fetchJson<WebhookTestResult>(
                 `/api/settings/webhooks/${encodeURIComponent(webhook.id)}/test`,
                 { method: "POST" },
+                "Failed to test the webhook",
             );
-            if (!response.ok) {
-                throw new Error(await readApiError(response, "Failed to test the webhook"));
-            }
-            const result = (await response.json()) as WebhookTestResult;
             setTestResults((current) => ({ ...current, [webhook.id]: result }));
         } catch (error) {
             setTestResults((current) => ({
@@ -251,13 +234,11 @@ export function WebhookSettings() {
         setExpanded(webhook.id);
         setDeliveriesLoading(webhook.id);
         try {
-            const response = await fetchApi(
+            const rows = await fetchJson<WebhookDelivery[]>(
                 `/api/settings/webhooks/${encodeURIComponent(webhook.id)}/deliveries`,
+                undefined,
+                "Failed to load deliveries",
             );
-            if (!response.ok) {
-                throw new Error(await readApiError(response, "Failed to load deliveries"));
-            }
-            const rows = (await response.json()) as WebhookDelivery[];
             setDeliveries((current) => ({ ...current, [webhook.id]: rows }));
         } catch (error) {
             toast.error(error instanceof Error ? error.message : "Failed to load deliveries");

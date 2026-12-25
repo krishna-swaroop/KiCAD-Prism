@@ -75,7 +75,6 @@ import {
     logComparisonDebug,
     logComparisonDebugError,
 } from "./comparison-debug-log";
-import { buildDiffResolutionReport } from "./diff-resolution-report";
 
 type ComparisonPresentationShellProps = {
     projectId: string;
@@ -87,7 +86,6 @@ type ComparisonPresentationShellProps = {
     files: DesignCompareResult["files"];
     isActive?: boolean;
     selection: ComparisonSelection;
-    previewSelection?: ComparisonSelection;
     previewStore?: ComparisonPreviewStore;
     reviewGroups: Array<{ id: string; changes: ChangeItem[] }>;
     initialVisibleLayers: string[];
@@ -120,6 +118,8 @@ const ignoreRightRailChange = () => undefined;
  * a hang into an error, not to police performance.
  */
 const PREPARE_COMPARISON_TIMEOUT_MS = 45_000;
+/** The debug-log endpoint rejects events over 128 KiB. */
+const MAX_LOGGED_DIAGNOSTICS = 200;
 
 function normalizedPath(value: string): string {
     return value.replace(/\\/g, "/").replace(/^\.\//, "");
@@ -250,7 +250,6 @@ export const ComparisonPresentationShell = memo(function ComparisonPresentationS
     files,
     isActive = true,
     selection,
-    previewSelection = null,
     previewStore,
     reviewGroups,
     initialVisibleLayers,
@@ -721,10 +720,15 @@ export const ComparisonPresentationShell = memo(function ComparisonPresentationS
                 metrics: next.getMetrics(),
                 viewerState: viewerState(primaryViewer),
             });
-            logComparisonDebug(
-                "session.prepare.resolution",
-                buildDiffResolutionReport(next.preparation),
-            );
+            logComparisonDebug("session.prepare.resolution", {
+                documentPath: next.preparation.document.path,
+                context: next.preparation.context,
+                prepareMs: next.preparation.prepareMs,
+                sourceCacheHit: next.preparation.sourceCacheHit,
+                ...next.preparation.resolution,
+                diagnosticCount: next.preparation.diagnostics?.length ?? 0,
+                diagnostics: next.preparation.diagnostics?.slice(0, MAX_LOGGED_DIAGNOSTICS),
+            });
         }).catch((caught) => {
             if (
                 cancelled
@@ -1153,7 +1157,7 @@ export const ComparisonPresentationShell = memo(function ComparisonPresentationS
                 reassertLayerFocusRef.current();
             }
         };
-        applyPreview(previewStore ? previewStore.get() : previewSelection);
+        applyPreview(previewStore?.get() ?? null);
         const unsubscribe = previewStore?.subscribe(applyPreview);
         return () => {
             unsubscribe?.();
@@ -1167,7 +1171,6 @@ export const ComparisonPresentationShell = memo(function ComparisonPresentationS
         isActive,
         presentationMode,
         presentationSwitching,
-        previewSelection,
         previewStore,
         primaryViewer,
         reassertLayerFocusRef,

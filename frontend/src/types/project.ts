@@ -22,14 +22,6 @@ export interface Project {
     folder_id?: string | null;
 }
 
-export interface Folder {
-    id: string;
-    name: string;
-    parent_id?: string | null;
-    created_at: string;
-    updated_at: string;
-}
-
 export interface FolderTreeItem {
     id: string;
     name: string;

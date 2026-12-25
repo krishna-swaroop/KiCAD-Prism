@@ -12,17 +12,31 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 
-interface CreateFolderDialogProps {
-  open: boolean;
+interface FolderNameDialogProps {
+  title: string;
+  description: string;
+  initialName?: string;
+  submitLabel: string;
+  submittingLabel: string;
   isSubmitting: boolean;
-  onOpenChange: (open: boolean) => void;
+  onClose: () => void;
   onSubmit: (name: string) => void | Promise<void>;
 }
 
-export function CreateFolderDialog({ open, isSubmitting, onOpenChange, onSubmit }: CreateFolderDialogProps) {
+/** Create a folder, or rename one. */
+export function FolderNameDialog({
+  title,
+  description,
+  initialName = "",
+  submitLabel,
+  submittingLabel,
+  isSubmitting,
+  onClose,
+  onSubmit,
+}: FolderNameDialogProps) {
   // Mounted only while open (see workspace.tsx), so each open is a fresh
   // component and the initial value is already the reset.
-  const [name, setName] = useState("");
+  const [name, setName] = useState(initialName);
 
   const submit = () => {
     const trimmed = name.trim();
@@ -46,11 +60,11 @@ export function CreateFolderDialog({ open, isSubmitting, onOpenChange, onSubmit 
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent onKeyDown={handleDialogKeyDown}>
         <DialogHeader>
-          <DialogTitle>Create Folder</DialogTitle>
-          <DialogDescription>Create a folder in the current workspace level.</DialogDescription>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         <Input
           value={name}
@@ -64,11 +78,11 @@ export function CreateFolderDialog({ open, isSubmitting, onOpenChange, onSubmit 
           placeholder="Folder name"
         />
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
+          <Button variant="outline" onClick={onClose} disabled={isSubmitting}>
             Cancel
           </Button>
           <Button onClick={submit} disabled={isSubmitting || !name.trim()}>
-            {isSubmitting ? "Creating..." : "Create"}
+            {isSubmitting ? submittingLabel : submitLabel}
           </Button>
         </DialogFooter>
       </DialogContent>

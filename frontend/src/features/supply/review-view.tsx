@@ -2,11 +2,11 @@ import type { ReactNode } from "react";
 import { CheckCheck } from "lucide-react";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { canFollowSupply, canReviewSupply } from "@/lib/roles";
 import type { User } from "@/types/auth";
 import { CollapsibleSection } from "./collapsible-section";
+import { LoadError } from "./load-error";
 import { MakerChoices } from "./maker-choices";
 import { ToApprove } from "./to-approve";
 import { MatchedByPrism } from "./matched-by-prism";
@@ -27,12 +27,7 @@ export function ReviewView({ user, after, othersWaiting = false }: { user: User 
       <div className="space-y-6">
         {status === "loading" ? <Skeleton className="h-40 w-full" aria-label="Loading the review queue" /> : null}
         {status === "error" ? (
-          <Alert variant="destructive">
-            <AlertDescription className="flex items-center justify-between gap-3">
-              {error}
-              <Button size="sm" variant="outline" onClick={retry}>Retry</Button>
-            </AlertDescription>
-          </Alert>
+          <LoadError error={error} onRetry={retry} />
         ) : null}
         {status === "ready" && queue ? (
           <>

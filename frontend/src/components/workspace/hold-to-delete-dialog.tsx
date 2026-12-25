@@ -1,4 +1,5 @@
-import { Project } from "@/types/project";
+import type { ReactNode } from "react";
+
 import { Button } from "@/components/ui/button";
 import { HoldToConfirmButton } from "@/components/ui/hold-to-confirm-button";
 import {
@@ -10,41 +11,34 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-interface DeleteProjectDialogProps {
-  project: Project | null;
+interface HoldToDeleteDialogProps {
+  title: string;
+  /** Names what goes and what cannot be undone. */
+  description: ReactNode;
   isDeleting: boolean;
   onClose: () => void;
-  onConfirm: (projectId: string) => void | Promise<void>;
-  getProjectDisplayName: (project: Project) => string;
+  onConfirm: () => void | Promise<void>;
 }
 
-export function DeleteProjectDialog({
-  project,
-  isDeleting,
-  onClose,
-  onConfirm,
-  getProjectDisplayName,
-}: DeleteProjectDialogProps) {
+/** Confirms deleting a project or a folder. Mounted only while something is up for deletion. */
+export function HoldToDeleteDialog({ title, description, isDeleting, onClose, onConfirm }: HoldToDeleteDialogProps) {
   // The ⌘Enter submit shortcut other dialogs use is deliberately absent here:
   // a single chord that permanently deletes a project is the accident this
   // dialog exists to prevent.
   return (
-    <Dialog open={!!project} onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Delete Project</DialogTitle>
-          <DialogDescription>
-            Are you sure you want to delete <strong>{project ? getProjectDisplayName(project) : ""}</strong>? This action
-            cannot be undone.
-          </DialogDescription>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={isDeleting}>
             Cancel
           </Button>
           <HoldToConfirmButton
-            onConfirm={() => project && void onConfirm(project.id)}
-            disabled={isDeleting || !project}
+            onConfirm={() => void onConfirm()}
+            disabled={isDeleting}
             holdingLabel="Hold to delete…"
           >
             {isDeleting ? "Deleting..." : "Hold to delete"}

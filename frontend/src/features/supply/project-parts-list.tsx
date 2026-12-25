@@ -1,11 +1,11 @@
 import { useCallback, useMemo, useState } from "react";
 
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { PartsFilter, ProjectSupplyPart } from "@/types/supply";
 import { LayoutToggle } from "./layout-toggle";
 import { LifecycleSelect } from "./lifecycle-filter";
+import { LoadError } from "./load-error";
 import { CHIPS, type Chip } from "./project-part-filters";
 import type { PartsLayout } from "./parts-layout";
 import { PartsTable } from "./parts-table";
@@ -81,12 +81,7 @@ export function ProjectPartsList({ projectId, variant, boards, currency, selecte
       </div>
       {loaded.status === "loading" ? <Skeleton className="h-48 w-full" aria-label="Loading the parts" /> : null}
       {loaded.status === "error" ? (
-        <Alert variant="destructive">
-          <AlertDescription className="flex items-center justify-between gap-3">
-            {loaded.error}
-            <Button size="sm" variant="outline" onClick={loaded.retry}>Retry</Button>
-          </AlertDescription>
-        </Alert>
+        <LoadError error={loaded.error} onRetry={loaded.retry} />
       ) : null}
       {loaded.data ? (
         items.length === 0 && unmatched.length === 0 ? (

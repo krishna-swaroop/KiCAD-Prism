@@ -5,15 +5,7 @@ import type { ChangeItem } from "./types";
 
 export type ComparisonPresentationRecommendation = {
     mode: ComparisonPresentationMode;
-    label: string;
-    reason: string;
     rule: string;
-};
-
-export const PRESENTATION_LABELS: Record<ComparisonPresentationMode, string> = {
-    composite: "Composite",
-    "side-by-side": "Side by side",
-    "old-new": "Old / New",
 };
 
 const SPATIAL_REASONS = new Set([
@@ -50,19 +42,6 @@ const PCB_REVIEW_LAYER_SUFFIXES = [
     ".CrtYd",
     ".Adhes",
 ];
-
-function recommendation(
-    mode: ComparisonPresentationMode,
-    reason: string,
-    rule: string,
-): ComparisonPresentationRecommendation {
-    return {
-        mode,
-        label: PRESENTATION_LABELS[mode],
-        reason,
-        rule,
-    };
-}
 
 function hasAny(values: Iterable<string>, expected: ReadonlySet<string>): boolean {
     for (const value of values) {
@@ -128,7 +107,6 @@ type PolicyFacts = {
 type PolicyRule = {
     rule: string;
     mode: ComparisonPresentationMode;
-    reason: string;
     when: (facts: PolicyFacts) => boolean;
 };
 
@@ -181,8 +159,6 @@ const COMMON_RULES: PolicyRule[] = [
     {
         rule: "structured-rule",
         mode: "old-new",
-        reason:
-            "This authored rule or constraint has no direct canvas geometry; review its structured old/new values against one clean revision at a time.",
         when: ({ change }) =>
             Boolean(change.details?.reviewOnly) || change.category === "rules",
     },
@@ -192,16 +168,12 @@ const SCHEMATIC_RULES: PolicyRule[] = [
     {
         rule: "schematic-documentation",
         mode: "old-new",
-        reason:
-            "A clean revision is easier to inspect for text, image, or table content than an overlapping overlay.",
         when: ({ change, kinds }) =>
             hasAny(kinds, DOCUMENTATION_OBJECTS) || change.category === "text",
     },
     {
         rule: "schematic-electrical-exact",
         mode: "side-by-side",
-        reason:
-            "Both revisions must remain visible to verify the exact terminal, hierarchy, or topology change.",
         when: ({ kinds, reasons, powerSymbol }) =>
             powerSymbol
             || reasons.has("connectivity-changed")
@@ -216,71 +188,51 @@ const SCHEMATIC_RULES: PolicyRule[] = [
     {
         rule: "schematic-component-add-remove",
         mode: "composite",
-        reason:
-            "A simple symbol addition or removal is clearest in full schematic context.",
         when: (facts) => isComponentLike(facts) && facts.change.kind !== "changed",
     },
     {
         rule: "schematic-component-fields",
         mode: "old-new",
-        reason:
-            "This is a field or BOM-state edit; inspect each clean revision while the structured values remain visible.",
         when: (facts) => isComponentLike(facts) && isFieldOnlyComponentEdit(facts),
     },
     {
         rule: "schematic-component-geometry",
         mode: "side-by-side",
-        reason:
-            "Symbol placement, orientation, or library changes need simultaneous old and new geometry.",
         when: isComponentLike,
     },
     {
         rule: "schematic-net-rename",
         mode: "side-by-side",
-        reason:
-            "The electrical scope is unchanged, but both clean label states should remain visible while the rename is verified.",
         when: ({ reasons }) => reasons.has("net-renamed") && reasons.size === 1,
     },
     {
         rule: "schematic-graphic-geometry",
         mode: "side-by-side",
-        reason:
-            "The authored drawing moved or changed geometry, so both placements should be compared directly.",
         when: (facts) => isSchematicGraphic(facts) && facts.spatial,
     },
     {
         rule: "schematic-graphic-content",
         mode: "old-new",
-        reason:
-            "A clean revision view keeps documentation graphics legible without overlay clutter.",
         when: isSchematicGraphic,
     },
     {
         rule: "schematic-net-geometry",
         mode: "side-by-side",
-        reason:
-            "Modified wires, labels, or junctions need simultaneous old and new geometry.",
         when: (facts) => isSchematicNet(facts) && facts.change.kind === "changed",
     },
     {
         rule: "schematic-net-add-remove",
         mode: "composite",
-        reason:
-            "A net addition or removal is best reviewed with its surrounding connectivity visible.",
         when: isSchematicNet,
     },
     {
         rule: "schematic-modified-fallback",
         mode: "side-by-side",
-        reason:
-            "The change modifies an existing schematic object, so preserve both revisions for comparison.",
         when: ({ change }) => change.kind === "changed",
     },
     {
         rule: "schematic-add-remove-fallback",
         mode: "composite",
-        reason:
-            "The full schematic provides the most useful context for this addition or removal.",
         when: ALWAYS,
     },
 ];
@@ -289,32 +241,24 @@ const PCB_RULES: PolicyRule[] = [
     {
         rule: "pcb-net-class",
         mode: "old-new",
-        reason:
-            "Constraint definitions have no direct canvas geometry; compare the structured old/new rules with one clean board revision at a time.",
         when: ({ kinds }) =>
             kinds.has("net-class") || kinds.has("net-class-assignment"),
     },
     {
         rule: "pcb-group",
         mode: "composite",
-        reason:
-            "Board-group membership is organizational; the board-wide context is sufficient.",
         when: ({ change, kinds }) =>
             kinds.has("group") && change.classification === "secondary",
     },
     {
         rule: "pcb-fabrication-graphic",
         mode: "side-by-side",
-        reason:
-            "Fabrication, outline, courtyard, or placement geometry must be checked in both revisions.",
         when: (facts) =>
             isPcbGraphic(facts) && (facts.fabricationLayer || facts.spatial),
     },
     {
         rule: "pcb-documentation-graphic",
         mode: "old-new",
-        reason:
-            "This is documentation-layer content; clean revision inspection avoids overlapping text and lines.",
         when: isPcbGraphic,
     },
     // A pure addition or removal has nothing to compare against: one pane
@@ -325,8 +269,6 @@ const PCB_RULES: PolicyRule[] = [
     {
         rule: "pcb-one-sided",
         mode: "composite",
-        reason:
-            "The object exists in only one revision; the composite scene shows it in board context without spending a pane on an empty board.",
         when: ({ change, reasons }) =>
             (change.kind === "added" || change.kind === "removed")
             && !reasons.has("net-changed")
@@ -336,8 +278,6 @@ const PCB_RULES: PolicyRule[] = [
     {
         rule: "pcb-fabrication-object",
         mode: "side-by-side",
-        reason:
-            "Fabricated geometry or copper connectivity changed; simultaneous revisions provide the strongest release evidence.",
         when: ({ change, kinds, reasons }) =>
             hasAny(kinds, PCB_FABRICATION_OBJECTS)
             || change.category === "components"
@@ -350,54 +290,30 @@ const PCB_RULES: PolicyRule[] = [
     {
         rule: "pcb-modified-fallback",
         mode: "side-by-side",
-        reason:
-            "An existing board object changed, so compare its old and new manufactured state directly.",
         when: ({ change }) => change.kind === "changed",
     },
     {
         rule: "pcb-add-remove-fallback",
         mode: "composite",
-        reason:
-            "The board-wide overlay provides useful placement context for this non-fabrication addition or removal.",
         when: ALWAYS,
     },
 ];
-
-function firstMatch(
-    rules: PolicyRule[],
-    facts: PolicyFacts,
-): ComparisonPresentationRecommendation | null {
-    for (const rule of rules) {
-        if (rule.when(facts)) return recommendation(rule.mode, rule.reason, rule.rule);
-    }
-    return null;
-}
 
 export function recommendPresentationForChange(
     change: ChangeItem,
 ): ComparisonPresentationRecommendation {
     const facts = policyFacts(change);
     const domainRules = change.domain === "pcb" ? PCB_RULES : SCHEMATIC_RULES;
-    const matched = firstMatch(COMMON_RULES, facts) ?? firstMatch(domainRules, facts);
     // Both domain tables end in an unconditional rule, so a match is certain.
-    // Returning a default rather than throwing keeps a malformed table from
-    // taking down the workspace: this runs during render.
-    return matched ?? recommendation(
-        "composite",
-        "The full design provides the most useful context for this change.",
-        "unmatched",
-    );
+    const { mode, rule } = [...COMMON_RULES, ...domainRules].find((row) => row.when(facts))!;
+    return { mode, rule };
 }
 
 export function recommendPresentationForChanges(
     changes: ChangeItem[],
 ): ComparisonPresentationRecommendation {
     if (!changes.length) {
-        return recommendation(
-            "composite",
-            "Select a change to let Prism choose the most useful review view.",
-            "overview",
-        );
+        return { mode: "composite", rule: "overview" };
     }
     const schematicReferences = new Set(
         changes.flatMap((change) => (
@@ -417,22 +333,14 @@ export function recommendPresentationForChanges(
         && changes.some((change) => change.kind === "added")
         && changes.some((change) => change.kind === "removed")
     ) {
-        return recommendation(
-            "side-by-side",
-            "The same design item moved between schematic pages; keep both source and destination visible to verify the relocation in context.",
-            "group:schematic-cross-sheet-relocation",
-        );
+        return { mode: "side-by-side", rule: "group:schematic-cross-sheet-relocation" };
     }
     const recommendations = changes.map(recommendPresentationForChange);
     const selected = recommendations.find((item) => item.mode === "side-by-side")
         ?? recommendations.find((item) => item.mode === "old-new")
         ?? recommendations[0]!;
     if (changes.length === 1) return selected;
-    return {
-        ...selected,
-        reason: `${selected.reason} This group contains ${changes.length} related changes.`,
-        rule: `group:${selected.rule}`,
-    };
+    return { ...selected, rule: `group:${selected.rule}` };
 }
 
 /** Recommendation for a whole tab when the differences queue has no selection. */
@@ -441,11 +349,7 @@ export function recommendPresentationForTab(
     changes: ChangeItem[],
 ): ComparisonPresentationRecommendation {
     if (tab === "fabrication") {
-        return recommendation(
-            "side-by-side",
-            "Fabrication output is manufactured evidence; both plotted revisions stay visible.",
-            "tab:fabrication",
-        );
+        return { mode: "side-by-side", rule: "tab:fabrication" };
     }
     return recommendPresentationForChanges(changes);
 }

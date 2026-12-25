@@ -117,15 +117,6 @@ interface GenerateResponse {
     job_id: string;
 }
 
-interface ViewerPerformanceDetail {
-    schema: "prism.semantic_viewer_performance.a0";
-    milestone: string;
-    elapsed_ms?: number;
-    timings?: Record<string, number>;
-    readiness_stage?: string;
-    readiness_progress?: number;
-}
-
 interface WebGpu3dTabProps {
     projectId: string;
     commit?: string | null;
@@ -189,8 +180,6 @@ export function WebGpu3dTab({
 }: WebGpu3dTabProps) {
     const viewerRef = useRef<PrismSemanticViewerElement | null>(null);
     const selectionRef = useCommittedRef(selection);
-    const generationStartedAt = useRef<number | null>(null);
-    const [tabLoadStartedAt] = useState(() => performance.now());
     const [viewerElement, setViewerElement] = useState<PrismSemanticViewerElement | null>(null);
     const [status, setStatus] = useState<WebGpu3dStatus | null>(null);
     const [loading, setLoading] = useState(true);
@@ -290,7 +279,6 @@ export function WebGpu3dTab({
     const generate = useCallback(async (force: boolean) => {
         if (!canGenerate || jobId) return;
         setError(null);
-        generationStartedAt.current = performance.now();
         setJob({
             job_id: "pending",
             status: "queued",
@@ -358,26 +346,9 @@ export function WebGpu3dTab({
         const node = viewerElement;
         if (!node) return;
 
-        const handleReady = (event: Event) => {
-            const detail = (event as CustomEvent<ViewerPerformanceDetail>).detail;
-            const browserMilestone = {
-                schema: "prism.3d_cold_start_browser.a0",
-                milestone: "board-visible",
-                project_id: projectId,
-                source_revision_key: status?.sourceRevisionKey,
-                generation_to_visible_ms: generationStartedAt.current === null
-                    ? null
-                    : performance.now() - generationStartedAt.current,
-                tab_load_to_visible_ms: performance.now() - tabLoadStartedAt,
-                viewer: detail,
-            };
-            console.info("[prism-3d-cold-start]", browserMilestone);
-            generationStartedAt.current = null;
+        const handleReady = () => {
             setViewerReady(true);
             node.setSelection(selectionForRenderer(selectionRef.current));
-        };
-        const handlePerformance = (event: Event) => {
-            console.info("[prism-3d-cold-start]", (event as CustomEvent<ViewerPerformanceDetail>).detail);
         };
         const handleSelection = (event: Event) => {
             const detail = (event as CustomEvent<PrismSemanticViewerSelectionDetail>).detail;
@@ -399,18 +370,16 @@ export function WebGpu3dTab({
             setError(custom.detail?.error?.message || "The WebGPU renderer failed to load");
         };
         node.addEventListener("prism-semantic-viewer:ready", handleReady);
-        node.addEventListener("prism-semantic-viewer:performance", handlePerformance);
         node.addEventListener("prism-semantic-viewer:selectionchange", handleSelection);
         node.addEventListener("prism-semantic-viewer:error", handleError);
         node.addEventListener("prism-semantic-viewer:contextmenu", handleContextMenu);
         return () => {
             node.removeEventListener("prism-semantic-viewer:ready", handleReady);
-            node.removeEventListener("prism-semantic-viewer:performance", handlePerformance);
             node.removeEventListener("prism-semantic-viewer:selectionchange", handleSelection);
             node.removeEventListener("prism-semantic-viewer:error", handleError);
             node.removeEventListener("prism-semantic-viewer:contextmenu", handleContextMenu);
         };
-    }, [onClearSelection, onSelection, projectId, selectionRef, status?.sourceRevisionKey, tabLoadStartedAt, viewerElement]);
+    }, [onClearSelection, onSelection, selectionRef, status?.sourceRevisionKey, viewerElement]);
 
     // VAR-19: the PCB 3D workspace hides unambiguous footprint-effective DNP
     // models. The element replays the set across reloads; this effect covers

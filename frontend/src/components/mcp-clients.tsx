@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog, useConfirmTarget } from "@/components/ui/confirm-dialog";
-import { fetchApi, readApiError } from "@/lib/api";
+import { fetchApi, fetchJson, readApiError } from "@/lib/api";
 import { formatDate } from "@/lib/format-date";
 
 /** One MCP client the signed-in person has connected (ADR scripting-and-mcp §3.6). */
@@ -26,11 +26,9 @@ export function ConnectedMcpClients() {
 
     const reload = useCallback(async () => {
         try {
-            const response = await fetchApi("/api/auth/mcp-clients");
-            if (!response.ok) {
-                throw new Error(await readApiError(response, "Failed to load connected MCP clients"));
-            }
-            setClients((await response.json()) as McpClientGrant[]);
+            setClients(await fetchJson<McpClientGrant[]>(
+                "/api/auth/mcp-clients", undefined, "Failed to load connected MCP clients",
+            ));
         } catch (error) {
             toast.error(error instanceof Error ? error.message : "Failed to load connected MCP clients");
         } finally {

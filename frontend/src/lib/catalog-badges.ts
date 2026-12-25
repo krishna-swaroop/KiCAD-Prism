@@ -49,6 +49,38 @@ export const WORKFLOW_BADGE_TITLE: Record<WorkflowStage, string> = {
   archived: "Retired from the library",
 };
 
+export const WORKFLOW_LABELS: Record<WorkflowStage, string> = {
+  open: "Open",
+  in_progress: "In progress",
+  qa_review: "QA review",
+  done: "Approved",
+  released: "Released",
+  archived: "Archived",
+};
+
+export const AVAILABILITY_LABELS: Record<AvailabilityState, string> = {
+  place_ready: "CAD complete",
+  files_partial: "Files partial",
+  metadata_only: "Metadata only",
+};
+
+export const VALIDATION_LABELS: Record<CatalogValidationStatus, string> = {
+  passed: "Passed",
+  warning: "Warnings",
+  failed: "Failed",
+  skipped: "Skipped",
+  not_run: "Not run",
+};
+
+/** Validation labels for places that do not already say "validation". */
+export const KLC_VALIDATION_LABELS: Record<CatalogValidationStatus, string> = {
+  passed: "KLC passed",
+  warning: "KLC warnings",
+  failed: "KLC failed",
+  skipped: "KLC skipped",
+  not_run: "KLC not run",
+};
+
 export const AVAILABILITY_BADGE_TITLE: Record<AvailabilityState, string> = {
   place_ready: "Symbol and footprint attached, ready to place",
   files_partial: "Some CAD assets are missing",

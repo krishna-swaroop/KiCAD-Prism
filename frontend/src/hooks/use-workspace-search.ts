@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import Fuse from "fuse.js";
 
+import { folderPath } from "@/lib/folder-path";
 import { FolderTreeItem, Project } from "@/types/project";
 
 export type SearchProject = Project & {
@@ -18,31 +19,9 @@ export function useWorkspaceSearch(
   searchQuery: string
 ): WorkspaceSearchResult {
   const searchProjects = useMemo<SearchProject[]>(() => {
-    const getFolderPath = (folderId?: string | null) => {
-      if (!folderId) {
-        return "Workspace Root";
-      }
-
-      const names: string[] = [];
-      let activeId: string | null = folderId;
-      let guard = 0;
-
-      while (activeId && guard < 64) {
-        const folder = folderById.get(activeId);
-        if (!folder) {
-          break;
-        }
-        names.unshift(folder.name);
-        activeId = folder.parent_id ?? null;
-        guard += 1;
-      }
-
-      return names.length > 0 ? names.join(" / ") : "Workspace Root";
-    };
-
     return projects.map((project) => ({
       ...project,
-      folder_path: getFolderPath(project.folder_id),
+      folder_path: folderPath(project.folder_id, folderById),
     }));
   }, [projects, folderById]);
 

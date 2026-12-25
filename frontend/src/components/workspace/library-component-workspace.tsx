@@ -26,9 +26,12 @@ import { inventoryWarnings } from "@/lib/inventory-presentation";
 import {
   AVAILABILITY_BADGE_TITLE,
   AVAILABILITY_BADGE_VARIANT,
+  AVAILABILITY_LABELS,
+  KLC_VALIDATION_LABELS,
   VALIDATION_BADGE_VARIANT,
   WORKFLOW_BADGE_TITLE,
   WORKFLOW_BADGE_VARIANT,
+  WORKFLOW_LABELS,
 } from "@/lib/catalog-badges";
 
 import { Badge } from "@/components/ui/badge";
@@ -67,11 +70,9 @@ import { canAdministerCatalog, canOpenSupply, canReviewCatalogQa, canWriteCatalo
 import { Skeleton } from "@/components/ui/skeleton";
 import type { User } from "@/types/auth";
 import type {
-  AvailabilityState,
   CatalogAsset,
   CatalogComponent,
   CatalogRevisionDiff,
-  CatalogValidationStatus,
   WorkflowStage,
 } from "@/types/catalog";
 import type { Project } from "@/types/project";
@@ -138,29 +139,6 @@ const COMPONENT_TABS: Array<{ id: ComponentTab; label: string; icon: typeof Boxe
   { id: "audit", label: "Audit", icon: ShieldCheck },
 ];
 
-const WORKFLOW_LABELS: Record<WorkflowStage, string> = {
-  open: "Open",
-  in_progress: "In progress",
-  qa_review: "QA review",
-  done: "Approved",
-  released: "Released",
-  archived: "Archived",
-};
-
-const AVAILABILITY_LABELS: Record<AvailabilityState, string> = {
-  place_ready: "CAD complete",
-  files_partial: "Files partial",
-  metadata_only: "Metadata only",
-};
-
-const VALIDATION_LABELS: Record<CatalogValidationStatus, string> = {
-  passed: "KLC passed",
-  warning: "KLC warnings",
-  failed: "KLC failed",
-  skipped: "KLC skipped",
-  not_run: "KLC not run",
-};
-
 /**
  * Is this response actually a component?
  *
@@ -201,7 +179,7 @@ function OverviewPanel({ component, canMutate, onEdit }: { component: CatalogCom
       <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
         <MetricCard label="Release state" value={WORKFLOW_LABELS[workflowStage(component)]} detail={`Revision v${component.revision}`} />
         <MetricCard label="Required assets" value={`${requiredAttached}/${requiredAttached + component.missing_assets.length}`} detail={component.missing_assets.length ? `Missing ${component.missing_assets.join(", ")}` : "All required assets attached"} />
-        <MetricCard label="Validation" value={VALIDATION_LABELS[component.validation.status]} detail={`${component.validation.error_count} errors · ${component.validation.warning_count} warnings`} />
+        <MetricCard label="Validation" value={KLC_VALIDATION_LABELS[component.validation.status]} detail={`${component.validation.error_count} errors · ${component.validation.warning_count} warnings`} />
         <MetricCard label="Project usage" value={component.place_enabled ? "Placeable" : "Not for new designs"} detail={`${AVAILABILITY_LABELS[component.availability_state]}${component.place_enabled ? "" : " · requires Released"}`} />
       </div>
 
@@ -670,7 +648,7 @@ export function LibraryComponentWorkspace({
           <Badge variant={historical ? "warning" : "default"} title={historical ? "Historical revision" : "Current revision"}>v{activeComponent.revision}</Badge>
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
             <Badge variant={WORKFLOW_BADGE_VARIANT[workflowStage(activeComponent)]} title={WORKFLOW_BADGE_TITLE[workflowStage(activeComponent)]}>{WORKFLOW_LABELS[workflowStage(activeComponent)]}</Badge>
-            <Badge variant={VALIDATION_BADGE_VARIANT[activeComponent.validation.status]} title={`${activeComponent.validation.error_count} errors · ${activeComponent.validation.warning_count} warnings`}>{VALIDATION_LABELS[activeComponent.validation.status]}</Badge>
+            <Badge variant={VALIDATION_BADGE_VARIANT[activeComponent.validation.status]} title={`${activeComponent.validation.error_count} errors · ${activeComponent.validation.warning_count} warnings`}>{KLC_VALIDATION_LABELS[activeComponent.validation.status]}</Badge>
             <Badge variant={activeComponent.place_enabled ? "success" : AVAILABILITY_BADGE_VARIANT[activeComponent.availability_state]} title={AVAILABILITY_BADGE_TITLE[activeComponent.availability_state]}>{activeComponent.place_enabled ? "Placeable" : AVAILABILITY_LABELS[activeComponent.availability_state]}</Badge>
             {!historical && !canMutate ? (
               <Badge variant="secondary" title={`Editing needs the Designer or Admin role${canReviewCatalogQa(user?.role) ? "; QA review stays available" : ""}`}><ShieldCheck className="h-3 w-3" />Read only</Badge>

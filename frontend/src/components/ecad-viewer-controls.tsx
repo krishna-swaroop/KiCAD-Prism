@@ -136,19 +136,7 @@ export function EcadViewerControls({
                                     layers={pcbState?.layers ?? []}
                                     onApplyPreset={(preset) => viewer?.applyPcbLayerPreset(preset)}
                                 />
-                                <Select
-                                    value=""
-                                    onValueChange={(value) => viewer?.applyPcbLayerPreset(value as PcbLayerPreset)}
-                                >
-                                    <SelectTrigger className="h-8 min-w-0 flex-1 text-xs" aria-label="Layer preset">
-                                        <SelectValue placeholder="Presets" />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {pcbPresets.map(([value, label]) => (
-                                            <SelectItem key={value} value={value}>{label}</SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
+                                <PcbPresetSelect onApplyPreset={(preset) => viewer?.applyPcbLayerPreset(preset)} />
                             </div>
                             <ScrollArea className="themed-scrollbar min-h-0 flex-1">
                                 <div className="p-2">
@@ -471,6 +459,22 @@ function layerGroupStartsOpen(group: PcbLayerGroup): boolean {
     if (group.id === "mask" || group.id === "fabrication" || group.id === "adhesive") return false;
     if (group.id === "documentation") return group.layers.some((row) => row.layer.userName);
     return true;
+}
+
+/** Applies one of the named layer presets. It holds no value: the layers are the state. */
+export function PcbPresetSelect({ onApplyPreset }: { onApplyPreset: (preset: PcbLayerPreset) => void }) {
+    return (
+        <Select value="" onValueChange={(value) => onApplyPreset(value as PcbLayerPreset)}>
+            <SelectTrigger className="h-8 min-w-0 flex-1 text-xs" aria-label="Layer preset">
+                <SelectValue placeholder="Presets" />
+            </SelectTrigger>
+            <SelectContent>
+                {pcbPresets.map(([value, label]) => (
+                    <SelectItem key={value} value={value}>{label}</SelectItem>
+                ))}
+            </SelectContent>
+        </Select>
+    );
 }
 
 /**

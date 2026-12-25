@@ -40,20 +40,14 @@ const LibraryManagerWorkspace = lazy(() =>
 const SettingsDialog = lazy(() =>
   import("./settings-dialog").then((module) => ({ default: module.SettingsDialog }))
 );
-const CreateFolderDialog = lazy(() =>
-  import("./workspace/create-folder-dialog").then((module) => ({ default: module.CreateFolderDialog }))
+const FolderNameDialog = lazy(() =>
+  import("./workspace/folder-name-dialog").then((module) => ({ default: module.FolderNameDialog }))
 );
-const DeleteFolderDialog = lazy(() =>
-  import("./workspace/delete-folder-dialog").then((module) => ({ default: module.DeleteFolderDialog }))
-);
-const DeleteProjectDialog = lazy(() =>
-  import("./workspace/delete-project-dialog").then((module) => ({ default: module.DeleteProjectDialog }))
+const HoldToDeleteDialog = lazy(() =>
+  import("./workspace/hold-to-delete-dialog").then((module) => ({ default: module.HoldToDeleteDialog }))
 );
 const MoveProjectDialog = lazy(() =>
   import("./workspace/move-project-dialog").then((module) => ({ default: module.MoveProjectDialog }))
-);
-const RenameFolderDialog = lazy(() =>
-  import("./workspace/rename-folder-dialog").then((module) => ({ default: module.RenameFolderDialog }))
 );
 const SupplyWorkspace = lazy(() =>
   import("@/features/supply/supply-workspace").then((module) => ({ default: module.SupplyWorkspace }))
@@ -720,13 +714,10 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
                           projectCount={allListProjects.length}
                           searchQuery={searchQuery}
                           isSearching={isSearching}
-                          searchResults={listProjects}
                           selectedProjectId={selectedProjectId}
-                          propertiesPanelOpen={selectedProject !== null}
                           bulkSelectedProjectIds={bulkSelectedProjectIds}
-                          currentFolderId={currentFolderId}
                           visibleFolders={visibleFolders}
-                          visibleProjects={listProjects}
+                          projects={listProjects}
                           getProjectDisplayName={getProjectDisplayName}
                           onSelectProject={selectProject}
                           onToggleProjectSelection={toggleProjectSelection}
@@ -813,31 +804,43 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
 
       {isCreateFolderOpen && (
         <Suspense fallback={null}>
-          <CreateFolderDialog
-            open={isCreateFolderOpen}
+          <FolderNameDialog
+            title="Create Folder"
+            description="Create a folder in the current workspace level."
+            submitLabel="Create"
+            submittingLabel="Creating..."
             isSubmitting={isCreatingFolder}
-            onOpenChange={setIsCreateFolderOpen}
+            onClose={() => setIsCreateFolderOpen(false)}
             onSubmit={handleCreateFolder}
           />
         </Suspense>
       )}
       {folderToRename && (
         <Suspense fallback={null}>
-          <RenameFolderDialog
-            folder={folderToRename}
+          <FolderNameDialog
+            title="Rename Folder"
+            description="Update folder name."
+            initialName={folderToRename.name}
+            submitLabel="Save"
+            submittingLabel="Saving..."
             isSubmitting={isRenamingFolder}
             onClose={() => setFolderToRename(null)}
-            onSubmit={handleRenameFolder}
+            onSubmit={(name) => handleRenameFolder(folderToRename.id, name)}
           />
         </Suspense>
       )}
       {folderToDelete && (
         <Suspense fallback={null}>
-          <DeleteFolderDialog
-            folder={folderToDelete}
+          <HoldToDeleteDialog
+            title="Delete Folder"
+            description={
+              <>
+                Delete <strong>{folderToDelete.name}</strong> and nested folders. Projects in those folders will be moved to workspace root.
+              </>
+            }
             isDeleting={isDeletingFolder}
             onClose={() => setFolderToDelete(null)}
-            onConfirm={handleDeleteFolder}
+            onConfirm={() => handleDeleteFolder(folderToDelete.id)}
           />
         </Suspense>
       )}
@@ -855,12 +858,17 @@ export function Workspace({ searchQuery, user }: WorkspaceProps) {
       )}
       {projectToDelete && (
         <Suspense fallback={null}>
-          <DeleteProjectDialog
-            project={projectToDelete}
+          <HoldToDeleteDialog
+            title="Delete Project"
+            description={
+              <>
+                Are you sure you want to delete <strong>{getProjectDisplayName(projectToDelete)}</strong>? This action
+                cannot be undone.
+              </>
+            }
             isDeleting={isDeletingProject}
             onClose={() => setProjectToDelete(null)}
-            onConfirm={handleDeleteProject}
-            getProjectDisplayName={getProjectDisplayName}
+            onConfirm={() => handleDeleteProject(projectToDelete.id)}
           />
         </Suspense>
       )}

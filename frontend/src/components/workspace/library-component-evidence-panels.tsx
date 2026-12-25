@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
-import { WORKFLOW_BADGE_VARIANT } from "@/lib/catalog-badges";
+import { KLC_VALIDATION_LABELS, WORKFLOW_BADGE_VARIANT, WORKFLOW_LABELS } from "@/lib/catalog-badges";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { catalogPreviewUrl as previewUrl, getComponentValidation } from "./catalog-client";
@@ -56,23 +56,6 @@ import {
 } from "./library-component-chrome";
 import type { EvidenceLoadState } from "./library-component-evidence";
 import { LibraryPreviewViewport } from "./library-preview-viewport";
-
-const WORKFLOW_LABELS: Record<WorkflowStage, string> = {
-  open: "Open",
-  in_progress: "In progress",
-  qa_review: "QA review",
-  done: "Approved",
-  released: "Released",
-  archived: "Archived",
-};
-
-const VALIDATION_LABELS: Record<CatalogValidationStatus, string> = {
-  passed: "KLC passed",
-  warning: "KLC warnings",
-  failed: "KLC failed",
-  skipped: "KLC skipped",
-  not_run: "KLC not run",
-};
 
 const FIELD_LABELS: Record<string, string> = {
   name: "Name",
@@ -518,7 +501,7 @@ function KlcValidationEvidence({ component, historical }: { component: CatalogCo
         {passed ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-primary" /> : <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />}
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium">KLC validation</p>
-          <p className="text-xs text-muted-foreground">{VALIDATION_LABELS[status]} · {errorCount} errors · {warningCount} warnings</p>
+          <p className="text-xs text-muted-foreground">{KLC_VALIDATION_LABELS[status]} · {errorCount} errors · {warningCount} warnings</p>
         </div>
         <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />
       </summary>
@@ -536,7 +519,7 @@ function KlcValidationEvidence({ component, historical }: { component: CatalogCo
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="text-xs font-medium">{humanize(run.asset_type)} · {run.checker_type}</p>
-                  <Badge variant={validationBadgeVariant(run.status)}>{VALIDATION_LABELS[run.status]}</Badge>
+                  <Badge variant={validationBadgeVariant(run.status)}>{KLC_VALIDATION_LABELS[run.status]}</Badge>
                   {run.inherited ? <Badge variant="outline">Inherited evidence</Badge> : null}
                 </div>
                 <p className="mt-1 truncate text-xs text-muted-foreground">{run.tool_version || "KiCad Library Convention"} · {formatDate(run.finished_at || run.created_at)}</p>
@@ -599,7 +582,7 @@ export function ReleaseReviewPanel({
 }) {
   const checks: ReadinessCheck[] = [
     { label: "Required CAD assets", detail: component.missing_assets.length ? `Missing ${component.missing_assets.join(", ")}` : "Symbol and footprint are attached", passed: component.missing_assets.length === 0 },
-    { label: "KLC validation", detail: `${VALIDATION_LABELS[component.validation.status]} · ${component.validation.error_count} errors`, passed: component.validation.status !== "failed" && component.validation.error_count === 0 },
+    { label: "KLC validation", detail: `${KLC_VALIDATION_LABELS[component.validation.status]} · ${component.validation.error_count} errors`, passed: component.validation.status !== "failed" && component.validation.error_count === 0 },
     { label: "Visual evidence", detail: `${component.previews.filter((preview) => preview.status === "ready").length} previews ready`, passed: component.previews.some((preview) => preview.kind === "symbol" && preview.status === "ready") && component.previews.some((preview) => preview.kind === "footprint" && preview.status === "ready") },
     { label: "Sourcing identity", detail: component.manufacturer && component.mpn ? `${component.manufacturer} · ${component.mpn}` : "Manufacturer or MPN is missing", passed: Boolean(component.manufacturer && component.mpn) },
     { label: "Revision manifest", detail: component.manifest_hash ? `SHA-256 ${shortHash(component.manifest_hash)}` : "Manifest has not been finalized", passed: Boolean(component.manifest_hash) },

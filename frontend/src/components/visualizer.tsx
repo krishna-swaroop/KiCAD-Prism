@@ -1694,7 +1694,6 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
                             </div>
                         ) : inspectorHasContent ? (
                             <SelectionInspector
-                                open
                                 selection={globalSelection && selectionVisibleInActiveView ? globalSelection : null}
                                 semanticIndex={semanticIndex}
                                 components={effectiveComponents}
@@ -1704,9 +1703,6 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
                                 highlightedNets={highlightsVisibleInActiveView ? highlightedNetEntries : undefined}
                                 onInspectHighlightedNet={inspectHighlighted}
                                 onRemoveHighlightedNet={removeHighlighted}
-                                onOpenChange={(open) => {
-                                    if (!open) dispatchMode({ type: "rail", tab: null });
-                                }}
                                 onClear={clearSelectionAndHighlights}
                                 onImportComponent={globalSelection?.kind === "net" ? undefined : handleImportSelectedComponent}
                                 canImportComponent={canImportLibraryComponent}
@@ -1717,7 +1713,6 @@ export function Visualizer({ projectId, user, commit, active: viewerActive = tru
                                 onNavigateLabelInstance={navigateLabelInstance}
                                 onFocusLabelInstance={(uuid) => void focusLabelInstance(uuid)}
                                 navigatingLabelInstance={navigatingLabelInstance}
-                                embedded
                             />
                         ) : (
                             <div className="flex h-full items-center justify-center p-6 text-center text-xs text-muted-foreground">

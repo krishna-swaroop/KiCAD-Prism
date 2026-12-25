@@ -4,23 +4,13 @@
  */
 
 import type {
-    CommentTrackerProjection,
     ConnectorHealth,
     ProjectTrackerSettings,
     TrackerConnector,
-    UserIdentity,
 } from "@/types/trackers";
 
 /** Canonical examples plus overlay states for UI tests. Shared fixtures stay untouched. */
 export const trackerUiMocks = {
-    destination: {
-        connectorId: "cn_gh1",
-        containerKind: "repo" as const,
-        containerPath: "acme/openswitch",
-        remoteContainerId: "987654321",
-        generation: 2,
-        visibility: "private" as const,
-    },
     connector: {
         id: "cn_gh1",
         provider: "github",
@@ -121,66 +111,6 @@ export const trackerUiMocks = {
             boardPrefix: "board:",
         },
     } satisfies ProjectTrackerSettings,
-    identity: {
-        connectorId: "cn_gh1",
-        provider: "github",
-        forgeUserId: "5550001",
-        forgeLogin: "arjun-gh",
-        scopes: ["read:user"],
-        linkedAt: "2026-09-19T11:20:00Z",
-        expiresAt: "2026-09-20T19:20:00Z",
-        status: "active" as const,
-    } satisfies UserIdentity,
-    revokedIdentity: {
-        connectorId: "cn_gh1",
-        provider: "github",
-        forgeUserId: "5550001",
-        forgeLogin: "arjun-gh",
-        scopes: ["read:user"],
-        linkedAt: "2026-09-19T11:20:00Z",
-        expiresAt: "2026-09-20T19:20:00Z",
-        status: "revoked" as const,
-    } satisfies UserIdentity,
-    linkedProjection: {
-        linkState: "linked" as const,
-        provider: "github",
-        externalId: "412",
-        externalUrl: "https://github.com/acme/openswitch/issues/412",
-        destination: {
-            connectorId: "cn_gh1",
-            containerPath: "acme/openswitch",
-            containerKind: "repo",
-            generation: 2,
-        },
-        remoteState: "open",
-        remoteUpdatedAt: "2026-09-20T15:42:11Z",
-        pendingIntent: null,
-        syncState: "confirmed",
-        pausedReason: null,
-        bodyAuthority: "prism",
-        lastError: null,
-    } satisfies CommentTrackerProjection,
-    pendingIntentProjection: {
-        linkState: "linked" as const,
-        provider: "github",
-        externalId: "412",
-        remoteState: "open",
-        pendingIntent: "set_state:closed",
-        syncState: "sent",
-        pausedReason: null,
-        bodyAuthority: "prism",
-        lastError: null,
-    } satisfies CommentTrackerProjection,
-    conflictError: {
-        detail: "Comment changed since revision 1",
-        code: "revision_conflict",
-        currentRevision: 3,
-    },
-    publicationDenied: {
-        detail: "Resolving a linked thread requires the designer role on this project",
-        code: "publication_required",
-        requiredRole: "designer",
-    },
     providerRateLimited: {
         class: "rate_limited" as const,
         message: "GitHub secondary rate limit; retry after 2026-09-20T16:20:00Z",

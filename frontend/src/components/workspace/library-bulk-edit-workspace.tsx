@@ -38,13 +38,14 @@ import {
   saveMetadataGridPreferences,
   updateMetadataField,
 } from "./catalog-client";
+import { VALIDATION_LABELS, WORKFLOW_LABELS } from "@/lib/catalog-badges";
 import { fieldError, type IdentityKind } from "@/lib/catalog-field-rules";
 import { canAdministerCatalog, canWriteCatalog } from "@/lib/roles";
 import { cn } from "@/lib/utils";
 import type { User } from "@/types/auth";
 import type {
   CatalogComponent, CatalogMetadataBatch, CatalogMetadataField, CatalogMetadataFieldType,
-  CatalogMetadataGridPreferences, WorkflowStage,
+  CatalogMetadataGridPreferences,
 } from "@/types/catalog";
 import { componentFieldValue } from "./library-component-metadata-form";
 
@@ -53,13 +54,7 @@ const DEFAULT_WIDTH = 180;
 const IDENTITY_WIDTH = 330;
 const GRID_ROW_HEIGHT = 36;
 const GRID_OVERSCAN = 8;
-const WORKFLOW_LABELS: Record<WorkflowStage, string> = {
-  open: "Open", in_progress: "In progress", qa_review: "QA review", done: "Approved",
-  released: "Released", archived: "Archived",
-};
 const AVAILABILITY_LABELS: Record<string, string> = { metadata_only: "Metadata only", files_partial: "Files partial", place_ready: "CAD complete" };
-const VALIDATION_LABELS: Record<string, string> = { passed: "Passed", warning: "Warnings", failed: "Failed", skipped: "Skipped", not_run: "Not run" };
-
 type StagedRows = Record<string, { expected_revision_id: string; patch: Record<string, string> }>;
 type FieldDraft = { key: string; label: string; description: string; type: CatalogMetadataFieldType; unit: string; enumValues: string; required: boolean };
 

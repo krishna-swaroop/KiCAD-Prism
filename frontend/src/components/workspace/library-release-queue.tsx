@@ -22,6 +22,7 @@ import { LibraryPager } from "./library-pager";
 import {
   VALIDATION_BADGE_TITLE,
   VALIDATION_BADGE_VARIANT,
+  VALIDATION_LABELS,
   WORKFLOW_BADGE_TITLE,
   WORKFLOW_BADGE_VARIANT,
 } from "@/lib/catalog-badges";
@@ -38,14 +39,6 @@ const STAGE_LABELS: Record<"qa_review" | "done", string> = {
   qa_review: "QA review",
   done: "Approved",
 };
-
-const VALIDATION_LABELS = {
-  passed: "Passed",
-  warning: "Warnings",
-  failed: "Failed",
-  skipped: "Skipped",
-  not_run: "Not run",
-} as const;
 
 const EMPTY_SUMMARY: CatalogReleaseQueueResponse["summary"] = {
   qa_review: 0,
