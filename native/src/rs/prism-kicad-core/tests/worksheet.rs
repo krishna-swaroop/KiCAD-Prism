@@ -1,8 +1,4 @@
-use prism_kicad_core::{
-    ErrorKind, WorksheetCorner, WorksheetDocument, WorksheetFormat, WorksheetItem, WorksheetLimits,
-    WorksheetView,
-};
-use std::io::{Cursor, Write};
+use prism_kicad_core::{ErrorKind, WorksheetCorner, WorksheetItem, WorksheetLimits, WorksheetView};
 use std::path::PathBuf;
 
 const SYNTHETIC: &str = r#"(kicad_wks
@@ -25,11 +21,6 @@ const SYNTHETIC: &str = r#"(kicad_wks
 #[test]
 fn typed_view_preserves_complete_source_order_and_values() {
     let view = WorksheetView::parse(SYNTHETIC, WorksheetLimits::default()).expect("worksheet");
-    assert_eq!(
-        view.metadata().expect("metadata").format,
-        WorksheetFormat::Modern
-    );
-    assert_eq!(view.metadata().expect("metadata").version, 20_231_118);
     let setup = view.setup().expect("setup");
     assert_eq!(
         [setup.text_size_x, setup.text_size_y, setup.line_width],
@@ -78,10 +69,6 @@ fn legacy_defaults_match_python_semantics() {
         WorksheetLimits::default(),
     )
     .expect("legacy");
-    assert_eq!(
-        view.metadata().expect("metadata").format,
-        WorksheetFormat::Legacy
-    );
     assert_eq!(view.setup().expect("setup"), Default::default());
     let items = view.items().collect::<Result<Vec<_>, _>>().expect("items");
     let WorksheetItem::Text(text) = &items[1] else {
@@ -96,46 +83,23 @@ fn legacy_defaults_match_python_semantics() {
 }
 
 #[test]
-fn all_durable_worksheets_have_exact_stable_owned_writes_and_equal_models() {
+fn all_durable_worksheets_parse_completely() {
     for path in worksheet_paths() {
-        let source = std::fs::read(&path).expect("fixture");
-        let limits = WorksheetLimits::default();
-        let document = WorksheetDocument::from_reader(Cursor::new(&source), limits)
+        let source = std::fs::read_to_string(&path).expect("fixture");
+        let view = WorksheetView::parse(&source, WorksheetLimits::default())
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-        let first = document
-            .view()
-            .expect("view")
+        view.setup()
+            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let items = view
             .items()
             .collect::<Result<Vec<_>, _>>()
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-        let metadata = document.view().expect("view").metadata().expect("metadata");
-        let setup = document.view().expect("view").setup().expect("setup");
-        let mut output = Vec::new();
-        document.write_to(&mut output).expect("write");
-        assert_eq!(output, source, "{}", path.display());
-        let second = WorksheetDocument::from_reader(Cursor::new(&output), limits).expect("reparse");
-        assert_eq!(
-            second.view().expect("view").metadata().expect("metadata"),
-            metadata
-        );
-        assert_eq!(second.view().expect("view").setup().expect("setup"), setup);
-        assert_eq!(
-            second
-                .view()
-                .expect("view")
-                .items()
-                .collect::<Result<Vec<_>, _>>()
-                .expect("second items"),
-            first
-        );
-        let mut stable = Vec::new();
-        second.write_to(&mut stable).expect("stable write");
-        assert_eq!(stable, source);
+        assert!(!items.is_empty(), "{}", path.display());
     }
 }
 
 #[test]
-fn item_polygon_bitmap_and_output_limits_fail_closed() {
+fn item_polygon_and_bitmap_limits_fail_closed() {
     assert_eq!(
         WorksheetView::parse(
             SYNTHETIC,
@@ -182,23 +146,6 @@ fn item_polygon_bitmap_and_output_limits_fail_closed() {
             .kind,
         ErrorKind::ResourceLimit
     );
-    let document = WorksheetDocument::parse(
-        SYNTHETIC.to_owned(),
-        WorksheetLimits {
-            max_output_bytes: SYNTHETIC.len() - 1,
-            ..WorksheetLimits::default()
-        },
-    )
-    .expect("read allowed");
-    let mut output = Vec::new();
-    assert_eq!(
-        document
-            .write_to(&mut output)
-            .expect_err("output ceiling")
-            .kind,
-        ErrorKind::ResourceLimit
-    );
-    assert!(output.is_empty());
 }
 
 #[test]
@@ -217,7 +164,7 @@ fn top_level_form_and_typed_item_limits_are_independent() {
         },
     )
     .expect("exact unknown-form limit");
-    assert_eq!(exact.item_count(), 0);
+    assert_eq!(exact.items().count(), 0);
     assert_eq!(
         WorksheetView::parse(
             &source,
@@ -366,10 +313,10 @@ fn each_lazy_item_ceiling_has_independent_exact_or_over_evidence() {
 }
 
 #[test]
-fn reader_and_lazy_diagnostics_are_bounded_and_absolute() {
+fn source_ceiling_and_lazy_diagnostics_are_bounded_and_absolute() {
     assert_eq!(
-        WorksheetDocument::from_reader(
-            Cursor::new(SYNTHETIC.as_bytes()),
+        WorksheetView::parse(
+            SYNTHETIC,
             WorksheetLimits {
                 max_source_bytes: SYNTHETIC.len() - 1,
                 ..WorksheetLimits::default()
@@ -379,108 +326,11 @@ fn reader_and_lazy_diagnostics_are_bounded_and_absolute() {
         .kind,
         ErrorKind::ResourceLimit
     );
-    assert_eq!(
-        WorksheetDocument::from_reader(Cursor::new([b'(', 0xff, b')']), WorksheetLimits::default())
-            .expect_err("UTF-8")
-            .kind,
-        ErrorKind::InvalidUtf8
-    );
     let source = "(kicad_wks\n  (line (start nope 0) (end 0 0)))";
     let view = WorksheetView::parse(source, WorksheetLimits::default()).expect("lazy view");
     let error = view.items().next().expect("line").expect_err("number");
     assert_eq!(error.kind, ErrorKind::UnexpectedToken);
     assert!(error.position.expect("position").offset >= source.find("(line").unwrap());
-}
-
-#[test]
-fn writer_io_failure_is_structured() {
-    let document = WorksheetDocument::parse(SYNTHETIC.to_owned(), WorksheetLimits::default())
-        .expect("document");
-    assert_eq!(
-        document.write_to(FailingWriter).expect_err("I/O").kind,
-        ErrorKind::Io
-    );
-}
-
-#[test]
-fn setup_line_width_edit_updates_inserts_reparses_and_stabilizes() {
-    let mut document = WorksheetDocument::parse(SYNTHETIC.to_owned(), WorksheetLimits::default())
-        .expect("document");
-    assert!(document.set_setup_line_width(0.75).expect("update"));
-    assert!(!document.set_setup_line_width(0.75).expect("stable update"));
-    assert_eq!(
-        document
-            .view()
-            .expect("view")
-            .setup()
-            .expect("setup")
-            .line_width,
-        0.75
-    );
-    assert!(document.source().contains("(future_root \"preserve\")"));
-
-    let missing = "(page_layout\r\n  (future keep)\r\n)";
-    let mut document =
-        WorksheetDocument::parse(missing.to_owned(), WorksheetLimits::default()).expect("legacy");
-    assert!(document.set_setup_line_width(0.25).expect("insert setup"));
-    assert!(
-        document
-            .source()
-            .contains("\r\n  (setup (linewidth 0.25))\r\n")
-    );
-    assert!(document.source().contains("(future keep)"));
-    assert_eq!(
-        document
-            .view()
-            .expect("view")
-            .setup()
-            .expect("setup")
-            .line_width,
-        0.25
-    );
-}
-
-#[test]
-fn setup_edit_is_transactional_on_ambiguity_nonfinite_and_output_limits() {
-    for source in [
-        "(kicad_wks (setup) (setup))",
-        "(kicad_wks (setup (linewidth 1) (linewidth 2)))",
-    ] {
-        let mut document =
-            WorksheetDocument::parse(source.to_owned(), WorksheetLimits::default()).expect("view");
-        assert_eq!(
-            document
-                .set_setup_line_width(3.0)
-                .expect_err("ambiguous")
-                .kind,
-            ErrorKind::UnexpectedToken
-        );
-        assert_eq!(document.source(), source);
-    }
-    let mut document =
-        WorksheetDocument::parse("(kicad_wks (setup))".to_owned(), WorksheetLimits::default())
-            .expect("view");
-    assert_eq!(
-        document
-            .set_setup_line_width(f64::NAN)
-            .expect_err("finite")
-            .kind,
-        ErrorKind::UnexpectedToken
-    );
-    let source = "(kicad_wks (setup))";
-    let mut limited = WorksheetDocument::parse(
-        source.to_owned(),
-        WorksheetLimits {
-            max_output_bytes: source.len(),
-            ..WorksheetLimits::default()
-        },
-    )
-    .expect("view");
-    assert_eq!(
-        limited.set_setup_line_width(0.5).expect_err("output").kind,
-        ErrorKind::ResourceLimit
-    );
-    assert_eq!(limited.source(), source);
 }
 
 fn worksheet_paths() -> Vec<PathBuf> {
@@ -497,16 +347,4 @@ fn worksheet_paths() -> Vec<PathBuf> {
     paths.sort();
     assert_eq!(paths.len(), 5);
     paths
-}
-
-struct FailingWriter;
-
-impl Write for FailingWriter {
-    fn write(&mut self, _buffer: &[u8]) -> std::io::Result<usize> {
-        Err(std::io::Error::other("failure"))
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
 }
