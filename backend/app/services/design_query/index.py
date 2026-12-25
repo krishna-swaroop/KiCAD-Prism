@@ -31,10 +31,13 @@ import json
 import re
 import threading
 from collections import OrderedDict
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 from app.services import semantic_index_service
+from app.services.design_bundle import cli as bundle_cli
+from app.services.design_query import revision as design_revision
 
 #: Bounded LRU of parsed semantic indexes (by entry count and approximate raw
 #: JSON byte budget) so multi-project/multi-revision queries reuse parsed dicts
@@ -99,12 +102,72 @@ def _values(data: dict[str, Any]) -> tuple[dict[str, str], dict[str, str]]:
     return by_uid, by_ref
 
 
-_CACHE: "OrderedDict[tuple[str, str], tuple[_IndexedDocument, int]]" = OrderedDict()
+_COMMIT_KEY_MAX = 256
+
+
+@dataclass(frozen=True)
+class _CommitCacheEntry:
+    """Cached mapping from a resolved commit to its parsed index key and archive stat."""
+
+    cache_key: tuple[str, str, str]
+    archive_path: Path
+    archive_stamp: tuple[int, int, int]
+
+
+#: (archive_revision_key, generator_digest, manifest_sha256) -> (document, raw_bytes)
+_CACHE: "OrderedDict[tuple[str, str, str], tuple[_IndexedDocument, int]]" = OrderedDict()
+_COMMIT_KEY_CACHE: "OrderedDict[tuple[str, str, str, str], _CommitCacheEntry]" = OrderedDict()
 _CACHE_BYTES = 0
 _CACHE_LOCK = threading.Lock()
 
 _NATURAL_PART = re.compile(r"(\d+)")
 _ASSEMBLY_FLAGS = ("dnp", "excludeFromBom", "excludeFromBoard", "excludeFromSim", "excludeFromPosFiles")
+
+
+def _project_field(project: Any, name: str) -> Any:
+    if isinstance(project, Mapping):
+        return project.get(name)
+    return getattr(project, name, None)
+
+
+def project_id_of(project: Any) -> str:
+    return str(_project_field(project, "id") or "")
+
+
+def project_cache_sig(project: Any) -> str:
+    """Identity of the project fields that influence design-bundle revision keying."""
+
+    checkout = str(_project_field(project, "path") or "")
+    parent = str(_project_field(project, "parent_repo_path") or "")
+    rel = _project_field(project, "relative_path")
+    if rel in (None, "", "."):
+        rel = _project_field(project, "sub_path")
+    rel_text = "" if rel in (None, "", ".") else str(rel).strip("/")
+    anchor = str(_project_field(project, "project_file_rel") or _project_field(project, "project_file") or "")
+    settings_val = _project_field(project, "path_settings")
+    settings_json = json.dumps(settings_val or {}, sort_keys=True, separators=(",", ":"), default=str)
+    return f"{checkout}|{parent}|{rel_text}|{anchor}|{settings_json}"
+
+
+def archive_stat_stamp(path: Path | None) -> tuple[int, int, int] | None:
+    """Stat stamp of a stored ``.prism`` archive (replaced by rename, never edited in place)."""
+
+    if path is None:
+        return None
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return (info.st_mtime_ns, info.st_size, info.st_ino)
+
+
+def current_generator_digest() -> str | None:
+    """Current ``prism-kicad`` generator digest, or ``None`` when the CLI is unavailable."""
+
+    try:
+        return str(bundle_cli.generator().digest)
+    except (bundle_cli.CliUnavailable, bundle_cli.CliFailure):
+        return None
 
 
 def load(project: Any, commit: str) -> tuple[dict[str, Any], str | None]:
@@ -116,30 +179,101 @@ def load(project: Any, commit: str) -> tuple[dict[str, Any], str | None]:
     mapping, so callers must not mutate it.
     """
 
+    project_id = project_id_of(project)
+    gen_digest = current_generator_digest()
+    commit_key: tuple[str, str, str, str] | None = None
+    if project_id and design_revision.is_full_sha(commit) and gen_digest is not None:
+        commit_key = (project_id, commit.lower(), project_cache_sig(project), gen_digest)
+        entry = _cached_commit(commit_key)
+        if entry is not None:
+            if archive_stat_stamp(entry.archive_path) == entry.archive_stamp:
+                cached = _cached(entry.cache_key)
+                if cached is not None:
+                    return cached, entry.cache_key[0] or None
+            else:
+                _evict_commit_entry(commit_key, entry.cache_key)
+
     artifact = semantic_index_service.artifact_file(project, commit)
     path, revision_key = artifact
-    key = (str(revision_key), str(getattr(artifact, "generator", "") or ""))
+    artifact_gen = str(getattr(artifact, "generator", "") or "")
+    archive_path = getattr(artifact, "archive_path", None)
+    opened_stamp = getattr(artifact, "archive_stamp", None)
+    archive_rev = str(getattr(artifact, "archive_revision_key", "") or revision_key)
+    manifest_sha = str(getattr(artifact, "manifest_sha256", "") or "")
+    aliased = bool(getattr(artifact, "aliased", False))
+    key = (archive_rev, artifact_gen, manifest_sha)
     cached = _cached(key)
-    if cached is not None:
-        return cached, str(revision_key) or None
-    file_path = Path(path)
-    try:
-        raw_bytes = int(file_path.stat().st_size)
-    except OSError:
-        raw_bytes = 0
-    with file_path.open("r", encoding="utf-8") as handle:
-        index = _IndexedDocument(json.load(handle))
-    _store(key, index, raw_bytes)
-    return index, str(revision_key) or None
+    if cached is None:
+        file_path = Path(path)
+        try:
+            raw_bytes = int(file_path.stat().st_size)
+        except OSError:
+            raw_bytes = 0
+        with file_path.open("r", encoding="utf-8") as handle:
+            cached = _IndexedDocument(json.load(handle))
+        _store(key, cached, raw_bytes)
+    if (
+        commit_key is not None
+        and not aliased
+        and artifact_gen == gen_digest
+        and archive_path is not None
+        and opened_stamp is not None
+        and archive_stat_stamp(archive_path) == opened_stamp
+    ):
+        _store_commit(commit_key, _CommitCacheEntry(key, archive_path, opened_stamp))
+    return cached, str(revision_key) or None
 
 
 def clear_cache() -> None:
-    """Drop every parsed index (tests and operators; the cache is process-local)."""
+    """Drop every parsed index and commit mapping (tests and operators; the cache is process-local)."""
 
     global _CACHE_BYTES
     with _CACHE_LOCK:
         _CACHE.clear()
+        _COMMIT_KEY_CACHE.clear()
         _CACHE_BYTES = 0
+
+
+def invalidate_bundle(
+    project_id: str,
+    revision_key: str,
+    generator_digest: str,
+    *,
+    archive_path: Path | None = None,
+) -> None:
+    """Drop cached entries referencing a deleted or rebuilt bundle."""
+
+    global _CACHE_BYTES
+    rev = str(revision_key)
+    gen = str(generator_digest)
+    with _CACHE_LOCK:
+        stale_commit_keys: list[tuple[str, str, str, str]] = []
+        evicted_cache_keys: set[tuple[str, str, str]] = {
+            ck for ck in _CACHE if ck[0] == rev and ck[1] == gen
+        }
+        for ckey, entry in _COMMIT_KEY_CACHE.items():
+            if (
+                entry.cache_key in evicted_cache_keys
+                or (archive_path is not None and entry.archive_path == archive_path)
+                or (ckey[0] == project_id and entry.cache_key[0] == rev and entry.cache_key[1] == gen)
+            ):
+                stale_commit_keys.append(ckey)
+                evicted_cache_keys.add(entry.cache_key)
+        for ckey in stale_commit_keys:
+            _COMMIT_KEY_CACHE.pop(ckey, None)
+        for key in evicted_cache_keys:
+            existing = _CACHE.pop(key, None)
+            if existing is not None:
+                _CACHE_BYTES -= existing[1]
+
+
+def invalidate_project(project_id: str) -> None:
+    """Drop commit-key mappings for ``project_id`` (e.g. after project settings change)."""
+
+    with _CACHE_LOCK:
+        stale = [ckey for ckey in _COMMIT_KEY_CACHE if ckey[0] == project_id]
+        for ckey in stale:
+            _COMMIT_KEY_CACHE.pop(ckey, None)
 
 
 def cache_stats() -> dict[str, int]:
@@ -149,12 +283,40 @@ def cache_stats() -> dict[str, int]:
         return {
             "entries": len(_CACHE),
             "maxEntries": CACHE_SIZE,
+            "commitEntries": len(_COMMIT_KEY_CACHE),
+            "maxCommitEntries": _COMMIT_KEY_MAX,
             "bytes": _CACHE_BYTES,
             "maxBytes": CACHE_MAX_BYTES,
         }
 
 
-def _cached(key: tuple[str, str]) -> dict[str, Any] | None:
+def _cached_commit(key: tuple[str, str, str, str]) -> _CommitCacheEntry | None:
+    with _CACHE_LOCK:
+        entry = _COMMIT_KEY_CACHE.get(key)
+        if entry is None:
+            return None
+        _COMMIT_KEY_CACHE.move_to_end(key)
+        return entry
+
+
+def _store_commit(key: tuple[str, str, str, str], entry: _CommitCacheEntry) -> None:
+    with _CACHE_LOCK:
+        _COMMIT_KEY_CACHE[key] = entry
+        _COMMIT_KEY_CACHE.move_to_end(key)
+        while len(_COMMIT_KEY_CACHE) > _COMMIT_KEY_MAX:
+            _COMMIT_KEY_CACHE.popitem(last=False)
+
+
+def _evict_commit_entry(commit_key: tuple[str, str, str, str], cache_key: tuple[str, str, str]) -> None:
+    global _CACHE_BYTES
+    with _CACHE_LOCK:
+        _COMMIT_KEY_CACHE.pop(commit_key, None)
+        existing = _CACHE.pop(cache_key, None)
+        if existing is not None:
+            _CACHE_BYTES -= existing[1]
+
+
+def _cached(key: tuple[str, str, str]) -> dict[str, Any] | None:
     with _CACHE_LOCK:
         entry = _CACHE.get(key)
         if entry is None:
@@ -163,7 +325,11 @@ def _cached(key: tuple[str, str]) -> dict[str, Any] | None:
         return entry[0]
 
 
-def _store(key: tuple[str, str], index: _IndexedDocument, size_bytes: int = 0) -> None:
+def _store(
+    key: tuple[str, str, str],
+    index: _IndexedDocument,
+    size_bytes: int = 0,
+) -> None:
     global _CACHE_BYTES
     weight = max(1, int(size_bytes))
     with _CACHE_LOCK:
@@ -255,7 +421,7 @@ def colliding_net_names_of(design_key: str | None) -> frozenset[str]:
     if not design_key:
         return frozenset()
     with _CACHE_LOCK:
-        for (key, _generator), (document, _size) in reversed(_CACHE.items()):
+        for (key, _generator, _manifest), (document, _size) in reversed(_CACHE.items()):
             if key == str(design_key):
                 return document.net_collisions
     return frozenset()

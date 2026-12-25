@@ -15,6 +15,7 @@ from app.services.trackers.contracts import (  # noqa: E402
     ForbiddenRead,
     IssueContextBlock,
     IssueDraft,
+    IssuePatch,
     UncertainAbsence,
     UpdateCursor,
 )
@@ -145,6 +146,93 @@ class GitLabAdapterTests(unittest.TestCase):
         issue = self.issues.set_state(DEST, "5", "closed", "")
         self.assertEqual(self.forge.calls[0]["json_body"], {"state_event": "close"})
         self.assertEqual(issue.state, "closed")
+
+    def test_update_issue_preserves_non_prism_remote_labels(self) -> None:
+        existing = {
+            **_issue(5),
+            "labels": ["prism", "severity:major", "class:observation", "hardware-rev-b", "triage"],
+        }
+        after = {
+            **_issue(5, description="Updated body"),
+            "labels": ["prism", "severity:minor", "class:observation", "board:rev2", "hardware-rev-b", "triage"],
+        }
+        self.forge.on("GET", f"{PROJECT}/issues/5", 200, existing)
+        self.forge.on("PUT", f"{PROJECT}/issues/5", 200, after)
+
+        updated = self.issues.update_issue(
+            DEST,
+            "5",
+            IssuePatch(
+                proseBlock="Updated body",
+                labels=["prism", "severity:minor", "class:observation", "board:rev2"],
+            ),
+        )
+        put_call = next(c for c in self.forge.calls if c["method"] == "PUT")
+        self.assertNotIn("labels", put_call["json_body"])
+        self.assertEqual(put_call["json_body"]["description"], "Updated body")
+        self.assertEqual(put_call["json_body"]["add_labels"], "severity:minor,board:rev2")
+        self.assertEqual(put_call["json_body"]["remove_labels"], "severity:major")
+        self.assertIn("hardware-rev-b", updated.labels)
+        self.assertIn("triage", updated.labels)
+        self.assertIn("severity:minor", updated.labels)
+        self.assertNotIn("severity:major", updated.labels)
+
+    def test_update_issue_skips_label_mutations_when_prism_labels_unchanged(self) -> None:
+        existing = {
+            **_issue(5),
+            "labels": ["prism", "severity:major", "hardware-rev-b"],
+        }
+        self.forge.on("GET", f"{PROJECT}/issues/5", 200, existing)
+        self.forge.on("PUT", f"{PROJECT}/issues/5", 200, {**existing, "description": "Prose edit"})
+
+        updated = self.issues.update_issue(
+            DEST,
+            "5",
+            IssuePatch(proseBlock="Prose edit", labels=["prism", "severity:major"]),
+        )
+        put_call = next(c for c in self.forge.calls if c["method"] == "PUT")
+        self.assertEqual(put_call["json_body"], {"description": "Prose edit"})
+        self.assertIn("hardware-rev-b", updated.labels)
+
+    def test_update_issue_label_only_noop_skips_put(self) -> None:
+        existing = {
+            **_issue(5),
+            "labels": ["prism", "severity:major", "hardware-rev-b"],
+        }
+        self.forge.on("GET", f"{PROJECT}/issues/5", 200, existing)
+
+        updated = self.issues.update_issue(DEST, "5", IssuePatch(labels=["prism", "severity:major"]))
+        self.assertFalse([c for c in self.forge.calls if c["method"] == "PUT"])
+        self.assertEqual(updated.labels, ["prism", "severity:major", "hardware-rev-b"])
+
+    def test_update_issue_with_empty_labels_and_mixed_case_removes_only_prism_labels(self) -> None:
+        existing = {
+            **_issue(5),
+            "labels": ["Prism", "SEVERITY:Major", "Hardware-Rev-B"],
+        }
+        self.forge.on("GET", f"{PROJECT}/issues/5", 200, existing)
+        self.forge.on("PUT", f"{PROJECT}/issues/5", 200, {**existing, "labels": ["Hardware-Rev-B"]})
+
+        updated = self.issues.update_issue(DEST, "5", IssuePatch(labels=[]))
+        put_call = next(c for c in self.forge.calls if c["method"] == "PUT")
+        self.assertEqual(put_call["json_body"], {"remove_labels": "Prism,SEVERITY:Major"})
+        self.assertEqual(updated.labels, ["Hardware-Rev-B"])
+
+    def test_update_issue_with_labels_none_skips_get(self) -> None:
+        self.forge.on("PUT", f"{PROJECT}/issues/5", 200, _issue(5, description="Body only"))
+
+        self.issues.update_issue(DEST, "5", IssuePatch(proseBlock="Body only", labels=None))
+        self.assertFalse([c for c in self.forge.calls if c["method"] == "GET"])
+        put_call = next(c for c in self.forge.calls if c["method"] == "PUT")
+        self.assertEqual(put_call["json_body"], {"description": "Body only"})
+
+    def test_update_issue_get_failure_aborts_before_put(self) -> None:
+        self.forge.on("GET", f"{PROJECT}/issues/5", 404, {"message": "404 Not found"})
+
+        with self.assertRaises(ProviderError) as caught:
+            self.issues.update_issue(DEST, "5", IssuePatch(labels=["prism", "severity:minor"]))
+        self.assertEqual(caught.exception.class_, "not_found_uncertain")
+        self.assertFalse([c for c in self.forge.calls if c["method"] == "PUT"])
 
     def test_updates_skip_the_epoch_cursor_and_follow_link_pages(self) -> None:
         next_url = f"{PROJECT}/issues?page=2"

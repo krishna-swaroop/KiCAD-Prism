@@ -475,7 +475,7 @@ async def trigger_workflow(
             project_service.start_workflow_job,
             project_id,
             request.type,
-            request.author,
+            user.email,
             force=request.force,
         )
         return {"job_id": job_id}
@@ -1475,10 +1475,14 @@ async def update_project_name(
 
     def _update():
         project = get_project_for_role_or_404(project_id, user.role)
-        config = project_service.path_config_for(project)
-        config.project_name = display_name
-        project_service.save_path_config_for(project, config)
-        workspace.update_project(project_id, display_name=display_name)
+        try:
+            project_settings_service.merge_fields(
+                project,
+                {"project_name": display_name},
+                display_name=display_name,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="Project not found") from exc
 
     await asyncio.to_thread(_update)
     
@@ -1519,12 +1523,14 @@ async def update_project_description(
         next_description = request.description.strip()
         if not next_description:
             next_description = f"Project {project.name}"
-        updated = workspace.update_project(project_id, description=next_description)
-        if not updated:
-            raise HTTPException(status_code=404, detail="Project not found")
-        config = project_service.path_config_for(project)
-        config.description = next_description
-        project_service.save_path_config_for(project, config)
+        try:
+            project_settings_service.merge_fields(
+                project,
+                {"description": next_description},
+                description=next_description,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="Project not found") from exc
         return next_description
 
     next_description = await asyncio.to_thread(_update)

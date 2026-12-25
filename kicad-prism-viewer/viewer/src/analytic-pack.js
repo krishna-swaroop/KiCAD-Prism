@@ -69,6 +69,30 @@ export function analyticWasmUrl() {
 }
 
 /**
+ * Component references whose pad bindings appear among `ops` of a raw WASM
+ * `AnalyticPack` (shared by `openAnalyticPack` and the lowering worker).
+ * Skips `JSON.parse` on non-pad operations unless the JSON could carry a
+ * `pad_number` key (literal or `\u`-escaped).
+ */
+export function packNetParts(pack, ops) {
+  const parts = new Set();
+  if (!ops) return [];
+  for (const op of ops) {
+    try {
+      const raw = pack.bindingJson(op);
+      if (!raw || (!raw.includes('"pad_number"') && !raw.includes("\\u"))) continue;
+      const binding = JSON.parse(raw);
+      if (binding?.refdes && binding.pad_number !== undefined && binding.pad_number !== "") {
+        parts.add(String(binding.refdes));
+      }
+    } catch {
+      // Unreadable bindings are skipped, matching the per-operation fallback.
+    }
+  }
+  return [...parts];
+}
+
+/**
  * Open a pack. Returns its header (identity, stack, nets, components, chunk
  * directory; no binding), `lowerSlice(key, toleranceNm)` returning typed
  * arrays, and `binding(index)` for one operation.
@@ -94,6 +118,9 @@ export async function openAnalyticPack(bytes, { wasm } = {}) {
     },
     binding(index) {
       return JSON.parse(pack.bindingJson(index));
+    },
+    netParts(ops) {
+      return packNetParts(pack, ops);
     },
     /** Every operation's net: its position in `header.nets` plus one, 0 for none. */
     netIndices() {

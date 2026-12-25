@@ -55,7 +55,8 @@ import { primitiveGpuBytes, Renderer } from "./renderer.js";
 import { PING_SECONDS } from "./highlight-pass.js";
 import { SceneRenderer } from "./scene-renderer.js";
 import { SchematicWorldRenderer } from "./schematic-world-renderer.js";
-import { collectStackupViaData } from "./stackup-vias.js";
+import { resolveStackupFabrication, resolveStackupNetClasses } from "./stackup-metadata.js";
+import { analyticBarrelViaRecords, collectStackupViaData } from "./stackup-vias.js";
 import { SvgDomSchematicRenderer } from "./svg-dom-schematic-renderer.js";
 import { cameraRay, matrixRay, surfaceHit } from "./model-pick.js";
 import { InsetViews, insetMatrix } from "./inset-view.js";
@@ -67,7 +68,7 @@ import { compiledWasm, hostedPack, LowerPool, MAX_LOWER_WORKERS, storedPack, wor
 import { AnalyticRenderer } from "./analytic-renderer.js";
 import { analyticSceneManifest } from "./analytic-scene.js";
 import { analyticBoardLooks, appearanceView, applyAppearance, boardFinishColor, noAppearance } from "./board-appearance.js";
-import { analyticFeatureId, analyticOperationFeature, applyAnalyticOverlay, applyAnalyticStyle, applyAnalyticVectors, attachAnalyticPack, describeAnalyticHit, fieldAlongRay, netIdByName, operationSliceKey, reliefSlices, viaOperations } from "./analytic-board.js";
+import { analyticFeatureId, analyticOperationFeature, applyAnalyticOverlay, applyAnalyticStyle, applyAnalyticVectors, attachAnalyticPack, describeAnalyticHit, fieldAlongRay, netIdByName, netPartLookup, operationSliceKey, reliefSlices, viaOperations } from "./analytic-board.js";
 import { FieldRelief } from "./field-relief.js";
 import { meshPortMembers } from "./mesh-view.js";
 import { barrelsAtCopperFaces } from "./barrel-records.js";
@@ -626,6 +627,7 @@ export async function mountStandaloneViewer(options = {}) {
       attached.timings.attach = Math.round(performance.now() - attachStarted);
       board.analytic = attached;
       applyVias(board);
+      if (state.workspace === "stackup") renderStackupWorkspace();
       board.analytic.timings = { release: releaseMs, ...board.analytic.timings };
       return analyticStats();
     },
@@ -912,6 +914,7 @@ async function loadAnalyticBoard(token, b, performanceTimings) {
   b.renderer.setAnalytic(full.analytic);
   b.analytic = full;
   applyVias(b);
+  if (b === board && state.workspace === "stackup") renderStackupWorkspace();
   // Isolated before the copper arrived: only now are the net's layers known.
   if (state.isolateNet) applyNetIsolationLayers();
   performanceTimings.analytic_board_ms = performance.now() - started;
@@ -3827,20 +3830,6 @@ async function netParts(b, nets) {
   }));
   return references;
 }
-
-/** The parts with a pad on `net`: its pad operations' bindings, asked all at once; a failed one is skipped. */
-async function netPartLookup(analytic, net) {
-  const ids = analytic.netIds;
-  const asks = [];
-  for (let op = 0; op < ids.length; op += 1) {
-    if (ids[op] === net) asks.push(Promise.resolve().then(() => analytic.pack.binding(op)).catch(() => null));
-  }
-  const parts = new Set();
-  for (const binding of await Promise.all(asks)) {
-    if (binding?.refdes && binding.pad_number !== undefined && binding.pad_number !== "") parts.add(String(binding.refdes));
-  }
-  return parts;
-}
 const highlightPing = { key: "", at: -Infinity };
 
 /** Seconds since what is highlighted (lit nets, the selected part) last changed; it pings then. */
@@ -4803,16 +4792,37 @@ function setShowVias(visible) {
   notifyViewStateChange();
 }
 
+/** Classify an analytic board's barrel operations once, mark vias on GPU, and refresh the Stackup workspace when active. */
+function ensureAnalyticVias(b) {
+  const analytic = b?.analytic;
+  if (!analytic) return null;
+  if (analytic.viaOperationIds) return Promise.resolve(analytic.viaOperationIds);
+  if (!analytic.barrelOperations?.size) {
+    analytic.viasRead = true;
+    analytic.viaOperationIds = new Set();
+    return Promise.resolve(analytic.viaOperationIds);
+  }
+  if (analytic.viaOperationsPromise) return analytic.viaOperationsPromise;
+  analytic.viasRead = true;
+  analytic.viaOperationsPromise = viaOperations(analytic).then((operations) => {
+    if (b.analytic !== analytic) return null;
+    analytic.viaOperationIds = operations;
+    analytic.analytic.markVias(operations);
+    if (state.workspace === "stackup" && b === board) {
+      renderStackupWorkspace();
+    }
+    return operations;
+  });
+  return analytic.viaOperationsPromise;
+}
+
 /** Bring an analytic board's vias to the setting. Which holes are vias is read when they are first hidden. */
 function applyVias(b) {
   const analytic = b.analytic;
   if (!analytic) return;
   analytic.analytic.setViasHidden(!state.showVias);
   if (state.showVias || analytic.viasRead) return;
-  analytic.viasRead = true;
-  void viaOperations(analytic).then((operations) => {
-    if (b.analytic === analytic) analytic.analytic.markVias(operations);
-  });
+  void ensureAnalyticVias(b);
 }
 
 /**
@@ -6657,28 +6667,21 @@ function renderStackupWorkspace() {
   const physicalLayers = layers.filter(
     (l) => ["copper", "dielectric", "paste", "silkscreen", "soldermask"].includes(l.role)
   );
-  const stackupMetadata = board.topology.board?.stackup || {};
-  const displayFinish = (value) => {
-    if (value === undefined || value === null || value === "") return "None";
-    const text = String(value);
-    return escapeHtml(text.includes(".") ? text.split(".").pop() : text);
-  };
+  const analyticHeader = board.analytic?.pack?.header || board.analyticSource?.pack?.header || null;
+  const fabrication = resolveStackupFabrication({
+    stackup: board.stackup,
+    topology: board.topology,
+    manifest: board.scene.manifest,
+    analyticHeader,
+  });
   const displayMaterialFloat = (value, digits = 4) => {
     const number = Number(value);
     return Number.isFinite(number) && number > 0 ? number.toFixed(digits) : "-";
   };
   const displayMm = (value, digits = 3) => {
+    if (value === undefined || value === null || value === "") return "-";
     const number = Number(value);
     return Number.isFinite(number) ? number.toFixed(digits) : "-";
-  };
-  const displayManufacturingYesNo = (value) => {
-    if (value === undefined || value === null || value === "") return "No";
-    if (typeof value === "boolean") return value ? "Yes" : "No";
-    const text = String(value).trim().toLowerCase();
-    const normalized = text.includes(".") ? text.split(".").pop() : text;
-    if (["0", "false", "no", "n", "off", "none"].includes(normalized)) return "No";
-    if (["1", "true", "yes", "y", "on"].includes(normalized)) return "Yes";
-    return "Yes";
   };
   const layerRoleLabel = (role) => ({
     copper: "Copper",
@@ -6738,19 +6741,36 @@ function renderStackupWorkspace() {
 
   // --- Via classification using copper layer index spans ---
   const copperLayers = board.scene.copperLayers || [];
-  let thruCount = 0;
-  let blindCount = 0;
-  let buriedCount = 0;
+  let viasPending = false;
+  let analyticViaRecords = [];
+  if (board.analytic) {
+    if (!board.analytic.viaOperationIds) {
+      if (!board.analytic.barrelOperations?.size) {
+        board.analytic.viasRead = true;
+        board.analytic.viaOperationIds = new Set();
+      } else {
+        viasPending = true;
+        void ensureAnalyticVias(board);
+      }
+    }
+    if (board.analytic.viaOperationIds) {
+      analyticViaRecords = analyticBarrelViaRecords(board.analytic, copperLayers);
+    }
+  } else if (board.semanticGeometry?.analytic) {
+    viasPending = true;
+  }
 
   const viaRecords = [
+    ...analyticViaRecords,
     ...(board.scene.manifest?.barrels || []).filter((barrel) => barrel.kind === "via"),
     ...[...board.scene.features.values()].filter((feature) => feature.kind === "via"),
   ];
   const viaData = collectStackupViaData(copperLayers, viaRecords);
-  thruCount = viaData.counts.thru;
-  blindCount = viaData.counts.blind;
-  buriedCount = viaData.counts.buried;
+  const thruCount = viaData.counts.thru;
+  const blindCount = viaData.counts.blind;
+  const buriedCount = viaData.counts.buried;
   const uniqueSpans = viaData.spans;
+  const displayViaCount = (count) => (viasPending ? "—" : String(count));
 
   // --- SVG cross-section diagram ---
   const svgTopPadding = 30;
@@ -6918,7 +6938,11 @@ function renderStackupWorkspace() {
 
   // --- Impedance net classes table ---
   let impedanceRowsHtml = "";
-  const netClasses = board.topology.board?.net_classes || [];
+  const netClasses = resolveStackupNetClasses({
+    topology: board.topology,
+    manifest: board.scene.manifest,
+    analyticHeader,
+  });
   const displayRuleMm = (value) => {
     const formatted = displayMm(value);
     return formatted === "-" ? formatted : `${formatted} mm`;
@@ -6928,12 +6952,12 @@ function renderStackupWorkspace() {
     netClasses.forEach((nc) => {
       impedanceRowsHtml += `
         <tr>
-          <td><strong>${nc.name}</strong></td>
+          <td><strong>${escapeHtml(nc.name)}</strong></td>
           <td>${displayRuleMm(nc.track_width)}</td>
           <td>${displayRuleMm(nc.clearance)}</td>
           <td>${displayRuleMm(nc.diff_pair_width)}</td>
           <td>${displayRuleMm(nc.diff_pair_gap)}</td>
-          <td>${Number.isFinite(Number(nc.via_diameter)) ? `${displayMm(nc.via_drill)}/${displayMm(nc.via_diameter)} mm` : "-"}</td>
+          <td>${nc.via_diameter != null && Number.isFinite(Number(nc.via_diameter)) ? `${displayMm(nc.via_drill)}/${displayMm(nc.via_diameter)} mm` : "-"}</td>
         </tr>
       `;
     });
@@ -6975,34 +6999,38 @@ function renderStackupWorkspace() {
         </div>
         <div class="stackup-summary-card">
           <label>Thru Vias</label>
-          <span>${thruCount}</span>
+          <span>${displayViaCount(thruCount)}</span>
         </div>
         <div class="stackup-summary-card">
           <label>Blind Vias</label>
-          <span>${blindCount}</span>
+          <span>${displayViaCount(blindCount)}</span>
         </div>
         <div class="stackup-summary-card">
           <label>Buried Vias</label>
-          <span>${buriedCount}</span>
+          <span>${displayViaCount(buriedCount)}</span>
         </div>
       </div>
       <span class="stackup-section-title stackup-section-heading">Fabrication</span>
       <div class="stackup-summary-grid">
         <div class="stackup-summary-card">
           <label>Copper Finish</label>
-          <span>${displayFinish(stackupMetadata.copper_finish)}</span>
+          <span>${escapeHtml(fabrication.copperFinish)}</span>
         </div>
         <div class="stackup-summary-card">
           <label>Edge Connector</label>
-          <span>${displayManufacturingYesNo(stackupMetadata.edge_connector)}</span>
+          <span>${escapeHtml(fabrication.edgeConnector)}</span>
         </div>
         <div class="stackup-summary-card">
           <label>Castellated Holes</label>
-          <span>${displayManufacturingYesNo(stackupMetadata.castellated_pads)}</span>
+          <span>${escapeHtml(fabrication.castellatedPads)}</span>
         </div>
         <div class="stackup-summary-card">
           <label>Edge Plating</label>
-          <span>${displayManufacturingYesNo(stackupMetadata.edge_plating)}</span>
+          <span>${escapeHtml(fabrication.edgePlating)}</span>
+        </div>
+        <div class="stackup-summary-card">
+          <label>Impedance Control</label>
+          <span>${escapeHtml(fabrication.impedanceControl)}</span>
         </div>
       </div>
       <div class="stackup-tables-container">

@@ -92,7 +92,9 @@ async def _read_body(receive: Receive) -> tuple[list[Message], bool]:
 
     A larger body stops being read at the limit, so an upload of gigabytes is
     never held in memory: the messages read so far are handed on first and the
-    rest streams from ``receive`` (see ``_prefixed``).
+    rest streams from ``receive`` (see ``_prefixed``). A client disconnecting
+    mid-body also reports ``complete=False`` with ``http.disconnect`` at the
+    tail so the middleware aborts without claiming the key.
     """
 
     messages: list[Message] = []
@@ -100,6 +102,8 @@ async def _read_body(receive: Receive) -> tuple[list[Message], bool]:
     while True:
         message = await receive()
         messages.append(message)
+        if message["type"] == "http.disconnect":
+            return messages, False
         if message["type"] != "http.request":
             return messages, True
         size += len(message.get("body", b""))
@@ -220,6 +224,8 @@ class IdempotencyMiddleware:
 
         messages, complete = await _read_body(receive)
         if not complete:
+            if messages and messages[-1]["type"] == "http.disconnect":
+                return
             await self._pass_through_large_body(scope, _prefixed(messages, receive), send)
             return
         body = _joined(messages)

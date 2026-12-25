@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { analyticOperationFeature, describeAnalyticHit, fieldAlongRay, operationSliceKey, planArrows, sampleFieldRaster, viaOperations } from "./analytic-board.js";
+import { analyticOperationFeature, describeAnalyticHit, fieldAlongRay, netPartLookup, operationSliceKey, planArrows, sampleFieldRaster, viaOperations } from "./analytic-board.js";
 import { ANALYTIC_OPERATION_FEATURES } from "./analytic-scene.js";
 
 // A 4 x 2 raster of v = x (mm) on a 1 mm pitch, origin at (0, 0); one hole.
@@ -189,4 +189,69 @@ test("vias are told from plated pads by their bindings; an unreadable one is lef
   const kinds = { 3: "via", 4: "pad", 5: "via" };
   const pack = { binding: async (op) => { if (op === 5) throw new Error("gone"); return { source_kind: kinds[op] }; } };
   assert.deepEqual([...await viaOperations({ pack, barrelOperations: new Set([3, 4, 5]) })], [3]);
+});
+
+test("netPartLookup batches into one netParts call and falls back to per-op binding when absent", async () => {
+  const netIds = new Uint32Array([0, 7, 7, 3, 7, 7, 7, 7, 7]);
+  const bindings = {
+    1: { refdes: "U1", pad_number: "1", source_kind: "pad" },
+    2: { source_kind: "track" },
+    3: { refdes: "U9", pad_number: "1", source_kind: "pad" },
+    4: { refdes: "U1", pad_number: "2", source_kind: "pad" },
+    5: { refdes: "R1", pad_number: "" },
+    6: { refdes: "C1", pad_number: "1", source_kind: "pad" },
+    7: null,
+    // op 8 throws
+  };
+  let batchCalls = 0;
+  let bindingCalls = 0;
+  let passedOps = null;
+  const batchedPack = {
+    async binding() {
+      bindingCalls += 1;
+      throw new Error("should not fall back when netParts exists");
+    },
+    async netParts(ops) {
+      batchCalls += 1;
+      passedOps = ops;
+      const refs = new Set();
+      for (const op of ops) {
+        const b = bindings[op];
+        if (b?.refdes && b.pad_number !== undefined && b.pad_number !== "") refs.add(String(b.refdes));
+      }
+      return [...refs];
+    },
+  };
+  const batched = await netPartLookup({ netIds, pack: batchedPack }, 7);
+  assert.equal(batchCalls, 1);
+  assert.equal(bindingCalls, 0);
+  assert.ok(passedOps instanceof Uint32Array);
+  assert.deepEqual([...passedOps], [1, 2, 4, 5, 6, 7, 8]);
+  assert.deepEqual(batched, new Set(["U1", "C1"]));
+
+  // Empty match issues zero IPC calls.
+  batchCalls = 0;
+  assert.deepEqual(await netPartLookup({ netIds, pack: batchedPack }, 999), new Set());
+  assert.equal(batchCalls, 0);
+
+  // Custom/mock pack without netParts falls back to per-op binding and matches exactly.
+  let fallbackCalls = 0;
+  const fallbackPack = {
+    async binding(op) {
+      fallbackCalls += 1;
+      if (op === 8) throw new Error("unreadable");
+      return bindings[op] ?? null;
+    },
+  };
+  const fallback = await netPartLookup({ netIds, pack: fallbackPack }, 7);
+  assert.equal(fallbackCalls, 7);
+  assert.deepEqual(fallback, batched);
+
+  // Worker/pack failure in batched netParts resolves to an empty set, matching fallback parity.
+  const failingPack = {
+    async netParts() {
+      throw new Error("worker failed");
+    },
+  };
+  assert.deepEqual(await netPartLookup({ netIds, pack: failingPack }, 7), new Set());
 });
