@@ -1,6 +1,6 @@
 ---
 title: Add a distributor
-description: Write a Supply adapter for a new distributor and register it.
+description: Write a Supply adapter for a new distributor, check it with the contract kit against recorded answers, and register it.
 sidebar:
   order: 7
 ---
@@ -69,7 +69,7 @@ and rests it like a failed call.
    `unrecognised.note` for a status or word you have not seen, so it is logged
    once instead of guessed. Prism keeps and shows only `https://` product
    links, so a plain `http://` one is dropped.
-5. Fill in the spec honestly:
+5. Fill in the spec honestly. The contract kit checks it against the adapter:
    - `search_batch` above 1 needs `lookup_mpns`, and the other way round.
    - `max_batch` and `calls_per_offers_batch` say what reading offers costs.
      Reading `max_batch` listings must not take more calls than
@@ -92,6 +92,75 @@ and rests it like a failed call.
 6. In `providers/registry.py`, add `acme` to the providers import and a
    `register(acme.SPEC)` line.
 
+## Record answers
+
+The contract kit replays what the distributor really answered. Record them
+with a connector that has working credentials, in your development setup:
+
+1. Add a connector for the distributor in **Supply → Sources**
+   and choose **Test connection**.
+2. From `backend`, record a part the distributor sells in several packagings.
+   The script uses the first enabled connector for the provider. Add
+   `--details` to record change notices or substances too.
+
+   ```bash
+   python scripts/record_supply_answer.py --provider acme --mpn LM358DR
+   ```
+
+3. Read the file it writes in `backend/tests/fixtures/supply/`. Token answers
+   are replaced, headers are not kept, only a short list of search parameters
+   is kept from query strings, and the script refuses to write a file that
+   contains a credential. Check for anything else that is not for the public:
+   an account number, a customer price or a name.
+
+When you cannot get credentials yet, write the answers by hand from the
+distributor's documentation in the same format, and say so in the test's
+docstring so they are replaced later.
+
+## Run the contract kit
+
+Add a class to `backend/tests/test_supply_provider_contract.py`:
+
+```python
+class AcmeContract(ContractChecks, unittest.TestCase):
+    spec = acme.SPEC
+    build = staticmethod(acme.AcmeProvider)
+    recordings = ("acme_live_lm358dr.json",)
+```
+
+and add it to `CONTRACTS` in the same file: a test fails when a registered
+web adapter has no class there. The kit builds the adapter with a test client
+and clocks as keyword arguments, so its constructor passes them on to
+`HttpProvider`, as the template does. The kit runs your adapter under
+Prism's real HTTP client with the network replaced by the recording, and
+checks:
+
+- **The spec** against the methods the adapter has, and that it names its
+  hosts and counts its calls.
+- **Shapes:** every match, offer and part data is Prism's type, for this
+  provider, for a number that was asked for, with absolute links.
+- **Paging:** every recorded answer is used, so a page the adapter should have
+  asked for is not skipped.
+- **The call count:** the adapter's meter matches the requests that went out,
+  token requests included, and reading offers stays within what the spec says
+  it costs.
+- **Errors:** a refusal is an `AuthError`, HTTP 429 a `RateLimited` with its
+  wait, an outage `Unavailable`, a web page in place of data `Blocked`, and an
+  answer that is not JSON a `ProviderError`. A failed request is still
+  counted.
+- **Hosts:** the adapter reaches no host outside `HOSTS`.
+- **Unknown words:** the recording logs nothing as unrecognised.
+
+Run it from `backend`:
+
+```bash
+uv run --no-project --python venv/bin/python --with-requirements ../requirements/test.txt python -m pytest tests/test_supply_provider_contract.py
+```
+
+Add adapter tests of your own next to it for what the kit cannot know: how the
+distributor's lifecycle words read, how its prices are taxed, how a storefront
+changes the currency.
+
 ## If you need a table
 
 An adapter needs no table: Prism stores what it returns. When your change
@@ -108,4 +177,4 @@ triggers `trg_supply_…`; `backend/tests/test_supply_schema_names.py` checks.
 
 Add the distributor's credentials and limits to the connector section of
 [Supply administration](/KiCAD-Prism/admin/supply/). Open the pull request with the
-adapter, its `register` line and its tests.
+recording, the adapter, its `register` line and its tests.

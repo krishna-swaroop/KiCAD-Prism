@@ -1,6 +1,8 @@
 """A template adapter: copy it to start a new distributor ("Add a distributor" in the contributor docs).
 
-It is not registered. It talks to a made-up API at ``api.example.com`` and stays a working example.
+It is not registered. It talks to a made-up API at ``api.example.com`` whose answers are in
+``tests/fixtures/supply/template_live_lm358dr.json``, and ``tests/test_supply_provider_contract.py`` runs it through the
+contract kit like every built-in adapter, so it stays a working example.
 
 The made-up API:
 
@@ -12,8 +14,8 @@ The made-up API:
 * ``GET /v1/parts/{sku}``: description, datasheet, category and attributes. 404 for a number it does not know.
 * ``GET /v1/account``: answers when the key is good.
 
-Copy this file to ``providers/<key>.py``, rename the class, ``KEY``, ``HOSTS`` and the URLs, map the real answers, and add
-a ``register`` line in ``registry.py``.
+Copy this file to ``providers/<key>.py``, rename the class, ``KEY``, ``HOSTS`` and the URLs, map the real answers, add a
+``register`` line in ``registry.py``, and record an answer (``scripts/record_supply_answer.py``) for the contract test.
 """
 
 from __future__ import annotations
