@@ -1037,19 +1037,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "prism-kicad-transport"
-version = "2026.9.7"
-dependencies = [
- "cap-std",
- "prism-kicad-contracts",
- "prism-kicad-core",
- "prism-kicad-svg",
- "serde",
- "serde_json",
- "sha2 0.11.0",
-]
-
-[[package]]
 name = "prism-kicad-wasm"
 version = "2026.9.7"
 dependencies = [

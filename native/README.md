@@ -255,8 +255,6 @@ for symbol in iter_kicad_objects_from_file("hardware/demo.kicad_sch", SchSymbol)
 Projection still scans the source file, but it hydrates only the requested
 object families. Use `KiCadPcb`, `KiCadSchematic`, or `KiCadDesign` when you
 need mutation, rendering, netlisting, full geometry, or cross-document context.
-For measured tradeoffs, net-table caveats, and render cost details, see
-[Project Workflows And Read-Path Selection](docs/guides/project-workflows.html).
 
 ## Testing
 
@@ -337,12 +335,8 @@ downstream code should rely on. The broader package `__all__` remains a
 discovery surface while downstream integrations prove which additional symbols
 should become stable public exports.
 
-The public OOP facade groups and supporting public classes are documented under
-[docs/design/api](docs/design/api). Use
-[Project Workflows And Read-Path Selection](docs/guides/project-workflows.html)
-for practical guidance on which API to choose for project, render, inventory,
-and large-file workflows. L99 fails when a stable public class or major
-interface is missing design documentation or Rack test ownership.
+The Python-package API docs, guides and release-signoff pages were removed in
+Wave 3 PR 3.4; current native design notes live under `docs/design/`.
 
 Typical entrypoints:
 
@@ -357,10 +351,6 @@ symbols = KiCadSymbolLib.from_file("library.kicad_sym")
 footprint = KiCadFootprint.from_file("package.kicad_mod")
 ```
 
-For workflow-level API choice, use
-[Project Workflows And Read-Path Selection](docs/guides/project-workflows.html)
-as the canonical guide.
-
 ## Fixture Model
 
 Public fixtures should be redistributable and package-local when possible.
@@ -374,7 +364,6 @@ Broader fixture families should use this shape:
 
 ## Documentation
 
-- [User Guides](docs/guides)
 - [Architecture Decision Records](docs/adrs)
 - [Design Notes](docs/design)
 - [Changelog](CHANGELOG.md)

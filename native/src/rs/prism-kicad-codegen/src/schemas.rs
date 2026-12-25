@@ -1,6 +1,6 @@
 //! Every schema the codegen turns into Rust: `(<schema file>, <generated module file>)`.
 
-pub const SCHEMAS: [(&str, &str); 73] = [
+pub const SCHEMAS: [(&str, &str); 65] = [
     ("BoardPlotDocument.json", "board_plot_document.rs"),
     ("BoardPlotRequest.json", "board_plot_request.rs"),
     ("BoardPlotResult.json", "board_plot_result.rs"),
@@ -43,31 +43,11 @@ pub const SCHEMAS: [(&str, &str); 73] = [
     ("FontResolutionRequest.json", "font_resolution_request.rs"),
     ("ShapingRecord.json", "shaping_record.rs"),
     ("OutlineVector.json", "outline_vector.rs"),
-    ("NativeHandshake.json", "native_handshake.rs"),
-    ("NativeHandshakeA1.json", "native_handshake_a1.rs"),
-    ("NativeHandshakeA2.json", "native_handshake_a2.rs"),
-    (
-        "NativeDesignFactsRequest.json",
-        "native_design_facts_request.rs",
-    ),
-    (
-        "NativeDesignFactsResult.json",
-        "native_design_facts_result.rs",
-    ),
-    (
-        "NativeDesignFactsRequestA1.json",
-        "native_design_facts_request_a1.rs",
-    ),
-    (
-        "NativeDesignFactsResultA1.json",
-        "native_design_facts_result_a1.rs",
-    ),
     (
         "NativeSvgRenderRequest.json",
         "native_svg_render_request.rs",
     ),
     ("NativeSvgRenderResult.json", "native_svg_render_result.rs"),
-    ("NativeError.json", "native_error.rs"),
     ("ArtworkConfigA0.json", "prism_artwork_config_a0.rs"),
     ("AssemblyHlrA0.json", "prism_assembly_hlr_a0.rs"),
     ("BoardObjectsA0.json", "prism_board_objects_a0.rs"),
