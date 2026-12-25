@@ -528,6 +528,8 @@ export interface CatalogMetadataBatchItem {
   id: string;
   component_id: string;
   expected_revision_id: string;
+  /** "create" makes a new component; its component_id is empty until it is applied. */
+  action: "create" | "update";
   name: string;
   mpn: string;
   patch: Record<string, string>;

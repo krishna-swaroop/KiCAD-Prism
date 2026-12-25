@@ -14,6 +14,8 @@ from typing import Any
 from unittest.mock import patch
 
 from app.services import project_component_bundle_assets
+from app.services.catalog.metadata_csv import CatalogMetadataCsv  # noqa: E402
+from app.services.catalog.metadata_descriptors import BUILTIN_METADATA_DESCRIPTORS  # noqa: E402
 from app.services.catalog.asset_files import CatalogAssetFiles
 from app.services.catalog.normalization import sanitize_name
 from app.services.catalog.postgres_runtime import CatalogPostgresConnection
@@ -539,6 +541,23 @@ class KicadLibraryAssetsSavepointTests(unittest.TestCase):
         self.mod._discover_footprint_name_in_text = lambda text: "TEST_FP"
         self.mod._sanitize_name = sanitize_name
 
+    def test_the_component_csv_is_what_the_catalog_import_reads(self) -> None:
+        stats = self.mod.ImportStats()
+        row, footprint = self.mod._component_row_from_symbol(
+            symbol_name="R", library="Prism_R", stats=stats,
+            symbol_block='(symbol "R" (property "Value" "10k") (property "Footprint" "FP:R_0603"))',
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "parts.csv"
+            self.mod._write_component_csv(out, [(row, footprint)], {"R_0603": (out, "FP", "R_0603")}, stats=stats)
+            fields = [{"key": item.key, "label": item.label} for item in BUILTIN_METADATA_DESCRIPTORS]
+            parsed = CatalogMetadataCsv.parse_preview(out.read_text(encoding="utf-8"), fields)
+        self.assertEqual(parsed.proposed_fields, [])
+        self.assertEqual(parsed.parsed_rows[0].assets, {"symbol": "Prism_R:R", "footprint": "FP:R_0603"})
+        # Unknown identity stays blank, so the import asks for it instead of storing a placeholder.
+        self.assertEqual((row.value, row.manufacturer, row.datasheet), ("10k", "", ""))
+        self.assertEqual(stats.component_csv_blank_required, 4)
+
     def test_db_error_on_one_asset_recovers_savepoint_and_commits_other_assets(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -615,7 +634,6 @@ class KicadLibraryAssetsSavepointTests(unittest.TestCase):
                 overwrite=True,
                 skip_upgrade=True,
                 generate_previews=True,
-                csv_store_root=None,
                 component_rows=component_rows,
                 stats=stats,
                 jobs=1,
@@ -630,7 +648,7 @@ class KicadLibraryAssetsSavepointTests(unittest.TestCase):
             self.assertEqual(stats.assets_indexed, 2)
             self.assertEqual(stats.previews_attempted, 2)
             self.assertEqual(stats.symbols_written, 2)
-            self.assertEqual([row.symbol_target_name for row, _ in component_rows], ["SYM_A", "SYM_Z"])
+            self.assertEqual([row.symbol.partition(":")[2] for row, _ in component_rows], ["SYM_A", "SYM_Z"])
             self.assertEqual(len(stats.errors), 2)
             self.assertEqual(conn.savepoints_rolled_back, 2)
 
@@ -739,7 +757,6 @@ class DerivedSymbolCliImporterTests(unittest.TestCase):
                 overwrite=True,
                 skip_upgrade=True,
                 generate_previews=False,
-                csv_store_root=None,
                 component_rows=component_rows,
                 stats=stats,
                 jobs=1,
@@ -761,7 +778,7 @@ class DerivedSymbolCliImporterTests(unittest.TestCase):
             self.assertEqual(len(stats.errors), 1)
             self.assertIn("ORPHAN", stats.errors[0])
             # Flattened block also lets BUF1X inherit parent's Footprint property in CSV output.
-            by_name = {row.symbol_target_name: (row, fp_ref) for row, fp_ref in component_rows}
+            by_name = {row.symbol.partition(":")[2]: (row, fp_ref) for row, fp_ref in component_rows}
             self.assertEqual(set(by_name), {"BUF1", "BUF1X"})
             self.assertEqual(by_name["BUF1X"][1], "Logic:SOT-23-5")
 
@@ -836,7 +853,6 @@ class DerivedSymbolCliImporterTests(unittest.TestCase):
                     overwrite=True,
                     skip_upgrade=True,
                     generate_previews=False,
-                    csv_store_root=None,
                     component_rows=rows,
                     stats=stats,
                     jobs=1,

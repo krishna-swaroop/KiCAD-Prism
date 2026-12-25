@@ -77,7 +77,7 @@ class ImportStats:
     models_written: int = 0
     spice_written: int = 0
     component_csv_rows: int = 0
-    component_csv_required_placeholders: int = 0
+    component_csv_blank_required: int = 0
     assets_indexed: int = 0
     previews_attempted: int = 0
     reused_existing_files: int = 0
@@ -92,7 +92,7 @@ def _merge_stats(target: ImportStats, source: ImportStats) -> None:
     target.models_written += source.models_written
     target.spice_written += source.spice_written
     target.component_csv_rows += source.component_csv_rows
-    target.component_csv_required_placeholders += source.component_csv_required_placeholders
+    target.component_csv_blank_required += source.component_csv_blank_required
     target.assets_indexed += source.assets_indexed
     target.previews_attempted += source.previews_attempted
     target.reused_existing_files += source.reused_existing_files
@@ -119,14 +119,9 @@ class ComponentCsvRow:
     power_dissipation_w: str = ""
     rate: str = ""
     sap_code: str = ""
-    symbol_file_path: str = ""
-    symbol_target_library: str = ""
-    symbol_target_name: str = ""
-    footprint_file_path: str = ""
-    footprint_target_library: str = ""
-    footprint_target_name: str = ""
-    model_3d_file_path: str = ""
-    spice_file_path: str = ""
+    # Stored library files, as ``Library:Name``.
+    symbol: str = ""
+    footprint: str = ""
 
 
 CSV_FIELDNAMES = [
@@ -147,14 +142,8 @@ CSV_FIELDNAMES = [
     "power_dissipation_w",
     "rate",
     "sap_code",
-    "symbol_file_path",
-    "symbol_target_library",
-    "symbol_target_name",
-    "footprint_file_path",
-    "footprint_target_library",
-    "footprint_target_name",
-    "model_3d_file_path",
-    "spice_file_path",
+    "symbol",
+    "footprint",
 ]
 
 
@@ -263,18 +252,11 @@ def _infer_category(library: str) -> str:
     return category.replace("_", " ").strip() or library
 
 
-def _csv_path(path: Path, *, csv_store_root: Path | None, service_store_root: Path) -> str:
-    if not csv_store_root:
-        return str(path.resolve())
-    relative = path.resolve().relative_to(service_store_root.resolve())
-    return str((csv_store_root / relative).as_posix())
-
-
-def _fill_required(value: str, fallback: str, stats: ImportStats) -> str:
-    if value.strip():
-        return value.strip()
-    stats.component_csv_required_placeholders += 1
-    return fallback
+def _required(value: str, stats: ImportStats) -> str:
+    """The value; a blank stays blank for the reader to fill, and is counted."""
+    if not value.strip():
+        stats.component_csv_blank_required += 1
+    return value.strip()
 
 
 def _component_row_from_symbol(
@@ -282,9 +264,6 @@ def _component_row_from_symbol(
     symbol_name: str,
     library: str,
     symbol_block: str,
-    symbol_path: Path,
-    csv_store_root: Path | None,
-    service_store_root: Path,
     stats: ImportStats,
 ) -> tuple[ComponentCsvRow, str]:
     properties = _symbol_properties(symbol_block)
@@ -304,18 +283,16 @@ def _component_row_from_symbol(
     vendor_part = _property_first(properties, ("Mouser Part Number", "Arrow Part Number", "Vendor Part Number"))
     vendor = "Mouser" if properties.get("Mouser Part Number") else ("Arrow" if properties.get("Arrow Part Number") else "")
     row = ComponentCsvRow(
-        value=_fill_required(value, symbol_name, stats),
-        datasheet=_fill_required(_property_first(properties, ("Datasheet",)), "TBD", stats),
-        description=_fill_required(_property_first(properties, ("Description",)), value or symbol_name, stats),
-        manufacturer=_fill_required(manufacturer, "TBD", stats),
-        manufacturer_part_number=_fill_required(mpn, f"{library}:{symbol_name}", stats),
+        value=_required(value, stats),
+        datasheet=_required(_property_first(properties, ("Datasheet",)), stats),
+        description=_required(_property_first(properties, ("Description",)), stats),
+        manufacturer=_required(manufacturer, stats),
+        manufacturer_part_number=_required(mpn, stats),
         category=_infer_category(library),
         package_name="",
         vendor=vendor,
         vendor_part_number=vendor_part,
-        symbol_file_path=_csv_path(symbol_path, csv_store_root=csv_store_root, service_store_root=service_store_root),
-        symbol_target_library=library,
-        symbol_target_name=symbol_name,
+        symbol=f"{library}:{symbol_name}",
     )
     return row, footprint_ref
 
@@ -399,7 +376,6 @@ def _import_symbols(
     overwrite: bool,
     skip_upgrade: bool,
     generate_previews: bool,
-    csv_store_root: Path | None,
     component_rows: list[tuple[ComponentCsvRow, str]],
     stats: ImportStats,
     jobs: int = 1,
@@ -495,9 +471,6 @@ def _import_symbols(
                                 symbol_name=symbol_name,
                                 library=library,
                                 symbol_block=effective_block,
-                                symbol_path=canonical,
-                                csv_store_root=csv_store_root,
-                                service_store_root=service.store_root,
                                 stats=local_stats,
                             )
                         )
@@ -518,7 +491,7 @@ def _import_symbols(
                 local_stats, local_rows = future.result()
                 _merge_stats(stats, local_stats)
                 component_rows.extend(local_rows)
-        component_rows.sort(key=lambda item: (item[0].category, item[0].manufacturer_part_number, item[0].symbol_target_name))
+        component_rows.sort(key=lambda item: (item[0].category, item[0].manufacturer_part_number, item[0].symbol))
         return
 
     for symbol_file in symbol_files:
@@ -622,8 +595,6 @@ def _write_component_csv(
     rows_with_footprints: list[tuple[ComponentCsvRow, str]],
     footprint_index: dict[str, tuple[Path, str, str]],
     *,
-    csv_store_root: Path | None,
-    service_store_root: Path,
     stats: ImportStats,
 ) -> None:
     print(f"Generating component metadata CSV at {output_path} ...")
@@ -634,14 +605,8 @@ def _write_component_csv(
         for row, footprint_ref in rows_with_footprints:
             resolved = _resolve_footprint_reference(footprint_ref, footprint_index)
             if resolved:
-                footprint_path, footprint_library, footprint_name = resolved
-                row.footprint_file_path = _csv_path(
-                    footprint_path,
-                    csv_store_root=csv_store_root,
-                    service_store_root=service_store_root,
-                )
-                row.footprint_target_library = footprint_library
-                row.footprint_target_name = footprint_name
+                _, footprint_library, footprint_name = resolved
+                row.footprint = f"{footprint_library}:{footprint_name}"
             writer.writerow(asdict(row))
             stats.component_csv_rows += 1
 
@@ -761,15 +726,9 @@ def _build_parser() -> argparse.ArgumentParser:
         "--component-csv",
         type=Path,
         default=None,
-        help="Optional output CSV for Prism component metadata import, with canonical asset link columns.",
-    )
-    parser.add_argument(
-        "--csv-store-root",
-        type=Path,
-        default=None,
         help=(
-            "Store root to use when writing asset paths into --component-csv. "
-            "Use /app/projects/.kicad-prism/components when the CSV will be uploaded to the Docker backend."
+            "Optional output CSV with one row per symbol, for Import CSV in the Library Manager's Bulk Edit: "
+            "it creates the components and links these symbols and footprints. Fill the blank cells first."
         ),
     )
     return parser
@@ -820,7 +779,6 @@ def main() -> int:
             overwrite=args.overwrite,
             skip_upgrade=args.skip_symbol_upgrade,
             generate_previews=not args.no_previews and not args.dry_run,
-            csv_store_root=args.csv_store_root,
             component_rows=component_rows,
             stats=stats,
             jobs=jobs,
@@ -840,8 +798,6 @@ def main() -> int:
                 args.component_csv,
                 component_rows,
                 footprint_index,
-                csv_store_root=args.csv_store_root,
-                service_store_root=service.store_root,
                 stats=stats,
             )
         _import_auxiliary_files(

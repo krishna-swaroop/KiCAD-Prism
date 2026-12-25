@@ -754,6 +754,13 @@ def _supply_scoped_catalog_marks(conn: Any) -> None:
         add_scoped_catalog_marks(getattr(conn, "_connection", conn))
 
 
+def _metadata_batch_new_components(conn: Any) -> None:
+    """A metadata batch item that creates a component has no component to name until it is applied."""
+    present = conn.execute("SELECT to_regclass('catalog_metadata_batch_items') AS relation").fetchone()
+    if present and present["relation"]:
+        conn.execute("ALTER TABLE catalog_metadata_batch_items ALTER COLUMN component_id DROP NOT NULL")
+
+
 MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (0, "baseline", _baseline),
     (1, "portable_column_types", _portable_column_types),
@@ -781,6 +788,8 @@ MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (23, "presence_lookup_indexes", _presence_lookup_indexes),
     (24, "perf_indexes", _perf_indexes),
     (25, "supply_scoped_catalog_marks", _supply_scoped_catalog_marks),
+    # 26 to 28 are taken by feature/system-builder-v5; the ledger runs whichever versions a database lacks.
+    (29, "metadata_batch_new_components", _metadata_batch_new_components),
 )
 
 # Migrations that a long-lived branch database recorded under an earlier number.

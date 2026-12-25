@@ -96,6 +96,29 @@ number or SAP code. A 3D model keeps the source's alignment. It starts in
 
 **Create from** is available only when the component has a released revision.
 
+### Create components from a CSV
+
+To add many parts at once, open **Bulk Edit** and select **Import CSV**. Give
+each part a row with these columns: **Value**, **Manufacturer**,
+**Manufacturer Part Number**, **Description** and **Datasheet**. Any other
+metadata field can be a column too, named as in the grid. A column Prism does
+not know becomes a new text field, which an administrator approves first.
+
+If the symbol and footprint are already in the Prism library, name them in
+**Symbol** and **Footprint** as `Library:Name`. **3D model** and **SPICE model**
+work the same way, with the file name, such as `Library:part.step`.
+
+Prism then shows every row before anything changes:
+
+- **New** rows create a component, which starts in **Open** and goes through
+  review and release like any other. A retired part with the same manufacturer
+  and part number is restored instead.
+- A row for a part the library already has edits that component. Empty cells
+  leave its values alone.
+- A blocked row says what to fix. The other rows can still be applied.
+
+Select the rows you want and choose **Apply**.
+
 ## Import components
 
 Open **Import Center**. It offers three sources:

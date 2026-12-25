@@ -16,8 +16,10 @@ from app.services.catalog.component_writer import CatalogComponentWriter
 from app.services.catalog.conflicts import revision_conflict
 from app.services.catalog.locking import CatalogLockOperations
 from app.services.catalog.metadata_batch_application import CatalogMetadataBatchApplication
-from app.services.catalog.metadata_batch_staging import CatalogMetadataBatchStaging
+from app.services.catalog.metadata_batch_creation import CatalogMetadataBatchCreation, PlannedNewRows
+from app.services.catalog.metadata_batch_staging import CatalogMetadataBatchStaging, PreparedMetadataBatchItem
 from app.services.catalog.metadata_batches import CatalogMetadataBatches
+from app.services.catalog.metadata_csv import MetadataCsvRow
 from app.services.catalog.metadata_fields import CatalogMetadataFields
 from app.services.catalog.metadata_schema import METADATA_SCHEMA_VERSION
 from app.services.catalog.normalization import utc_now_iso
@@ -43,6 +45,7 @@ class CatalogMetadataBatchWorkflow:
         batches: CatalogMetadataBatches,
         staging: CatalogMetadataBatchStaging,
         application: CatalogMetadataBatchApplication,
+        creation: CatalogMetadataBatchCreation,
     ) -> None:
         self._catalog_locks = catalog_locks
         self._revision_kernel = revision_kernel
@@ -51,6 +54,7 @@ class CatalogMetadataBatchWorkflow:
         self._metadata_fields = metadata_fields
         self._batches = batches
         self._staging = staging
+        self._creation = creation
         self._application = application
 
     def stage(
@@ -64,7 +68,7 @@ class CatalogMetadataBatchWorkflow:
         proposed_fields: list[dict[str, Any]] | None = None,
     ) -> str:
         """Persist a batch and its validated items; returns the batch id."""
-        component_ids = [str(item.get("component_id") or "") for item in items]
+        component_ids = [str(item.get("component_id") or "") for item in items if "create_row" not in item]
         if len(component_ids) != len(set(component_ids)):
             raise ValueError("Each component may appear only once in a metadata batch")
         batch_id = str(uuid.uuid4())
@@ -93,7 +97,11 @@ class CatalogMetadataBatchWorkflow:
             updated_at=now,
         )
         for raw_item in items:
-            preparation = self._staging.prepare_item(conn, raw_item, fields, duplicate_identities)
+            preparation = (
+                self._prepare_create(raw_item, fields)
+                if "create_row" in raw_item
+                else self._staging.prepare_item(conn, raw_item, fields, duplicate_identities)
+            )
             errors = list(preparation.errors)
             if preparation.target_identity is not None:
                 target_manufacturer, target_mpn, _target_name = preparation.target_identity
@@ -126,6 +134,16 @@ class CatalogMetadataBatchWorkflow:
         self._batches.update_valid_items(conn, batch_id, valid_count)
         return batch_id
 
+    def plan_csv_rows(self, conn: Any, runtime: CatalogRuntime, rows: list[MetadataCsvRow]) -> PlannedNewRows:
+        return self._creation.plan(conn, runtime, rows)
+
+    def _prepare_create(self, raw_item: dict[str, Any], fields: dict[str, Any]) -> PreparedMetadataBatchItem:
+        patch, diff, errors = self._creation.prepare(raw_item, fields)
+        return PreparedMetadataBatchItem(
+            component_id="", expected_revision_id="", normalized_patch=patch, diff=diff, errors=errors,
+            target_identity=None,  # ``plan`` already looked for a component with this identity
+        )
+
     def apply_item(
         self,
         conn: Any,
@@ -134,11 +152,19 @@ class CatalogMetadataBatchWorkflow:
         *,
         actor: str,
     ) -> dict[str, str]:
-        """Apply one valid item as a ``qa_review`` revision that inherits validation evidence."""
+        """Apply one valid item: a new component, or a ``qa_review`` revision that inherits validation evidence."""
         item = self._batches.fetch_item_for_apply(conn, item_id)
         early_result = self._application.classify_item(item_id, item)
         if early_result is not None:
             return early_result
+        definitions = {field["key"]: field for field in self._metadata_fields.list_fields(conn)}
+        if not item["expected_revision_id"]:
+            created_id = self._creation.apply(conn, runtime, item, definitions, actor=actor)
+            _, created = self._revision_kernel.active_revision_row(conn, created_id, released=False)
+            if not created:
+                raise ValueError("Component not found")
+            self._batches.mark_item_applied(conn, item_id, created_id, str(created["id"]), utc_now_iso())
+            return self._application.applied_result(item_id, str(created["id"]))
         component_id = str(item["component_id"])
         self._catalog_locks.lock_component_for_mutation(conn, component_id)
         component, revision = self._revision_kernel.active_revision_row(conn, component_id, released=False)
@@ -146,7 +172,6 @@ class CatalogMetadataBatchWorkflow:
             raise ValueError("Component not found")
         if str(revision["id"]) != str(item["expected_revision_id"]):
             raise revision_conflict("Component revision conflict: current revision changed after preview")
-        definitions = {field["key"]: field for field in self._metadata_fields.list_fields(conn)}
         prepared = self._application.prepare_revision(item, component, revision, definitions)
         metadata = prepared.metadata
         self._catalog_locks.lock_component_identity(conn, metadata["manufacturer"], metadata["mpn"])
@@ -174,7 +199,7 @@ class CatalogMetadataBatchWorkflow:
             actor=actor,
             details=prepared.finalize_details,
         )
-        self._batches.mark_item_applied(conn, item_id, revision_id, utc_now_iso())
+        self._batches.mark_item_applied(conn, item_id, component_id, revision_id, utc_now_iso())
         return self._application.applied_result(item_id, revision_id)
 
 

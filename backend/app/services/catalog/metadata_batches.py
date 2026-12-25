@@ -18,12 +18,14 @@ class CatalogMetadataBatches:
         if not batch:
             return None
         items = conn.execute(
-            "SELECT item.*, cr.name, cr.mpn FROM catalog_metadata_batch_items item "
-            "JOIN components c ON c.id = item.component_id "
-            "JOIN component_revisions cr ON cr.id = c.current_revision_id "
-            "WHERE item.batch_id = %s ORDER BY cr.manufacturer, cr.mpn, item.id",
+            "SELECT item.*, cr.name, cr.mpn, cr.manufacturer FROM catalog_metadata_batch_items item "
+            "LEFT JOIN components c ON c.id = item.component_id "
+            "LEFT JOIN component_revisions cr ON cr.id = c.current_revision_id "
+            "WHERE item.batch_id = %s",
             (batch_id,),
         ).fetchall()
+        rows = [CatalogMetadataBatches._item_payload(item) for item in items]
+        rows.sort(key=lambda row: (row[0], row[1]["mpn"].casefold(), row[1]["id"]))
         return {
             "id": str(batch["id"]), "source": str(batch["source"]), "status": str(batch["status"]),
             "schema_version": str(batch["schema_version"]), "change_summary": str(batch["change_summary"]),
@@ -32,16 +34,24 @@ class CatalogMetadataBatches:
             "valid_items": int(batch["valid_items"]), "applied_items": int(batch["applied_items"]),
             "failed_items": int(batch["failed_items"]), "created_at": str(batch["created_at"]),
             "updated_at": str(batch["updated_at"]),
-            "items": [
-                {
-                    "id": str(item["id"]), "component_id": str(item["component_id"]),
-                    "expected_revision_id": str(item["expected_revision_id"]), "name": str(item["name"]),
-                    "mpn": str(item["mpn"]), "patch": json_loads(item["patch_json"], {}),
-                    "diff": json_loads(item["diff_json"], []), "validation_status": str(item["validation_status"]),
-                    "error_message": str(item["error_message"]), "applied_revision_id": str(item["applied_revision_id"]),
-                }
-                for item in items
-            ],
+            "items": [payload for _, payload in rows],
+        }
+
+    @staticmethod
+    def _item_payload(item: Any) -> tuple[str, dict[str, Any]]:
+        """The item's manufacturer, for sorting, and its payload; a new component's names come from its row."""
+        patch = json_loads(item["patch_json"], {})
+        manufacturer = str(item["manufacturer"] or patch.get("manufacturer") or "").casefold()
+        return manufacturer, {
+            "id": str(item["id"]),
+            # Only a row that creates a component is staged without an expected revision.
+            "action": "update" if item["expected_revision_id"] else "create",
+            "component_id": str(item["component_id"] or ""),
+            "expected_revision_id": str(item["expected_revision_id"]),
+            "name": str(item["name"] or patch.get("value") or ""),
+            "mpn": str(item["mpn"] or patch.get("mpn") or ""), "patch": patch,
+            "diff": json_loads(item["diff_json"], []), "validation_status": str(item["validation_status"]),
+            "error_message": str(item["error_message"]), "applied_revision_id": str(item["applied_revision_id"]),
         }
 
     @staticmethod
@@ -95,7 +105,7 @@ class CatalogMetadataBatches:
             ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, '', %s, %s)
             """,
             (
-                item_id, batch_id, component_id, expected_revision_id,
+                item_id, batch_id, component_id or None, expected_revision_id,
                 patch_json, diff_json, validation_status, error_message, created_at, updated_at,
             ),
         )
@@ -131,11 +141,12 @@ class CatalogMetadataBatches:
 
     @staticmethod
     def mark_item_applied(
-        conn: Any, item_id: str, revision_id: str, updated_at: str
+        conn: Any, item_id: str, component_id: str, revision_id: str, updated_at: str
     ) -> None:
         conn.execute(
-            "UPDATE catalog_metadata_batch_items SET validation_status = 'applied', applied_revision_id = %s, updated_at = %s WHERE id = %s",
-            (revision_id, updated_at, item_id),
+            "UPDATE catalog_metadata_batch_items SET validation_status = 'applied', component_id = %s, "
+            "applied_revision_id = %s, updated_at = %s WHERE id = %s",
+            (component_id, revision_id, updated_at, item_id),
         )
 
     @staticmethod
