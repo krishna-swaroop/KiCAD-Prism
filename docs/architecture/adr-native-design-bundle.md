@@ -56,6 +56,14 @@ Consequences measured on a live instance:
 - **Library files** (`.kicad_sym`, `.kicad_mod` in the catalog). These are not project revisions. They stay with `kicad_library_reader` until a later ADR; the imported `symbol_library` module is the starting point.
 - ~~**kicad-cruncher as a tool.**~~ Superseded by amendment C3 ([`adr-native-design-bundle-amendment-c3.md`](adr-native-design-bundle-amendment-c3.md)): Release Studio no longer calls Cruncher. Its assembly views, vendor BOM/PnP files and sheet text come from `prism-kicad` (`artwork`, `vendor`, `stroke-text`, `drawing-sheet`) and the bundle member `models/assembly-hlr.json`. The imported Rust Cruncher CLI is harvested for that work and then removed (R2).
 
+### 2.3 Selective pruning of superseded imported code (Wave 3, 2026-12-25)
+
+The "nothing is trimmed" policy of §2 item 3 is narrowed for code later proven
+superseded. `prism-kicad-transport` was removed as superseded by `prism-kicad`,
+together with its transport-only TypeSpec contracts, generated Rust types and
+generated schemas. `prism-kicad-svg` (and its SVG contracts), `pcb_authoring`,
+`pcb_typed_slice` and `schematic_page_plot` remain kept.
+
 ## 3. Consequences
 
 - One parse per revision, in a worker, never in the API process.
@@ -114,7 +122,7 @@ The import takes everything Rust in the fork at `b6316117`. That is upstream `bc
 | materialization pack | 2.2k | `board.kmpack` | — |
 | svg | 10k | — | catalog previews, Release Studio artwork and thumbnails without `kicad-cli` |
 | wasm | 5k | — | one parser in the browser (Schematic/PCB tabs, comparison overlay, analytic lowering client-side) |
-| native | 2.3k | — | superseded by `prism-kicad`; kept so the workspace builds and tests as imported |
+| native (`prism-kicad-transport`) | 2.3k | — | superseded by `prism-kicad`; removed in Wave 3 PR 3.4 (§2.3) |
 | codegen | 1.8k | regenerating contracts when a schema changes | — |
 | kicad-cruncher-cli | — | harvested into `prism-artwork` and `prism-vendors` (amendment C3), then removed in R2 | assembly views, BOM/PnP owned in Rust |
 | core modules unused at first: plot contracts, `pcb_authoring`, `symbol_library`, `sexpr_mutation`, `schematic_embedded` | ~11k | — | writing KiCad files (Release Studio staged boards, catalog placement rewrites, maybe the footprint flip), catalog libraries, KiCad 9/10 embedded files |

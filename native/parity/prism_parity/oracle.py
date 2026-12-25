@@ -207,9 +207,7 @@ def main(args) -> int:
         cases = fx.select(corpus.load(Path(args.corpus)), args.cases)
     else:
         cases = fx.select(fx.load_fixtures()[0], args.cases)
-    from .capture import new_scratch
-
-    scratch = new_scratch(Path(args.scratch) if args.scratch else None)
+    scratch = fx.new_scratch(Path(args.scratch) if args.scratch else None)
     reports = []
     bad = 0
     for case in cases:
