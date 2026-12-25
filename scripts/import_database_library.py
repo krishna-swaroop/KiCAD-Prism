@@ -1182,49 +1182,6 @@ def _resolve_footprint(
     return None, "ambiguous" if ambiguous else "missing_footprint"
 
 
-def _metadata_from_row(
-    row: sqlite3.Row,
-    table: str,
-    import_name: str,
-    source_namespace: str = "database-library",
-) -> dict[str, str]:
-    value = _row_get(row, "Value", "Comment") or import_name
-    description = _row_get(row, "Part Description", "Description", "Comment") or import_name
-    manufacturer = _row_get(row, "Manufacturer") or "TBD"
-    datasheet = _row_get(row, "Datasheet", "HelpURL") or "TBD"
-    category = _row_get(row, "Database Table Name") or table
-    mpn, mpn_source = _resolve_mpn(_row_get(row, *MPN_COLUMNS), import_name)
-    identity_kind = "mpn" if mpn else "provisional_ipn"
-    return {
-        "name": import_name,
-        "value": value,
-        "description": description,
-        "datasheet_url": datasheet,
-        "manufacturer": manufacturer,
-        "mpn": mpn,
-        "identity_kind": identity_kind,
-        "identity_source": source_namespace if identity_kind == "provisional_ipn" else "manufacturer_mpn",
-        "import_source_namespace": source_namespace,
-        "category": category,
-        "package_name": _row_get(row, "PackageDescription", "Case"),
-        "vendor": "",
-        "vendor_part_number": "",
-        "mass_g": "",
-        "rqjc_c_w": "",
-        "rqjc_top_c_w": "",
-        "temp_max_c": "",
-        "temp_min_c": "",
-        "power_dissipation_w": _row_get(row, "Power"),
-        "rate": "",
-        "sap_code": _row_get(row, "SCEM"),
-        "extra_fields": _extra_fields_from_row(
-            lambda column: _row_get(row, column),
-            import_name=import_name,
-            mpn_source=mpn_source,
-        ),
-    }
-
-
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(

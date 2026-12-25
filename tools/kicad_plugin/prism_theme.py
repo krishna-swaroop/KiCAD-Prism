@@ -74,7 +74,6 @@ SP_XS = 4
 SP_SM = 8
 SP_MD = 12
 SP_LG = 16
-SP_XL = 24
 
 
 def palette(dark: bool) -> dict[str, str]:

@@ -118,11 +118,6 @@ class AgentState:
         # convenience rather than the only way out.
         self.request_stop = None
         self.request_restart = None
-        # Diffing a big board takes a second or two, and reopening the dialog
-        # shouldn't re-parse a board that hasn't changed. Keyed on the mtimes of
-        # the files git says are dirty, so any edit invalidates it by itself.
-        self._changes_cache: dict[tuple, list[dict]] = {}
-        self._changes_lock = threading.Lock()
         # What /health reports about the backend: whether it answered, and the plugin
         # version it expects. Checked in the background, see backend_status.
         self._backend_lock = threading.Lock()
@@ -186,62 +181,32 @@ class AgentState:
         self.prism = PrismClient(
             PrismConfig(base_url=saved.server_url, token=saved.api_token)
         )
-        # A different server means different projects, so the cached diff answers
-        # (which carry the Prism project row) are no longer trustworthy. It may also
-        # expect a different plugin version, and be up when the old one was down.
+        # A different server may expect a different plugin version, and be up when the
+        # old one was down.
         with self._backend_lock:
             self._server_plugin = None
             self._backend_checked = 0.0
             self._backend_status = "unknown"
-        with self._changes_lock:
-            self._changes_cache = {}
-
-    def changes(self, repo_root: str, scope: str) -> list[dict]:
-        key = _worktree_fingerprint(repo_root, scope)
-        with self._changes_lock:
-            hit = self._changes_cache.get(key)
-            if hit is not None:
-                return hit
-
-        result = uncommitted_changes(repo_root, scope)
-
-        with self._changes_lock:
-            # One project's worth of state is all we need; a stale key just means
-            # the next call recomputes.
-            self._changes_cache = {key: result}
-        return result
 
 
-def _worktree_fingerprint(repo_root: str, scope: str) -> tuple:
-    """A key that changes whenever the working tree does.
-
-    git status is cheap (milliseconds); parsing boards is not. So we let git tell
-    us *which* files are dirty and stat those, rather than caching on a timer and
-    showing the user stale changes.
-    """
-    from .projects import _run_git
-
-    try:
-        status = _run_git(Path(repo_root), "status", "--porcelain", strip=False)
-    except Exception:
-        return (repo_root, scope, None)
-
-    stamps = []
-    for line in status.splitlines():
-        rel = line[3:].strip().strip('"')
-        if " -> " in rel:
-            rel = rel.split(" -> ", 1)[1]
-        try:
-            stamps.append((rel, (Path(repo_root) / rel).stat().st_mtime_ns))
-        except OSError:
-            stamps.append((rel, None))  # deleted; its absence is the signal
-    return (repo_root, scope, tuple(stamps))
+class _MissingField(Exception):
+    """A request without a field its route needs."""
 
 
 class _Handler(BaseHTTPRequestHandler):
     state: AgentState  # injected by make_server
 
     # -- helpers ----------------------------------------------------------
+
+    def _require(self, values: dict, *names: str):
+        """The named fields (one value, or a tuple), or a 400 naming all of them."""
+        found = tuple(values.get(name) for name in names)
+        if not all(found):
+            *rest, last = names
+            raise _MissingField(
+                f"{', '.join(rest)} and {last} are required" if rest else f"{last} is required"
+            )
+        return found[0] if len(names) == 1 else found
 
     def _send(self, status: int, payload: dict) -> None:
         body = json.dumps(payload).encode()
@@ -330,7 +295,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802 - stdlib naming
         route = urlparse(self.path)
-        query = parse_qs(route.query)
+        query = {name: values[0] for name, values in parse_qs(route.query).items()}
 
         if route.path == "/health":
             backend, server_plugin = self.state.backend_status()
@@ -364,98 +329,80 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(401, {"error": "unauthorised"})
             return
 
-        if route.path == "/project":
-            path = (query.get("path") or [""])[0]
-            if not path:
-                self._send(400, {"error": "path is required"})
-                return
+        try:
+            self._get(route.path, query)
+        except _MissingField as exc:
+            self._send(400, {"error": str(exc)})
+
+    def _get(self, route: str, query: dict) -> None:
+        if route == "/project":
+            path = self._require(query, "path")
             self._send(200, self._project_payload(path))
             return
 
-        if route.path == "/changes":
-            path = (query.get("path") or [""])[0]
-            if not path:
-                self._send(400, {"error": "path is required"})
-                return
+        if route == "/changes":
+            path = self._require(query, "path")
             self._send(200, self._changes_payload(path))
             return
 
-        if route.path == "/settings":
+        if route == "/settings":
             self._send(200, self._settings_payload())
             return
 
-        if route.path == "/library":
+        if route == "/library":
             server = settings_store.load().server_url
             self._send(200, remote_library.status(server))
             return
 
-        if route.path == "/locate":
+        if route == "/locate":
             # "Do I have this project, and where?" Answered from the `.prism.json`
             # markers under the user's projects roots, so it does not care where the
             # server keeps its own copy. This is what prism://open/<id> will use.
-            project_id = (query.get("id") or [""])[0]
-            if not project_id:
-                self._send(400, {"error": "id is required"})
-                return
+            project_id = self._require(query, "id")
             self._send(200, self._locate_payload(project_id))
             return
 
-        if route.path == "/branches":
+        if route == "/branches":
             # Local and remote branches for a switch picker. Read-only.
-            path = (query.get("path") or [""])[0]
-            if not path:
-                self._send(400, {"error": "path is required"})
-                return
+            path = self._require(query, "path")
             self._send(200, checkout.list_branches(path))
             return
 
-        if route.path == "/remotes":
+        if route == "/remotes":
             # Where this repo could push. Read-only, and only interesting when there is
             # more than one: that is the case where publishing has to ask rather than
             # assume origin.
-            path = (query.get("path") or [""])[0]
-            if not path:
-                self._send(400, {"error": "path is required"})
-                return
+            path = self._require(query, "path")
             self._send(200, {"remotes": checkout.remotes(path)})
             return
 
-        if route.path == "/switch/pending":
+        if route == "/switch/pending":
             # The pending deferred switch, if any. See AgentState for why this is not
             # on the plugin's switch path any more.
             self._send(200, {"pending": self.state.switch.pending()})
             return
 
-        if route.path == "/checkout":
+        if route == "/checkout":
             # Could we check this ref out, and if not, why not? Read-only, so a refusal
             # is explained BEFORE the user commits to the action rather than after.
-            path = (query.get("path") or [""])[0]
-            if not path:
-                self._send(400, {"error": "path is required"})
-                return
+            path = self._require(query, "path")
             try:
-                self._send(200, checkout.status(path, (query.get("ref") or [""])[0]))
+                self._send(200, checkout.status(path, query.get("ref", "")))
             except checkout.CheckoutError as exc:
                 self._send(400, {"error": str(exc)})
             return
 
-        if route.path == "/stash":
+        if route == "/stash":
             # What is currently stashed. Includes stashes made by hand in a terminal:
             # they are still the user's work, and hiding them from a list of "your
             # stashed changes" is a good way to let someone destroy them.
-            path = (query.get("path") or [""])[0]
-            if not path:
-                self._send(400, {"error": "path is required"})
-                return
+            path = self._require(query, "path")
             self._send(200, {"stashes": checkout.stashes(path)})
             return
 
-        if route.path == "/gitignore":
+        if route == "/gitignore":
             # Would a KiCad .gitignore help here, and what would it change? Read-only.
-            path = (query.get("path") or [""])[0]
-            if not path:
-                self._send(400, {"error": "path is required"})
-                return
+            path = self._require(query, "path")
             try:
                 self._send(200, gitignore.status(path))
             except gitignore.IgnoreError as exc:
@@ -482,11 +429,22 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(400, {"error": "invalid json"})
             return
 
-        if route.path == "/open-in-prism":
-            project_id = body.get("project_id")
-            if not project_id:
-                self._send(400, {"error": "project_id is required"})
-                return
+        try:
+            self._post(route.path, body)
+        except _MissingField as exc:
+            self._send(400, {"error": str(exc)})
+        except checkout.CheckoutError as exc:
+            # `code` names the refusal so the plugin can offer the remedy for it
+            # (/push: publish the branch) without matching on the message text,
+            # which is written for a person and gets reworded.
+            refusal = {"error": str(exc)}
+            if exc.code:
+                refusal["code"] = exc.code
+            self._send(400, refusal)
+
+    def _post(self, route: str, body: dict) -> None:
+        if route == "/open-in-prism":
+            project_id = self._require(body, "project_id")
             # The URL is built here, not in the plugin: project_url is the one place
             # that knows the web app's route, and hand-rolling it elsewhere is how it
             # drifted to the wrong (pluralised) path before.
@@ -510,11 +468,11 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(200, {"ok": True})
             return
 
-        if route.path == "/signin":
+        if route == "/signin":
             self._send(*self._sign_in(body))
             return
 
-        if route.path == "/signin/cancel":
+        if route == "/signin/cancel":
             # The plugin calls this when the user gives up (closed the tab, pressed
             # Cancel), so the pending /signin stops waiting instead of holding the
             # loopback listener until it times out.
@@ -522,11 +480,11 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(200, {"ok": True, "cancelled": cancelled})
             return
 
-        if route.path == "/signout":
+        if route == "/signout":
             self._send(200, self._sign_out())
             return
 
-        if route.path == "/library":
+        if route == "/library":
             server = settings_store.load().server_url
             try:
                 if body.get("remove"):
@@ -539,7 +497,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(200, {"ok": True, **result})
             return
 
-        if route.path == "/checkout":
+        if route == "/checkout":
             # Move the working tree to a commit, branch or tag. The guards are
             # re-checked inside, immediately before acting: the user may have saved a
             # board in KiCad since the UI last looked, and a stale "it was clean" is
@@ -548,123 +506,82 @@ class _Handler(BaseHTTPRequestHandler):
             # `stash_message` present (even empty) means "put my changes aside first".
             # Absent means uncommitted changes are still a refusal. The distinction is
             # consent: moving someone's work needs an explicit yes.
-            path = body.get("path") or ""
-            ref = body.get("ref") or ""
-            if not path or not ref:
-                self._send(400, {"error": "path and ref are required"})
-                return
-            try:
-                self._send(200, checkout.checkout(path, ref, body.get("stash_message")))
-            except checkout.CheckoutError as exc:
-                self._send(400, {"error": str(exc)})
+            path, ref = self._require(body, "path", "ref")
+            self._send(200, checkout.checkout(path, ref, body.get("stash_message")))
             return
 
-        if route.path == "/pull":
+        if route == "/pull":
             # Fetch and fast-forward. NEVER a merge: a .kicad_pcb cannot be merged
             # textually, and git would happily produce a board neither author drew.
-            path = body.get("path") or ""
-            if not path:
-                self._send(400, {"error": "path is required"})
-                return
-            try:
-                self._send(200, checkout.pull(path, body.get("stash_message")))
-            except checkout.CheckoutError as exc:
-                self._send(400, {"error": str(exc)})
+            path = self._require(body, "path")
+            self._send(200, checkout.pull(path, body.get("stash_message")))
             return
 
-        if route.path == "/commit":
+        if route == "/commit":
             # Stage and commit. Refuses an empty message, and refuses a detached HEAD
             # unless the caller has offered "create a branch here" and set the flag, so a
             # commit the user would lose on the next checkout is never made silently.
-            path = body.get("path") or ""
+            path = self._require(body, "path")
             message = body.get("message") or ""
-            if not path:
-                self._send(400, {"error": "path is required"})
-                return
-            try:
-                self._send(
-                    200,
-                    checkout.commit(
-                        path,
-                        message,
-                        paths=body.get("paths"),
-                        allow_detached=bool(body.get("allow_detached")),
-                        stage_all_design=bool(body.get("stage_all_design")),
-                    ),
-                )
-            except checkout.CheckoutError as exc:
-                self._send(400, {"error": str(exc)})
+            self._send(
+                200,
+                checkout.commit(
+                    path,
+                    message,
+                    paths=body.get("paths"),
+                    allow_detached=bool(body.get("allow_detached")),
+                    stage_all_design=bool(body.get("stage_all_design")),
+                ),
+            )
             return
 
-        if route.path == "/stage":
+        if route == "/stage":
             # Stage files for commit. `all` stages every non-noise design change (never
             # KiCad's churn); otherwise `paths` names exactly what to stage.
-            path = body.get("path") or ""
-            if not path:
-                self._send(400, {"error": "path is required"})
-                return
-            try:
-                if body.get("all"):
-                    self._send(200, checkout.stage_all(path))
-                else:
-                    self._send(200, checkout.stage(path, body.get("paths") or []))
-            except checkout.CheckoutError as exc:
-                self._send(400, {"error": str(exc)})
+            path = self._require(body, "path")
+            if body.get("all"):
+                self._send(200, checkout.stage_all(path))
+            else:
+                self._send(200, checkout.stage(path, body.get("paths") or []))
             return
 
-        if route.path == "/unstage":
+        if route == "/unstage":
             # Unstage files, back to the working tree, untouched. `all` unstages
             # everything; otherwise `paths` names what to unstage.
-            path = body.get("path") or ""
-            if not path:
-                self._send(400, {"error": "path is required"})
-                return
-            try:
-                if body.get("all"):
-                    self._send(200, checkout.unstage_all(path))
-                else:
-                    self._send(200, checkout.unstage(path, body.get("paths") or []))
-            except checkout.CheckoutError as exc:
-                self._send(400, {"error": str(exc)})
+            path = self._require(body, "path")
+            if body.get("all"):
+                self._send(200, checkout.unstage_all(path))
+            else:
+                self._send(200, checkout.unstage(path, body.get("paths") or []))
             return
 
-        if route.path == "/switch/schedule":
+        if route == "/switch/schedule":
             # Defer a checkout until `kicad_pid` exits, then check out and reopen.
             #
             # No longer the plugin's switch path (POST /switch is), and nothing shipping
             # calls this: the editors are DLLs inside kicad.exe, so waiting on a pid
             # meant waiting for ALL of KiCad. Kept because the machinery is sound and
             # "do this once that process is gone" is worth having.
-            path = body.get("path") or ""
-            ref = body.get("ref") or ""
-            project_dir = body.get("project_dir") or ""
-            kicad_pid = body.get("kicad_pid")
-            if not path or not ref or not project_dir or not kicad_pid:
-                self._send(
-                    400,
-                    {"error": "path, ref, project_dir and kicad_pid are required"},
-                )
-                return
-            try:
-                self._send(
-                    200,
-                    self.state.switch.schedule(
-                        repo=path,
-                        ref=ref,
-                        project_dir=project_dir,
-                        kicad_pid=int(kicad_pid),
-                        resolution=body.get("resolution") or "",
-                    ),
-                )
-            except checkout.CheckoutError as exc:
-                self._send(400, {"error": str(exc)})
+            path, ref, project_dir, kicad_pid = self._require(
+                body, "path", "ref", "project_dir", "kicad_pid"
+            )
+            self._send(
+                200,
+                self.state.switch.schedule(
+                    repo=path,
+                    ref=ref,
+                    project_dir=project_dir,
+                    kicad_pid=int(kicad_pid),
+                    resolution=body.get("resolution") or "",
+                ),
+            )
             return
 
-        if route.path == "/switch/cancel":
+        if route == "/switch/cancel":
             self._send(200, self.state.switch.cancel())
             return
 
-        if route.path == "/switch":
+        if route == "/switch":
             # Check out now. KiCad may still be running: what matters is that the
             # BOARD is closed, not KiCad, because the hazard was only ever KiCad's
             # in-memory copy being written back on save. The editors are DLLs inside
@@ -674,83 +591,48 @@ class _Handler(BaseHTTPRequestHandler):
             # The caller confirms the editors are closed before calling. Nothing is
             # reopened: the user does that from KiCad's project manager, which is
             # faster than the restart this used to require.
-            path = body.get("path") or ""
-            ref = body.get("ref") or ""
-            if not path or not ref:
-                self._send(400, {"error": "path and ref are required"})
-                return
-            try:
-                self._send(200, checkout.checkout(path, ref))
-            except checkout.CheckoutError as exc:
-                self._send(400, {"error": str(exc)})
+            path, ref = self._require(body, "path", "ref")
+            self._send(200, checkout.checkout(path, ref))
             return
 
-        if route.path == "/branch":
+        if route == "/branch":
             # Create a branch at HEAD (and switch to it by default). This is the remedy
             # for commits stranded on a detached HEAD, and the everyday "start a branch".
-            path = body.get("path") or ""
-            name = body.get("name") or ""
-            if not path or not name:
-                self._send(400, {"error": "path and name are required"})
-                return
-            try:
-                self._send(
-                    200,
-                    checkout.create_branch(
-                        path, name, switch=body.get("switch", True)
-                    ),
-                )
-            except checkout.CheckoutError as exc:
-                self._send(400, {"error": str(exc)})
+            path, name = self._require(body, "path", "name")
+            self._send(
+                200,
+                checkout.create_branch(
+                    path, name, switch=body.get("switch", True)
+                ),
+            )
             return
 
-        if route.path == "/fetch":
+        if route == "/fetch":
             # Update remote-tracking refs and report ahead/behind. Read-only against the
             # working tree, so always safe, even mid-edit.
-            path = body.get("path") or ""
-            if not path:
-                self._send(400, {"error": "path is required"})
-                return
-            try:
-                self._send(200, checkout.fetch(path))
-            except checkout.CheckoutError as exc:
-                self._send(400, {"error": str(exc)})
+            path = self._require(body, "path")
+            self._send(200, checkout.fetch(path))
             return
 
-        if route.path == "/push":
+        if route == "/push":
             # Push the current branch. NEVER forces: a non-fast-forward rejection is
             # reported with the fix, not pushed past. Auth is the user's local git.
-            path = body.get("path") or ""
-            if not path:
-                self._send(400, {"error": "path is required"})
-                return
-            try:
-                self._send(
-                    200,
-                    checkout.push(
-                        path,
-                        set_upstream=bool(body.get("set_upstream")),
-                        remote=body.get("remote") or "",
-                    ),
-                )
-            except checkout.CheckoutError as exc:
-                # `code` names the refusal so the plugin can offer the remedy for it
-                # (here: publish the branch) without matching on the message text,
-                # which is written for a person and gets reworded.
-                body_out = {"error": str(exc)}
-                if getattr(exc, "code", ""):
-                    body_out["code"] = exc.code
-                self._send(400, body_out)
+            path = self._require(body, "path")
+            self._send(
+                200,
+                checkout.push(
+                    path,
+                    set_upstream=bool(body.get("set_upstream")),
+                    remote=body.get("remote") or "",
+                ),
+            )
             return
 
-        if route.path == "/stash":
+        if route == "/stash":
             # Put uncommitted work aside, or bring it back. The way OUT of the dirty
             # guard: refusing to move was correct, but a refusal with no way forward is
             # a dead end.
-            path = body.get("path") or ""
-            if not path:
-                self._send(400, {"error": "path is required"})
-                return
+            path = self._require(body, "path")
             # Name the action rather than inferring it from which flag happens to be
             # present. An agent too old for `drop` silently fell through to stash(), and
             # the user got "There are no uncommitted changes to stash" when they pressed
@@ -767,65 +649,53 @@ class _Handler(BaseHTTPRequestHandler):
                 else:
                     action = "stash"
 
-            try:
-                if action == "apply-keep":
-                    # Restores and KEEPS the stash. Deliberately a different verb from
-                    # "apply": that one has always meant pop, and an older plugin sending
-                    # it must keep getting pop rather than silently changing behaviour.
-                    result = checkout.apply(path, body.get("ref") or "stash@{0}")
-                elif action == "drop":
-                    # Destroys the stash. The CALLER confirms; this route cannot ask.
-                    result = checkout.drop(path, body.get("ref") or "stash@{0}")
-                elif action == "apply":
-                    result = checkout.restore(path, body.get("ref") or "stash@{0}")
-                elif action == "stash":
-                    # Tag the stash with the current branch (unless the caller names
-                    # another), so it can be offered back on return to that branch.
-                    origin = body.get("origin")
-                    if origin is None:
-                        origin = checkout.status(path).get("current_branch") or ""
-                    result = checkout.stash(
-                        path, body.get("message") or "", origin=origin
-                    )
-                else:
-                    self._send(400, {"error": f"Unknown stash action: {action}"})
-                    return
-                self._send(200, result)
-            except checkout.CheckoutError as exc:
-                self._send(400, {"error": str(exc)})
+            if action == "apply-keep":
+                # Restores and KEEPS the stash. Deliberately a different verb from
+                # "apply": that one has always meant pop, and an older plugin sending
+                # it must keep getting pop rather than silently changing behaviour.
+                result = checkout.apply(path, body.get("ref") or "stash@{0}")
+            elif action == "drop":
+                # Destroys the stash. The CALLER confirms; this route cannot ask.
+                result = checkout.drop(path, body.get("ref") or "stash@{0}")
+            elif action == "apply":
+                result = checkout.restore(path, body.get("ref") or "stash@{0}")
+            elif action == "stash":
+                # Tag the stash with the current branch (unless the caller names
+                # another), so it can be offered back on return to that branch.
+                origin = body.get("origin")
+                if origin is None:
+                    origin = checkout.status(path).get("current_branch") or ""
+                result = checkout.stash(
+                    path, body.get("message") or "", origin=origin
+                )
+            else:
+                self._send(400, {"error": f"Unknown stash action: {action}"})
+                return
+            self._send(200, result)
             return
 
-        if route.path == "/discard":
+        if route == "/discard":
             # Throw away uncommitted changes. Unrecoverable: the CALLER confirms (this
             # route does not ask). Discards the user's tracked edits back to HEAD.
-            path = body.get("path") or ""
-            if not path:
-                self._send(400, {"error": "path is required"})
-                return
-            try:
-                self._send(200, checkout.discard(path))
-            except checkout.CheckoutError as exc:
-                self._send(400, {"error": str(exc)})
+            path = self._require(body, "path")
+            self._send(200, checkout.discard(path))
             return
 
-        if route.path == "/gitignore":
+        if route == "/gitignore":
             # Write the KiCad .gitignore. Never overwrites an existing one, and never
             # commits: the user reviews and commits it like any other edit.
-            path = body.get("path") or ""
-            if not path:
-                self._send(400, {"error": "path is required"})
-                return
+            path = self._require(body, "path")
             try:
                 self._send(200, gitignore.add(path))
             except gitignore.IgnoreError as exc:
                 self._send(400, {"error": str(exc)})
             return
 
-        if route.path == "/kicad-signin":
+        if route == "/kicad-signin":
             self._send(*self._kicad_signin(body))
             return
 
-        if route.path == "/quit":
+        if route == "/quit":
             if not self.state.request_stop:
                 self._send(501, {"error": "this agent can't stop itself"})
                 return
@@ -835,7 +705,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.state.request_stop()
             return
 
-        if route.path == "/restart":
+        if route == "/restart":
             if not self.state.request_restart:
                 self._send(501, {"error": "this agent can't restart itself"})
                 return
@@ -1070,7 +940,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not project or not project.repo_root:
             return {"changes": [], "project": None, "prism": None}
 
-        changes = self.state.changes(project.repo_root, project.path)
+        changes = uncommitted_changes(project.repo_root, project.path)
         # The project id lets the plugin deep-link a change into Prism's viewer.
         prism = self.state.prism.find_project(project.path)
         return {

@@ -206,7 +206,7 @@ def test_the_wire_verbs_map_to_the_functions_they_name():
 
     from prism_agent import server
 
-    src = inspect.getsource(server._Handler.do_POST)
+    src = inspect.getsource(server._Handler._post)
     # Each branch, paired with the first checkout.* call under it.
     pairs = dict(
         re.findall(

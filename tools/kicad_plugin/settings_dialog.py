@@ -197,7 +197,7 @@ class SettingsDialog(wx.Dialog):
         else:
             user = identity.get("user")
             if user:
-                # compact_row, not row: a full email pushed to the right edge by
+                # Built here, not with row(): a full email pushed to the right edge by
                 # row()'s stretch spacer clips past the dialog. This keeps it left
                 # and lets it wrap.
                 line = wx.BoxSizer(wx.HORIZONTAL)
