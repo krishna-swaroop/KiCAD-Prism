@@ -85,6 +85,7 @@ class WorkerSupervisionAndMaintenanceTests(unittest.TestCase):
             "sim_run",
             "kicad_workflow",
             "catalog_validation",
+            "catalog_preview_generation",
             "project_thumbnail",
             "project_metadata",
             "project_import",

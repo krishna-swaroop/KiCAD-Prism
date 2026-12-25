@@ -56947,6 +56947,27 @@
         ]
       }
     },
+    "/api/v1/catalog/previews/generate-missing": {
+      "post": {
+        "operationId": "generate_missing_previews",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogJobQueued"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Generate missing component previews",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
     "/api/v1/catalog/previews/{preview_id}": {
       "get": {
         "operationId": "get_catalog_preview",
