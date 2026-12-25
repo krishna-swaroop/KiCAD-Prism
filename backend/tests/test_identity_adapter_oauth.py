@@ -258,7 +258,7 @@ class _AdapterContract:
         self.assertEqual((token.refreshToken, token.tokenType, token.expiresAt), (None, "bearer", None))
 
     def test_unusable_expiry_is_unknown(self) -> None:
-        for value in (None, 0, "", "soon", [1]):
+        for value in (None, 0, "", "soon", [1], 1e20, "9" * 30):
             with self.subTest(expires_in=value):
                 self.forge.reply(200, {"access_token": self.access, "expires_in": value})
                 self.assertIsNone(self.exchange().expiresAt)
@@ -334,6 +334,7 @@ class _AdapterContract:
             ([self.access], "invalid_request", f"{self.name} token endpoint returned a non-object."),
             (b"access_token=form-encoded", "invalid_request", f"{self.name} token endpoint returned a non-object."),
             (b"<html>Sign in</html>", "invalid_request", f"{self.name} token endpoint returned a non-object."),
+            (b"[" * 200_000, "invalid_request", f"{self.name} token endpoint returned a non-object."),
             (b"\xff\xfe", "invalid_request", f"{self.name} token endpoint returned a non-object."),
         ):
             with self.subTest(body=type(body).__name__, class_=class_):

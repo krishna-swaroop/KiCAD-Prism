@@ -140,9 +140,23 @@ class SettingsPathsStayInRepoTests(unittest.TestCase):
         for item in file_service.get_files_recursive(str(docs)):
             resolve_path_within_root(str(docs), item.path, invalid_detail="Invalid file path")
 
-        # A docs folder that is itself a link still lists.
+    def test_folders_that_link_to_each_other_do_not_multiply(self) -> None:
+        docs = self.repo / "web"
+        names = [f"f{index}" for index in range(12)]
+        for name in names:
+            (docs / name).mkdir(parents=True)
+            (docs / name / "page.md").write_text("Page\n")
+        for name in names:
+            for other in names:
+                if other != name:
+                    os.symlink(f"../{other}", docs / name / f"to-{other}")
+        listed = {item.path for item in file_service.get_files_recursive(str(docs))}
+        self.assertLessEqual({f"{name}/page.md" for name in names}, listed)
+        self.assertLessEqual(len(listed), 4 * len(names))
+
+    def test_a_docs_folder_that_is_a_link_still_lists(self) -> None:
         os.symlink("docs", self.repo / "linked-docs")
-        self.assertEqual(len(file_service.get_files_recursive(str(self.repo / "linked-docs"))), len(listed))
+        self.assertEqual(len(file_service.get_files_recursive(str(self.repo / "linked-docs"))), 1)
 
 
 if __name__ == "__main__":

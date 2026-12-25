@@ -27,7 +27,7 @@ def _json_reply(response: ForgeHttpResponse) -> Any:
         return {}
     try:
         return response.json()
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
 
 
@@ -199,7 +199,7 @@ class OAuthIdentityAdapter:
         if expires_in:
             try:
                 expires_at = (self._clock() + timedelta(seconds=int(expires_in))).isoformat()
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 expires_at = None
         return IdentityToken(
             accessToken=access,

@@ -282,20 +282,31 @@ def invalidate_file_listing_cache(directory: Optional[str] = None) -> None:
     _file_listing_cache.pop(os.path.abspath(directory), None)
 
 
-def _scan_files_recursive(directory: str, base_path: str = "", above: tuple[str, ...] = ()) -> List[FileItem]:
+def _scan_files_recursive(
+    directory: str,
+    base_path: str = "",
+    above: tuple[str, ...] = (),
+    linked: Optional[set[str]] = None,
+    in_link: bool = False,
+) -> List[FileItem]:
     """
     Recursively list the files in a directory that a reader can open.
 
     A repository can hold any symlink. One that is broken, loops, or leads out
     of the listed folder is left out: the content routes refuse it as well.
+    Links list each folder at most once more than the tree itself does, so
+    folders that link to each other cannot multiply.
 
     Args:
         directory: Absolute path to directory
         base_path: Relative path from output folder root (for recursion)
         above: Real paths of the listed folder and the folders down to this one
+        linked: Real paths of the folders already listed through a link
+        in_link: Whether this folder was reached through a link
     """
     items = []
     above = above or (os.path.realpath(directory),)
+    linked = set() if linked is None else linked
 
     if not os.path.exists(directory):
         return items
@@ -306,6 +317,7 @@ def _scan_files_recursive(directory: str, base_path: str = "", above: tuple[str,
             if entry.name.startswith('.'):
                 continue
 
+            through_link = in_link or entry.is_symlink()
             real_path = os.path.realpath(entry.path) if entry.is_symlink() else os.path.join(above[-1], entry.name)
             if real_path in above or not real_path.startswith(os.path.join(above[0], "")):
                 continue
@@ -318,6 +330,10 @@ def _scan_files_recursive(directory: str, base_path: str = "", above: tuple[str,
             modified_date = datetime.fromtimestamp(stat.st_mtime).isoformat()
 
             if is_dir:
+                if through_link:
+                    if real_path in linked:
+                        continue
+                    linked.add(real_path)
                 items.append(FileItem(
                     name=entry.name,
                     path=rel_path,
@@ -327,7 +343,7 @@ def _scan_files_recursive(directory: str, base_path: str = "", above: tuple[str,
                     is_dir=True
                 ))
                 # Recursively add subdirectory contents
-                items.extend(_scan_files_recursive(entry.path, rel_path, (*above, real_path)))
+                items.extend(_scan_files_recursive(entry.path, rel_path, (*above, real_path), linked, through_link))
             else:
                 # Get file extension
                 ext = os.path.splitext(entry.name)[1].lstrip('.')
