@@ -9,7 +9,7 @@ import { mergePrimitivesByMaterial } from "./bundle-geometry.js";
 export const MIN_INSTANCES = 4;
 
 /**
- * Split `loadGltfModels` models into instanced draws `{primitive, placements}`
+ * Split `parseGltfModelsBytes` models into instanced draws `{primitive, placements}`
  * and baked primitives (board frame, merged by material).
  */
 export function componentDraws(models, minInstances = MIN_INSTANCES) {

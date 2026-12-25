@@ -92,7 +92,7 @@ function BoardAppearance({
 
 /**
  * The PCB 3D side menu. Same frame and parts as the Schematic/PCB menu; the
- * viewer runs with `hide-panel` and this drives it through its element API.
+ * viewer has no controls of its own: this drives it through its element API.
  * Finding things is the global design search, not this rail.
  */
 export function Semantic3dControls({

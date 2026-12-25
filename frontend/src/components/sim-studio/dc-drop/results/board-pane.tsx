@@ -117,7 +117,6 @@ export function BoardPane({ projectId, run, canMutate, board, onBoard, cursors, 
                         bundle-url={bundleUrl}
                         workspace="pcb"
                         active={visible ? "true" : undefined}
-                        hide-panel="true"
                         className="block h-full w-full"
                     />
                 ) : (

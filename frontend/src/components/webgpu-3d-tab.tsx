@@ -611,7 +611,6 @@ export function WebGpu3dTab({
                 bundle-url={bundleUrl}
                 workspace={workspace}
                 active={active && !isStackup ? "true" : undefined}
-                hide-panel={isStackup ? undefined : "true"}
                 className="block h-full min-h-0 w-full"
             />
             {!isStackup && (

@@ -145,17 +145,3 @@ export function explodedWorldMatrix(worldMatrix, explode, amount) {
   output[14] += offset[2];
   return output;
 }
-
-/**
- * Whether every board whose bundle is ready draws its own geometry, not a box
- * (and at least one does): when the system's first full frame is counted (SB2-30).
- */
-export function allReadyBoardsDrawn(placed) {
-  if (!placed.length) return false;
-  let drawn = 0;
-  for (const item of placed) {
-    if (!item.standIn) drawn += 1;
-    else if (item.standIn === "loading") return false;
-  }
-  return drawn > 0;
-}

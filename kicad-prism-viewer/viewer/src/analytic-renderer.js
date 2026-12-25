@@ -1283,10 +1283,6 @@ export class AnalyticRenderer {
     return pipelineSet(pipelineContext(this.renderer, samples), format, pick, (descriptor) => this.device.createRenderPipeline(descriptor));
   }
 
-  static hasCachedPipelines(renderer, samples = renderer.sampleCount || 1) {
-    return Boolean(cachedPipelines(renderer, samples));
-  }
-
   /**
    * Compile the analytic pipelines off the frame, once per device and format
    * (V2a): started at boot, they compile while the pack is fetched, opened and

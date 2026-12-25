@@ -122,7 +122,7 @@ export function FieldBoard({ projectId, commit, run, net, canMutate, visible }: 
                 // hidden until the field is on it: the bare board, tilted, would show first
                 <div className={cn("h-full w-full", shown?.runId !== run.run_id && "invisible")}>
                     <prism-semantic-viewer key={bundleUrl} ref={setViewer} bundle-url={bundleUrl} workspace="pcb"
-                        active={visible ? "true" : undefined} hide-panel="true" className="block h-full w-full" />
+                        active={visible ? "true" : undefined} className="block h-full w-full" />
                 </div>
             ) : (
                 <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">

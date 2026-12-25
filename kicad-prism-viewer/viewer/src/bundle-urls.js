@@ -14,7 +14,7 @@ export function absolutizeAssetPaths(semanticGeometry, bundleUrl, bundle, cacheK
     if (!value || typeof value !== "string") return value;
     return withCacheKey(new URL(value, assetBase).toString(), cacheKey);
   };
-  for (const groupName of ["assets", "semantic_gltf", "schematic_world", "schematic_vector", "schematic_scene", "bom"]) {
+  for (const groupName of ["assets", "semantic_gltf"]) {
     const group = output[groupName];
     if (!group || typeof group !== "object") continue;
     for (const [key, value] of Object.entries(group)) group[key] = absolutize(value);
