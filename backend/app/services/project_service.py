@@ -158,9 +158,12 @@ def _workspace_row_to_project(row: dict) -> Project:
 def start_workflow_job(
     project_id: str,
     workflow_type: str,
-    author: str = "anonymous",
+    requested_by: str,
+    *,
+    author: str,
     force: bool = False,
 ) -> str:
+    """Queue the workflow for the account ``requested_by``; ``author`` is the name its commit gives."""
     if workflow_type not in {"design", "manufacturing", "render"}:
         raise ValueError(f"Unknown workflow type: {workflow_type}")
     row = workspace.get_project_by_id(project_id)
@@ -188,7 +191,7 @@ def start_workflow_job(
         },
         subject=JobSubject.of_project(row, project_id),
         artifact_key=active_key,
-        requested_by=author,
+        requested_by=requested_by,
     )
     return str(queued["job_id"])
 
