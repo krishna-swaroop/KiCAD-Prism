@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { fetchApi, readApiError } from "@/lib/api";
 import { isAbortError, watchPrismJob, type PrismJobStatus } from "@/lib/jobs";
-import { hydrateDesignComparePayload } from "./comparison-result-loader";
-import type { DesignCompareBundle, DesignCompareResult } from "./types";
+import { hydrateDesignComparePayload, type DesignComparePayload } from "./comparison-result-loader";
+import type { DesignCompareResult } from "./types";
 
 /**
  * The comparison job's whole life: start it, poll it, hydrate each result
@@ -126,9 +126,7 @@ export function useDesignCompareJob(
                         "Failed to load comparison",
                     ));
                 }
-                const payload = (await resultResponse.json()) as
-                    | DesignCompareResult
-                    | DesignCompareBundle;
+                const payload = (await resultResponse.json()) as DesignComparePayload;
                 const hydrated = await hydrateDesignComparePayload(payload, {
                     signal,
                     completed: next.status === "completed",
