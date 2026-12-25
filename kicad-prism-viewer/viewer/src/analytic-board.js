@@ -21,6 +21,7 @@ import { rasterizeBoardClip } from "./analytic-clip.js";
 import { maskSteps, stepKey } from "./analytic-prepare.js";
 import { ANALYTIC_OPERATION_FEATURES } from "./analytic-scene.js";
 import { AnalyticRenderer } from "./analytic-renderer.js";
+import { ARROW_INSTANCE_BYTES } from "./analytic-shaders.js";
 import { holeCentres } from "./net-layers.js";
 
 /**
@@ -358,8 +359,6 @@ export function netIdByName(nets, name) {
   return net ? Number(net.id) || 0 : 0;
 }
 
-/** Bytes per arrow (see ANALYTIC_ARROW_SHADER). */
-const ARROW_BYTES = 48;
 /** Arrows across the board's longer side. */
 export const ARROWS_ACROSS = 70;
 /** Arrows lie this far off their copper face (m), toward the eye side. */
@@ -409,11 +408,11 @@ export function planArrows(slices, rastersX, rastersY, { spacingMm = null, floor
   const max = sizes.length ? sizes[sizes.length - 1] : 0;
   const reference = sizes.length ? sizes[Math.min(sizes.length - 1, Math.floor(ARROW_REFERENCE_QUANTILE * sizes.length))] : 0;
   const kept = samples.filter((s) => s.size >= floor * reference);
-  const data = new ArrayBuffer(kept.length * ARROW_BYTES);
+  const data = new ArrayBuffer(kept.length * ARROW_INSTANCE_BYTES);
   const floats = new Float32Array(data);
   const words = new Uint32Array(data);
   kept.forEach((s, i) => {
-    const at = i * (ARROW_BYTES / 4);
+    const at = i * (ARROW_INSTANCE_BYTES / 4);
     const [a, b] = s.face.offsetLayers || [s.face.layerId, s.face.layerId];
     const lift = s.face.bottom ? -ARROW_LIFT_M : ARROW_LIFT_M;
     const share = Math.min(1, s.size / reference);

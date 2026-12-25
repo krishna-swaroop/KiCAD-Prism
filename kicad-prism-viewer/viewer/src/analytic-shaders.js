@@ -1019,7 +1019,6 @@ export const STENCIL_STEPS = Object.freeze({
   // Clear bits 5, 6 and 7 over the slice.
   clear: { face: { compare: "always", passOp: "zero" }, read: 0xff, write: 0xe0, reference: 0, color: false, depth: false },
 });
-export const STENCIL_KEEP = keep;
 
 /** Floats and bytes per barrel instance (`struct Barrel` below). */
 export const BARREL_INSTANCE_BYTES = 64;

@@ -73,7 +73,6 @@ export async function loadGltf(url, options = {}) {
             ? Number(objectAccessor.getScalar(index) || 0)
             : Number(featureId);
         }
-        const material = primitive.getMaterial();
         primitives.push({
           position,
           normal,
@@ -84,15 +83,7 @@ export async function loadGltf(url, options = {}) {
           nodeName: node.getName(),
           meshName: mesh.getName(),
           bounds,
-          material: material
-            ? {
-                name: material.getName(),
-                baseColor: material.getBaseColorFactor(),
-                metallic: material.getMetallicFactor(),
-                roughness: material.getRoughnessFactor(),
-                emissive: material.getEmissiveFactor(),
-              }
-            : { baseColor: options.baseColor || [0.55, 0.58, 0.64, 1], metallic: 0.05, roughness: 0.72, emissive: [0, 0, 0] },
+          material: materialOf(primitive.getMaterial(), options),
         });
       }
     }
@@ -207,8 +198,13 @@ function readScalarUint32(accessor, count, out) {
 }
 
 /**
- * Parse component GLB bytes into deduplicated models + placements.
- * Separated from fetching so it can run inside a Web Worker off the main thread.
+ * Component models for instancing (SB2-86): every distinct model once, in its
+ * own frame, with the placements that draw it. Models are identical when their
+ * vertices, feature ids, indices and material are; a placement is the node's
+ * world transform (with the axis turn `transformPoint` applies) as three rows,
+ * its component feature id, and its board-frame bounds (exact for 0/90/180/270°
+ * rotations, conservative AABB otherwise). Separated from fetching so it can
+ * run inside a Web Worker off the main thread.
  */
 export async function parseGltfModelsBytes(bytesInput, options = {}) {
   await MeshoptDecoder.ready;
@@ -274,8 +270,7 @@ export async function parseGltfModelsBytes(bytesInput, options = {}) {
       for (const primitive of mesh.listPrimitives()) {
         const model = modelOf(primitive);
         if (!model) continue;
-        const localBox = localBoxes.get(model);
-        const bounds = localBox ? placedBoundsFromBox(localBox, rows) : placedBounds(model.primitive.position, rows);
+        const bounds = placedBoundsFromBox(localBoxes.get(model), rows);
         model.placements.push({ rows, featureId, designator, bounds, node: nodeIndex });
         const union = model.primitive.bounds;
         model.primitive.bounds = union
@@ -293,26 +288,6 @@ export async function parseGltfModelsBytes(bytesInput, options = {}) {
   return { byteLength: bytes.byteLength, models: [...models.values()], componentNodeCounts };
 }
 
-/**
- * Component models for instancing (SB2-86): every distinct model once, in its
- * own frame, with the placements that draw it. Models are identical when their
- * vertices, feature ids, indices and material are; a placement is the node's
- * world transform (with the axis turn `transformPoint` applies) as three rows,
- * its component feature id, and its board-frame bounds (exact for 0/90/180/270°
- * rotations, conservative AABB otherwise).
- */
-export async function loadGltfModels(url, options = {}) {
-  let bytes;
-  if (options.fetchBytes) {
-    bytes = new Uint8Array(await options.fetchBytes(url));
-  } else {
-    const response = await fetch(url, { cache: options.fetchCache || "no-store" });
-    if (!response.ok) throw new Error(`Failed to load ${url}: ${response.status}`);
-    bytes = new Uint8Array(await response.arrayBuffer());
-  }
-  return parseGltfModelsBytes(bytes, options);
-}
-
 /** A node's world matrix (column-major) as three rows in the board frame: x, −z, y, as `transformPoint` turns them. */
 export function placementRows(m) {
   return [
@@ -320,23 +295,6 @@ export function placementRows(m) {
     -m[2], -m[6], -m[10], -m[14],
     m[1], m[5], m[9], m[13],
   ];
-}
-
-/** Exact bounds of a model's vertices at a placement. */
-export function placedBounds(position, rows) {
-  const bounds = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-  for (let index = 0; index < position.length; index += 3) {
-    const x = position[index];
-    const y = position[index + 1];
-    const z = position[index + 2];
-    for (let axis = 0; axis < 3; axis += 1) {
-      const r = axis * 4;
-      const value = rows[r] * x + rows[r + 1] * y + rows[r + 2] * z + rows[r + 3];
-      if (value < bounds[axis]) bounds[axis] = value;
-      if (value > bounds[axis + 3]) bounds[axis + 3] = value;
-    }
-  }
-  return bounds;
 }
 
 function materialOf(material, options) {

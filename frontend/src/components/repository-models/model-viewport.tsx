@@ -42,7 +42,7 @@ export function ModelViewport({ blob, name, yUp = false }: { blob: Blob; name: s
     return (
         <div className="relative h-full min-h-0" aria-label={`${name} 3D preview`}>
             <prism-semantic-viewer ref={viewer} mode="system" move-allowed="false" active="true"
-                hide-panel="true" className="block h-full w-full" />
+                className="block h-full w-full" />
             <Button className="absolute left-3 top-3" variant="secondary" size="sm"
                 onClick={() => viewer.current?.frameAll()}>Fit model</Button>
             {error && <p role="alert" className="absolute inset-x-3 bottom-3 bg-background p-3 text-destructive">{error}</p>}

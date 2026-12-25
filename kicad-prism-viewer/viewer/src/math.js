@@ -1,10 +1,6 @@
 export const clamp = (value, minimum, maximum) => Math.max(minimum, Math.min(maximum, value));
 export const mix = (a, b, t) => a + (b - a) * t;
 
-export function v3(x = 0, y = 0, z = 0) {
-  return [x, y, z];
-}
-
 export function add(a, b) {
   return [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 }
@@ -38,10 +34,6 @@ export function dot(a, b) {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
-export function quatIdentity() {
-  return [0, 0, 0, 1];
-}
-
 export function quatAxis(axis, angle) {
   const half = angle / 2;
   const sine = Math.sin(half);
@@ -58,39 +50,11 @@ export function quatMultiply(a, b) {
   ];
 }
 
-export function quatNormalize(q) {
-  const size = Math.hypot(...q) || 1;
-  return q.map((value) => value / size);
-}
-
 export function quatRotate(q, point) {
   const vector = [point[0], point[1], point[2], 0];
   const inverse = [-q[0], -q[1], -q[2], q[3]];
   const result = quatMultiply(quatMultiply(q, vector), inverse);
   return result.slice(0, 3);
-}
-
-export function quatSlerp(a, b, t) {
-  let cosine = dot4(a, b);
-  let target = b;
-  if (cosine < 0) {
-    target = b.map((value) => -value);
-    cosine = -cosine;
-  }
-  if (cosine > 0.9995) {
-    return quatNormalize(a.map((value, index) => mix(value, target[index], t)));
-  }
-  const theta = Math.acos(clamp(cosine, -1, 1));
-  const sine = Math.sin(theta);
-  return a.map(
-    (value, index) =>
-      (Math.sin((1 - t) * theta) / sine) * value +
-      (Math.sin(t * theta) / sine) * target[index],
-  );
-}
-
-function dot4(a, b) {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
 }
 
 export function mat4Multiply(a, b) {

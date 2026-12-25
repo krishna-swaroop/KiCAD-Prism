@@ -35,7 +35,7 @@ export function ResultBoard({ projectId, commit, canMutate, visible, viewer, att
         <div ref={setHost} className="relative h-full min-h-0 overflow-hidden bg-muted/40">
             {bundleUrl ? (
                 <prism-semantic-viewer key={bundleUrl} ref={attachViewer} bundle-url={bundleUrl} workspace="pcb"
-                    active={visible ? "true" : undefined} hide-panel="true" className="block h-full w-full" />
+                    active={visible ? "true" : undefined} className="block h-full w-full" />
             ) : (
                 <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
                     {pending ? <><Loader2 className="size-5 animate-spin" aria-hidden /> Building 3D view</> : "No 3D view"}

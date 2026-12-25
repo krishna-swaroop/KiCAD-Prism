@@ -30,7 +30,6 @@ records the operation, binding, and value under each.
 | `--close-view v` | `default`, `top` or `bottom`: the view the close-up zooms from. |
 | `--live [port]` | Serve an interactive page instead (default port 5199): toolbar for mesh, analytic and the two overlays, and the app's substrate, components, realistic-colour and separation controls. |
 | `--result <dir>` | Draw a sim-worker run's quantity packs (`<dir>` is its `out/`) instead of the synthetic results: decoded in the page with `viewer/src/quantity-pack.js`, then a rail's voltage exploded and as a relief, the return's voltage, the rail's current density and the per-via current, copper only. The board's `--pack` must be the run's own materialization. |
-| `--perf`, `--orbit-ms n` | Measure instead of capturing: orbit the mesh and the analytic board for `n` ms (default 4000) from the loaded view and zoomed in, each on a fresh load. |
 | `--out dir`, `--headed` | Output directory; show the Chrome window. |
 
 Every mesh/analytic pair reports the pixels that differ and the share that
@@ -47,14 +46,11 @@ that name no operation, and on a device without the depth-stencil feature
 The default mesh path is the pixel-diff runner's job: with no pack loaded, the
 viewer must match `origin/dev` but for the records in `../pixel-diff/README.md`.
 
-`--perf` lifts Chrome's frame-rate cap so the GPU runs flat out at a steady
-clock, and reports submit-to-done latency per case (an upper bound on GPU
-work, as the pixel-diff probe measures it). For GPU time from timestamp
-queries, command and upload counts, interaction latency and idle redraw, use
-the perf harness (`../perf/README.md`). The table below was measured with
-timestamp queries from a separate script. Run at `--scale 2` for a
-high-density display. On openswitch-10x10g-carrier at scale 2 (2560x1600,
-4x MSAA), three runs agree within 0.15 ms:
+For GPU time from timestamp queries, command and upload counts, interaction
+latency and idle redraw, use the perf harness (`../perf/README.md`). The
+table below was measured with timestamp queries from a separate script. On
+openswitch-10x10g-carrier at scale 2 (2560x1600, 4x MSAA), three runs agree
+within 0.15 ms:
 
 | Case | Mesh | Analytic | Analytic before the perf pass |
 |---|---|---|---|

@@ -69,7 +69,7 @@ export interface PrismSemanticAppearanceState {
     presets: string[];
 }
 
-/** PCB 3D controls the host renders when it sets `hide-panel`. */
+/** PCB 3D controls, which the host renders. */
 export interface PrismSemanticViewState {
     /** "layer" is the stacked flat layer view. */
     mode: "3d" | "layer";
@@ -513,7 +513,6 @@ declare global {
                     "bundle-url"?: string;
                     workspace?: "pcb" | "stackup";
                     active?: string;
-                    "hide-panel"?: string;
                     /** "system": several boards from `setSystemScene`. */
                     mode?: "system";
                     /** mode="system": "true" lets this reader move boards. */

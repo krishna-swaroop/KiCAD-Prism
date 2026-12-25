@@ -670,7 +670,7 @@ const BOX_PICK_SHADER = stripHooks(BOX_PICK_SOURCE);
 
 // The cull pass (SB2-25). `classify` runs per occurrence: frustum test on the
 // transformed board box, then a level of detail from its projected radius with
-// hysteresis (occurrences.js `chooseLod` is the same rule), appending the
+// hysteresis (`chooseLod`), appending the
 // occurrence to the lists the instanced shaders read. `writeArgs` then sets
 // every indirect draw's instance count from the list lengths.
 const CULL_SHADER = `

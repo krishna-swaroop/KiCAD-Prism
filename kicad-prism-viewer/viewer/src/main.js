@@ -5,7 +5,6 @@ import {
 } from "./camera.js";
 import { compareGrid } from "./compare-grid.js";
 import { PivotMarker } from "./pivot-marker.js";
-import { BomViewer } from "./bom-viewer.js";
 import {
   boardRole,
   boardSide,
@@ -55,10 +54,8 @@ import {
 import { primitiveGpuBytes, Renderer } from "./renderer.js";
 import { PING_SECONDS } from "./highlight-pass.js";
 import { SceneRenderer } from "./scene-renderer.js";
-import { SchematicWorldRenderer } from "./schematic-world-renderer.js";
 import { resolveStackupFabrication, resolveStackupNetClasses } from "./stackup-metadata.js";
 import { analyticBarrelViaRecords, collectStackupViaData } from "./stackup-vias.js";
-import { SvgDomSchematicRenderer } from "./svg-dom-schematic-renderer.js";
 import { cameraRay, matrixRay, surfaceHit } from "./model-pick.js";
 import { InsetViews, insetMatrix } from "./inset-view.js";
 import { DEFAULT_GPU_BUDGET_BYTES, isSelectionEcho } from "./viewer-controllers.js";
@@ -96,64 +93,37 @@ const COMPARE_REVEAL_DURATION_MS = 230;
 let viewerRoot = document;
 let appEl;
 let canvas;
-let schematicCanvas;
-let schematicDomLayer;
-let schematicFlowOverlay;
-let bomViewEl;
 let statusEl;
-let viewerKindEl;
 let selectionEl;
 let diagnosticsEl;
 let sceneStatsEl;
-let layersEl;
-let searchControlsEl;
-let viewControlsEl;
 let fallbackEl;
 let labelsEl;
-let schematicLabelsEl;
 let gizmo;
 let navGizmoEl;
 let pivotMarker;
-let selectionCardEl;
-let primaryHeadingEl;
-let primaryDescriptionEl;
 let stackupWorkspaceViewEl;
-let modeSwitchEl;
 let systemLabelsEl;
 let moveGizmoEl;
 let harnessOverlayEl;
 let systemHelpEl;
 
 const query = (selector) => viewerRoot.querySelector(selector);
-const queryAll = (selector) => viewerRoot.querySelectorAll(selector);
 
 function resolveDom(root = document) {
   viewerRoot = root;
   appEl = query("#app");
   canvas = query("#viewport");
-  schematicCanvas = query("#schematic-viewport");
-  schematicDomLayer = query("#schematic-dom-layer");
-  schematicFlowOverlay = query("#schematic-flow-overlay");
-  bomViewEl = query("#bom-view");
   statusEl = query("#status") || { set textContent(_value) {} };
-  viewerKindEl = query("#viewer-kind") || { set textContent(_value) {} };
   selectionEl = query("#selection") || { set textContent(v) {} };
   diagnosticsEl = query("#diagnostics") || { set innerHTML(v) {} };
   sceneStatsEl = query("#scene-stats");
-  layersEl = query("#layers");
-  searchControlsEl = query("#search-controls");
-  viewControlsEl = query("#view-controls");
   stackupWorkspaceViewEl = query("#stackup-workspace-view");
   fallbackEl = query("#fallback");
   labelsEl = query("#panel-labels");
-  schematicLabelsEl = query("#schematic-labels");
   gizmo = query("#axis-gizmo");
   navGizmoEl = query("#nav-gizmo");
   pivotMarker = new PivotMarker(query("#pivot-marker"));
-  selectionCardEl = query("#selection-card");
-  primaryHeadingEl = query("#primary-heading");
-  primaryDescriptionEl = query("#primary-description");
-  modeSwitchEl = query("#mode-switch");
   systemLabelsEl = query("#system-labels");
   moveGizmoEl = query("#move-gizmo");
   harnessOverlayEl = query("#harness-overlay");
@@ -204,7 +174,6 @@ function initialState() {
     selectedFeatureId: 0,
     // The occurrence the selection belongs to (SB2-24); 0 in the one-board view.
     selectedOccurrence: 0,
-    selectionAnchor: null,
     showBoard: true,
     showComponents: true,
     showPlaceholders: true,
@@ -238,14 +207,6 @@ function initialState() {
     fps: 0,
     frames: 0,
     fpsAt: performance.now(),
-    activeTab: "layers",
-    selectedPageId: "",
-    selectedSchematicFeature: null,
-    schematicDragging: false,
-    schematicLastX: 0,
-    schematicLastY: 0,
-    schematicStartX: 0,
-    schematicStartY: 0,
   };
 }
 
@@ -257,8 +218,8 @@ function initialState() {
 function createBoard(options = {}) {
   return {
     key: options.key ?? "board",
-    topology: options.topology || window.__TOPOLOGY__ || {},
-    semanticGeometry: options.semanticGeometry || window.__SEMANTIC_GEOMETRY__ || {},
+    topology: options.topology || {},
+    semanticGeometry: options.semanticGeometry || {},
     viewerReadiness: options.readiness || { stage: "semantic-ready", progress: 100 },
     assetCache: options.assetCache || null,
     deferComponents: Boolean(options.deferComponents),
@@ -350,36 +311,18 @@ function initialCompareTransition() {
   };
 }
 
-function initialSchematicScene() {
-  return {
-    manifest: null,
-    manifestUrl: "",
-    pages: [],
-    byId: new Map(),
-    activeNetUid: "",
-    visiblePages: [],
-    fitted: false,
-    rendererMode: new URLSearchParams(location.search).get("schematicRenderer") || "svg-dom",
-    domFallbackReason: "",
-  };
-}
-
 const state = initialState();
 let board = createBoard();
 // The system scene's state (mountSystemViewer), or null in the one-board view.
 let system = null;
 const compareAnimation = initialCompareAnimation();
 const compareTransition = initialCompareTransition();
-const schematicScene = initialSchematicScene();
 let gizmoHits = [];
 // Components unused this long (no occurrence at full detail) may be evicted over budget.
 const COMPONENT_IDLE_EVICT_MS = 5000;
 // SB2-81: inner copper a system board no longer needs is released after this long unused.
 const INNER_COPPER_IDLE_RELEASE_MS = 5000;
 
-let schematicRenderer;
-let schematicDomRenderer;
-let bomViewer;
 let camera;
 let panel;
 let compareOffsets = new Map();
@@ -393,7 +336,6 @@ let suppressSelectionChange = false;
 // The selection the viewer last emitted (a click), until the host echoes it back.
 let emittedSelection = null;
 let viewerIsActive = () => true;
-let legacyWorkspacesEnabled = true;
 
 const frameLoop = createViewerFrameLoop({
   isCurrent: (token) => token === activeViewerToken,
@@ -409,48 +351,6 @@ const frameLoop = createViewerFrameLoop({
     lastFrame = now;
   },
 });
-
-function buildNetDetails(topo) {
-  const components = new Map((topo.components || []).map(c => [c.uid, c]));
-  const details = {};
-  for (const terminal of topo.terminals || []) {
-    const netUid = terminal.net_uid;
-    if (!netUid) continue;
-    const component = components.get(terminal.component_uid) || {};
-    const endpoint = {
-      designator: terminal.designator || component.designator || "",
-      pin: terminal.pin || "",
-      value: component.value || "",
-      pcb_pad_id: terminal.pcb_pad_id || "",
-      pcb_pad_source_uid: terminal.pcb_pad_source_uid || ""
-    };
-    if (!details[netUid]) {
-      details[netUid] = { terminals: [] };
-    }
-    const terminals = details[netUid].terminals;
-    if (!terminals.some(t => t.designator === endpoint.designator && t.pin === endpoint.pin)) {
-      terminals.push(endpoint);
-    }
-  }
-  return details;
-}
-
-// A terminal's pad is the scene feature whose sourceUid is the pad's KiCad
-// UUID. Older bundles only carry the pad object uid, which resolves through
-// physical_objects when the board emitted pad objects.
-function findTerminalPadFeatureId(terminal, b = board) {
-  if (!terminal || !b.scene?.features) return 0;
-  let uuid = terminal.pcb_pad_source_uid || "";
-  if (!uuid && terminal.pcb_pad_id) {
-    const obj = (b.topology?.physical_objects || []).find(o => o.uid === terminal.pcb_pad_id);
-    uuid = obj?.source_ids?.[0] || "";
-  }
-  if (!uuid) return 0;
-  for (const [id, feat] of b.scene.features.entries()) {
-    if (feat.sourceUid === uuid && feat.kind === "pad") return id;
-  }
-  return 0;
-}
 
 function findTopologyComponent(designator, b = board) {
   if (!designator || !b.topology || !b.topology.components) return null;
@@ -481,13 +381,8 @@ function disposeRuntimeResources() {
   terminateGltfDecodeWorker();
   board.renderer?.dispose?.();
   board.renderer = null;
-  schematicRenderer = null;
-  schematicDomRenderer?.dispose?.();
-  schematicDomRenderer = null;
-  bomViewer = null;
   selectionChangeCallback = null;
   viewerIsActive = () => true;
-  legacyWorkspacesEnabled = true;
 }
 
 function beginViewerSession() {
@@ -497,7 +392,6 @@ function beginViewerSession() {
   board = createBoard();
   resetObject(compareAnimation, initialCompareAnimation());
   resetObject(compareTransition, initialCompareTransition());
-  resetObject(schematicScene, initialSchematicScene());
   gizmoHits = [];
   gizmoHover = null;
   gizmoSphereHover = false;
@@ -534,11 +428,8 @@ function viewerSessionActive(token) {
 export async function mountStandaloneViewer(options = {}) {
   const token = beginViewerSession();
   const performanceTimings = {};
-  board.topology = options.topology || window.__TOPOLOGY__ || {};
-  if (board.topology && !board.topology.net_details) {
-    board.topology.net_details = buildNetDetails(board.topology);
-  }
-  board.semanticGeometry = options.semanticGeometry || window.__SEMANTIC_GEOMETRY__ || {};
+  board.topology = options.topology || {};
+  board.semanticGeometry = options.semanticGeometry || {};
   board.viewerReadiness = options.readiness || board.semanticGeometry.readiness || {
     stage: "semantic-ready",
     progress: 100,
@@ -551,7 +442,6 @@ export async function mountStandaloneViewer(options = {}) {
     ? options.onViewStateChange
     : null;
   viewerIsActive = typeof options.isActive === "function" ? options.isActive : () => true;
-  legacyWorkspacesEnabled = options.workspaceScope !== "3d";
   board.assetCache = options.assetCache || null;
   state.gpuBudgetBytes = DEFAULT_GPU_BUDGET_BYTES;
   resolveDom(options.root || document);
@@ -591,7 +481,6 @@ export async function mountStandaloneViewer(options = {}) {
     },
     resize() {
       board.renderer?.resize();
-      schematicRenderer?.resize();
       if (state.workspace === "pcb" && state.mode === "layer") {
         activatePcbLayerMode();
       }
@@ -988,7 +877,6 @@ export async function mountSystemViewer(options = {}) {
   contextMenuCallback = typeof options.onContextMenu === "function" ? options.onContextMenu : null;
   viewStateChangeCallback = typeof options.onViewStateChange === "function" ? options.onViewStateChange : null;
   viewerIsActive = typeof options.isActive === "function" ? options.isActive : () => true;
-  legacyWorkspacesEnabled = false;
   state.gpuBudgetBytes = DEFAULT_GPU_BUDGET_BYTES;
   resolveDom(options.root || document);
   if (!appEl || !canvas) throw new Error("Semantic viewer shell is missing required DOM nodes");
@@ -1057,9 +945,8 @@ export async function mountSystemViewer(options = {}) {
   board = createBoard({ key: "" });
   camera = new CameraController([-0.1, -0.1, -0.01, 0.1, 0.1, 0.01]);
   camera.setNavigationSensitivity(state.navigationSensitivity);
-  renderControls();
+  refreshControls();
   bindInteractions();
-  bindPanelTabs();
   bindGizmoInteraction();
   bindHarnessOverlay();
   statusEl.textContent = "System scene";
@@ -1185,7 +1072,6 @@ async function loadSystemBoard(b, token) {
     const loaded = await system.loadBundle(b.bundleUrl, b.abort.signal);
     if (!current()) return;
     b.topology = loaded.topology || {};
-    if (!b.topology.net_details) b.topology.net_details = buildNetDetails(b.topology);
     b.semanticGeometry = loaded.semanticGeometry || {};
     b.viewerReadiness = loaded.readiness || b.semanticGeometry.readiness || { stage: "semantic-ready", progress: 100 };
     b.assetCache = loaded.assetCache || null;
@@ -2736,7 +2622,6 @@ function systemFrameNeedsRender(now, inputs, emphasis) {
   return true;
 }
 
-
 /** Port members both mounts share: selection, lit nets and the view controls. */
 function sharedPortMembers(token) {
   return {
@@ -2809,7 +2694,7 @@ function releaseInsets() {
 }
 
 /**
- * The PCB 3D controls a host renders in place of the built-in panel. Coalesced
+ * The PCB 3D controls, which the host renders. Coalesced
  * to one callback per task: a single click can touch several of these fields.
  */
 function notifyViewStateChange() {
@@ -2920,8 +2805,7 @@ function featureSelection(feature, b = board) {
 function applyComponentProbeVisibility() {
   state.showBoard = true;
   state.showComponents = true;
-  syncNetIsolationControls();
-  if (typeof refreshControls === "function") refreshControls();
+  refreshControls();
 }
 
 /** Whether any net is lit: on this board, or a system net on any board. */
@@ -2947,15 +2831,13 @@ function applyNetProbeVisibility() {
     return;
   }
   applyNetProbePrefs(state);
-  syncNetIsolationControls();
-  if (typeof refreshControls === "function") refreshControls();
+  refreshControls();
 }
 
 function restoreViewVisibilityPrefs() {
   applyRestorePrefs(state);
   restoreNetLayers();
-  syncNetIsolationControls();
-  if (typeof refreshControls === "function") refreshControls();
+  refreshControls();
 }
 
 /**
@@ -3066,20 +2948,9 @@ async function boot(token, performanceTimings = {}, onPerformanceEvent = null) {
   board.scene.runtimeBounds = boardBounds || runtimeBoundsFromGltf(board.scene.manifest.bbox);
   camera = new CameraController(board.scene.runtimeBounds);
   camera.setNavigationSensitivity(state.navigationSensitivity);
-  if (legacyWorkspacesEnabled) {
-    await loadSchematicWorld(token);
-    if (!viewerSessionActive(token)) return;
-    await loadBom(token);
-    if (!viewerSessionActive(token)) return;
-  }
   started = performance.now();
-  renderControls();
+  refreshControls();
   bindInteractions();
-  if (legacyWorkspacesEnabled) {
-    bindSchematicInteractions();
-    bindWorkspaceTabs();
-  }
-  bindPanelTabs();
   bindGizmoInteraction();
   performanceTimings.controls_and_bindings_ms = performance.now() - started;
   const stageLabels = {
@@ -3113,89 +2984,6 @@ async function boot(token, performanceTimings = {}, onPerformanceEvent = null) {
   await new Promise((resolve) => requestAnimationFrame(resolve));
   performanceTimings.first_frame_wait_ms = performance.now() - started;
   performanceTimings.boot_total_ms = performance.now() - bootStarted;
-}
-
-async function loadSchematicWorld(token = activeViewerToken) {
-  const nativePath = board.semanticGeometry.assets?.schematic_native_manifest
-    || board.semanticGeometry.schematic_vector?.path
-    || board.semanticGeometry.schematic_scene?.path;
-  const fallbackPath = board.semanticGeometry.assets?.schematic_manifest
-    || board.semanticGeometry.schematic_world?.path;
-  const tab = query("[data-workspace=schematic]");
-  if (!nativePath && !fallbackPath) {
-    tab.disabled = true;
-    tab.title = "No schematic world assets are available";
-    return;
-  }
-  const candidates = [nativePath, fallbackPath].filter(Boolean);
-  let lastError = null;
-  for (const path of candidates) {
-    try {
-      schematicScene.manifestUrl = new URL(path, location.href).toString();
-      const nextRenderer = await SchematicWorldRenderer.create(schematicCanvas, schematicScene.manifestUrl);
-      if (!viewerSessionActive(token)) return;
-      schematicRenderer = nextRenderer;
-      schematicRenderer.setFlowOverlayCanvas(schematicFlowOverlay);
-      break;
-    } catch (error) {
-      lastError = error;
-      schematicRenderer = null;
-      if (path === fallbackPath) throw error;
-    }
-  }
-  if (!schematicRenderer) throw lastError || new Error("Failed to load schematic viewer assets");
-  schematicScene.manifest = schematicRenderer.manifest;
-  schematicScene.pages = schematicRenderer.pages;
-  schematicScene.byId = new Map(schematicScene.pages.map((page) => [page.id, page]));
-  state.selectedPageId = schematicScene.pages[0]?.id || "";
-  schematicRenderer.selectedPageId = state.selectedPageId;
-  const svgDomEnabled = !["native", "legacy", "webgpu"].includes(String(schematicScene.rendererMode).toLowerCase());
-  if (svgDomEnabled) {
-    schematicDomRenderer = SvgDomSchematicRenderer.create(
-      schematicDomLayer,
-      schematicScene.manifestUrl,
-      schematicScene.manifest,
-      schematicRenderer.featuresByPage,
-      {
-        onSelect: selectSchematicDomSelection,
-        onBlank: clearSchematicSelection,
-        onHighlightNet: highlightSchematicNetByUid,
-        onOpenPage: openSchematicDomTarget,
-        onFallback: (reason) => {
-          schematicScene.domFallbackReason = reason;
-          console.warn(reason);
-        },
-      },
-    );
-    void schematicDomRenderer.preloadPages(schematicScene.pages);
-  }
-  void schematicRenderer.preloadOverview();
-}
-
-async function loadBom(token = activeViewerToken) {
-  const bomPath = board.semanticGeometry.assets?.bom || board.semanticGeometry.bom?.path;
-  const tab = query("[data-workspace=bom]");
-  if (!bomPath) {
-    if (tab) {
-      tab.disabled = true;
-      tab.title = "No BoM artifact is available";
-    }
-    return;
-  }
-  try {
-    const nextViewer = await BomViewer.create(bomViewEl, new URL(bomPath, location.href).toString(), {
-      onSelectReference: (reference) => selectComponentReference(reference, true),
-    });
-    if (!viewerSessionActive(token)) return;
-    bomViewer = nextViewer;
-  } catch (error) {
-    if (!viewerSessionActive(token)) return;
-    console.warn(error);
-    if (tab) {
-      tab.disabled = true;
-      tab.title = error?.message || "BoM artifact could not be loaded";
-    }
-  }
 }
 
 async function fetchJson(url, b = board) {
@@ -3403,8 +3191,6 @@ function updateSceneStats() {
   ];
   sceneStatsEl.innerHTML = rows.map(([key, value]) => `<dt>${key}</dt><dd>${value}</dd>`).join("");
 }
-
-
 
 function pasteLayerId(primitive, b = board) {
   return pasteLayerIdFor(primitive, b.scene.copperLayers);
@@ -3617,8 +3403,6 @@ function boxPrimitive([x0, y0, z0, x1, y1, z1], featureId) {
   };
 }
 
-
-
 function mergeFeatureBounds(featureId, positions, b = board) {
   const feature = b.scene.features.get(Number(featureId));
   if (!feature || !positions.length) return;
@@ -3697,19 +3481,6 @@ function frame(now, token = activeViewerToken) {
   }
   const frameStarted = performance.now();
   const frameInterval = Math.max(0, now - lastFrame);
-  if (state.workspace === "schematic" && schematicRenderer) {
-    lastFrame = now;
-    const visible = schematicRenderer.visiblePages();
-    const domPages = schematicDomRenderer ? schematicDomDetailPages(visible) : [];
-    schematicRenderer.setDomDetailPageIds(domPages.map((page) => page.id));
-    schematicScene.visiblePages = schematicRenderer.render();
-    schematicDomRenderer?.syncWorldPages(domPages, schematicRenderer, { activeNetUid: schematicScene.activeNetUid });
-    updateSchematicLabels();
-    recordFrameSample(frameInterval, performance.now() - frameStarted);
-    updateDiagnostics(now);
-    scheduleFrame(token);
-    return;
-  }
   const dt = Math.min(0.05, Math.max(0, (now - lastFrame) / 1000));
   lastFrame = now;
   camera.update(dt);
@@ -4022,30 +3793,6 @@ function sameSet(a, b) {
   return true;
 }
 
-function schematicPageScreenMetrics(page) {
-  if (!schematicRenderer || !page) return { widthPx: 0, heightPx: 0, sourcePxPerMm: 0, area: 0 };
-  const widthPx = schematicRenderer.pagePixelWidth(page);
-  const heightPx = page.heightMm / Math.max(1e-6, schematicRenderer.scale);
-  const sourcePxPerMm = schematicRenderer.pageSourcePixelsPerMm(page);
-  return { widthPx, heightPx, sourcePxPerMm, area: widthPx * heightPx };
-}
-
-function schematicDomDetailPages(visiblePages) {
-  if (!schematicDomRenderer || !schematicRenderer) return [];
-  const visible = visiblePages || [];
-  const viewportArea = Math.max(1, schematicCanvas.clientWidth * schematicCanvas.clientHeight);
-  const detail = visible
-    .map((page) => ({ page, ...schematicPageScreenMetrics(page) }))
-    .filter((item) =>
-      item.widthPx >= 760
-      && item.heightPx >= 520
-      && item.area >= viewportArea * 0.36
-      && item.sourcePxPerMm >= 1.25)
-    .sort((a, b) => b.area - a.area);
-  const maxMounted = 1;
-  return detail.slice(0, maxMounted).map((item) => item.page);
-}
-
 function stackupOffsets(b = board) {
   const bounds = sceneRuntimeBounds(b);
   const diagonal = Math.hypot(
@@ -4224,366 +3971,6 @@ function setsEqual(left, right) {
   return true;
 }
 
-function renderControls() {
-  if (state.workspace === "schematic") {
-    renderSchematicControls();
-    return;
-  }
-  if (state.workspace === "bom") {
-    renderBomControls();
-    return;
-  }
-  if (state.workspace === "stackup") {
-    return;
-  }
-  viewerKindEl.textContent = board.viewerReadiness.stage === "semantic-ready"
-    ? "Semantic GLTF A0"
-    : "Prism staged 3D";
-  primaryHeadingEl.textContent = "Layers";
-  primaryDescriptionEl.textContent = "Visibility and compare";
-  query('[data-panel="search"] .section-heading span').textContent = "Nets, components and pins";
-  query('[data-panel="view"] .section-heading span').textContent = "Camera and stackup";
-  const modeToolbar = `
-    <div class="mode-toolbar">
-      <button data-mode="layer">PCB</button>
-      <button data-mode="3d">3D</button>
-    </div>`;
-  if (modeSwitchEl) modeSwitchEl.innerHTML = modeToolbar;
-  layersEl.innerHTML = `
-    ${modeSwitchEl ? "" : modeToolbar}
-    <div class="layer-presets">
-      <button data-preset="all">All</button><button data-preset="none">None</button>
-      <button data-preset="outer">Outer</button><button data-preset="inner">Inner</button>
-    </div>
-    <div class="layer-list"></div>`;
-  searchControlsEl.innerHTML = `
-    <label class="control-field"><span>Search</span>
-      <input id="entity-search" class="layer-select" type="search" placeholder="Net, component or pin">
-      <div id="search-results" class="search-results"></div>
-    </label>
-    <div class="quick-actions">
-      <button id="frame-selection">Frame</button>
-      <button id="show-net-layers">Net layers</button>
-      <button id="isolate-net" aria-keyshortcuts="I" title="Toggle isolated net view (I)">Isolate</button>
-      <button id="clear-selection">Clear</button>
-    </div>`;
-  viewControlsEl.innerHTML = `
-    <div class="toggle-list">
-      <label class="toggle-row"><input id="show-board" type="checkbox"><span>Board substrate</span></label>
-      <label class="toggle-row"><input id="show-components" type="checkbox"><span>Components</span></label>
-    </div>
-    <label class="control-field range-field"><span>Stackup separation</span>
-      <input id="separation" type="range" min="0" max="1" step="0.002">
-    </label>
-    <label class="control-field range-field"><span>Orbit sensitivity</span>
-      <input id="navigation-sensitivity" type="range" min="0.2" max="2" step="0.05">
-    </label>`;
-  refreshControls();
-  bindControlEvents();
-}
-
-function renderBomControls() {
-  viewerKindEl.textContent = "BoM A0";
-  primaryHeadingEl.textContent = "Bill of Materials";
-  primaryDescriptionEl.textContent = "Grouped procurement view";
-  query('[data-panel="search"] .section-heading span').textContent = "Search inside the BoM table";
-  query('[data-panel="view"] .section-heading span').textContent = "BoM actions";
-  const counts = bomViewer?.payload?.counts || {};
-  layersEl.innerHTML = `
-    <div class="selection-properties">
-      <div class="selection-property"><small>Rows</small><strong>${counts.rows || 0}</strong></div>
-      <div class="selection-property"><small>Components</small><strong>${counts.components || 0}</strong></div>
-      <div class="selection-property"><small>DNP</small><strong>${counts.dnpComponents || 0}</strong></div>
-    </div>
-    <div class="selection-section">
-      <span class="selection-section-title">Columns</span>
-      <div class="selection-empty">Primary procurement and thermal columns are shown first. Additional symbol and footprint metadata is available in the row detail panel.</div>
-    </div>`;
-  searchControlsEl.innerHTML = `
-    <div class="selection-empty">Use the BoM search box in the main view. Reference chips update the shared PCB and schematic selection without changing workspaces.</div>
-    <div class="quick-actions">
-      <button id="clear-selection">Clear</button>
-    </div>`;
-  viewControlsEl.innerHTML = `
-    <div class="selection-section">
-      <span class="selection-section-title">Cross-probing</span>
-      <div class="selection-table">
-        <div class="selection-row"><span><strong>PCB/Schematic</strong></span><span>Select component</span><span>Highlights matching BoM row</span></div>
-        <div class="selection-row"><span><strong>BoM reference</strong></span><span>Click chip</span><span>Holds component selection for PCB and schematic</span></div>
-      </div>
-    </div>`;
-  searchControlsEl.querySelector("#clear-selection")?.addEventListener("click", clearSelection);
-}
-
-function renderSchematicControls() {
-  viewerKindEl.textContent = schematicDomRenderer
-    ? "Schematic SVG DOM"
-    : schematicScene.manifest?.schema === "prism.schematic_vector_a0"
-    ? "Schematic Vector A0"
-    : "Schematic World A0";
-  primaryHeadingEl.textContent = "Pages";
-  primaryDescriptionEl.textContent = `${schematicScene.pages.length} hierarchy instances`;
-  query('[data-panel="search"] .section-heading span').textContent = "Pages, nets and components";
-  query('[data-panel="view"] .section-heading span').textContent = "World navigation";
-  layersEl.innerHTML = `
-    <div class="layer-presets">
-      <button data-page-action="world">Fit world</button>
-      <button data-page-action="parent">Parent</button>
-      <button data-page-action="previous">Previous</button>
-      <button data-page-action="next">Next</button>
-    </div>
-    <div class="page-list">${schematicScene.pages.map((page) => `
-      <button class="page-row ${page.id === state.selectedPageId ? "active" : ""}" data-page="${page.id}">
-        <span>${page.sheetNumber}</span>
-        <strong>${escapeHtml(page.name)}</strong>
-        <small>L${page.depth}</small>
-      </button>`).join("")}</div>`;
-  searchControlsEl.innerHTML = `
-    <label class="control-field"><span>Search</span>
-      <input id="entity-search" class="layer-select" type="search" placeholder="Page, net or component">
-      <div id="search-results" class="search-results"></div>
-    </label>
-    <div class="quick-actions">
-      <button id="frame-selection">Frame</button>
-      <button id="clear-selection">Clear</button>
-    </div>`;
-  viewControlsEl.innerHTML = `
-    <div class="toggle-list">
-      <label class="toggle-row"><input id="show-hierarchy" type="checkbox" checked><span>Hierarchy links</span></label>
-    </div>
-    <div class="selection-section">
-      <span class="selection-section-title">Navigation</span>
-      <div class="selection-table">
-        <div class="selection-row"><span><strong>Home</strong></span><span>World</span><span>Frame every page</span></div>
-        <div class="selection-row"><span><strong>[ / ]</strong></span><span>Pages</span><span>Previous or next instance</span></div>
-        <div class="selection-row"><span><strong>Alt+Up</strong></span><span>Parent</span><span>Move up hierarchy</span></div>
-      </div>
-    </div>`;
-  layersEl.querySelectorAll("[data-page]").forEach((button) => {
-    button.addEventListener("click", () => selectSchematicPage(button.dataset.page, true));
-  });
-  layersEl.querySelectorAll("[data-page-action]").forEach((button) => {
-    button.addEventListener("click", () => navigateSchematic(button.dataset.pageAction));
-  });
-  searchControlsEl.querySelector("#entity-search").addEventListener("input", (event) => {
-    renderSchematicSearch(event.target.value);
-  });
-  searchControlsEl.querySelector("#frame-selection").addEventListener("click", frameSchematicSelection);
-  searchControlsEl.querySelector("#clear-selection").addEventListener("click", clearSchematicSelection);
-  viewControlsEl.querySelector("#show-hierarchy").checked = schematicRenderer?.showHierarchy ?? true;
-  viewControlsEl.querySelector("#show-hierarchy").addEventListener("change", (event) => {
-    schematicRenderer.showHierarchy = event.target.checked;
-  });
-}
-
-function selectSchematicPage(pageId, shouldFrame) {
-  const page = schematicScene.byId.get(pageId);
-  if (!page || !schematicRenderer) return;
-  state.selectedPageId = page.id;
-  state.selectedSchematicFeature = null;
-  schematicRenderer.selectedPageId = page.id;
-  schematicRenderer.selectedFeatureId = 0;
-  selectionEl.textContent = JSON.stringify(page, null, 2);
-  if (shouldFrame) schematicRenderer.framePage(page);
-  layersEl.querySelectorAll("[data-page]").forEach((button) => {
-    button.classList.toggle("active", button.dataset.page === page.id);
-  });
-}
-
-function navigateSchematic(action) {
-  if (!schematicRenderer) return;
-  if (action === "world") {
-    schematicRenderer.frameWorld();
-    return;
-  }
-  const index = Math.max(0, schematicScene.pages.findIndex((page) => page.id === state.selectedPageId));
-  let target = null;
-  if (action === "previous") target = schematicScene.pages[(index - 1 + schematicScene.pages.length) % schematicScene.pages.length];
-  else if (action === "next") target = schematicScene.pages[(index + 1) % schematicScene.pages.length];
-  else if (action === "parent") target = schematicScene.byId.get(schematicScene.pages[index]?.parentId);
-  if (target) selectSchematicPage(target.id, true);
-}
-
-function openSchematicDomTarget(selection) {
-  if (!selection || !schematicRenderer) return;
-  clearSchematicSelection();
-  if (selection.kind === "page" && selection.pageId) {
-    selectSchematicPage(selection.pageId, true);
-    return;
-  }
-  if (selection.kind !== "sheet") return;
-  const currentPage = schematicScene.pages.find((page) => page.sheetInstancePath === selection.sheetInstancePath)
-    || schematicScene.byId.get(state.selectedPageId);
-  const sheetFile = String(selection.sheetFile || selection.feature?.sheet_file || "").replace(/\\/g, "/");
-  const sheetName = String(selection.sheetName || selection.feature?.sheet_name || selection.feature?.objectId || "");
-  const target = schematicScene.pages.find((page) => {
-    if (currentPage && page.parentId && page.parentId !== currentPage.id) return false;
-    const sourcePath = String(page.sourcePath || "").replace(/\\/g, "/");
-    return (sheetFile && sourcePath.endsWith(sheetFile)) || (sheetName && page.name === sheetName);
-  }) || schematicScene.pages.find((page) => {
-    const sourcePath = String(page.sourcePath || "").replace(/\\/g, "/");
-    return (sheetFile && sourcePath.endsWith(sheetFile)) || (sheetName && page.name === sheetName);
-  });
-  if (target) selectSchematicPage(target.id, true);
-}
-
-function renderSchematicSearch(query) {
-  const container = searchControlsEl.querySelector("#search-results");
-  const value = query.trim().toLowerCase();
-  if (!value) {
-    container.innerHTML = "";
-    return;
-  }
-  const pages = schematicScene.pages.filter((page) =>
-    `${page.name} ${page.sheetPath}`.toLowerCase().includes(value)).slice(0, 8);
-  const nets = board.scene.nets.filter((net) => String(net.name).toLowerCase().includes(value)).slice(0, 8);
-  container.innerHTML = [
-    ...pages.map((page) => `<button data-page="${page.id}"><b>${escapeHtml(page.name)}</b><span>Page ${page.sheetNumber}</span></button>`),
-    ...nets.map((net) => `<button data-schematic-net="${net.id}"><b>${escapeHtml(net.name)}</b><span>${(schematicScene.manifest.netToPages?.[net.uid] || []).length} pages</span></button>`),
-  ].join("");
-  container.querySelectorAll("[data-page]").forEach((button) => {
-    button.addEventListener("click", () => selectSchematicPage(button.dataset.page, true));
-  });
-  container.querySelectorAll("[data-schematic-net]").forEach((button) => {
-    button.addEventListener("click", () => selectSchematicNet(Number(button.dataset.schematicNet), true));
-  });
-}
-
-function selectSchematicNet(netId, shouldFrame) {
-  const net = board.scene.nets.find((item) => Number(item.id) === netId);
-  if (!net || !schematicRenderer) return;
-  state.activeNetId = netId;
-  state.selectedFeatureId = 0;
-  state.selectedSchematicFeature = null;
-  schematicRenderer.selectedFeatureId = 0;
-  schematicRenderer.selectedFeatureKey = "";
-  schematicRenderer.selectedSourceId = "";
-  schematicScene.activeNetUid = net.uid;
-  schematicRenderer.activeNetUid = net.uid;
-  schematicDomRenderer?.setHighlightedNet(net.uid);
-  selectionEl.textContent = JSON.stringify(net, null, 2);
-  updateSelectionCard();
-  const pageIds = schematicScene.manifest.netToPages?.[net.uid] || [];
-  if (shouldFrame && pageIds.length) selectSchematicPage(pageIds[0], true);
-}
-
-function highlightSchematicNetByUid(netUid, selection = null) {
-  const net = board.scene.nets.find((item) => item.uid === netUid);
-  if (!net) return;
-  state.activeNetId = Number(net.id);
-  schematicScene.activeNetUid = net.uid;
-  if (schematicRenderer) {
-    schematicRenderer.activeNetUid = net.uid;
-    schematicRenderer.selectedFeatureId = Number(selection?.feature?.id || selection?.featureId || 0);
-    schematicRenderer.selectedFeatureKey = selection?.feature?.stableKey || selection?.featureKey || "";
-    schematicRenderer.selectedSourceId = selection?.feature?.sourceId || selection?.sourceId || "";
-  }
-  schematicDomRenderer?.setHighlightedNet(net.uid);
-  if (selection) state.selectedSchematicFeature = { ...selection, pageId: state.selectedPageId };
-  selectionEl.textContent = JSON.stringify(selection ? { ...selection, net } : net, null, 2);
-  updateSelectionCard();
-}
-
-function clearSchematicSelection() {
-  state.activeNetId = 0;
-  state.selectedFeatureId = 0;
-  state.selectedSchematicFeature = null;
-  schematicScene.activeNetUid = "";
-  if (schematicRenderer) {
-    schematicRenderer.activeNetUid = "";
-    schematicRenderer.selectedFeatureId = 0;
-    schematicRenderer.selectedFeatureKey = "";
-    schematicRenderer.selectedSourceId = "";
-  }
-  schematicDomRenderer?.setSelection(null);
-  schematicDomRenderer?.setHighlightedNet("");
-  selectionEl.textContent = "No object selected";
-  updateSelectionCard();
-}
-
-function frameSchematicSelection() {
-  const page = schematicScene.byId.get(state.selectedPageId);
-  if (page) schematicRenderer.framePage(page);
-  else schematicRenderer.frameWorld();
-}
-
-function selectSchematicDomSelection(selection) {
-  state.selectedPageId = selection.sheetInstancePath
-    ? (schematicScene.pages.find((page) => page.sheetInstancePath === selection.sheetInstancePath)?.id || state.selectedPageId)
-    : state.selectedPageId;
-  state.selectedFeatureId = 0;
-  state.selectedSchematicFeature = { ...selection, pageId: state.selectedPageId };
-  if (selection.anchor) state.selectionAnchor = selection.anchor;
-  if (schematicRenderer) {
-    schematicRenderer.selectedPageId = state.selectedPageId;
-    schematicRenderer.selectedFeatureId = Number(selection.feature?.id || 0);
-  }
-  const net = selection.netUid ? board.scene.nets.find((item) => item.uid === selection.netUid) : null;
-  const component = selection.reference ? board.scene.componentFeatures.get(selection.reference) : null;
-  if (component) {
-    state.selectedFeatureId = Number(component.featureId || 0);
-    bomViewer?.setSelectionByReference(selection.reference, { scroll: state.workspace === "bom" });
-  }
-  selectionEl.textContent = JSON.stringify({ ...selection, net, component }, null, 2);
-  updateSelectionCard();
-}
-
-function selectSchematicFeature(hit) {
-  const { page, feature } = hit;
-  if (!feature) {
-    state.selectedSchematicFeature = null;
-    schematicRenderer.selectedFeatureId = 0;
-    selectSchematicPage(page.id, false);
-    updateSelectionCard();
-    return;
-  }
-  const featureId = Number(feature.id || 0);
-  state.selectedPageId = page.id;
-  schematicRenderer.selectedPageId = page.id;
-  schematicRenderer.selectedFeatureId = featureId;
-  state.selectedSchematicFeature = { ...feature, pageId: page.id };
-  state.selectionAnchor = null;
-
-  if (feature.netUid) {
-    const net = board.scene.nets.find((item) => item.uid === feature.netUid);
-    if (net) {
-      selectSchematicNet(Number(net.id), false);
-      state.selectedSchematicFeature = { ...feature, pageId: page.id };
-      schematicRenderer.selectedFeatureId = featureId;
-      return;
-    }
-  }
-  if (feature.reference) {
-    const component = board.scene.componentFeatures.get(feature.reference);
-    if (component) {
-      selectFeature(Number(component.featureId), false);
-      state.selectedSchematicFeature = { ...feature, pageId: page.id };
-      schematicRenderer.selectedFeatureId = featureId;
-      return;
-    }
-  }
-  state.activeNetId = 0;
-  state.selectedFeatureId = 0;
-  schematicRenderer.activeNetUid = "";
-  selectionEl.textContent = JSON.stringify({ page: page.name, ...feature }, null, 2);
-  updateSelectionCard();
-}
-
-function syncNetIsolationControls() {
-  const isolate = state.isolateNet;
-  const panelButton = searchControlsEl?.querySelector?.("#isolate-net");
-  panelButton?.classList.toggle("active", isolate);
-  panelButton?.setAttribute("aria-pressed", String(isolate));
-  const cardButton = selectionCardEl?.querySelector?.("[data-action=isolate]");
-  cardButton?.classList.toggle("active", isolate);
-  cardButton?.setAttribute("aria-pressed", String(isolate));
-  const boardToggle = viewControlsEl?.querySelector?.("#show-board");
-  if (boardToggle) boardToggle.checked = boardShown();
-  const componentsToggle = viewControlsEl?.querySelector?.("#show-components");
-  if (componentsToggle) componentsToggle.checked = state.showComponents;
-  notifyViewStateChange();
-}
-
 function layersForActiveNet() {
   const layers = new Set();
   for (const netId of emphasizedNetIds()) {
@@ -4689,34 +4076,13 @@ function setNetIsolation(enabled) {
   // savedShowBoard (user prefs for Esc). Net-probe already hides the board;
   // unisolating must not turn the substrate back on.
   applyIsolationPrefs(state, wasIsolating, next);
-  syncNetIsolationControls();
   refreshControls();
 }
 
+/** The controls' state changed: settle it and tell the host, which draws them. */
 function refreshControls() {
   settleBoardOverPartial(state, (system ? systemBoards() : [board]).every((b) => b.visible3dLayers.size >= b.scene.copperLayers.length));
-  (modeSwitchEl || layersEl).querySelectorAll("[data-mode]").forEach((button) => {
-    const active = button.dataset.mode === state.mode;
-    button.classList.toggle("active", active);
-    button.setAttribute("aria-pressed", String(active));
-  });
-  viewControlsEl.querySelector("#show-board").checked = boardShown();
-  viewControlsEl.querySelector("#show-components").checked = state.showComponents;
-  viewControlsEl.querySelector("#separation").value = state.separation;
-  const navSensInput = viewControlsEl.querySelector("#navigation-sensitivity");
-  if (navSensInput) navSensInput.value = state.navigationSensitivity;
-  const list = layersEl.querySelector(".layer-list");
-  const selected = state.mode === "3d" ? board.visible3dLayers : board.desiredCompareLayers;
-  list.innerHTML = board.scene.copperLayers.map((layer, index) => `
-    <label class="layer-row">
-      <input type="checkbox" data-layer="${layer.id}" ${selected.has(Number(layer.id)) ? "checked" : ""}>
-      <span class="swatch" style="background:${rgbCss(layerColor(layer))}"></span>
-      <span>${escapeHtml(layer.name)}</span><small>${index + 1}</small>
-    </label>`).join("");
-  list.querySelectorAll("[data-layer]").forEach((input) => input.addEventListener("change", () => {
-    setLayerVisible(Number(input.dataset.layer), input.checked);
-  }));
-  syncNetIsolationControls();
+  notifyViewStateChange();
 }
 
 function setViewMode(mode) {
@@ -4793,7 +4159,7 @@ function setShowBoard(visible) {
 function setShowComponents(visible) {
   state.showComponents = Boolean(visible);
   state.savedShowComponents = state.showComponents;
-  syncNetIsolationControls();
+  notifyViewStateChange();
 }
 
 function setShowPlaceholders(visible) {
@@ -4919,53 +4285,7 @@ function setNavigationSensitivity(value) {
   state.navigationSensitivity = next;
   camera?.setNavigationSensitivity(next);
   writeStoredNavigationSensitivity(next);
-  const input = viewControlsEl?.querySelector("#navigation-sensitivity");
-  if (input) input.value = next;
   notifyViewStateChange();
-}
-
-function bindControlEvents() {
-  (modeSwitchEl || layersEl).querySelectorAll("[data-mode]").forEach((button) => button.addEventListener("click", () => {
-    setViewMode(button.dataset.mode);
-  }));
-  layersEl.querySelectorAll("[data-preset]").forEach((button) => button.addEventListener("click", () => {
-    applyLayerPreset(button.dataset.preset);
-  }));
-  viewControlsEl.querySelector("#show-board").addEventListener("change", (event) => {
-    setShowBoard(event.target.checked);
-  });
-  viewControlsEl.querySelector("#show-components").addEventListener("change", (event) => {
-    setShowComponents(event.target.checked);
-  });
-  viewControlsEl.querySelector("#separation").addEventListener("input", (event) => {
-    setSeparation(event.target.value);
-  });
-  viewControlsEl.querySelector("#navigation-sensitivity")?.addEventListener("input", (event) => {
-    setNavigationSensitivity(event.target.value);
-  });
-  searchControlsEl.querySelector("#clear-selection").addEventListener("click", clearSelection);
-  searchControlsEl.querySelector("#isolate-net").addEventListener("click", () => {
-    setNetIsolation(!state.isolateNet);
-  });
-  searchControlsEl.querySelector("#frame-selection").addEventListener("click", frameSelection);
-  searchControlsEl.querySelector("#show-net-layers").addEventListener("click", showNetLayers);
-  const search = searchControlsEl.querySelector("#entity-search");
-  search.addEventListener("input", () => renderSearch(search.value));
-}
-
-function bindPanelTabs() {
-  queryAll(".rail-tab").forEach((button) => button.addEventListener("click", () => {
-    const tab = button.dataset.tab;
-    const closing = state.activeTab === tab && !appEl.classList.contains("panel-collapsed");
-    state.activeTab = tab;
-    appEl.classList.toggle("panel-collapsed", closing);
-    queryAll(".rail-tab").forEach((item) => {
-      item.classList.toggle("active", !closing && item.dataset.tab === tab);
-    });
-    queryAll(".tab-panel").forEach((item) => {
-      item.classList.toggle("active", !closing && item.dataset.panel === tab);
-    });
-  }));
 }
 
 function showNetLayers() {
@@ -4983,41 +4303,13 @@ function showNetLayers() {
   refreshControls();
 }
 
-function renderSearch(query) {
-  const container = searchControlsEl.querySelector("#search-results");
-  const value = query.trim().toLowerCase();
-  if (!value) {
-    container.innerHTML = "";
-    return;
-  }
-  const nets = board.scene.nets.filter((net) => String(net.name).toLowerCase().includes(value)).slice(0, 8);
-  const components = [...board.scene.componentFeatures.values()].filter((item) =>
-    !board.hiddenComponents.has(String(item.designator || ""))
-    && `${item.designator} ${item.value} ${item.footprint}`.toLowerCase().includes(value)).slice(0, 6);
-  container.innerHTML = [
-    ...nets.map((net) => `<button data-net="${net.id}"><b>${escapeHtml(net.name)}</b><span>${escapeHtml(net.netClass || "")}</span></button>`),
-    ...components.map((item) => `<button data-feature="${item.featureId}"><b>${escapeHtml(item.designator)}</b><span>${escapeHtml(item.value)}</span></button>`),
-  ].join("");
-  container.querySelectorAll("[data-net]").forEach((button) => {
-    button.addEventListener("click", () => selectNet(Number(button.dataset.net), true));
-  });
-  container.querySelectorAll("[data-feature]").forEach((button) => {
-    button.addEventListener("click", () => selectFeature(Number(button.dataset.feature), true));
-  });
-}
-
 function selectNet(netId, shouldFrame) {
-  if (shouldFrame) state.selectionAnchor = null;
   state.activeNetId = netId;
   state.selectedFeatureId = 0;
   const net = board.scene.nets.find((item) => Number(item.id) === netId);
-  if (state.workspace === "schematic" && net && schematicRenderer) {
-    schematicScene.activeNetUid = net.uid;
-    schematicRenderer.activeNetUid = net.uid;
-  }
   applyNetProbeVisibility();
   selectionEl.textContent = JSON.stringify(net || {}, null, 2);
-  updateSelectionCard();
+  notifyViewStateChange();
   if (state.isolateNet) applyNetIsolationLayers();
   if (shouldFrame && net?.boundsMm) camera.frame(layerViewBounds(placedBounds(runtimeBounds(net.boundsMm))));
   emitSelectionChange(netSelection(net));
@@ -5029,17 +4321,14 @@ function selectFeature(featureId, shouldFrame = false) {
     feature?.kind === "component"
     && isComponentHidden(componentReferenceFromFeature(feature), board.hiddenComponents)
   ) return;
-  if (shouldFrame) state.selectionAnchor = null;
   state.selectedFeatureId = featureId;
   state.activeNetId = Number(feature?.netId || 0);
-  const reference = componentReferenceFromFeature(feature);
-  if (reference) bomViewer?.setSelectionByReference(reference, { scroll: state.workspace === "bom" });
   const selection = featureSelection(feature);
   // Copper probes its net, a pad's as a trace's; only a part keeps the board.
   if (selection?.kind === "net" || (selection?.kind === "terminal" && state.activeNetId)) applyNetProbeVisibility();
   else applyComponentProbeVisibility();
   selectionEl.textContent = feature ? JSON.stringify(feature, null, 2) : "No object selected";
-  updateSelectionCard();
+  notifyViewStateChange();
   if (state.isolateNet && state.activeNetId) applyNetIsolationLayers();
   if (shouldFrame && feature?.bounds) framePcbFeature(feature);
   emitSelectionChange(selection);
@@ -5048,40 +4337,15 @@ function selectFeature(featureId, shouldFrame = false) {
 function selectComponentReference(reference, shouldFrame = false) {
   if (isComponentHidden(reference, board.hiddenComponents)) return;
   const component = board.scene.componentFeatures.get(reference);
-  bomViewer?.setSelectionByReference(reference, { scroll: state.workspace === "bom" });
   if (!component?.featureId) return;
   applyComponentProbeVisibility();
   selectFeature(Number(component.featureId), false);
-
-  const schematicMatch = findSchematicFeatureByReference(reference);
-  if (schematicMatch) {
-    const { page, feature } = schematicMatch;
-    state.selectedPageId = page.id;
-    state.selectedSchematicFeature = { ...feature, pageId: page.id };
-    if (schematicRenderer) {
-      schematicRenderer.selectedPageId = page.id;
-      schematicRenderer.selectedFeatureId = Number(feature.id || 0);
-    }
-    schematicDomRenderer?.setSelection?.({
-      kind: "component",
-      featureKey: feature.stableKey || "",
-      sheetInstancePath: feature.sheetInstancePath || page.sheetInstancePath || "",
-      sourceId: feature.sourceId || feature.uuid || "",
-      reference,
-      feature,
-      pageId: page.id,
-    });
-    if (shouldFrame && state.workspace === "schematic") {
-      selectSchematicPage(page.id, true);
-      schematicDomRenderer?.frameSelection?.();
-    }
-  }
 
   if (shouldFrame && state.workspace === "pcb") {
     const feature = board.scene.features.get(Number(component.featureId));
     if (feature?.bounds) framePcbFeature(feature, true);
   }
-  updateSelectionCard();
+  notifyViewStateChange();
 }
 
 function componentReferenceFromFeature(feature) {
@@ -5098,8 +4362,7 @@ function componentFeatureGroups(b = board) {
 /**
  * Replace the hidden component set (VAR-18). Ambiguous references (alternate
  * footprints) and unknown references are reported and stay visible; hiding the
- * current selection clears it, and search results drop hidden references so
- * nothing can frame an invisible model.
+ * current selection clears it.
  */
 function applyHiddenComponents(references) {
   // Kept so the plan can be redone once component models are known (see loadComponents).
@@ -5123,8 +4386,6 @@ function applyHiddenComponents(references) {
     board.scene.features.get(state.selectedFeatureId),
   );
   if (isComponentHidden(selectedReference, board.hiddenComponents)) clearSelection();
-  const searchInput = searchControlsEl.querySelector("input");
-  if (searchInput?.value) renderSearch(searchInput.value);
   return plan;
 }
 
@@ -5168,29 +4429,6 @@ function framePcbFeature(feature, forceComponent = false) {
   camera.frame(bounds);
 }
 
-function findSchematicFeatureByReference(reference) {
-  if (!reference || !schematicRenderer?.featuresByPage) return null;
-  const currentPage = schematicScene.byId.get(state.selectedPageId);
-  const orderedPages = [
-    ...(currentPage ? [currentPage] : []),
-    ...(schematicScene.pages || []).filter((page) => page.id !== currentPage?.id),
-  ];
-  const priority = (feature) => {
-    const kind = String(feature.kind || "").toLowerCase();
-    if (kind === "component" || kind === "symbol_body" || kind === "symbol_instance") return 0;
-    if (kind === "symbol_reference") return 1;
-    if (kind.startsWith("pin")) return 2;
-    return 3;
-  };
-  for (const page of orderedPages) {
-    const matches = (schematicRenderer.featuresByPage[page.id] || [])
-      .filter((feature) => String(feature.reference || feature.designator || feature.componentDesignator || "") === reference)
-      .sort((a, b) => priority(a) - priority(b));
-    if (matches.length) return { page, feature: matches[0] };
-  }
-  return null;
-}
-
 /**
  * Drop the inspected object. The highlighted net set is the host's: only
  * `setHighlightedNets` changes it, so an empty click or Esc here reads the
@@ -5199,8 +4437,6 @@ function findSchematicFeatureByReference(reference) {
 function clearSelection() {
   state.activeNetId = 0;
   state.selectedFeatureId = 0;
-  state.selectedSchematicFeature = null;
-  state.selectionAnchor = null;
   const stillEmphasised = anyEmphasis();
   const wasIsolating = state.isolateNet;
   if (!stillEmphasised) {
@@ -5213,358 +4449,12 @@ function clearSelection() {
     if (wasIsolating) applyNetIsolationLayers();
     else refreshControls();
   }
-  schematicScene.activeNetUid = "";
-  if (schematicRenderer) schematicRenderer.activeNetUid = "";
-  schematicDomRenderer?.setSelection(null);
-  schematicDomRenderer?.setHighlightedNet("");
   selectionEl.textContent = "No object selected";
-  bomViewer?.clearSelection?.();
-  updateSelectionCard();
+  notifyViewStateChange();
   emitSelectionChange(null);
 }
 
-function selectionProperties(items) {
-  return `<div class="selection-properties">${items.map(([label, value]) => `
-    <div class="selection-property">
-      <small>${escapeHtml(label)}</small>
-      <strong title="${escapeHtml(String(value))}">${escapeHtml(String(value))}</strong>
-    </div>`).join("")}</div>`;
-}
-
-function selectionHeader(type, title, accent) {
-  return `
-    <div class="selection-card-head">
-      <span class="selection-card-accent" style="background:${accent}"></span>
-      <div class="selection-card-drag-handle" title="Drag to move card">
-        <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor">
-          <circle cx="2" cy="2" r="1"/>
-          <circle cx="6" cy="2" r="1"/>
-          <circle cx="10" cy="2" r="1"/>
-          <circle cx="2" cy="6" r="1"/>
-          <circle cx="6" cy="6" r="1"/>
-          <circle cx="10" cy="6" r="1"/>
-          <circle cx="2" cy="10" r="1"/>
-          <circle cx="6" cy="10" r="1"/>
-          <circle cx="10" cy="10" r="1"/>
-        </svg>
-      </div>
-      <div class="selection-card-title"><small>${escapeHtml(type)}</small><strong>${escapeHtml(title)}</strong></div>
-      <button class="selection-card-close" type="button" aria-label="Clear selection">&times;</button>
-    </div>`;
-}
-
-function netSelectionContent(net) {
-  const details = board.topology.net_details?.[net.uid] || {};
-  const terminals = details.terminals || [];
-  const metrics = net.metrics || {};
-  const traceLength = Number(metrics.traceLengthMm || 0).toFixed(2);
-  const viaCount = metrics.objectCounts?.via || 0;
-  const pinCount = terminals.length;
-
-  const isPower = /^(VCC|VDD|GND|3V3|5V|12V|VIN|POWER)/i.test(net.name);
-  const accentColor = isPower ? "#10b981" : "#8b5cf6";
-  const classBadge = net.netClass || "Default";
-
-  const endpointRows = terminals.length
-    ? terminals.map((terminal) => `
-      <div class="selection-row pin-row-interactive" data-ref="${escapeHtml(terminal.designator)}" data-pin="${escapeHtml(terminal.pin)}">
-        <span class="refdes-col"><strong>${escapeHtml(terminal.designator)}</strong></span>
-        <span class="pin-col">Pin ${escapeHtml(terminal.pin)}</span>
-        <span class="val-col" title="${escapeHtml(terminal.value || "")}">${escapeHtml(terminal.value || "-")}</span>
-      </div>`).join("")
-    : `<div class="selection-empty">No connected pin metadata is available.</div>`;
-
-  return `
-    ${selectionHeader("Net", net.name, accentColor)}
-    <div class="selection-net-dashboard">
-      <div class="net-metric-grid">
-        <div class="metric-card">
-          <small>Length</small>
-          <strong>${traceLength} <span class="unit">mm</span></strong>
-        </div>
-        <div class="metric-card">
-          <small>Vias</small>
-          <strong>${viaCount}</strong>
-        </div>
-        <div class="metric-card">
-          <small>Pins</small>
-          <strong>${pinCount}</strong>
-        </div>
-        <div class="metric-card">
-          <small>Class</small>
-          <strong title="${escapeHtml(classBadge)}">${escapeHtml(classBadge)}</strong>
-        </div>
-      </div>
-      
-      <div class="selection-section">
-        <span class="selection-section-title">Layers</span>
-        <div class="net-layers-badges">
-          ${(metrics.layers || []).length 
-            ? metrics.layers.map(l => `<span class="layer-badge">${escapeHtml(l)}</span>`).join("")
-            : `<span class="layer-badge unknown">None</span>`
-          }
-        </div>
-      </div>
-
-      <div class="selection-section">
-        <span class="selection-section-title">Connected Pins</span>
-        <div class="selection-table compact-scroll" style="max-height: 120px;">
-          ${endpointRows}
-        </div>
-      </div>
-    </div>`;
-}
-
-function componentSelectionContent(component, selectedPin = null) {
-  const topoComp = findTopologyComponent(component.designator);
-  const value = topoComp ? topoComp.value : (component.value || "Not specified");
-  const footprint = topoComp ? topoComp.footprint : (component.footprint || "Not specified");
-  
-  const params = topoComp?.parameters || {};
-  const mfr = params["Manufacturer"] || params["Mfr"] || "";
-  const mpn = params["Manufacturer Part Number"] || params["MPN"] || params["Part Number"] || "";
-  const dnp = params["kicad_dnp"] === "true" || params["DNP"] === "true" || params["kicad_in_bom"] === "false";
-
-  let detailsSection = "";
-  if (mfr || mpn) {
-    detailsSection = `
-      <div class="selection-section">
-        <span class="selection-section-title">Component details</span>
-        <div class="selection-table">
-          <div class="selection-row">
-            <span><strong>Manufacturer</strong></span>
-            <span title="${escapeHtml(mfr)}">${escapeHtml(mfr || "-")}</span>
-          </div>
-          <div class="selection-row">
-            <span><strong>Part Number</strong></span>
-            <span title="${escapeHtml(mpn)}">${escapeHtml(mpn || "-")}</span>
-          </div>
-        </div>
-      </div>`;
-  }
-
-  let pinSection = "";
-  if (selectedPin) {
-    pinSection = `
-      <div class="selection-section">
-        <span class="selection-section-title">Selected Pin</span>
-        <div class="selection-table">
-          <div class="selection-row">
-            <span><strong>Pin</strong></span>
-            <span>Pin ${escapeHtml(selectedPin.pinNumber || selectedPin.pin || "")}</span>
-            <span title="${escapeHtml(selectedPin.pinName || "")}">${escapeHtml(selectedPin.pinName || "No name")}</span>
-          </div>
-          <div class="selection-row">
-            <span><strong>Net</strong></span>
-            <span class="net-ref-interactive" data-net-name="${escapeHtml(selectedPin.netName || "")}">${escapeHtml(selectedPin.netName || "Not connected")}</span>
-          </div>
-        </div>
-      </div>`;
-  }
-
-  return `
-    ${selectionHeader("Component", component.designator || "Unknown", "#3b82f6")}
-    <div class="selection-component-dashboard">
-      ${dnp ? `<div class="dnp-banner" style="background:#b45309;color:#fff;font-size:9px;font-weight:750;text-align:center;padding:3px;margin-bottom:8px;border-radius:2px;text-transform:uppercase;letter-spacing:0.05em;">DNP (Do Not Populate)</div>` : ""}
-      ${selectionProperties([
-        ["Value", value],
-        ["Footprint", footprint.split(":").pop() || footprint],
-      ])}
-      ${detailsSection}
-      ${pinSection}
-    </div>`;
-}
-
-function schematicFeatureSelectionContent(feature, page) {
-  const kind = String(feature.kind || "").toLowerCase();
-  const isPin = kind.startsWith("pin");
-  const isComponent = kind === "component" || kind.includes("symbol");
-  if (isComponent) {
-    return `
-      ${selectionHeader("Component", feature.reference || feature.componentDesignator || "Unknown", "#3b82f6")}
-      ${selectionProperties([
-        ["Value", feature.value || feature.componentValue || "Not specified"],
-        ["Footprint", feature.componentFootprint || feature.footprint || "Not specified"],
-        ["Library", feature.libraryRef || "Not specified"],
-        ["UID", feature.componentUid || feature.uuid || feature.sourceId || "Not resolved"],
-      ])}
-      <div class="selection-section">
-        <span class="selection-section-title">Schematic placement</span>
-        ${selectionProperties([
-          ["Page", page?.name || "Unknown"],
-          ["Sheet", feature.sheetInstancePath || "/"],
-        ])}
-      </div>`;
-  }
-  const pinRows = isPin
-    ? [
-        ["Symbol", feature.reference || feature.designator || "Unknown"],
-        ["Value", feature.value || feature.componentValue || "Not specified"],
-        ["Pin", `${feature.pinNumber || "-"}${feature.pinName ? ` ${feature.pinName}` : ""}`],
-        ["Net", feature.netName || "Not connected"],
-        ["PCB Pad", feature.pcbPadId || "Not resolved"],
-        ["Component UID", feature.componentUid || "Not resolved"],
-      ]
-    : [
-        ["Page", page?.name || "Unknown"],
-        ["Kind", feature.kind.replaceAll("_", " ")],
-        ["Net", feature.netName || "Not connected"],
-      ];
-  return `
-    ${selectionHeader(
-      feature.kind.replaceAll("_", " "),
-      feature.pinName || feature.reference || feature.designator || feature.text || feature.netName || "Schematic object",
-      "#3b82f6",
-    )}
-    ${selectionProperties(pinRows)}
-    <div class="selection-section">
-      <span class="selection-section-title">Source identity</span>
-      <div class="selection-table">
-        <div class="selection-row">
-          <span><strong>${isPin ? "Pin UUID" : "UUID"}</strong></span>
-          <span title="${escapeHtml(feature.uuid || feature.sourceId || "")}">${escapeHtml(feature.uuid || feature.sourceId || "-")}</span>
-          <span title="${escapeHtml(feature.objectId || "")}">${escapeHtml(feature.objectId || "No object ID")}</span>
-        </div>
-        <div class="selection-row">
-          <span><strong>Sheet</strong></span>
-          <span>${escapeHtml(page?.name || "Unknown")}</span>
-          <span title="${escapeHtml(feature.sheetInstancePath || "")}">${escapeHtml(feature.sheetInstancePath || "/")}</span>
-        </div>
-      </div>
-    </div>`;
-}
-
-function updateSelectionCard() {
-  notifyViewStateChange();
-  if (state.workspace === "bom") {
-    selectionCardEl.hidden = true;
-    selectionCardEl.innerHTML = "";
-    return;
-  }
-
-  const feature = board.scene.features.get(state.selectedFeatureId);
-  let component = feature?.kind === "component" ? feature : null;
-  const schematicFeature = state.workspace === "schematic" ? state.selectedSchematicFeature : null;
-  const schematicPage = schematicFeature ? schematicScene.byId.get(schematicFeature.pageId) : null;
-  let net = state.activeNetId
-    ? board.scene.nets.find((item) => Number(item.id) === state.activeNetId)
-    : null;
-
-  // Consolidate schematic selections to Net or Component
-  if (!net && schematicFeature) {
-    if (schematicFeature.netUid) {
-      net = board.scene.nets.find(n => n.uid === schematicFeature.netUid);
-    } else if (schematicFeature.netName) {
-      net = findNetByName(board.scene.nets, schematicFeature.netName);
-    }
-  }
-
-  if (!component && schematicFeature) {
-    const designator = schematicFeature.reference || schematicFeature.componentDesignator || schematicFeature.designator;
-    if (designator) {
-      component = board.scene.componentFeatures.get(designator) || { designator };
-    }
-  }
-
-  if (!component && !net && !schematicFeature) {
-    selectionCardEl.hidden = true;
-    selectionCardEl.innerHTML = "";
-    return;
-  }
-
-  let cardHtml = "";
-  if (net) {
-    cardHtml = netSelectionContent(net);
-  } else if (component) {
-    const selectedPin = schematicFeature?.kind?.startsWith("pin") ? schematicFeature : null;
-    cardHtml = componentSelectionContent(component, selectedPin);
-  } else if (schematicFeature) {
-    cardHtml = schematicFeatureSelectionContent(schematicFeature, schematicPage);
-  }
-
-  selectionCardEl.innerHTML = `
-    ${cardHtml}
-    <div class="selection-card-actions">
-      ${net ? `
-        <button type="button" data-action="isolate" aria-keyshortcuts="I" title="Toggle isolated net view (I)" class="${state.isolateNet ? "active" : ""}">Isolate</button>
-        <button type="button" data-action="net-layers">Layers</button>
-      ` : ""}
-      <button type="button" data-action="frame">Frame selection</button>
-    </div>`;
-
-  // Dynamic clamping to prevent clipping off screen
-  selectionCardEl.hidden = false;
-  const activeCanvas = state.workspace === "schematic" ? schematicCanvas : canvas;
-  const anchor = state.selectionAnchor;
-  
-  const cardWidth = selectionCardEl.offsetWidth || 360;
-  const cardHeight = selectionCardEl.offsetHeight || 330;
-
-  if (anchor) {
-    const maxLeft = Math.max(16, activeCanvas.clientWidth - cardWidth - 24);
-    const maxTop = Math.max(16, activeCanvas.clientHeight - cardHeight - 24);
-    selectionCardEl.style.left = `${clamp(anchor.x + 18, 16, maxLeft)}px`;
-    selectionCardEl.style.top = `${clamp(anchor.y + 18, 16, maxTop)}px`;
-  } else {
-    selectionCardEl.style.left = "20px";
-    selectionCardEl.style.top = "20px";
-  }
-
-  selectionCardEl.querySelector(".selection-card-close").addEventListener("click", clearSelection);
-  selectionCardEl.querySelector("[data-action=frame]").addEventListener("click", frameSelection);
-  
-  if (net) {
-    const isolateBtn = selectionCardEl.querySelector("[data-action=isolate]");
-    if (isolateBtn) {
-      isolateBtn.addEventListener("click", () => {
-        setNetIsolation(!state.isolateNet);
-      });
-    }
-    const layersBtn = selectionCardEl.querySelector("[data-action=net-layers]");
-    if (layersBtn) {
-      layersBtn.addEventListener("click", showNetLayers);
-    }
-    
-    // Bind click events on pin rows for cross-probing
-    selectionCardEl.querySelectorAll(".pin-row-interactive").forEach((row) => {
-      row.addEventListener("click", () => {
-        const ref = row.dataset.ref;
-        const pin = row.dataset.pin;
-        if (!ref) return;
-        
-        const details = board.topology.net_details?.[net.uid] || {};
-        const terminals = details.terminals || [];
-        const terminal = terminals.find(t => t.designator === ref && t.pin === pin);
-        
-        const padFeatureId = findTerminalPadFeatureId(terminal);
-        if (padFeatureId) {
-          selectFeature(padFeatureId, true);
-        } else {
-          selectComponentReference(ref, true);
-        }
-      });
-    });
-  }
-
-  // Cross-probe for Net link inside Component selected pin section
-  const netRef = selectionCardEl.querySelector(".net-ref-interactive");
-  if (netRef) {
-    netRef.addEventListener("click", () => {
-      const netName = netRef.dataset.netName;
-      if (!netName) return;
-      const targetNet = findNetByName(board.scene.nets, netName);
-      if (targetNet) {
-        selectNet(Number(targetNet.id), true);
-      }
-    });
-  }
-}
-
 function frameSelection() {
-  if (state.workspace === "schematic") {
-    frameSchematicSelection();
-    return;
-  }
   const feature = board.scene.features.get(state.selectedFeatureId);
   if (feature?.bounds) {
     framePcbFeature(feature);
@@ -5724,139 +4614,30 @@ function bindInteractions() {
     }
   }, { passive: false });
   window.addEventListener("keydown", handleKey);
-  makeCardMovable();
-}
-
-function makeCardMovable() {
-  let isDragging = false;
-  let startX, startY;
-  let cardX = 0, cardY = 0;
-
-  selectionCardEl.addEventListener("pointerdown", (event) => {
-    const head = event.target.closest(".selection-card-head");
-    if (!head || event.target.closest(".selection-card-close")) return;
-
-    isDragging = true;
-    selectionCardEl.classList.add("dragging");
-    
-    const rect = selectionCardEl.getBoundingClientRect();
-    cardX = rect.left;
-    cardY = rect.top;
-    
-    startX = event.clientX;
-    startY = event.clientY;
-    
-    selectionCardEl.setPointerCapture(event.pointerId);
-    event.stopPropagation();
-  });
-
-  selectionCardEl.addEventListener("pointermove", (event) => {
-    if (!isDragging) return;
-    const dx = event.clientX - startX;
-    const dy = event.clientY - startY;
-    
-    const activeCanvas = state.workspace === "schematic" ? schematicCanvas : canvas;
-    const cardWidth = selectionCardEl.offsetWidth || 360;
-    const cardHeight = selectionCardEl.offsetHeight || 330;
-    
-    const maxLeft = Math.max(16, activeCanvas.clientWidth - cardWidth - 24);
-    const maxTop = Math.max(16, activeCanvas.clientHeight - cardHeight - 24);
-    
-    const newLeft = clamp(cardX + dx, 16, maxLeft);
-    const newTop = clamp(cardY + dy, 16, maxTop);
-    
-    selectionCardEl.style.left = `${newLeft}px`;
-    selectionCardEl.style.top = `${newTop}px`;
-    
-    state.selectionAnchor = {
-      x: newLeft - 18,
-      y: newTop - 18
-    };
-    event.stopPropagation();
-  });
-
-  selectionCardEl.addEventListener("pointerup", (event) => {
-    if (!isDragging) return;
-    isDragging = false;
-    selectionCardEl.classList.remove("dragging");
-    selectionCardEl.releasePointerCapture(event.pointerId);
-    event.stopPropagation();
-  });
-}
-
-function bindWorkspaceTabs() {
-  queryAll("[data-workspace]").forEach((button) => {
-    button.addEventListener("click", () => switchWorkspace(button.dataset.workspace));
-  });
 }
 
 function switchWorkspace(workspace) {
-  if (workspace === "schematic" && !schematicRenderer) return;
-  if (workspace === "bom" && !bomViewer) return;
   state.workspace = workspace;
   
-  appEl.classList.remove("workspace-pcb", "workspace-schematic", "workspace-bom", "workspace-stackup");
+  appEl.classList.remove("workspace-pcb", "workspace-stackup");
   appEl.classList.add(`workspace-${workspace}`);
-  
-  if (workspace === "schematic" && (state.activeTab === "view" || state.activeTab === "inspect" || state.activeTab === "stats")) {
-    openTab("layers");
-  } else if (workspace === "bom" || workspace === "stackup") {
-    openTab("layers");
-  }
 
-  const layersTabBtn = query('.rail-tab[data-tab="layers"]');
-  if (layersTabBtn) {
-    if (workspace === "schematic") {
-      layersTabBtn.textContent = "Pages";
-      layersTabBtn.title = "Schematic pages";
-    } else if (workspace === "bom") {
-      layersTabBtn.textContent = "Summary";
-      layersTabBtn.title = "BoM summary";
-    } else {
-      layersTabBtn.textContent = "Layers";
-      layersTabBtn.title = "Layers and compare";
-    }
-  }
-
-  const schematic = workspace === "schematic";
-  const bom = workspace === "bom";
   const stackup = workspace === "stackup";
   
-  canvas.hidden = schematic || bom || stackup;
-  if (schematicCanvas) schematicCanvas.hidden = !schematic;
-  if (schematicDomLayer) schematicDomLayer.hidden = !schematic || !schematicDomRenderer;
-  if (schematicFlowOverlay) schematicFlowOverlay.hidden = !schematic;
-  if (bomViewEl) bomViewEl.hidden = !bom;
+  canvas.hidden = stackup;
   if (stackupWorkspaceViewEl) {
     stackupWorkspaceViewEl.hidden = !stackup;
   }
-  gizmo.hidden = schematic || bom || stackup;
-  if (navGizmoEl) navGizmoEl.hidden = schematic || bom || stackup;
-  labelsEl.hidden = schematic || bom || stackup;
-  if (schematicLabelsEl) schematicLabelsEl.hidden = !schematic;
+  gizmo.hidden = stackup;
+  if (navGizmoEl) navGizmoEl.hidden = stackup;
+  labelsEl.hidden = stackup;
   
-  queryAll("[data-workspace]").forEach((button) => {
-    button.classList.toggle("active", button.dataset.workspace === workspace);
-  });
-  
-  statusEl.textContent = bom
-    ? "Semantic BoM active"
-    : schematic
-      ? schematicDomRenderer ? "SVG DOM + WebGPU schematic world active" : "WebGPU schematic world active"
-      : stackup
-        ? "Layer Stackup active"
-        : "WebGPU semantic glTF active";
-        
-  if (schematic && !schematicScene.fitted) {
-    schematicRenderer.resize();
-    schematicRenderer.frameWorld();
-    schematicScene.fitted = true;
-  }
-  if (!schematic && !bom && !stackup) {
+  statusEl.textContent = stackup ? "Layer Stackup active" : "WebGPU semantic glTF active";
+
+  if (!stackup) {
     board.renderer?.resize();
     if (state.mode === "layer") {
       activatePcbLayerMode();
-    } else {
     }
   }
   
@@ -5875,49 +4656,8 @@ function switchWorkspace(workspace) {
     }
   }
   
-  renderControls();
-  updateSelectionCard();
-}
-
-function bindSchematicInteractions() {
-  schematicCanvas.addEventListener("pointerdown", (event) => {
-    if (schematicDomRenderer?.worldActive || schematicDomRenderer?.active) return;
-    state.schematicDragging = true;
-    state.schematicLastX = event.clientX;
-    state.schematicLastY = event.clientY;
-    state.schematicStartX = event.clientX;
-    state.schematicStartY = event.clientY;
-    schematicCanvas.setPointerCapture(event.pointerId);
-  });
-  schematicCanvas.addEventListener("pointermove", (event) => {
-    if (schematicDomRenderer?.worldActive || schematicDomRenderer?.active) return;
-    if (!state.schematicDragging || !schematicRenderer) return;
-    const dx = event.clientX - state.schematicLastX;
-    const dy = event.clientY - state.schematicLastY;
-    state.schematicLastX = event.clientX;
-    state.schematicLastY = event.clientY;
-    schematicRenderer.pan(dx, dy);
-  });
-  schematicCanvas.addEventListener("pointerup", async (event) => {
-    if (schematicDomRenderer?.worldActive || schematicDomRenderer?.active) return;
-    state.schematicDragging = false;
-    schematicCanvas.releasePointerCapture(event.pointerId);
-    if (Math.hypot(event.clientX - state.schematicStartX, event.clientY - state.schematicStartY) < 3) {
-      const hit = await schematicRenderer.pickFeature(event.clientX, event.clientY);
-      if (hit) selectSchematicFeature(hit);
-      else clearSchematicSelection();
-    }
-  });
-  schematicCanvas.addEventListener("dblclick", (event) => {
-    if (schematicDomRenderer?.worldActive || schematicDomRenderer?.active) return;
-    const page = schematicRenderer.hitPage(event.clientX, event.clientY);
-    if (page) selectSchematicPage(page.id, true);
-  });
-  schematicCanvas.addEventListener("wheel", (event) => {
-    if (schematicDomRenderer?.worldActive || schematicDomRenderer?.active) return;
-    event.preventDefault();
-    schematicRenderer.zoom(event.deltaY, event.clientX, event.clientY);
-  }, { passive: false });
+  if (stackup) notifyViewStateChange();
+  else refreshControls();
 }
 
 /**
@@ -5960,11 +4700,6 @@ let pickSequence = 0;
 async function pickAt(event) {
   if (!pickReady()) return;
   const sequence = ++pickSequence;
-  const rect = canvas.getBoundingClientRect();
-  state.selectionAnchor = {
-    x: event.clientX - rect.left,
-    y: event.clientY - rect.top,
-  };
   const hit = await pickHitAtEvent(event);
   if (sequence !== pickSequence) return;
   if (system) {
@@ -6097,64 +4832,11 @@ function handleKey(event) {
   }
   if (hasCommandModifier(event)) return;
   const key = event.key.toLowerCase();
-  if (state.workspace === "schematic") {
-    if (key === "/") {
-      event.preventDefault();
-      openTab("search");
-      searchControlsEl.querySelector("#entity-search")?.focus();
-    } else if (key === "escape") {
-      if (schematicScene.activeNetUid) {
-        schematicScene.activeNetUid = "";
-        state.activeNetId = 0;
-        schematicRenderer.activeNetUid = "";
-        schematicDomRenderer?.setHighlightedNet("");
-        updateSelectionCard();
-      } else clearSchematicSelection();
-    }
-    else if (key === "~" || event.key === "~") {
-      event.preventDefault();
-      const netUid = state.selectedSchematicFeature?.netUid;
-      if (netUid) {
-        if (schematicScene.activeNetUid === netUid) {
-          schematicScene.activeNetUid = "";
-          state.activeNetId = 0;
-          schematicRenderer.activeNetUid = "";
-          schematicDomRenderer?.setHighlightedNet("");
-        } else highlightSchematicNetByUid(netUid, state.selectedSchematicFeature);
-      }
-    }
-    else if (key === "home") {
-      schematicRenderer?.frameWorld();
-    }
-    else if (key === "[") navigateSchematic("previous");
-    else if (key === "]") navigateSchematic("next");
-    else if (key === "n") {
-      event.preventDefault();
-      const result = schematicRenderer?.cycleNetIntrasheetLink(event.shiftKey ? -1 : 1);
-      if (result?.pageId) {
-        state.selectedPageId = result.pageId;
-        schematicRenderer.selectedPageId = result.pageId;
-        updateSchematicLabels();
-      }
-    }
-    else if (event.altKey && key === "arrowup") navigateSchematic("parent");
-    else if (event.key.startsWith("Arrow")) {
-      event.preventDefault();
-      const dx = event.key === "ArrowRight" ? 32 : event.key === "ArrowLeft" ? -32 : 0;
-      const dy = event.key === "ArrowDown" ? 32 : event.key === "ArrowUp" ? -32 : 0;
-      schematicRenderer?.pan(dx, dy);
-    }
-    return;
-  }
   if (system && handleSystemKey(event, key)) {
     event.preventDefault();
     return;
   }
-  if (key === "/") {
-    event.preventDefault();
-    openTab("search");
-    searchControlsEl.querySelector("#entity-search").focus();
-  } else if (key === "escape") clearSelection();
+  if (key === "escape") clearSelection();
   else if (key === "i" && state.workspace === "pcb" && anyEmphasis()) {
     event.preventDefault();
     setNetIsolation(!state.isolateNet);
@@ -6182,17 +4864,6 @@ function handleKey(event) {
     camera.pan(dx, dy, canvas.clientHeight, state.mode === "layer");
     showPivotMarker();
   }
-}
-
-function openTab(tab) {
-  state.activeTab = tab;
-  appEl.classList.remove("panel-collapsed");
-  queryAll(".rail-tab").forEach((item) => {
-    item.classList.toggle("active", item.dataset.tab === tab);
-  });
-  queryAll(".tab-panel").forEach((item) => {
-    item.classList.toggle("active", item.dataset.panel === tab);
-  });
 }
 
 let lastGizmoAzimuth = NaN;
@@ -6511,28 +5182,6 @@ function updateLayerLabels() {
     }).join("");
 }
 
-function updateSchematicLabels() {
-  if (state.workspace !== "schematic" || !schematicRenderer) {
-    schematicLabelsEl.innerHTML = "";
-    return;
-  }
-  schematicLabelsEl.innerHTML = schematicScene.visiblePages
-    .filter((page) => schematicRenderer.pagePixelWidth(page) > 120)
-    .map((page) => {
-      const [left, top] = schematicRenderer.worldToScreen(
-        page.worldX + 8 * schematicRenderer.scale,
-        page.worldY - 6 * schematicRenderer.scale,
-      );
-      const selected = page.id === state.selectedPageId;
-      const containsNet = schematicScene.activeNetUid && page.netUids.includes(schematicScene.activeNetUid);
-      const accent = containsNet ? "#18ef52" : selected ? "#3b82f6" : "#4b8de8";
-      return `<div class="schematic-page-label" style="left:${left}px;top:${top}px;border-left-color:${accent}">
-        <strong>${escapeHtml(page.name)}</strong>
-        <small>Page ${page.sheetNumber} &middot; ${page.featureCount.toLocaleString()} features</small>
-      </div>`;
-    }).join("");
-}
-
 function projectPoint(point, matrix, width, height) {
   const x = point[0];
   const y = point[1];
@@ -6582,71 +5231,7 @@ function updateDiagnostics(now) {
   state.frames = 0;
   state.fpsAt = now;
   updateSceneStats();
-  if (state.workspace === "bom") {
-    const counts = bomViewer?.payload?.counts || {};
-    const rows = [
-      ["Renderer", "BoM DOM table"],
-      ["Schema", bomViewer?.payload?.schema || "-"],
-      ["Grouped rows", counts.rows || 0],
-      ["Components", counts.components || 0],
-      ["DNP components", counts.dnpComponents || 0],
-      ["Extra columns", bomViewer?.payload?.extraColumns?.length || 0],
-      ["Frame interval", `${state.frameIntervalMs.toFixed(2)} ms avg / ${state.frameIntervalP95Ms.toFixed(2)} p95`],
-      ["CPU frame", `${state.frameCpuMs.toFixed(2)} ms avg / ${state.frameCpuP95Ms.toFixed(2)} p95`],
-      ["FPS", state.fps.toFixed(1)],
-    ];
-    diagnosticsEl.innerHTML = rows.map(([key, value]) => `<dt>${key}</dt><dd>${value}</dd>`).join("");
-    return;
-  }
-  const schematicStats = state.workspace === "schematic" && schematicRenderer ? schematicRenderer.stats() : null;
-  const domStats = state.workspace === "schematic" && schematicDomRenderer ? schematicDomRenderer.stats() : null;
-  const rows = state.workspace === "schematic" && schematicRenderer
-    ? schematicDomRenderer?.active
-      ? [
-      ["Renderer", "SVG DOM schematic detail"],
-      ["Pages", schematicScene.pages.length],
-      ["Mounted pages", domStats.mountedPages],
-      ["Active page", domStats.activePage],
-      ["DOM nodes", domStats.domNodes.toLocaleString()],
-      ["Indexed features", domStats.indexedFeatures.toLocaleString()],
-      ["Indexed nets", domStats.indexedNets.toLocaleString()],
-      ["SVG cache", `${domStats.cachedSvgPages} pages / ${(domStats.cachedSvgBytes / 1048576).toFixed(1)} MB`],
-      ["Selection", `${domStats.selectionMs.toFixed(1)} ms`],
-      ["Active net", board.scene.nets.find((net) => net.uid === schematicScene.activeNetUid)?.name || "-"],
-      ["Tracking links", `${schematicStats.netFlowSegments} total / ${schematicStats.netFlowIntrasheetSegments} local`],
-      ["Tracking verts", schematicStats.netFlowVertices.toLocaleString()],
-      ["Mount", `${domStats.mountMs.toFixed(1)} ms`],
-      ["Highlight", `${domStats.highlightMs.toFixed(1)} ms`],
-      ["Fallback", domStats.fallbackReason || "-"],
-      ["Frame interval", `${state.frameIntervalMs.toFixed(2)} ms avg / ${state.frameIntervalP95Ms.toFixed(2)} p95`],
-      ["CPU frame", `${state.frameCpuMs.toFixed(2)} ms avg / ${state.frameCpuP95Ms.toFixed(2)} p95`],
-      ["FPS", state.fps.toFixed(1)],
-    ]
-      : [
-      ["Renderer", schematicDomRenderer ? "SVG DOM + WebGPU world" : "WebGPU schematic world"],
-      ["Pages", schematicScene.pages.length],
-      ["Visible pages", schematicScene.visiblePages.length],
-      ["DOM pages", domStats ? domStats.mountedPages : 0],
-      ["DOM nodes", domStats ? domStats.domNodes.toLocaleString() : "0"],
-      ["Indexed SVG features", domStats ? domStats.indexedFeatures.toLocaleString() : "0"],
-      ["SVG cache", domStats ? `${domStats.cachedSvgPages} pages / ${(domStats.cachedSvgBytes / 1048576).toFixed(1)} MB` : "0 pages"],
-      ["JS heap", domStats?.heapMb ? `${domStats.heapMb.toFixed(1)} MB` : "-"],
-      ["Hierarchy links", schematicScene.manifest.edges?.length || 0],
-      ["Selected page", schematicScene.byId.get(state.selectedPageId)?.name || "-"],
-      ["Active net", board.scene.nets.find((net) => net.uid === schematicScene.activeNetUid)?.name || "-"],
-      ["Tracking links", `${schematicStats.netFlowSegments} total / ${schematicStats.netFlowIntrasheetSegments} local`],
-      ["Downloaded", `${(schematicRenderer.downloadedBytes / 1048576).toFixed(1)} MB`],
-      ["Resident vectors", `${(schematicStats.residentVectorBytes / 1048576).toFixed(1)} MB`],
-      ["Vector pages", `${schematicStats.vectorChunks} loaded / ${schematicStats.vectorLoads} loading`],
-      ["Vector draw", `${schematicStats.vectorVertices.toLocaleString()} verts / ${schematicStats.vectorDrawChunks} chunks`],
-      ["Native detail", `${schematicStats.nativeDetailPages} pages @ ${schematicStats.nativePxPerMm} / ${schematicStats.nativeThresholdPxPerMm} px/mm`],
-      ["Vector failures", schematicStats.failedVectorChunks],
-      ["Truncated", schematicStats.truncatedVectors],
-      ["Frame interval", `${state.frameIntervalMs.toFixed(2)} ms avg / ${state.frameIntervalP95Ms.toFixed(2)} p95`],
-      ["CPU frame", `${state.frameCpuMs.toFixed(2)} ms avg / ${state.frameCpuP95Ms.toFixed(2)} p95`],
-      ["FPS", state.fps.toFixed(1)],
-    ]
-    : [
+  const rows = [
     ["Renderer", "WebGPU semantic glTF"],
     ["Mode", state.mode === "3d" ? "3D" : "Layer Compare"],
     ["Visible layers", state.mode === "3d" ? board.visible3dLayers.size : board.compareLayers.size],
