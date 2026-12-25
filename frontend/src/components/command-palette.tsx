@@ -37,6 +37,7 @@ import {
 } from "@/lib/command-registry";
 import { canOpenLibraryManager, canOpenSupply } from "@/lib/roles";
 import { shortcutKeys } from "@/lib/shortcuts";
+import { useWindowedRows } from "@/lib/use-windowed-rows";
 import { cn } from "@/lib/utils";
 import { componentWorkspacePath } from "@/lib/workspace-paths";
 import type { User } from "@/types/auth";
@@ -256,11 +257,36 @@ export function CommandPalette({ open, onOpenChange, user, onShowShortcuts, onLo
   // during render, not after a commit that showed the wrong row.
   const activeIndex = rawActiveIndex < results.length ? rawActiveIndex : 0;
 
-  useEffect(() => {
-    listRef.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: "nearest" });
-  }, [activeIndex, results]);
-
   const rows = useMemo(() => withGroupHeadings(results), [results]);
+
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list || results.length === 0) return;
+    const active = list.querySelector('[data-active="true"]');
+    if (active) {
+      active.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    // The highlight moved to a row outside the window: jump near it so `useWindowedRows` mounts it,
+    // then refine alignment with `scrollIntoView` (same pattern as DifferencesPane).
+    list.scrollTop = Math.max(0, (activeIndex / results.length) * list.scrollHeight - list.clientHeight / 2);
+    list.dispatchEvent(new Event("scroll"));
+    let secondFrame = 0;
+    const firstFrame = requestAnimationFrame(() => {
+      const mounted = list.querySelector('[data-active="true"]');
+      if (mounted) {
+        mounted.scrollIntoView({ block: "nearest" });
+        return;
+      }
+      secondFrame = requestAnimationFrame(() => {
+        list.querySelector('[data-active="true"]')?.scrollIntoView({ block: "nearest" });
+      });
+    });
+    return () => {
+      cancelAnimationFrame(firstFrame);
+      if (secondFrame) cancelAnimationFrame(secondFrame);
+    };
+  }, [activeIndex, results]);
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key === "ArrowDown" || (event.key === "n" && event.ctrlKey)) {
@@ -314,52 +340,76 @@ export function CommandPalette({ open, onOpenChange, user, onShowShortcuts, onLo
             <p className="px-3 py-6 text-center text-sm text-muted-foreground">
               {searchingComponents ? "Searching…" : `No matches for \u201C${query}\u201D`}
             </p>
-          ) : null}
-          {rows.map(({ command, heading }, index) => {
-            const Icon = command.icon;
-            const isActive = index === activeIndex;
-            return (
-              <div key={command.id}>
-                {heading ? (
-                  <p className="px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                    {heading}
-                  </p>
-                ) : null}
-                {/* The second action is its own button beside the row, so clicking it runs it rather than the row. */}
-                <div
-                  className={cn("flex items-center", isActive ? "bg-muted text-foreground" : "text-muted-foreground")}
-                  onMouseMove={() => setActiveIndex(index)}
-                >
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={isActive}
-                    data-active={isActive ? "true" : undefined}
-                    onClick={() => command.run()}
-                    className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-sm"
-                  >
-                    {Icon ? <Icon className="h-4 w-4 shrink-0" /> : null}
-                    <span className="min-w-0 flex-1 truncate text-foreground">{command.label}</span>
-                    {command.detail ? (
-                      <span className="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground">{command.detail}</span>
-                    ) : null}
-                  </button>
-                  {isActive && command.alt ? (
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      onClick={() => command.alt?.run()}
-                      className="shrink-0 px-2 py-1.5 text-xs text-muted-foreground hover:text-foreground"
-                    >
-                      {shortcutKeys("mod+enter").join(" ")} {command.alt.label}
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-            );
-          })}
+          ) : (
+            <PaletteRows rows={rows} activeIndex={activeIndex} onActivate={setActiveIndex} />
+          )}
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function PaletteRows({
+  rows,
+  activeIndex,
+  onActivate,
+}: {
+  rows: ReturnType<typeof withGroupHeadings>;
+  activeIndex: number;
+  onActivate: (index: number) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const shown = useWindowedRows(rows.length, ref);
+  return (
+    <div ref={ref}>
+      {shown.before > 0 ? <div aria-hidden="true" style={{ height: shown.before }} /> : null}
+      {rows.slice(shown.start, shown.end).map(({ command, heading }, offset) => {
+        const index = shown.start + offset;
+        const Icon = command.icon;
+        const isActive = index === activeIndex;
+        return (
+          <div key={command.id} data-row>
+            {heading ? (
+              <p className="px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                {heading}
+              </p>
+            ) : null}
+            {/* The second action is its own button beside the row, so clicking it runs it rather than the row. */}
+            <div
+              className={cn("flex items-center", isActive ? "bg-muted text-foreground" : "text-muted-foreground")}
+              onMouseMove={() => onActivate(index)}
+            >
+              <button
+                type="button"
+                role="option"
+                aria-selected={isActive}
+                aria-setsize={rows.length}
+                aria-posinset={index + 1}
+                data-active={isActive ? "true" : undefined}
+                onClick={() => command.run()}
+                className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-sm"
+              >
+                {Icon ? <Icon className="h-4 w-4 shrink-0" /> : null}
+                <span className="min-w-0 flex-1 truncate text-foreground">{command.label}</span>
+                {command.detail ? (
+                  <span className="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground">{command.detail}</span>
+                ) : null}
+              </button>
+              {isActive && command.alt ? (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={() => command.alt?.run()}
+                  className="shrink-0 px-2 py-1.5 text-xs text-muted-foreground hover:text-foreground"
+                >
+                  {shortcutKeys("mod+enter").join(" ")} {command.alt.label}
+                </button>
+              ) : null}
+            </div>
+          </div>
+        );
+      })}
+      {shown.after > 0 ? <div aria-hidden="true" style={{ height: shown.after }} /> : null}
+    </div>
   );
 }

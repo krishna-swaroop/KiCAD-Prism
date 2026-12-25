@@ -200,7 +200,7 @@ export async function attachAnalyticPack({
   lap("features");
   if (local && local !== pack) local.free();
   // `cacheWrites` settles once the cache holds this board (the workers' writes included).
-  return { cacheWrites, pack, analytic, unmatched, lowerMs, timings, zOffset, operations: operationCount(pack.header), overlay: null, netIds, featuresBySource, barrelOperations, lowered };
+  return { cacheWrites, pack, analytic, unmatched, lowerMs, timings, zOffset, operations: operationCount(pack.header), overlay: null, netIds, featuresBySource, barrelOperations, barrelWords: barrels.words, lowered };
 }
 
 /**

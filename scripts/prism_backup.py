@@ -746,6 +746,7 @@ def create(args: argparse.Namespace) -> int:
         stopped = services
 
     partial = output.with_name(output.name + ".partial")
+    restart_failed = False
     with staging_directory(output.parent, "backup") as staging_name:
         staging = Path(staging_name)
         # Only the dump and the payload directories need the pause. Hashing
@@ -767,7 +768,12 @@ def create(args: argparse.Namespace) -> int:
             if stopped:
                 tui.write()
                 tui.note("Restarting the application")
-                run(compose + ["start", *stopped], root)
+                if run(compose + ["start", *stopped], root).returncode != 0:
+                    restart_failed = True
+                    tui.fail(
+                        "Could not restart the application services.",
+                        "Inspect the service logs and start them by hand.",
+                    )
                 tui.write()
 
         if versions:
@@ -830,6 +836,13 @@ def create(args: argparse.Namespace) -> int:
     tui.info("and private keys.")
     tui.write()
     tui.hint(f"Check it now:  python3 scripts/prism_backup.py verify {output.name}")
+    if restart_failed:
+        tui.write()
+        tui.fail("Backup written, but the application did not restart.")
+        tui.info("The archive is complete. Inspect the service logs, then start")
+        tui.info("the application again:")
+        tui.hint(f"{' '.join(compose)} start {' '.join(stopped)}")
+        return 1
     return 0
 
 
@@ -983,10 +996,17 @@ def restore(args: argparse.Namespace) -> int:
         tui.hint(note)
     tui.write()
 
-    # Start PostgreSQL before reading the ledgers. Asking a stopped server and
-    # then treating the silence as agreement disabled this check in the one
-    # case that most needs it: restoring onto a fresh host.
-    run(compose + ["up", "-d", "postgres"], root)
+    # Start PostgreSQL and wait until its healthcheck reports ready before
+    # reading the ledgers. Asking a stopped or still-booting server and then
+    # treating the silence as agreement disabled this check in the one case
+    # that most needs it: restoring onto a fresh host.
+    if run(compose + ["up", "-d", "--wait", "postgres"], root).returncode != 0:
+        tui.fail(
+            "Could not start PostgreSQL or it did not become healthy.",
+            "Nothing was changed.",
+        )
+        tui.info("Inspect the PostgreSQL container logs, then retry the restore.")
+        return 1
     current = schema_versions(compose, root, env)
     problems = compare_versions(manifest, current)
     if problems:

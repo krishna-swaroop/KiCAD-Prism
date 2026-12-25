@@ -36,6 +36,14 @@ def backup_existing(root: Path, paths: list[str]) -> Path | None:
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
     destination = root / f"generated.bak.{stamp}"
+    suffix = 1
+    while True:
+        try:
+            destination.mkdir(parents=True, exist_ok=False)
+            break
+        except FileExistsError:
+            destination = root / f"generated.bak.{stamp}-{suffix}"
+            suffix += 1
     for source in existing:
         relative = source.relative_to(root)
         target = destination / relative
