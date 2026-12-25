@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import {
     Dialog,
     DialogContent,
@@ -21,7 +21,8 @@ import {
     TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { Settings, RefreshCw, Check, AlertCircle, FileSearch } from "lucide-react";
-import { fetchApi, fetchJson } from "@/lib/api";
+import { toast } from "sonner";
+import { fetchApi, fetchJson, readApiError } from "@/lib/api";
 import { DesignDataSection } from "@/components/design-data-section";
 
 interface PathConfig {
@@ -99,17 +100,39 @@ export function PathConfigDialog({ projectId, open, onOpenChange }: PathConfigDi
     const [workflowsError, setWorkflowsError] = useState<string | null>(null);
     const [resolvedPaths, setResolvedPaths] = useState<Record<string, string | null>>({});
     const [source, setSource] = useState<string>("auto-detected");
+    const [loaded, setLoaded] = useState(false);
+    const [loadError, setLoadError] = useState<string | null>(null);
+    const [saveError, setSaveError] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
     const [detecting, setDetecting] = useState(false);
+    const fetchControllerRef = useRef<AbortController | null>(null);
 
     const formatWorkflows = useCallback(
         (workflows?: unknown[]) => JSON.stringify(Array.isArray(workflows) ? workflows : [], null, 2),
         []
     );
 
-    const fetchConfig = useCallback(async (signal?: AbortSignal) => {
+    const fetchConfig = useCallback(async () => {
+        fetchControllerRef.current?.abort();
+        const controller = new AbortController();
+        fetchControllerRef.current = controller;
+        const { signal } = controller;
+
+        setLoaded(false);
+        setLoadError(null);
+        setSaveError(null);
+        setConfig({});
+        setOriginalConfig({});
+        setResolvedPaths({});
+        setSource("auto-detected");
+        setWorkflowsText("[]");
+        setWorkflowsError(null);
+
         try {
             const data = await fetchJson<PathConfigResponse>(`/api/projects/${projectId}/config`, { signal });
+            if (signal.aborted) {
+                return;
+            }
             const nextConfig = data.config || {};
             setConfig(nextConfig);
             setOriginalConfig(nextConfig);
@@ -117,16 +140,29 @@ export function PathConfigDialog({ projectId, open, onOpenChange }: PathConfigDi
             setSource(data.source || "auto-detected");
             setWorkflowsText(formatWorkflows(nextConfig.workflows));
             setWorkflowsError(null);
+            setLoaded(true);
         } catch (err) {
-            if (err instanceof DOMException && err.name === "AbortError") {
+            if (signal.aborted || (err instanceof DOMException && err.name === "AbortError")) {
                 return;
             }
-            console.error("Failed to fetch config:", err);
+            const message = err instanceof Error && err.message
+                ? err.message
+                : "Failed to load project settings.";
+            setLoadError(message);
+            toast.error(message);
+        } finally {
+            if (fetchControllerRef.current === controller) {
+                fetchControllerRef.current = null;
+            }
         }
     }, [formatWorkflows, projectId]);
 
     const detectPaths = async () => {
+        if (!loaded) {
+            return;
+        }
         setDetecting(true);
+        setSaveError(null);
         try {
             const data = await fetchJson<{ detected?: Partial<PathConfig> }>(`/api/projects/${projectId}/detect-paths`, {
                 method: "POST",
@@ -134,14 +170,18 @@ export function PathConfigDialog({ projectId, open, onOpenChange }: PathConfigDi
             setConfig((prev) => ({ ...prev, ...(data.detected || {}) }));
             setSource("auto-detected (preview)");
         } catch (err) {
-            console.error("Failed to detect paths:", err);
+            const message = err instanceof Error && err.message
+                ? err.message
+                : "Failed to detect project paths.";
+            setSaveError(message);
+            toast.error(message);
         } finally {
             setDetecting(false);
         }
     };
 
     const saveConfig = async () => {
-        if (workflowsError) {
+        if (!loaded || workflowsError) {
             return;
         }
 
@@ -159,6 +199,7 @@ export function PathConfigDialog({ projectId, open, onOpenChange }: PathConfigDi
         }
 
         setSaving(true);
+        setSaveError(null);
         try {
             const shouldSaveName =
                 config.project_name !== originalConfig.project_name && Boolean(config.project_name?.trim());
@@ -170,52 +211,84 @@ export function PathConfigDialog({ projectId, open, onOpenChange }: PathConfigDi
             };
             delete configPayload.project_name;
 
-            const [configResponse, nameResponse] = await Promise.all([
-                fetchApi(`/api/projects/${projectId}/config`, {
-                    method: "PUT",
-                    body: JSON.stringify(configPayload),
-                }),
-                shouldSaveName
-                    ? fetchApi(`/api/projects/${projectId}/name`, {
-                        method: "PUT",
-                        body: JSON.stringify({ display_name: config.project_name?.trim() }),
-                    })
-                    : Promise.resolve({ ok: true })
-            ]);
-            
-            if (configResponse.ok) {
-                const data = (await configResponse.json()) as PathConfigResponse;
-                const normalizedDescription =
-                    config.description?.trim() ? config.description.trim() : data.config?.description;
-                const nextConfig = {
-                    ...config,
-                    project_name: shouldSaveName && nameResponse.ok ? normalizedName : config.project_name,
-                    description: normalizedDescription,
-                    workflows: parsedWorkflows,
-                };
-                const nextOriginalConfig = {
-                    ...nextConfig,
-                    project_name: shouldSaveName && nameResponse.ok ? normalizedName : originalConfig.project_name,
-                };
+            const configResponse = await fetchApi(`/api/projects/${projectId}/config`, {
+                method: "PUT",
+                body: JSON.stringify(configPayload),
+            });
+            if (!configResponse.ok) {
+                const message = await readApiError(configResponse, "Failed to save project configuration.");
+                setSaveError(message);
+                toast.error(message);
+                return;
+            }
 
-                setConfig(nextConfig);
-                setOriginalConfig(nextOriginalConfig);
-                setResolvedPaths(data.resolved || {});
-                setSource("explicit");
+            const data = (await configResponse.json()) as PathConfigResponse;
+            const normalizedDescription =
+                config.description?.trim() ? config.description.trim() : data.config?.description;
+
+            let nameSaved = !shouldSaveName;
+            let nameErrorMessage: string | null = null;
+            if (shouldSaveName) {
+                try {
+                    const nameResponse = await fetchApi(`/api/projects/${projectId}/name`, {
+                        method: "PUT",
+                        body: JSON.stringify({ display_name: normalizedName }),
+                    });
+                    if (nameResponse.ok) {
+                        nameSaved = true;
+                    } else {
+                        nameErrorMessage = await readApiError(nameResponse, "Failed to update project name.");
+                    }
+                } catch (nameErr) {
+                    nameErrorMessage = nameErr instanceof Error && nameErr.message
+                        ? nameErr.message
+                        : "Failed to update project name.";
+                }
+            }
+
+            const nextConfig = {
+                ...config,
+                project_name: shouldSaveName && nameSaved ? normalizedName : config.project_name,
+                description: normalizedDescription,
+                workflows: parsedWorkflows,
+            };
+            const nextOriginalConfig = {
+                ...nextConfig,
+                project_name: shouldSaveName && nameSaved ? normalizedName : originalConfig.project_name,
+            };
+
+            setConfig(nextConfig);
+            setOriginalConfig(nextOriginalConfig);
+            setResolvedPaths(data.resolved || {});
+            setSource("explicit");
+
+            if (nameErrorMessage) {
+                const partialMessage = `Configuration saved, but updating the project name failed: ${nameErrorMessage}`;
+                setSaveError(partialMessage);
+                toast.error(partialMessage);
             }
         } catch (err) {
-            console.error("Failed to save config:", err);
+            const message = err instanceof Error && err.message
+                ? err.message
+                : "Failed to save project configuration.";
+            setSaveError(message);
+            toast.error(message);
         } finally {
             setSaving(false);
         }
     };
 
     useEffect(() => {
-        if (open) {
-            const controller = new AbortController();
-            fetchConfig(controller.signal);
-            return () => controller.abort();
+        if (!open) {
+            fetchControllerRef.current?.abort();
+            fetchControllerRef.current = null;
+            return;
         }
+        void fetchConfig();
+        return () => {
+            fetchControllerRef.current?.abort();
+            fetchControllerRef.current = null;
+        };
     }, [open, fetchConfig]);
 
     const handleChange = (key: keyof PathConfig, value: string) => {
@@ -268,6 +341,29 @@ export function PathConfigDialog({ projectId, open, onOpenChange }: PathConfigDi
                         </div>
                     </DialogDescription>
                 </DialogHeader>
+
+                {(loadError || saveError) && (
+                    <div
+                        role="alert"
+                        className="mx-6 mt-2 flex items-center justify-between gap-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+                    >
+                        <div className="flex items-center gap-2 min-w-0">
+                            <AlertCircle className="h-4 w-4 shrink-0" />
+                            <span className="break-words">{loadError ?? saveError}</span>
+                        </div>
+                        {loadError && (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => void fetchConfig()}
+                                className="shrink-0"
+                            >
+                                Retry
+                            </Button>
+                        )}
+                    </div>
+                )}
 
                 <ScrollArea className="px-6 py-2 max-h-[50vh]">
                     <div className="space-y-4">
@@ -408,7 +504,7 @@ export function PathConfigDialog({ projectId, open, onOpenChange }: PathConfigDi
                     <Button
                         variant="outline"
                         onClick={detectPaths}
-                        disabled={detecting}
+                        disabled={!loaded || detecting}
                         className="gap-2"
                     >
                         <FileSearch className="h-4 w-4" />
@@ -420,7 +516,7 @@ export function PathConfigDialog({ projectId, open, onOpenChange }: PathConfigDi
                     </Button>
                     <Button
                         onClick={saveConfig}
-                        disabled={saving || !hasChanges}
+                        disabled={!loaded || saving || !hasChanges || Boolean(workflowsError)}
                         className="gap-2"
                     >
                         <RefreshCw className={`h-4 w-4 ${saving ? "animate-spin" : ""}`} />

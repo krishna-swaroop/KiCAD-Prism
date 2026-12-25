@@ -751,9 +751,14 @@ class ReleaseCheckTests(unittest.TestCase):
         self.assertEqual(self.request("p/release-builds/b/check", role="viewer").status, 403)
         from fastapi import HTTPException
 
-        with mock.patch("app.api.supply_release.get_project_for_role_or_404", side_effect=HTTPException(status_code=404, detail="Project not found")):
-            self.assertEqual(self.request("p/release-check").status, 404)
-            self.assertEqual(self.request("p/releases/b/supply").status, 404)
+        with mock.patch("app.api.supply_release.get_project_for_role_or_404", side_effect=HTTPException(status_code=404, detail="Project not found")) as lookup, \
+                mock.patch("app.api.supply_release._build_of_project") as build_check:
+            check = self.request("p/release-builds/b/check")
+            snapshot = self.request("p/releases/b/supply")
+        self.assertEqual((check.status, check.json["detail"]), (404, "Project not found"))
+        self.assertEqual((snapshot.status, snapshot.json["detail"]), (404, "Project not found"))
+        self.assertEqual(lookup.call_count, 2)
+        build_check.assert_not_called()
 
     def test_the_snapshot_job_freezes_the_release_bom_and_the_status_follows(self) -> None:
         from app.services.supply import release_snapshot
@@ -940,3 +945,46 @@ class KeptRollupTests(unittest.TestCase):
         with self.store.connection() as conn:
             retention.trim_summaries(conn)
         self.assertEqual(self.rollup(project, fresh=True)["can_build"], 7)
+
+
+class ReleaseCheckAccessTests(unittest.TestCase):
+    """Route-level role and project-visibility checks that need no database."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from fastapi import FastAPI
+
+        from app.api import supply_release
+        from app.core.errors import install_error_handlers
+        from app.core.security import AuthenticatedUser
+
+        cls.app = FastAPI()
+        install_error_handlers(cls.app)
+        cls.app.include_router(supply_release.router)
+        cls.users = {
+            role: AuthenticatedUser(email=f"{role}@example.com", name=role, role=role)
+            for role in ("viewer", "designer")
+        }
+
+    def test_release_check_route_enforces_role_and_project_visibility(self) -> None:
+        from fastapi import HTTPException
+
+        viewer_res = _request(
+            self.app, "GET", "/api/supply/projects/p/release-builds/b/check", user=self.users["viewer"]
+        )
+        self.assertEqual(viewer_res.status, 403)
+
+        with mock.patch(
+            "app.api.supply_release.get_project_for_role_or_404",
+            side_effect=HTTPException(status_code=404, detail="Project not found"),
+        ) as lookup, mock.patch("app.api.supply_release._build_of_project") as build_check:
+            check = _request(
+                self.app, "GET", "/api/supply/projects/p/release-builds/b/check", user=self.users["designer"]
+            )
+            snapshot = _request(
+                self.app, "GET", "/api/supply/projects/p/releases/b/supply", user=self.users["designer"]
+            )
+        self.assertEqual((check.status, check.json["detail"]), (404, "Project not found"))
+        self.assertEqual((snapshot.status, snapshot.json["detail"]), (404, "Project not found"))
+        self.assertEqual(lookup.call_count, 2)
+        build_check.assert_not_called()

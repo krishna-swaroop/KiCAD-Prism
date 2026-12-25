@@ -23,6 +23,7 @@ from app.services.trackers import attachment_links
 from app.services.trackers.errors import ProviderError
 from app.services.trackers.executor_support import (
     apply_provider_error,
+    policy_check,
     policy_check_for_ctx as _policy_check,
 )
 from app.services.trackers.github_recovery import (
@@ -31,11 +32,11 @@ from app.services.trackers.github_recovery import (
     recover_add_comment,
 )
 from app.services.trackers.markers import build_marker
-from app.services.trackers.op_store import EXECUTE_DISPATCH, RECOVERY_DISPATCH, OpStore
+from app.services.trackers.op_store import EXECUTE_DISPATCH, LIVE_STATES, RECOVERY_DISPATCH, OpStore
 from app.services.trackers.provenance import body_hash, stored_hash_matches
 from app.services.trackers.connector_runtime import connector_runtime
 from app.services.trackers.providers import comment_web_url
-from app.services.trackers.reply_mutations import decode_reply_target
+from app.services.trackers.reply_mutations import decode_reply_target, encode_reply_target
 from app.services.trackers.store import TrackerStore, issue_number_for_api
 
 logger = logging.getLogger(__name__)
@@ -215,6 +216,28 @@ def _load_reply_context(conn: Any, op: Mapping[str, Any]) -> _ReplyContext:
     )
 
 
+def _covering_edit_op(conn: Any, ctx: _ReplyContext, *, min_revision: int) -> dict | None:
+    row = conn.execute(
+        """
+        SELECT * FROM sync_ops
+        WHERE tracked_thread_id = %s
+          AND op = 'edit_comment'
+          AND state = ANY(%s)
+          AND expected_remote_state = %s
+          AND COALESCE(local_revision, 0) >= %s
+        ORDER BY local_revision DESC, created_at DESC, id DESC
+        LIMIT 1
+        """,
+        (
+            str(ctx.thread["id"]),
+            list(LIVE_STATES),
+            encode_reply_target(ctx.reply_id),
+            min_revision,
+        ),
+    ).fetchone()
+    return dict(row) if row else None
+
+
 def _stale_intent(conn: Any, ctx: _ReplyContext, ops: OpStore) -> bool:
     current = conn.execute(
         "SELECT revision, deleted_at FROM comment_replies WHERE id = %s",
@@ -223,14 +246,21 @@ def _stale_intent(conn: Any, ctx: _ReplyContext, ops: OpStore) -> bool:
     if current is None:
         ops.supersede(str(ctx.op["id"]), int(ctx.op["fence"]), reason="reply missing")
         return True
-    op_revision = int(ctx.op.get("local_revision") or 0)
-    live_revision = int(current.get("revision") or 0)
-    if op_revision < live_revision:
-        ops.supersede(str(ctx.op["id"]), int(ctx.op["fence"]), reason="stale local revision")
-        return True
     op_kind = str(ctx.op.get("op") or "")
     if op_kind in {"add_comment", "edit_comment"} and current.get("deleted_at") is not None:
         ops.supersede(str(ctx.op["id"]), int(ctx.op["fence"]), reason="reply tombstoned")
+        return True
+    op_revision = int(ctx.op.get("local_revision") or 0)
+    live_revision = int(current.get("revision") or 0)
+    if op_revision < live_revision:
+        if op_kind == "add_comment":
+            # Only let a stale add_comment publish live_revision when an
+            # authorized live edit_comment covering live_revision is queued
+            # behind it (D4). Otherwise supersede so unauthorized edits are
+            # never published under this op's earlier actor_role.
+            if _covering_edit_op(conn, ctx, min_revision=live_revision) is not None:
+                return False
+        ops.supersede(str(ctx.op["id"]), int(ctx.op["fence"]), reason="stale local revision")
         return True
     return False
 
@@ -316,6 +346,15 @@ def _execute_reply(conn: Any, op: Mapping[str, Any], ops: OpStore) -> None:
         return
     try:
         _policy_check(conn, ctx)
+        if kind == "add_comment" and int(ctx.op.get("local_revision") or 0) < int(ctx.reply.get("revision") or 0):
+            covering = _covering_edit_op(conn, ctx, min_revision=int(ctx.reply.get("revision") or 0))
+            if covering is not None:
+                policy_check(
+                    conn,
+                    project_id=ctx.project_id,
+                    op=covering,
+                    destination_generation=int(ctx.policy.get("destination_generation") or 0),
+                )
     except ProviderError as exc:
         # Policy pauses are pre-I/O: hand the op back to pending, never to recovery.
         apply_provider_error(

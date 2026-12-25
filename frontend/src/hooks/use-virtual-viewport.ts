@@ -72,16 +72,29 @@ export function useVirtualViewport(
   }, []);
 
   useEffect(() => {
-    if (!node) return;
+    if (!node) {
+      if (frameRef.current) {
+        cancelAnimationFrame(frameRef.current);
+        frameRef.current = 0;
+      }
+      return;
+    }
+    const initialScrollTop = quantizeScrollTop(node.scrollTop, rowHeight);
+    pendingScrollTopRef.current = node.scrollTop;
+    setViewport((current) => {
+      const height = node.clientHeight || current.height;
+      return current.height === height && current.scrollTop === initialScrollTop
+        ? current
+        : { height, scrollTop: initialScrollTop };
+    });
     const updateHeight = () => setViewport((current) => {
       const height = node.clientHeight || current.height;
       return current.height === height ? current : { ...current, height };
     });
-    updateHeight();
     const observer = new ResizeObserver(updateHeight);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [node]);
+  }, [node, rowHeight]);
 
   const onScroll = useCallback((event: UIEvent<HTMLElement>) => {
     // Read before the frame callback: React clears currentTarget once the handler returns.

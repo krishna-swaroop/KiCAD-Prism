@@ -14,6 +14,7 @@ Endpoints
     GET  /branches?path=<path>       -> local + remote branches, for a switch picker
     GET  /checkout?path=&ref=        -> could we check this ref out, and if not, why not
     GET  /stash?path=<path>          -> what the user has set aside
+    GET  /gitignore?path=<path>      -> would a KiCad .gitignore help here (read-only)
     PUT  /settings {..}              -> updates and re-points the backend client
     POST /signin {label?}            -> browser loopback sign-in; saves the token
     POST /signout                    -> clears the token, revokes it server-side
@@ -447,6 +448,18 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(400, {"error": "path is required"})
                 return
             self._send(200, {"stashes": checkout.stashes(path)})
+            return
+
+        if route.path == "/gitignore":
+            # Would a KiCad .gitignore help here, and what would it change? Read-only.
+            path = (query.get("path") or [""])[0]
+            if not path:
+                self._send(400, {"error": "path is required"})
+                return
+            try:
+                self._send(200, gitignore.status(path))
+            except gitignore.IgnoreError as exc:
+                self._send(400, {"error": str(exc)})
             return
 
         self._send(404, {"error": "not found"})

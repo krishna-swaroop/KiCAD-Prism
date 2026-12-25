@@ -3,7 +3,7 @@ import { Download, File, FileText, Package, Image as ImageIcon, Folder, ChevronR
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { FileItem, TreeNode, formatBytes, buildFileTree, calculateTotalSize } from "@/lib/file-utils";
-import { fetchApi } from "@/lib/api";
+import { fetchApi, readApiError } from "@/lib/api";
 import { FabricationDialog } from "@/components/fabrication-viewer/fabrication-dialog";
 import { RepositoryModels, outputModelPath, useModelSelection, useRepositoryModels } from "@/components/repository-models/repository-models";
 import { holdsLayers, isLayerName, outputsSource, type OutputType } from "@/components/fabrication-viewer/sources";
@@ -213,6 +213,8 @@ function TreeNodeComponent({
 export function AssetsPortal({ projectId, commit }: AssetsPortalProps) {
     const [designFiles, setDesignFiles] = useState<FileItem[]>([]);
     const [mfgFiles, setMfgFiles] = useState<FileItem[]>([]);
+    const [designError, setDesignError] = useState<string | null>(null);
+    const [mfgError, setMfgError] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     const [viewing, setViewing] = useState<FabricationTarget | null>(null);
     const models = useRepositoryModels(projectId, commit);
@@ -234,27 +236,50 @@ export function AssetsPortal({ projectId, commit }: AssetsPortalProps) {
         const controller = new AbortController();
         const { signal } = controller;
 
-        const fetchFiles = async () => {
-            setLoading(true);
+        const fetchPane = async (
+            url: string,
+            fallbackError: string,
+            onSuccess: (items: FileItem[]) => void,
+            onError: (message: string) => void,
+        ) => {
             try {
-                const [designRes, mfgRes] = await Promise.all([
-                    fetchApi(appendCommit(`/api/projects/${projectId}/files?type=design`), { signal }),
-                    fetchApi(appendCommit(`/api/projects/${projectId}/files?type=manufacturing`), { signal })
-                ]);
-
+                const res = await fetchApi(url, { signal });
                 if (signal.aborted) return;
-
-                if (designRes.ok) {
-                    const data = await designRes.json();
-                    setDesignFiles(data);
-                }
-                if (mfgRes.ok) {
-                    const data = await mfgRes.json();
-                    setMfgFiles(data);
+                if (res.ok) {
+                    const data = (await res.json()) as FileItem[];
+                    if (!signal.aborted) onSuccess(data);
+                } else {
+                    const message = (await readApiError(res, fallbackError)) || fallbackError;
+                    if (!signal.aborted) onError(message);
                 }
             } catch (err) {
-                if (err instanceof DOMException && err.name === "AbortError") return;
-                console.error("Failed to fetch files", err);
+                if (signal.aborted || (err instanceof DOMException && err.name === "AbortError")) return;
+                const message = err instanceof Error && err.message ? err.message : fallbackError;
+                onError(message);
+            }
+        };
+
+        const fetchFiles = async () => {
+            setLoading(true);
+            setDesignFiles([]);
+            setMfgFiles([]);
+            setDesignError(null);
+            setMfgError(null);
+            try {
+                await Promise.all([
+                    fetchPane(
+                        appendCommit(`/api/projects/${projectId}/files?type=design`),
+                        "Failed to load design outputs",
+                        setDesignFiles,
+                        setDesignError,
+                    ),
+                    fetchPane(
+                        appendCommit(`/api/projects/${projectId}/files?type=manufacturing`),
+                        "Failed to load manufacturing outputs",
+                        setMfgFiles,
+                        setMfgError,
+                    ),
+                ]);
             } finally {
                 // The abort guard is required: an unconditional reset would let
                 // the stale, aborted effect clear the replacement effect's spinner.
@@ -314,7 +339,9 @@ export function AssetsPortal({ projectId, commit }: AssetsPortalProps) {
                     </div>
                 </div>
                 <div className="border rounded-lg p-4 max-h-[600px] overflow-y-auto">
-                    {designFiles.length === 0 ? (
+                    {designError ? (
+                        <p role="alert" className="text-sm text-destructive text-center py-8">{designError}</p>
+                    ) : designFiles.length === 0 ? (
                         <p className="text-sm text-muted-foreground text-center py-8">No files found</p>
                     ) : (
                         <div className="space-y-1">
@@ -349,7 +376,9 @@ export function AssetsPortal({ projectId, commit }: AssetsPortalProps) {
                     </div>
                 </div>
                 <div className="border rounded-lg p-4 max-h-[600px] overflow-y-auto">
-                    {mfgFiles.length === 0 ? (
+                    {mfgError ? (
+                        <p role="alert" className="text-sm text-destructive text-center py-8">{mfgError}</p>
+                    ) : mfgFiles.length === 0 ? (
                         <p className="text-sm text-muted-foreground text-center py-8">No files found</p>
                     ) : (
                         <div className="space-y-1">

@@ -128,7 +128,7 @@ async def git_http(full_path: str, request: Request):
     """Hand the request to `git http-backend` and stream its answer back."""
     project_id, sub_path = _split(full_path)
 
-    user = _authenticate(request)
+    user = await asyncio.to_thread(_authenticate, request)
     await asyncio.to_thread(_authorise, user, project_id, sub_path)
 
     if not git_host_service.exists(project_id):

@@ -20,10 +20,11 @@
 //   { type: "barrels", id } -> { id, barrels: { floats, words, skipped } }
 //   { type: "netIndices", id, count } -> { id, indices }
 //   { type: "binding", id, index } -> { id, binding }
+//   { type: "netParts", id, ops } -> { id, parts }
 // and { type: "close" }, which frees the pack. A failure answers { id, error }.
 import init, { AnalyticPack } from "../vendor/prism-kicad-wasm/prism_kicad_analytic.js";
 
-import { lowerPackSlice } from "./analytic-pack.js";
+import { lowerPackSlice, packNetParts } from "./analytic-pack.js";
 import { ASSET_CACHE_DIRECTORY, fileNameFor } from "./asset-cache.js";
 import { encodeLowered, loweredSliceKey } from "./analytic-lower-cache.js";
 import { packEdges, planOpenings } from "./analytic-prepare.js";
@@ -102,6 +103,9 @@ const ANSWERS = {
   },
   binding({ index }) {
     return [{ binding: JSON.parse(pack.bindingJson(index)) }, []];
+  },
+  netParts({ ops }) {
+    return [{ parts: packNetParts(pack, ops) }, []];
   },
 };
 
