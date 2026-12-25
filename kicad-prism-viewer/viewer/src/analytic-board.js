@@ -517,3 +517,33 @@ export async function viaOperations({ pack, barrelOperations }) {
   const bindings = await Promise.all(operations.map((op) => Promise.resolve().then(() => pack.binding(op)).catch(() => null)));
   return new Set(operations.filter((_, index) => bindings[index]?.source_kind === "via"));
 }
+
+/**
+ * The component references with a pad on `net`: asks the pack in one batched
+ * call when `pack.netParts` is present, otherwise falls back to per-operation
+ * `binding(op)` reads (skipping any that fail).
+ */
+export async function netPartLookup(analytic, net) {
+  const ids = analytic.netIds;
+  if (typeof analytic.pack?.netParts === "function") {
+    let count = 0;
+    for (let op = 0; op < ids.length; op += 1) if (ids[op] === net) count += 1;
+    if (!count) return new Set();
+    const matched = new Uint32Array(count);
+    for (let op = 0, at = 0; op < ids.length; op += 1) if (ids[op] === net) matched[at++] = op;
+    try {
+      return new Set(await analytic.pack.netParts(matched));
+    } catch {
+      return new Set();
+    }
+  }
+  const asks = [];
+  for (let op = 0; op < ids.length; op += 1) {
+    if (ids[op] === net) asks.push(Promise.resolve().then(() => analytic.pack.binding(op)).catch(() => null));
+  }
+  const parts = new Set();
+  for (const binding of await Promise.all(asks)) {
+    if (binding?.refdes && binding.pad_number !== undefined && binding.pad_number !== "") parts.add(String(binding.refdes));
+  }
+  return parts;
+}
