@@ -452,6 +452,17 @@ def ttfont(asset: FontAsset) -> TTFont:
     return TTFont(asset.path, lazy=False, recalcBBoxes=False, recalcTimestamp=False)
 
 
+def fallback_glyph(font: TTFont) -> tuple[str, int]:
+    """Return ``(glyph_name, unicode_codepoint)`` used when a glyph is missing."""
+
+    cmap = font.getBestCmap() or {}
+    if 0xFFFD in cmap:
+        return cmap[0xFFFD], 0xFFFD
+    if ord("?") in cmap:
+        return cmap[ord("?")], ord("?")
+    return font.getGlyphName(0), 0xFFFD
+
+
 def advance_width(
     value: str,
     size: float,
@@ -469,7 +480,7 @@ def advance_width(
     font = ttfont(asset)
     cmap = font.getBestCmap() or {}
     metrics = font["hmtx"].metrics
-    missing = font.getGlyphName(0)
+    missing, _ = fallback_glyph(font)
     units = float(font["head"].unitsPerEm)
     total = 0
     for char in value:
@@ -624,6 +635,7 @@ __all__ = [
     "TypographyPreset",
     "advance_width",
     "cap_height",
+    "fallback_glyph",
     "is_newstroke",
     "newstroke_polylines",
     "newstroke_width",

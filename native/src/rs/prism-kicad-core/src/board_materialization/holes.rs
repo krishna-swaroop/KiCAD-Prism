@@ -203,7 +203,8 @@ pub(crate) fn via_holes(
             emitter.unknown_layers(&unknown, &uid);
             continue;
         }
-        let Some(mut facts) = facts(HolePlating::Plated, &stack.expand(&via.layers), stack) else {
+        let Some(mut facts) = facts(HolePlating::Plated, &stack.expand_span(&via.layers), stack)
+        else {
             continue;
         };
         facts.protection = Some(via_protection(via, board));
