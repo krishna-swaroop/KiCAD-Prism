@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
 from app.api._blocking import run_large_read
@@ -65,6 +65,7 @@ from app.services import (
     project_outputs,
     project_service,
     project_settings_service,
+    report_links,
 )
 from app.services.workspace_service import ProjectHasSignedReleasesError, workspace
 from app.services.comments_url_service import build_comments_source_urls, resolve_comments_base_url
@@ -345,7 +346,7 @@ async def sync_project_endpoint(project_id: str, user: AuthenticatedUser = Depen
 
 class WorkflowRequest(BaseModel):
     type: str # design, manufacturing, render
-    author: Optional[str] = "anonymous"
+    author: Optional[str] = None  # named in the commit of the outputs; the caller when left out
     force: bool = False
 
 @router.post(
@@ -366,6 +367,10 @@ async def trigger_workflow(
     if request.type not in valid_types:
         raise HTTPException(status_code=400, detail="Invalid workflow type")
         
+    author = " ".join((request.author or "").split())[:100]
+    if author in ("", "anonymous"):
+        author = user.name or user.email
+
     with caller_errors((ValueError, 400), unexpected="Workflow failed to start"):
         await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
         job_id = await asyncio.to_thread(
@@ -373,6 +378,7 @@ async def trigger_workflow(
             project_id,
             request.type,
             user.email,
+            author=author,
             force=request.force,
         )
         return {"job_id": job_id}
@@ -836,12 +842,17 @@ async def get_project_asset(
     """
     def _load():
         project = get_project_for_role_or_404(project_id, user.role)
-        return _asset_response(project, asset_path, commit, request)
+        if report_links.is_page(asset_path) and "text/html" in request.headers.get("accept", ""):
+            # A browser opening a page; anything else gets the file here.
+            url = report_links.report_url(project_id, asset_path, commit=commit, role=user.role)
+            if url:
+                return RedirectResponse(url, status_code=307, headers={"Cache-Control": "no-store"})
+        return asset_response(project, asset_path, commit, request)
 
     return await run_large_read(_load)
 
 
-def _asset_response(
+def asset_response(
     project: project_service.Project, asset_path: str, commit: Optional[str], request: Request
 ):
     if commit:

@@ -21,6 +21,8 @@ from app.services import file_service
 
 _STORAGE_SCRIPT = b"""<script>
 (function () {
+  // A copy saved from here and opened on its own has the real one.
+  try { if (window.localStorage) return; } catch (e) {}
   var entries = new Map();
   try { entries = new Map(Object.entries(JSON.parse(window.name))); } catch (e) {}
   function changed(key, value) {
@@ -41,7 +43,7 @@ _STORAGE_SCRIPT = b"""<script>
 _HEAD = re.compile(rb"<head(\s[^>]*)?>", re.IGNORECASE)
 
 #: Part of the ETag. Raise it when the script changes.
-_PAGE_VERSION = 1
+_PAGE_VERSION = 2
 
 
 def ibom_page_response(

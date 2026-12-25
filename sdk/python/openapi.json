@@ -51481,7 +51481,6 @@
                 "type": "null"
               }
             ],
-            "default": "anonymous",
             "title": "Author"
           },
           "force": {
