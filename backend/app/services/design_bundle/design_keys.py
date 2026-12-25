@@ -21,7 +21,7 @@ import re
 from typing import Any, Iterable
 
 from app.services.design_bundle import archive as archive_rules
-from app.services.design_bundle import cli, reuse, rows, store
+from app.services.design_bundle import cli, rows, store
 
 logger = logging.getLogger(__name__)
 
@@ -72,24 +72,62 @@ def of_commit(project_id: str, commit: str, *, connect: rows.Connect | None = No
     updated last is the current configuration's.
     """
 
+    return of_commits(project_id, (commit,), connect=connect).get(commit)
+
+
+def of_commits(
+    project_id: str,
+    commits: Iterable[str],
+    *,
+    connect: rows.Connect | None = None,
+) -> dict[str, str | None]:
+    """:func:`of_commit` for each distinct commit in a single batched query."""
+
+    wanted = list(dict.fromkeys(commits))
+    if not wanted:
+        return {}
     try:
         generator = cli.generator()
     except (cli.CliUnavailable, cli.CliFailure):
-        return None
-    found: list[dict[str, Any]] = []
-    for revision_key in rows.indexed_keys(project_id, commit, connect=connect):
-        resolved = reuse.resolve(project_id, revision_key, generator, connect=connect)
-        row = rows.get_bundle(project_id, resolved.bundle_key, connect=connect) if resolved else None
-        if row is not None and row["state"] in ("complete", "building"):
-            found.append(row)
-    for row in sorted(found, key=lambda item: item["updated_at"], reverse=True):
-        key = _of_row(project_id, row, connect)
-        if key:
-            return key
-    return None
+        return {commit: None for commit in wanted}
 
+    candidates_by_commit: dict[str, list[dict[str, Any]]] = {}
+    for row in rows.served_bundles_for_commits(project_id, wanted, generator.digest, connect=connect):
+        if row["own_bundle_key"] is not None:
+            if row["own_state"] not in ("complete", "building"):
+                continue
+            bundle = {
+                "bundle_key": row["own_bundle_key"],
+                "revision_key": row["own_revision_key"],
+                "generator_digest": row["own_generator_digest"],
+                "state": row["own_state"],
+                "updated_at": row["own_updated_at"],
+                "design_key": row["own_design_key"],
+            }
+        elif row["alias_bundle_key"] is not None:
+            if row["alias_state"] not in ("complete", "building"):
+                continue
+            bundle = {
+                "bundle_key": row["alias_bundle_key"],
+                "revision_key": row["alias_revision_key"],
+                "generator_digest": row["alias_generator_digest"],
+                "state": row["alias_state"],
+                "updated_at": row["alias_updated_at"],
+                "design_key": row["alias_design_key"],
+            }
+        else:
+            continue
+        candidates_by_commit.setdefault(str(row["commit_sha"]), []).append(bundle)
 
-def of_commits(project_id: str, commits: Iterable[str], *, connect: rows.Connect | None = None) -> dict[str, str | None]:
-    """:func:`of_commit` for each distinct commit."""
-
-    return {commit: of_commit(project_id, commit, connect=connect) for commit in dict.fromkeys(commits)}
+    result: dict[str, str | None] = {commit: None for commit in wanted}
+    resolved_by_bundle: dict[str, str | None] = {}
+    for commit, found in candidates_by_commit.items():
+        for bundle in sorted(found, key=lambda item: (item["updated_at"], str(item["bundle_key"])), reverse=True):
+            bundle_key = str(bundle["bundle_key"])
+            if bundle_key not in resolved_by_bundle:
+                resolved_by_bundle[bundle_key] = _of_row(project_id, bundle, connect)
+            key = resolved_by_bundle[bundle_key]
+            if key:
+                result[commit] = key
+                break
+    return result
