@@ -44,7 +44,10 @@ from app.services.trackers.forge_client import ForgeClient, read_outcome
 from app.services.trackers.github_updates import parse_iso8601
 from app.services.trackers.gitlab_auth import GitLabBotAuth, _visibility
 from app.services.trackers.http import TrackerHttp
-from app.services.trackers._shared import compose_body as _compose_body
+from app.services.trackers._shared import (
+    compose_body as _compose_body,
+    is_prism_managed_label,
+)
 
 # Fresh poll checkpoints start here and are never sent as ``updated_after``.
 DEFAULT_SINCE = "1970-01-01T00:00:00Z"
@@ -135,8 +138,19 @@ class GitLabIssueAdapter:
             body["title"] = patch.title
         if patch.proseBlock is not None:
             body["description"] = patch.proseBlock
+        current: RemoteIssue | None = None
         if patch.labels is not None:
-            body["labels"] = ",".join(patch.labels)
+            current = self._issue_from(
+                self.client.json_object(self.client.request("GET", self._issue_url(dest, ext_id))),
+                dest,
+            )
+            add_labels, remove_labels = _gitlab_label_diff(current.labels, patch.labels)
+            if add_labels:
+                body["add_labels"] = ",".join(add_labels)
+            if remove_labels:
+                body["remove_labels"] = ",".join(remove_labels)
+        if not body and current is not None:
+            return current
         response = self.client.request("PUT", self._issue_url(dest, ext_id), json_body=body)
         return self._issue_from(self.client.json_object(response), dest)
 
@@ -378,6 +392,32 @@ def project_ref(dest: Destination) -> str:
         raise ProviderError("invalid_request", "GitLab destination path must be group/project.")
     return quote(path, safe="")
 
+
+
+def _gitlab_label_diff(remote_labels: Sequence[str], prism_labels: Sequence[str]) -> tuple[list[str], list[str]]:
+    """Compute ``add_labels`` and ``remove_labels`` touching only Prism-managed labels (D5)."""
+
+    wanted: list[str] = []
+    wanted_keys: set[str] = set()
+    for raw in prism_labels:
+        label = str(raw or "").strip()
+        if not label:
+            continue
+        key = label.casefold()
+        if key not in wanted_keys:
+            wanted_keys.add(key)
+            wanted.append(label)
+
+    remote_keys = {str(raw or "").strip().casefold() for raw in remote_labels if str(raw or "").strip()}
+    to_add = [label for label in wanted if label.casefold() not in remote_keys]
+    to_remove = [
+        str(raw).strip()
+        for raw in remote_labels
+        if str(raw or "").strip()
+        and is_prism_managed_label(str(raw))
+        and str(raw).strip().casefold() not in wanted_keys
+    ]
+    return to_add, to_remove
 
 
 def _forge_user(payload: Mapping[str, Any]) -> ForgeUser:
