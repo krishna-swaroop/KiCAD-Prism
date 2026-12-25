@@ -123,6 +123,56 @@ class CheckChangedTest(unittest.TestCase):
         self.assertIn("tests/test_owner_checks.py", steps[1].argv)
         self.assertNotIn("tests/test_deleted_old_name.py", steps[1].argv)
 
+    def test_deleted_frontend_source_and_test_files_are_skipped(self) -> None:
+        steps = plan_steps(
+            [
+                "frontend/src/components/deleted-nonexistent.tsx",
+                "frontend/src/panel/deleted-nonexistent.test.tsx",
+            ],
+            root=ROOT,
+            has_nextest=False,
+            has_ruff=False,
+        )
+        self.assertEqual(steps, [])
+
+    def test_renamed_frontend_files_only_run_existing_targets(self) -> None:
+        test_only = plan_steps(
+            [
+                "frontend/src/panel/deleted-old.test.tsx",
+                "frontend/src/panel/PanelApp.test.tsx",
+            ],
+            root=ROOT,
+            has_nextest=False,
+            has_ruff=False,
+        )
+        self.assertEqual([s.label for s in test_only], ["frontend eslint", "frontend vitest"])
+        self.assertEqual(test_only[1].argv, ("npx", "vitest", "run", "src/panel/PanelApp.test.tsx"))
+
+        src_and_test = plan_steps(
+            [
+                "frontend/src/components/deleted-old.tsx",
+                "frontend/src/components/workspace/library-import-remediation-grid.tsx",
+                "frontend/src/panel/deleted-old.test.tsx",
+                "frontend/src/panel/PanelApp.test.tsx",
+            ],
+            root=ROOT,
+            has_nextest=False,
+            has_ruff=False,
+        )
+        self.assertEqual([s.label for s in src_and_test], ["frontend eslint", "frontend vitest (related)"])
+        self.assertEqual(
+            src_and_test[1].argv,
+            (
+                "npx",
+                "vitest",
+                "related",
+                "--run",
+                "--passWithNoTests",
+                "src/components/workspace/library-import-remediation-grid.tsx",
+                "src/panel/PanelApp.test.tsx",
+            ),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

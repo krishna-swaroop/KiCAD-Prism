@@ -401,6 +401,8 @@ class RestoreStageTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, stdout=b"backend\nfrontend\npostgres\n", stderr=b"")
             if verb == "exec":
                 return subprocess.CompletedProcess(command, 1, stdout=b"", stderr=b"")
+            if verb == "up" and command[-1] == "postgres":
+                return subprocess.CompletedProcess(command, 1 if "up_postgres" in failing else 0)
             return subprocess.CompletedProcess(command, 1 if verb in failing else 0)
 
         def fake_subprocess_run(command, **kwargs):
@@ -503,6 +505,22 @@ class RestoreStageTests(unittest.TestCase):
                 i for i, call in enumerate(compose_calls) if compose_verb(call) == "exec"
             )
             self.assertLess(up_pg_idx, exec_idx)
+
+    def test_a_failed_postgres_prestart_aborts_before_stopping_or_touching_data(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, archive = self._deployment(tmp)
+            code, compose_calls, pg_calls, output = self._restore(root, archive, failing={"up_postgres"})
+
+            self.assertEqual(code, 1)
+            self.assertEqual(pg_calls, [], "pg_restore must not run when postgres fails to start")
+            verbs = [compose_verb(call) for call in compose_calls]
+            self.assertNotIn("exec", verbs, "schema_versions must not run after failed postgres pre-start")
+            self.assertNotIn("stop", verbs, "application services must not be stopped after failed postgres pre-start")
+            self.assertEqual((root / "data/projects/live.txt").read_text(encoding="utf-8"), "live")
+            self.assertEqual((root / "data/ssh/id_ed25519").read_text(encoding="utf-8"), "live-key")
+            self.assertFalse((root / "data/.projects.incoming").exists())
+            self.assertIn("Nothing was changed", output)
+            self.assertNotIn("Restore complete", output)
 
 
 

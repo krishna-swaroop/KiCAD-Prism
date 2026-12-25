@@ -1000,7 +1000,13 @@ def restore(args: argparse.Namespace) -> int:
     # reading the ledgers. Asking a stopped or still-booting server and then
     # treating the silence as agreement disabled this check in the one case
     # that most needs it: restoring onto a fresh host.
-    run(compose + ["up", "-d", "--wait", "postgres"], root)
+    if run(compose + ["up", "-d", "--wait", "postgres"], root).returncode != 0:
+        tui.fail(
+            "Could not start PostgreSQL or it did not become healthy.",
+            "Nothing was changed.",
+        )
+        tui.info("Inspect the PostgreSQL container logs, then retry the restore.")
+        return 1
     current = schema_versions(compose, root, env)
     problems = compare_versions(manifest, current)
     if problems:

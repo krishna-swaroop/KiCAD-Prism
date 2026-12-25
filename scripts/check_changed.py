@@ -193,13 +193,12 @@ def plan_steps(
     fe_src = [f for f in fe_files if f.startswith("src/") and Path(f).suffix in {".ts", ".tsx", ".js", ".jsx"}]
     if fe_files:
         fe_dir = root / "frontend"
-        if not skip_lint and fe_src:
-            existing_fe = [f for f in fe_src if (fe_dir / f).exists()]
-            if existing_fe:
-                steps.append(CommandStep("frontend eslint", fe_dir, ("npx", "eslint", "--cache", *existing_fe)))
-        if not skip_tests and fe_src:
-            direct_tests = [f for f in fe_src if ".test." in Path(f).name]
-            non_tests = [f for f in fe_src if ".test." not in Path(f).name]
+        existing_fe = [f for f in fe_src if (fe_dir / f).exists()]
+        if not skip_lint and existing_fe:
+            steps.append(CommandStep("frontend eslint", fe_dir, ("npx", "eslint", "--cache", *existing_fe)))
+        if not skip_tests and existing_fe:
+            direct_tests = [f for f in existing_fe if ".test." in Path(f).name]
+            non_tests = [f for f in existing_fe if ".test." not in Path(f).name]
             if non_tests:
                 steps.append(
                     CommandStep(
