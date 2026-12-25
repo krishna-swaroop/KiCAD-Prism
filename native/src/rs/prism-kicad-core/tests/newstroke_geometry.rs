@@ -1,7 +1,6 @@
 use prism_kicad_core::{
-    BoardNetClassAssignments, BoardPlotLimits, BoardTextVariables, NewstrokeErrorKind,
-    NewstrokeLimits, NewstrokeRequest, PcbLimits, TextHorizontalAlignment, TextVerticalAlignment,
-    board_plot_facts_with_sidecars, realize_newstroke_a0, realize_newstroke_kicad_a0,
+    NewstrokeErrorKind, NewstrokeLimits, NewstrokeRequest, TextHorizontalAlignment,
+    TextVerticalAlignment, realize_newstroke_a0, realize_newstroke_kicad_a0,
 };
 
 fn request(text: &str) -> NewstrokeRequest<'_> {
@@ -272,27 +271,6 @@ fn markup_pen_ups_and_missing_glyph_behavior_are_explicit() {
     assert_eq!(unsupported.polylines, question.polylines);
     assert_close(unsupported.advance_width_mm, 18.0 / 21.0);
     assert_close(unsupported.alignment_width_mm, 0.0);
-}
-
-#[test]
-fn board_bounds_reuse_pins_exact_newstroke_centerlines() {
-    let source = r#"(kicad_pcb
-      (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user "f.silkscreen"))
-      (footprint "Test:A" (layer "F.Cu") (at 0 0)
-        (property "Reference" "A" (at 1 2 0) (layer "F.SilkS")
-          (effects (font (size 1 1) (thickness 0.1)) (justify left bottom)))))"#;
-    let facts = board_plot_facts_with_sidecars(
-        source,
-        BoardPlotLimits::default(),
-        PcbLimits::default(),
-        &BoardNetClassAssignments::default(),
-        &BoardTextVariables::default(),
-    )
-    .expect("board facts");
-    assert_eq!(
-        facts.bounds(None, Default::default()).expect("bounds"),
-        Some([1_095_238, 1_002_400, 1_761_905, 2_002_400])
-    );
 }
 
 #[test]

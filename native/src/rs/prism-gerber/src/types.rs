@@ -2,6 +2,7 @@
 //! geometric comparison, and SVG rendering.
 
 use std::collections::HashMap;
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::fmt::{self, Write as _};
 use std::sync::Arc;
 
@@ -288,6 +289,75 @@ pub struct GerberOp {
     pub sweep: Option<Sweep>,
 }
 
+/// Exact axis-aligned bounding box of a circular arc in Gerber millimetres,
+/// including start, end, and any cardinal quadrant extrema (`0`, `π/2`, `π`,
+/// `3π/2`) swept in `sweep` direction (including full 360° arcs).
+#[must_use]
+pub fn arc_extrema(
+    start: (f64, f64),
+    end: (f64, f64),
+    offset: (f64, f64),
+    sweep: Option<Sweep>,
+) -> Bounds {
+    let mut min_x = start.0.min(end.0);
+    let mut max_x = start.0.max(end.0);
+    let mut min_y = start.1.min(end.1);
+    let mut max_y = start.1.max(end.1);
+
+    let cx = start.0 + offset.0;
+    let cy = start.1 + offset.1;
+    let radius = (start.0 - cx).hypot(start.1 - cy);
+    if !radius.is_finite() || radius <= 0.0 {
+        return (min_x, min_y, max_x, max_y);
+    }
+
+    let start_angle = (start.1 - cy).atan2(start.0 - cx);
+    let end_angle = (end.1 - cy).atan2(end.0 - cx);
+    let mut span = end_angle - start_angle;
+    if sweep == Some(Sweep::Cw) {
+        while span > 0.0 {
+            span -= TAU;
+        }
+        if span == 0.0 {
+            span = -TAU;
+        }
+    } else {
+        while span < 0.0 {
+            span += TAU;
+        }
+        if span == 0.0 {
+            span = TAU;
+        }
+    }
+
+    let full_circle = span.abs() >= TAU;
+    let cardinals = [
+        (0.0, 1.0, 0.0),
+        (FRAC_PI_2, 0.0, 1.0),
+        (PI, -1.0, 0.0),
+        (3.0 * FRAC_PI_2, 0.0, -1.0),
+    ];
+    for (angle, dx, dy) in cardinals {
+        let swept = if full_circle {
+            true
+        } else if sweep == Some(Sweep::Cw) {
+            (start_angle - angle).rem_euclid(TAU) <= -span
+        } else {
+            (angle - start_angle).rem_euclid(TAU) <= span
+        };
+        if swept {
+            let px = cx + radius * dx;
+            let py = cy + radius * dy;
+            min_x = min_x.min(px);
+            max_x = max_x.max(px);
+            min_y = min_y.min(py);
+            max_y = max_y.max(py);
+        }
+    }
+
+    (min_x, min_y, max_x, max_y)
+}
+
 impl GerberOp {
     #[must_use]
     pub fn bounds(&self, half_extent: (f64, f64)) -> Bounds {
@@ -310,6 +380,19 @@ impl GerberOp {
             if y > max_y {
                 max_y = y;
             }
+        }
+        if self.kind == OpKind::Arc
+            && self.points.len() >= 2
+            && let Some(off) = self.offset
+        {
+            let start = (self.points[0].x_mm(), self.points[0].y_mm());
+            let end = (self.points[1].x_mm(), self.points[1].y_mm());
+            let (ax0, ay0, ax1, ay1) =
+                arc_extrema(start, end, (off.x_mm(), off.y_mm()), self.sweep);
+            min_x = min_x.min(ax0);
+            min_y = min_y.min(ay0);
+            max_x = max_x.max(ax1);
+            max_y = max_y.max(ay1);
         }
         (
             min_x - half_extent.0,

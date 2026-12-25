@@ -28,6 +28,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from app.services import job_wakeup
 from app.services.postgres_database import database
 
 logger = logging.getLogger(__name__)
@@ -176,6 +177,7 @@ def request_worker(seconds: float, *, worker_id: str | None, requested_by: str) 
             raise ProfileRefused("profile-busy", "Another profile is running")
         profile_id = _insert(conn, target="worker", worker_id=worker_id, seconds=seconds,
                              requested_by=requested_by, status="requested")
+        job_wakeup.notify(conn, "prism")
         conn.commit()
     return profile_id
 
@@ -183,6 +185,12 @@ def request_worker(seconds: float, *, worker_id: str | None, requested_by: str) 
 def claim_for_worker(worker_id: str) -> dict[str, Any] | None:
     """A requested worker profile this worker should take, marked running."""
 
+    with database.read_connection() as conn:
+        requested = conn.execute(
+            "SELECT 1 FROM ws_ops_profiles WHERE status = 'requested' AND target = 'worker' LIMIT 1"
+        ).fetchone()
+    if not requested:
+        return None
     with database.connection() as conn:
         conn.execute("SET search_path TO workspace, public")
         row = conn.execute(
