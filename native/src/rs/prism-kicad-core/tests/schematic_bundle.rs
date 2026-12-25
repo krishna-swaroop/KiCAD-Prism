@@ -1003,6 +1003,10 @@ fn symbol_and_instance_limits_fail_independently_before_retention() {
             max_legacy_symbol_instances_per_source: 0,
             ..SchematicBundleLimits::default()
         },
+        SchematicBundleLimits {
+            max_decoded_string_bytes: 1,
+            ..SchematicBundleLimits::default()
+        },
     ] {
         assert_eq!(
             SchematicBundleIndex::build(&bundle, limits)

@@ -27,11 +27,10 @@ Current design notes:
   validation, one-scan schematic definitions, and repeated hierarchy occurrences.
 - `rust-schematic-connectivity-phase4-slice.html` - accepted typed schematic connection
   carriers and deterministic 100-nm-grid wire connectivity over source bundles.
-- `rust-schematic-writer-phase4-slice.html` - accepted exact owned schematic writeback,
+- `rust-schematic-writer-phase4-slice.html` - retired exact owned schematic writeback,
   transactional placed-symbol property edits, and promoted semantic reparse.
 - `rust-native-performance-instrumentation.html` - accepted opt-in timing
-  companions, shared normal/profiled implementations, and single-pass owned
-  schematic definition admission used by native consumers.
+  companions and shared normal/profiled implementations.
 - `rust-worksheet-phase4-slice.html` - accepted source-ordered modern and legacy
   worksheet semantics, bounded lazy item decoding, and exact owned writeback.
 - `rust-project-phase4-slice.html` - accepted insertion-ordered project JSON semantics,

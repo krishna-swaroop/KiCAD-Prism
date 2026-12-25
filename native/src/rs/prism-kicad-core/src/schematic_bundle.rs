@@ -20,7 +20,6 @@ use crate::source_bundle::{SourceBundle, SourceBundleError, SourceBundleErrorKin
 use prism_kicad_contracts::generated::source_bundle_manifest::SourceKind;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
-mod document;
 mod hierarchy;
 mod path_helpers;
 mod sheet_parse;
@@ -31,7 +30,6 @@ use sheet_parse::{SheetParseState, default_sheet};
 use title_block::parse_title_block;
 
 pub use crate::schematic_bundle_limits::SchematicBundleLimits;
-pub use document::{SchematicDocument, SchematicDocumentLimits};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SchematicSheet {
     pub uuid: String,
@@ -356,14 +354,7 @@ fn parse_schematic_definition(
     limits: SchematicBundleLimits,
 ) -> Result<SchematicDefinition, SourceBundleError> {
     let text = source.text()?;
-    parse_schematic_definition_text(text, source.path(), limits)
-}
-
-fn parse_schematic_definition_text(
-    text: &str,
-    source_path: &str,
-    limits: SchematicBundleLimits,
-) -> Result<SchematicDefinition, SourceBundleError> {
+    let source_path = source.path();
     let spans = scan_form_spans_with_limits(
         text,
         &schematic_selector(),

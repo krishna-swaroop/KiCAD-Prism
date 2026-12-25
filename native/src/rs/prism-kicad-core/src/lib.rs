@@ -190,8 +190,7 @@ pub use project::{
 };
 pub use schematic_bundle::{
     SchematicBundleIndex, SchematicBundleIndexBuildProfile, SchematicBundleLimits,
-    SchematicDefinition, SchematicDocument, SchematicDocumentLimits, SchematicOccurrence,
-    SchematicPageInstance, SchematicSheet,
+    SchematicDefinition, SchematicOccurrence, SchematicPageInstance, SchematicSheet,
 };
 pub use schematic_bus::{
     SchematicBusExpansionError, SchematicBusExpansionErrorKind, SchematicBusExpansionLimits,
