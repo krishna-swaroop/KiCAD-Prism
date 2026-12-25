@@ -12,17 +12,15 @@
   <section>
     <h2>Decision and boundary</h2>
     <p>KiCad Monkey exposes opt-in timing companions for the source-bundle
-    index, structured design facts and Design JSON, schematic Plotter-IR, and
-    board facts/Plotter-IR. Cruncher uses those companions to attribute one
+    index, structured design facts and Design JSON, and schematic Plotter-IR. Cruncher uses those companions to attribute one
     complete native design-review transaction, but Monkey does not own the
     downstream command, artifact tree, benchmark policy, or performance
     target.</p>
     <p>The public entry points are
     <code>SchematicBundleIndex::build_profiled</code>,
     <code>build_kicad_design_facts_profiled</code>,
-    <code>build_kicad_design_json_profiled</code>,
-    <code>schematic_plot_document_with_sheets_profiled</code>, and
-    <code>board_plot_facts_with_sidecars_profiled</code>. Each returns the same
+    <code>build_kicad_design_json_profiled</code>, and
+    <code>schematic_plot_document_with_sheets_profiled</code>. Each returns the same
     bounded product as its ordinary companion plus an elapsed-nanosecond
     profile. Profile fields describe internal close-to-format stages; they do
     not alter a serialized KiCad, Plotter-IR, or SVG contract and do not
