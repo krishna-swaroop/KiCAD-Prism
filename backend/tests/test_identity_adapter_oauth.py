@@ -258,7 +258,7 @@ class _AdapterContract:
         self.assertEqual((token.refreshToken, token.tokenType, token.expiresAt), (None, "bearer", None))
 
     def test_unusable_expiry_is_unknown(self) -> None:
-        for value in (None, 0, "", "soon", [1]):
+        for value in (None, 0, "", "soon", [1], 1e20, "9" * 30):
             with self.subTest(expires_in=value):
                 self.forge.reply(200, {"access_token": self.access, "expires_in": value})
                 self.assertIsNone(self.exchange().expiresAt)
@@ -280,7 +280,6 @@ class _AdapterContract:
 
     def test_http_errors_keep_their_class_and_lose_the_body(self) -> None:
         cases = (
-            (400, {}, "transient", True),
             (401, {}, "auth_lost", False),
             (403, {}, "forbidden", False),
             (404, {}, "not_found_uncertain", True),
@@ -300,6 +299,17 @@ class _AdapterContract:
                     refused = self.refused(call, class_, f"{self.name} OAuth token request failed.")
                     self.assertEqual((refused.status, refused.retryable), (status, retryable))
                     self.assertEqual(refused.resume_at, headers.get("Retry-After"))
+
+    def test_a_400_reply_says_whether_the_grant_is_lost(self) -> None:
+        cases: list[tuple[object, str]] = [({"error": error}, "auth_lost") for error in self.grant_errors]
+        cases += [({"error": error}, "invalid_request") for error in self.other_errors]
+        cases += [(body, "invalid_request") for body in ({}, b"", b"<html>Bad Request</html>", ["invalid_grant"])]
+        for flow, call in self.token_calls().items():
+            for body, class_ in cases:
+                with self.subTest(flow=flow, body=body):
+                    self.forge.reply(400, body)
+                    refused = self.refused(call, class_, f"{self.name} OAuth token request failed.")
+                    self.assertEqual((refused.status, refused.retryable), (400, False))
 
     def test_a_redirected_token_request_is_refused_not_followed(self) -> None:
         for location, class_ in ((self.token_endpoint, "moved"), ("https://evil.example/token", "forbidden")):
@@ -322,13 +332,14 @@ class _AdapterContract:
             ({"access_token": ""}, "auth_lost", empty),
             ({"access_token": None}, "auth_lost", empty),
             ([self.access], "invalid_request", f"{self.name} token endpoint returned a non-object."),
+            (b"access_token=form-encoded", "invalid_request", f"{self.name} token endpoint returned a non-object."),
+            (b"<html>Sign in</html>", "invalid_request", f"{self.name} token endpoint returned a non-object."),
+            (b"[" * 200_000, "invalid_request", f"{self.name} token endpoint returned a non-object."),
+            (b"\xff\xfe", "invalid_request", f"{self.name} token endpoint returned a non-object."),
         ):
             with self.subTest(body=type(body).__name__, class_=class_):
                 self.forge.reply(200, body)
                 self.refused(self.exchange, class_, message)
-        self.forge.reply(200, b"access_token=form-encoded")
-        with self.assertRaises(ValueError):
-            self.exchange()
 
     # Whoami
 
@@ -364,7 +375,7 @@ class _AdapterContract:
                 self.assertEqual(refused.status, status)
 
     def test_an_unidentified_profile_is_refused(self) -> None:
-        for body in (b"", {}, {"id": None, "login": "ada"}, {"id": 0}, [{"id": 1}]):
+        for body in (b"", b"<html>Sign in</html>", {}, {"id": None, "login": "ada"}, {"id": 0}, [{"id": 1}]):
             with self.subTest(body=body):
                 self.forge.reply(200, body)
                 self.refused(
@@ -397,9 +408,9 @@ class GitHubIdentityAdapterTests(_AdapterContract, unittest.TestCase):
     authorize_keys = ["client_id", "state", "code_challenge", "code_challenge_method", "scope", "redirect_uri"]
     scope = "read:user"
     user_headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": API_VERSION}
-    grant_errors = ("bad_verification_code", "incorrect_client_credentials")
+    grant_errors = ("bad_verification_code", "bad_refresh_token", "incorrect_client_credentials")
     other_errors = (
-        "bad_refresh_token", "redirect_uri_mismatch", "invalid_grant", "invalid_client", "unauthorized_client",
+        "redirect_uri_mismatch", "invalid_grant", "invalid_client", "unauthorized_client",
     )
 
     def make_app(self, **overrides):
