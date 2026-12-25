@@ -290,6 +290,18 @@ def _m102_perf_indexes(conn) -> None:
     apply_inbox_perf_indexes(conn)
 
 
+def _m103_comments_project_status_live_index(conn) -> None:
+    """Partial composite index for SQL-pushed status/cursor pagination on live canvas comments."""
+    conn.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_comments_project_status_live
+            ON comments(project_id, UPPER(status), timestamp, id)
+            WHERE scope <> 'comparison' AND deleted_at IS NULL;
+        """,
+        prepare=False,
+    )
+
+
 MIGRATIONS: List[Tuple[int, str, Callable[[object], None]]] = [
     (0, "base_tables", create_base_tables),
     (1, "identity_revisions_tombstones", _m001_identity_revisions_tombstones),
@@ -312,6 +324,7 @@ MIGRATIONS: List[Tuple[int, str, Callable[[object], None]]] = [
     (100, "anchor_design_key", _m100_anchor_design_key),
     (101, "remote_hint_issue_number", _m101_remote_hint_issue_number),
     (102, "perf_indexes", _m102_perf_indexes),
+    (103, "comments_project_status_live_index", _m103_comments_project_status_live_index),
 ]
 
 

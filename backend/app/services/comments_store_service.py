@@ -184,19 +184,51 @@ class CommentsStoreService(CommentsStoreWritesMixin, CommentsStoreMediaMixin):
 
         return payload
 
-    def _build_snapshot(self, conn, project_id: str) -> Dict:
+    _MAX_INT64 = (1 << 63) - 1
+
+    def _build_snapshot_page(
+        self,
+        conn,
+        project_id: str,
+        *,
+        status: Optional[str] = None,
+        limit: Optional[int] = None,
+        offset: int = 0,
+    ) -> Tuple[Dict, bool]:
+        if limit is not None and (
+            isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 or limit >= self._MAX_INT64
+        ):
+            raise ValueError("limit must be an integer between 1 and 2^63 - 2")
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0 or offset > self._MAX_INT64:
+            raise ValueError("offset must be an integer between 0 and 2^63 - 1")
+
         # Read the cursor before the rows. Under READ COMMITTED a concurrent
         # commit after this read is then replayable, never silently skipped.
         cursor = comment_live_events.current_cursor(conn, project_id)
-        comment_rows = conn.execute(
-            f"""
+        wanted = (status or "").strip().upper()
+        where = "project_id = %s AND scope <> 'comparison' AND deleted_at IS NULL"
+        params: List[object] = [project_id]
+        if wanted:
+            where += " AND UPPER(status) = %s"
+            params.append(wanted)
+        query = f"""
             SELECT {_COMMENT_COLUMNS}
             FROM comments
-            WHERE project_id = %s AND scope <> 'comparison' AND deleted_at IS NULL
+            WHERE {where}
             ORDER BY timestamp ASC, id ASC
-            """,
-            (project_id,),
-        ).fetchall()
+        """
+        if limit is not None:
+            query += " LIMIT %s OFFSET %s"
+            params.extend([limit + 1, offset])
+        elif offset:
+            query += " OFFSET %s"
+            params.append(offset)
+        comment_rows = conn.execute(query, tuple(params)).fetchall()
+
+        has_more = False
+        if limit is not None and len(comment_rows) > limit:
+            comment_rows = comment_rows[:limit]
+            has_more = True
 
         comment_ids = [row["id"] for row in comment_rows]
         replies_by_comment: Dict[str, List[Dict]] = {}
@@ -218,15 +250,22 @@ class CommentsStoreService(CommentsStoreWritesMixin, CommentsStoreMediaMixin):
             _row_to_comment_dict(row, replies_by_comment.get(row["id"], []))
             for row in comment_rows
         ]
-        attach_tracker_projections(conn, project_id, comments, workspace_schema=self.workspace_schema)
-        comment_attachments.decorate(conn, project_id, comments)
-        comment_social.decorate(conn, project_id, comments)
+        if comments:
+            attach_tracker_projections(conn, project_id, comments, workspace_schema=self.workspace_schema)
+            comment_attachments.decorate(conn, project_id, comments)
+            comment_social.decorate(conn, project_id, comments)
 
-        return {
-            "meta": dict(COMMENTS_META),
-            "comments": comments,
-            "cursor": cursor,
-        }
+        return (
+            {
+                "meta": dict(COMMENTS_META),
+                "comments": comments,
+                "cursor": cursor,
+            },
+            has_more,
+        )
+
+    def _build_snapshot(self, conn, project_id: str) -> Dict:
+        return self._build_snapshot_page(conn, project_id)[0]
 
     def _get_comment_with_replies(
         self,
@@ -273,6 +312,24 @@ class CommentsStoreService(CommentsStoreWritesMixin, CommentsStoreMediaMixin):
             with conn.transaction():
                 self._bootstrap_project_if_needed(conn, project_id, project_path)
                 return self._build_snapshot(conn, project_id)
+
+    def get_comments_page(
+        self,
+        project_id: str,
+        project_path: str,
+        *,
+        status: Optional[str] = None,
+        limit: Optional[int] = None,
+        offset: int = 0,
+    ) -> Tuple[Dict, bool]:
+        """Return one filtered, sliced page of comments and whether more rows follow."""
+        self.initialize()
+        with self._connect() as conn:
+            with conn.transaction():
+                self._bootstrap_project_if_needed(conn, project_id, project_path)
+                return self._build_snapshot_page(
+                    conn, project_id, status=status, limit=limit, offset=offset,
+                )
 
     def get_comparison_comments(
         self,
