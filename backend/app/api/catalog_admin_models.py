@@ -9,7 +9,7 @@ queue's decoder; every model accepts keys it does not name
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -762,9 +762,12 @@ class MetadataGridPage(BaseModel):
 
 
 class MetadataBatchItem(BaseModel):
+    """One row of a batch; ``component_id`` is empty until a ``create`` row is applied."""
+
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
     id: str
+    action: Literal["create", "restore", "update"]
     component_id: str
     expected_revision_id: str
     name: str

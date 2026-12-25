@@ -10,7 +10,7 @@ order identity → component. Nothing here commits.
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Callable
 import uuid
 
 from app.core.errors import NotFound
@@ -405,8 +405,13 @@ class CatalogComponentWriter:
         *,
         actor: str = "",
         change_summary: str = "Create component",
+        link_assets: Callable[[str], None] | None = None,
+        audit_details: dict[str, Any] | None = None,
     ) -> str:
-        """A new component.
+        """A new component, or the retired one with this identity restored.
+
+        ``link_assets`` gets the first revision's id before that revision is
+        sealed. It is refused for a retired component, which keeps its files.
 
         With ``payload["source"]`` (``component_id`` and ``expected_revision_id``)
         the first revision links the assets, representations, previews and
@@ -428,6 +433,8 @@ class CatalogComponentWriter:
                 source_internal_part_number=metadata["source_internal_part_number"],
             )
             if holder and not holder["is_active"]:
+                if link_assets:
+                    raise ValueError("This part was retired: restore it without linking files")
                 return self.restore_component(
                     conn,
                     runtime,
@@ -436,7 +443,7 @@ class CatalogComponentWriter:
                     actor=actor,
                     change_summary=change_summary,
                 )
-            self.upsert_metadata_row(
+            _, revision_id = self.upsert_metadata_row(
                 conn,
                 runtime,
                 component_id=component_id,
@@ -445,6 +452,18 @@ class CatalogComponentWriter:
                 existing_component_id=None,
                 actor=actor,
                 change_summary=change_summary,
+                finalize_revision=False,
+            )
+            if link_assets:
+                link_assets(revision_id)
+            self._finalizer.finalize_revision(
+                conn,
+                runtime,
+                component_id=component_id,
+                revision_id=revision_id,
+                event_type="component.created",
+                actor=actor,
+                details={"change_kind": "create", "change_summary": change_summary, **(audit_details or {})},
             )
             return component_id
         source_component_id = str(source.get("component_id") or "").strip()

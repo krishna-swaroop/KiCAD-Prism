@@ -27243,7 +27243,17 @@
       },
       "MetadataBatchItem": {
         "additionalProperties": true,
+        "description": "One row of a batch; ``component_id`` is empty until a ``create`` row is applied.",
         "properties": {
+          "action": {
+            "enum": [
+              "create",
+              "restore",
+              "update"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
           "applied_revision_id": {
             "title": "Applied Revision Id",
             "type": "string"
@@ -27296,6 +27306,7 @@
         },
         "required": [
           "id",
+          "action",
           "component_id",
           "expected_revision_id",
           "name",
@@ -57138,6 +57149,7 @@
     },
     "/api/v1/catalog/metadata/import-csv/preview": {
       "post": {
+        "description": "Stage a CSV that edits components, adds new ones, or both.\n\nA row with `component_id` and `expected_revision_id` (from the metadata export) edits that component. A row with\nneither edits the component with the same manufacturer and part number, restoring it if it was retired and changing\nonly the filled cells, or creates a component when there is none. A new row can name stored files as `Library:Name` in the columns `symbol`,\n`footprint`, `3d model` and `spice model`. Nothing changes until the batch is applied.",
         "operationId": "preview_metadata_csv",
         "requestBody": {
           "content": {

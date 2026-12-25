@@ -258,7 +258,7 @@ function BatchReviewDialog({
   const allSelected = valid.length > 0 && selectedIds.length === valid.length;
   return <Dialog open={open} onOpenChange={onOpenChange}>
     <DialogContent className="flex max-h-[88vh] max-w-4xl flex-col overflow-hidden">
-      <DialogHeader><DialogTitle>Review metadata changes</DialogTitle><DialogDescription>One metadata revision per component, into QA review.</DialogDescription></DialogHeader>
+      <DialogHeader><DialogTitle>Review metadata changes</DialogTitle><DialogDescription className="sr-only">Rows to apply to the catalog</DialogDescription></DialogHeader>
       {!batch ? <div className="space-y-4">
         <div className="border bg-muted/20 p-3 text-sm"><span className="font-medium">{localCount} components</span> have staged spreadsheet changes.</div>
         <label className="space-y-1 text-xs"><span className="font-medium">Required change summary</span><Input value={summary} onChange={(event) => onSummaryChange(event.target.value)} placeholder="Correct sourcing and engineering metadata" /></label>
@@ -275,16 +275,16 @@ function BatchReviewDialog({
         <ScrollArea className="min-h-0 flex-1 border">
           <div className="divide-y">
             {batch.items.map((item) => <div key={item.id} className="p-3 text-xs">
-              <div className="flex items-center gap-2">{item.validation_status === "valid" ? <Checkbox checked={selectedIdSet.has(item.id)} onCheckedChange={(checked) => setSelectedIds((current) => checked === true ? [...current, item.id] : current.filter((id) => id !== item.id))} aria-label={`Select ${item.mpn || item.name}`} /> : null}<span className="font-medium">{item.mpn || item.name}</span><Badge variant={item.validation_status === "valid" || item.validation_status === "applied" ? "success" : item.validation_status === "noop" ? "secondary" : "destructive"}>{item.validation_status}</Badge></div>
+              <div className="flex items-center gap-2">{item.validation_status === "valid" ? <Checkbox checked={selectedIdSet.has(item.id)} onCheckedChange={(checked) => setSelectedIds((current) => checked === true ? [...current, item.id] : current.filter((id) => id !== item.id))} aria-label={`Select ${item.mpn || item.name || "component"}`} /> : null}<span className="font-medium">{item.mpn || item.name || "No part number"}</span>{item.action === "update" ? null : <Badge variant="outline">{item.action === "create" ? "New" : "Restore"}</Badge>}<Badge variant={item.validation_status === "valid" || item.validation_status === "applied" ? "success" : item.validation_status === "noop" ? "secondary" : "destructive"}>{item.validation_status}</Badge></div>
               {item.error_message ? <p className="mt-1 text-destructive">{item.error_message}</p> : null}
-              {item.diff.length ? <div className="mt-2 grid gap-1 sm:grid-cols-2">{item.diff.map((change) => <p key={change.field} className="truncate text-muted-foreground"><span className="font-medium text-foreground">{change.label}:</span> {change.before || "—"} → {change.after || "—"}</p>)}</div> : null}
+              {item.diff.length ? <div className="mt-2 grid gap-1 sm:grid-cols-2">{item.diff.map((change) => <p key={change.field} className="truncate text-muted-foreground"><span className="font-medium text-foreground">{change.label}:</span> {item.action === "create" ? change.after : `${change.before || "—"} → ${change.after || "—"}`}</p>)}</div> : null}
             </div>)}
           </div>
         </ScrollArea>
       </>}
       <DialogFooter>
         <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>Close</Button>
-        {!batch ? <Button onClick={onValidate} disabled={busy || !summary.trim()}>{busy && <Loader2 className="h-4 w-4 animate-spin" />} Validate changes</Button> : <Button onClick={() => onApply(selectedIds)} disabled={busy || batch.status === "needs_fields" || selectedIds.length === 0}>{busy && <Loader2 className="h-4 w-4 animate-spin" />} Apply {selectedIds.length} revisions</Button>}
+        {!batch ? <Button onClick={onValidate} disabled={busy || !summary.trim()}>{busy && <Loader2 className="h-4 w-4 animate-spin" />} Validate changes</Button> : <Button onClick={() => onApply(selectedIds)} disabled={busy || batch.status === "needs_fields" || selectedIds.length === 0}>{busy && <Loader2 className="h-4 w-4 animate-spin" />} Apply {selectedIds.length}</Button>}
       </DialogFooter>
     </DialogContent>
   </Dialog>;
@@ -535,7 +535,7 @@ export function LibraryBulkEditWorkspace({ user }: { user: User | null }) {
       const preview = await previewMetadataCsv(file, `Import metadata from ${file.name}`);
       setBatch(preview);
       if (preview.total_items === 0) {
-        toast.info(`No metadata changes found. ${Number(preview.skipped_unchanged_rows || 0).toLocaleString()} unchanged rows were skipped.`);
+        toast.info(`No changes found. ${Number(preview.skipped_unchanged_rows || 0).toLocaleString()} unchanged rows were skipped.`);
       }
     } catch (error) { toast.error(error instanceof Error ? error.message : "Failed to preview CSV"); setReviewOpen(false); } finally { setBusy(false); }
   };
@@ -569,17 +569,19 @@ export function LibraryBulkEditWorkspace({ user }: { user: User | null }) {
       const completed = await getMetadataBatch(batch.id);
       if (signal.aborted) return;
       const itemIdSet = new Set(itemIds);
-      const appliedComponents = new Set(
-        completed.items.flatMap((item) => (
-          itemIdSet.has(item.id) && item.validation_status === "applied"
-            ? [item.component_id]
-            : []
-        )),
-      );
+      const applied = completed.items.filter((item) => itemIdSet.has(item.id) && item.validation_status === "applied");
+      const appliedComponents = new Set(applied.map((item) => item.component_id));
+      const count = (action: string) => applied.filter((item) => item.action === action).length;
+      const plural = (total: number, noun: string) => `${total} ${noun}${total === 1 ? "" : "s"}`;
+      const [created, restored, updated] = [count("create"), count("restore"), count("update")];
       setBatch(completed);
       resetStaged((current) => Object.fromEntries(Object.entries(current).filter(([componentId]) => !appliedComponents.has(componentId))));
       void refreshGrid();
-      toast.success(`${appliedComponents.size} component revisions moved to QA review`);
+      toast.success([
+        ...(created ? [plural(created, "new component")] : []),
+        ...(restored ? [plural(restored, "restored component")] : []),
+        ...(updated || !applied.length ? [`${plural(updated, "component revision")} moved to QA review`] : []),
+      ].join(", "));
     } catch (error) {
       if (!signal.aborted) toast.error(error instanceof Error ? error.message : "Failed to apply metadata batch");
     } finally {

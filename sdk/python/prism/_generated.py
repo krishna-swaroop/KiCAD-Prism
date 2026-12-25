@@ -4730,6 +4730,8 @@ class MetadataBatch(TypedDict, total=True):
 
 
 class MetadataBatchItem(TypedDict, total=True):
+    """One row of a batch; ``component_id`` is empty until a ``create`` row is applied."""
+    action: str
     applied_revision_id: str
     component_id: str
     diff: list[dict[str, str]]

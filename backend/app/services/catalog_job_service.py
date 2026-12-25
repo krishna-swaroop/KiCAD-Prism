@@ -84,7 +84,8 @@ class CatalogJobService:
             "attempts": int(row.get("attempt") or 0),
             "progress": float(row.get("percent") or 0),
         }
-        return {**decoded, **result}
+        # The result is flattened into the job, but a metadata batch's own status ("partial") is not the job's.
+        return {**decoded, **result, "status": row.get("status")}
 
 
 catalog_jobs = CatalogJobService()
