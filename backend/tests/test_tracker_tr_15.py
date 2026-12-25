@@ -541,6 +541,98 @@ class GitHubIssueAdapterLabelTests(unittest.TestCase):
         self.assertNotIn("severity:major", updated.labels)
         self.assertIn("severity:minor", updated.labels)
 
+    def test_update_issue_with_empty_labels_removes_only_prism_labels(self) -> None:
+        repo = f"{GITHUB_COM_API}/repos/acme/openswitch"
+        existing = {
+            "id": 9005,
+            "number": 5,
+            "title": "Fix TVS diode",
+            "body": "Old body",
+            "state": "open",
+            "labels": [{"name": "prism"}, {"name": "severity:major"}, {"name": "hardware-rev-b"}],
+            "assignees": [],
+            "user": {"id": 424242, "login": "prism-tracker[bot]", "type": "Bot"},
+            "updated_at": "2026-09-20T15:05:00Z",
+            "html_url": "https://github.com/acme/openswitch/issues/5",
+        }
+        self._enqueue("GET", f"{repo}/issues/5", 200, existing)
+        self._enqueue("PATCH", f"{repo}/issues/5", 200, {**existing, "labels": [{"name": "hardware-rev-b"}]})
+
+        updated = self.issues.update_issue(self.dest, "5", IssuePatch(labels=[]))
+        patch_call = next(c for c in self.calls if c["method"] == "PATCH")
+        self.assertEqual(patch_call["json_body"]["labels"], ["hardware-rev-b"])
+        self.assertEqual(updated.labels, ["hardware-rev-b"])
+
+    def test_update_issue_with_labels_none_skips_fetch_and_label_fields(self) -> None:
+        repo = f"{GITHUB_COM_API}/repos/acme/openswitch"
+        self._enqueue(
+            "PATCH",
+            f"{repo}/issues/5",
+            200,
+            {
+                "id": 9005,
+                "number": 5,
+                "title": "Fix TVS diode",
+                "body": "Body only",
+                "state": "open",
+                "labels": [{"name": "hardware-rev-b"}],
+                "assignees": [],
+                "user": {"id": 424242, "login": "prism-tracker[bot]", "type": "Bot"},
+                "updated_at": "2026-09-20T15:05:00Z",
+                "html_url": "https://github.com/acme/openswitch/issues/5",
+            },
+        )
+        self.issues.update_issue(self.dest, "5", IssuePatch(proseBlock="Body only", labels=None))
+        self.assertFalse([c for c in self.calls if c["method"] == "GET"])
+        patch_call = next(c for c in self.calls if c["method"] == "PATCH")
+        self.assertEqual(patch_call["json_body"], {"body": "Body only"})
+
+    def test_update_issue_handles_mixed_case_managed_and_human_labels(self) -> None:
+        repo = f"{GITHUB_COM_API}/repos/acme/openswitch"
+        existing = {
+            "id": 9005,
+            "number": 5,
+            "title": "Fix TVS diode",
+            "body": "Old body",
+            "state": "open",
+            "labels": [
+                {"name": "Prism"},
+                {"name": "SEVERITY:Major"},
+                {"name": "Board:Rev1"},
+                {"name": "Hardware-Rev-B"},
+            ],
+            "assignees": [],
+            "user": {"id": 424242, "login": "prism-tracker[bot]", "type": "Bot"},
+            "updated_at": "2026-09-20T15:05:00Z",
+            "html_url": "https://github.com/acme/openswitch/issues/5",
+        }
+        self._enqueue("GET", f"{repo}/issues/5", 200, existing)
+        for label in ("prism", "severity:minor"):
+            self._enqueue("GET", f"{repo}/labels/{label}", 200, {"name": label})
+        self._enqueue(
+            "PATCH",
+            f"{repo}/issues/5",
+            200,
+            {
+                **existing,
+                "labels": [{"name": "Hardware-Rev-B"}, {"name": "prism"}, {"name": "severity:minor"}],
+            },
+        )
+
+        self.issues.update_issue(self.dest, "5", IssuePatch(labels=["prism", "severity:minor"]))
+        patch_call = next(c for c in self.calls if c["method"] == "PATCH")
+        self.assertEqual(patch_call["json_body"]["labels"], ["Hardware-Rev-B", "prism", "severity:minor"])
+
+    def test_update_issue_get_failure_aborts_before_ensure_labels_or_patch(self) -> None:
+        repo = f"{GITHUB_COM_API}/repos/acme/openswitch"
+        self._enqueue("GET", f"{repo}/issues/5", 404, {"message": "Not Found"})
+
+        with self.assertRaises(ProviderError) as caught:
+            self.issues.update_issue(self.dest, "5", IssuePatch(labels=["prism", "severity:critical"]))
+        self.assertEqual(caught.exception.class_, "not_found_uncertain")
+        self.assertFalse([c for c in self.calls if "/labels" in c["url"]])
+        self.assertFalse([c for c in self.calls if c["method"] == "PATCH"])
+
 
 if __name__ == "__main__":
     unittest.main()

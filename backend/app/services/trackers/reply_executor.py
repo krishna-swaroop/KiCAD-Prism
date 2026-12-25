@@ -23,6 +23,7 @@ from app.services.trackers import attachment_links
 from app.services.trackers.errors import ProviderError
 from app.services.trackers.executor_support import (
     apply_provider_error,
+    policy_check,
     policy_check_for_ctx as _policy_check,
 )
 from app.services.trackers.github_recovery import (
@@ -215,6 +216,28 @@ def _load_reply_context(conn: Any, op: Mapping[str, Any]) -> _ReplyContext:
     )
 
 
+def _covering_edit_op(conn: Any, ctx: _ReplyContext, *, min_revision: int) -> dict | None:
+    row = conn.execute(
+        """
+        SELECT * FROM sync_ops
+        WHERE tracked_thread_id = %s
+          AND op = 'edit_comment'
+          AND state = ANY(%s)
+          AND expected_remote_state = %s
+          AND COALESCE(local_revision, 0) >= %s
+        ORDER BY local_revision DESC, created_at DESC, id DESC
+        LIMIT 1
+        """,
+        (
+            str(ctx.thread["id"]),
+            list(LIVE_STATES),
+            encode_reply_target(ctx.reply_id),
+            min_revision,
+        ),
+    ).fetchone()
+    return dict(row) if row else None
+
+
 def _stale_intent(conn: Any, ctx: _ReplyContext, ops: OpStore) -> bool:
     current = conn.execute(
         "SELECT revision, deleted_at FROM comment_replies WHERE id = %s",
@@ -231,29 +254,11 @@ def _stale_intent(conn: Any, ctx: _ReplyContext, ops: OpStore) -> bool:
     live_revision = int(current.get("revision") or 0)
     if op_revision < live_revision:
         if op_kind == "add_comment":
-            # Only supersede a stale add_comment when a newer live add_comment
-            # exists to create the reply link; if an edit_comment was queued
-            # behind this already-sent add_comment, let this op create the link.
-            replacement = conn.execute(
-                """
-                SELECT 1 FROM sync_ops
-                WHERE tracked_thread_id = %s
-                  AND op = 'add_comment'
-                  AND state = ANY(%s)
-                  AND expected_remote_state = %s
-                  AND id <> %s
-                  AND COALESCE(local_revision, 0) > %s
-                LIMIT 1
-                """,
-                (
-                    str(ctx.thread["id"]),
-                    list(LIVE_STATES),
-                    encode_reply_target(ctx.reply_id),
-                    str(ctx.op["id"]),
-                    op_revision,
-                ),
-            ).fetchone()
-            if replacement is None:
+            # Only let a stale add_comment publish live_revision when an
+            # authorized live edit_comment covering live_revision is queued
+            # behind it (D4). Otherwise supersede so unauthorized edits are
+            # never published under this op's earlier actor_role.
+            if _covering_edit_op(conn, ctx, min_revision=live_revision) is not None:
                 return False
         ops.supersede(str(ctx.op["id"]), int(ctx.op["fence"]), reason="stale local revision")
         return True
@@ -341,6 +346,15 @@ def _execute_reply(conn: Any, op: Mapping[str, Any], ops: OpStore) -> None:
         return
     try:
         _policy_check(conn, ctx)
+        if kind == "add_comment" and int(ctx.op.get("local_revision") or 0) < int(ctx.reply.get("revision") or 0):
+            covering = _covering_edit_op(conn, ctx, min_revision=int(ctx.reply.get("revision") or 0))
+            if covering is not None:
+                policy_check(
+                    conn,
+                    project_id=ctx.project_id,
+                    op=covering,
+                    destination_generation=int(ctx.policy.get("destination_generation") or 0),
+                )
     except ProviderError as exc:
         # Policy pauses are pre-I/O: hand the op back to pending, never to recovery.
         apply_provider_error(

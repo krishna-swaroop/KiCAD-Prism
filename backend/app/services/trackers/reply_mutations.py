@@ -85,16 +85,18 @@ def _live_reply_ops(
     reply_id: str,
     *,
     op_kinds: tuple[str, ...] | None = None,
+    for_update: bool = False,
 ) -> list[dict]:
     kinds = list(op_kinds or tuple(REPLY_OPS))
+    lock_clause = " FOR UPDATE" if for_update else ""
     rows = conn.execute(
-        """
+        f"""
         SELECT * FROM sync_ops
         WHERE tracked_thread_id = %s
           AND op = ANY(%s)
           AND state = ANY(%s)
           AND expected_remote_state = %s
-        ORDER BY created_at ASC, id ASC
+        ORDER BY created_at ASC, id ASC{lock_clause}
         """,
         (thread_id, kinds, list(LIVE_STATES), encode_reply_target(reply_id)),
     ).fetchall()
@@ -108,9 +110,11 @@ def _supersede_stale_ops(
     reply_id: str,
     min_revision: int,
     except_op_id: str | None = None,
+    locked_ops: list[dict] | None = None,
 ) -> None:
     ops = OpStore(conn)
-    for row in _live_reply_ops(conn, thread_id, reply_id):
+    rows = locked_ops if locked_ops is not None else _live_reply_ops(conn, thread_id, reply_id, for_update=True)
+    for row in rows:
         if except_op_id and str(row["id"]) == except_op_id:
             continue
         # D2: never supersede an op already in sent/recovering/quarantine.
@@ -128,19 +132,37 @@ def _enqueue_reply_op(
     op_kind: str,
     actor: PromotionActor,
     expected_body_hash: str | None = None,
+    locked_ops: list[dict] | None = None,
 ) -> ReplyMutationResult:
     if not _is_prism_reply(reply):
         return ReplyMutationResult(action="skipped", reason="remote_origin")
     thread_id = str(thread["id"])
     reply_id = str(reply["id"])
     revision = int(reply.get("revision") or 1)
-    _supersede_stale_ops(conn, thread_id=thread_id, reply_id=reply_id, min_revision=revision)
+    live_ops = locked_ops if locked_ops is not None else _live_reply_ops(conn, thread_id, reply_id, for_update=True)
+    if op_kind == "add_comment":
+        in_flight_adds = [
+            row
+            for row in live_ops
+            if str(row.get("op") or "") == "add_comment" and str(row.get("state") or "") in RECOVERY_STATES
+        ]
+        if in_flight_adds:
+            if any(int(row.get("local_revision") or 0) >= revision for row in in_flight_adds):
+                return ReplyMutationResult(
+                    action="existing",
+                    op_id=str(in_flight_adds[0]["id"]),
+                    thread_id=thread_id,
+                    reason="pending_op",
+                )
+            # Lower-revision in-flight add_comment must not be duplicated or
+            # mask a newer revision; queue an edit_comment behind it instead.
+            op_kind = "edit_comment"
+    _supersede_stale_ops(conn, thread_id=thread_id, reply_id=reply_id, min_revision=revision, locked_ops=live_ops)
     pending = [
         row
-        for row in _live_reply_ops(conn, thread_id, reply_id, op_kinds=(op_kind,))
+        for row in _live_reply_ops(conn, thread_id, reply_id, op_kinds=(op_kind,), for_update=True)
         if int(row.get("local_revision") or 0) >= revision
         or op_kind == "delete_comment"
-        or (op_kind == "add_comment" and str(row.get("state") or "") in RECOVERY_STATES)
     ]
     if pending:
         return ReplyMutationResult(
@@ -259,22 +281,6 @@ def after_reply_edited(
     if not _is_prism_reply(reply):
         return ReplyMutationResult(action="skipped", reason="remote_origin")
 
-    link = _reply_link(conn, str(reply["id"]))
-    if link is None:
-        live_adds = _live_reply_ops(
-            conn, str(thread["id"]), str(reply["id"]), op_kinds=("add_comment",)
-        )
-        if not live_adds:
-            return ReplyMutationResult(action="skipped", reason="not_synced")
-        # Never supersede an already-sent/recovering add_comment (would risk a
-        # duplicate remote comment); queue an edit_comment behind it instead.
-        in_flight = any(str(op.get("state") or "") in RECOVERY_STATES for op in live_adds)
-        op_kind = "edit_comment" if in_flight else "add_comment"
-    else:
-        if not _thread_ready(thread):
-            return ReplyMutationResult(action="skipped")
-        op_kind = "edit_comment"
-
     policy = load_policy_row(conn, project_id, workspace_schema=workspace_schema)
     if policy is None:
         return ReplyMutationResult(action="skipped")
@@ -287,6 +293,26 @@ def after_reply_edited(
     except (PublicationDenied, DispatchPause):
         return ReplyMutationResult(action="skipped", reason="publication_paused")
 
+    thread_id = str(thread["id"])
+    reply_id = str(reply["id"])
+    # Lock the reply's live sync_ops rows before deciding between add_comment
+    # and edit_comment so concurrent claim()/mark_sent()/confirm() transitions
+    # serialize cleanly (avoiding StaleFence or silently dropped edits).
+    live_ops = _live_reply_ops(conn, thread_id, reply_id, for_update=True)
+    link = _reply_link(conn, reply_id)
+    if link is not None:
+        if link.get("unlinked_at") is not None:
+            return ReplyMutationResult(action="skipped", reason="unlinked")
+        op_kind = "edit_comment"
+    else:
+        live_adds = [row for row in live_ops if str(row.get("op") or "") == "add_comment"]
+        if not live_adds:
+            return ReplyMutationResult(action="skipped", reason="not_synced")
+        # Never supersede an already-sent/recovering add_comment (would risk a
+        # duplicate remote comment); queue an edit_comment behind it instead.
+        in_flight = any(str(op.get("state") or "") in RECOVERY_STATES for op in live_adds)
+        op_kind = "edit_comment" if in_flight else "add_comment"
+
     content = str(reply.get("content") or "")
     return _enqueue_reply_op(
         conn,
@@ -295,6 +321,7 @@ def after_reply_edited(
         op_kind=op_kind,
         actor=actor,
         expected_body_hash=body_hash(content),
+        locked_ops=live_ops,
     )
 
 

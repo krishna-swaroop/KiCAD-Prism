@@ -6,6 +6,8 @@ import hashlib
 import hmac
 import json
 import sys
+import threading
+import time
 import unittest
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -2117,6 +2119,343 @@ class AdversarialPostgresSuite(unittest.TestCase):
         self.assertEqual(len(self.forge.comment_calls), 0)
         self.assertEqual(len(self.forge.comments), 1)
         self.assertIn("recovered then edited", self.forge.comments["8801"].body)
+
+    def test_viewer_edit_after_designer_share_is_never_published_under_designer_authority(self) -> None:
+        self._seed_linked_thread()
+        self._insert_prism_reply(content="viewer rev 1", revision=1)
+        self.conn.execute(
+            "UPDATE comment_replies SET sync_state = 'unsynced_local', author_user_id = %s WHERE id = %s",
+            ("u_viewer", REPLY_ID),
+        )
+        shared = share_reply(
+            self.conn,
+            project_id=PROJECT_ID,
+            comment={"id": COMMENT_ID, "revision": 1, "replies": []},
+            reply={"id": REPLY_ID, "revision": 1, "content": "viewer rev 1", "origin": "prism", "author": "Viewer"},
+            actor=DESIGNER,
+            workspace_schema=self.scratch.name,
+        )
+        self.conn.commit()
+        self.assertEqual(shared.action, "enqueued")
+        assert shared.op_id is not None
+
+        # Viewer edits rev 1 -> rev 2 before op_1 executes; publication is denied.
+        self.conn.execute(
+            "UPDATE comment_replies SET revision = 2, content = 'viewer unauthorized rev 2' WHERE id = %s",
+            (REPLY_ID,),
+        )
+        edited = after_reply_edited(
+            self.conn,
+            project_id=PROJECT_ID,
+            comment={"id": COMMENT_ID, "revision": 1, "replies": []},
+            reply={
+                "id": REPLY_ID,
+                "revision": 2,
+                "content": "viewer unauthorized rev 2",
+                "origin": "prism",
+                "author": "Viewer",
+            },
+            actor=VIEWER,
+            workspace_schema=self.scratch.name,
+        )
+        self.conn.commit()
+        self.assertEqual(edited.action, "skipped")
+        self.assertEqual(edited.reason, "publication_required")
+
+        # Worker executes designer's op_1: must supersede rather than publish rev 2.
+        claim = self.ops.claim("worker-a")
+        assert claim is not None
+        self.ops.mark_sent(str(claim["id"]), int(claim["fence"]))
+        self.conn.commit()
+        execute_claimed_op(self.ops.get(shared.op_id))
+        self.conn.commit()
+
+        self.assertEqual(self.ops.get(shared.op_id)["state"], "superseded")
+        self.assertEqual(len(self.forge.comment_calls), 0)
+        self.assertEqual(len(self.forge.comments), 0)
+
+    def test_admin_share_with_designer_edit_pauses_when_promote_min_role_raised(self) -> None:
+        self._seed_linked_thread()
+        self._insert_prism_reply(content="rev 1", revision=1)
+        admin = PromotionActor(user_id="u_admin", role="admin")
+        shared = share_reply(
+            self.conn,
+            project_id=PROJECT_ID,
+            comment={"id": COMMENT_ID, "revision": 1, "replies": []},
+            reply={"id": REPLY_ID, "revision": 1, "content": "rev 1", "origin": "prism", "author": "Priya"},
+            actor=admin,
+            workspace_schema=self.scratch.name,
+        )
+        self.conn.commit()
+        assert shared.op_id is not None
+
+        claim = self.ops.claim("worker-a")
+        assert claim is not None
+        self.ops.mark_sent(str(claim["id"]), int(claim["fence"]))
+        self.conn.commit()
+
+        # Designer edits while op_1 is sent -> queues edit_comment(rev 2, actor_role=designer).
+        self.conn.execute(
+            "UPDATE comment_replies SET revision = 2, content = 'designer rev 2' WHERE id = %s",
+            (REPLY_ID,),
+        )
+        edited = after_reply_edited(
+            self.conn,
+            project_id=PROJECT_ID,
+            comment={"id": COMMENT_ID, "revision": 1, "replies": []},
+            reply={"id": REPLY_ID, "revision": 2, "content": "designer rev 2", "origin": "prism", "author": "Priya"},
+            actor=DESIGNER,
+            workspace_schema=self.scratch.name,
+        )
+        self.assertEqual(edited.action, "enqueued")
+        # Raise promote_min_role to admin before op_1 executes -> covering edit's actor is now forbidden.
+        self.conn.execute(
+            "UPDATE project_trackers SET promote_min_role = 'admin' WHERE project_id = %s",
+            (PROJECT_ID,),
+        )
+        self.conn.commit()
+
+        execute_claimed_op(self.ops.get(shared.op_id))
+        self.conn.commit()
+
+        row = self.ops.get(shared.op_id)
+        self.assertEqual(row["state"], "pending")
+        self.assertEqual((row.get("last_error") or {}).get("class"), "forbidden")
+        self.assertEqual(len(self.forge.comment_calls), 0)
+
+    def test_after_reply_edited_serializes_with_concurrent_worker_claim_and_mark_sent(self) -> None:
+        self._seed_linked_thread()
+        self._insert_prism_reply(content="v1", revision=1)
+        added = after_reply_added(
+            self.conn,
+            project_id=PROJECT_ID,
+            comment={"id": COMMENT_ID, "revision": 1, "replies": []},
+            reply={"id": REPLY_ID, "revision": 1, "content": "v1", "origin": "prism", "author": "Priya"},
+            actor=DESIGNER,
+            workspace_schema=self.scratch.name,
+        )
+        self.conn.commit()
+        assert added.op_id is not None
+
+        worker_conn = self.scratch.connect()
+        edit_conn = self.scratch.connect()
+        try:
+            worker_ops = OpStore(worker_conn)
+            claimed = worker_ops.claim("worker-a")
+            assert claimed is not None
+            worker_ops.mark_sent(str(claimed["id"]), int(claimed["fence"]))
+            # Worker holds row lock on op_1 (uncommitted transition pending -> sent).
+
+            started = threading.Event()
+            holder: dict[str, object] = {}
+
+            def run_edit() -> None:
+                try:
+                    edit_conn.execute(
+                        "UPDATE comment_replies SET revision = 2, content = 'concurrent v2' WHERE id = %s",
+                        (REPLY_ID,),
+                    )
+                    started.set()
+                    holder["outcome"] = after_reply_edited(
+                        edit_conn,
+                        project_id=PROJECT_ID,
+                        comment={"id": COMMENT_ID, "revision": 1, "replies": []},
+                        reply={
+                            "id": REPLY_ID,
+                            "revision": 2,
+                            "content": "concurrent v2",
+                            "origin": "prism",
+                            "author": "Priya",
+                        },
+                        actor=DESIGNER,
+                        workspace_schema=self.scratch.name,
+                    )
+                    edit_conn.commit()
+                except BaseException as exc:  # pragma: no cover - surfaced below
+                    holder["error"] = exc
+
+            thread = threading.Thread(target=run_edit)
+            thread.start()
+            self.assertTrue(started.wait(timeout=5))
+            time.sleep(0.05)
+            # Edit must wait on the FOR UPDATE lock rather than raising StaleFence or returning early.
+            self.assertTrue(thread.is_alive())
+
+            worker_conn.commit()
+            thread.join(timeout=5)
+            self.assertFalse(thread.is_alive())
+            self.assertNotIn("error", holder)
+            outcome = holder["outcome"]
+            self.assertEqual(outcome.action, "enqueued")
+            self.assertEqual(self.ops.get(added.op_id)["state"], "sent")
+            edit_row = self.ops.get(str(outcome.op_id))
+            self.assertEqual(edit_row["op"], "edit_comment")
+            self.assertEqual(edit_row["local_revision"], 2)
+        finally:
+            worker_conn.close()
+            edit_conn.close()
+
+    def test_after_reply_edited_serializes_with_concurrent_worker_confirm_and_link(self) -> None:
+        self._seed_linked_thread()
+        self._insert_prism_reply(content="v1", revision=1)
+        added = after_reply_added(
+            self.conn,
+            project_id=PROJECT_ID,
+            comment={"id": COMMENT_ID, "revision": 1, "replies": []},
+            reply={"id": REPLY_ID, "revision": 1, "content": "v1", "origin": "prism", "author": "Priya"},
+            actor=DESIGNER,
+            workspace_schema=self.scratch.name,
+        )
+        self.conn.commit()
+        assert added.op_id is not None
+
+        claimed = self.ops.claim("worker-a")
+        assert claimed is not None
+        self.ops.mark_sent(str(claimed["id"]), int(claimed["fence"]))
+        self.conn.commit()
+
+        worker_conn = self.scratch.connect()
+        edit_conn = self.scratch.connect()
+        try:
+            # Worker inserts tracked_replies and confirms op_1 in an uncommitted txn.
+            TrackerStore(worker_conn).insert_reply_link(
+                link_id="trl_race",
+                tracked_thread_id=THREAD_ID,
+                reply_id=REPLY_ID,
+                external_comment_id=EXT_COMMENT,
+            )
+            OpStore(worker_conn).confirm(added.op_id, int(claimed["fence"]), external_result_id=EXT_COMMENT)
+
+            started = threading.Event()
+            holder: dict[str, object] = {}
+
+            def run_edit() -> None:
+                try:
+                    edit_conn.execute(
+                        "UPDATE comment_replies SET revision = 2, content = 'edit during confirm' WHERE id = %s",
+                        (REPLY_ID,),
+                    )
+                    started.set()
+                    holder["outcome"] = after_reply_edited(
+                        edit_conn,
+                        project_id=PROJECT_ID,
+                        comment={"id": COMMENT_ID, "revision": 1, "replies": []},
+                        reply={
+                            "id": REPLY_ID,
+                            "revision": 2,
+                            "content": "edit during confirm",
+                            "origin": "prism",
+                            "author": "Priya",
+                        },
+                        actor=DESIGNER,
+                        workspace_schema=self.scratch.name,
+                    )
+                    edit_conn.commit()
+                except BaseException as exc:  # pragma: no cover - surfaced below
+                    holder["error"] = exc
+
+            thread = threading.Thread(target=run_edit)
+            thread.start()
+            self.assertTrue(started.wait(timeout=5))
+            time.sleep(0.05)
+            self.assertTrue(thread.is_alive())
+
+            worker_conn.commit()
+            thread.join(timeout=5)
+            self.assertFalse(thread.is_alive())
+            self.assertNotIn("error", holder)
+            outcome = holder["outcome"]
+            self.assertEqual(outcome.action, "enqueued")
+            edit_row = self.ops.get(str(outcome.op_id))
+            self.assertEqual(edit_row["op"], "edit_comment")
+            self.assertEqual(edit_row["local_revision"], 2)
+        finally:
+            worker_conn.close()
+            edit_conn.close()
+
+    def test_after_reply_edited_locks_pending_add_comment_against_concurrent_claim(self) -> None:
+        self._seed_linked_thread()
+        self._insert_prism_reply(content="v1", revision=1)
+        added = after_reply_added(
+            self.conn,
+            project_id=PROJECT_ID,
+            comment={"id": COMMENT_ID, "revision": 1, "replies": []},
+            reply={"id": REPLY_ID, "revision": 1, "content": "v1", "origin": "prism", "author": "Priya"},
+            actor=DESIGNER,
+            workspace_schema=self.scratch.name,
+        )
+        self.conn.commit()
+        assert added.op_id is not None
+
+        # Begin edit on self.conn without committing yet; op_1 is locked FOR UPDATE and superseded.
+        self.conn.execute(
+            "UPDATE comment_replies SET revision = 2, content = 'v2' WHERE id = %s",
+            (REPLY_ID,),
+        )
+        edited = after_reply_edited(
+            self.conn,
+            project_id=PROJECT_ID,
+            comment={"id": COMMENT_ID, "revision": 1, "replies": []},
+            reply={"id": REPLY_ID, "revision": 2, "content": "v2", "origin": "prism", "author": "Priya"},
+            actor=DESIGNER,
+            workspace_schema=self.scratch.name,
+        )
+        self.assertEqual(edited.action, "enqueued")
+
+        worker_conn = self.scratch.connect()
+        try:
+            # SKIP LOCKED must skip the locked pending op_1 instead of claiming a stale op.
+            self.assertIsNone(OpStore(worker_conn).claim("worker-a"))
+            worker_conn.commit()
+
+            self.conn.commit()
+            claimed = OpStore(worker_conn).claim("worker-a")
+            worker_conn.commit()
+            assert claimed is not None
+            self.assertEqual(claimed["id"], edited.op_id)
+            self.assertEqual(claimed["op"], "add_comment")
+            self.assertEqual(claimed["local_revision"], 2)
+        finally:
+            worker_conn.close()
+
+    def test_share_reply_at_newer_revision_does_not_mask_edit_behind_sent_add_comment(self) -> None:
+        self._seed_linked_thread()
+        self._insert_prism_reply(content="v1", revision=1)
+        added = after_reply_added(
+            self.conn,
+            project_id=PROJECT_ID,
+            comment={"id": COMMENT_ID, "revision": 1, "replies": []},
+            reply={"id": REPLY_ID, "revision": 1, "content": "v1", "origin": "prism", "author": "Priya"},
+            actor=DESIGNER,
+            workspace_schema=self.scratch.name,
+        )
+        self.conn.commit()
+        assert added.op_id is not None
+
+        claimed = self.ops.claim("worker-a")
+        assert claimed is not None
+        self.ops.mark_sent(str(claimed["id"]), int(claimed["fence"]))
+        self.conn.commit()
+
+        self.conn.execute(
+            "UPDATE comment_replies SET revision = 2, content = 'v2' WHERE id = %s",
+            (REPLY_ID,),
+        )
+        shared = share_reply(
+            self.conn,
+            project_id=PROJECT_ID,
+            comment={"id": COMMENT_ID, "revision": 1, "replies": []},
+            reply={"id": REPLY_ID, "revision": 2, "content": "v2", "origin": "prism", "author": "Priya"},
+            actor=DESIGNER,
+            workspace_schema=self.scratch.name,
+        )
+        self.conn.commit()
+        self.assertEqual(shared.action, "enqueued")
+        self.assertNotEqual(shared.op_id, added.op_id)
+        self.assertEqual(self.ops.get(added.op_id)["state"], "sent")
+        queued = self.ops.get(str(shared.op_id))
+        self.assertEqual(queued["op"], "edit_comment")
+        self.assertEqual(queued["local_revision"], 2)
 
 
 if __name__ == "__main__":
