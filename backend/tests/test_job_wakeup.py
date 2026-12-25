@@ -59,6 +59,22 @@ class IdleWaitTests(unittest.TestCase):
     def test_without_a_listener_the_worker_polls(self) -> None:
         self.assertEqual(self._waits(listening=False, due=False), [1.0])
 
+    def test_the_idle_wait_ends_at_the_next_scan(self) -> None:
+        worker = prism_worker.PrismWorker("prism")
+        worker.poll_seconds = 0.5
+        with mock.patch.object(prism_worker.time, "monotonic", return_value=100.0):
+            for tracker, webhook, expected in ((105.0, 102.0, 2.0), (100.1, 105.0, 0.5), (99.0, 0.0, 5.0)):
+                with self.subTest(tracker=tracker, webhook=webhook):
+                    worker._next_tracker_scan, worker._next_webhook_delivery = tracker, webhook
+                    self.assertEqual(worker.idle_wait_seconds(), expected)
+
+    def test_a_profile_request_is_looked_for_on_every_pass(self) -> None:
+        worker = prism_worker.PrismWorker("prism")
+        with mock.patch.object(profiler, "claim_for_worker", return_value=None) as claim:
+            worker.schedule_profiles()
+            worker.schedule_profiles()
+        self.assertEqual(claim.call_count, 2)
+
     def test_a_stop_request_ends_the_wait(self) -> None:
         worker = prism_worker.PrismWorker("catalog")
         threading.Timer(0.05, worker.request_stop).start()

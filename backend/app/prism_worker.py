@@ -238,7 +238,6 @@ class PrismWorker:
         self._next_webhook_delivery = 0.0
         self._webhook_delivery: threading.Thread | None = None
         self._next_worker_heartbeat = 0.0
-        self._next_profile_poll = 0.0
         self._profile_run: threading.Thread | None = None
         self._next_claim_maintenance = 0.0
         self.claim_maintenance_interval_seconds = CLAIM_MAINTENANCE_INTERVAL_SECONDS
@@ -283,6 +282,17 @@ class PrismWorker:
         if now - self._last_database_error_log >= 10:
             logger.exception("Database operation failed while trying to %s", operation)
             self._last_database_error_log = now
+
+    def idle_wait_seconds(self) -> float:
+        """How long an idle worker may sleep: until its next five-second scan, if that comes first.
+
+        Without this, a wake-up just before a scan was due put it off by a whole idle wait.
+        """
+
+        now = time.monotonic()
+        scans = (self._next_tracker_scan, self._next_webhook_delivery, self._next_supply_scan)
+        remaining = [scan - now for scan in scans if scan > now]
+        return max(self.poll_seconds, min([IDLE_WAIT_SECONDS, *remaining]))
 
     def work_due(self) -> bool:
         try:
@@ -1032,15 +1042,15 @@ class PrismWorker:
         self._webhook_delivery.start()
 
     def schedule_profiles(self) -> None:
-        """Take a requested ops profile of this supervisor (ADR §11, D26), once a second.
+        """Take a requested ops profile of this supervisor (ADR §11, D26).
 
         The sampling runs in its own daemon thread, so it watches the
         supervision loop rather than stalling it.
         """
 
-        if self.worker_pool != "prism" or time.monotonic() < self._next_profile_poll:
+        # Every pass: a request wakes the worker, and looking for one is a single read.
+        if self.worker_pool != "prism":
             return
-        self._next_profile_poll = time.monotonic() + 1.0
         if self._profile_run is not None and self._profile_run.is_alive():
             return
         from app.services.ops import profiler
@@ -1204,7 +1214,7 @@ class PrismWorker:
             elif due or self.running or self.pending_releases or not listening:
                 self.wakeups.wait(self.poll_seconds)
             else:
-                self.wakeups.wait(max(self.poll_seconds, IDLE_WAIT_SECONDS))
+                self.wakeups.wait(self.idle_wait_seconds())
 
         for running in self.running.values():
             self.begin_termination(running, "worker_shutdown")
