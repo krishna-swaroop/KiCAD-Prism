@@ -2493,10 +2493,7 @@ class PrismDialog(wx.Dialog):
             # Only rows KiCad can actually jump to are clickable. A schematic row
             # gets no hand cursor and no hover, because clicking it could not do
             # anything, better than a row that lies. See crossprobe.py.
-            clickable = crossprobe is not None and (
-                kind == "pcb"
-                or (kind == "sch" and crossprobe.schematic_probe_available())
-            )
+            clickable = crossprobe is not None and kind == "pcb"
             for group in groups[:MAX_ROWS_PER_FILE]:
                 row_group = dict(group, file_kind=kind)
                 holder.Add(
