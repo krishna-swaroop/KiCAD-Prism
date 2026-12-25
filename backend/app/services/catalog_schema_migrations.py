@@ -2,8 +2,8 @@
 
 The workspace schema has carried a migration ladder since it was introduced.
 The catalog instead had a single version string, and an installation whose
-database did not carry that exact string was told at startup to run
-``scripts/reset_prism_postgres.py`` with destructive confirmation. That made the
+database did not carry that exact string was told at startup to run a
+destructive reset script. That made the
 first catalog schema change in any release equivalent to discarding every
 component, revision, release record, review decision and asset row on the
 installation -- and it would have surfaced for the first time on somebody's

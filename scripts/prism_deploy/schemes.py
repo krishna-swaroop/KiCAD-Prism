@@ -408,15 +408,6 @@ def validate_port(value: str) -> str | None:
     return None
 
 
-def validate_session_secret(value: str) -> str | None:
-    """Mirror the backend's own rules so a bad value fails here, not at startup."""
-    if len(value) < 32:
-        return "Must be at least 32 characters."
-    if len(set(value)) < 8:
-        return "Must contain at least 8 distinct characters."
-    return None
-
-
 def validate_resolver(value: str) -> str | None:
     """Accept an IPv4 or IPv6 literal. A hostname here cannot be resolved yet."""
     import ipaddress
