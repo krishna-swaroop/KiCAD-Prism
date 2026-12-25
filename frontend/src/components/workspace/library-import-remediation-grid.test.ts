@@ -216,6 +216,21 @@ describe("groupProposals", () => {
     ];
     expect(groupProposals(rows, {}, true)[0].references).toEqual(["C149", "C150", "C151"]);
   });
+
+  it("sorts grouped references in natural case-insensitive order matching localeCompare", () => {
+    const unsorted = ["R10", "R2", "r2", "R02", "C100", "C9", "C10", "U1A", "U1B"];
+    const rows = [
+      proposal({
+        id: "p1",
+        reference: "R10",
+        metadata: { ...proposal().metadata, references: unsorted },
+      }),
+    ];
+    const expected = [...new Set(unsorted)].sort((a, b) =>
+      a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })
+    );
+    expect(groupProposals(rows, {}, true)[0].references).toEqual(expected);
+  });
 });
 
 describe("groupProblems", () => {
