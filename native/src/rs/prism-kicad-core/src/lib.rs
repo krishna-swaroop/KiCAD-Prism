@@ -44,7 +44,7 @@ pub mod schematic_design;
 mod schematic_effective;
 #[cfg(feature = "embedded-resource-zstd")]
 pub mod schematic_embedded;
-pub mod schematic_netlist;
+mod schematic_netlist;
 mod schematic_page_plot;
 mod schematic_plot_projector;
 pub mod schematic_plotter_ir;
@@ -212,10 +212,6 @@ pub use schematic_design::{
     build_schematic_scalar_design_nets_with_settings,
 };
 pub use schematic_effective::SchematicEffectiveSymbol;
-pub use schematic_netlist::{
-    SchematicLocalNet, SchematicLocalNetLimits, SchematicLocalNetTerminal,
-    build_schematic_occurrence_nets, build_schematic_occurrence_nets_with_settings,
-};
 pub use schematic_page_plot::{
     ProjectedSchematicPagePlotArtifact, SchematicOccurrenceSelector, SchematicPageContextOverrides,
     SchematicPagePlotError, SchematicPagePlotErrorKind, SchematicPagePlotRequest,
