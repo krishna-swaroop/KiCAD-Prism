@@ -83,21 +83,19 @@ pub use board_plot_contract::{
     project_board_plot_document_a0, project_board_plot_document_with_metadata_a0,
 };
 pub use board_plotter_ir::{
-    BoardBoundsLimits, BoardDimensionOperation, BoardDimensionRecord, BoardFootprintBlock,
+    BoardDimensionOperation, BoardDimensionRecord, BoardFootprintBlock,
     BoardFootprintBlockAttributes, BoardFootprintChildAttributes, BoardFootprintChildMetadata,
     BoardFootprintOperation, BoardFootprintPlacement, BoardFootprintRecord, BoardGraphicRecord,
-    BoardGraphicRecordKind, BoardNetClassAssignments, BoardNetClassExtras, BoardPlotBuildProfile,
-    BoardPlotDocument, BoardPlotFacts, BoardPlotFactsBuildProfile, BoardPlotLimits,
-    BoardPlotRecord, BoardPlotSourceArtifact, BoardRenderFacts, BoardSegmentRecord,
-    BoardTableOperation, BoardTableRecord, BoardTextBoxOperation, BoardTextBoxRecord,
-    BoardTextHAlign, BoardTextOperation, BoardTextRecord, BoardTextRenderCache,
+    BoardGraphicRecordKind, BoardNetClassAssignments, BoardNetClassExtras, BoardPlotDocument,
+    BoardPlotLimits, BoardPlotRecord, BoardPlotSourceArtifact, BoardRenderFacts,
+    BoardSegmentRecord, BoardTableOperation, BoardTableRecord, BoardTextBoxOperation,
+    BoardTextBoxRecord, BoardTextHAlign, BoardTextOperation, BoardTextRecord, BoardTextRenderCache,
     BoardTextRenderCacheCoordinateSpace, BoardTextRenderCacheSource, BoardTextVAlign,
     BoardTextVariables, BoardTrackArcRecord, BoardViaFabrication, BoardViaOperation,
     BoardViaOperationKind, BoardViaRecord, BoardViaType, BoardZoneRecord,
     board_plot_artifact_with_sidecars, board_plot_artifact_with_text_cache_sidecar,
     board_plot_document, board_plot_document_with_net_classes, board_plot_document_with_sidecars,
-    board_plot_document_with_text_cache_sidecar, board_plot_facts_with_sidecars,
-    board_plot_facts_with_sidecars_profiled,
+    board_plot_document_with_text_cache_sidecar,
 };
 pub use compiled_schematic_graph::{
     CompiledGraphIdentityAllocator, CompiledGraphIdentityError, CompiledSchematicGraphLimits,

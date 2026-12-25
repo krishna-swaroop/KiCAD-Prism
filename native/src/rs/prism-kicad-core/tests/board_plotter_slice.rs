@@ -2,9 +2,9 @@ use prism_kicad_core::{
     BoardFootprintOperation, BoardGraphicRecord, BoardGraphicRecordKind, BoardNetClassAssignments,
     BoardPlotLimits, BoardPlotRecord, BoardSegmentRecord, BoardTextVariables, BoardTrackArcRecord,
     BoardViaOperationKind, BoardViaRecord, BoardViaType, BoardZoneRecord, ErrorKind, PcbLimits,
-    PlotterFill, PlotterOperation, board_plot_document, board_plot_document_with_net_classes,
-    board_plot_document_with_sidecars, board_plot_facts_with_sidecars,
-    board_plot_facts_with_sidecars_profiled, project_board_plot_document_a0,
+    PlotterFill, PlotterOperation, board_plot_artifact_with_sidecars, board_plot_document,
+    board_plot_document_with_net_classes, board_plot_document_with_sidecars,
+    project_board_plot_document_a0,
 };
 
 fn graphic(record: &BoardPlotRecord) -> &BoardGraphicRecord {
@@ -57,41 +57,8 @@ const LINE_BOARD: &str = r#"(kicad_pcb
 )"#;
 
 #[test]
-fn profiled_board_facts_preserve_the_normal_document() {
-    let classes = BoardNetClassAssignments::default();
-    let variables = BoardTextVariables::default();
-    let expected = board_plot_facts_with_sidecars(
-        LINE_BOARD,
-        BoardPlotLimits::default(),
-        PcbLimits::default(),
-        &classes,
-        &variables,
-    )
-    .expect("normal board facts")
-    .into_document();
-    let (actual, profile) = board_plot_facts_with_sidecars_profiled(
-        LINE_BOARD,
-        BoardPlotLimits::default(),
-        PcbLimits::default(),
-        &classes,
-        &variables,
-    )
-    .expect("profiled board facts");
-    assert_eq!(actual.into_document(), expected);
-    assert!(
-        profile
-            .plot
-            .selected_view_parse_ns
-            .saturating_add(profile.plot.decode_graphics_ns)
-            .saturating_add(profile.plot.graphic_records_ns)
-            .saturating_add(profile.bound_pcb_view_parse_ns)
-            > 0
-    );
-}
-
-#[test]
 fn board_facts_intersect_caller_and_plot_parse_limits() {
-    let error = board_plot_facts_with_sidecars(
+    let error = board_plot_artifact_with_sidecars(
         LINE_BOARD,
         BoardPlotLimits::default(),
         PcbLimits {
@@ -803,7 +770,7 @@ fn pth_policy_uses_exact_pad_layers_and_geometric_connectivity() {
 }
 
 #[test]
-fn pad_offset_moves_copper_not_drill_and_drill_only_geometry_sets_bounds() {
+fn pad_offset_moves_copper_not_drill() {
     let source = r#"(kicad_pcb
       (layers (0 "F.Cu" signal) (2 "In1.Cu" power) (31 "B.Cu" signal))
       (footprint "Test:Offset" (layer "F.Cu") (at 10 20 90)
@@ -834,23 +801,6 @@ fn pad_offset_moves_copper_not_drill_and_drill_only_geometry_sets_bounds() {
             (drill.start_y + drill.end_y) / 2,
         ),
         (2_000_000, 2_000_000)
-    );
-
-    let facts = board_plot_facts_with_sidecars(
-        source,
-        BoardPlotLimits::default(),
-        PcbLimits::default(),
-        &BoardNetClassAssignments::default(),
-        &BoardTextVariables::default(),
-    )
-    .expect("offset pad facts");
-    let bounds = facts
-        .bounds(None, Default::default())
-        .expect("offset pad bounds")
-        .expect("non-empty bounds");
-    assert_eq!(
-        (bounds[2] - bounds[0], bounds[3] - bounds[1]),
-        (1_200_000, 1_200_000)
     );
 }
 
