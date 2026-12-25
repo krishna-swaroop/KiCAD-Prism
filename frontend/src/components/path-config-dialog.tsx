@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import {
     Dialog,
     DialogContent,
@@ -105,19 +105,32 @@ export function PathConfigDialog({ projectId, open, onOpenChange }: PathConfigDi
     const [saveError, setSaveError] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
     const [detecting, setDetecting] = useState(false);
+    const fetchControllerRef = useRef<AbortController | null>(null);
 
     const formatWorkflows = useCallback(
         (workflows?: unknown[]) => JSON.stringify(Array.isArray(workflows) ? workflows : [], null, 2),
         []
     );
 
-    const fetchConfig = useCallback(async (signal?: AbortSignal) => {
+    const fetchConfig = useCallback(async () => {
+        fetchControllerRef.current?.abort();
+        const controller = new AbortController();
+        fetchControllerRef.current = controller;
+        const { signal } = controller;
+
         setLoaded(false);
         setLoadError(null);
         setSaveError(null);
+        setConfig({});
+        setOriginalConfig({});
+        setResolvedPaths({});
+        setSource("auto-detected");
+        setWorkflowsText("[]");
+        setWorkflowsError(null);
+
         try {
             const data = await fetchJson<PathConfigResponse>(`/api/projects/${projectId}/config`, { signal });
-            if (signal?.aborted) {
+            if (signal.aborted) {
                 return;
             }
             const nextConfig = data.config || {};
@@ -129,7 +142,7 @@ export function PathConfigDialog({ projectId, open, onOpenChange }: PathConfigDi
             setWorkflowsError(null);
             setLoaded(true);
         } catch (err) {
-            if (err instanceof DOMException && err.name === "AbortError") {
+            if (signal.aborted || (err instanceof DOMException && err.name === "AbortError")) {
                 return;
             }
             const message = err instanceof Error && err.message
@@ -137,6 +150,10 @@ export function PathConfigDialog({ projectId, open, onOpenChange }: PathConfigDi
                 : "Failed to load project settings.";
             setLoadError(message);
             toast.error(message);
+        } finally {
+            if (fetchControllerRef.current === controller) {
+                fetchControllerRef.current = null;
+            }
         }
     }, [formatWorkflows, projectId]);
 
@@ -262,11 +279,16 @@ export function PathConfigDialog({ projectId, open, onOpenChange }: PathConfigDi
     };
 
     useEffect(() => {
-        if (open) {
-            const controller = new AbortController();
-            fetchConfig(controller.signal);
-            return () => controller.abort();
+        if (!open) {
+            fetchControllerRef.current?.abort();
+            fetchControllerRef.current = null;
+            return;
         }
+        void fetchConfig();
+        return () => {
+            fetchControllerRef.current?.abort();
+            fetchControllerRef.current = null;
+        };
     }, [open, fetchConfig]);
 
     const handleChange = (key: keyof PathConfig, value: string) => {

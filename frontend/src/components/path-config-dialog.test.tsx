@@ -116,4 +116,93 @@ describe("PathConfigDialog", () => {
         const saveButton = screen.getByRole("button", { name: /save configuration/i }) as HTMLButtonElement;
         expect(saveButton.disabled).toBe(false);
     });
+
+    it("aborts an in-flight Retry on project switch so it neither overwrites newer config nor fires a stale error toast", async () => {
+        type Deferred<T> = {
+            promise: Promise<T>;
+            resolve: (value: T) => void;
+            reject: (reason?: unknown) => void;
+        };
+        const defer = <T,>(): Deferred<T> => {
+            let resolve!: (value: T) => void;
+            let reject!: (reason?: unknown) => void;
+            const promise = new Promise<T>((res, rej) => {
+                resolve = res;
+                reject = rej;
+            });
+            return { promise, resolve, reject };
+        };
+
+        const retryDeferred = defer<{ config: { project_name: string }; resolved: Record<string, string | null>; source: string }>();
+        let retrySignal: AbortSignal | undefined;
+
+        api.fetchJson
+            .mockRejectedValueOnce(new Error("Initial load failed"))
+            .mockImplementationOnce((_url: string, init?: RequestInit) => {
+                retrySignal = init?.signal ?? undefined;
+                return retryDeferred.promise;
+            })
+            .mockResolvedValueOnce({
+                config: { project_name: "Project Two", description: "Fresh config", workflows: [] },
+                resolved: {},
+                source: "explicit",
+            });
+
+        const { rerender } = render(<PathConfigDialog projectId="p1" open onOpenChange={vi.fn()} />);
+
+        await screen.findByRole("alert");
+        expect(toastMock.error).toHaveBeenCalledTimes(1);
+
+        fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+        expect(retrySignal).toBeDefined();
+        expect(retrySignal?.aborted).toBe(false);
+
+        // Switch project while Retry for p1 is still in flight.
+        rerender(<PathConfigDialog projectId="p2" open onOpenChange={vi.fn()} />);
+        expect(retrySignal?.aborted).toBe(true);
+
+        await waitFor(() =>
+            expect((screen.getByLabelText("Project Name") as HTMLInputElement).value).toBe("Project Two"),
+        );
+
+        // Even if the stale Retry resolves late, it must not overwrite Project Two.
+        retryDeferred.resolve({
+            config: { project_name: "Stale Project One" },
+            resolved: {},
+            source: "explicit",
+        });
+        await Promise.resolve();
+        expect((screen.getByLabelText("Project Name") as HTMLInputElement).value).toBe("Project Two");
+        expect(toastMock.error).toHaveBeenCalledTimes(1);
+    });
+
+    it("aborts an in-flight Retry on dialog close and suppresses stale error toasts", async () => {
+        let rejectRetry!: (reason?: unknown) => void;
+        let retrySignal: AbortSignal | undefined;
+
+        api.fetchJson
+            .mockRejectedValueOnce(new Error("Initial load failed"))
+            .mockImplementationOnce((_url: string, init?: RequestInit) => {
+                retrySignal = init?.signal ?? undefined;
+                return new Promise((_resolve, reject) => {
+                    rejectRetry = reject;
+                });
+            });
+
+        const { rerender } = render(<PathConfigDialog projectId="p1" open onOpenChange={vi.fn()} />);
+
+        await screen.findByRole("alert");
+        expect(toastMock.error).toHaveBeenCalledTimes(1);
+
+        fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+        expect(retrySignal?.aborted).toBe(false);
+
+        rerender(<PathConfigDialog projectId="p1" open={false} onOpenChange={vi.fn()} />);
+        expect(retrySignal?.aborted).toBe(true);
+
+        // Even a non-AbortError rejection after close must be ignored.
+        rejectRetry(new Error("Late network failure"));
+        await Promise.resolve();
+        expect(toastMock.error).toHaveBeenCalledTimes(1);
+    });
 });

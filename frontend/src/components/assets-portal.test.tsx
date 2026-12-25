@@ -89,3 +89,32 @@ it("renders an error state when the assets fetch rejects", async () => {
     expect(alerts[0]?.textContent).toContain("Network offline");
     expect(screen.queryByText("No files found")).toBeNull();
 });
+
+it("isolates a rejection or malformed JSON in one pane without clobbering the other pane", async () => {
+    api.fetchJson.mockResolvedValue({ commit: "e".repeat(40), outputFolders: {}, items: [] });
+    api.fetchApi.mockImplementation(async (url: string) => {
+        if (url.includes("type=design")) {
+            return {
+                ok: true,
+                json: async () => {
+                    throw new SyntaxError("Unexpected token < in JSON");
+                },
+            };
+        }
+        return {
+            ok: true,
+            json: async () => [file("healthy-gerbers.zip")],
+        };
+    });
+
+    render(
+        <MemoryRouter initialEntries={["/?section=assets"]}>
+            <AssetsPortal projectId="p1" commit={"e".repeat(40)} />
+        </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("healthy-gerbers.zip")).toBeTruthy();
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]?.textContent).toContain("Unexpected token < in JSON");
+});

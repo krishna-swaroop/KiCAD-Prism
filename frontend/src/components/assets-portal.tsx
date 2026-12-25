@@ -236,6 +236,29 @@ export function AssetsPortal({ projectId, commit }: AssetsPortalProps) {
         const controller = new AbortController();
         const { signal } = controller;
 
+        const fetchPane = async (
+            url: string,
+            fallbackError: string,
+            onSuccess: (items: FileItem[]) => void,
+            onError: (message: string) => void,
+        ) => {
+            try {
+                const res = await fetchApi(url, { signal });
+                if (signal.aborted) return;
+                if (res.ok) {
+                    const data = (await res.json()) as FileItem[];
+                    if (!signal.aborted) onSuccess(data);
+                } else {
+                    const message = (await readApiError(res, fallbackError)) || fallbackError;
+                    if (!signal.aborted) onError(message);
+                }
+            } catch (err) {
+                if (signal.aborted || (err instanceof DOMException && err.name === "AbortError")) return;
+                const message = err instanceof Error && err.message ? err.message : fallbackError;
+                onError(message);
+            }
+        };
+
         const fetchFiles = async () => {
             setLoading(true);
             setDesignFiles([]);
@@ -243,35 +266,20 @@ export function AssetsPortal({ projectId, commit }: AssetsPortalProps) {
             setDesignError(null);
             setMfgError(null);
             try {
-                const [designRes, mfgRes] = await Promise.all([
-                    fetchApi(appendCommit(`/api/projects/${projectId}/files?type=design`), { signal }),
-                    fetchApi(appendCommit(`/api/projects/${projectId}/files?type=manufacturing`), { signal })
+                await Promise.all([
+                    fetchPane(
+                        appendCommit(`/api/projects/${projectId}/files?type=design`),
+                        "Failed to load design outputs",
+                        setDesignFiles,
+                        setDesignError,
+                    ),
+                    fetchPane(
+                        appendCommit(`/api/projects/${projectId}/files?type=manufacturing`),
+                        "Failed to load manufacturing outputs",
+                        setMfgFiles,
+                        setMfgError,
+                    ),
                 ]);
-
-                if (signal.aborted) return;
-
-                if (designRes.ok) {
-                    const data = await designRes.json();
-                    if (!signal.aborted) setDesignFiles(data);
-                } else {
-                    const message = (await readApiError(designRes, "Failed to load design outputs")) || "Failed to load design outputs";
-                    if (!signal.aborted) setDesignError(message);
-                }
-
-                if (mfgRes.ok) {
-                    const data = await mfgRes.json();
-                    if (!signal.aborted) setMfgFiles(data);
-                } else {
-                    const message = (await readApiError(mfgRes, "Failed to load manufacturing outputs")) || "Failed to load manufacturing outputs";
-                    if (!signal.aborted) setMfgError(message);
-                }
-            } catch (err) {
-                if (err instanceof DOMException && err.name === "AbortError") return;
-                if (!signal.aborted) {
-                    const message = err instanceof Error && err.message ? err.message : "Failed to load output files";
-                    setDesignError(message);
-                    setMfgError(message);
-                }
             } finally {
                 // The abort guard is required: an unconditional reset would let
                 // the stale, aborted effect clear the replacement effect's spinner.
