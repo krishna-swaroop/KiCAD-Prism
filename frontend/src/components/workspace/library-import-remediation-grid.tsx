@@ -409,7 +409,12 @@ export function LibraryImportRemediationGrid({
       commitEdits((current) => {
         const next = { ...current };
         for (const member of group.members) {
-          next[member.id] = { metadata: {}, ...next[member.id], footprintAssetId: assetId };
+          const existing = next[member.id];
+          next[member.id] = {
+            ...existing,
+            metadata: existing?.metadata ?? {},
+            footprintAssetId: assetId,
+          };
         }
         return next;
       });
