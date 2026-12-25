@@ -33,8 +33,8 @@ Current design notes:
   companions and shared normal/profiled implementations.
 - `rust-worksheet-phase4-slice.html` - accepted source-ordered modern and legacy
   worksheet semantics, bounded lazy item decoding, and exact owned writeback.
-- `rust-project-phase4-slice.html` - accepted insertion-ordered project JSON semantics,
-  full restored-corpus parity, and transactional exact/canonical writeback.
+- `rust-project-phase4-slice.html` - accepted insertion-ordered project JSON semantics
+  and full restored-corpus parity (its writer is retired).
 - `rust-netlist-phase4-slice.html` - native resolved netlist model, project
   net-class enrichment, and bounded KiCad version-E S-expression output.
 - `rust-kicad-version-compatibility.html` - exact stable-release format and

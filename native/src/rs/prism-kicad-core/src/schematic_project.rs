@@ -76,7 +76,6 @@ pub(crate) fn project_schematic_settings_with_limits(
         project.bytes(),
         ProjectLimits {
             max_source_bytes: project.bytes().len(),
-            max_output_bytes: project.bytes().len(),
             max_bus_aliases: limits.max_bus_aliases_per_source,
             max_bus_alias_members: limits.max_bus_alias_members_per_source,
             max_typed_string_bytes: limits.max_decoded_string_bytes,

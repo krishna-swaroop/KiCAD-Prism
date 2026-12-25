@@ -1,6 +1,6 @@
 use prism_kicad_core::{ProjectDocument, ProjectErrorKind, ProjectLimits, ProjectView};
 use serde_json::json;
-use std::io::{Cursor, Write};
+use std::io::Cursor;
 
 const PROJECT: &str = r##"{
   "meta": {
@@ -165,44 +165,6 @@ fn project_bus_alias_limits_accept_exact_and_reject_one_under() {
 }
 
 #[test]
-fn project_bus_alias_mutations_validate_limits_before_commit() {
-    let limits = ProjectLimits {
-        max_bus_aliases: 1,
-        max_bus_alias_members: 2,
-        max_typed_string_bytes: 3,
-        ..ProjectLimits::default()
-    };
-    let mut document =
-        ProjectDocument::parse(r#"{"schematic":{}}"#.to_owned(), limits).expect("project");
-
-    assert!(
-        document
-            .set_path("schematic.bus_aliases", json!({"A": ["B", "C"]}))
-            .expect("exact alias limits")
-    );
-    assert_eq!(
-        document.view().bus_aliases().expect("aliases"),
-        [prism_kicad_core::ProjectBusAlias {
-            name: "A".to_owned(),
-            members: vec!["B".to_owned(), "C".to_owned()],
-        }]
-    );
-    let accepted_source = document.source().to_owned();
-
-    for value in [
-        json!({"A": ["B", "C"], "D": []}),
-        json!({"A": ["B", "C", "D"]}),
-        json!({"AA": ["B", "C"]}),
-    ] {
-        let error = document
-            .set_path("schematic.bus_aliases", value)
-            .expect_err("one-over mutation");
-        assert_eq!(error.kind, ProjectErrorKind::ResourceLimit);
-        assert_eq!(document.source(), accepted_source);
-    }
-}
-
-#[test]
 fn missing_or_wrong_shaped_project_bus_aliases_are_ignored() {
     for source in [
         r#"{}"#,
@@ -286,29 +248,11 @@ fn assert_board_settings(view: ProjectView<'_>) {
 }
 
 #[test]
-fn exact_and_canonical_writes_are_stable_and_ordered() {
-    let document =
-        ProjectDocument::from_reader(Cursor::new(PROJECT.as_bytes()), ProjectLimits::default())
-            .expect("project");
-    let mut output = Vec::new();
-    document.write_to(&mut output).expect("exact write");
-    assert_eq!(output, PROJECT.as_bytes());
-    assert_eq!(document.canonical_text().expect("canonical"), PROJECT);
-    let reparsed = ProjectDocument::parse(
-        document.canonical_text().expect("canonical"),
-        ProjectLimits::default(),
-    )
-    .expect("reparse");
-    assert_eq!(reparsed.canonical_text().expect("second"), PROJECT);
-}
-
-#[test]
 fn exact_promoted_collection_limits_are_accepted() {
-    let document = ProjectDocument::parse(
-        PROJECT.to_owned(),
+    let document = ProjectDocument::from_reader(
+        Cursor::new(PROJECT.as_bytes()),
         ProjectLimits {
             max_source_bytes: PROJECT.len(),
-            max_output_bytes: PROJECT.len(),
             max_text_variables: 2,
             max_variants: 2,
             max_net_classes: 1,
@@ -339,10 +283,6 @@ fn exact_promoted_collection_limits_are_accepted() {
             .len(),
         1
     );
-    assert_eq!(
-        document.canonical_text().expect("output").len(),
-        PROJECT.len()
-    );
 }
 
 #[test]
@@ -358,22 +298,6 @@ fn null_variant_description_matches_python_none() {
             name: "Null".to_owned(),
             description: None,
         }]
-    );
-}
-
-#[test]
-fn removed_null_variant_description_matches_python_none() {
-    let mut document = ProjectDocument::parse(
-        r#"{"schematic":{"variants":[{"name":"Null","description":null}]}}"#.to_owned(),
-        ProjectLimits::default(),
-    )
-    .expect("project");
-    assert_eq!(
-        document.remove_variant("Null").expect("remove"),
-        Some(prism_kicad_core::ProjectVariant {
-            name: "Null".to_owned(),
-            description: None,
-        })
     );
 }
 
@@ -478,89 +402,7 @@ fn netclass_assignment_and_reference_limits_are_independent() {
 }
 
 #[test]
-fn text_variable_variant_and_path_mutations_reparse_and_stabilize() {
-    let mut document =
-        ProjectDocument::parse(PROJECT.to_owned(), ProjectLimits::default()).expect("project");
-    mutate_variables(&mut document);
-    mutate_variants(&mut document);
-    assert!(document.set_path("meta.marker", json!(42)).expect("path"));
-    assert!(
-        !document
-            .set_path("meta.marker", json!(42))
-            .expect("stable path")
-    );
-    assert_eq!(document.view().get_path("meta.marker"), Some(&json!(42)));
-    assert_eq!(
-        document.view().text_variables().expect("variables"),
-        [("TITLE".to_owned(), "Changed".to_owned())]
-    );
-    assert_eq!(document.view().variants().expect("variants").len(), 2);
-    let stable = document.canonical_text().expect("canonical");
-    assert_eq!(stable, document.source());
-    assert_eq!(
-        ProjectDocument::parse(stable.clone(), ProjectLimits::default())
-            .expect("reparse")
-            .canonical_text()
-            .expect("second"),
-        stable
-    );
-}
-
-fn mutate_variables(document: &mut ProjectDocument) {
-    assert!(!document.set_text_variable("TITLE", "Demo").expect("no-op"));
-    assert!(document.set_text_variable("TITLE", "Changed").expect("set"));
-    assert!(document.remove_text_variable("REV").expect("remove"));
-    assert!(!document.remove_text_variable("missing").expect("absent"));
-}
-
-fn mutate_variants(document: &mut ProjectDocument) {
-    let added = document.add_variant("Test", None).expect("add");
-    assert_eq!(added.name, "Test");
-    assert!(document.rename_variant("Test", "Renamed").expect("rename"));
-    assert!(
-        !document
-            .rename_variant("missing", "Unused")
-            .expect("absent")
-    );
-    assert_eq!(
-        document.remove_variant("Renamed").expect("remove"),
-        Some(prism_kicad_core::ProjectVariant {
-            name: "Renamed".to_owned(),
-            description: None,
-        })
-    );
-}
-
-#[test]
-fn mutations_reject_conflicts_and_leave_source_unchanged() {
-    let mut document =
-        ProjectDocument::parse(PROJECT.to_owned(), ProjectLimits::default()).expect("project");
-    for error in [
-        document.add_variant("", None).expect_err("empty").kind,
-        document
-            .add_variant("Production", None)
-            .expect_err("duplicate")
-            .kind,
-        document
-            .rename_variant("No RF", "Production")
-            .expect_err("rename duplicate")
-            .kind,
-        document.set_path("", json!(1)).expect_err("path").kind,
-        document
-            .set_path("meta.filename.child", json!(1))
-            .expect_err("non-object")
-            .kind,
-    ] {
-        assert!(matches!(
-            error,
-            ProjectErrorKind::Conflict | ProjectErrorKind::InvalidPath
-        ));
-        assert_eq!(document.source(), PROJECT);
-    }
-}
-
-#[test]
-fn source_output_and_typed_collection_limits_fail_closed() {
+fn source_and_typed_collection_limits_fail_closed() {
     assert_eq!(
         ProjectDocument::from_reader(
             Cursor::new(PROJECT.as_bytes()),
@@ -573,29 +415,6 @@ fn source_output_and_typed_collection_limits_fail_closed() {
         .kind,
         ProjectErrorKind::ResourceLimit
     );
-    let mut output = Vec::new();
-    let mut limited = ProjectDocument::parse(
-        PROJECT.to_owned(),
-        ProjectLimits {
-            max_output_bytes: PROJECT.len() - 1,
-            ..ProjectLimits::default()
-        },
-    )
-    .expect("read");
-    assert_eq!(
-        limited.write_to(&mut output).expect_err("output").kind,
-        ProjectErrorKind::ResourceLimit
-    );
-    assert!(output.is_empty());
-    assert_eq!(
-        limited
-            .set_text_variable("X", "Y")
-            .expect_err("mutation output")
-            .kind,
-        ProjectErrorKind::ResourceLimit
-    );
-    assert_eq!(limited.source(), PROJECT);
-
     let limits = [
         ProjectLimits {
             max_text_variables: 1,
@@ -650,7 +469,7 @@ fn source_output_and_typed_collection_limits_fail_closed() {
 }
 
 #[test]
-fn invalid_input_and_io_failures_are_structured() {
+fn invalid_input_is_structured() {
     assert_eq!(
         ProjectDocument::from_reader(Cursor::new([0xff]), ProjectLimits::default())
             .expect_err("UTF-8")
@@ -669,22 +488,4 @@ fn invalid_input_and_io_failures_are_structured() {
             .kind,
         ProjectErrorKind::RootNotObject
     );
-    let document =
-        ProjectDocument::parse(PROJECT.to_owned(), ProjectLimits::default()).expect("project");
-    assert_eq!(
-        document.write_to(FailingWriter).expect_err("I/O").kind,
-        ProjectErrorKind::Io
-    );
-}
-
-struct FailingWriter;
-
-impl Write for FailingWriter {
-    fn write(&mut self, _bytes: &[u8]) -> std::io::Result<usize> {
-        Err(std::io::Error::other("failure"))
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
 }

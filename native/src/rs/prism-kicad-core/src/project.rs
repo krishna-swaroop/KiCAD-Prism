@@ -1,4 +1,4 @@
-//! Bounded `.kicad_pro` JSON source model and exact owned writer.
+//! Bounded `.kicad_pro` JSON source model.
 
 mod json_preflight;
 mod net_assignments;
@@ -6,7 +6,7 @@ mod net_assignments;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::fmt::{Display, Formatter};
-use std::io::{Read, Write};
+use std::io::Read;
 
 use json_preflight::preflight_json_structure;
 use net_assignments::net_assignments;
@@ -17,7 +17,6 @@ pub const PROJECT_MAX_JSON_DEPTH: usize = 512;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProjectLimits {
     pub max_source_bytes: usize,
-    pub max_output_bytes: usize,
     pub max_json_nodes: usize,
     pub max_json_depth: usize,
     pub max_text_variables: usize,
@@ -37,7 +36,6 @@ impl Default for ProjectLimits {
     fn default() -> Self {
         Self {
             max_source_bytes: 64 * 1024 * 1024,
-            max_output_bytes: 64 * 1024 * 1024,
             max_json_nodes: 8_000_000,
             max_json_depth: 256,
             max_text_variables: 1_000_000,
@@ -61,8 +59,6 @@ pub enum ProjectErrorKind {
     InvalidJson,
     RootNotObject,
     ResourceLimit,
-    InvalidPath,
-    Conflict,
     Io,
 }
 
@@ -368,7 +364,6 @@ impl<'a> ProjectView<'a> {
 
 #[derive(Clone, Debug)]
 pub struct ProjectDocument {
-    source: String,
     root: Map<String, Value>,
     limits: ProjectLimits,
 }
@@ -386,11 +381,7 @@ impl ProjectDocument {
                 ".kicad_pro root must be a JSON object",
             ));
         };
-        Ok(Self {
-            source,
-            root,
-            limits,
-        })
+        Ok(Self { root, limits })
     }
 
     pub fn from_reader(mut reader: impl Read, limits: ProjectLimits) -> Result<Self, ProjectError> {
@@ -420,185 +411,11 @@ impl ProjectDocument {
     }
 
     #[must_use]
-    pub fn source(&self) -> &str {
-        &self.source
-    }
-
-    #[must_use]
     pub const fn view(&self) -> ProjectView<'_> {
         ProjectView {
             root: &self.root,
             limits: self.limits,
         }
-    }
-
-    pub fn write_to(&self, mut writer: impl Write) -> Result<(), ProjectError> {
-        self.check_output_source()?;
-        writer.write_all(self.source.as_bytes()).map_err(io_error)
-    }
-
-    pub fn canonical_text(&self) -> Result<String, ProjectError> {
-        serialize_project(&self.root, self.limits.max_output_bytes)
-    }
-
-    pub fn set_text_variable(&mut self, name: &str, value: &str) -> Result<bool, ProjectError> {
-        self.check_output_source()?;
-        check_mutation_string(name, self.limits)?;
-        check_mutation_string(value, self.limits)?;
-        let mut root = self.root.clone();
-        let text_variables = object_field(&mut root, "text_variables", true)?;
-        if text_variables.get(name).and_then(Value::as_str) == Some(value) {
-            return Ok(false);
-        }
-        if !text_variables.contains_key(name)
-            && text_variables.len() >= self.limits.max_text_variables
-        {
-            return Err(limit_error("project text variable count exceeds its limit"));
-        }
-        text_variables.insert(name.to_owned(), Value::String(value.to_owned()));
-        self.commit(root)
-    }
-
-    pub fn remove_text_variable(&mut self, name: &str) -> Result<bool, ProjectError> {
-        self.check_output_source()?;
-        let mut root = self.root.clone();
-        let Some(value) = root.get_mut("text_variables") else {
-            return Ok(false);
-        };
-        let Some(values) = value.as_object_mut() else {
-            return Ok(false);
-        };
-        if values.shift_remove(name).is_none() {
-            return Ok(false);
-        }
-        self.commit(root)
-    }
-
-    pub fn add_variant(
-        &mut self,
-        name: &str,
-        description: Option<&str>,
-    ) -> Result<ProjectVariant, ProjectError> {
-        self.check_output_source()?;
-        if name.is_empty() {
-            return Err(conflict_error("project variant name must not be empty"));
-        }
-        check_mutation_string(name, self.limits)?;
-        if let Some(description) = description {
-            check_mutation_string(description, self.limits)?;
-        }
-        let mut root = self.root.clone();
-        let variants = variants_mut(&mut root, true)?;
-        if variants.iter().any(|value| {
-            value
-                .as_object()
-                .and_then(|value| value.get("name"))
-                .and_then(Value::as_str)
-                == Some(name)
-        }) {
-            return Err(conflict_error("project variant already exists"));
-        }
-        let object_count = variants.iter().filter(|value| value.is_object()).count();
-        if object_count >= self.limits.max_variants {
-            return Err(limit_error("project variant count exceeds its limit"));
-        }
-        let mut entry = Map::new();
-        entry.insert("name".to_owned(), Value::String(name.to_owned()));
-        if let Some(description) = description {
-            entry.insert(
-                "description".to_owned(),
-                Value::String(description.to_owned()),
-            );
-        }
-        variants.push(Value::Object(entry));
-        self.commit(root)?;
-        Ok(ProjectVariant {
-            name: name.to_owned(),
-            description: description.map(str::to_owned),
-        })
-    }
-
-    pub fn remove_variant(&mut self, name: &str) -> Result<Option<ProjectVariant>, ProjectError> {
-        self.check_output_source()?;
-        if !variant_exists(&self.root, name)? {
-            return Ok(None);
-        }
-        let mut root = self.root.clone();
-        let variants = variants_mut(&mut root, false)?;
-        let Some(index) = variants.iter().position(|value| {
-            value
-                .as_object()
-                .and_then(|value| value.get("name"))
-                .and_then(Value::as_str)
-                == Some(name)
-        }) else {
-            return Ok(None);
-        };
-        let removed = variant_from_value(&variants.remove(index));
-        self.commit(root)?;
-        Ok(removed)
-    }
-
-    pub fn rename_variant(&mut self, old_name: &str, new_name: &str) -> Result<bool, ProjectError> {
-        self.check_output_source()?;
-        if new_name.is_empty() {
-            return Err(conflict_error("project variant name must not be empty"));
-        }
-        check_mutation_string(new_name, self.limits)?;
-        if variant_exists(&self.root, new_name)? {
-            return Err(conflict_error("project variant already exists"));
-        }
-        if !variant_exists(&self.root, old_name)? {
-            return Ok(false);
-        }
-        let mut root = self.root.clone();
-        let variants = variants_mut(&mut root, false)?;
-        let Some(entry) = variants.iter_mut().find_map(|value| {
-            let object = value.as_object_mut()?;
-            (object.get("name").and_then(Value::as_str) == Some(old_name)).then_some(object)
-        }) else {
-            return Ok(false);
-        };
-        entry.insert("name".to_owned(), Value::String(new_name.to_owned()));
-        self.commit(root)
-    }
-
-    pub fn set_path(&mut self, dotted_path: &str, value: Value) -> Result<bool, ProjectError> {
-        self.check_output_source()?;
-        let parts = valid_path_parts(dotted_path)?;
-        let mut root = self.root.clone();
-        let mut current = &mut root;
-        for part in &parts[..parts.len() - 1] {
-            if !current.contains_key(*part) {
-                current.insert((*part).to_owned(), Value::Object(Map::new()));
-            }
-            current = current
-                .get_mut(*part)
-                .and_then(Value::as_object_mut)
-                .ok_or_else(|| conflict_error("project path crosses a non-object value"))?;
-        }
-        let final_part = parts[parts.len() - 1];
-        if current.get(final_part) == Some(&value) {
-            return Ok(false);
-        }
-        current.insert(final_part.to_owned(), value);
-        self.commit(root)
-    }
-
-    fn check_output_source(&self) -> Result<(), ProjectError> {
-        if self.source.len() > self.limits.max_output_bytes {
-            return Err(limit_error("project output exceeds max_output_bytes"));
-        }
-        Ok(())
-    }
-
-    fn commit(&mut self, root: Map<String, Value>) -> Result<bool, ProjectError> {
-        let candidate = serialize_project(&root, self.limits.max_output_bytes)?;
-        let parsed = Self::parse(candidate, self.limits)?;
-        validate_promoted(&parsed)?;
-        self.source = parsed.source;
-        self.root = parsed.root;
-        Ok(true)
     }
 }
 
@@ -646,16 +463,6 @@ fn net_classes(
             Ok(result)
         })
         .collect()
-}
-
-fn validate_promoted(document: &ProjectDocument) -> Result<(), ProjectError> {
-    let view = document.view();
-    view.text_variables()?;
-    view.variants()?;
-    view.bus_aliases()?;
-    view.net_settings()?;
-    view.board_design_settings()?;
-    Ok(())
 }
 
 fn net_patterns(
@@ -720,63 +527,6 @@ fn tuning_defaults(settings: Option<&Map<String, Value>>, field: &str) -> Projec
     }
 }
 
-fn variants_mut(
-    root: &mut Map<String, Value>,
-    create: bool,
-) -> Result<&mut Vec<Value>, ProjectError> {
-    let schematic = object_field(root, "schematic", create)?;
-    if create && !schematic.contains_key("variants") {
-        schematic.insert("variants".to_owned(), Value::Array(Vec::new()));
-    }
-    schematic
-        .get_mut("variants")
-        .and_then(Value::as_array_mut)
-        .ok_or_else(|| conflict_error("project schematic.variants field must be a JSON array"))
-}
-
-fn variant_exists(root: &Map<String, Value>, name: &str) -> Result<bool, ProjectError> {
-    let Some(value) = path(root, &["schematic", "variants"]) else {
-        return Ok(false);
-    };
-    if value.is_null() {
-        return Ok(false);
-    }
-    let values = value
-        .as_array()
-        .ok_or_else(|| conflict_error("project schematic.variants field must be a JSON array"))?;
-    Ok(values.iter().any(|value| {
-        value
-            .as_object()
-            .and_then(|value| value.get("name"))
-            .and_then(Value::as_str)
-            == Some(name)
-    }))
-}
-
-fn object_field<'a>(
-    root: &'a mut Map<String, Value>,
-    field: &str,
-    create: bool,
-) -> Result<&'a mut Map<String, Value>, ProjectError> {
-    if create && !root.contains_key(field) {
-        root.insert(field.to_owned(), Value::Object(Map::new()));
-    }
-    root.get_mut(field)
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| conflict_error("project field must be a JSON object"))
-}
-
-fn variant_from_value(value: &Value) -> Option<ProjectVariant> {
-    let value = value.as_object()?;
-    Some(ProjectVariant {
-        name: object_string(value, "name"),
-        description: match value.get("description") {
-            None | Some(Value::Null) => None,
-            Some(value) => Some(project_string(value)),
-        },
-    })
-}
-
 fn deserialize_project(source: &str) -> Result<Value, ProjectError> {
     let mut deserializer = serde_json::Deserializer::from_str(source);
     // The iterative preflight has already enforced the caller limit and the
@@ -790,64 +540,6 @@ fn deserialize_project(source: &str) -> Result<Value, ProjectError> {
 
 fn json_error(error: serde_json::Error) -> ProjectError {
     ProjectError::new(ProjectErrorKind::InvalidJson, error.to_string())
-}
-
-fn serialize_project(root: &Map<String, Value>, maximum: usize) -> Result<String, ProjectError> {
-    let mut writer = LimitedWriter::new(maximum);
-    let mut serializer = serde_json::Serializer::with_formatter(
-        &mut writer,
-        serde_json::ser::PrettyFormatter::with_indent(b"  "),
-    );
-    root.serialize(&mut serializer)
-        .map_err(|error| writer_error(error, writer.exceeded))?;
-    writer.write_all(b"\n").map_err(|error| {
-        if writer.exceeded {
-            limit_error("project output exceeds max_output_bytes")
-        } else {
-            io_error(error)
-        }
-    })?;
-    String::from_utf8(writer.bytes).map_err(|_| {
-        ProjectError::new(
-            ProjectErrorKind::InvalidUtf8,
-            "serialized project output is not UTF-8",
-        )
-    })
-}
-
-struct LimitedWriter {
-    bytes: Vec<u8>,
-    maximum: usize,
-    exceeded: bool,
-}
-
-impl LimitedWriter {
-    fn new(maximum: usize) -> Self {
-        Self {
-            bytes: Vec::new(),
-            maximum,
-            exceeded: false,
-        }
-    }
-}
-
-impl Write for LimitedWriter {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        let Some(required) = self.bytes.len().checked_add(bytes.len()) else {
-            self.exceeded = true;
-            return Err(std::io::Error::other("project output size overflows"));
-        };
-        if required > self.maximum {
-            self.exceeded = true;
-            return Err(std::io::Error::other("project output exceeds limit"));
-        }
-        self.bytes.extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
 }
 
 struct StringBudget {
@@ -910,25 +602,6 @@ fn project_string(value: &Value) -> String {
     }
 }
 
-fn valid_path_parts(dotted_path: &str) -> Result<Vec<&str>, ProjectError> {
-    let parts = dotted_path.split('.').collect::<Vec<_>>();
-    if parts.is_empty() || parts.iter().any(|part| part.is_empty()) {
-        return Err(ProjectError::new(
-            ProjectErrorKind::InvalidPath,
-            "project dotted path must contain only nonempty components",
-        ));
-    }
-    Ok(parts)
-}
-
-fn check_mutation_string(value: &str, limits: ProjectLimits) -> Result<(), ProjectError> {
-    check_count(
-        value.len(),
-        limits.max_typed_string_bytes,
-        "mutation string bytes",
-    )
-}
-
 fn check_count(actual: usize, maximum: usize, label: &str) -> Result<(), ProjectError> {
     if actual > maximum {
         return Err(limit_error(format!(
@@ -938,20 +611,8 @@ fn check_count(actual: usize, maximum: usize, label: &str) -> Result<(), Project
     Ok(())
 }
 
-fn writer_error(error: serde_json::Error, exceeded: bool) -> ProjectError {
-    if exceeded {
-        limit_error("project output exceeds max_output_bytes")
-    } else {
-        ProjectError::new(ProjectErrorKind::InvalidJson, error.to_string())
-    }
-}
-
 fn limit_error(message: impl Into<String>) -> ProjectError {
     ProjectError::new(ProjectErrorKind::ResourceLimit, message)
-}
-
-fn conflict_error(message: impl Into<String>) -> ProjectError {
-    ProjectError::new(ProjectErrorKind::Conflict, message)
 }
 
 fn io_error(error: std::io::Error) -> ProjectError {
