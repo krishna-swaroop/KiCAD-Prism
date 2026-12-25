@@ -41,6 +41,7 @@ mod schematic_bus;
 mod schematic_bus_connectivity;
 mod schematic_connectivity;
 mod schematic_design;
+mod schematic_document;
 mod schematic_effective;
 mod schematic_kicad_connectivity;
 mod schematic_kicad_forms;

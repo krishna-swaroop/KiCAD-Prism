@@ -33,6 +33,15 @@
     clocks are created only for the profiled Monkey path. Resource ceilings,
     parsing, validation, source identities, returned model ownership, and
     errors are otherwise identical.</p>
+    <p><code>SchematicDocument::parse_named_with_definition</code> and
+    <code>from_named_reader_with_definition</code> return the owned document
+    together with the promoted typed definition validated during the same
+    bounded source admission. The definition is an owned snapshot and cannot
+    observe later document edits. Existing constructors delegate to that path
+    and discard the snapshot; <code>definition()</code> remains available when
+    a caller needs a fresh typed view after mutation. This avoids a redundant
+    parse for consumers that immediately need both carriers without introducing
+    a self-referential model.</p>
   </section>
 
   <section>
