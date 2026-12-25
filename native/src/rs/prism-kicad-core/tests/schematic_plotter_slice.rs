@@ -2,13 +2,14 @@ use crate::schematic_plot_vectors;
 use prism_kicad_contracts::generated::schematic_plot_document::SchematicPlotDocumentA0;
 use prism_kicad_contracts::validate_schematic_plot_document;
 use prism_kicad_core::{
-    ErrorKind, PlotterFill, PlotterLineStyle, PlotterOperation, PlotterTextCacheLimits,
-    PlotterTextCacheResources, SchematicConnectivityRecordKind, SchematicDrawingSettings,
-    SchematicPlotContext, SchematicPlotContractLimits, SchematicPlotDocument, SchematicPlotLimits,
-    SchematicPlotOperation, SchematicPlotRecord, SchematicPlotVariables, schematic_plot_document,
-    schematic_plot_document_json, schematic_plot_document_with_annotations,
-    schematic_plot_document_with_graphics, schematic_plot_document_with_sheets,
-    schematic_plot_document_with_sheets_profiled, schematic_plot_document_with_symbols,
+    ErrorKind, PlotDocumentProjectionLimits, PlotterFill, PlotterLineStyle, PlotterOperation,
+    PlotterTextCacheLimits, PlotterTextCacheResources, SchematicConnectivityRecordKind,
+    SchematicDrawingSettings, SchematicPlotContext, SchematicPlotDocument, SchematicPlotLimits,
+    SchematicPlotOperation, SchematicPlotRecord, SchematicPlotVariables,
+    project_schematic_plot_document_a0, schematic_plot_document,
+    schematic_plot_document_with_annotations, schematic_plot_document_with_graphics,
+    schematic_plot_document_with_sheets, schematic_plot_document_with_sheets_profiled,
+    schematic_plot_document_with_symbols,
 };
 use schematic_plot_vectors::{
     METRIC_FONT_BYTES, metric_font, vector_context, vector_drawing_settings,
@@ -528,9 +529,10 @@ fn every_shared_vector_is_exactly_projectable_to_the_strict_contract() {
             )
         }
         .unwrap_or_else(|error| panic!("{}: {error}", vector["id"]));
-        let actual =
-            schematic_plot_document_json(&document, SchematicPlotContractLimits::default())
+        let projected =
+            project_schematic_plot_document_a0(&document, PlotDocumentProjectionLimits::default())
                 .unwrap_or_else(|error| panic!("{}: {error}", vector["id"]));
+        let actual = serde_json::to_value(projected).expect("plot json");
         assert_eq!(actual, vector["expected"], "{}", vector["id"]);
         let contract: SchematicPlotDocumentA0 =
             serde_json::from_value(actual).expect("generated contract decode");

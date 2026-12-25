@@ -46,7 +46,6 @@ mod schematic_effective;
 pub mod schematic_embedded;
 pub mod schematic_netlist;
 mod schematic_page_plot;
-pub mod schematic_plot_contract;
 mod schematic_plot_projector;
 pub mod schematic_plotter_ir;
 mod schematic_project;
@@ -222,10 +221,6 @@ pub use schematic_page_plot::{
     SchematicPagePlotError, SchematicPagePlotErrorKind, SchematicPagePlotRequest,
     SchematicPagePlotSourceArtifact, project_schematic_page_plot_artifact_a0,
     schematic_page_plot_document,
-};
-pub use schematic_plot_contract::{
-    SchematicPlotContractBudget, SchematicPlotContractError, SchematicPlotContractLimits,
-    schematic_plot_document_budget, schematic_plot_document_json,
 };
 pub use schematic_plot_projector::project_schematic_plot_document_a0;
 pub use schematic_plotter_ir::worksheet_render::{
