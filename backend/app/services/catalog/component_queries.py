@@ -286,19 +286,38 @@ class CatalogComponentQueries:
                 plan.params,
             ).fetchone()["total"]
         )
+        # Choose the page from the keys alone, then read the full rows of that page:
+        # building every matching row before the sort made a sorted or late page of a
+        # large library several times slower.
+        default_rep_join = f"""
+            LEFT JOIN revision_representations default_rep
+              ON default_rep.revision_id = {plan.revision_ref}.id AND default_rep.is_default = 1
+        """
+        page_join = default_rep_join if "default_rep." in plan.order_sql else ""
         rows = conn.execute(
             f"""
+            WITH page_keys AS MATERIALIZED (
+                SELECT ROW_NUMBER() OVER () AS position, keys.*
+                FROM (
+                    SELECT c.id AS component_id, {plan.revision_ref}.id AS revision_id
+                    FROM components c
+                    JOIN component_revisions {plan.revision_ref}
+                      ON {plan.revision_ref}.id = c.{plan.revision_join_column}
+                    {page_join}
+                    {plan.where_sql}
+                    {plan.order_sql}
+                    LIMIT %s OFFSET %s
+                ) keys
+            )
             SELECT to_jsonb(c) AS component_row,
                    to_jsonb({plan.revision_ref}) AS revision_row,
                    default_rep.symbol_asset_id AS default_symbol_asset_id,
                    default_rep.footprint_asset_id AS default_footprint_asset_id
-            FROM components c
-            JOIN component_revisions {plan.revision_ref} ON {plan.revision_ref}.id = c.{plan.revision_join_column}
-            LEFT JOIN revision_representations default_rep
-              ON default_rep.revision_id = {plan.revision_ref}.id AND default_rep.is_default = 1
-            {plan.where_sql}
-            {plan.order_sql}
-            LIMIT %s OFFSET %s
+            FROM page_keys
+            JOIN components c ON c.id = page_keys.component_id
+            JOIN component_revisions {plan.revision_ref} ON {plan.revision_ref}.id = page_keys.revision_id
+            {default_rep_join}
+            ORDER BY page_keys.position
             """,
             plan.params + plan.order_params + (plan.page_size, plan.offset),
         ).fetchall()
