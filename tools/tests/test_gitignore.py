@@ -216,5 +216,87 @@ def test_what_the_gitignore_silences_is_what_is_noise(repo):
         assert _is_noise(path), f"{path} is ignored but not classified as noise"
 
 
+# -- HTTP route ------------------------------------------------------------
+
+
+@pytest.fixture
+def agent_http():
+    """A minimal live agent HTTP server on an ephemeral loopback port."""
+    import threading
+    import urllib.error
+    import urllib.request
+
+    from prism_agent import server
+    from prism_agent.prism_client import PrismClient, PrismConfig
+
+    state = server.AgentState.__new__(server.AgentState)
+    state.prism = PrismClient(PrismConfig(base_url="http://127.0.0.1:1"))
+    state.token = "test-token"
+    handler = type("TestHandler", (server._Handler,), {"state": state})
+    httpd = server._AgentServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+
+    def request(method, path, body=None, token="test-token"):
+        import json
+
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        headers = {}
+        if token is not None:
+            headers["Authorization"] = f"Bearer {token}"
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(f"{base}{path}", data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            return exc.code, json.loads(exc.read().decode("utf-8"))
+
+    try:
+        yield request
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_get_gitignore_route_returns_status(agent_http, repo):
+    """AgentClient.gitignore_status() calls GET /gitignore?path=...; the server must
+    route it and return gitignore.status(path) without leaving a .gitignore behind."""
+    from urllib.parse import quote
+
+    code, data = agent_http("GET", "/gitignore?path=" + quote(str(repo)))
+
+    assert code == 200
+    assert data["is_repo"] is True
+    assert data["has_gitignore"] is False
+    assert "fp-info-cache" in data["would_ignore"]
+    assert not (repo / ".gitignore").exists()
+
+    # After POST /gitignore, GET /gitignore reflects the new state.
+    post_code, post_data = agent_http("POST", "/gitignore", {"path": str(repo)})
+    assert post_code == 200
+    assert post_data["ok"] is True
+
+    code2, data2 = agent_http("GET", "/gitignore?path=" + quote(str(repo)))
+    assert code2 == 200
+    assert data2["has_gitignore"] is True
+    assert data2["would_ignore"] == []
+
+
+def test_get_gitignore_route_requires_path_and_auth(agent_http, repo):
+    from urllib.parse import quote
+
+    code, data = agent_http("GET", "/gitignore")
+    assert code == 400
+    assert "path" in data["error"]
+
+    unauth_code, _ = agent_http(
+        "GET", "/gitignore?path=" + quote(str(repo)), token=None
+    )
+    assert unauth_code == 401
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))

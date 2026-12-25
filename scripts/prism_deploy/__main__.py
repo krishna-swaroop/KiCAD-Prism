@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -81,10 +82,17 @@ def rehydrate(plan: dict, env: dict) -> dict:
     for key, variable in REDACTED_FROM_ENV.items():
         if plan.get(key) == "<redacted>" and env.get(variable):
             answers[key] = env[variable]
-    if plan.get("dns_credential") == "<redacted>":
-        provider = DNS_PROVIDERS.get(plan.get("dns_provider", ""))
-        if provider and env.get(provider.env_var):
+    provider = DNS_PROVIDERS.get(plan.get("dns_provider", ""))
+    if provider:
+        if plan.get("dns_credential") == "<redacted>" and env.get(provider.env_var):
             answers["dns_credential"] = env[provider.env_var]
+        if provider.companions:
+            extra = dict(answers.get("extra_provider_env") or {})
+            for companion in provider.companions:
+                if env.get(companion.key):
+                    extra[companion.key] = env[companion.key]
+            if extra:
+                answers["extra_provider_env"] = extra
     return answers
 
 
@@ -108,7 +116,26 @@ def previous_deployment(root: Path, *, fresh: bool) -> tuple[dict[str, str], dic
     return existing, previous_sizing if isinstance(previous_sizing, dict) else None
 
 
-def promote(root: Path, *, assume_yes: bool, dry_run: bool) -> int:
+def _restore_backup(root: Path, backup: Path | None) -> None:
+    """Restore previously backed-up generated files after a failed preflight."""
+    if backup is None or not backup.is_dir():
+        return
+    for source in backup.rglob("*"):
+        if source.is_file():
+            target = root / source.relative_to(backup)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+    shutil.rmtree(backup, ignore_errors=True)
+
+
+def promote(
+    root: Path,
+    *,
+    assume_yes: bool,
+    dry_run: bool,
+    skip_preflight: bool = False,
+    skip_network: bool = False,
+) -> int:
     """Move an existing deployment from the staging CA to production.
 
     By hand this meant re-answering the whole interview and then remembering to
@@ -127,7 +154,22 @@ def promote(root: Path, *, assume_yes: bool, dry_run: bool) -> int:
         return 0
 
     env = load_existing_env(env_path)
-    answers = render.normalise(dict(rehydrate(plan, env), acme_staging=False))
+    rehydrated = dict(rehydrate(plan, env), acme_staging=False)
+    if rehydrated.get("scheme") == DNS_01:
+        provider = DNS_PROVIDERS.get(rehydrated.get("dns_provider", ""))
+        if not provider:
+            raise SystemExit(f"Unknown dns_provider '{rehydrated.get('dns_provider', '')}' in deploy-plan.json.")
+        if not str(rehydrated.get("dns_credential", "")).strip():
+            raise SystemExit(
+                f"Missing {provider.env_var} in generated/.env; cannot promote without DNS-01 credentials."
+            )
+        supplied = rehydrated.get("extra_provider_env") or {}
+        absent = [c.key for c in provider.companions if not str(supplied.get(c.key, "")).strip()]
+        if absent:
+            raise SystemExit(
+                f"Missing {', '.join(absent)} in generated/.env; cannot promote without DNS-01 credentials."
+            )
+    answers = render.normalise(rehydrated)
     example = (root / ".env.example").read_text(encoding="utf-8")
     carried = render.carried_values(example, answers, env, plan.get("sizing_values"))
     files = render.render_all(example, answers, carried)
@@ -152,8 +194,24 @@ def promote(root: Path, *, assume_yes: bool, dry_run: bool) -> int:
         tui.warn("Cancelled. Nothing changed.")
         return 130
 
-    apply(root, files)
+    backup, _warnings = apply(root, files)
     tui.ok("Configuration rewritten for production")
+
+    if not skip_preflight:
+        try:
+            report = preflight.run(answers, root, compose=compose, skip_network=skip_network)
+            passed = report_preflight(report)
+        except BaseException:
+            _restore_backup(root, backup)
+            raise
+        if not passed:
+            _restore_backup(root, backup)
+            tui.write()
+            tui.fail(
+                "Preflight failed. Previous configuration restored; nothing was stopped "
+                f"and {volume} was not deleted."
+            )
+            return 1
 
     # Removing the volume is the whole point of promoting: the configuration
     # change alone leaves the staging account and its certificates in place, so
@@ -251,7 +309,13 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"{example} not found; run from a Prism checkout or pass --root")
 
     if args.promote:
-        return promote(root, assume_yes=args.yes, dry_run=args.dry_run)
+        return promote(
+            root,
+            assume_yes=args.yes,
+            dry_run=args.dry_run,
+            skip_preflight=args.skip_preflight,
+            skip_network=args.skip_network_checks,
+        )
 
     try:
         if args.answers:
