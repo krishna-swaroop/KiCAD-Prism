@@ -190,11 +190,14 @@ export class AssetCache {
       .map((token) => token.trim().toLowerCase())
       .some((token) => token && token !== "identity");
     this.stats.networkBytes += bytes.byteLength;
-    // Content-Length counts encoded wire bytes when Content-Encoding is set, so
-    // only compare it against decoded byteLength for unencoded responses.
-    // Encoded streams (e.g. gzip) fail arrayBuffer() on truncation at decode time.
+    // Browsers reject a dropped connection but accept a gzip body that ends early,
+    // so an encoded response is kept only when it decodes to the size the server
+    // states; its Content-Length counts the encoded bytes.
+    const decodedLength = Number(response.headers.get("x-prism-decoded-length") || 0);
     const withinBudget = bytes.byteLength > 0 && bytes.byteLength <= this.maxBytes;
-    const lengthMatches = isEncoded || !expected || expected === bytes.byteLength;
+    const lengthMatches = isEncoded
+      ? decodedLength === bytes.byteLength
+      : !expected || expected === bytes.byteLength;
     if (store && key && this.directory && withinBudget && lengthMatches) {
       void this.write(key, bytes);
     }
