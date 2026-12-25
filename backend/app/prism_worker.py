@@ -23,6 +23,7 @@ from app.services.job_handlers import settle_job_end, sweep_job_ends
 from app.services.job_kinds import resource_capacities
 from app.services.job_runtime import job_state_root
 from app.services.job_service import jobs
+from app.services.job_wakeup import IDLE_WAIT_SECONDS, JobWakeups, work_due
 
 # SIGKILL does not exist on Windows; the stop that cannot be ignored is then a tree kill (see ``_signal_group``).
 FORCE = getattr(signal, "SIGKILL", signal.SIGABRT)
@@ -217,6 +218,7 @@ class PrismWorker:
         self.running: dict[str, RunningJob] = {}
         self.pending_releases: dict[str, PendingRelease] = {}
         self.stopping = False
+        self.wakeups = JobWakeups(worker_pool)
         self.started_at = datetime.now(timezone.utc)
         self._last_database_error_log = 0.0
         self._catalog_maintenance_date = ""
@@ -274,12 +276,20 @@ class PrismWorker:
 
     def request_stop(self, *_args: object) -> None:
         self.stopping = True
+        self.wakeups.wake()
 
     def _log_database_error(self, operation: str) -> None:
         now = time.monotonic()
         if now - self._last_database_error_log >= 10:
             logger.exception("Database operation failed while trying to %s", operation)
             self._last_database_error_log = now
+
+    def work_due(self) -> bool:
+        try:
+            return work_due(self.worker_pool)
+        except Exception:
+            self._log_database_error("look for the next job")
+            return True
 
     def _get_job(self, job_id: str) -> tuple[dict[str, object] | None, bool]:
         try:
@@ -1108,6 +1118,7 @@ class PrismWorker:
         self.validate_memory_admission()
         self.mount_tracker_composition()
         runtime_logging.start_poller()
+        self.wakeups.start()
         logger.info(
             "Worker %s started pool=%s concurrency=%s memory_budget=%sMiB",
             self.worker_id,
@@ -1166,7 +1177,10 @@ class PrismWorker:
                 if self.unhealthy or self.stopping
                 else self.concurrency - len(self.running) - len(self.pending_releases)
             )
-            while available_slots > 0:
+            # Read before the queue: a job queued after this look then sends a wake-up.
+            listening = self.wakeups.listening.is_set()
+            due = available_slots > 0 and self.work_due()
+            while due and available_slots > 0:
                 try:
                     claimed = jobs.claim(
                         self.worker_id,
@@ -1185,7 +1199,12 @@ class PrismWorker:
                     if self.unhealthy or self.stopping
                     else self.concurrency - len(self.running) - len(self.pending_releases)
                 )
-            time.sleep(self.poll_seconds)
+            if available_slots <= 0:
+                time.sleep(self.poll_seconds)
+            elif due or self.running or self.pending_releases or not listening:
+                self.wakeups.wait(self.poll_seconds)
+            else:
+                self.wakeups.wait(max(self.poll_seconds, IDLE_WAIT_SECONDS))
 
         for running in self.running.values():
             self.begin_termination(running, "worker_shutdown")

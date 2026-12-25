@@ -86,7 +86,9 @@ def _names(loggers: Iterable[str] | None) -> list[str]:
 
 
 def _read_setting() -> dict[str, Any] | None:
-    with connect() as conn:
+    from app.services.postgres_database import database
+
+    with database.read_connection() as conn:
         row = conn.execute(
             "SELECT value FROM ws_ops_settings WHERE key = %s", (SETTING_KEY,)
         ).fetchone()
