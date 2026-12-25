@@ -8,7 +8,6 @@
 
 mod board_plot_contract;
 mod compiled_graph_contract;
-mod font_bundle_contract;
 mod font_text_contract;
 pub mod generated;
 pub mod materialization_contract;
@@ -24,10 +23,6 @@ pub use board_plot_contract::validate_board_plot_document;
 pub use compiled_graph_contract::{
     CompiledGraphDecodeError, decode_compiled_schematic_graph_a0,
     validate_compiled_schematic_graph_contract,
-};
-pub use font_bundle_contract::{
-    FontBundleLimits, FontResolutionLimits, ValidatedFontBundle, resolve_font_selection_contract,
-    validate_font_bundle_contract,
 };
 pub use font_text_contract::{
     validate_outline_vector_contract, validate_shaping_input_contract,

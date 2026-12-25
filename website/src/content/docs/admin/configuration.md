@@ -186,14 +186,14 @@ unavailable. Nothing else depends on it.
 | --- | --- | --- |
 | `PRISM_WORKER_CONCURRENCY` | `4` | Jobs the general worker runs at once, 1 to 16. |
 | `PRISM_WORKER_MEMORY_BUDGET_MIB` | half the container's memory, 4096 to 8192 | Memory the general worker admits heavy jobs against. See below. |
-| `PRISM_WORKER_POLL_SECONDS` | `0.5` | How often the general worker checks the queue. |
+| `PRISM_WORKER_POLL_SECONDS` | `0.5` | How often the general worker checks the queue while it has work. An idle worker is woken when a job is queued, and otherwise checks every 5 seconds. |
 | `PRISM_DESIGN_COMPARE_CONCURRENCY` | `1` | Design comparisons at once. |
 | `PRISM_WORKFLOW_CONCURRENCY` | `1` | Jobset workflows at once. |
 | `PRISM_IMPORT_CONCURRENCY` | `1` | Project imports at once. |
 | `PRISM_SEMANTIC_COMPILE_SLOTS` | `2` | Design parses at once, shared by bundle builds and comparisons. |
 | `CATALOG_WORKER_CONCURRENCY` | `2` | Library jobs the catalog worker runs at once, 1 to 8. |
 | `CATALOG_KICAD_CONCURRENCY` | `1` | Library jobs that run KiCad at once. |
-| `CATALOG_WORKER_POLL_SECONDS` | `1` | How often the catalog worker checks its queue. |
+| `CATALOG_WORKER_POLL_SECONDS` | `1` | The same for the catalog worker. |
 | `CATALOG_JOB_LEASE_SECONDS` | `120` | How long a library job is held before another worker may take it over. |
 | `PRISM_JOB_LEASE_SECONDS` | `30` | The same for general jobs. |
 | `PRISM_JOB_HEARTBEAT_SECONDS` | `10` | How often a running job renews its lease. |

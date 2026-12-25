@@ -44,9 +44,8 @@ pub mod schematic_design;
 mod schematic_effective;
 #[cfg(feature = "embedded-resource-zstd")]
 pub mod schematic_embedded;
-pub mod schematic_netlist;
+mod schematic_netlist;
 mod schematic_page_plot;
-pub mod schematic_plot_contract;
 mod schematic_plot_projector;
 pub mod schematic_plotter_ir;
 mod schematic_project;
@@ -83,21 +82,19 @@ pub use board_plot_contract::{
     project_board_plot_document_a0, project_board_plot_document_with_metadata_a0,
 };
 pub use board_plotter_ir::{
-    BoardBoundsLimits, BoardDimensionOperation, BoardDimensionRecord, BoardFootprintBlock,
+    BoardDimensionOperation, BoardDimensionRecord, BoardFootprintBlock,
     BoardFootprintBlockAttributes, BoardFootprintChildAttributes, BoardFootprintChildMetadata,
     BoardFootprintOperation, BoardFootprintPlacement, BoardFootprintRecord, BoardGraphicRecord,
-    BoardGraphicRecordKind, BoardNetClassAssignments, BoardNetClassExtras, BoardPlotBuildProfile,
-    BoardPlotDocument, BoardPlotFacts, BoardPlotFactsBuildProfile, BoardPlotLimits,
-    BoardPlotRecord, BoardPlotSourceArtifact, BoardRenderFacts, BoardSegmentRecord,
-    BoardTableOperation, BoardTableRecord, BoardTextBoxOperation, BoardTextBoxRecord,
-    BoardTextHAlign, BoardTextOperation, BoardTextRecord, BoardTextRenderCache,
+    BoardGraphicRecordKind, BoardNetClassAssignments, BoardNetClassExtras, BoardPlotDocument,
+    BoardPlotLimits, BoardPlotRecord, BoardPlotSourceArtifact, BoardRenderFacts,
+    BoardSegmentRecord, BoardTableOperation, BoardTableRecord, BoardTextBoxOperation,
+    BoardTextBoxRecord, BoardTextHAlign, BoardTextOperation, BoardTextRecord, BoardTextRenderCache,
     BoardTextRenderCacheCoordinateSpace, BoardTextRenderCacheSource, BoardTextVAlign,
     BoardTextVariables, BoardTrackArcRecord, BoardViaFabrication, BoardViaOperation,
     BoardViaOperationKind, BoardViaRecord, BoardViaType, BoardZoneRecord,
     board_plot_artifact_with_sidecars, board_plot_artifact_with_text_cache_sidecar,
     board_plot_document, board_plot_document_with_net_classes, board_plot_document_with_sidecars,
-    board_plot_document_with_text_cache_sidecar, board_plot_facts_with_sidecars,
-    board_plot_facts_with_sidecars_profiled,
+    board_plot_document_with_text_cache_sidecar,
 };
 pub use compiled_schematic_graph::{
     CompiledGraphIdentityAllocator, CompiledGraphIdentityError, CompiledSchematicGraphLimits,
@@ -216,19 +213,11 @@ pub use schematic_design::{
     build_schematic_scalar_design_nets_with_settings,
 };
 pub use schematic_effective::SchematicEffectiveSymbol;
-pub use schematic_netlist::{
-    SchematicLocalNet, SchematicLocalNetLimits, SchematicLocalNetTerminal,
-    build_schematic_occurrence_nets, build_schematic_occurrence_nets_with_settings,
-};
 pub use schematic_page_plot::{
     ProjectedSchematicPagePlotArtifact, SchematicOccurrenceSelector, SchematicPageContextOverrides,
     SchematicPagePlotError, SchematicPagePlotErrorKind, SchematicPagePlotRequest,
     SchematicPagePlotSourceArtifact, project_schematic_page_plot_artifact_a0,
     schematic_page_plot_document,
-};
-pub use schematic_plot_contract::{
-    SchematicPlotContractBudget, SchematicPlotContractError, SchematicPlotContractLimits,
-    schematic_plot_document_budget, schematic_plot_document_json,
 };
 pub use schematic_plot_projector::project_schematic_plot_document_a0;
 pub use schematic_plotter_ir::worksheet_render::{
