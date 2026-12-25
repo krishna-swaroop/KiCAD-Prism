@@ -9,6 +9,7 @@ import os
 import subprocess
 import threading
 import uuid
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1112,68 +1113,45 @@ class WorkspaceService:
 
     def get_bootstrap_data(self, user_role: Optional[Role] = None) -> Dict[str, Any]:
         role = user_role or "admin"
-        bypass_visibility = user_role is None
+        params = {"bypass": user_role is None, **folder_visibility_params(role)}
         with self._connect() as conn:
-            row = conn.execute(
-                f"""
-                WITH visible_folders AS (
-                    SELECT f.*
-                    FROM ws_folders f
+            # One snapshot, so the version is the version of these very rows. Plain rows,
+            # not one jsonb_agg: packing thousands of projects into a single value took
+            # Postgres longer than everything else in this read.
+            conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            state = conn.execute(
+                "SELECT version FROM ws_workspace_state WHERE id = 1"
+            ).fetchone()
+            folders = conn.execute(
+                f"""SELECT f.* FROM ws_folders f
                     WHERE %(bypass)s OR {folder_visible_sql("f")}
-                ),
-                project_rows AS (
-                    SELECT p.*, r.clone_path AS repo_clone_path, r.url AS repo_url,
+                    ORDER BY f.name""",
+                params,
+            ).fetchall()
+            # Only the columns the workspace shows: each one costs time on every project.
+            projects = conn.execute(
+                f"""SELECT p.id, p.name, p.display_name, p.description, p.relative_path,
+                           p.project_file_rel, p.folder_id, p.registered_at, p.last_modified,
+                           p.thumbnail_rel, p.thumbnail_digest,
+                           r.clone_path AS repo_clone_path, r.url AS repo_url,
                            r.name AS parent_repo, r.import_type,
-                           r.last_synced_at AS repo_last_synced,
-                           f.visibility_mode, f.allowed_roles
+                           r.last_synced_at AS repo_last_synced
                     FROM ws_projects p
                     JOIN ws_repositories r ON r.id = p.repo_id
                     LEFT JOIN ws_folders f ON f.id = p.folder_id
-                    WHERE f.id IS NULL
-                       OR %(bypass)s
-                       OR f.id IN (SELECT id FROM visible_folders)
-                ),
-                folder_counts AS (
-                    SELECT folder_id, COUNT(*) AS cnt
-                    FROM project_rows
-                    WHERE folder_id IS NOT NULL
-                    GROUP BY folder_id
-                )
-                SELECT
-                    COALESCE(
-                        (SELECT jsonb_agg(to_jsonb(project_rows) ORDER BY name)
-                         FROM project_rows),
-                        '[]'::jsonb
-                    ) AS projects,
-                    COALESCE(
-                        (SELECT jsonb_agg(to_jsonb(visible_folders) ORDER BY name)
-                         FROM visible_folders),
-                        '[]'::jsonb
-                    ) AS folders,
-                    COALESCE(
-                        (SELECT jsonb_agg(to_jsonb(folder_counts))
-                         FROM folder_counts),
-                        '[]'::jsonb
-                    ) AS counts,
-                    COALESCE(
-                        (SELECT version FROM ws_workspace_state WHERE id = 1),
-                        1
-                    ) AS version
-                """,
-                {"bypass": bypass_visibility, **folder_visibility_params(role)},
-            ).fetchone()
-        projects = [
-            self._project_row_to_dict(project)
-            for project in list(row["projects"] or [])
-        ]
+                    WHERE f.id IS NULL OR %(bypass)s OR {folder_visible_sql("f")}
+                    ORDER BY p.name""",
+                params,
+            ).fetchall()
+        counts = Counter(row["folder_id"] for row in projects if row["folder_id"])
         return {
-            "projects": projects,
+            "projects": [self._project_row_to_dict(row) for row in projects],
             "folders": self._build_folder_tree(
-                list(row["folders"] or []),
-                list(row["counts"] or []),
+                folders,
+                [{"folder_id": folder_id, "cnt": count} for folder_id, count in counts.items()],
                 None,
             ),
-            "version": int(row["version"] or 1),
+            "version": int(state["version"] or 1) if state else 1,
         }
 
 
