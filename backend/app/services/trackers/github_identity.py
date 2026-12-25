@@ -8,23 +8,18 @@ are never sent on these endpoints.
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, ClassVar, Mapping
-from urllib.parse import urlencode, urlsplit, urlunsplit
+from typing import Any, ClassVar, Mapping
+from urllib.parse import urlsplit, urlunsplit
 
-from app.services.trackers.contracts import ForgeUser, IdentityToken
 from app.services.trackers.errors import ProviderError
 from app.services.trackers.github_auth import API_VERSION, api_root_for
-from app.services.trackers.http import TrackerHttp
+from app.services.trackers.oauth_identity import OAuthIdentityAdapter
 from app.services.trackers._shared import split_scopes as _split_scopes
 
 GITHUB_COM_WEB = "https://github.com"
-ACCEPT = "application/json"
 API_ACCEPT = "application/vnd.github+json"
 DEFAULT_SCOPES: tuple[str, ...] = ("read:user",)
-GHES_DEFAULT_SCOPES: tuple[str, ...] = ("read:user",)
 AUTH_USER = "user"
 
 
@@ -53,172 +48,31 @@ class GitHubOAuthApp:
         return repr(self)
 
 
-class GitHubIdentityAdapter:
+class GitHubIdentityAdapter(OAuthIdentityAdapter):
     """``IdentityProvider`` implementation for github.com and GHES."""
 
     kind = "github"
+    display_name = "GitHub"
+    token_owner = "GitHub user"
+    default_scopes = DEFAULT_SCOPES
+    authorize_path = "/login/oauth/authorize"
+    # GitHub alone is not sent ``response_type``.
+    authorize_params = {}
+    token_path = "/login/oauth/access_token"
+    grant_errors = frozenset({"bad_verification_code", "incorrect_client_credentials"})
+    profile_headers = {"Accept": API_ACCEPT, "X-GitHub-Api-Version": API_VERSION}
 
-    def __init__(
-        self,
-        app: GitHubOAuthApp,
-        *,
-        http: TrackerHttp | None = None,
-        forge_hosts_raw: str = "",
-        sender: Callable[..., Any] | None = None,
-        clock: Callable[[], datetime] | None = None,
-    ) -> None:
-        self.app = app
-        self._clock = clock or (lambda: datetime.now(timezone.utc))
-        self.api_root = api_root_for(instance_kind=app.instance_kind, base_url=app.base_url)
-        self.web_root = web_root_for(instance_kind=app.instance_kind, web_url=app.web_url, base_url=app.base_url)
-        hosts = []
-        for url in (self.api_root, self.web_root):
-            host = urlsplit(url).hostname
-            if host:
-                hosts.append(host)
-        self.http = http or TrackerHttp(
-            forge_hosts_raw=forge_hosts_raw,
-            extra_hosts=tuple(hosts),
-            sender=sender,
+    def _roots(self, app: GitHubOAuthApp) -> tuple[str, str]:
+        return (
+            api_root_for(instance_kind=app.instance_kind, base_url=app.base_url),
+            web_root_for(instance_kind=app.instance_kind, web_url=app.web_url, base_url=app.base_url),
         )
 
-    def granted_scopes(self) -> list[str]:
-        """Documented grant actually requested. GHES uses the same user-read scope."""
+    def _token_scopes(self, data: Mapping[str, Any]) -> list[str]:
+        return _split_scopes(data.get("scope"))
 
-        if self.app.scopes:
-            return list(self.app.scopes)
-        kind = (self.app.instance_kind or "").strip().casefold()
-        if kind in {"ghes", "github_enterprise", "github-enterprise"}:
-            return list(GHES_DEFAULT_SCOPES)
-        return list(DEFAULT_SCOPES)
-
-    def authorize_url(self, state: str, pkce_challenge: str) -> str:
-        if not (state or "").strip():
-            raise ProviderError("invalid_request", "OAuth state is required.")
-        if not (pkce_challenge or "").strip():
-            raise ProviderError("invalid_request", "PKCE code_challenge is required.")
-        params = {
-            "client_id": self.app.client_id,
-            "state": state,
-            "code_challenge": pkce_challenge,
-            "code_challenge_method": "S256",
-            "scope": " ".join(self.granted_scopes()),
-        }
-        if self.app.redirect_uri:
-            params["redirect_uri"] = self.app.redirect_uri
-        return f"{self.web_root}/login/oauth/authorize?{urlencode(params)}"
-
-    def exchange(self, code: str, pkce_verifier: str) -> IdentityToken:
-        if not (code or "").strip():
-            raise ProviderError("invalid_request", "OAuth authorization code is required.")
-        if not (pkce_verifier or "").strip():
-            raise ProviderError("invalid_request", "PKCE code_verifier is required.")
-        payload = {
-            "client_id": self.app.client_id,
-            "client_secret": self.app.client_secret,
-            "code": code,
-            "code_verifier": pkce_verifier,
-            "grant_type": "authorization_code",
-        }
-        if self.app.redirect_uri:
-            payload["redirect_uri"] = self.app.redirect_uri
-        return self._token_request(payload)
-
-    def refresh(self, token: IdentityToken) -> IdentityToken:
-        refresh = (token.refreshToken or "").strip()
-        if not refresh:
-            raise ProviderError("auth_lost", "GitHub user refresh token is missing.")
-        payload = {
-            "client_id": self.app.client_id,
-            "client_secret": self.app.client_secret,
-            "grant_type": "refresh_token",
-            "refresh_token": refresh,
-        }
-        return self._token_request(payload)
-
-    def whoami(self, token: IdentityToken) -> ForgeUser:
-        access = (token.accessToken or "").strip()
-        if not access:
-            raise ProviderError("auth_lost", "GitHub user access token is missing.")
-        response = self.http.request(
-            "GET",
-            f"{self.api_root.rstrip('/')}/user",
-            headers={
-                "Authorization": f"Bearer {access}",
-                "Accept": API_ACCEPT,
-                "X-GitHub-Api-Version": API_VERSION,
-            },
-        )
-        try:
-            body = self.http.outcome(response)
-        except ProviderError as exc:
-            if exc.class_ in {"auth_lost", "gone_confirmed"}:
-                raise ProviderError(
-                    "auth_lost",
-                    "GitHub user grant is expired or revoked.",
-                    status=exc.status,
-                    retryable=False,
-                ) from exc
-            raise
-        payload = body.json() if body.content else {}
-        if not isinstance(payload, dict) or not payload.get("id"):
-            raise ProviderError("auth_lost", "GitHub user profile was empty.")
-        login = str(payload.get("login") or "")
-        display = str(payload.get("name") or "") or login
-        user = ForgeUser(
-            id=str(payload["id"]),
-            login=login,
-            isBot=False,
-            displayName=display or None,
-        )
-        return user
-
-    def pkce_challenge_s256(self, verifier: str) -> str:
-        digest = hashlib.sha256(verifier.encode("ascii")).digest()
-        import base64
-
-        return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
-
-    def _token_request(self, payload: Mapping[str, str]) -> IdentityToken:
-        url = f"{self.web_root}/login/oauth/access_token"
-        response = self.http.request(
-            "POST",
-            url,
-            headers={"Accept": ACCEPT},
-            json_body=dict(payload),
-        )
-        try:
-            body = self.http.outcome(response)
-        except ProviderError as exc:
-            raise _redact_token_error(exc) from exc
-        data = body.json() if body.content else {}
-        if not isinstance(data, dict):
-            raise ProviderError("invalid_request", "GitHub token endpoint returned a non-object.")
-        error = str(data.get("error") or "")
-        if error:
-            raise ProviderError(
-                "auth_lost" if error in {"bad_verification_code", "incorrect_client_credentials"} else "invalid_request",
-                "GitHub OAuth token request failed.",
-            )
-        access = str(data.get("access_token") or "")
-        if not access:
-            raise ProviderError("auth_lost", "GitHub OAuth access token was empty.")
-        scopes = _split_scopes(data.get("scope"))
-        expires_in = data.get("expires_in")
-        expires_at = None
-        if expires_in:
-            try:
-                expires_at = (self._clock() + timedelta(seconds=int(expires_in))).isoformat()
-            except (TypeError, ValueError):
-                expires_at = None
-        token = IdentityToken(
-            accessToken=access,
-            refreshToken=str(data.get("refresh_token") or "") or None,
-            tokenType=str(data.get("token_type") or "bearer"),
-            expiresAt=expires_at,
-            scopes=scopes,
-        )
-        return token
+    def _profile_names(self, profile: Mapping[str, Any]) -> tuple[str, str]:
+        return str(profile.get("login") or ""), str(profile.get("name") or "")
 
 
 def web_root_for(*, instance_kind: str, base_url: str = "", web_url: str = "") -> str:
@@ -243,20 +97,9 @@ def web_root_for(*, instance_kind: str, base_url: str = "", web_url: str = "") -
     return GITHUB_COM_WEB
 
 
-def _redact_token_error(exc: ProviderError) -> ProviderError:
-    return ProviderError(
-        exc.class_,
-        "GitHub OAuth token request failed.",
-        status=exc.status,
-        retryable=exc.retryable,
-        resume_at=exc.resume_at,
-    )
-
-
 __all__ = [
     "AUTH_USER",
     "DEFAULT_SCOPES",
-    "GHES_DEFAULT_SCOPES",
     "GitHubIdentityAdapter",
     "GitHubOAuthApp",
 ]
