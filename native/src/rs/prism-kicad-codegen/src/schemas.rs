@@ -1,6 +1,6 @@
 //! Every schema the codegen turns into Rust: `(<schema file>, <generated module file>)`.
 
-pub const SCHEMAS: [(&str, &str); 65] = [
+pub const SCHEMAS: [(&str, &str); 63] = [
     ("BoardPlotDocument.json", "board_plot_document.rs"),
     ("BoardPlotRequest.json", "board_plot_request.rs"),
     ("BoardPlotResult.json", "board_plot_result.rs"),
@@ -39,8 +39,6 @@ pub const SCHEMAS: [(&str, &str); 65] = [
     ),
     ("CompiledSchematicGraph.json", "compiled_schematic_graph.rs"),
     ("SourceBundleManifest.json", "source_bundle_manifest.rs"),
-    ("FontBundleManifest.json", "font_bundle_manifest.rs"),
-    ("FontResolutionRequest.json", "font_resolution_request.rs"),
     ("ShapingRecord.json", "shaping_record.rs"),
     ("OutlineVector.json", "outline_vector.rs"),
     (

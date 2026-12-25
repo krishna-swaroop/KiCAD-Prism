@@ -529,12 +529,43 @@ def wrap_cell(
         return [fit_text(text, limit, size, family=family, bold=bold, typography=typography)]
     if len(lines) > max_lines:
         lines = lines[:max_lines]
-    # If content remains after the budget, ellipsize the last kept line.
+    # If content remains after the budget, ellipsize the last kept line while
+    # keeping it within *limit*.
     consumed = "".join(lines)
     if consumed != text and lines:
-        lines[-1] = fit_text(
-            lines[-1], limit, size, family=family, bold=bold, typography=typography
+        remainder = text[len(consumed):]
+        candidate = f"{lines[-1]}{remainder}"
+        ellipsized = fit_text(
+            candidate, limit, size, family=family, bold=bold, typography=typography
         )
+        if ellipsized == candidate:
+            ellipsis = "…"
+            trimmed = lines[-1]
+            while trimmed and text_width(
+                trimmed + ellipsis,
+                size,
+                family=family,
+                bold=bold,
+                typography=typography,
+            ) > limit:
+                trimmed = trimmed[:-1]
+            ellipsized = (
+                (trimmed + ellipsis)
+                if trimmed
+                else (
+                    ellipsis
+                    if text_width(
+                        ellipsis,
+                        size,
+                        family=family,
+                        bold=bold,
+                        typography=typography,
+                    )
+                    <= limit
+                    else ""
+                )
+            )
+        lines[-1] = ellipsized
     return lines
 
 
