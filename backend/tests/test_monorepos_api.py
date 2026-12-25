@@ -123,9 +123,37 @@ class MonorepoRouteTests(unittest.TestCase):
         self.assertEqual([p["id"] for p in self.structure()["projects"]], ["one", "two", "root"])
         self.structure("a/fab")
 
-    def test_a_server_folder_is_not_given_as_the_address(self) -> None:
-        self.workspace.get_repositories.return_value = [{**REPOS[0], "url": "/srv/repos/boards"}]
-        self.assertIsNone(self.get().json()[0]["repo_url"])
+    def test_a_project_missing_from_the_checkout_can_still_be_found(self) -> None:
+        # Importing another branch leaves the shared checkout as it is.
+        self.use([_project("new", "r1", "new/board")], [])
+        self.assertIn("new", [f["name"] for f in self.structure()["folders"]])
+        self.assertEqual([p["id"] for p in self.structure("new")["projects"]], ["new"])
+        self.assertEqual(self.structure("new/board")["folders"], [])
+
+    def test_a_project_folder_that_links_outside_shows_nothing_from_there(self) -> None:
+        (self.root.parent / "outside/private").mkdir()
+        self.use([_project("linked", "r1", "escape")], [])
+        self.assertEqual(self.structure("escape")["folders"], [])
+
+    def test_an_archive_folder_shows_only_for_a_visible_project_in_it(self) -> None:
+        self.use([_project("kept", "r1", "archive/kept")], [])
+        self.assertIn("archive", [f["name"] for f in self.structure()["folders"]])
+        (self.root / "rf/old").mkdir()
+        self.assertEqual({f["name"]: f["item_count"] for f in self.structure()["folders"]}["rf"], 2)
+
+    def test_a_case_only_rename_does_not_uncover_a_hidden_project(self) -> None:
+        self.use(VISIBLE, [_project("radar", "r1", "Classified/Radar")])
+        self.assertNotIn("classified", [f["name"] for f in self.structure()["folders"]])
+        self.assertEqual(self.get("/boards/structure", subpath="classified/radar").status_code, 404)
+
+    def test_only_a_remote_address_is_returned(self) -> None:
+        for url, shown in (
+            ("https://example.com/b.git", True), ("ssh://git@example.com/b.git", True), ("git@example.com:b.git", True),
+            ("/srv/repos/b", False), ("FILE:///srv/b", False), ("C:\\repos\\b", False), ("repos/b", False),
+        ):
+            with self.subTest(url=url):
+                self.workspace.get_repositories.return_value = [{**REPOS[0], "url": url}]
+                self.assertEqual(self.get().json()[0]["repo_url"], url if shown else None)
 
     def test_a_hidden_repository_and_a_path_as_a_name_look_missing(self) -> None:
         for name in ("secret-repo", "outside", "..", "%2e%2e", "..%2foutside"):

@@ -80,6 +80,15 @@ class TrackerStatusReadTests(unittest.TestCase):
 
     def test_project_health_counts_its_own_threads(self) -> None:
         self.link_thread()
+        seed_comment_row(self.conn, comment_id="c_other", project_id="prj_other")
+        TrackerStore(self.conn).insert_thread(
+            thread_id="thr_other", comment_id="c_other", project_tracker_id=PT_ID, destination_generation=2,
+            connector_id=CONNECTOR, remote_container_id=CONTAINER, external_id="2", link_state="linked",
+        )
+        OpStore(self.conn).insert(
+            op_id="op_other", tracked_thread_id="thr_other", op="create_issue", destination_generation=2,
+        )
+        self.conn.commit()
         body = self.get("tracker/health").json()
         self.assertEqual(
             (body["connectorId"], body["linkedThreads"], body["pendingOps"], body["failedOps"]), (CONNECTOR, 1, 1, 1)

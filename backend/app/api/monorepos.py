@@ -6,6 +6,7 @@ holds only projects hidden from the caller is reported as if it did not exist.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path, PurePosixPath
 from typing import Any, Optional
 
@@ -69,38 +70,66 @@ def _folder_of(project: dict[str, Any]) -> PurePosixPath:
 
 def _remote_url(url: Optional[str]) -> Optional[str]:
     """The repository's address, unless it is a folder on the server."""
-    return None if not url or url.startswith(("/", "file:", ".", "~")) else url
+    return url if url and re.match(r"(?!file:)[a-z][a-z0-9+.-]*://|[^/\\:]+@[^/\\:]+:", url, re.IGNORECASE) else None
 
 
-def _subfolders(folder: Path) -> list[Path]:
+def _names_on_disk(folder: Path) -> set[str]:
     try:
-        return sorted(
-            item for item in folder.iterdir()
+        return {
+            item.name for item in folder.iterdir()
             if not item.name.startswith(".") and not item.is_symlink() and item.is_dir()
-        )
-    except OSError:  # a sync can remove the folder meanwhile
-        return []
+        }
+    except OSError:  # not in this checkout, or a sync removed it meanwhile
+        return set()
 
 
-class _FolderAccess:
-    """Which folders of one repository the caller may know about."""
+def _folded(folder: PurePosixPath) -> PurePosixPath:
+    return PurePosixPath(str(folder).casefold())
 
-    def __init__(self, visible: list[dict[str, Any]], hidden: list[dict[str, Any]]) -> None:
+
+class _FolderTree:
+    """The folders of one repository that the caller may know about."""
+
+    def __init__(self, root: Path, visible: list[dict[str, Any]], hidden: list[dict[str, Any]]) -> None:
+        self._root = root.resolve()
         self._visible = {_folder_of(project) for project in visible}
-        self._hidden = {_folder_of(project) for project in hidden}
+        # A rename that only changes case upstream must not uncover a hidden folder.
+        self._hidden = {_folded(_folder_of(project)) for project in hidden}
 
-    def allows(self, folder: PurePosixPath) -> bool:
+    def _allows(self, folder: PurePosixPath) -> bool:
         if any(path.is_relative_to(folder) for path in self._visible):
             return True  # the way to a visible project
-        if any(path.is_relative_to(folder) for path in self._hidden):
+        if any(path.is_relative_to(_folded(folder)) for path in self._hidden):
             return False
         # Neither holds a project, so the nearest project around it decides.
         for parent in folder.parents:
             if parent in self._visible:
                 return True
-            if parent in self._hidden:
+            if _folded(parent) in self._hidden:
                 return False
         return True
+
+    def children(self, folder: PurePosixPath, *, archived: bool = False) -> list[PurePosixPath]:
+        """The folders in ``folder``, with those of visible projects this checkout does not have."""
+        here = (self._root / folder).resolve()
+        on_disk = _names_on_disk(here) if here.is_relative_to(self._root) else set()  # a link can lead out
+        names = {
+            name for name in on_disk if archived or name.lower() not in ARCHIVE_DIR_NAMES
+        }
+        depth = len(folder.parts)
+        names.update(
+            path.parts[depth] for path in self._visible if path != folder and path.is_relative_to(folder)
+        )
+        return [folder / name for name in sorted(names) if self._allows(folder / name)]
+
+    def find(self, subpath: str) -> Optional[PurePosixPath]:
+        """``subpath`` when every step is a folder here. It is matched, never joined into a path unchecked."""
+        folder = PurePosixPath(".")
+        for part in PurePosixPath(subpath).parts:
+            if folder / part not in self.children(folder, archived=True):
+                return None
+            folder /= part
+        return folder
 
 
 @router.get("/monorepos", response_model=list[Monorepo], summary="List repositories that hold several projects")
@@ -131,34 +160,22 @@ def get_monorepo_structure(repo_name: str, subpath: str = "", user: Authenticate
     if repo is None:
         raise HTTPException(status_code=404, detail="Monorepo not found")
     projects = visible[str(repo["id"])]
-    access = _FolderAccess(projects, hidden.get(str(repo["id"]), []))
-
-    # Walk the folders that exist instead of joining the request into a path:
-    # nothing outside the repository, and no other spelling of a name, matches.
-    current, here = Path(workspace._abs_clone_path(repo["clone_path"])), PurePosixPath(".")
-    for part in PurePosixPath(subpath).parts:
-        match = next((folder for folder in _subfolders(current) if folder.name == part), None)
-        if match is None or not access.allows(here / part):
-            raise HTTPException(status_code=404, detail="Path not found")
-        current, here = match, here / part
-
+    tree = _FolderTree(
+        Path(workspace._abs_clone_path(repo["clone_path"])), projects, hidden.get(str(repo["id"]), [])
+    )
+    here = tree.find(subpath)
+    if here is None:
+        raise HTTPException(status_code=404, detail="Path not found")
+    children = tree.children(here)
     # A project at the repository root has no folder of its own to be listed by.
-    listed = {here} if here == PurePosixPath(".") else set()
-    folders = []
-    for item in _subfolders(current):
-        relative = here / item.name
-        if item.name.lower() in ARCHIVE_DIR_NAMES or not access.allows(relative):
-            continue
-        listed.add(relative)
-        folders.append(MonorepoFolder(
-            name=item.name,
-            path=str(relative),
-            item_count=sum(1 for child in _subfolders(item) if access.allows(relative / child.name)),
-        ))
+    listed = {*children, here} if here == PurePosixPath(".") else set(children)
     return MonorepoStructure(
         repo_name=repo_name,
         current_path="" if here == PurePosixPath(".") else str(here),
-        folders=folders,
+        folders=[
+            MonorepoFolder(name=folder.name, path=str(folder), item_count=len(tree.children(folder)))
+            for folder in children
+        ],
         projects=[
             MonorepoProject(
                 id=project["id"],
