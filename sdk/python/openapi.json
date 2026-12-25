@@ -57260,7 +57260,6 @@
     },
     "/api/v1/catalog/previews/generate-missing": {
       "post": {
-        "description": "Render the previews active components lack. Follow the job at ``GET /jobs/{job_id}``.",
         "operationId": "generate_missing_previews",
         "responses": {
           "200": {

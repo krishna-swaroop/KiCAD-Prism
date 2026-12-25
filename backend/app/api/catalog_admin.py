@@ -1339,7 +1339,6 @@ def get_validation_report(run_id: str, report_name: str, user: AuthenticatedUser
 @router.post("/previews/generate-missing", response_model=models.CatalogJobQueued,
              response_model_exclude_unset=True, summary="Generate missing component previews")
 def generate_missing_previews(user: AuthenticatedUser = Depends(require_catalog_writer)):
-    """Render the previews active components lack. Follow the job at ``GET /jobs/{job_id}``."""
     job = _enqueue_catalog_job("catalog_preview_generation", {}, actor=user.email)
     return {"job_id": job["id"], "status": job["status"]}
 

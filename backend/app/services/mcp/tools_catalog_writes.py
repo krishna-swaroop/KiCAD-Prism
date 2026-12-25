@@ -472,6 +472,23 @@ register(
 
 register(
     Tool(
+        name="generate_catalog_previews",
+        title="Generate missing catalog previews",
+        description=(
+            "Queue a job that draws every missing symbol and footprint preview in the library. "
+            "Follow it with get_job."
+        ),
+        input_schema=_object({}),
+        route=("post", "/api/v1/catalog/previews/generate-missing"),
+        args=lambda arguments: ({}, {}),
+        output_schema={"type": "object"},
+        annotations=write_annotations(idempotent=True),
+        action="catalog_write",
+    )
+)
+
+register(
+    Tool(
         name="update_catalog_representation",
         title="Update a component representation",
         description=(

@@ -133,6 +133,7 @@ To check a revision before a release, an assistant calls `run_design_checks` and
 | `attach_catalog_asset` | attaches a symbol, footprint, 3D model or SPICE model, inline or from an upload | `catalog:write` |
 | `reuse_catalog_asset` | gives a component an asset the catalog already stores, shared rather than copied | `catalog:write` |
 | `validate_catalog_component` | runs KLC validation and returns the findings | `catalog:write` |
+| `generate_catalog_previews` | queues a job that draws every missing symbol and footprint preview in the library | `catalog:write` |
 | `update_catalog_representation` | points a representation (a symbol and footprint pair) at other assets, renames it or makes it the default | `catalog:write` |
 | `remove_catalog_representation` | removes a representation and detaches its assets when nothing else uses them | `catalog:write` |
 | `move_catalog_component` | moves a component to In progress or QA Review, never further | `catalog:write` |

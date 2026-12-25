@@ -12,7 +12,7 @@ import hashlib
 import logging
 from pathlib import Path
 import re
-from typing import Any, Callable
+from typing import Any, Callable, Mapping, Sequence
 import zlib
 
 from app.services.catalog.asset_types import (
@@ -31,9 +31,13 @@ from app.services.catalog.normalization import (
     utc_now_iso,
 )
 from app.services.catalog.preview_renderer import (
+    KICAD_CLI_UNAVAILABLE_ERROR,
+    PREVIEW_BATCH_SIZE,
     PREVIEW_STATUS_FAILED,
     PREVIEW_STATUS_READY,
     CatalogPreviewRenderer,
+    _DEFAULT_FOOTPRINT_PREVIEW,
+    _DEFAULT_SYMBOL_PREVIEW_UNITS,
 )
 from app.services.catalog.preview_files import preview_sha256, stored_file
 from app.services.catalog.preview_store import CatalogPreviewStore
@@ -61,7 +65,7 @@ def run_kicad_for_catalog(kicad: KicadTool, args: list[str]) -> tuple[bool, str]
     except ToolTimeout:
         return False, f"kicad-cli timed out after {KICAD_CLI_TIMEOUT_SECONDS} seconds"
     except ToolError:
-        return False, "kicad-cli is not available in the backend runtime"
+        return False, KICAD_CLI_UNAVAILABLE_ERROR
     if not result.ok:
         return False, (
             result.stderr or result.stdout or f"kicad-cli exited with code {result.returncode}"
@@ -142,8 +146,32 @@ class CatalogPreviewPipeline:
     def render_symbol_units(self, asset: dict[str, Any]) -> tuple[str, list[tuple[int, bytes]] | str]:
         return self._renderer.generate_symbol_preview_units(asset, self._run_kicad)
 
+    def render_symbol_units_batch(
+        self, assets: Sequence[dict[str, Any]]
+    ) -> list[tuple[str, list[tuple[int, bytes]] | str]]:
+        if not assets:
+            return []
+        if (
+            len(assets) == 1
+            or self._renderer.generate_symbol_preview_units is not _DEFAULT_SYMBOL_PREVIEW_UNITS
+        ):
+            return [self.render_symbol_units(asset) for asset in assets]
+        return self._renderer.generate_symbol_preview_units_batch(assets, self._run_kicad)
+
     def render_footprint(self, asset: dict[str, Any]) -> tuple[str, bytes | str]:
         return self._renderer.generate_footprint_preview(asset, self._run_kicad)
+
+    def render_footprints_batch(
+        self, assets: Sequence[dict[str, Any]]
+    ) -> list[tuple[str, bytes | str]]:
+        if not assets:
+            return []
+        if (
+            len(assets) == 1
+            or self._renderer.generate_footprint_preview is not _DEFAULT_FOOTPRINT_PREVIEW
+        ):
+            return [self.render_footprint(asset) for asset in assets]
+        return self._renderer.generate_footprint_previews(assets, self._run_kicad)
 
     def _run_kicad(self, args: list[str]) -> tuple[bool, str]:
         return run_kicad_for_catalog(self._kicad, args)
@@ -180,6 +208,8 @@ class CatalogPreviewPipeline:
         conn: Any,
         runtime: CatalogRuntime,
         asset: dict[str, Any],
+        *,
+        rendered: tuple[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         """Render and persist every preview for one placement asset.
 
@@ -188,7 +218,7 @@ class CatalogPreviewPipeline:
         """
         asset_type = str(asset["asset_type"])
         if asset_type == "symbol":
-            status, result = self.render_symbol_units(asset)
+            status, result = rendered if rendered is not None else self.render_symbol_units(asset)
             if status != PREVIEW_STATUS_READY or not isinstance(result, list):
                 return [_failed_preview(asset, PREVIEW_KIND_SYMBOL, result)]
             return [
@@ -202,7 +232,7 @@ class CatalogPreviewPipeline:
                 for unit, payload in result
             ]
         if asset_type == "footprint":
-            status, result = self.render_footprint(asset)
+            status, result = rendered if rendered is not None else self.render_footprint(asset)
             if status != PREVIEW_STATUS_READY or not isinstance(result, bytes):
                 return [_failed_preview(asset, PREVIEW_KIND_FOOTPRINT, result)]
             return [
@@ -259,6 +289,41 @@ class CatalogPreviewPipeline:
             return False
         return True
 
+    def _render_missing_batch(
+        self,
+        assets: Sequence[dict[str, Any]],
+    ) -> dict[_RenderKey, tuple[str, Any]]:
+        """Batch-render unique symbol and footprint assets keyed by identity."""
+        symbols: dict[_RenderKey, dict[str, Any]] = {}
+        footprints: dict[_RenderKey, dict[str, Any]] = {}
+        for asset in assets:
+            key = _render_key(asset)
+            asset_type = str(asset["asset_type"])
+            if asset_type == "symbol":
+                symbols.setdefault(key, asset)
+            elif asset_type == "footprint":
+                footprints.setdefault(key, asset)
+        rendered: dict[_RenderKey, tuple[str, Any]] = {}
+        if symbols:
+            sym_keys = list(symbols)
+            sym_assets = [symbols[key] for key in sym_keys]
+            try:
+                sym_results = self.render_symbol_units_batch(sym_assets)
+                for key, outcome in zip(sym_keys, sym_results):
+                    rendered[key] = outcome
+            except Exception as exc:  # noqa: BLE001 - fall back per asset below
+                logger.warning("batched symbol preview rendering failed: %s", exc)
+        if footprints:
+            fp_keys = list(footprints)
+            fp_assets = [footprints[key] for key in fp_keys]
+            try:
+                fp_results = self.render_footprints_batch(fp_assets)
+                for key, outcome in zip(fp_keys, fp_results):
+                    rendered[key] = outcome
+            except Exception as exc:  # noqa: BLE001 - fall back per asset below
+                logger.warning("batched footprint preview rendering failed: %s", exc)
+        return rendered
+
     # -- revision outputs ---------------------------------------------------
 
     def refresh_revision_preview_outputs(
@@ -269,6 +334,7 @@ class CatalogPreviewPipeline:
         *,
         only_missing: bool = False,
         reuse_unchanged: bool = False,
+        pre_rendered: Mapping[_RenderKey, tuple[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Render the revision's previews and attach the new ones.
 
@@ -292,6 +358,7 @@ class CatalogPreviewPipeline:
             else set()
         )
         identities: dict[str, dict[str, str]] = {}
+        pending: list[tuple[dict[str, Any], str, dict[str, dict[str, Any]]]] = []
         for asset in assets:
             asset_id = str(asset["id"])
             kind = preview_kind_for_asset_type(asset["asset_type"])
@@ -312,8 +379,33 @@ class CatalogPreviewPipeline:
             ):
                 skipped += 1
                 continue
+            pending.append((asset, kind, existing_by_kind))
+
+        rendered_map: dict[_RenderKey, tuple[str, Any]] = (
+            dict(pre_rendered) if pre_rendered is not None else {}
+        )
+        if pre_rendered is None and pending:
+            to_batch = [
+                asset
+                for asset, _, _ in pending
+                if _render_key(asset) not in rendered_map
+            ]
+            # Only pay batch setup when at least two assets of the same type need rendering.
+            by_type: dict[str, list[dict[str, Any]]] = {}
+            for asset in to_batch:
+                by_type.setdefault(str(asset["asset_type"]), []).append(asset)
+            batched_inputs = [
+                asset for group in by_type.values() if len(group) >= 2 for asset in group
+            ]
+            if batched_inputs:
+                rendered_map.update(self._render_missing_batch(batched_inputs))
+
+        for asset, kind, existing_by_kind in pending:
+            asset_id = str(asset["id"])
             try:
-                previews = self.ensure_asset_previews(conn, runtime, asset)
+                previews = self.ensure_asset_previews(
+                    conn, runtime, asset, rendered=rendered_map.get(_render_key(asset))
+                )
             except Exception as exc:  # noqa: BLE001 - one asset must not abort the revision refresh
                 logger.warning("preview regeneration failed for asset %s: %s", asset_id, exc)
                 failures.append({"asset_id": asset_id, "kind": kind, "error": str(exc)})
@@ -355,6 +447,7 @@ class CatalogPreviewPipeline:
         component_id: str,
         *,
         only_missing: bool = False,
+        pre_rendered: Mapping[_RenderKey, tuple[str, Any]] | None = None,
     ) -> dict[str, Any]:
         self._catalog_locks.lock_component_for_mutation(conn, component_id)
         component = self._revision_kernel.component_row(conn, component_id)
@@ -368,7 +461,53 @@ class CatalogPreviewPipeline:
             for asset in self._revision_kernel.load_assets_for_revision(conn, revision_id)
         ):
             raise ValueError("No symbol or footprint assets are attached")
-        return self.refresh_revision_preview_outputs(conn, runtime, revision_id, only_missing=only_missing)
+        return self.refresh_revision_preview_outputs(
+            conn,
+            runtime,
+            revision_id,
+            only_missing=only_missing,
+            pre_rendered=pre_rendered,
+        )
+
+    def _missing_assets_for_component(
+        self,
+        conn: Any,
+        runtime: CatalogRuntime,
+        component_id: str,
+    ) -> list[dict[str, Any]]:
+        """Read-only scan for placement assets that still need a ready preview."""
+        component = self._revision_kernel.component_row(conn, component_id)
+        if not component:
+            return []
+        revision_id = str(component["current_revision_id"])
+        if not self._revision_kernel.revision_row(conn, revision_id):
+            return []
+        assets = [
+            asset
+            for asset in self._revision_kernel.load_assets_for_revision(conn, revision_id)
+            if str(asset["asset_type"]) in PLACE_REQUIRED_ASSET_TYPES
+        ]
+        if not assets:
+            return []
+        existing_by_asset: dict[str, list[dict[str, Any]]] = {}
+        for preview in self._read_models.load_previews_for_revision(conn, revision_id):
+            existing_by_asset.setdefault(str(preview["asset_id"]), []).append(preview)
+        missing: list[dict[str, Any]] = []
+        for asset in assets:
+            asset_id = str(asset["id"])
+            kind = preview_kind_for_asset_type(asset["asset_type"])
+            existing_kinds = {
+                str(preview["kind"])
+                for preview in existing_by_asset.get(asset_id, [])
+                if str(preview["kind"]) == kind or str(preview["kind"]).startswith(f"{kind}:unit")
+            }
+            if existing_kinds and all(
+                self.has_ready_preview(conn, runtime, asset_id, existing_kind)
+                for existing_kind in existing_kinds
+            ):
+                continue
+            missing.append(asset)
+        return missing
 
     def generate_missing_component_previews(
         self,
@@ -376,7 +515,7 @@ class CatalogPreviewPipeline:
         runtime: CatalogRuntime,
         progress_callback: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
-        """Sweep active components and commit each one's preview refresh separately."""
+        """Sweep active components in batched ``kicad-cli`` chunks and commit per component."""
         counts: dict[str, Any] = {
             "scanned_assets": 0,
             "generated": 0,
@@ -397,29 +536,76 @@ class CatalogPreviewPipeline:
             """
         ).fetchall()
         counts["total_assets"] = sum(int(row["asset_count"]) for row in component_rows)
+        # Commit the initial read so PostgresCatalogRuntime's SET search_path
+        # survives any subsequent rollback during scanning or per-component work.
+        conn.commit()
         if progress_callback:
             progress_callback(counts.copy())
+        if not component_rows:
+            return counts
+
+        window: list[tuple[str, int]] = []
+        pending_syms: dict[_RenderKey, dict[str, Any]] = {}
+        pending_fps: dict[_RenderKey, dict[str, Any]] = {}
+
+        def flush_window() -> None:
+            if not window:
+                return
+            to_render = [*pending_syms.values(), *pending_fps.values()]
+            # Commit the read to keep PostgresCatalogRuntime's SET search_path
+            # before running kicad-cli or any per-component rollback.
+            conn.commit()
+            pre_rendered = self._render_missing_batch(to_render) if to_render else {}
+            for component_id, asset_count in window:
+                counts["scanned_assets"] += asset_count
+                try:
+                    result = self.regenerate_component_previews(
+                        conn,
+                        runtime,
+                        component_id,
+                        only_missing=True,
+                        pre_rendered=pre_rendered,
+                    )
+                    counts["generated"] += int(result["changed"])
+                    counts["skipped_ready"] += int(result["skipped"])
+                    counts["failed"] += len(result["failures"])
+                    counts["errors"].extend(
+                        {"component_id": component_id, **failure} for failure in result["failures"]
+                    )
+                    conn.commit()
+                except Exception as exc:  # noqa: BLE001 - record and continue the sweep
+                    conn.rollback()
+                    counts["failed"] += asset_count
+                    counts["errors"].append({"component_id": component_id, "error": str(exc)})
+                if progress_callback:
+                    progress_callback(counts.copy())
+            window.clear()
+            pending_syms.clear()
+            pending_fps.clear()
+
         for row in component_rows:
             component_id = str(row["id"])
             asset_count = int(row["asset_count"])
-            counts["scanned_assets"] += asset_count
+            window.append((component_id, asset_count))
             try:
-                result = self.regenerate_component_previews(
-                    conn, runtime, component_id, only_missing=True
-                )
-                counts["generated"] += int(result["changed"])
-                counts["skipped_ready"] += int(result["skipped"])
-                counts["failed"] += len(result["failures"])
-                counts["errors"].extend(
-                    {"component_id": component_id, **failure} for failure in result["failures"]
-                )
-                conn.commit()
-            except Exception as exc:  # noqa: BLE001 - record and continue the sweep
+                missing_assets = self._missing_assets_for_component(conn, runtime, component_id)
+            except Exception as exc:  # noqa: BLE001 - let flush_window handle and record
                 conn.rollback()
-                counts["failed"] += asset_count
-                counts["errors"].append({"component_id": component_id, "error": str(exc)})
-            if progress_callback:
-                progress_callback(counts.copy())
+                logger.warning("preview scan failed for component %s: %s", component_id, exc)
+                missing_assets = []
+            for asset in missing_assets:
+                key = _render_key(asset)
+                if str(asset["asset_type"]) == "symbol":
+                    pending_syms.setdefault(key, asset)
+                elif str(asset["asset_type"]) == "footprint":
+                    pending_fps.setdefault(key, asset)
+            if (
+                len(pending_syms) >= PREVIEW_BATCH_SIZE
+                or len(pending_fps) >= PREVIEW_BATCH_SIZE
+                or len(window) >= PREVIEW_BATCH_SIZE * 2
+            ):
+                flush_window()
+        flush_window()
         return counts
 
     # -- reads ----------------------------------------------------------------
@@ -519,6 +705,20 @@ def _expected_preview_kinds(asset: dict[str, Any], source: bytes) -> set[str]:
         if name != str(asset["target_name"])
     ]
     return {preview_kind(PREVIEW_KIND_SYMBOL, unit) for unit in range(1, max((*units, 1)) + 1)}
+
+
+_RenderKey = tuple[str, str, str, str, str, str]
+
+
+def _render_key(asset: dict[str, Any]) -> _RenderKey:
+    return (
+        str(asset.get("id") or ""),
+        str(asset.get("asset_type") or ""),
+        str(asset.get("sha256") or ""),
+        str(asset.get("canonical_path") or ""),
+        str(asset.get("target_name") or ""),
+        str(asset.get("updated_at") or ""),
+    )
 
 
 def _failed_preview(asset: dict[str, Any], kind: str, error: object) -> dict[str, Any]:

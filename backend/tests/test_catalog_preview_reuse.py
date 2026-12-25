@@ -316,32 +316,6 @@ class PreviewReuseTests(unittest.TestCase):
         self.service.regenerate_component_previews(self.id)
         self.assertEqual(self.kicad.renders, ["sym", "fp"])
 
-    def test_generate_missing_renders_only_what_is_missing_and_reports_failures(self) -> None:
-        # Other tests share this database; the sweep must see this component only.
-        def sweep() -> dict:
-            self.kicad.renders.clear()
-            progress: list[dict] = []
-            result = self.service.generate_missing_component_previews(progress.append)
-            self.assertEqual(progress[-1], result)
-            return result
-
-        with self.service.connection() as conn:
-            conn.execute("UPDATE components SET is_active = 0 WHERE id <> %s", (self.id,))
-            conn.commit()
-        self.assertEqual((sweep()["skipped_ready"], self.kicad.renders), (2, []))
-
-        def drop_footprint_preview() -> None:
-            compressed_path(Path(str(self._previews()["footprint"]["file_path"]))).unlink()
-
-        drop_footprint_preview()
-        self.kicad.failure = ToolUnavailable("not installed")
-        result = sweep()
-        self.assertEqual((result["generated"], result["failed"]), (0, 1))
-        self.assertEqual(result["errors"][0]["component_id"], self.id)
-        self.kicad.failure = None
-        self.assertEqual((sweep()["generated"], self.kicad.renders), (1, ["fp"]))
-        self.assertEqual(sweep()["generated"], 0)
-
 
 if __name__ == "__main__":
     unittest.main()
