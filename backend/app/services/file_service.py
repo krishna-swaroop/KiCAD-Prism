@@ -1,6 +1,7 @@
 import fnmatch
 import gzip
 import hashlib
+import io
 import os
 import posixpath
 import shutil
@@ -103,8 +104,8 @@ def _sweep_commit_blobs(root: Path) -> None:
 GZIP_COPY_LEVEL = 6
 
 
-def gzip_copy(source: Path, content_key: str) -> Path:
-    """``source`` gzip-compressed once, under ``gzip-copies/`` by ``content_key``.
+def gzip_copy(source: Path | bytes, content_key: str) -> Path:
+    """``source`` (a file, or the content itself) gzip-compressed once, under ``gzip-copies/`` by ``content_key``.
 
     A large file compressed by the response middleware costs CPU on the event
     loop for every request, which stalls every other request of the process.
@@ -124,7 +125,8 @@ def gzip_copy(source: Path, content_key: str) -> Path:
     root.mkdir(parents=True, exist_ok=True)
     partial = root / f".{name}.{os.getpid()}.{threading.get_ident()}"
     try:
-        with source.open("rb") as reader, partial.open("wb") as sink:
+        opened = io.BytesIO(source) if isinstance(source, bytes) else source.open("rb")
+        with opened as reader, partial.open("wb") as sink:
             with gzip.GzipFile(filename="", mode="wb", fileobj=sink, compresslevel=GZIP_COPY_LEVEL, mtime=0) as writer:
                 shutil.copyfileobj(reader, writer, 1 << 20)
         partial.replace(target)

@@ -21,6 +21,10 @@ GZIP_EXCLUDED_CONTENT_TYPES = DEFAULT_EXCLUDED_CONTENT_TYPES + (
     "application/zstd",
 )
 
+#: The size of a bundle asset before any content encoding. Browsers accept a gzip
+#: body that ends early, so the viewer checks this before it keeps an asset.
+DECODED_LENGTH_HEADER = "X-Prism-Decoded-Length"
+
 GZIP_MINIMUM_SIZE = 1024
 
 # Level 6 lands within ~1% of level 9's output on a 35 MB board for roughly a

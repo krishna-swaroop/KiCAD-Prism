@@ -569,9 +569,34 @@ class ViewerSourceBundleTests(_BundleFixture):
         # commit's ``Design-Outputs/`` directory as before.
         with mock.patch.object(viewer_sources, "get_project_for_role_or_404", return_value=self.project):
             response = asyncio.run(
-                viewer_sources.get_project_3d_model(user=self.user, project_id=PROJECT_ID, commit=self.repo)
+                viewer_sources.get_project_3d_model(
+                    request=make_request(), user=self.user, project_id=PROJECT_ID, commit=self.repo)
             )
         self.assertEqual(render(response)[2], b"ISO-10303-21;\n")
+
+    def test_a_large_working_tree_3d_model_is_served_from_a_gzip_copy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            model = Path(tmp) / "board.glb"
+            model.write_bytes(b"glTF" + bytes(2 << 20))
+
+            def serve(headers: dict[str, str]) -> Response:
+                return asyncio.run(viewer_sources.get_project_3d_model(
+                    request=make_request(headers), user=self.user, project_id=PROJECT_ID))
+
+            with (
+                mock.patch.object(settings, "PRISM_JOB_ARTIFACT_ROOT", str(Path(tmp) / "jobs")),
+                mock.patch.object(viewer_sources, "get_project_for_role_or_404", return_value=self.project),
+                mock.patch.object(project_service, "find_3d_model", return_value=str(model)),
+            ):
+                packed = serve({"Accept-Encoding": "gzip"})
+                self.assertEqual(packed.headers["content-encoding"], "gzip")
+                self.assertEqual(gzip.decompress(Path(packed.path).read_bytes()), model.read_bytes())
+                plain = serve({})
+                self.assertNotIn("content-encoding", plain.headers)
+                self.assertEqual(Path(plain.path), model)
+                model.write_bytes(b"glTF" + bytes(3 << 20))
+                changed = serve({"Accept-Encoding": "gzip"})
+                self.assertEqual(gzip.decompress(Path(changed.path).read_bytes()), model.read_bytes())
 
     def test_a_missing_board_source_is_404(self) -> None:
         sources = {path: data for path, data in SOURCE_MEMBERS.items() if not path.endswith("demo.kicad_pcb")}
