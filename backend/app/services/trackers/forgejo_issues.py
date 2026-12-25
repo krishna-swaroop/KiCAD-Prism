@@ -51,7 +51,6 @@ from app.services.trackers.github_recovery import IssuePage, IssuePageFetcher, R
 from app.services.trackers.github_updates import parse_iso8601
 from app.services.trackers.http import TrackerHttp
 from app.services.trackers._shared import (
-    PRISM_LABEL_PREFIXES as _PRISM_LABEL_PREFIXES,
     compose_body as _compose_body,
     is_prism_managed_label,
 )
