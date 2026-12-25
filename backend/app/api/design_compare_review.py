@@ -148,19 +148,6 @@ def _assemble_comparison_result(job_id: str, result: dict[str, Any]) -> Optional
     return assembled
 
 
-def load_comparison_result(job_id: str) -> Optional[dict[str, Any]]:
-    """The review document for a job, inline or assembled from its manifest.
-
-    ``None`` means the job's published result is not readable yet. The route
-    answers that as ``comparison-not-ready``; it is not an unknown job.
-    """
-
-    result = design_compare_service.get_job_result(job_id)
-    if not result:
-        return None
-    return _assemble_comparison_result(job_id, result)
-
-
 def _payload_etag(job_id: str, domain: str, groups: list[dict[str, Any]]) -> str:
     encoded = json.dumps(
         {"jobId": job_id, "domain": domain, "groups": groups},

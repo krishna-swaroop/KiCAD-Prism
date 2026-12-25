@@ -168,18 +168,6 @@ def _catalog_body_from_bundle(project: Any, resolved_commit: str, read: Any = No
     return body
 
 
-def reset_variant_catalog_cache() -> None:
-    """Drop every cached catalog result (tests, and an explicit operator reset)."""
-
-    _CATALOG_CACHE.clear()
-
-
-def variant_catalog_cache_stats() -> dict[str, int]:
-    """Entries, accounted bytes, and hit/miss counters of the catalog cache."""
-
-    return _CATALOG_CACHE.stats()
-
-
 def discover_variant_catalog(project: Any, commit: Optional[str] = None, read: Any = None) -> dict[str, Any]:
     """Discover the variant catalog for one project revision.
 

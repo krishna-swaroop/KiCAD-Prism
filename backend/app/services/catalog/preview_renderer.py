@@ -432,28 +432,6 @@ class CatalogPreviewRenderer:
     """Stateless catalog preview rendering using a caller-supplied command runner."""
 
     @staticmethod
-    def generate_symbol_preview(
-        asset: dict[str, Any],
-        run_kicad_cli: CommandRunner,
-    ) -> tuple[str, bytes | str]:
-        with tempfile.TemporaryDirectory(prefix="prism_symsvg_") as tmp_dir:
-            success, error = run_kicad_cli(
-                [
-                    "sym", "export", "svg", str(asset["canonical_path"]),
-                    "--output", tmp_dir, "--symbol", str(asset["target_name"]),
-                ]
-            )
-            if not success:
-                return PREVIEW_STATUS_FAILED, error
-            expected = Path(tmp_dir) / f"{asset['target_name']}_unit1.svg"
-            if not expected.is_file():
-                candidates = sorted(Path(tmp_dir).glob("*.svg"))
-                if not candidates:
-                    return PREVIEW_STATUS_FAILED, "symbol preview export did not produce an SVG"
-                expected = candidates[0]
-            return PREVIEW_STATUS_READY, expected.read_bytes()
-
-    @staticmethod
     def generate_symbol_preview_units(
         asset: dict[str, Any],
         run_kicad_cli: CommandRunner,

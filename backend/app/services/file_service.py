@@ -1,4 +1,3 @@
-import fnmatch
 import gzip
 import hashlib
 import io
@@ -273,58 +272,6 @@ def read_file_from_commit(
         repo_path=repo_path,
         blob_sha=entry.hexsha,
         size=int(entry.size),
-    )
-
-
-def _list_blob_paths(tree, *, base_path: str = "") -> List[str]:
-    paths: List[str] = []
-    for entry in sorted(tree, key=lambda item: _entry_name(item).casefold()):
-        name = _entry_name(entry)
-        if name.startswith("."):
-            continue
-
-        rel_path = posixpath.join(base_path, name) if base_path else name
-        if entry.type == "tree":
-            paths.extend(_list_blob_paths(entry, base_path=rel_path))
-        elif entry.type == "blob":
-            paths.append(rel_path)
-    return paths
-
-
-def find_files_in_commit(
-    repo_path: str,
-    commit_hash: str,
-    pattern: str,
-    *,
-    relative_prefix: Optional[str] = None,
-) -> List[str]:
-    commit = _commit_for_repo(repo_path, commit_hash)
-    prefix = _normalize_git_path(relative_prefix)
-
-    try:
-        root = _entry_at_path(commit, prefix, not_found_detail="Folder not found")
-    except HTTPException as error:
-        if error.status_code == 404:
-            return []
-        raise
-
-    if root.type != "tree":
-        return []
-
-    normalized_pattern = _normalize_git_path(pattern)
-    blob_paths = _list_blob_paths(root)
-
-    if "/" not in normalized_pattern:
-        root_matches = [
-            path for path in blob_paths
-            if "/" not in path and fnmatch.fnmatchcase(posixpath.basename(path), normalized_pattern)
-        ]
-        if root_matches:
-            return sorted(root_matches, key=str.casefold)
-
-    return sorted(
-        [path for path in blob_paths if fnmatch.fnmatchcase(path, normalized_pattern)],
-        key=str.casefold,
     )
 
 

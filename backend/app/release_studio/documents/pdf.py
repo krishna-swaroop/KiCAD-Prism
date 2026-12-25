@@ -110,28 +110,6 @@ def _subset(asset: FontAsset, used: Mapping[int, int]) -> bytes:
         return asset.bytes()
 
 
-def _text_matrix(
-    anchor_x_pt: float, baseline_y_pt: float, rotation_deg: float, offset_pt: float
-) -> str:
-    """A ``Tm`` placing a run rotated about its anchor point.
-
-    The layout model states rotation the way SVG does -- degrees clockwise on a
-    y-down sheet -- while PDF text space is y-up, so the sign of the shear terms
-    flips on the way through.  Deriving it here once keeps the two renderings of
-    a rotated designator on top of each other.
-    """
-
-    radians = math.radians(rotation_deg)
-    cos, sin = math.cos(radians), math.sin(radians)
-    # The run starts `offset_pt` back along its own baseline from the anchor.
-    start_x = anchor_x_pt - cos * offset_pt
-    start_y = baseline_y_pt + sin * offset_pt
-    return (
-        f"{fmt(cos)} {fmt(-sin)} {fmt(sin)} {fmt(cos)} "
-        f"{fmt(start_x)} {fmt(start_y)} Tm"
-    )
-
-
 def _anchor_offset(anchor: str, width: float) -> float:
     if anchor == "middle":
         return width / 2

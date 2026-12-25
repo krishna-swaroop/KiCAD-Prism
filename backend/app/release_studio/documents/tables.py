@@ -44,26 +44,6 @@ def _yes_no(value: Any) -> str:
     return "Yes" if value else "No"
 
 
-#: The rows `Build_Board_Characteristics_Table` emits, in its order, with its
-#: labels (`board_characteristics_table.cpp:78-134`).  Kept as data rather than
-#: inline so the conformance test can compare this list against the labels it
-#: parses out of the pinned KiCad source, and so a KiCad change that reorders or
-#: renames a row fails a test instead of quietly making our sheet disagree.
-KICAD_CHARACTERISTIC_LABELS: tuple[str, ...] = (
-    "Copper layer count",
-    "Board thickness",
-    "Board overall dimensions",
-    "Min track/spacing",
-    "Min hole diameter",
-    "Copper finish",
-    "Impedance control",
-    "Castellated pads",
-    "Press-fit pads",
-    "Plated board edge",
-    "Edge card connectors",
-)
-
-
 def board_characteristics(
     stats: Mapping[str, Any], stackup: Mapping[str, Any]
 ) -> tuple[tuple[str, str], ...]:
@@ -198,13 +178,6 @@ def manufacturing_spec(fields: Mapping[str, Any] | None = None) -> tuple[tuple[s
         ("Silkscreen colour", _text(configured.get("silkscreen_colour"))),
         ("Via treatment", _text(configured.get("via_treatment"))),
     )
-
-
-def variant_table_is_empty(variants: Mapping[str, Any]) -> bool:
-    """True when there is nothing useful to show in the variants panel."""
-
-    names = list(variants.get("variants") or [])
-    return not names and not variants.get("diverged")
 
 
 def revision_history_table(

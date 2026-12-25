@@ -2,7 +2,7 @@ import os
 import hashlib
 import json
 import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 from urllib.parse import quote
 
 from git import Repo
@@ -345,31 +345,6 @@ def find_ibom_file(project_path: str) -> Optional[str]:
             return os.path.join(resolved.design_outputs_dir, file)
     return None
 
-def get_subsheets(project_path: str, main_schematic: str) -> List[str]:
-    """Find all .kicad_sch files using path config."""
-    subsheets = []
-    main_name = os.path.basename(main_schematic)
-    
-    # Get path config
-    resolved = path_config_service.resolve_paths(project_path)
-    config = path_config_service.get_path_config(project_path)
-    
-    # Check root directory for other schematic files
-    for file in os.listdir(project_path):
-        if file.endswith(".kicad_sch") and file != main_name:
-            subsheets.append(file)
-            
-    # Check configured subsheets directory
-    if resolved.subsheets_dir and os.path.isdir(resolved.subsheets_dir):
-        for file in os.listdir(resolved.subsheets_dir):
-            if file.endswith(".kicad_sch"):
-                # Return path relative to project root
-                subsheet_rel = os.path.join(config.subsheets or "Subsheets", file)
-                subsheets.append(subsheet_rel)
-                
-    return subsheets
-
-
 KICAD_WORKFLOW = JobKind(
     "kicad_workflow",
     run_kicad_workflow_job_v3,
@@ -380,4 +355,3 @@ KICAD_WORKFLOW = JobKind(
     max_attempts=1,
 )
 JOB_KINDS = (KICAD_WORKFLOW,)
-

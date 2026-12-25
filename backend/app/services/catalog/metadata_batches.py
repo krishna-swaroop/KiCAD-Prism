@@ -139,12 +139,6 @@ class CatalogMetadataBatches:
         )
 
     @staticmethod
-    def fetch_batch_for_apply(conn: Any, batch_id: str) -> Any:
-        return conn.execute(
-            "SELECT * FROM catalog_metadata_batches WHERE id = %s", (batch_id,)
-        ).fetchone()
-
-    @staticmethod
     def lock_batch_for_apply(conn: Any, batch_id: str) -> Any:
         """Read the batch and hold its row for the rest of the transaction.
 

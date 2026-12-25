@@ -525,34 +525,6 @@ def get_releases(
         include_total=include_total,
     )
 
-def get_commits_list(
-    repo_path: str,
-    limit: int = 50,
-    ref: str = None,
-    offset: int = 0,
-    include_total: bool = True,
-):
-    """
-    Get paginated commits from repository.
-    Returns {commits, total, limit, offset}.
-    """
-    return _get_commits(
-        repo_path,
-        limit,
-        ref=ref,
-        offset=offset,
-        include_total=include_total,
-    )
-
-
-def get_head_commit(repo_path: str) -> str | None:
-    """The checkout's HEAD sha: what a HEAD rebuild targets, whatever branch the history lists."""
-    try:
-        return _open_repo(repo_path).head.commit.hexsha
-    except (HTTPException, ValueError, GitCommandError):
-        return None
-
-
 def get_commit_distance(repo_path: str, commit_hash: str, relative_path: str = None, ref: str = None) -> int:
     """
     Count commits between the requested commit and HEAD.
