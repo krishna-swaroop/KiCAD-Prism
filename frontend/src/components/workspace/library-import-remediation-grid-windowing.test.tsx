@@ -207,4 +207,75 @@ describe("LibraryImportRemediationGrid windowing and memoization", () => {
     expect(scroller.scrollTop).toBe(0);
     expect(screen.getByLabelText("Manufacturer for R250")).toHaveValue("MurataFilled");
   });
+
+  it("resets virtual scroll state across session switches and scroll-container remounts", async () => {
+    const proposalsA = Array.from({ length: 600 }, (_, index) => makeProposal(index));
+    const proposalsB = Array.from({ length: 600 }, (_, index) =>
+      makeProposal(index, { id: `prop-b-${index}`, reference: `C${index + 1}` })
+    );
+    const allAccepted = [makeProposal(0, { status: "accepted" })];
+
+    const { rerender } = render(
+      <LibraryImportRemediationGrid
+        sessionId="session-a"
+        proposals={proposalsA}
+        canWrite
+        onShowDetailView={vi.fn()}
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    const scroller = screen.getByTestId("import-remediation-scroll-region");
+    act(() => {
+      scroller.scrollTop = 500 * 37;
+      fireEvent.scroll(scroller);
+    });
+    await flushFrame();
+    expect(screen.getByLabelText("Manufacturer for R501")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Manufacturer for R1")).not.toBeInTheDocument();
+
+    // Switching sessions resets scroll offset and immediately renders row 1 of the new session.
+    rerender(
+      <LibraryImportRemediationGrid
+        sessionId="session-b"
+        proposals={proposalsB}
+        canWrite
+        onShowDetailView={vi.fn()}
+        onRefresh={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("import-remediation-scroll-region").scrollTop).toBe(0);
+    expect(screen.getByLabelText("Manufacturer for C1")).toBeInTheDocument();
+
+    // Scroll session-b deep, unmount the scroll container (0 candidates), then remount with candidates.
+    const scrollerB = screen.getByTestId("import-remediation-scroll-region");
+    act(() => {
+      scrollerB.scrollTop = 500 * 37;
+      fireEvent.scroll(scrollerB);
+    });
+    await flushFrame();
+    expect(screen.getByLabelText("Manufacturer for C501")).toBeInTheDocument();
+
+    rerender(
+      <LibraryImportRemediationGrid
+        sessionId="session-b"
+        proposals={allAccepted}
+        canWrite
+        onShowDetailView={vi.fn()}
+        onRefresh={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId("import-remediation-scroll-region")).not.toBeInTheDocument();
+
+    rerender(
+      <LibraryImportRemediationGrid
+        sessionId="session-b"
+        proposals={proposalsB}
+        canWrite
+        onShowDetailView={vi.fn()}
+        onRefresh={vi.fn()}
+      />,
+    );
+    expect(screen.getByLabelText("Manufacturer for C1")).toBeInTheDocument();
+  });
 });

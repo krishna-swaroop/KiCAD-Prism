@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, ArrowDownToLine, Check, CheckCheck, Combine, Download, Loader2, Redo2, Save,
   Rows3, Undo2, Upload,
@@ -390,6 +390,10 @@ export function LibraryImportRemediationGrid({
   const [groupByMpn, setGroupByMpn] = useState(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const gridViewport = useVirtualViewport({ rowHeight: GRID_ROW_HEIGHT });
+  const { resetScroll } = gridViewport;
+  useEffect(() => {
+    resetScroll();
+  }, [resetScroll, sessionId]);
 
   const candidates = useMemo(
     () => proposals.filter((proposal) => proposal.status === "candidate"),
