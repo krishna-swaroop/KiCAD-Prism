@@ -32,7 +32,7 @@ Current design notes:
 - `rust-native-performance-instrumentation.html` - accepted opt-in timing
   companions and shared normal/profiled implementations.
 - `rust-worksheet-phase4-slice.html` - accepted source-ordered modern and legacy
-  worksheet semantics and bounded lazy item decoding (its writer is retired).
+  worksheet semantics, bounded lazy item decoding, and exact owned writeback.
 - `rust-project-phase4-slice.html` - accepted insertion-ordered project JSON semantics
   and full restored-corpus parity (its writer is retired).
 - `rust-netlist-phase4-slice.html` - native resolved netlist model, project

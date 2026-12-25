@@ -226,6 +226,7 @@ fn drawing_sheet_items(
     )?;
     let worksheet_limits = WorksheetLimits {
         max_source_bytes: limits.max_worksheet_bytes,
+        max_output_bytes: limits.max_worksheet_bytes,
         max_depth: limits.max_depth,
         max_top_level_forms: limits.max_worksheet_items.saturating_add(16),
         max_items: limits.max_worksheet_items,

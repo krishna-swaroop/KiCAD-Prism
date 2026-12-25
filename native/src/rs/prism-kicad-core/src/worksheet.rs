@@ -1,13 +1,18 @@
-//! Source-backed KiCad worksheet/page-layout model.
+//! Source-backed KiCad worksheet/page-layout model and exact owned writer.
 
-use crate::sexpr::{Error, ErrorKind, ErrorPhase, Limits, Position, Sexp, parse_with_limits};
+use crate::sexpr::{
+    Error, ErrorKind, ErrorPhase, Lexer, Limits, Patch, Position, Sexp, TokenKind,
+    apply_patches_with_limit, build_with_limit, parse_with_limits, utf8_text,
+};
 use crate::sexpr_projection::{FormSpan, ProjectionLimits, Selector, scan_form_spans_with_limits};
 use crate::worksheet_preflight::preflight_item;
+use std::io::{Read, Write};
 
-/// Resource ceilings for one worksheet read.
+/// Resource ceilings for one worksheet read or exact write.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WorksheetLimits {
     pub max_source_bytes: usize,
+    pub max_output_bytes: usize,
     pub max_depth: usize,
     pub max_top_level_forms: usize,
     pub max_items: usize,
@@ -24,6 +29,7 @@ impl Default for WorksheetLimits {
     fn default() -> Self {
         Self {
             max_source_bytes: 64 * 1024 * 1024,
+            max_output_bytes: 64 * 1024 * 1024,
             max_depth: 128,
             max_top_level_forms: 1_000_000,
             max_items: 1_000_000,
@@ -36,6 +42,20 @@ impl Default for WorksheetLimits {
             max_bitmap_data_bytes: 64 * 1024 * 1024,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorksheetFormat {
+    Modern,
+    Legacy,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WorksheetMetadata {
+    pub format: WorksheetFormat,
+    pub version: i64,
+    pub generator: String,
+    pub generator_version: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -193,6 +213,7 @@ pub enum WorksheetItem {
 #[derive(Clone, Debug)]
 pub struct WorksheetView<'a> {
     source: &'a str,
+    root: FormSpan,
     top_level: Vec<FormSpan>,
     limits: WorksheetLimits,
 }
@@ -233,6 +254,7 @@ impl<'a> WorksheetView<'a> {
                 root.start,
             ));
         }
+        let root = (*root).clone();
         let top_level = spans
             .into_iter()
             .filter(|span| span.depth == 1)
@@ -246,8 +268,24 @@ impl<'a> WorksheetView<'a> {
         }
         Ok(Self {
             source,
+            root,
             top_level,
             limits,
+        })
+    }
+
+    pub fn metadata(&self) -> Result<WorksheetMetadata, Error> {
+        Ok(WorksheetMetadata {
+            format: if self.root.head.as_deref() == Some("kicad_wks") {
+                WorksheetFormat::Modern
+            } else {
+                WorksheetFormat::Legacy
+            },
+            version: self
+                .first_scalar("version")?
+                .map_or(Ok(0), |value| integer_text(&value))?,
+            generator: self.first_scalar("generator")?.unwrap_or_default(),
+            generator_version: self.first_scalar("generator_version")?.unwrap_or_default(),
         })
     }
 
@@ -264,6 +302,13 @@ impl<'a> WorksheetView<'a> {
             .map(|span| self.item(span))
     }
 
+    pub fn item_count(&self) -> usize {
+        self.top_level
+            .iter()
+            .filter(|span| is_item_head(span.head.as_deref()))
+            .count()
+    }
+
     fn item(&self, span: &FormSpan) -> Result<WorksheetItem, Error> {
         let value = self.parse_span(span)?;
         match span.head.as_deref() {
@@ -275,6 +320,14 @@ impl<'a> WorksheetView<'a> {
             _ => Err(source_error("unknown worksheet item", span.start)),
         }
         .map_err(|error| rebase_error(error, span))
+    }
+
+    fn first_scalar(&self, head: &str) -> Result<Option<String>, Error> {
+        Ok(self
+            .first_form(head)?
+            .as_ref()
+            .and_then(|value| list(value).get(1))
+            .map(scalar))
     }
 
     fn first_form(&self, head: &str) -> Result<Option<Sexp>, Error> {
@@ -302,6 +355,227 @@ impl<'a> WorksheetView<'a> {
         )
         .map_err(|error| rebase_error(error, span))
     }
+}
+
+/// Owned exact worksheet source.
+#[derive(Clone, Debug)]
+pub struct WorksheetDocument {
+    source: String,
+    limits: WorksheetLimits,
+}
+
+impl WorksheetDocument {
+    pub fn parse(source: String, limits: WorksheetLimits) -> Result<Self, Error> {
+        WorksheetView::parse(&source, limits)?;
+        Ok(Self { source, limits })
+    }
+
+    pub fn from_reader(mut reader: impl Read, limits: WorksheetLimits) -> Result<Self, Error> {
+        let read_limit = limits
+            .max_source_bytes
+            .checked_add(1)
+            .ok_or_else(limit_error)?;
+        let mut bytes = Vec::new();
+        reader
+            .by_ref()
+            .take(read_limit as u64)
+            .read_to_end(&mut bytes)
+            .map_err(io_error)?;
+        if bytes.len() > limits.max_source_bytes {
+            return Err(limit_error());
+        }
+        Self::parse(utf8_text(&bytes)?.to_owned(), limits)
+    }
+
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    pub fn view(&self) -> Result<WorksheetView<'_>, Error> {
+        WorksheetView::parse(&self.source, self.limits)
+    }
+
+    pub fn write_to(&self, mut writer: impl Write) -> Result<(), Error> {
+        if self.source.len() > self.limits.max_output_bytes {
+            return Err(output_limit_error());
+        }
+        writer.write_all(self.source.as_bytes()).map_err(io_error)
+    }
+
+    /// Update or create the worksheet setup line width and reparse before commit.
+    pub fn set_setup_line_width(&mut self, line_width: f64) -> Result<bool, Error> {
+        self.check_output_source()?;
+        if !line_width.is_finite() {
+            return Err(source_error(
+                "worksheet line width must be finite",
+                Position::START,
+            ));
+        }
+        let replacement = build_with_limit(&Sexp::Float(line_width), self.limits.max_output_bytes)?;
+        let view = self.view()?;
+        let setup_spans = view
+            .top_level
+            .iter()
+            .filter(|span| span.head.as_deref() == Some("setup"))
+            .collect::<Vec<_>>();
+        let patch = match setup_spans.as_slice() {
+            [] => {
+                let form = format!("(setup (linewidth {replacement}))");
+                Some(insertion_patch(&self.source, &view.root, &form))
+            }
+            [setup_span] => self.setup_line_width_patch(setup_span, line_width, &replacement)?,
+            _ => {
+                return Err(source_error(
+                    "worksheet setup form is ambiguous",
+                    view.root.start,
+                ));
+            }
+        };
+        let Some(patch) = patch else {
+            return Ok(false);
+        };
+        self.commit_patch(patch)
+    }
+
+    fn setup_line_width_patch<'a>(
+        &self,
+        setup_span: &FormSpan,
+        line_width: f64,
+        replacement: &'a str,
+    ) -> Result<Option<Patch<'a>>, Error> {
+        let setup = setup_span.text(&self.source)?;
+        let spans = scan_form_spans_with_limits(
+            setup,
+            &Selector {
+                heads: Some(["linewidth".to_owned()].into_iter().collect()),
+                min_depth: Some(1),
+                max_depth: Some(1),
+                ..Selector::default()
+            },
+            ProjectionLimits {
+                max_source_bytes: self.limits.max_source_bytes,
+                max_depth: self.limits.max_depth,
+                max_selected_forms: 2,
+                ..ProjectionLimits::default()
+            },
+        )
+        .map_err(|error| rebase_error(error, setup_span))?;
+        match spans.as_slice() {
+            [] => Ok(Some(insertion_patch(
+                &self.source,
+                setup_span,
+                &format!("(linewidth {replacement})"),
+            ))),
+            [span] => {
+                let (current, range) = scalar_value_range(setup, span)?;
+                if number(&current)? == line_width {
+                    return Ok(None);
+                }
+                Ok(Some(Patch::new(
+                    setup_span.range.start + range.start,
+                    setup_span.range.start + range.end,
+                    replacement,
+                )))
+            }
+            _ => Err(source_error(
+                "worksheet setup linewidth is ambiguous",
+                setup_span.start,
+            )),
+        }
+    }
+
+    fn check_output_source(&self) -> Result<(), Error> {
+        if self.source.len() > self.limits.max_output_bytes {
+            return Err(output_limit_error());
+        }
+        Ok(())
+    }
+
+    fn commit_patch(&mut self, patch: Patch<'_>) -> Result<bool, Error> {
+        let candidate =
+            apply_patches_with_limit(&self.source, &[patch], self.limits.max_output_bytes)?;
+        WorksheetView::parse(&candidate, self.limits)?;
+        self.source = candidate;
+        Ok(true)
+    }
+}
+
+fn scalar_value_range(
+    source: &str,
+    span: &FormSpan,
+) -> Result<(Sexp, std::ops::Range<usize>), Error> {
+    let text = span.text(source)?;
+    let mut lexer = Lexer::new(text);
+    for expected in [TokenKind::Left, TokenKind::Atom] {
+        let token = lexer
+            .next()
+            .transpose()?
+            .ok_or_else(|| source_error("worksheet scalar form is incomplete", span.start))?;
+        if token.kind != expected {
+            return Err(source_error(
+                "worksheet scalar form is malformed",
+                span.start,
+            ));
+        }
+    }
+    let token = lexer
+        .next()
+        .transpose()?
+        .ok_or_else(|| source_error("worksheet scalar value is missing", span.start))?;
+    if matches!(token.kind, TokenKind::Left | TokenKind::Right) {
+        return Err(source_error(
+            "worksheet scalar value is malformed",
+            span.start,
+        ));
+    }
+    let value = match token.kind {
+        TokenKind::Integer => Sexp::Integer(
+            token
+                .lexeme
+                .parse()
+                .map_err(|_| source_error("expected worksheet integer", span.start))?,
+        ),
+        TokenKind::Float => Sexp::Float(
+            token
+                .lexeme
+                .parse()
+                .map_err(|_| source_error("expected worksheet number", span.start))?,
+        ),
+        _ => Sexp::Atom(token.lexeme.into()),
+    };
+    Ok((
+        value,
+        (span.range.start + token.position.offset)
+            ..(span.range.start + token.position.offset + token.lexeme.len()),
+    ))
+}
+
+fn insertion_patch(source: &str, parent: &FormSpan, form: &str) -> Patch<'static> {
+    let close = parent.range.end.saturating_sub(1);
+    let line_start = source[..close].rfind('\n').map_or(0, |offset| offset + 1);
+    let close_prefix = &source[line_start..close];
+    let newline = if source.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let parent_line_start = source[..parent.range.start]
+        .rfind('\n')
+        .map_or(0, |offset| offset + 1);
+    let parent_indent = source[parent_line_start..parent.range.start]
+        .chars()
+        .take_while(|character| character.is_whitespace())
+        .collect::<String>();
+    let child_indent = format!("{parent_indent}  ");
+    let (offset, replacement) = if close_prefix.trim().is_empty() {
+        (line_start, format!("{child_indent}{form}{newline}"))
+    } else {
+        (
+            close,
+            format!("{newline}{child_indent}{form}{newline}{parent_indent}"),
+        )
+    };
+    Patch::new(offset, offset, replacement)
 }
 
 fn setup(value: &Sexp) -> Result<WorksheetSetup, Error> {
@@ -704,5 +978,19 @@ fn limit_error() -> Error {
         ErrorKind::ResourceLimit,
         "worksheet operation exceeds configured limits",
         Position::START,
+    )
+}
+
+fn output_limit_error() -> Error {
+    Error::build(
+        ErrorKind::ResourceLimit,
+        "worksheet output exceeds max_output_bytes",
+    )
+}
+
+fn io_error(error: std::io::Error) -> Error {
+    Error::build(
+        ErrorKind::Io,
+        format!("worksheet source I/O failed: {error}"),
     )
 }

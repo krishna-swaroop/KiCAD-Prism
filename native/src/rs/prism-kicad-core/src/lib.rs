@@ -293,9 +293,10 @@ pub use text_shaping::{
 };
 pub use text_topology::{TextTopologyLimits, TextTopologyOutput, fracture_text_contours_a0};
 pub use worksheet::{
-    WorksheetBitmap, WorksheetColor, WorksheetCorner, WorksheetFont, WorksheetItem,
-    WorksheetLimits, WorksheetLine, WorksheetPoint, WorksheetPolygon, WorksheetRect,
-    WorksheetRepeat, WorksheetSetup, WorksheetText, WorksheetView,
+    WorksheetBitmap, WorksheetColor, WorksheetCorner, WorksheetDocument, WorksheetFont,
+    WorksheetFormat, WorksheetItem, WorksheetLimits, WorksheetLine, WorksheetMetadata,
+    WorksheetPoint, WorksheetPolygon, WorksheetRect, WorksheetRepeat, WorksheetSetup,
+    WorksheetText, WorksheetView,
 };
 
 pub use sexpr::{
