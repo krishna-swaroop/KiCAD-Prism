@@ -494,7 +494,10 @@ class WorkspaceService:
         if "has_ibom" in fields:
             fields["has_ibom"] = bool(fields["has_ibom"])
 
-        sets = ["path_settings = COALESCE(path_settings, '{}'::jsonb) || %s::jsonb"]
+        sets = [
+            "path_settings = (CASE WHEN jsonb_typeof(path_settings) = 'object' "
+            "THEN path_settings ELSE '{}'::jsonb END) || %s::jsonb"
+        ]
         vals: List[Any] = [Jsonb(patch)]
         for k, v in fields.items():
             sets.append(f"{k}=%s")

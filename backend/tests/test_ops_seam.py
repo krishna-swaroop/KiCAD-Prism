@@ -77,10 +77,16 @@ class RedactionTests(unittest.TestCase):
         sample_val = "-".join(("sample", "val", "one"))
         quoted_val = " ".join(("sample", r"\"quoted\"", "val"))
         spaced_val = " ".join(("two", "words"))
+        embedded_sq = "'".join(("sample", "tail1"))
+        embedded_dq = '"'.join(("sample", "tail2"))
         text = "\n".join([
             f"access_token={sample_tok} client_secret={sample_sec}&state=ok "
             f"POSTGRES_PASSWORD={sample_val} x-api-key: {sample_tok} --client-secret={sample_sec}",
-            f'{{"password": "{sample_val}", "access_token": "{sample_tok}", "user": "alice"}}',
+            f"POSTGRES_PASSWORD={embedded_sq} HOST=db1",
+            f"POSTGRES_PASSWORD={embedded_dq} HOST=db2",
+            f'{{"msg": "password={embedded_sq}"}}',
+            f'{{"password": "{sample_val}", "access_token": "{sample_tok}", "db.password": "{sample_val}", "user": "alice"}}',
+            f"app.auth.api_key={sample_tok} ok=1",
             f'{{"password": "{quoted_val}", "client_secret": "{spaced_val}", "ok": true}}',
             f"{{'api_key': '{sample_tok}', 'POSTGRES_PASSWORD': '{sample_val}', 'status': 'ok'}}",
             f'POSTGRES_PASSWORD="{sample_val} space" HOST=db',
@@ -88,9 +94,14 @@ class RedactionTests(unittest.TestCase):
             f'{{"password": "truncated-{sample_val}',
         ])
         out = redaction.redact_text(text)
-        for leaked in (sample_tok, sample_sec, sample_val, spaced_val, "quoted"):
+        for leaked in (sample_tok, sample_sec, sample_val, spaced_val, "quoted", "tail1", "tail2"):
             self.assertNotIn(leaked, out)
         self.assertIn("state=ok", out)
+        self.assertIn("HOST=db1", out)
+        self.assertIn("HOST=db2", out)
+        self.assertIn("ok=1", out)
+        self.assertIn(f'{{"msg": "password={redaction.REDACTED}"}}', out)
+        self.assertIn(f'"db.password": "{redaction.REDACTED}"', out)
         self.assertIn('"user": "alice"', out)
         self.assertIn('"ok": true', out)
         self.assertIn("'status': 'ok'", out)
@@ -100,9 +111,10 @@ class RedactionTests(unittest.TestCase):
         self.assertIn(f"'api_key': '{redaction.REDACTED}'", out)
 
         harmless = (
-            '{"status": "ok", "count": 42, "project_name": "Board"}\n'
+            '{"status": "ok", "count": 42, "project_name": "Board", "db.host": "localhost"}\n'
             'The token was expired; invalid password provided.\n'
             'max_tokens: 100, token_type: "bearer", password_policy=strict\n'
+            '{"msg": "password="}\n'
             "POSTGRES_PASSWORD=\nHOST=localhost"
         )
         self.assertEqual(redaction.redact_text(harmless), harmless)

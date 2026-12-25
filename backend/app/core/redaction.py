@@ -21,12 +21,12 @@ MAX_TEXT = 4000
 _SECRET_NAMES = r"password|passwd|secret|token|api[_-]?key|authorization|cookie|private[_-]?key|credential"
 _KEY_VALUE = re.compile(
     rf"(?i)"
-    rf"(?P<prefix>(?P<kq>[\"']?)(?<![A-Za-z0-9_-])[A-Za-z0-9_-]*(?:{_SECRET_NAMES})(?P=kq)[ \t]*[:=][ \t]*)"
+    rf"(?P<prefix>(?P<kq>[\"']?)(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]*(?:{_SECRET_NAMES})(?P=kq)[ \t]*[:=][ \t]*)"
     rf"(?:"
     rf'(?P<dq>"(?:\\.|[^"\\\r\n])*")'
     rf"|(?P<sq>'(?:\\.|[^'\\\r\n])*')"
-    rf"|(?P<uq_open>[\"'][^\r\n]*)"
-    rf"|(?P<uq>[^\s,;&\"']+)"
+    rf"|(?P<uq_open>[\"'][^\s,;&}}\])][^\r\n]*)"
+    rf"|(?P<uq>(?:[^\s,;&\"']|[\"'](?=[^\s,;&}}\])]))+)"
     rf")"
 )
 _SECRET_KEY = re.compile(rf"(?i)({_SECRET_NAMES})")
@@ -35,7 +35,9 @@ _URL_CREDENTIAL = re.compile(r"://([^/\s:@]+)(:[^@\s/]*)?@")
 _BEARER = re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+")
 _PRISM_TOKEN = re.compile(r"\b(prism_pat_|prism_push_|prism_mcp_rt_|whsec_)[A-Za-z0-9+/=_-]+")
 _JWT = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
-_QUERY_SECRET = re.compile(rf"(?i)([?&](?:[A-Za-z0-9_-]*(?:{_SECRET_NAMES})|code)=)[^&\s#\"']+")
+_QUERY_SECRET = re.compile(
+    rf"(?i)([?&](?:[A-Za-z0-9_.-]*(?:{_SECRET_NAMES})|code)=)(?:[^&\s#\"']|[\"'](?=[^&\s#}}\])]))+"
+)
 
 
 def _redact_key_value(match: re.Match[str]) -> str:

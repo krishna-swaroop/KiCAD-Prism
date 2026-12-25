@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import unittest
 import uuid
 from types import SimpleNamespace
@@ -14,8 +13,7 @@ from app.core.security import AuthenticatedUser
 from app.services import path_config_service, project_service
 from app.services.workspace_schema_migrations import WORKSPACE_LEDGER
 from app.services.workspace_service import WorkspaceService
-
-DATABASE_URL = os.environ.get("PRISM_DATABASE_URL", "").strip()
+from support.postgres import requires_scratch_postgres, scratch_schema, seed_project, seed_repository
 
 DESIGNER = AuthenticatedUser(email="designer@example.com", name="Designer", role="designer")
 
@@ -171,46 +169,58 @@ class ProjectSettingsAtomicMergeTests(unittest.TestCase):
         self.assertEqual(merged, {"pcb": "new.kicad_pcb", "project_name": "Board V2"})
         self.assertEqual(len(executed), 1)
         sql, params = executed[0]
-        self.assertIn("COALESCE(path_settings, '{}'::jsonb) || %s::jsonb", sql)
+        self.assertIn(
+            "(CASE WHEN jsonb_typeof(path_settings) = 'object' "
+            "THEN path_settings ELSE '{}'::jsonb END) || %s::jsonb",
+            sql,
+        )
         self.assertIn("display_name=%s", sql)
         self.assertIn("RETURNING path_settings", sql)
         self.assertEqual(params[0].obj, {"project_name": "Board V2"})
         self.assertEqual(params[1:], ["Board V2", "prj_1"])
 
 
-@unittest.skipUnless(DATABASE_URL, "PRISM_DATABASE_URL is required for PostgreSQL merge test")
+@requires_scratch_postgres("PostgreSQL path_settings merge tests")
 class ProjectSettingsPostgresMergeTests(unittest.TestCase):
-    def test_postgres_jsonb_merge_preserves_concurrent_keys(self) -> None:
-        from support.postgres import scratch_schema
-
+    def test_postgres_jsonb_merge_preserves_concurrent_keys_and_handles_json_null(self) -> None:
         schema = scratch_schema(self, f"path_settings_merge_{uuid.uuid4().hex[:8]}", ledgers=(WORKSPACE_LEDGER,))
         service = WorkspaceService()
         with patch.object(service, "_connect", schema.connection):
             with schema.connection() as conn:
-                conn.execute(
-                    "INSERT INTO ws_repositories (id, name, clone_path, import_type) VALUES ('r1', 'repo', 'r1', 'single')"
-                )
-                conn.execute(
-                    "INSERT INTO ws_projects (id, repo_id, name, relative_path) VALUES ('p1', 'r1', 'Board', '.')"
-                )
+                seed_repository(conn, "r1")
+                seed_project(conn, "p1", "r1", name="Board", relative_path=".")
+                seed_project(conn, "p2", "r1", name="Board Null", relative_path="sub")
+                conn.execute("UPDATE ws_projects SET path_settings = 'null'::jsonb WHERE id = 'p2'")
                 conn.commit()
 
+            # SQL NULL path_settings merges cleanly across config + name updates.
             service.merge_project_path_settings("p1", {"pcb": "new.kicad_pcb", "designOutputs": "out"})
             merged = service.merge_project_path_settings("p1", {"project_name": "Board V2"}, display_name="Board V2")
-
             self.assertEqual(
                 merged,
                 {"pcb": "new.kicad_pcb", "designOutputs": "out", "project_name": "Board V2"},
             )
+
+            # JSON 'null'::jsonb path_settings is coerced to '{}' instead of becoming [null, {...}].
+            merged_null = service.merge_project_path_settings(
+                "p2", {"project_name": "Board Null V2"}, display_name="Board Null V2"
+            )
+            self.assertEqual(merged_null, {"project_name": "Board Null V2"})
+
             with schema.connection() as conn:
-                row = conn.execute(
+                row_p1 = conn.execute(
                     "SELECT display_name, path_settings FROM ws_projects WHERE id = 'p1'"
                 ).fetchone()
-            self.assertEqual(row["display_name"], "Board V2")
+                row_p2 = conn.execute(
+                    "SELECT display_name, path_settings FROM ws_projects WHERE id = 'p2'"
+                ).fetchone()
+            self.assertEqual(row_p1["display_name"], "Board V2")
             self.assertEqual(
-                row["path_settings"],
+                row_p1["path_settings"],
                 {"pcb": "new.kicad_pcb", "designOutputs": "out", "project_name": "Board V2"},
             )
+            self.assertEqual(row_p2["display_name"], "Board Null V2")
+            self.assertEqual(row_p2["path_settings"], {"project_name": "Board Null V2"})
 
 
 if __name__ == "__main__":
