@@ -15,7 +15,6 @@ workspace = true
 
 [features]
 default = ["embedded-resource-zstd"]
-measurement = []
 embedded-resource-zstd = ["dep:zstd"]
 # Backwards-compatible alias retained for callers that selected the original
 # schematic-specific feature name.
@@ -33,18 +32,9 @@ ttf-parser.workspace = true
 unicode-casefold.workspace = true
 zstd = { workspace = true, optional = true }
 
-[[example]]
-name = "sexpr_selection_sort_benchmark"
-required-features = ["measurement"]
-
-[[example]]
-name = "sexpr_projection_allocation_benchmark"
-required-features = ["measurement"]
-
 [dev-dependencies]
 prism-kicad-materialization-pack = { path = "../prism-kicad-materialization-pack" }
 serde.workspace = true
-stats_alloc = "0.1.10"
 
 [[test]]
 name = "board_materialization"
