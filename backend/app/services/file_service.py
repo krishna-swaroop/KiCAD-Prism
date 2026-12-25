@@ -282,43 +282,55 @@ def invalidate_file_listing_cache(directory: Optional[str] = None) -> None:
     _file_listing_cache.pop(os.path.abspath(directory), None)
 
 
+#: What one listing follows through links: entries read, and folders deep.
+#: Folders that link to each other multiply without them.
+LINKED_ENTRY_LIMIT = 10_000
+LINKED_DEPTH_LIMIT = 40
+
+
 def _scan_files_recursive(
     directory: str,
     base_path: str = "",
     above: tuple[str, ...] = (),
-    linked: Optional[set[str]] = None,
     in_link: bool = False,
+    links_left: Optional[List[int]] = None,
 ) -> List[FileItem]:
     """
     Recursively list the files in a directory that a reader can open.
 
     A repository can hold any symlink. One that is broken, loops, or leads out
     of the listed folder is left out: the content routes refuse it as well.
-    Links list each folder at most once more than the tree itself does, so
-    folders that link to each other cannot multiply.
+    The folder's own files are always listed; what links lead to is listed up
+    to ``LINKED_ENTRY_LIMIT`` entries and ``LINKED_DEPTH_LIMIT`` folders deep.
 
     Args:
-        directory: Absolute path to directory
+        directory: Absolute path to directory; its real path below the listed folder
         base_path: Relative path from output folder root (for recursion)
         above: Real paths of the listed folder and the folders down to this one
-        linked: Real paths of the folders already listed through a link
         in_link: Whether this folder was reached through a link
+        links_left: One number, shared by the whole listing: linked entries it may still read
     """
     items = []
     above = above or (os.path.realpath(directory),)
-    linked = set() if linked is None else linked
+    links_left = [LINKED_ENTRY_LIMIT] if links_left is None else links_left
 
     if not os.path.exists(directory):
         return items
 
     try:
-        for entry in os.scandir(directory):
+        for entry in sorted(os.scandir(directory), key=lambda item: item.name):
             # Skip hidden files and .DS_Store
             if entry.name.startswith('.'):
                 continue
 
             through_link = in_link or entry.is_symlink()
-            real_path = os.path.realpath(entry.path) if entry.is_symlink() else os.path.join(above[-1], entry.name)
+            if through_link:
+                if links_left[0] <= 0 or len(above) > LINKED_DEPTH_LIMIT:
+                    continue
+                links_left[0] -= 1
+            real_path = os.path.join(above[-1], entry.name)
+            if entry.is_symlink():
+                real_path = os.path.realpath(real_path)
             if real_path in above or not real_path.startswith(os.path.join(above[0], "")):
                 continue
             try:
@@ -330,10 +342,6 @@ def _scan_files_recursive(
             modified_date = datetime.fromtimestamp(stat.st_mtime).isoformat()
 
             if is_dir:
-                if through_link:
-                    if real_path in linked:
-                        continue
-                    linked.add(real_path)
                 items.append(FileItem(
                     name=entry.name,
                     path=rel_path,
@@ -343,7 +351,7 @@ def _scan_files_recursive(
                     is_dir=True
                 ))
                 # Recursively add subdirectory contents
-                items.extend(_scan_files_recursive(entry.path, rel_path, (*above, real_path), linked, through_link))
+                items.extend(_scan_files_recursive(real_path, rel_path, (*above, real_path), through_link, links_left))
             else:
                 # Get file extension
                 ext = os.path.splitext(entry.name)[1].lstrip('.')

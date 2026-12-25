@@ -150,9 +150,31 @@ class SettingsPathsStayInRepoTests(unittest.TestCase):
             for other in names:
                 if other != name:
                     os.symlink(f"../{other}", docs / name / f"to-{other}")
-        listed = {item.path for item in file_service.get_files_recursive(str(docs))}
+        with patch.object(file_service, "LINKED_ENTRY_LIMIT", 500):
+            listed = {item.path for item in file_service.get_files_recursive(str(docs))}
         self.assertLessEqual({f"{name}/page.md" for name in names}, listed)
-        self.assertLessEqual(len(listed), 4 * len(names))
+        self.assertLessEqual(len(listed), 2 * len(names) + 500)
+
+    def test_a_long_chain_of_linked_folders_ends(self) -> None:
+        docs = self.repo / "chain"
+        for index in range(1500):
+            (docs / f"f{index}").mkdir(parents=True)
+            os.symlink(f"../f{index + 1}", docs / f"f{index}" / "next")
+        with patch.object(file_service, "LINKED_ENTRY_LIMIT", 5000):
+            listed = {item.path for item in file_service.get_files_recursive(str(docs))}
+        self.assertLessEqual({f"f{index}" for index in range(1500)}, listed)
+        self.assertLessEqual(len(listed), 1500 + 5000)
+
+    def test_every_link_to_a_shared_folder_is_listed(self) -> None:
+        docs = self.repo / "shared-docs"
+        for name in ("shared", "revA", "revB"):
+            (docs / name).mkdir(parents=True)
+        (docs / "shared" / "one.png").write_text("png")
+        for name in ("revA", "revB"):
+            os.symlink("../shared", docs / name / "images")
+        os.symlink("revB", docs / "latest")
+        listed = {item.path for item in file_service.get_files_recursive(str(docs))}
+        self.assertLessEqual({f"{name}/images/one.png" for name in ("revA", "revB", "latest")}, listed)
 
     def test_a_docs_folder_that_is_a_link_still_lists(self) -> None:
         os.symlink("docs", self.repo / "linked-docs")
