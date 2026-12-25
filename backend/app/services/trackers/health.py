@@ -1,4 +1,4 @@
-"""Sanitized connector and project tracker health (TR-35, C7).
+"""Sanitized connector tracker health (TR-35, C7).
 
 Aggregates webhook delivery age, poll/sweep checkpoints, durable backlog and
 rate-limit resume times without exposing secrets or raw provider bodies.
@@ -229,78 +229,7 @@ def aggregate_connector_health(
     }
 
 
-def aggregate_project_health(
-    conn: Any,
-    project_id: str,
-    *,
-    comments_schema: str = COMMENTS_SCHEMA,
-    workspace_schema: str = WORKSPACE_SCHEMA,
-) -> dict[str, Any]:
-    project_trackers = _qual(workspace_schema, "project_trackers")
-    row = conn.execute(
-        f"SELECT connector_id, remote_container_id FROM {project_trackers} WHERE project_id = %s",
-        (project_id,),
-    ).fetchone()
-    if row is None:
-        raise KeyError(project_id)
-
-    connector_id = str(row["connector_id"])
-    container_id = str(row["remote_container_id"])
-    base = aggregate_connector_health(
-        conn,
-        connector_id,
-        comments_schema=comments_schema,
-        workspace_schema=workspace_schema,
-    )
-
-    threads = _qual(comments_schema, "tracked_threads")
-    ops = _qual(comments_schema, "sync_ops")
-    project_row = conn.execute(
-        f"""
-        SELECT
-            COUNT(*) FILTER (WHERE t.link_state = 'linked')::int AS linked_threads,
-            COUNT(*) FILTER (WHERE t.link_state = 'inaccessible')::int AS inaccessible_threads,
-            COUNT(*) FILTER (WHERE t.link_state = 'deleted')::int AS deleted_threads,
-            COUNT(*) FILTER (WHERE t.link_state = 'transferred')::int AS transferred_threads,
-            COUNT(*) FILTER (WHERE t.paused_reason IS NOT NULL)::int AS paused_threads
-        FROM {threads} t
-        JOIN comments c ON c.id = t.comment_id
-        WHERE c.project_id = %s AND t.unlinked_at IS NULL
-        """,
-        (project_id,),
-    ).fetchone()
-    backlog = conn.execute(
-        f"""
-        SELECT
-            COUNT(*) FILTER (WHERE o.state = 'pending')::int AS pending_ops,
-            COUNT(*) FILTER (WHERE o.state = 'failed')::int AS failed_ops
-        FROM {ops} o
-        JOIN {threads} t ON t.id = o.tracked_thread_id
-        JOIN comments c ON c.id = t.comment_id
-        WHERE c.project_id = %s
-          AND t.connector_id = %s
-          AND t.remote_container_id = %s
-        """,
-        (project_id, connector_id, container_id),
-    ).fetchone()
-
-    return {
-        "projectId": project_id,
-        "connectorId": connector_id,
-        "destinationContainerId": container_id,
-        "linkedThreads": int((project_row or {}).get("linked_threads") or 0),
-        "inaccessibleThreads": int((project_row or {}).get("inaccessible_threads") or 0),
-        "deletedThreads": int((project_row or {}).get("deleted_threads") or 0),
-        "transferredThreads": int((project_row or {}).get("transferred_threads") or 0),
-        "pausedThreads": int((project_row or {}).get("paused_threads") or 0),
-        "pendingOps": int((backlog or {}).get("pending_ops") or 0),
-        "failedOps": int((backlog or {}).get("failed_ops") or 0),
-        "connectorHealth": base,
-    }
-
-
 __all__ = [
     "aggregate_connector_health",
-    "aggregate_project_health",
     "iso8601_duration",
 ]

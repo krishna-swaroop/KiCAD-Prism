@@ -57,10 +57,6 @@ export interface AlertRules {
   target_price: string | null;
 }
 
-export interface AliasConfirmed {
-  listings_updated: number;
-}
-
 export interface AliasUndone {
   listings: number;
 }
@@ -403,12 +399,6 @@ export interface ComponentRestriction {
 export interface ComponentStandings {
   /** By component id. */
   items: Record<string, SupplyComponentStanding>;
-}
-
-export interface ConfirmAliasRequest {
-  alias_key: string;
-  manufacturer_id?: string | null;
-  new_manufacturer_name?: string | null;
 }
 
 export interface ConnectorHealth {
@@ -2144,7 +2134,6 @@ export interface RestrictionIn {
 }
 
 export interface ReviewCounts {
-  aliases: number;
   near: number;
   unresolved: number;
 }
@@ -3226,15 +3215,6 @@ export interface SupplyRecentChange {
   type: "alert_opened" | "alert_cleared" | "listing_gone" | "lifecycle_changed" | "normally_stocking_lost" | "moq_jump" | "family_member_new" | "param_changed" | "project_bom_changed";
 }
 
-/** A spelling a distributor used that maps to no manufacturer yet. */
-export interface SupplyReviewAlias {
-  alias_key: string;
-  alias_text: string;
-  first_seen_at: string;
-  seen_at_provider: string;
-  waiting_listings: number;
-}
-
 export interface SupplyReviewListing {
   connector_id: string;
   connector_name: string;
@@ -3256,12 +3236,10 @@ export interface SupplyReviewListing {
 }
 
 export interface SupplyReviewQueue {
-  aliases: SupplyReviewAlias[];
   /** Parts whose maker waits for a person. */
   choices: SupplyChoice[];
   counts: ReviewCounts;
   listings: SupplyReviewListing[];
-  manufacturers: SupplyManufacturer[];
   matched: SupplyMatched;
   other_numbers: SupplyOtherNumberGroup[];
   to_approve: SupplyToApprove;

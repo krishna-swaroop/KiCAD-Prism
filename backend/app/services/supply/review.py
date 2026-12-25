@@ -1,17 +1,16 @@
 """The review queue: what matching could not settle by itself.
 
-Two kinds of item wait for a person. A spelling a distributor used that maps to
-no manufacturer yet, and a listing that is a candidate for a part but is not
-proven to be it. Deciding is done with ``parts.confirm_alias`` and
-``discovery.pin_listing`` / ``reject_listing``. Functions here read.
+A listing that is a candidate for a part but is not proven to be it waits for a
+person. Deciding is done with ``discovery.pin_listing`` / ``reject_listing``.
+Functions here read.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from app.services.supply import component_parts, discovery, page_links, parts, settle
-from app.services.supply.identity import alias_key, match_key
+from app.services.supply import component_parts, discovery, page_links, settle
+from app.services.supply.identity import match_key
 
 # Another maker's listing of a number (near) is kept on the part and shown there; only the legacy waiting state is queued.
 _WAITING_STATES = (discovery.UNRESOLVED,)
@@ -165,21 +164,7 @@ def review_queue(conn, *, limit: int = 200) -> dict[str, Any]:
             (list(_WAITING_STATES),),
         ).fetchall()
     }
-    waiting_by_alias: dict[str, int] = {}
-    for row in conn.execute(
-        "SELECT raw_manufacturer FROM supply_listings WHERE match_state = %s", (discovery.UNRESOLVED,)
-    ).fetchall():
-        key = alias_key(row["raw_manufacturer"])
-        waiting_by_alias[key] = waiting_by_alias.get(key, 0) + 1
-
-    # A spelling nothing waits on is not a question: it stays pending, and comes back if a listing uses it again.
-    aliases = [
-        {**alias, "first_seen_at": alias["first_seen_at"].isoformat(), "waiting_listings": waiting_by_alias[alias["alias_key"]]}
-        for alias in parts.pending_aliases(conn)
-        if waiting_by_alias.get(alias["alias_key"], 0) > 0
-    ]
     return {
-        "aliases": aliases,
         "listings": [
             {
                 "id": row["id"],
@@ -205,6 +190,5 @@ def review_queue(conn, *, limit: int = 200) -> dict[str, Any]:
         "choices": settle.needs_choice(conn),
         "matched": matched_by_prism(conn),
         "to_approve": to_approve(conn),
-        "counts": {"aliases": len(aliases), "unresolved": counts.get(discovery.UNRESOLVED, 0), "near": counts.get(discovery.NEAR, 0)},
-        "manufacturers": manufacturers(conn),
+        "counts": {"unresolved": counts.get(discovery.UNRESOLVED, 0), "near": counts.get(discovery.NEAR, 0)},
     }

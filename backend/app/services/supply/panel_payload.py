@@ -2,7 +2,7 @@
 
 A component resolves to its manufacturer part by manufacturer and part number. Search, list and
 detail carry a one-line ``summary``; detail adds the per-distributor ``offers`` (``sources`` is already the inventory list), the approved
-``alternates``, the ``insight`` and server-built ``links``.
+``alternates`` and server-built ``links``.
 
 Reads only: browsing never calls a distributor. Nothing here is sent to a role that cannot read
 supply data, and a component Prism does not track simply has no summary.
@@ -195,46 +195,6 @@ def _fresh_insight(conn, part_id: str, now: datetime) -> dict[str, Any] | None:
     return dict(row["data"])
 
 
-def _insight_from_stored(stored: Mapping[str, Any]) -> dict[str, Any]:
-    """Shape a precomputed ``supply_part_insights`` row to match ``insights.analyse()`` + lead fields."""
-
-    raw_anomalies = stored.get("anomalies")
-    raw_inputs = stored.get("inputs")
-    return {
-        "confidence": stored.get("confidence", insights.NONE),
-        "trend": stored.get("trend"),
-        "decrease_per_day": stored.get("decrease_per_day"),
-        "days_to_zero": stored.get("days_to_zero"),
-        "days_to_threshold": stored.get("days_to_threshold"),
-        "pace": stored.get("pace"),
-        "recent_decrease_per_day": stored.get("recent_decrease_per_day"),
-        "days_to_zero_recent": stored.get("days_to_zero_recent"),
-        "beyond_year": bool(stored.get("beyond_year")),
-        "restocks": stored.get("restocks", 0),
-        "restock_interval_days": stored.get("restock_interval_days"),
-        "restock_expected_in_days": stored.get("restock_expected_in_days"),
-        "zero_share": stored.get("zero_share"),
-        "restock_latency_days": stored.get("restock_latency_days"),
-        "volatility": stored.get("volatility"),
-        "sources_change": stored.get("sources_change"),
-        "concentration": stored.get("concentration"),
-        "anomalies": list(raw_anomalies) if isinstance(raw_anomalies, list) else [],
-        "seasonality": stored.get("seasonality"),
-        "inputs": (
-            dict(raw_inputs)
-            if isinstance(raw_inputs, Mapping)
-            else {
-                "points": len(stored.get("spark") or ()),
-                "span_days": 0,
-                "points_in_run": 0,
-                "current": stored.get("stock"),
-            }
-        ),
-        "lead_gap_days": stored.get("lead_gap_days"),
-        "lead_time_trend": stored.get("lead_time_trend"),
-    }
-
-
 def detail(conn, component: Mapping[str, Any], role: str | None, origin: str, now: datetime | None = None) -> dict[str, Any] | None:
     """Everything the panel shows for one component, or None when Prism does not track its part."""
 
@@ -249,22 +209,26 @@ def detail(conn, component: Mapping[str, Any], role: str | None, origin: str, no
     here = offers.get(part_id, [])
     stored = _fresh_insight(conn, part_id, now)
     if stored is not None:
-        insight = _insight_from_stored(stored)
+        risk_insight = {
+            "days_to_zero": stored.get("days_to_zero"),
+            "confidence": stored.get("confidence", insights.NONE),
+            "restock_expected_in_days": stored.get("restock_expected_in_days"),
+            "restocks": stored.get("restocks", 0),
+        }
         outlook_label = outlook.LABELS.get(str(stored.get("outlook_band") or "unknown"), outlook.LABELS["unknown"])
         forecast_line = views.panel_line(conn, part_id, preloaded_forecast=stored.get("forecast"))
     else:
         detail_view = parts_view.part_detail(conn, part_id, now=now, role=role)
-        insight = detail_view["insight"]
+        risk_insight = detail_view["insight"]
         outlook_label = detail_view["outlook"]["label"]
         forecast_line = views.panel_line(conn, part_id)
     assessed = assessment.assess_summaries(conn, items, offers, {}, now)[part_id]
     return {
         "summary": _summary(items[0], here),
         "offers": _source_rows(here, price_quantity.of_parts(conn, [part_id])[part_id]),
-        "insight": insight,
         "outlook": outlook_label,
         "health": {"score": assessed["health"], "status": assessed["status"]},
-        "risks": _risks(assessed, insight),
+        "risks": _risks(assessed, risk_insight),
         "forecast": forecast_line,
         "links": _links(origin, component_id, part_id),
     }

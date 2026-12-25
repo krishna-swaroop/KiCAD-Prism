@@ -32,19 +32,15 @@ from app.api.projects_models import (
     DocFileContent,
     ImportAccessHelp,
     JobStarted,
-    MonorepoStructure,
     ProjectBranches,
     ProjectCommentsSourceUrls,
     ProjectCommitSummary,
     ProjectCommits,
     ProjectConfigSaved,
     ProjectDeleted,
-    ProjectDescription,
     ProjectDescriptionUpdated,
-    ProjectName,
     ProjectNameUpdated,
     ProjectPathConfig,
-    ProjectReadme,
     ProjectReleases,
     ProjectSearchResults,
     SyncQueued,
@@ -89,16 +85,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(dependencies=[Depends(require_viewer)])
 
-ARCHIVE_DIR_NAMES = {"archive", "archived", "old", "backup", "backups", "obsolete"}
 _FULL_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
-
-
-class Monorepo(BaseModel):
-    name: str
-    path: str
-    project_count: int
-    last_synced: Optional[str] = None
-    repo_url: Optional[str] = None
 
 
 def _find_commit_ibom(
@@ -217,96 +204,6 @@ async def list_projects(user: AuthenticatedUser = Depends(require_viewer)):
     """Return all registered projects (both Type-1 and Type-2)."""
     rows = await asyncio.to_thread(workspace.get_all_projects, user.role)
     return [_row_to_project(r) for r in rows]
-
-@router.get("/monorepos", response_model=List[Monorepo])
-async def list_monorepos(user: AuthenticatedUser = Depends(require_viewer)):
-    """
-    List all monorepos with their metadata.
-    Uses workspace DB — no subprocess calls.
-    """
-    repos, counts = await asyncio.to_thread(
-        lambda: (workspace.get_repositories("multi"), workspace.get_project_counts_by_repo())
-    )
-    result = []
-    for repo in repos:
-        abs_path = workspace._abs_clone_path(repo["clone_path"])
-        result.append(Monorepo(
-            name=repo["name"],
-            path=abs_path,
-            project_count=counts.get(repo["id"], 0),
-            last_synced=repo.get("last_synced_at"),
-            repo_url=repo.get("url"),
-        ))
-    return result
-
-@router.get("/monorepos/{repo_name}/structure", response_model=MonorepoStructure, summary="Folders and projects under one monorepo path")
-def get_monorepo_structure(
-    repo_name: str,
-    subpath: str = "",
-    user: AuthenticatedUser = Depends(require_viewer),
-):
-    """
-    Get folder structure for a monorepo at a given subpath.
-    Returns folders and projects at that level.
-    """
-    repo_path = os.path.join(project_service.MONOREPOS_ROOT, repo_name)
-    if not os.path.exists(repo_path) or not os.path.isdir(repo_path):
-        raise HTTPException(status_code=404, detail="Monorepo not found")
-    
-    current_path = resolve_path_within_root(repo_path, subpath, invalid_detail="Invalid path")
-    if not current_path.exists() or not current_path.is_dir():
-        raise HTTPException(status_code=404, detail="Path not found")
-    
-    folders = []
-    projects = []
-    
-    all_rows = workspace.get_all_projects(user.role)
-    all_registered = [_row_to_project(r) for r in all_rows]
-    repo_projects = {p.sub_path: p for p in all_registered if p.parent_repo == repo_name}
-    
-    for item_path in current_path.iterdir():
-        if not item_path.is_dir():
-            continue
-
-        item_name = item_path.name
-        if item_name.startswith(".") or item_name.lower() in ARCHIVE_DIR_NAMES:
-            continue
-
-        relative_path = os.path.relpath(item_path, repo_path)
-
-        # Count items in folder (for display)
-        try:
-            child_names = os.listdir(item_path)
-            item_count = len(child_names)
-        except OSError:
-            child_names = []
-            item_count = 0
-
-        folders.append({
-            "name": item_name,
-            "path": relative_path,
-            "item_count": item_count
-        })
-
-        if any(name.endswith(".kicad_pro") for name in child_names):
-            project = repo_projects.get(relative_path)
-            if project:
-                custom_display_name = path_config_service.get_project_display_name(str(item_path))
-                projects.append({
-                    "id": project.id,
-                    "name": project.name,
-                    "display_name": custom_display_name,
-                    "relative_path": relative_path,
-                    "has_thumbnail": project_service.get_project_thumbnail_path(project.id) is not None,
-                    "last_modified": project.last_modified
-                })
-    
-    return {
-        "repo_name": repo_name,
-        "current_path": subpath,
-        "folders": folders,
-        "projects": projects
-    }
 
 @router.get("/search", response_model=ProjectSearchResults, summary="Search projects by name, description or repository")
 async def search_projects(
@@ -921,26 +818,6 @@ def _download_file_response(
         headers=repository_file_headers(file_path.name),
     )
 
-@router.get("/{project_id}/readme", response_model=ProjectReadme, summary="The project README text")
-async def get_project_readme(
-    project_id: str,
-    commit: str = None,
-    user: AuthenticatedUser = Depends(require_viewer),
-):
-    """
-    Get README content from project root.
-    If commit is provided, fetch from that commit; otherwise use working directory.
-    For Type-2 projects, uses parent repo with relative path prefix.
-    """
-    def _load():
-        project = get_project_for_role_or_404(project_id, user.role)
-        return _load_project_readme_content(project, commit)
-
-    content = await asyncio.to_thread(_load)
-    if content is None:
-        raise HTTPException(status_code=404, detail="README not found")
-    return {"content": content}
-
 @router.get(
     "/{project_id}/asset/{asset_path:path}",
     responses={200: {"description": "The requested project file.", "content": {"*/*": {}}}},
@@ -1441,20 +1318,6 @@ class ProjectDescriptionRequest(BaseModel):
     description: str
 
 
-@router.get("/{project_id}/name", response_model=ProjectName, summary="The project's display name and fallback name")
-def get_project_name(project_id: str, user: AuthenticatedUser = Depends(require_viewer)):
-    """
-    Get the display name for a project.
-    Returns custom name from .prism.json or fallback name.
-    """
-    project = get_project_for_role_or_404(project_id, user.role)
-    
-    return {
-        "display_name": project.display_name,
-        "fallback_name": project.name
-    }
-
-
 @router.put(
     "/{project_id}/name",
     dependencies=[Depends(require_designer)],
@@ -1489,18 +1352,6 @@ async def update_project_name(
     return {
         "display_name": display_name,
         "message": "Project name updated successfully"
-    }
-
-
-@router.get("/{project_id}/description", response_model=ProjectDescription, summary="The project description")
-def get_project_description(project_id: str, user: AuthenticatedUser = Depends(require_viewer)):
-    """
-    Get project description from project registry.
-    """
-    project = get_project_for_role_or_404(project_id, user.role)
-
-    return {
-        "description": project.description
     }
 
 

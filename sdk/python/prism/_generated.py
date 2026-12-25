@@ -92,10 +92,6 @@ class AlertRules(TypedDict, total=True):
     target_price: str | None
 
 
-class AliasConfirmed(TypedDict, total=True):
-    listings_updated: int
-
-
 class AliasUndone(TypedDict, total=True):
     listings: int
 
@@ -983,50 +979,6 @@ class CatalogJobQueued(TypedDict, total=True):
     status: str
 
 
-class CatalogJobWithEvents(TypedDict, total=True):
-    artifact_key: str | None
-    attempt: int
-    attempts: int
-    available_at: str | None
-    cancel_requested_at: str | None
-    checkpoint: dict[str, Any]
-    completed_at: str | None
-    created_at: str | None
-    created_by: str
-    error_code: str
-    error_message: str
-    events: list[app__api__catalog_admin_models__JobEvent]
-    fence: int
-    heartbeat_at: str | None
-    id: str
-    job_id: str
-    job_type: str
-    kind: str
-    lease_expires_at: str | None
-    lease_owner: str
-    lock_requirements: list[Any]
-    log_path: str | None
-    max_attempts: int
-    message: str
-    payload: dict[str, Any]
-    percent: float
-    priority: int
-    progress: float
-    project_id: str | None
-    repository_id: str | None
-    requested_by: str
-    resource_requirements: dict[str, Any]
-    result: dict[str, Any]
-    result_digest: str | None
-    result_metadata: dict[str, Any]
-    result_path: str | None
-    stage: str
-    started_at: str | None
-    status: str
-    updated_at: str | None
-    worker_pool: str
-
-
 class CategoryCount(TypedDict, total=True):
     count: int
     name: str
@@ -1694,12 +1646,6 @@ class ComponentUsagePage(TypedDict, total=True):
 class ComponentValidation(TypedDict, total=True):
     runs: list[ValidationRun]
     summary: ValidationSummary
-
-
-class ConfirmAliasRequest(TypedDict, total=False):
-    alias_key: str
-    manufacturer_id: str | None
-    new_manufacturer_name: str | None
 
 
 class ConnectorCredentials(TypedDict, total=False):
@@ -3476,6 +3422,15 @@ class JobCancelRequested(TypedDict, total=True):
     status: str | None
 
 
+class JobEvent(TypedDict, total=True):
+    created_at: str
+    details: dict[str, Any]
+    event_type: str
+    id: int
+    percent: float | None
+    stage: str | None
+
+
 class JobEventOut(TypedDict, total=False):
     created_at: str | None
     details: dict[str, Any]
@@ -3486,7 +3441,7 @@ class JobEventOut(TypedDict, total=False):
 
 
 class JobEvents(TypedDict, total=True):
-    events: list[app__api__jobs__JobEvent]
+    events: list[JobEvent]
     job_id: str
 
 
@@ -4976,36 +4931,6 @@ class MoneyOther(TypedDict, total=True):
     share: float
 
 
-class Monorepo(TypedDict, total=False):
-    last_synced: str | None
-    name: str
-    path: str
-    project_count: int
-    repo_url: str | None
-
-
-class MonorepoFolder(TypedDict, total=True):
-    item_count: int
-    name: str
-    path: str
-
-
-class MonorepoProject(TypedDict, total=True):
-    display_name: str | None
-    has_thumbnail: bool
-    id: str
-    last_modified: str
-    name: str
-    relative_path: str
-
-
-class MonorepoStructure(TypedDict, total=True):
-    current_path: str
-    folders: list[MonorepoFolder]
-    projects: list[MonorepoProject]
-    repo_name: str
-
-
 class MoveProjectRequest(TypedDict, total=False):
     folder_id: str | None
 
@@ -5793,10 +5718,6 @@ class ProjectDeleted(TypedDict, total=False):
     warning: str | None
 
 
-class ProjectDescription(TypedDict, total=True):
-    description: str
-
-
 class ProjectDescriptionRequest(TypedDict, total=True):
     description: str
 
@@ -5832,11 +5753,6 @@ class ProjectMoney(TypedDict, total=True):
     lines: list[MoneyLine]
     other: MoneyOther
     total: str
-
-
-class ProjectName(TypedDict, total=True):
-    display_name: str | None
-    fallback_name: str
 
 
 class ProjectNameRequest(TypedDict, total=True):
@@ -5978,10 +5894,6 @@ class ProjectPropertiesTitleBlock(TypedDict, total=False):
     title: str
 
 
-class ProjectReadme(TypedDict, total=True):
-    content: str
-
-
 class ProjectRelease(TypedDict, total=False):
     commit_hash: str
     date: str
@@ -6099,16 +6011,6 @@ class ProjectTrackingState(TypedDict, total=False):
     has_usage: bool
     tracked: TrackedProject | None
     variants: list[str]
-
-
-class ProjectVariantCatalog(TypedDict, total=True):
-    """The revision's variant catalog and its diagnostics."""
-    commit: str | None
-    diagnostics: list[VariantCatalogDiagnostic]
-    projectId: str
-    schema: str
-    sourceRevisionKey: str
-    variants: list[VariantCatalogEntry]
 
 
 class Promises(TypedDict, total=True):
@@ -6661,7 +6563,6 @@ class ReuseAssetRequest(TypedDict, total=False):
 
 
 class ReviewCounts(TypedDict, total=True):
-    aliases: int
     near: int
     unresolved: int
 
@@ -8055,15 +7956,6 @@ class SupplyRecentChange(TypedDict, total=False):
     type: str
 
 
-class SupplyReviewAlias(TypedDict, total=True):
-    """A spelling a distributor used that maps to no manufacturer yet."""
-    alias_key: str
-    alias_text: str
-    first_seen_at: str
-    seen_at_provider: str
-    waiting_listings: int
-
-
 class SupplyReviewListing(TypedDict, total=True):
     connector_id: str
     connector_name: str
@@ -8083,11 +7975,9 @@ class SupplyReviewListing(TypedDict, total=True):
 
 
 class SupplyReviewQueue(TypedDict, total=True):
-    aliases: list[SupplyReviewAlias]
     choices: list[SupplyChoice]
     counts: ReviewCounts
     listings: list[SupplyReviewListing]
-    manufacturers: list[SupplyManufacturer]
     matched: SupplyMatched
     other_numbers: list[SupplyOtherNumberGroup]
     to_approve: SupplyToApprove
@@ -8749,23 +8639,6 @@ class VariableUsage(TypedDict, total=True):
     variable: str
 
 
-class VariantCatalogDiagnostic(TypedDict, total=False):
-    """A catalog-builder diagnostic, in today's key order."""
-    code: str | None
-    detail: Any
-    message: str | None
-    path: str | None
-    severity: str | None
-    source: str | None
-
-
-class VariantCatalogEntry(TypedDict, total=True):
-    """One named design variant in the catalog order."""
-    description: str | None
-    name: str
-    sources: list[str]
-
-
 class VendorProfileList(TypedDict, total=True):
     profiles: list[VendorProfileOut]
 
@@ -9033,15 +8906,6 @@ class WorkspaceBootstrap(TypedDict, total=True):
     version: int
 
 
-class app__api__catalog_admin_models__JobEvent(TypedDict, total=True):
-    created_at: str
-    details: dict[str, Any]
-    event_type: str
-    id: int
-    percent: float | None
-    stage: str
-
-
 class app__api__fabrication_view__PlacementView(TypedDict, total=True):
     """The parts of a folder's position files, checked against its BOM."""
     counts: PlacementCounts
@@ -9061,15 +8925,6 @@ class app__api__fabrication_view_models__PlacementView(TypedDict, total=True):
     parts: list[PlacedPart]
     present: bool
     warnings: list[str]
-
-
-class app__api__jobs__JobEvent(TypedDict, total=True):
-    created_at: str
-    details: dict[str, Any]
-    event_type: str
-    id: int
-    percent: float | None
-    stage: str | None
 
 
 class app__api__supply_parts_models__PartName(TypedDict, total=True):
@@ -9575,14 +9430,6 @@ class GeneratedClient:
             "/api/v1/agent/config",
         )
 
-    def confirm_alias(self, *, body: dict[str, Any] | None = None) -> AliasConfirmed:
-        """Confirm Alias"""
-        return self._request(
-            "POST",
-            "/api/v1/supply/review/aliases/confirm",
-            body=body,
-        )
-
     def connector_health(self, connector_id: str) -> dict[str, Any]:
         """Connector Health"""
         return self._request(
@@ -10023,14 +9870,6 @@ class GeneratedClient:
             path_params={"project_id": project_id, "job_id": job_id, "digest": digest},
         )
 
-    def detach_component_asset(self, component_id: str, asset_type: str) -> ComponentMutation:
-        """Detach an auxiliary asset from a component"""
-        return self._request(
-            "DELETE",
-            "/api/v1/catalog/components/{component_id}/assets/{asset_type}",
-            path_params={"component_id": component_id, "asset_type": asset_type},
-        )
-
     def detach_component_asset_by_id(self, component_id: str, asset_id: str) -> ComponentMutation:
         """Detach an asset from a component by id"""
         return self._request(
@@ -10285,13 +10124,6 @@ class GeneratedClient:
             path_params={"name": name},
         )
 
-    def generate_missing_previews(self) -> CatalogJobQueued:
-        """Generate missing component previews"""
-        return self._request(
-            "POST",
-            "/api/v1/catalog/previews/generate-missing",
-        )
-
     def generate_semantic_index(self, project_id: str, *, body: dict[str, Any] | None = None) -> SemanticIndexGenerateQueued:
         """Queue the bundle build that generates the revision's semantic index"""
         return self._request(
@@ -10405,14 +10237,6 @@ class GeneratedClient:
             "/api/v1/catalog/components/{component_id}",
             path_params={"component_id": component_id},
             query={"representation": representation},
-        )
-
-    def get_catalog_job(self, job_id: str) -> CatalogJobWithEvents:
-        """Read a catalog job"""
-        return self._request(
-            "GET",
-            "/api/v1/catalog/jobs/{job_id}",
-            path_params={"job_id": job_id},
         )
 
     def get_catalog_presence(self, project_id: str, *, body: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -10825,15 +10649,6 @@ class GeneratedClient:
             query={"revision": revision, "status": status, "format": format, "limit": limit, "cursor": cursor},
         )
 
-    def get_monorepo_structure(self, repo_name: str, *, subpath: str = '') -> MonorepoStructure:
-        """Folders and projects under one monorepo path"""
-        return self._request(
-            "GET",
-            "/api/v1/projects/monorepos/{repo_name}/structure",
-            path_params={"repo_name": repo_name},
-            query={"subpath": subpath},
-        )
-
     def get_number_endings(self) -> Items_SupplyNumberEnding_:
         """Get Number Endings"""
         return self._request(
@@ -10907,14 +10722,6 @@ class GeneratedClient:
             "GET",
             "/api/v1/settings/bom-presets/{name}",
             path_params={"name": name},
-        )
-
-    def get_preview_job(self, job_id: str) -> CatalogJob:
-        """Read a preview generation job"""
-        return self._request(
-            "GET",
-            "/api/v1/catalog/previews/jobs/{job_id}",
-            path_params={"job_id": job_id},
         )
 
     def get_profile(self, profile_id: str) -> OpsProfile:
@@ -11012,14 +10819,6 @@ class GeneratedClient:
             path_params={"project_id": project_id},
         )
 
-    def get_project_description(self, project_id: str) -> ProjectDescription:
-        """The project description"""
-        return self._request(
-            "GET",
-            "/api/v1/projects/{project_id}/description",
-            path_params={"project_id": project_id},
-        )
-
     def get_project_detail(self, project_id: str) -> Project:
         """Get Project Detail"""
         return self._request(
@@ -11063,14 +10862,6 @@ class GeneratedClient:
             query={"commit": commit},
         )
 
-    def get_project_name(self, project_id: str) -> ProjectName:
-        """The project's display name and fallback name"""
-        return self._request(
-            "GET",
-            "/api/v1/projects/{project_id}/name",
-            path_params={"project_id": project_id},
-        )
-
     def get_project_overview(self, project_id: str, *, commit: str | None = None) -> ProjectOverview:
         """Project details and README in one payload"""
         return self._request(
@@ -11095,15 +10886,6 @@ class GeneratedClient:
             "GET",
             "/api/v1/projects/{project_id}/properties",
             path_params={"project_id": project_id},
-        )
-
-    def get_project_readme(self, project_id: str, *, commit: str | None = None) -> ProjectReadme:
-        """The project README text"""
-        return self._request(
-            "GET",
-            "/api/v1/projects/{project_id}/readme",
-            path_params={"project_id": project_id},
-            query={"commit": commit},
         )
 
     def get_project_releases(self, project_id: str, *, ref: str | None = None, limit: int = 9, offset: int = 0, include_total: bool = True) -> ProjectReleases:
@@ -11155,15 +10937,6 @@ class GeneratedClient:
             "GET",
             "/api/v1/projects/{project_id}/tracker",
             path_params={"project_id": project_id},
-        )
-
-    def get_project_variants(self, project_id: str, *, commit: str | None = None) -> ProjectVariantCatalog:
-        """The revision's ordered design-variant catalog"""
-        return self._request(
-            "GET",
-            "/api/v1/projects/{project_id}/variants",
-            path_params={"project_id": project_id},
-            query={"commit": commit},
         )
 
     def get_project_viewer_support_files(self, project_id: str, *, commit: str | None = None) -> ViewerSupportFiles:
@@ -11779,13 +11552,6 @@ class GeneratedClient:
             query={"revisionId": revisionId},
         )
 
-    def list_monorepos(self) -> list[Monorepo]:
-        """List Monorepos"""
-        return self._request(
-            "GET",
-            "/api/v1/projects/monorepos",
-        )
-
     def list_my_sessions(self) -> list[ActiveSession]:
         """List My Sessions"""
         return self._request(
@@ -12359,14 +12125,6 @@ class GeneratedClient:
         return self._request(
             "GET",
             "/api/v1/supply/tracking/projects/{project_id}",
-            path_params={"project_id": project_id},
-        )
-
-    def project_tracker_health(self, project_id: str) -> dict[str, Any]:
-        """Project Tracker Health"""
-        return self._request(
-            "GET",
-            "/api/v1/projects/{project_id}/tracker/health",
             path_params={"project_id": project_id},
         )
 
@@ -13348,22 +13106,6 @@ class GeneratedClient:
             "POST",
             "/api/v1/settings/webhooks/{webhook_id}/test",
             path_params={"webhook_id": webhook_id},
-        )
-
-    def thread_sync_history(self, project_id: str, comment_id: str) -> dict[str, Any]:
-        """Thread Sync History"""
-        return self._request(
-            "GET",
-            "/api/v1/projects/{project_id}/comments/{comment_id}/tracker/history",
-            path_params={"project_id": project_id, "comment_id": comment_id},
-        )
-
-    def thread_sync_status(self, project_id: str, comment_id: str) -> dict[str, Any]:
-        """Thread Sync Status"""
-        return self._request(
-            "GET",
-            "/api/v1/projects/{project_id}/comments/{comment_id}/tracker",
-            path_params={"project_id": project_id, "comment_id": comment_id},
         )
 
     def token(self) -> ServiceToken:
