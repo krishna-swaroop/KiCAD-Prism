@@ -30,7 +30,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from psycopg.types.json import Jsonb
 
@@ -110,30 +110,38 @@ def _field(project: Any, name: str) -> Any:
     return project.get(name) if isinstance(project, dict) else getattr(project, name, None)
 
 
-def save(project: Any, config: path_config_service.PathConfig) -> Dict[str, Any]:
-    """Merge ``config`` into the project's stored settings. Nothing touches the checkout."""
+def merge_fields(
+    project: Any,
+    fields: Mapping[str, Any],
+    **extra_columns: Any,
+) -> Dict[str, Any]:
+    """Atomically merge ``fields`` into the project's stored settings. Nothing touches the checkout."""
 
     from app.services.workspace_service import workspace
 
     project_id = str(_field(project, "id") or "")
-    row = workspace.get_project_by_id(project_id) if project_id else None
-    if not row:
+    if not project_id:
         raise ValueError(f"Project '{project_id}' not found")
-    stored: Dict[str, Any] = dict(row.get("path_settings") or {})
-    updates = config.dict(exclude_none=True)
-    zone_fills = updates.get("zone_fills")
-    if zone_fills is not None and (not isinstance(zone_fills, str) or zone_fills.strip() not in ZONE_FILLS_VALUES):
-        from app.core.errors import Invalid
+    patch: Dict[str, Any] = {field: fields[field] for field in STORED_FIELDS if field in fields}
+    if "zone_fills" in patch:
+        zone_fills = patch["zone_fills"]
+        if not isinstance(zone_fills, str) or zone_fills.strip() not in ZONE_FILLS_VALUES:
+            from app.core.errors import Invalid
 
-        raise Invalid('zone_fills is "saved" or unset ("")', code="zone_fills_invalid")
-    if isinstance(zone_fills, str):
-        updates["zone_fills"] = zone_fills.strip()
-    stored.update({field: updates[field] for field in STORED_FIELDS if field in updates})
-    if not workspace.update_project(project_id, path_settings=Jsonb(stored)):
+            raise Invalid('zone_fills is "saved" or unset ("")', code="zone_fills_invalid")
+        patch["zone_fills"] = zone_fills.strip()
+    merged = workspace.merge_project_path_settings(project_id, patch, **extra_columns)
+    if merged is None:
         raise ValueError(f"Project '{project_id}' not found")
     invalidate()
     path_config_service.clear_config_cache(str(_field(project, "path") or "") or None)
-    return stored
+    return merged
+
+
+def save(project: Any, config: path_config_service.PathConfig) -> Dict[str, Any]:
+    """Merge ``config`` into the project's stored settings. Nothing touches the checkout."""
+
+    return merge_fields(project, config.model_dump(exclude_none=True))
 
 
 # ---------------------------------------------------------------------------
