@@ -31,6 +31,8 @@ class CatalogMetadataBatchStaging:
         identity_counts: dict[tuple[str, str, str], int] = {}
         for raw_item in items:
             component_id = str(raw_item.get("component_id") or "")
+            if not component_id:
+                continue
             component = conn.execute(
                 "SELECT cr.manufacturer, cr.mpn, cr.name FROM components c "
                 "JOIN component_revisions cr ON cr.id = c.current_revision_id "
@@ -67,7 +69,7 @@ class CatalogMetadataBatchStaging:
         target_identity: tuple[str, str, str] | None = None
         if not component:
             errors.append(f"Component {component_id} was not found")
-        elif not bool(component["is_active"]):
+        elif not bool(component["is_active"]) and raw_item.get("action") != "restore":
             errors.append("Component is inactive")
         elif str(component["id"]) != expected_revision_id:
             errors.append("Component revision conflict: refresh or re-export before applying")

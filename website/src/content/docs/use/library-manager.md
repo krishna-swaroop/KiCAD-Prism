@@ -111,13 +111,17 @@ work the same way, with the file name, such as `Library:part.step`.
 Prism then shows every row before anything changes:
 
 - **New** rows create a component, which starts in **Open** and goes through
-  review and release like any other. A retired part with the same manufacturer
-  and part number is restored instead.
-- A row for a part the library already has edits that component. Empty cells
-  leave its values alone.
+  review and release like any other.
+- A row for a part the library already has edits that component. Prism finds it
+  by manufacturer and part number, and empty cells leave its values alone.
+- **Restore** rows bring back a retired part, with its old values where the
+  row's cells are empty.
 - A blocked row says what to fix. The other rows can still be applied.
 
 Select the rows you want and choose **Apply**.
+
+A file from **Export CSV** is different: its rows carry a `component_id`, so
+an empty cell in a column clears that value.
 
 ## Import components
 

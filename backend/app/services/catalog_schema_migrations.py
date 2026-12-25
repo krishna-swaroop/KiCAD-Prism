@@ -755,10 +755,13 @@ def _supply_scoped_catalog_marks(conn: Any) -> None:
 
 
 def _metadata_batch_new_components(conn: Any) -> None:
-    """A metadata batch item that creates a component has no component to name until it is applied."""
+    """A metadata batch item says what it does; one that creates a component has none to name until it is applied."""
     present = conn.execute("SELECT to_regclass('catalog_metadata_batch_items') AS relation").fetchone()
     if present and present["relation"]:
         conn.execute("ALTER TABLE catalog_metadata_batch_items ALTER COLUMN component_id DROP NOT NULL")
+        conn.execute(
+            "ALTER TABLE catalog_metadata_batch_items ADD COLUMN IF NOT EXISTS action TEXT NOT NULL DEFAULT 'update'"
+        )
 
 
 MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (

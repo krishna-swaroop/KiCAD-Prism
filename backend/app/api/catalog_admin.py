@@ -1520,8 +1520,8 @@ async def preview_metadata_csv(
     """Stage a CSV that edits components, adds new ones, or both.
 
     A row with `component_id` and `expected_revision_id` (from the metadata export) edits that component. A row with
-    neither edits the component with the same manufacturer and part number, changing only the filled cells, or creates
-    a component when there is none. A new row can name stored files as `Library:Name` in the columns `symbol`,
+    neither edits the component with the same manufacturer and part number, restoring it if it was retired and changing
+    only the filled cells, or creates a component when there is none. A new row can name stored files as `Library:Name` in the columns `symbol`,
     `footprint`, `3d model` and `spice model`. Nothing changes until the batch is applied.
     """
     content = await _read_bounded_upload(file, _CSV_UPLOAD_MAX_BYTES, "Uploaded CSV")

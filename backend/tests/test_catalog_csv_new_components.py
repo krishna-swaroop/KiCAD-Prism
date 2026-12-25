@@ -61,12 +61,36 @@ def test_two_columns_for_one_field_are_refused() -> None:
         CatalogMetadataCsv.parse_preview("MPN,Part Number\nA,B\n", FIELDS)
 
 
-def test_asset_columns_are_not_metadata_unless_the_library_has_such_a_field() -> None:
-    row = CatalogMetadataCsv.parse_preview("MPN,Symbol,3D model\nA,Lib:R,Lib:r.step\n", FIELDS).parsed_rows[0]
+def test_the_same_header_twice_is_refused() -> None:
+    with pytest.raises(ValueError, match="same field"):
+        CatalogMetadataCsv.parse_preview("mpn,mpn\nA,B\n", FIELDS)
+
+
+@pytest.mark.parametrize("header", ["3D model", "3dmodel", "3d_model"])
+def test_columns_that_name_library_files_are_not_metadata(header: str) -> None:
+    row = CatalogMetadataCsv.parse_preview(f"MPN,Symbol,{header}\nA,Lib:R,Lib:r.step\n", FIELDS).parsed_rows[0]
     assert row.assets == {"symbol": "Lib:R", "3dmodel": "Lib:r.step"}
-    own = [*FIELDS, {"key": "symbol", "label": "Symbol", "type": "text"}]
-    row = CatalogMetadataCsv.parse_preview("MPN,Symbol\nA,Lib:R\n", own).parsed_rows[0]
-    assert (row.patch, row.assets) == ({"mpn": "A", "symbol": "Lib:R"}, {})
+
+
+@pytest.mark.parametrize("archived", [True, False])
+def test_a_custom_field_does_not_take_a_standard_column(archived: bool) -> None:
+    own = [*FIELDS, *({"key": key, "label": key.title(), "type": "text", "archived": archived} for key in ("datasheet", "footprint"))]
+    parsed = CatalogMetadataCsv.parse_preview("Datasheet,Footprint,custom:datasheet,custom:package\nu,Lib:R,x,y\n", own)
+    assert parsed.parsed_rows[0].patch == {"datasheet_url": "u", "datasheet": "x", "package": "y"}
+    assert parsed.parsed_rows[0].assets == {"footprint": "Lib:R"}
+    assert [field["key"] for field in parsed.proposed_fields] == ["package"]
+
+
+def test_a_header_without_latin_letters_only_matches_its_own_field() -> None:
+    own = [*FIELDS, {"key": "f_1", "label": "\u6e29\u5ea6", "type": "text"}, {"key": "pct", "label": "%", "type": "text"}]
+    parsed = CatalogMetadataCsv.parse_preview("MPN,\u6e29\u5ea6,\u5907\u6ce8,,\nA,85,note,,\n", own)
+    assert parsed.parsed_rows[0].patch == {"mpn": "A", "f_1": "85"}
+
+
+def test_a_label_two_fields_share_is_refused() -> None:
+    own = [*FIELDS, *({"key": key, "label": "Grade", "type": "text"} for key in ("g1", "g2"))]
+    with pytest.raises(ValueError, match="Grade matches more than one field"):
+        CatalogMetadataCsv.parse_preview("Grade\nA\n", own)
 
 
 def test_blank_lines_are_skipped_and_half_an_id_is_refused() -> None:
@@ -170,19 +194,45 @@ class TestCsvCreatesComponents:
         assert component["missing_assets"] == []
         (representation,) = component["representations"]
         assert (representation["symbol"]["target_name"], representation["footprint"]["target_name"]) == ("R", "R_0603")
+        assert representation["label"] == "R"
         # The same file again changes nothing; another footprint is refused, not ignored.
         assert self._stage(row)["skipped_unchanged_rows"] == 1
         (item,) = self._stage({**row, "Footprint": f"{library}:R_0805"})["items"]
         assert item["validation_status"] == "invalid"
         assert f"Footprint: link {library}:R_0805 on the component" in item["error_message"]
 
-    def test_a_retired_part_is_restored_and_a_race_is_a_conflict(self) -> None:
+    @pytest.mark.parametrize("name", ["Lib/:R", "../Lib:R", "Lib:/R", "Lib:../R", "Lib", "Lib:" + "R" * 300])
+    def test_only_the_exact_name_of_a_stored_file_is_accepted(self, name: str) -> None:
+        self._store("symbol", f"Lib{self.token}", "R")
+        (item,) = self._stage(_row(f"NAME-{self.token}", Symbol=name.replace("Lib", f"Lib{self.token}", 1)))["items"]
+        assert item["error_message"].endswith("is not in the library")
+
+    def test_a_retired_part_is_restored_with_the_values_the_row_leaves_blank(self) -> None:
         mpn = f"RET-{self.token}"
+        retired = self._created(self._apply(self._stage(_row(mpn, Category="Resistors", Vendor="Shop"))))
+        assert self.service.deactivate_component(retired["id"], actor=ACTOR, reason="test")
+        batch = self._stage(_row(mpn, Category="", Vendor="Other"))
+        (item,) = batch["items"]
+        assert (item["action"], item["component_id"]) == ("restore", retired["id"])
+        assert [(change["before"], change["after"]) for change in item["diff"]] == [("Shop", "Other")]
+        applied = self._apply(batch)
+        restored = self._created(applied)
+        assert (applied["items"][0]["action"], restored["id"], restored["is_active"]) == ("restore", retired["id"], True)
+        assert (restored["category"], restored["vendor"], restored["workflow_stage"]) == ("Resistors", "Other", "open")
+
+    def test_an_exported_row_and_a_new_row_for_one_retired_part_do_not_stop_the_batch(self) -> None:
+        mpn, good = f"TWO-{self.token}", f"TWOB-{self.token}"
         retired = self._created(self._apply(self._stage(_row(mpn))))
         assert self.service.deactivate_component(retired["id"], actor=ACTOR, reason="test")
-        restored = self._created(self._apply(self._stage(_row(mpn))))
-        assert (restored["id"], restored["is_active"]) == (retired["id"], True)
+        batch = self._stage(
+            {**_row(mpn), "component_id": retired["id"], "expected_revision_id": retired["revision_id"]}, _row(mpn), _row(good)
+        )
+        assert {item["error_message"] for item in batch["items"]} == {
+            "", "Row 2: Component is inactive", "Row 3: Same part as row 2",
+        }
+        assert self._apply(batch)["applied_items"] == 1
 
+    def test_a_part_added_after_the_preview_is_a_conflict(self) -> None:
         raced = f"RACE-{self.token}"
         first, second = self._stage(_row(raced)), self._stage(_row(raced))
         self._apply(first)
@@ -200,6 +250,17 @@ class TestCsvCreatesComponents:
             for field in self.service.list_metadata_fields():
                 if field["key"] == key:
                     self.service.set_metadata_field_archived(field["id"], True, actor=ACTOR)
+
+    def test_an_unedited_export_changes_nothing(self) -> None:
+        self._apply(self._stage(_row(f"EXP-{self.token}", Vendor="0207", Mass="1.5")))
+        provisional = self.service.create_manual_component(
+            value="p", description="No part number yet", datasheet="https://example.com/p.pdf", manufacturer="CSV Maker",
+            manufacturer_part_number="", identity_kind="provisional_ipn", identity_source="test",
+            source_internal_part_number=f"IPN-{self.token}", name=f"IPN-{self.token}", actor=ACTOR,
+        )
+        batch = self.service.preview_metadata_csv(self.service.export_metadata_csv(), actor=ACTOR, change_summary="")
+        assert provisional["id"] and batch["source_rows"] >= 2
+        assert (batch["total_items"], batch["skipped_unchanged_rows"]) == (0, batch["source_rows"])
 
     def test_an_unknown_component_id_is_a_blocked_row_not_a_failure(self) -> None:
         batch = self._stage({"component_id": "no-such", "expected_revision_id": "r1", "value": "1k"})

@@ -16,7 +16,13 @@ from app.services.catalog.component_writer import CatalogComponentWriter
 from app.services.catalog.conflicts import revision_conflict
 from app.services.catalog.locking import CatalogLockOperations
 from app.services.catalog.metadata_batch_application import CatalogMetadataBatchApplication
-from app.services.catalog.metadata_batch_creation import CatalogMetadataBatchCreation, PlannedNewRows
+from app.services.catalog.metadata_batch_creation import (
+    ACTION_CREATE,
+    ACTION_RESTORE,
+    ACTION_UPDATE,
+    CatalogMetadataBatchCreation,
+    PlannedNewRows,
+)
 from app.services.catalog.metadata_batch_staging import CatalogMetadataBatchStaging, PreparedMetadataBatchItem
 from app.services.catalog.metadata_batches import CatalogMetadataBatches
 from app.services.catalog.metadata_csv import MetadataCsvRow
@@ -68,7 +74,7 @@ class CatalogMetadataBatchWorkflow:
         proposed_fields: list[dict[str, Any]] | None = None,
     ) -> str:
         """Persist a batch and its validated items; returns the batch id."""
-        component_ids = [str(item.get("component_id") or "") for item in items if "create_row" not in item]
+        component_ids = [str(item.get("component_id") or "") for item in items if item.get("action") != ACTION_CREATE]
         if len(component_ids) != len(set(component_ids)):
             raise ValueError("Each component may appear only once in a metadata batch")
         batch_id = str(uuid.uuid4())
@@ -97,9 +103,10 @@ class CatalogMetadataBatchWorkflow:
             updated_at=now,
         )
         for raw_item in items:
+            action = str(raw_item.get("action") or ACTION_UPDATE)
             preparation = (
                 self._prepare_create(raw_item, fields)
-                if "create_row" in raw_item
+                if action == ACTION_CREATE
                 else self._staging.prepare_item(conn, raw_item, fields, duplicate_identities)
             )
             errors = list(preparation.errors)
@@ -115,13 +122,16 @@ class CatalogMetadataBatchWorkflow:
                     )
                 except ValueError as exc:
                     errors.append(str(exc))
-            status = "invalid" if errors else "valid" if preparation.diff else "noop"
+            if errors and raw_item.get("row"):
+                errors[0] = f"Row {raw_item['row']}: {errors[0]}"
+            status = "invalid" if errors else "valid" if preparation.diff or action == ACTION_RESTORE else "noop"
             if status == "valid":
                 valid_count += 1
             self._batches.insert_batch_item(
                 conn,
                 item_id=str(uuid.uuid4()),
                 batch_id=batch_id,
+                action=action,
                 component_id=preparation.component_id,
                 expected_revision_id=preparation.expected_revision_id,
                 patch_json=_compact_json(preparation.normalized_patch, sort_keys=True),
@@ -158,7 +168,7 @@ class CatalogMetadataBatchWorkflow:
         if early_result is not None:
             return early_result
         definitions = {field["key"]: field for field in self._metadata_fields.list_fields(conn)}
-        if not item["expected_revision_id"]:
+        if item["action"] == ACTION_CREATE:
             created_id = self._creation.apply(conn, runtime, item, definitions, actor=actor)
             _, created = self._revision_kernel.active_revision_row(conn, created_id, released=False)
             if not created:
@@ -175,6 +185,16 @@ class CatalogMetadataBatchWorkflow:
         prepared = self._application.prepare_revision(item, component, revision, definitions)
         metadata = prepared.metadata
         self._catalog_locks.lock_component_identity(conn, metadata["manufacturer"], metadata["mpn"])
+        if item["action"] == ACTION_RESTORE:
+            self._component_writer.assert_custom_fields_present(conn, metadata)
+            self._component_writer.restore_component(
+                conn, runtime, component_id, metadata, actor=actor, change_summary=prepared.change_summary
+            )
+            _, restored = self._revision_kernel.active_revision_row(conn, component_id, released=False)
+            if not restored:
+                raise ValueError("Component not found")
+            self._batches.mark_item_applied(conn, item_id, component_id, str(restored["id"]), utc_now_iso())
+            return self._application.applied_result(item_id, str(restored["id"]))
         _, revision_id = self._component_writer.upsert_metadata_row(
             conn,
             runtime,

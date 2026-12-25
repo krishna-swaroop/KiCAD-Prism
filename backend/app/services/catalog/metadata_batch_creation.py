@@ -1,16 +1,17 @@
 """New components in a metadata CSV: rows that carry no Prism component id.
 
 Staging decides what each such row is. A manufacturer and part number the
-catalog already holds makes the row an edit of that component, where a blank
-cell changes nothing. Any other row is staged as a new component: a batch item
-with no component id and no expected revision. Applying it creates the
-component in Open, as **New** in the catalog does, and links the stored
-library files its asset columns name. Nothing here commits.
+catalog already holds makes the row an edit of that component, or restores it
+when it was retired; a blank cell then keeps the value the component has. Any
+other row is staged as a new component. Applying it creates the component in
+Open, as **New** in the catalog does, and links the stored library files its
+asset columns name. Nothing here commits.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Mapping
 
 from app.services.catalog.asset_files import CatalogAssetFiles
@@ -21,11 +22,18 @@ from app.services.catalog.component_identity import ComponentIdentity, match_par
 from app.services.catalog.component_writer import METADATA_PATCH_COLUMNS, CatalogComponentWriter
 from app.services.catalog.field_rules import CONTEXT_BULK, field_error
 from app.services.catalog.metadata_csv import ASSET_COLUMN_LABELS, MetadataCsvRow
-from app.services.catalog.normalization import json_loads
+from app.services.catalog.normalization import json_loads, sanitize_name
 from app.services.catalog.runtime import CatalogRuntime
 
 # Asset references share the item's patch with metadata, under keys no field can have.
 ASSET_PATCH_PREFIX = "asset:"
+
+# What applying an item does; stored on it.
+ACTION_CREATE = "create"
+ACTION_RESTORE = "restore"
+ACTION_UPDATE = "update"
+
+MAX_FILE_NAME = 200
 
 
 @dataclass(frozen=True)
@@ -35,6 +43,7 @@ class PlannedNewRows:
     updates: list[MetadataCsvRow]
     # Component id -> why its row cannot be applied.
     update_errors: dict[str, list[str]]
+    # Items of new and restored components.
     creates: list[dict[str, Any]]
 
 
@@ -76,20 +85,27 @@ class CatalogMetadataBatchCreation:
         for row, holder in zip(fresh, holders, strict=True):
             patch = {key: value for key, value in row.patch.items() if value}
             identity = ComponentIdentity.for_part(patch.get("manufacturer"), patch.get("mpn"))
-            held_by = str(holder["component_id"]) if holder and holder["is_active"] else ""
+            held_by = str(holder["component_id"]) if holder else ""
             earlier = row_of_component.get(held_by) or (row_of_identity.get(identity) if identity else None)
             if earlier:
                 creates.append(self._create_item(row, patch, [f"Same part as row {earlier}"]))
                 continue
             if identity:
                 row_of_identity[identity] = row.number
-            if held_by and holder:
+            if holder:
                 revision_id = str(holder["revision_id"])
                 row_of_component[held_by] = row.number
                 # The identity cells found the component; another spelling of them is not an edit.
                 edits = {key: value for key, value in patch.items() if key not in ("manufacturer", "mpn")}
+                errors = self._unlinked_assets(conn, revision_id, row)
+                if not holder["is_active"]:
+                    creates.append({
+                        "action": ACTION_RESTORE, "row": row.number, "component_id": held_by,
+                        "expected_revision_id": revision_id, "patch": edits, "errors": errors,
+                    })
+                    continue
                 updates.append(MetadataCsvRow(row.number, held_by, revision_id, edits, {}))
-                if errors := self._unlinked_assets(conn, revision_id, row):
+                if errors:
                     update_errors[held_by] = errors
                 continue
             errors = [
@@ -97,14 +113,12 @@ class CatalogMetadataBatchCreation:
                 for asset_type, value in row.assets.items()
                 if not self._asset_is_stored(conn, runtime, asset_type, value)
             ]
-            if holder and row.assets:
-                errors.append("This part was retired: restore it without symbol, footprint or model columns")
             creates.append(self._create_item(row, patch, errors))
         return PlannedNewRows(updates=updates, update_errors=update_errors, creates=creates)
 
     @staticmethod
     def _create_item(row: MetadataCsvRow, patch: dict[str, str], errors: list[str]) -> dict[str, Any]:
-        return {"create_row": row.number, "patch": patch, "assets": row.assets, "errors": errors}
+        return {"action": ACTION_CREATE, "row": row.number, "patch": patch, "assets": row.assets, "errors": errors}
 
     @staticmethod
     def prepare(
@@ -130,7 +144,7 @@ class CatalogMetadataBatchCreation:
         for asset_type, value in raw_item["assets"].items():
             patch[f"{ASSET_PATCH_PREFIX}{asset_type}"] = value
             diff.append({"field": asset_type, "label": ASSET_COLUMN_LABELS[asset_type], "before": "", "after": value})
-        return patch, diff, [f"Row {raw_item['create_row']}: {'; '.join(errors)}"] if errors else []
+        return patch, diff, errors
 
     def apply(
         self,
@@ -159,8 +173,16 @@ class CatalogMetadataBatchCreation:
             else:
                 raise ValueError(f"Metadata field {key} is not writable")
 
+        if self._component_writer.identity_holder(
+            conn, manufacturer=payload.get("manufacturer", ""), mpn=payload.get("mpn", "")
+        ):
+            raise ValueError("A component with this manufacturer and part number was added after the preview")
+
         def link_assets(revision_id: str) -> None:
-            for asset_type, value in assets.items():
+            # Symbol before footprint: the first one names the representation.
+            for asset_type in ASSET_COLUMN_LABELS:
+                if not (value := assets.get(asset_type)):
+                    continue
                 self._asset_links.link_asset_to_revision(
                     conn,
                     revision_id,
@@ -191,7 +213,7 @@ class CatalogMetadataBatchCreation:
             ).fetchall()
         }
         return [
-            f"Row {row.number}: {ASSET_COLUMN_LABELS[asset_type]}: link {value} on the component, which already exists"
+            f"{ASSET_COLUMN_LABELS[asset_type]}: link {value} on the component, which already exists"
             for asset_type, value in row.assets.items()
             if (asset_type, *_reference(value)) not in linked
         ]
@@ -204,10 +226,14 @@ class CatalogMetadataBatchCreation:
             "ORDER BY created_at DESC, id DESC LIMIT 1",
             (asset_type, library, name),
         ).fetchone()
-        return dict(row) if row else None
+        # A purged model keeps its row but not its file.
+        return dict(row) if row and Path(str(row["canonical_path"])).is_file() else None
 
-    def _stored_path(self, runtime: CatalogRuntime, asset_type: str, value: str) -> Any:
+    def _stored_path(self, runtime: CatalogRuntime, asset_type: str, value: str) -> Path | None:
+        """The library file on disk. Only an exact name will do: registering the file records the name given here."""
         library, name = _reference(value)
+        if len(name) > MAX_FILE_NAME or sanitize_name(library, "") != library or sanitize_name(name, "") != name:
+            return None
         if asset_type == "symbol":
             return self._asset_files.symbol_destination(runtime, library, name)
         if asset_type == "footprint":
@@ -217,23 +243,27 @@ class CatalogMetadataBatchCreation:
     def _asset_is_stored(self, conn: Any, runtime: CatalogRuntime, asset_type: str, value: str) -> bool:
         if not all(_reference(value)):
             return False
-        return bool(
-            self._registered_asset(conn, asset_type, value) or self._stored_path(runtime, asset_type, value).is_file()
-        )
+        if self._registered_asset(conn, asset_type, value):
+            return True
+        path = self._stored_path(runtime, asset_type, value)
+        return bool(path and path.is_file())
 
     def _stored_asset(self, conn: Any, runtime: CatalogRuntime, asset_type: str, value: str) -> dict[str, Any]:
         """The newest registered file of that name, or the library file on disk that no component uses yet."""
         if registered := self._registered_asset(conn, asset_type, value):
             return registered
+        path = self._stored_path(runtime, asset_type, value)
+        if not path or not path.is_file():
+            raise ValueError(f"{ASSET_COLUMN_LABELS[asset_type]}: {value} is not in the library")
         library, name = _reference(value)
         return self._asset_imports.resolve_existing_asset(
             conn,
             runtime,
             asset_type=asset_type,
-            file_path=str(self._stored_path(runtime, asset_type, value)),
+            file_path=str(path),
             target_library=library,
             target_name=name,
         )
 
 
-__all__ = ["ASSET_PATCH_PREFIX", "CatalogMetadataBatchCreation", "PlannedNewRows"]
+__all__ = ["ACTION_CREATE", "ACTION_RESTORE", "ACTION_UPDATE", "ASSET_PATCH_PREFIX", "CatalogMetadataBatchCreation", "PlannedNewRows"]

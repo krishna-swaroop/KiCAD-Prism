@@ -767,7 +767,7 @@ class MetadataBatchItem(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
     id: str
-    action: Literal["create", "update"]
+    action: Literal["create", "restore", "update"]
     component_id: str
     expected_revision_id: str
     name: str

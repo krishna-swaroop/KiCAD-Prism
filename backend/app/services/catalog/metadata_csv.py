@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 import io
 import re
-from typing import Any, Iterable, Iterator, Mapping
+from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 from app.services.catalog.metadata_descriptors import BUILTIN_METADATA_DESCRIPTORS
 from app.services.catalog.metadata_schema import METADATA_SCHEMA_VERSION
@@ -33,16 +33,88 @@ _RESERVED_HEADERS = frozenset(
 
 
 def _header_words(header: str) -> str:
-    return " ".join(re.findall(r"[a-z0-9]+", header.casefold()))
+    """The letters and digits of a header, in any script; empty for a header that has none."""
+    return " ".join(re.findall(r"[^\W_]+", header.casefold()))
 
 
 # Hand-written files name columns as people do: by label, by create-form name, or with these.
-_HEADER_ALIASES: dict[str, str] = {
-    **{_header_words(alias): field.key for field in BUILTIN_METADATA_DESCRIPTORS for alias in field.aliases},
+_BUILTIN_KEYS = frozenset(field.key for field in BUILTIN_METADATA_DESCRIPTORS)
+_BUILTIN_BY_WORDS: dict[str, str] = {
     "mfr": "manufacturer",
     "part number": "mpn",
     "package": "package_name",
+    **{
+        _header_words(name): field.key
+        for field in BUILTIN_METADATA_DESCRIPTORS
+        for name in (field.key, field.label, *field.aliases)
+    },
 }
+_ASSET_BY_WORDS: dict[str, str] = {
+    _header_words(name): asset_type
+    for asset_type, label in ASSET_COLUMN_LABELS.items()
+    for name in (asset_type, label)
+}
+
+
+class _MetadataCsvColumns:
+    """What each header of a file means: a field, a stored library file, or a field to propose.
+
+    The export writes custom fields as ``custom:<key>``, which only ever means that key. A bare
+    header means a built-in field or a file column before a custom field of the same name.
+    """
+
+    def __init__(self, headers: Sequence[str], fields: list[dict[str, Any]]) -> None:
+        self._fields = {str(field["key"]): field for field in fields}
+        self.fields: dict[str, str] = {}
+        self.assets: dict[str, str] = {}
+        self.proposed: list[dict[str, Any]] = []
+        header_of: dict[str, str] = {}
+        for header in headers:
+            if header in _RESERVED_HEADERS or not header.strip():
+                continue
+            asset_type = "" if header.startswith("custom:") else self._asset_type(header)
+            key = "" if asset_type else self._field_key(header)
+            if not asset_type and not key:
+                continue
+            target = f"file {asset_type}" if asset_type else key
+            if target in header_of:
+                raise ValueError(f"Columns {header_of[target]} and {header} are the same field")
+            header_of[target] = header
+            if asset_type:
+                self.assets[header] = asset_type
+            else:
+                self.fields[header] = key
+
+    @staticmethod
+    def _asset_type(header: str) -> str:
+        words = _header_words(header)
+        return "" if words in _BUILTIN_BY_WORDS else _ASSET_BY_WORDS.get(words, "")
+
+    def _field_key(self, header: str) -> str:
+        """The field's key, proposing one when the catalog has none; empty when no key can be made."""
+        key = header.removeprefix("custom:")
+        words = _header_words(key)
+        if key == header:
+            if key not in _BUILTIN_KEYS and words in _BUILTIN_BY_WORDS:
+                return _BUILTIN_BY_WORDS[words]
+            if key not in self._fields and words:
+                named = [
+                    other for other, field in self._fields.items()
+                    if not field.get("archived") and words in {_header_words(other), _header_words(str(field.get("label") or ""))}
+                ]
+                if len(named) > 1:
+                    raise ValueError(f"Column {header} matches more than one field: use custom:{' or custom:'.join(named)}")
+                if named:
+                    return named[0]
+        if key in self._fields:
+            return key
+        proposed_key = re.sub(r"[^a-z0-9_]+", "_", key.casefold()).strip("_")
+        if proposed_key:
+            self.proposed.append({
+                "key": proposed_key, "label": key, "description": "Imported from CSV",
+                "type": "text", "enum_values": [],
+            })
+        return proposed_key
 
 
 @dataclass(frozen=True)
@@ -216,43 +288,8 @@ class CatalogMetadataCsv:
         reader = csv.DictReader(io.StringIO(file_content.lstrip("\ufeff")))
         if not reader.fieldnames:
             raise ValueError("CSV file is empty")
-        fields_by_key = {field["key"]: field for field in fields}
-        key_by_words = {
-            **_HEADER_ALIASES,
-            **{_header_words(str(field.get("label") or "")): str(field["key"]) for field in fields},
-            **{_header_words(str(field["key"])): str(field["key"]) for field in fields},
-        }
-        asset_by_words = {_header_words(label): asset_type for asset_type, label in ASSET_COLUMN_LABELS.items()}
-        proposed: list[dict[str, Any]] = []
-        header_to_key: dict[str, str] = {}
-        header_to_asset: dict[str, str] = {}
-        for header in reader.fieldnames:
-            if header in _RESERVED_HEADERS:
-                continue
-            key = header.removeprefix("custom:")
-            words = _header_words(key)
-            if key not in fields_by_key and words in key_by_words:
-                key = key_by_words[words]
-            if key not in fields_by_key and header == key and words in asset_by_words:
-                header_to_asset[header] = asset_by_words[words]
-                continue
-            if key not in fields_by_key:
-                proposed_key = re.sub(r"[^a-z0-9_]+", "_", key.casefold()).strip("_")
-                if not proposed_key:
-                    continue
-                proposal = {
-                    "key": proposed_key, "label": key, "description": "Imported from CSV",
-                    "type": "text", "enum_values": [],
-                }
-                if proposed_key not in {item["key"] for item in proposed}:
-                    proposed.append(proposal)
-                header_to_key[header] = proposed_key
-            else:
-                header_to_key[header] = key
-        for key in set(header_to_key.values()):
-            same = [header for header, mapped in header_to_key.items() if mapped == key]
-            if len(same) > 1:
-                raise ValueError(f"Columns {' and '.join(same)} are the same field")
+        columns = _MetadataCsvColumns(reader.fieldnames, fields)
+        types = {str(field["key"]): field for field in (*columns.proposed, *fields)}
         parsed_rows: list[MetadataCsvRow] = []
         for index, row in enumerate(reader, start=2):
             component_id = str(row.get("component_id") or "").strip()
@@ -261,15 +298,13 @@ class CatalogMetadataCsv:
                 raise ValueError(f"Row {index}: fill both component_id and expected_revision_id, or neither")
             patch = {
                 field_key: CatalogMetadataCsv.metadata_csv_import_value(
-                    fields_by_key.get(field_key)
-                    or next((field for field in proposed if field["key"] == field_key), None),
-                    str(row.get(header) or ""),
+                    types.get(field_key), str(row.get(header) or "")
                 )
-                for header, field_key in header_to_key.items()
+                for header, field_key in columns.fields.items()
             }
             assets = {
                 asset_type: value
-                for header, asset_type in header_to_asset.items()
+                for header, asset_type in columns.assets.items()
                 if (value := CatalogMetadataCsv.metadata_csv_import_value(None, str(row.get(header) or "")))
             }
             if not component_id and not assets and not any(patch.values()):
@@ -277,7 +312,7 @@ class CatalogMetadataCsv:
             parsed_rows.append(MetadataCsvRow(index, component_id, revision_id, patch, assets))
         return ParsedMetadataCsvPreview(
             parsed_rows=parsed_rows,
-            proposed_fields=proposed,
+            proposed_fields=columns.proposed,
         )
 
     @staticmethod
@@ -299,7 +334,9 @@ class CatalogMetadataCsv:
             current = current_rows.get(component_id)
             if not current:
                 # Preserve missing/inactive rows so the staged review can explain them.
-                items.append({"component_id": component_id, "expected_revision_id": revision_id, "patch": patch})
+                items.append({
+                    "row": row.number, "component_id": component_id, "expected_revision_id": revision_id, "patch": patch,
+                })
                 continue
             extras = _json_loads(current.get("extra_fields"), {})
             changed_patch: dict[str, str] = {}
@@ -316,6 +353,7 @@ class CatalogMetadataCsv:
             row_errors = errors.get(component_id, [])
             if changed_patch or row_errors:
                 items.append({
+                    "row": row.number,
                     "component_id": component_id,
                     "expected_revision_id": revision_id,
                     "patch": changed_patch,

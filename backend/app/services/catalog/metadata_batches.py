@@ -44,8 +44,7 @@ class CatalogMetadataBatches:
         manufacturer = str(item["manufacturer"] or patch.get("manufacturer") or "").casefold()
         return manufacturer, {
             "id": str(item["id"]),
-            # Only a row that creates a component is staged without an expected revision.
-            "action": "update" if item["expected_revision_id"] else "create",
+            "action": str(item["action"]),
             "component_id": str(item["component_id"] or ""),
             "expected_revision_id": str(item["expected_revision_id"]),
             "name": str(item["name"] or patch.get("value") or ""),
@@ -88,6 +87,7 @@ class CatalogMetadataBatches:
         *,
         item_id: str,
         batch_id: str,
+        action: str,
         component_id: str,
         expected_revision_id: str,
         patch_json: str,
@@ -100,12 +100,12 @@ class CatalogMetadataBatches:
         conn.execute(
             """
             INSERT INTO catalog_metadata_batch_items (
-                id, batch_id, component_id, expected_revision_id, patch_json, diff_json,
+                id, batch_id, action, component_id, expected_revision_id, patch_json, diff_json,
                 validation_status, error_message, applied_revision_id, created_at, updated_at
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, '', %s, %s)
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, '', %s, %s)
             """,
             (
-                item_id, batch_id, component_id or None, expected_revision_id,
+                item_id, batch_id, action, component_id or None, expected_revision_id,
                 patch_json, diff_json, validation_status, error_message, created_at, updated_at,
             ),
         )
