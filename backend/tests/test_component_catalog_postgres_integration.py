@@ -2146,6 +2146,8 @@ class ComponentCatalogPostgresIntegrationTests(unittest.TestCase):
         self.assertEqual(ranked_ids, sorted(expected))
         self.assertEqual(named_ids, ranked_ids)
         self.assertEqual(manufacturer_ids, ranked_ids)
+        # Sorts on the default representation, which the page's key query joins only when it needs it.
+        self.assertEqual(paged_ids(sort_by="availability_state", sort_dir="asc"), ranked_ids)
         self.assertEqual(paged_ids(), ranked_ids)
 
         clock = (

@@ -7,7 +7,13 @@ from contextlib import contextmanager
 from typing import IO, Iterator
 
 from app.services import kicad_libraries
-from app.services.job_handlers import get_job_handler, load_builtin_job_handlers, settle_job_end
+from app.services.job_handlers import (
+    TRACKER_KINDS,
+    get_job_handler,
+    load_builtin_job_handlers,
+    load_job_kind,
+    settle_job_end,
+)
 from app.services.job_runtime import (
     JobCancelled,
     JobContext,
@@ -93,19 +99,32 @@ def reset_in_process_init() -> None:
         _initialized_in_process = False
 
 
-def _ensure_runner_initialized(*, in_process: bool) -> None:
+def _mount_trackers() -> None:
+    from app.services.trackers.composition import initialize_tracker_composition
+
+    initialize_tracker_composition()
+
+
+def _ensure_in_process_initialized() -> None:
+    """Load every kind once: the worker runs jobs of many kinds in this process."""
+
     global _initialized_in_process
-    if in_process and _initialized_in_process:
+    if _initialized_in_process:
         return
     with _init_lock:
-        if in_process and _initialized_in_process:
+        if _initialized_in_process:
             return
         load_builtin_job_handlers()
-        from app.services.trackers.composition import initialize_tracker_composition
+        _mount_trackers()
+        _initialized_in_process = True
 
-        initialize_tracker_composition()
-        if in_process:
-            _initialized_in_process = True
+
+def _initialize_for(kind: str) -> None:
+    """Load only what a process that runs one ``kind`` job needs."""
+
+    load_job_kind(kind)
+    if kind in TRACKER_KINDS:
+        _mount_trackers()
 
 
 def execute(
@@ -142,7 +161,8 @@ def _execute(
     cancel_event: threading.Event | None = None,
     shutdown_event: threading.Event | None = None,
 ) -> int:
-    _ensure_runner_initialized(in_process=in_process)
+    if in_process:
+        _ensure_in_process_initialized()
     job = jobs.get(job_id)
     if (
         job is None
@@ -152,6 +172,8 @@ def _execute(
     ):
         logger.error("Refusing to execute a job without its current fenced lease")
         return 3
+    if not in_process:
+        _initialize_for(str(job["kind"]))
     handler = get_job_handler(str(job["kind"]))
     if handler is None:
         jobs.fail(

@@ -15,32 +15,9 @@
   It does not promote a browser operation or require ambient font discovery.</p>
 
   <h2>Boundary</h2>
-  <p><code>FontBundleManifestA0</code> carries metadata only. Font files are
-  separate byte buffers indexed by numeric slots, so native callers retain
-  ownership and a future browser ABI can accept separate
-  <code>Uint8Array</code> values without base64 expansion. A valid bundle has
-  unique nonempty IDs, unique in-range slots, exactly one entry per supplied
-  buffer, exact lowercase SHA-256 hashes, finite unique variation axes, and no
-  unreferenced extra buffers.</p>
-
-  <p>Callers provide resource ceilings. Every slot, per-font size, aggregate
-  size, and metadata-string budget is preflighted before any font is hashed.
-  The defaults are permissive safety ceilings, not
-  product-size claims, and operations may select lower or higher values based
-  on their trust boundary. Font face existence and supported variation axes
-  require parsing the actual OpenType bytes and remain implementation gates for
-  the shaping slice.</p>
-
-  <h2>Deterministic resolution</h2>
-  <p>Successful validation returns a private-field indexed bundle handle. An
-  explicit font ID takes precedence over aliases. Without an ID, aliases
-  must select exactly one entry; zero matches report <code>missing_font</code>
-  and multiple matches report <code>ambiguous_font</code>. Native and generated
-  Python resolvers use ID/alias indexes and caller-bounded request alias/string
-  budgets, rather than rescanning every manifest alias. Invalid manifests
-  cannot produce the handle. Browser callers will receive no
-  system-font fallback: only embedded or caller-supplied bundle bytes are in
-  scope.</p>
+  <p>Font files are byte buffers supplied by the caller. The records below
+  identify a font by ID, lowercase SHA-256 hash and face index; no contract
+  carries font bytes or resolves a system font.</p>
 
   <h2>Attributable text evidence</h2>
   <p><code>ShapingRecordA0</code> gives every oracle a stable case ID and exact
@@ -79,10 +56,9 @@
   outline extraction, or placement/transformation.</p>
 
   <h2>Generation and evidence</h2>
-  <p>The four JSON Schemas plus strict Python, TypeScript, and Rust DTOs are
+  <p>The two JSON Schemas plus strict Python, TypeScript, and Rust DTOs are
   generated from <code>font-text-a0.tsp</code>. Rack <code>L0_052</code> consumes
-  one language-neutral vector file and checks strict roots, out-of-band bytes,
-  slot/hash semantics, inclusive resource limits, deterministic resolution,
+  one language-neutral vector file and checks strict roots
   and the independent shaping/outline records. Rack <code>L0_049</code> retains
   reproducible generation, while <code>L0_046</code> owns the parity registry
   and Rust hygiene gate.</p>
