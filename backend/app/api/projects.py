@@ -845,7 +845,11 @@ async def get_project_asset(
         if not report_links.is_page(asset_path):
             return asset_response(project, asset_path, commit, request)
         # A browser opening a page is sent to an address its files load from; anything else gets the page here.
-        url = report_links.report_url(project_id, asset_path, commit=commit, role=user.role)
+        # That address does not follow links out of a report, so it names where the page really is.
+        page = asset_path if commit else report_links.real_path(project.path, asset_path)
+        url = None
+        if page and report_links.is_page(page):
+            url = report_links.report_url(project_id, page, commit=commit, role=user.role)
         if url and "text/html" in request.headers.get("accept", ""):
             return RedirectResponse(url, status_code=307, headers={"Cache-Control": "no-store", "Vary": "Accept"})
         response = asset_response(project, asset_path, commit, request)

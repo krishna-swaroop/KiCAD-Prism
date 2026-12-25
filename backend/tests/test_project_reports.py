@@ -94,11 +94,23 @@ class ProjectReportTests(unittest.TestCase):
                 self.assertNotEqual(self.client.get(urljoin(page, name)).status_code, 200)
         self.assertEqual(self.client.get(urljoin(page, "same.js")).text, "new")
 
-    def test_a_folder_that_is_a_link_is_not_opened_without_the_session(self) -> None:
-        (self.root / "docs/linked").symlink_to("..")
-        (self.root / "index.html").write_text("root page")
-        page = self.open("/api/projects/p/asset/docs/linked/index.html")
-        self.assertEqual(self.client.get(page).status_code, 307)
+    def test_a_page_behind_a_link_opens_where_it_really_is(self) -> None:
+        (self.root / "docs/latest").symlink_to("report")
+        (self.root / "docs/report/o.html").symlink_to("../other.html")
+        (self.root / "docs/report/config.html").symlink_to("../../.git/config")
+        for path, shown, signed in (
+            ("docs/latest/index.html", "old docs/report/index.html", True),
+            ("docs/report/o.html", "old docs/other.html", True),
+            ("docs/report/config.html", "[core]", False),
+        ):
+            with self.subTest(path):
+                url = f"/api/projects/p/asset/{path}"
+                response = self.client.get(url, headers=BROWSER, follow_redirects=True)
+                self.assertEqual((response.status_code, len(response.history)), (200, int(signed)))
+                self.assertIn(shown, response.text)
+                self.assertTrue(response.headers["content-security-policy"].startswith("sandbox "))
+        page = self.open("/api/projects/p/asset/docs/latest/index.html")
+        self.assertEqual(self.client.get(urljoin(page, "css/a.css")).status_code, 200)
 
     def test_without_a_session_secret_nothing_is_signed_or_opened(self) -> None:
         with patch.object(settings, "SESSION_SECRET", ""):

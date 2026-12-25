@@ -19,7 +19,7 @@ import json
 import mimetypes
 import time
 from dataclasses import dataclass
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Optional
 from urllib.parse import quote
 
@@ -70,6 +70,16 @@ class ReportAccess:
 def _signature(project_id: str, payload: str) -> str:
     key = hmac.new(settings.SESSION_SECRET.encode(), b"prism:project-report:v1", hashlib.sha256).digest()
     return hmac.new(key, f"{project_id}\n{payload}".encode(), hashlib.sha256).hexdigest()
+
+
+def real_path(checkout: str, path: str) -> Optional[str]:
+    """Where ``path`` is in the checkout once links are followed; None when that is nowhere in it."""
+    try:
+        root = Path(checkout).resolve()
+        target = (root / path).resolve()
+    except (OSError, RuntimeError):  # a link to itself
+        return None
+    return target.relative_to(root).as_posix() if target.is_relative_to(root) else None
 
 
 def report_url(project_id: str, path: str, *, commit: Optional[str], role: str) -> Optional[str]:
