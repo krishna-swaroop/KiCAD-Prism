@@ -22,7 +22,10 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:  # pragma: no cover - import bootstrap
     sys.path.insert(0, str(REPO_ROOT))
 
-from app.services import kicad_project_locator, path_config_service, project_service  # noqa: E402
+from fastapi import HTTPException  # noqa: E402
+
+from app.api._helpers import resolve_path_within_root  # noqa: E402
+from app.services import file_service, kicad_project_locator, path_config_service, project_service  # noqa: E402
 from app.services.path_config_service import PathConfig  # noqa: E402
 
 
@@ -113,6 +116,33 @@ class SettingsPathsStayInRepoTests(unittest.TestCase):
         (self.repo / ".git").rename(self.repo / "not-git")
         self.assertEqual(path_config_service.repository_root(self.project), self.project)
         self.assertIsNone(self._resolve(readme="../README.md").readme_path)
+
+
+    def test_a_page_that_cannot_resolve_is_refused_not_an_error(self) -> None:
+        os.symlink("loop.md", self.project / "loop.md")
+        for path in ("loop.md", "loop.md/page.md", "bad\0name.md", "x" * 400, "../../server/secret.env", "linked.md"):
+            with self.subTest(path=path), self.assertRaises(HTTPException) as refused:
+                resolve_path_within_root(str(self.project), path, invalid_detail="Invalid file path")
+            self.assertEqual((refused.exception.status_code, refused.exception.detail), (400, "Invalid file path"))
+
+
+    def test_a_listing_leaves_out_links_that_cannot_be_opened(self) -> None:
+        docs = self.repo / "docs"
+        (docs / "part").mkdir()
+        (docs / "part" / "one.md").write_text("One\n")
+        for name, target in {
+            "loop.md": "loop.md", "missing.md": "nowhere.md", "secret.md": self.outside / "secret.env",
+            "server": self.outside, "all": ".", "part/up": "..", "same.md": "guide.md", "again": "part",
+        }.items():
+            os.symlink(target, docs / name)
+        listed = {item.path for item in file_service.get_files_recursive(str(docs))}
+        self.assertEqual(listed, {"guide.md", "same.md", "part", "part/one.md", "again", "again/one.md"})
+        for item in file_service.get_files_recursive(str(docs)):
+            resolve_path_within_root(str(docs), item.path, invalid_detail="Invalid file path")
+
+        # A docs folder that is itself a link still lists.
+        os.symlink("docs", self.repo / "linked-docs")
+        self.assertEqual(len(file_service.get_files_recursive(str(self.repo / "linked-docs"))), len(listed))
 
 
 if __name__ == "__main__":

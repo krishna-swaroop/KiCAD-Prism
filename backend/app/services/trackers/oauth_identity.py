@@ -15,9 +15,20 @@ from urllib.parse import urlencode, urlsplit
 from app.core.b64url import b64_encode
 from app.services.trackers.contracts import ForgeUser, IdentityToken
 from app.services.trackers.errors import ProviderError
-from app.services.trackers.http import TrackerHttp
+from app.services.trackers.http import ForgeHttpResponse, TrackerHttp
 
 ACCEPT = "application/json"
+
+
+def _json_reply(response: ForgeHttpResponse) -> Any:
+    """The decoded body: ``{}`` when empty, ``None`` when it is not JSON (a proxy's HTML page, say)."""
+
+    if not response.content:
+        return {}
+    try:
+        return response.json()
+    except ValueError:
+        return None
 
 
 class OAuthIdentityAdapter:
@@ -142,7 +153,7 @@ class OAuthIdentityAdapter:
                     retryable=False,
                 ) from exc
             raise
-        payload = body.json() if body.content else {}
+        payload = _json_reply(body)
         if not isinstance(payload, dict) or not payload.get("id"):
             raise ProviderError("auth_lost", f"{self.display_name} user profile was empty.")
         login, name = self._profile_names(payload)
@@ -152,6 +163,12 @@ class OAuthIdentityAdapter:
         # RFC 7636 verifiers are ASCII; anything else raises instead of being hashed.
         return b64_encode(hashlib.sha256(verifier.encode("ascii")).digest())
 
+    def _refused(self, reply: Any, message: str, *, status: int | None = None) -> ProviderError:
+        """The refusal an OAuth ``error`` reply means: a lost grant, or a request that was wrong."""
+
+        error = str(reply.get("error") or "") if isinstance(reply, dict) else ""
+        return ProviderError("auth_lost" if error in self.grant_errors else "invalid_request", message, status=status)
+
     def _token_request(self, payload: Mapping[str, str]) -> IdentityToken:
         response = self.http.request(
             "POST",
@@ -160,18 +177,20 @@ class OAuthIdentityAdapter:
             json_body=dict(payload),
         )
         failed = f"{self.display_name} OAuth token request failed."
+        if response.status == 400:
+            # RFC 6749 §5.2: the host refused the request and says why; asking again changes nothing.
+            raise self._refused(_json_reply(response), failed, status=400)
         try:
             body = self.http.outcome(response)
         except ProviderError as exc:
             raise ProviderError(
                 exc.class_, failed, status=exc.status, retryable=exc.retryable, resume_at=exc.resume_at,
             ) from exc
-        data = body.json() if body.content else {}
+        data = _json_reply(body)
         if not isinstance(data, dict):
             raise ProviderError("invalid_request", f"{self.display_name} token endpoint returned a non-object.")
-        error = str(data.get("error") or "")
-        if error:
-            raise ProviderError("auth_lost" if error in self.grant_errors else "invalid_request", failed)
+        if data.get("error"):
+            raise self._refused(data, failed)
         access = str(data.get("access_token") or "")
         if not access:
             raise ProviderError("auth_lost", f"{self.display_name} OAuth access token was empty.")

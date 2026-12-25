@@ -282,52 +282,66 @@ def invalidate_file_listing_cache(directory: Optional[str] = None) -> None:
     _file_listing_cache.pop(os.path.abspath(directory), None)
 
 
-def _scan_files_recursive(directory: str, base_path: str = "") -> List[FileItem]:
+def _scan_files_recursive(directory: str, base_path: str = "", above: tuple[str, ...] = ()) -> List[FileItem]:
     """
-    Recursively list all files in a directory.
-    
+    Recursively list the files in a directory that a reader can open.
+
+    A repository can hold any symlink. One that is broken, loops, or leads out
+    of the listed folder is left out: the content routes refuse it as well.
+
     Args:
         directory: Absolute path to directory
         base_path: Relative path from output folder root (for recursion)
+        above: Real paths of the listed folder and the folders down to this one
     """
     items = []
-    
+    above = above or (os.path.realpath(directory),)
+
     if not os.path.exists(directory):
         return items
-    
+
     try:
         for entry in os.scandir(directory):
             # Skip hidden files and .DS_Store
             if entry.name.startswith('.'):
                 continue
-                
+
+            real_path = os.path.realpath(entry.path) if entry.is_symlink() else os.path.join(above[-1], entry.name)
+            if real_path in above or not real_path.startswith(os.path.join(above[0], "")):
+                continue
+            try:
+                is_dir, stat = entry.is_dir(), entry.stat()
+            except OSError:
+                continue
+
             rel_path = os.path.join(base_path, entry.name) if base_path else entry.name
-            
-            if entry.is_dir():
+            modified_date = datetime.fromtimestamp(stat.st_mtime).isoformat()
+
+            if is_dir:
                 items.append(FileItem(
                     name=entry.name,
                     path=rel_path,
                     size=0,
-                    modified_date=datetime.fromtimestamp(entry.stat().st_mtime).isoformat(),
+                    modified_date=modified_date,
                     type="folder",
                     is_dir=True
                 ))
                 # Recursively add subdirectory contents
-                items.extend(_scan_files_recursive(entry.path, rel_path))
+                items.extend(_scan_files_recursive(entry.path, rel_path, (*above, real_path)))
             else:
                 # Get file extension
                 ext = os.path.splitext(entry.name)[1].lstrip('.')
                 items.append(FileItem(
                     name=entry.name,
                     path=rel_path,
-                    size=entry.stat().st_size,
-                    modified_date=datetime.fromtimestamp(entry.stat().st_mtime).isoformat(),
+                    size=stat.st_size,
+                    modified_date=modified_date,
                     type=ext or "file",
                     is_dir=False
                 ))
     except PermissionError:
         pass
-        
+
     return items
 
 

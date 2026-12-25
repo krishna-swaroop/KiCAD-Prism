@@ -59,7 +59,7 @@ class GitHubIdentityAdapter(OAuthIdentityAdapter):
     # GitHub alone is not sent ``response_type``.
     authorize_params = {}
     token_path = "/login/oauth/access_token"
-    grant_errors = frozenset({"bad_verification_code", "incorrect_client_credentials"})
+    grant_errors = frozenset({"bad_verification_code", "bad_refresh_token", "incorrect_client_credentials"})
     profile_headers = {"Accept": API_ACCEPT, "X-GitHub-Api-Version": API_VERSION}
 
     def _roots(self, app: GitHubOAuthApp) -> tuple[str, str]:

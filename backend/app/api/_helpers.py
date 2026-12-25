@@ -131,11 +131,12 @@ def require_output_type(value: str) -> str:
 
 def resolve_path_within_root(root: str, relative_path: str, *, invalid_detail: str) -> Path:
     root_path = Path(root).resolve()
-    target_path = (root_path / relative_path).resolve()
 
     try:
+        target_path = (root_path / relative_path).resolve()
         target_path.relative_to(root_path)
-    except ValueError as error:
+        target_path.exists()  # raises for a name the file system cannot hold
+    except (ValueError, RuntimeError, OSError) as error:  # outside the root or a NUL byte; a symlink that loops
         raise HTTPException(status_code=400, detail=invalid_detail) from error
 
     return target_path
