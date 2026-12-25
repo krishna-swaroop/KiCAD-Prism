@@ -145,7 +145,7 @@ class CatalogAssetFiles:
 
         parsed = list(blocks) if blocks is not None else kicad_library_reader.top_level_symbol_blocks(text)
         if any(name == selected_symbol and "(extends" in block for name, block in parsed):
-            flattened = flatten_symbol_definition(text, selected_symbol)
+            flattened = flatten_symbol_definition(text, selected_symbol, blocks=parsed)
             if flattened is None:
                 raise ValueError(
                     f"Symbol {selected_symbol} extends a symbol that is not in the uploaded library"
