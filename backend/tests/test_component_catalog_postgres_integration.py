@@ -1485,7 +1485,15 @@ class ComponentCatalogPostgresIntegrationTests(unittest.TestCase):
         revision_ids = []
         for model in models:
             # Each revision replaces the model with a same-named, different file.
-            self.service.detach_asset(component["id"], "3dmodel", actor="designer@example.com")
+            current = self.service.get_component(component["id"])
+            existing_model = next((asset for asset in current["assets"] if asset["asset_type"] == "3dmodel"), None)
+            if existing_model is not None:
+                self.service.detach_asset_by_id(
+                    component["id"],
+                    existing_model["id"],
+                    expected_revision_id=current["revision_id"],
+                    actor="designer@example.com",
+                )
             revision_ids.append(
                 self.service.attach_auxiliary_asset(
                     component["id"],

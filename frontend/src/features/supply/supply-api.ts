@@ -5,7 +5,6 @@ import type {
   ForecastInsights,
   PartForecast,
   BomLineInput,
-  ConfirmAliasInput,
   CreateSupplyConnectorInput,
   PartsFilter,
   PartsScope,
@@ -40,7 +39,7 @@ import type {
   SupplySvhcList,
   UpdateSupplyConnectorInput,
 } from "@/types/supply";
-import type { AliasConfirmed, AliasUndone, Items, ListingsRejected, MakerChosen, MatchedAccepted, NumbersCounted, SettleUndone, SubstitutesAsked, SupplyFxRates, SupplyFxRatesSaved, SupplyNoticeCheck, SupplyNumberEnding, UsageBuild, UsageRefreshed } from "@/types/supply.generated";
+import type { AliasUndone, Items, ListingsRejected, MakerChosen, MatchedAccepted, NumbersCounted, SettleUndone, SubstitutesAsked, SupplyFxRates, SupplyFxRatesSaved, SupplyNoticeCheck, SupplyNumberEnding, UsageBuild, UsageRefreshed } from "@/types/supply.generated";
 import { changesSupply } from "./supply-writes";
 
 const BASE = "/api/supply";
@@ -193,10 +192,6 @@ async function clearSupplyCsvRequest(id: string): Promise<void> {
 
 export function getSupplyReviewQueue(signal?: AbortSignal): Promise<SupplyReviewQueue> {
   return fetchJson<SupplyReviewQueue>(`${BASE}/review`, { signal }, "Could not load the review queue");
-}
-
-function confirmSupplyAliasRequest(input: ConfirmAliasInput): Promise<AliasConfirmed> {
-  return post(`${BASE}/review/aliases/confirm`, input, "Could not map the spelling");
 }
 
 async function decide(listingId: string, decision: "pin" | "reject", fallback: string): Promise<void> {
@@ -592,7 +587,6 @@ export const deleteSupplyConnector = changesSupply(deleteSupplyConnectorRequest)
 export const forgetSupplySignin = changesSupply(forgetSupplySigninRequest);
 export const uploadSupplyCsv = changesSupply(uploadSupplyCsvRequest);
 export const clearSupplyCsv = changesSupply(clearSupplyCsvRequest);
-export const confirmSupplyAlias = changesSupply(confirmSupplyAliasRequest);
 export const pinSupplyListing = changesSupply(pinSupplyListingRequest);
 export const rejectSupplyListing = changesSupply(rejectSupplyListingRequest);
 export const markPartNumbers = changesSupply(markPartNumbersRequest);

@@ -23,12 +23,6 @@ class PartNotFound(Missing):
     """No part with this id."""
 
 
-class AliasError(Refused):
-    """The alias cannot be confirmed as asked. The message is safe to show."""
-
-    code = "alias_error"
-
-
 class UnknownManufacturer(Refused):
     """The part cannot be made from the line as written. The message is safe to show."""
 
@@ -117,17 +111,6 @@ def ensure_manufacturer(conn, name: str, actor: str, *, may_create: bool = True,
         (manufacturer_id, name.strip(), key, provisional),
     )
     row = conn.execute("SELECT id FROM supply_manufacturers WHERE name_key = %s", (key,)).fetchone()
-    if row["id"] == manufacturer_id:
-        # Creating one from a spelling distributors reported settles that spelling and the listings that waited on it.
-        pending = conn.execute(
-            "SELECT 1 FROM supply_manufacturer_aliases WHERE alias_key = %s AND status = 'pending' FOR UPDATE", (key,)
-        ).fetchone()
-        if pending:
-            conn.execute(
-                "UPDATE supply_manufacturer_aliases SET manufacturer_id = %s, status = 'confirmed', confirmed_by = %s WHERE alias_key = %s",
-                (row["id"], actor, key),
-            )
-            _release_waiting(conn, key, row["id"], actor)
     return row["id"]
 
 
@@ -283,70 +266,3 @@ def get_part(conn, part_id: str) -> PartRecord:
     if row is None:
         raise PartNotFound(part_id)
     return PartRecord(row["id"], row["manufacturer_id"], row["manufacturer_name"], row["mpn"], row["match_key"], bool(row["provisional"]))
-
-
-def pending_aliases(conn) -> list[dict]:
-    """Spellings distributors used that nobody has mapped yet, oldest first."""
-
-    rows = conn.execute(
-        "SELECT alias_key, alias_text, seen_at_provider, first_seen_at FROM supply_manufacturer_aliases "
-        "WHERE status = 'pending' ORDER BY first_seen_at, alias_key"
-    ).fetchall()
-    return [dict(row) for row in rows]
-
-
-def confirm_alias(conn, key: str, manufacturer_id: str, actor: str) -> int:
-    """Map a pending spelling to a manufacturer. Returns how many listings it moved.
-
-    Listings that waited on this spelling become exact when the manufacturer is
-    the part's own, and near when it is a different one.
-    """
-
-    actor = actor_text(actor)
-    row = conn.execute(
-        "SELECT alias_text, status FROM supply_manufacturer_aliases WHERE alias_key = %s FOR UPDATE", (key,)
-    ).fetchone()
-    if row is None:
-        raise AliasError("Unknown spelling.")
-    if row["status"] != "pending":
-        raise AliasError("This spelling is already mapped.")
-    if conn.execute("SELECT 1 FROM supply_manufacturers WHERE id = %s", (manufacturer_id,)).fetchone() is None:
-        raise AliasError("Unknown manufacturer.")
-    conn.execute(
-        "UPDATE supply_manufacturer_aliases SET manufacturer_id = %s, status = 'confirmed', confirmed_by = %s "
-        "WHERE alias_key = %s",
-        (manufacturer_id, actor, key),
-    )
-    moved = _release_waiting(conn, key, manufacturer_id, actor)
-    write_audit(conn, actor, "alias.confirm", key, {"manufacturer_id": manufacturer_id, "listings": moved},
-                subject_kind="manufacturer_alias")
-    return moved
-
-
-def _release_waiting(conn, key: str, manufacturer_id: str, actor: str) -> int:
-    """Settle the listings that waited on a spelling. Returns how many moved.
-
-    They become exact when the manufacturer is the part's own, and near when it
-    is a different one.
-    """
-
-    waiting = conn.execute(
-        "SELECT l.id, l.raw_manufacturer, p.manufacturer_id AS part_manufacturer FROM supply_listings l "
-        "JOIN supply_parts p ON p.id = l.part_id WHERE l.match_state = 'manufacturer_unresolved'"
-    ).fetchall()
-    moved = 0
-    for listing in waiting:
-        if alias_key(listing["raw_manufacturer"]) != key:
-            continue
-        same = listing["part_manufacturer"] == manufacturer_id
-        conn.execute(
-            "UPDATE supply_listings SET match_state = %s, match_reason = %s, matched_by = %s WHERE id = %s",
-            (
-                "exact" if same else "near",
-                "manufacturer spelling confirmed" if same else "same part number, different manufacturer",
-                actor,
-                listing["id"],
-            ),
-        )
-        moved += 1
-    return moved

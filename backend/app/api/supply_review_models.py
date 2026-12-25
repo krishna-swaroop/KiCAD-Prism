@@ -4,26 +4,10 @@ from __future__ import annotations
 
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.supply_models import SupplyModel
-from app.api.supply_parts_models import SupplyManufacturer
 from app.api.supply_tracking_models import SupplyChoice
-
-
-class ConfirmAliasRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    alias_key: str = Field(min_length=1, max_length=200)
-    # Map to a manufacturer that exists, or name one to create. Exactly one.
-    manufacturer_id: Optional[str] = Field(default=None, max_length=64)
-    new_manufacturer_name: Optional[str] = Field(default=None, min_length=1, max_length=120)
-
-    @model_validator(mode="after")
-    def exactly_one_target(self) -> "ConfirmAliasRequest":
-        if (self.manufacturer_id is None) == (self.new_manufacturer_name is None):
-            raise ValueError("give manufacturer_id or new_manufacturer_name, not both")
-        return self
 
 
 class ChoiceRequest(BaseModel):
@@ -59,16 +43,6 @@ class AcceptMatchedRequest(BaseModel):
 
 
 # --- the queue ------------------------------------------------------------------------
-
-
-class SupplyReviewAlias(SupplyModel):
-    """A spelling a distributor used that maps to no manufacturer yet."""
-
-    alias_key: str
-    alias_text: str
-    seen_at_provider: str
-    first_seen_at: str
-    waiting_listings: int
 
 
 class ListingPart(SupplyModel):
@@ -192,20 +166,17 @@ class SupplyToApprove(SupplyModel):
 
 
 class ReviewCounts(SupplyModel):
-    aliases: int
     unresolved: int
     near: int
 
 
 class SupplyReviewQueue(SupplyModel):
-    aliases: list[SupplyReviewAlias]
     listings: list[SupplyReviewListing]
     other_numbers: list[SupplyOtherNumberGroup]
     choices: list[SupplyChoice] = Field(description="Parts whose maker waits for a person.")
     matched: SupplyMatched
     to_approve: SupplyToApprove
     counts: ReviewCounts
-    manufacturers: list[SupplyManufacturer]
 
 
 # --- decisions -----------------------------------------------------------------------
@@ -233,7 +204,3 @@ class AliasUndone(SupplyModel):
 
 class MatchedAccepted(SupplyModel):
     accepted: int
-
-
-class AliasConfirmed(SupplyModel):
-    listings_updated: int

@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { canFollowSupply, canReviewSupply } from "@/lib/roles";
 import type { User } from "@/types/auth";
-import { AliasRow } from "./alias-row";
 import { CollapsibleSection } from "./collapsible-section";
 import { MakerChoices } from "./maker-choices";
 import { ToApprove } from "./to-approve";
@@ -17,7 +16,7 @@ import { SeveralListings } from "./several-listings";
 import { reviewCountOf } from "./review-count";
 import { useSupplyReview } from "./use-supply-review";
 
-/** Matches that need a person: manufacturer spellings and listings that are not proven. `after` follows the supply sections;
+/** Matches that need a person: listings that are not proven. `after` follows the supply sections;
  * `othersWaiting` keeps the empty state away while it has items. */
 export function ReviewView({ user, after, othersWaiting = false }: { user: User | null; after?: ReactNode; othersWaiting?: boolean }) {
   const { status, queue, error, retry, refresh } = useSupplyReview();
@@ -50,22 +49,6 @@ export function ReviewView({ user, after, othersWaiting = false }: { user: User 
             <ToApprove items={queue.to_approve} canDecide={canDecide} onDecided={refresh} />
 
             <OtherNumberPins groups={queue.other_numbers ?? []} canDecide={canDecide} onDecided={refresh} />
-
-            {queue.aliases.length > 0 ? (
-              <CollapsibleSection id="review-spellings" title="Manufacturer spellings" count={queue.counts.aliases}>
-                <div className="space-y-2 p-2">
-                  {queue.aliases.map((alias) => (
-                    <AliasRow
-                      key={alias.alias_key}
-                      alias={alias}
-                      manufacturers={queue.manufacturers}
-                      canDecide={canDecide}
-                      onDecided={refresh}
-                    />
-                  ))}
-                </div>
-              </CollapsibleSection>
-            ) : null}
 
             {queue.listings.length > 0 ? (
               <CollapsibleSection id="review-listings" title="Listings waiting" count={queue.counts.unresolved + queue.counts.near}>

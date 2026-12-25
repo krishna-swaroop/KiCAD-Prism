@@ -553,16 +553,6 @@ def delete_project_import_session(
     catalog_service.delete_project_import_session(session_id, job_terminal=import_job_ended(session))
 
 
-@router.get("/jobs/{job_id}", response_model=models.CatalogJobWithEvents, response_model_exclude_unset=True,
-            summary="Read a catalog job")
-def get_catalog_job(job_id: str, user: AuthenticatedUser = Depends(require_catalog_reader)):
-    job = catalog_jobs.get(job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Catalog job not found")
-    require_owner_or_admin(user, job.get("created_by"), detail="Catalog job access denied")
-    return {**job, "events": catalog_jobs.events(job_id)}
-
-
 @router.get("/import-sessions", response_model=models.ImportSessionPage, response_model_exclude_unset=True,
             summary="List import sessions")
 def list_project_import_sessions(user: AuthenticatedUser = Depends(require_catalog_reader)):
@@ -1211,17 +1201,6 @@ async def import_auxiliary_asset(
         )
 
 
-@router.delete("/components/{component_id}/assets/{asset_type}", response_model=models.ComponentMutation,
-               response_model_exclude_unset=True, summary="Detach an auxiliary asset from a component")
-def detach_component_asset(
-    component_id: str,
-    asset_type: str,
-    user: AuthenticatedUser = Depends(require_catalog_writer),
-):
-    with value_errors_as(400):
-        return catalog_service.detach_asset(component_id, asset_type, actor=user.email)
-
-
 @router.delete("/components/{component_id}/assets/id/{asset_id}", response_model=models.ComponentMutation,
                response_model_exclude_unset=True, summary="Detach an asset from a component by id")
 def detach_component_asset_by_id(
@@ -1355,23 +1334,6 @@ def get_validation_report(run_id: str, report_name: str, user: AuthenticatedUser
         raise HTTPException(status_code=404, detail="Validation report not found")
     media_type = "application/json" if report_name.endswith(".json") else "application/xml" if report_name.endswith(".xml") else "text/plain"
     return FileResponse(path, media_type=media_type, filename=path.name)
-
-
-@router.post("/previews/generate-missing", response_model=models.CatalogJobQueued,
-             response_model_exclude_unset=True, summary="Generate missing component previews")
-def generate_missing_previews(user: AuthenticatedUser = Depends(require_catalog_writer)):
-    job = _enqueue_catalog_job("catalog_preview_generation", {}, actor=user.email)
-    return {"job_id": job["id"], "status": job["status"]}
-
-
-@router.get("/previews/jobs/{job_id}", response_model=models.CatalogJob, response_model_exclude_unset=True,
-            summary="Read a preview generation job")
-def get_preview_job(job_id: str, user: AuthenticatedUser = Depends(require_catalog_reader)):
-    _ = user
-    job = catalog_jobs.get(job_id, "catalog_preview_generation")
-    if not job:
-        raise HTTPException(status_code=404, detail="Preview generation job not found")
-    return job
 
 
 @router.post("/artifacts/maintenance", status_code=202, response_model=models.CatalogJobQueued,

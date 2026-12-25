@@ -439,7 +439,6 @@ class SupplyOptimizationUnitTests(unittest.TestCase):
             "unit_price": "0.10", "price_quantity": 1, "currency": "USD",
             "fetched_at": "2026-01-01T00:00:00+00:00", "tracking": {"tier": 1},
         }
-        expected_insight_keys = set(insights.analyse([]).keys()) | {"lead_gap_days", "lead_time_trend"}
         with (
             patch.object(panel_payload, "_resolve", return_value={"c1": "p1"}),
             patch.object(panel_payload.parts_view, "summaries_with_offers", return_value=([item], {"p1": []})),
@@ -454,10 +453,7 @@ class SupplyOptimizationUnitTests(unittest.TestCase):
         full_detail.assert_not_called()
         panel_line.assert_called_once()
         self.assertEqual(res["outlook"], "No signs of an end")
-        self.assertEqual(set(res["insight"].keys()), expected_insight_keys)
-        self.assertEqual(res["insight"]["anomalies"], [])
-        self.assertEqual(res["insight"]["inputs"]["current"], 100)
-        self.assertEqual(res["insight"]["days_to_zero"], 20)
+        self.assertNotIn("insight", res)
         self.assertIn("Could run out in about 20 days at the recent rate.", res["risks"])
 
         # When _fresh_insight returns None (stale or absent), detail falls back to live part_detail.
