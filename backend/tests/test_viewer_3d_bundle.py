@@ -13,6 +13,7 @@ generate through the bundle, and refuse any asset outside it.
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
 import tempfile
 import unittest
@@ -302,6 +303,182 @@ class RouteTest(unittest.TestCase):
         with mock.patch.object(v3d, "document", return_value=None), self.assertRaises(HTTPException) as raised:
             asyncio.run(api.get_webgpu_3d_analytic(PROJECT_ID, _make_request(), COMMIT, VIEWER))
         self.assertEqual(raised.exception.status_code, 404)
+
+    def test_glb_asset_gzip_etag_vary_and_range_semantics(self) -> None:
+        from app.core.config import settings
+
+        raw_glb = b"glTF" + (b"\x00\x01\x02\x03" * 1024)
+        digest = "deadbeef" * 8
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            glb_path = tmp_path / "components.glb"
+            glb_path.write_bytes(raw_glb)
+            with (
+                mock.patch.object(settings, "PRISM_JOB_ARTIFACT_ROOT", str(tmp_path / "jobs")),
+                mock.patch.object(
+                    v3d, "member_file", return_value=(glb_path, "model/gltf-binary", digest)
+                ),
+            ):
+                gz_resp = asyncio.run(
+                    api.get_webgpu_3d_asset(
+                        PROJECT_ID,
+                        REVISION_KEY,
+                        GENERATOR_DIGEST,
+                        f"design-bundle/{v3d.COMPONENTS}",
+                        _make_request({"Accept-Encoding": "gzip"}),
+                        VIEWER,
+                    )
+                )
+                self.assertEqual(gz_resp.headers["content-encoding"], "gzip")
+                self.assertEqual(gz_resp.headers["vary"], "Accept-Encoding")
+                self.assertEqual(gz_resp.headers["etag"], f'"{digest}-gzip"')
+                gz_bytes = Path(gz_resp.path).read_bytes()
+                self.assertLess(len(gz_bytes), len(raw_glb))
+                self.assertEqual(gzip.decompress(gz_bytes), raw_glb)
+
+                # Identity and gzip;q=0 omit Content-Encoding, use the plain ETag, and still send Vary.
+                for enc_header in ("identity", "gzip;q=0"):
+                    id_resp = asyncio.run(
+                        api.get_webgpu_3d_asset(
+                            PROJECT_ID,
+                            REVISION_KEY,
+                            GENERATOR_DIGEST,
+                            f"design-bundle/{v3d.COMPONENTS}",
+                            _make_request({"Accept-Encoding": enc_header}),
+                            VIEWER,
+                        )
+                    )
+                    self.assertNotIn("content-encoding", id_resp.headers)
+                    self.assertEqual(id_resp.headers["vary"], "Accept-Encoding")
+                    self.assertEqual(id_resp.headers["etag"], f'"{digest}"')
+                    self.assertEqual(Path(id_resp.path).read_bytes(), raw_glb)
+
+                # Range bypasses gzip even when Accept-Encoding allows it.
+                range_resp = asyncio.run(
+                    api.get_webgpu_3d_asset(
+                        PROJECT_ID,
+                        REVISION_KEY,
+                        GENERATOR_DIGEST,
+                        f"design-bundle/{v3d.COMPONENTS}",
+                        _make_request({"Accept-Encoding": "gzip", "Range": "bytes=0-3"}),
+                        VIEWER,
+                    )
+                )
+                self.assertNotIn("content-encoding", range_resp.headers)
+                self.assertEqual(range_resp.headers["vary"], "Accept-Encoding")
+                self.assertEqual(range_resp.headers["etag"], f'"{digest}"')
+                self.assertEqual(Path(range_resp.path).read_bytes(), raw_glb)
+
+                # 304 matches only the representation's own ETag and carries Vary.
+                not_mod_gz = asyncio.run(
+                    api.get_webgpu_3d_asset(
+                        PROJECT_ID,
+                        REVISION_KEY,
+                        GENERATOR_DIGEST,
+                        f"design-bundle/{v3d.COMPONENTS}",
+                        _make_request({"Accept-Encoding": "gzip", "If-None-Match": f'"{digest}-gzip"'}),
+                        VIEWER,
+                    )
+                )
+                self.assertEqual(not_mod_gz.status_code, 304)
+                self.assertEqual(not_mod_gz.headers["etag"], f'"{digest}-gzip"')
+                self.assertEqual(not_mod_gz.headers["vary"], "Accept-Encoding")
+
+                mismatch = asyncio.run(
+                    api.get_webgpu_3d_asset(
+                        PROJECT_ID,
+                        REVISION_KEY,
+                        GENERATOR_DIGEST,
+                        f"design-bundle/{v3d.COMPONENTS}",
+                        _make_request({"Accept-Encoding": "identity", "If-None-Match": f'"{digest}-gzip"'}),
+                        VIEWER,
+                    )
+                )
+                self.assertEqual(mismatch.status_code, 200)
+                self.assertEqual(mismatch.headers["etag"], f'"{digest}"')
+                self.assertEqual(Path(mismatch.path).read_bytes(), raw_glb)
+
+                # X-Accel-Redirect serves the .gz copy for gzip and the raw GLB for Range.
+                projects_root = tmp_path / "projects"
+                accel_glb = projects_root / "models" / "components.glb"
+                accel_glb.parent.mkdir(parents=True)
+                accel_glb.write_bytes(raw_glb)
+                with (
+                    mock.patch.object(settings, "KICAD_PROJECTS_ROOT", str(projects_root)),
+                    mock.patch.object(settings, "PRISM_JOB_ARTIFACT_ROOT", str(projects_root / "jobs")),
+                    mock.patch.object(
+                        v3d, "member_file", return_value=(accel_glb, "model/gltf-binary", digest)
+                    ),
+                ):
+                    accel_gz = asyncio.run(
+                        api.get_webgpu_3d_asset(
+                            PROJECT_ID,
+                            REVISION_KEY,
+                            GENERATOR_DIGEST,
+                            f"design-bundle/{v3d.COMPONENTS}",
+                            _make_request({"Accept-Encoding": "gzip", "X-Prism-Accel-Projects": "1"}),
+                            VIEWER,
+                        )
+                    )
+                    self.assertEqual(accel_gz.status_code, 200)
+                    self.assertEqual(accel_gz.headers["content-encoding"], "gzip")
+                    self.assertEqual(accel_gz.headers["etag"], f'"{digest}-gzip"')
+                    self.assertEqual(accel_gz.headers["vary"], "Accept-Encoding")
+                    self.assertTrue(accel_gz.headers["x-accel-redirect"].startswith("/_protected_projects/jobs/gzip-copies/"))
+                    self.assertTrue(accel_gz.headers["x-accel-redirect"].endswith(".gz"))
+
+                    accel_range = asyncio.run(
+                        api.get_webgpu_3d_asset(
+                            PROJECT_ID,
+                            REVISION_KEY,
+                            GENERATOR_DIGEST,
+                            f"design-bundle/{v3d.COMPONENTS}",
+                            _make_request({"Accept-Encoding": "gzip", "Range": "bytes=0-3", "X-Prism-Accel-Projects": "1"}),
+                            VIEWER,
+                        )
+                    )
+                    self.assertEqual(accel_range.status_code, 200)
+                    self.assertNotIn("content-encoding", accel_range.headers)
+                    self.assertEqual(accel_range.headers["etag"], f'"{digest}"')
+                    self.assertEqual(accel_range.headers["vary"], "Accept-Encoding")
+                    self.assertEqual(accel_range.headers["x-accel-redirect"], "/_protected_projects/models/components.glb")
+
+                # Through GZipMiddleware, Range returns 206 Partial Content uncompressed.
+                from starlette.applications import Starlette
+                from starlette.middleware.gzip import GZipMiddleware
+                from starlette.routing import Route
+                from starlette.testclient import TestClient
+                from app.core.gzip_config import (
+                    GZIP_COMPRESS_LEVEL,
+                    GZIP_EXCLUDED_CONTENT_TYPES,
+                    GZIP_MINIMUM_SIZE,
+                )
+
+                async def _serve(request):
+                    return await api.get_webgpu_3d_asset(
+                        PROJECT_ID,
+                        REVISION_KEY,
+                        GENERATOR_DIGEST,
+                        f"design-bundle/{v3d.COMPONENTS}",
+                        request,
+                        VIEWER,
+                    )
+
+                mw_app = Starlette(routes=[Route("/asset", _serve)])
+                mw_app.add_middleware(
+                    GZipMiddleware,
+                    minimum_size=GZIP_MINIMUM_SIZE,
+                    compresslevel=GZIP_COMPRESS_LEVEL,
+                    exclude_content_types=GZIP_EXCLUDED_CONTENT_TYPES,
+                )
+
+                with TestClient(mw_app) as client:
+                    with client.stream("GET", "/asset", headers={"Accept-Encoding": "gzip", "Range": "bytes=0-3"}) as resp:
+                        body = b"".join(resp.iter_raw())
+                        self.assertEqual(resp.status_code, 206)
+                        self.assertIsNone(resp.headers.get("content-encoding"))
+                        self.assertEqual(resp.headers.get("content-range"), f"bytes 0-3/{len(raw_glb)}")
+                        self.assertEqual(body, raw_glb[:4])
 
     def test_generate_queues_the_bundle_and_force_rebuilds_it(self) -> None:
         with mock.patch.object(api.bundle_jobs, "start_design_bundle_job", return_value="job_1") as start:

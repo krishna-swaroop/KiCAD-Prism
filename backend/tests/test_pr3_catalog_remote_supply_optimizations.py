@@ -191,26 +191,73 @@ class CatalogRouteCachingAndAsyncTests(unittest.TestCase):
 
     def test_model_glb_etag_304_and_accel_redirect(self) -> None:
         key = "a" * 64
+        payload = b"glTF" + (b"\x00\x01\x02\x03" * 512)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             glb = root / "models" / f"{key}.glb"
             glb.parent.mkdir(parents=True)
-            glb.write_bytes(b"glTF")
+            glb.write_bytes(payload)
+            jobs_root = root / "jobs"
             facade = MagicMock()
             facade.model_glb_path.return_value = glb
             with (
                 patch.object(settings, "KICAD_PROJECTS_ROOT", str(root)),
+                patch.object(settings, "PRISM_JOB_ARTIFACT_ROOT", str(jobs_root)),
                 patch.object(type(catalog_part_relations.catalog_service), "part_relations", property(lambda _self: facade)),
             ):
                 first = catalog_part_relations.model_glb(key, _req(), user=self.user)
                 etag = first.headers["etag"]
                 self.assertEqual(etag, f'"glb-{key}"')
+                self.assertEqual(first.headers["vary"], "Accept-Encoding")
+                self.assertNotIn("content-encoding", first.headers)
 
                 not_mod = catalog_part_relations.model_glb(key, _req({"if-none-match": etag}), user=self.user)
                 self.assertEqual(not_mod.status_code, 304)
+                self.assertEqual(not_mod.headers["vary"], "Accept-Encoding")
 
                 accel = catalog_part_relations.model_glb(key, _req({"x-prism-accel-projects": "1"}), user=self.user)
                 self.assertEqual(accel.headers["x-accel-redirect"], f"/_protected_projects/models/{key}.glb")
+
+                gz = catalog_part_relations.model_glb(key, _req({"accept-encoding": "gzip"}), user=self.user)
+                gz_etag = f'"glb-{key}-gzip"'
+                self.assertEqual(gz.headers["etag"], gz_etag)
+                self.assertEqual(gz.headers["vary"], "Accept-Encoding")
+                self.assertEqual(gz.headers["content-encoding"], "gzip")
+                gz_bytes = Path(gz.path).read_bytes()
+                self.assertLess(len(gz_bytes), len(payload))
+                self.assertEqual(gzip.decompress(gz_bytes), payload)
+
+                not_mod_gz = catalog_part_relations.model_glb(
+                    key, _req({"accept-encoding": "gzip", "if-none-match": gz_etag}), user=self.user
+                )
+                self.assertEqual(not_mod_gz.status_code, 304)
+                self.assertEqual(not_mod_gz.headers["etag"], gz_etag)
+                self.assertEqual(not_mod_gz.headers["vary"], "Accept-Encoding")
+
+                mismatch = catalog_part_relations.model_glb(
+                    key, _req({"accept-encoding": "identity", "if-none-match": gz_etag}), user=self.user
+                )
+                self.assertEqual(mismatch.status_code, 200)
+                self.assertEqual(mismatch.headers["etag"], etag)
+                self.assertNotIn("content-encoding", mismatch.headers)
+
+                range_resp = catalog_part_relations.model_glb(
+                    key, _req({"accept-encoding": "gzip", "range": "bytes=0-3"}), user=self.user
+                )
+                self.assertEqual(range_resp.headers["etag"], etag)
+                self.assertEqual(range_resp.headers["vary"], "Accept-Encoding")
+                self.assertNotIn("content-encoding", range_resp.headers)
+
+                accel_gz = catalog_part_relations.model_glb(
+                    key,
+                    _req({"accept-encoding": "gzip", "x-prism-accel-projects": "1"}),
+                    user=self.user,
+                )
+                self.assertEqual(accel_gz.headers["content-encoding"], "gzip")
+                self.assertEqual(accel_gz.headers["etag"], gz_etag)
+                self.assertEqual(accel_gz.headers["vary"], "Accept-Encoding")
+                self.assertTrue(accel_gz.headers["x-accel-redirect"].startswith("/_protected_projects/jobs/gzip-copies/"))
+                self.assertTrue(accel_gz.headers["x-accel-redirect"].endswith(".gz"))
 
     def test_model_preview_disk_cache_and_etag_304(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

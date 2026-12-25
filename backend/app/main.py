@@ -383,6 +383,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Encoding"],
 )
 
 # ADR scripting-and-mcp §10 D19: a bearer token's HTTP writes are audited beside

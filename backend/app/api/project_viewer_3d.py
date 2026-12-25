@@ -21,6 +21,8 @@ from pydantic import BaseModel
 from app.api import project_viewer_3d_models as models
 from app.api._helpers import (
     PINNED_CACHE_CONTROL,
+    _accepts_gzip,
+    _compressible,
     accel_file_response,
     etag_matches,
     get_project_for_role_or_404,
@@ -167,8 +169,12 @@ async def get_webgpu_3d_asset(
         if found is None:
             return None
         extracted, media_type, digest = found
-        etag = f'"{digest}"'
+        compressible = _compressible(media_type)
+        wants_gzip = compressible and "range" not in request.headers and _accepts_gzip(request)
+        etag = f'"{digest}-gzip"' if wants_gzip else f'"{digest}"'
         headers = {"Cache-Control": PINNED_CACHE_CONTROL, "ETag": etag}
+        if compressible:
+            headers["Vary"] = "Accept-Encoding"
         if etag_matches(request, etag):
             return Response(status_code=304, headers=headers)
         served = gzip_served_path(request, extracted, media_type, digest, headers)
