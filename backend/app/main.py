@@ -26,6 +26,7 @@ from app.api.ops_requests import router as ops_requests_router
 from app.api.ops_actions import router as ops_actions_router
 from app.api.mcp import router as mcp_router
 from app.api.fabrication_view import router as fabrication_view_router
+from app.api.monorepos import router as monorepos_router
 from app.api.projects import router as projects_router
 from app.api.project_bom import router as project_bom_router
 from app.api.project_design_checks import router as project_design_checks_router
@@ -35,6 +36,7 @@ from app.api.project_viewer_3d import router as project_viewer_3d_router
 from app.api.project_properties import router as project_properties_router
 from app.api.project_viewer_sources import router as project_viewer_sources_router
 from app.api.repository_models import router as repository_models_router
+from app.api.project_variants import router as project_variants_router
 from app.api.project_design_query import router as project_design_query_router
 from app.api.project_layout import router as project_layout_router
 from app.api.project_renders import router as project_renders_router
@@ -420,6 +422,8 @@ app.include_router(ops_actions_router)
 app.include_router(mcp_audit_router)
 app.include_router(mcp_oauth_router)
 app.include_router(mcp_router)
+# Before projects_router, whose /{project_id} would take /monorepos.
+app.include_router(monorepos_router, prefix="/api/projects", tags=["projects"])
 app.include_router(projects_router, prefix="/api/projects", tags=["projects"])
 app.include_router(project_bom_router, prefix="/api/projects", tags=["projects"])
 app.include_router(project_semantic_index_router, prefix="/api/projects", tags=["projects"])
@@ -433,6 +437,7 @@ app.include_router(
 app.include_router(comments_router, prefix="/api/projects", tags=["comments"])
 app.include_router(comments_anchored_router, prefix="/api/projects", tags=["comments"])
 app.include_router(comment_live_router, prefix="/api/projects", tags=["comments-live"])
+app.include_router(project_variants_router, prefix="/api/projects", tags=["variants"])
 app.include_router(project_design_query_router, prefix="/api/projects", tags=["design-query"])
 app.include_router(project_layout_router, prefix="/api/projects", tags=["layout-review"])
 app.include_router(project_renders_router, prefix="/api/projects", tags=["renders"])

@@ -12,7 +12,7 @@ import hashlib
 import logging
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, Callable
 import zlib
 
 from app.services.catalog.asset_types import (
@@ -88,7 +88,7 @@ class CatalogPreviewPipeline:
     """Render, persist, and attach previews using explicitly supplied state.
 
     Every operation receives its connection and runtime.  Only
-    Each refresh commits, and it does so once per
+    ``generate_missing_component_previews`` commits, and it does so once per
     component so a long maintenance sweep checkpoints durable progress.
     """
 
@@ -369,6 +369,58 @@ class CatalogPreviewPipeline:
         ):
             raise ValueError("No symbol or footprint assets are attached")
         return self.refresh_revision_preview_outputs(conn, runtime, revision_id, only_missing=only_missing)
+
+    def generate_missing_component_previews(
+        self,
+        conn: Any,
+        runtime: CatalogRuntime,
+        progress_callback: Callable[[dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any]:
+        """Sweep active components and commit each one's preview refresh separately."""
+        counts: dict[str, Any] = {
+            "scanned_assets": 0,
+            "generated": 0,
+            "skipped_ready": 0,
+            "failed": 0,
+            "errors": [],
+        }
+        component_rows = conn.execute(
+            """
+            SELECT c.id, COUNT(a.id) AS asset_count
+            FROM components c
+            JOIN component_revisions cr ON cr.id = c.current_revision_id
+            JOIN revision_assets ra ON ra.revision_id = cr.id
+            JOIN assets a ON a.id = ra.asset_id
+            WHERE c.is_active = 1 AND a.asset_type IN ('symbol', 'footprint')
+            GROUP BY c.id, c.updated_at
+            ORDER BY c.updated_at DESC, c.id
+            """
+        ).fetchall()
+        counts["total_assets"] = sum(int(row["asset_count"]) for row in component_rows)
+        if progress_callback:
+            progress_callback(counts.copy())
+        for row in component_rows:
+            component_id = str(row["id"])
+            asset_count = int(row["asset_count"])
+            counts["scanned_assets"] += asset_count
+            try:
+                result = self.regenerate_component_previews(
+                    conn, runtime, component_id, only_missing=True
+                )
+                counts["generated"] += int(result["changed"])
+                counts["skipped_ready"] += int(result["skipped"])
+                counts["failed"] += len(result["failures"])
+                counts["errors"].extend(
+                    {"component_id": component_id, **failure} for failure in result["failures"]
+                )
+                conn.commit()
+            except Exception as exc:  # noqa: BLE001 - record and continue the sweep
+                conn.rollback()
+                counts["failed"] += asset_count
+                counts["errors"].append({"component_id": component_id, "error": str(exc)})
+            if progress_callback:
+                progress_callback(counts.copy())
+        return counts
 
     # -- reads ----------------------------------------------------------------
 
