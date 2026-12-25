@@ -126,7 +126,7 @@ export function SettingsDialog({ open, onOpenChange, user, initialTab }: Setting
                     })}
                 </nav>
 
-                <div className="flex-1 min-w-0 overflow-y-auto p-6">
+                <div className="flex-1 min-w-0 overflow-y-auto p-6 pr-12">
                     {activeTab === "accounts" && signInEnabled !== null && (
                         <ConnectedAccounts
                             signInEnabled={signInEnabled}
@@ -451,7 +451,7 @@ function GitSettings({ user }: { user: User | null }) {
                 <div className="flex items-center justify-between">
                     <div className="space-y-0.5">
                         <Label className="text-base">Workspace SSH key</Label>
-                        <p className="text-sm text-muted-foreground">
+                        <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
                             {access?.key.fingerprint
                                 ? `Fingerprint ${access.key.fingerprint}`
                                 : "The public key identifying this workspace."}
