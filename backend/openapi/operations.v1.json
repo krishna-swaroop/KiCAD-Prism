@@ -719,6 +719,11 @@
     "path": "/api/v1/settings/kicad-libraries/{name}/freeze",
     "typed": true
   },
+  "generate_missing_previews": {
+    "method": "POST",
+    "path": "/api/v1/catalog/previews/generate-missing",
+    "typed": true
+  },
   "generate_semantic_index": {
     "method": "POST",
     "path": "/api/v1/projects/{project_id}/semantic-index/generate",

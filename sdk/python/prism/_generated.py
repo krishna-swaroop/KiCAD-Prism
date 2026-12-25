@@ -10124,6 +10124,13 @@ class GeneratedClient:
             path_params={"name": name},
         )
 
+    def generate_missing_previews(self) -> CatalogJobQueued:
+        """Generate missing component previews"""
+        return self._request(
+            "POST",
+            "/api/v1/catalog/previews/generate-missing",
+        )
+
     def generate_semantic_index(self, project_id: str, *, body: dict[str, Any] | None = None) -> SemanticIndexGenerateQueued:
         """Queue the bundle build that generates the revision's semantic index"""
         return self._request(
