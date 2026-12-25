@@ -181,7 +181,7 @@ class JobService:
                     SELECT * FROM ws_jobs
                     WHERE kind = %s
                       AND artifact_key = %s
-                      AND status IN ('queued', 'running', 'retry_wait', 'cancel_requested')
+                      AND status IN ('queued', 'running', 'retry_wait')
                     ORDER BY created_at
                     LIMIT 1
                     """,

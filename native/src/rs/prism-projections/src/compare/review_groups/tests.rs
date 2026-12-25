@@ -266,3 +266,65 @@ fn groups_version_matches_the_shared_fixture_and_is_in_the_sidecar() {
     let value = serde_json::to_value(&document).expect("serialize");
     assert_eq!(value["groupsVersion"], json!(REVIEW_GROUPS_VERSION));
 }
+
+#[test]
+fn reassigned_copper_does_not_alias_unrelated_added_or_removed_objects() {
+    let input = json!({
+        "schematic": {"changes": []},
+        "pcb": {
+            "changes": [
+                {
+                    "id": "trk-reassigned",
+                    "domain": "pcb",
+                    "kind": "changed",
+                    "category": "nets",
+                    "objectKind": "track",
+                    "net": "VCC",
+                    "reasons": ["net-changed"],
+                    "fields": {"Net": {"old": "GND", "new": "VCC"}}
+                },
+                {
+                    "id": "trk-vcc-removed",
+                    "domain": "pcb",
+                    "kind": "removed",
+                    "category": "nets",
+                    "objectKind": "track",
+                    "net": "VCC",
+                    "reasons": ["object-removed"]
+                },
+                {
+                    "id": "trk-vcc-added",
+                    "domain": "pcb",
+                    "kind": "added",
+                    "category": "nets",
+                    "objectKind": "track",
+                    "net": "VCC",
+                    "reasons": ["object-added"]
+                },
+                {
+                    "id": "trk-gnd-added",
+                    "domain": "pcb",
+                    "kind": "added",
+                    "category": "nets",
+                    "objectKind": "track",
+                    "net": "GND",
+                    "reasons": ["object-added"]
+                }
+            ]
+        }
+    });
+
+    let groups = review_groups(&input, Domain::Pcb);
+    let vcc = groups
+        .iter()
+        .find(|g| g.id == "pcb:nets:net:VCC")
+        .expect("VCC routing group should remain separate");
+    assert_eq!(vcc.title, "VCC routing");
+    assert_eq!(vcc.change_ids, vec!["trk-vcc-added", "trk-vcc-removed"]);
+
+    let gnd = groups
+        .iter()
+        .find(|g| g.id == "pcb:nets:net:GND")
+        .expect("GND group should exist");
+    assert_eq!(gnd.change_ids, vec!["trk-gnd-added", "trk-reassigned"]);
+}
