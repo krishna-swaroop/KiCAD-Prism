@@ -119,6 +119,7 @@ TOOL_ORDER = [
     "attach_catalog_asset",
     "reuse_catalog_asset",
     "validate_catalog_component",
+    "generate_catalog_previews",
     "update_catalog_representation",
     "remove_catalog_representation",
     "move_catalog_component",

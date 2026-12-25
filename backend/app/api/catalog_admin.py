@@ -1336,6 +1336,13 @@ def get_validation_report(run_id: str, report_name: str, user: AuthenticatedUser
     return FileResponse(path, media_type=media_type, filename=path.name)
 
 
+@router.post("/previews/generate-missing", response_model=models.CatalogJobQueued,
+             response_model_exclude_unset=True, summary="Generate missing component previews")
+def generate_missing_previews(user: AuthenticatedUser = Depends(require_catalog_writer)):
+    job = _enqueue_catalog_job("catalog_preview_generation", {}, actor=user.email)
+    return {"job_id": job["id"], "status": job["status"]}
+
+
 @router.post("/artifacts/maintenance", status_code=202, response_model=models.CatalogJobQueued,
              response_model_exclude_unset=True, summary="Run artifact maintenance")
 def run_artifact_maintenance(user: AuthenticatedUser = Depends(require_catalog_admin)):

@@ -31,6 +31,9 @@
     "find_part_alternatives": {
       "bytes": 9600
     },
+    "generate_catalog_previews": {
+      "bytes": 250
+    },
     "get_3d_model_diagnostics": {
       "bytes": 8800
     },
@@ -259,10 +262,10 @@
   },
   "tools_list": {
     "admin": {
-      "bytes": 58800
+      "bytes": 59300
     },
     "admin_ops": {
-      "bytes": 66350
+      "bytes": 66800
     },
     "oauth_viewer": {
       "bytes": 34650

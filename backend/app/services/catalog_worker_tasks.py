@@ -178,6 +178,21 @@ def run_validation(context: JobContext) -> dict[str, Any]:
     return {"validated": validated, "total": total, "errors": errors, "component": component_payload}
 
 
+def run_previews(context: JobContext) -> dict[str, Any]:
+    def callback(counts: dict[str, Any]) -> None:
+        total = int(counts.get("total_assets") or 0)
+        scanned = int(counts.get("scanned_assets") or 0)
+        _step(
+            context,
+            progress=100 if total == 0 else (scanned / total) * 100,
+            message=f"Generating previews {scanned}/{total}",
+            checkpoint={"scanned_assets": scanned},
+            result=counts,
+        )
+
+    return catalog_service.generate_missing_component_previews(progress_callback=callback)
+
+
 def run_project_import(context: JobContext) -> dict[str, Any]:
     session_id = str(context.payload["session_id"])
     _step(context, progress=5, message="Scanning captured project revisions", checkpoint={"session_id": session_id})
@@ -420,6 +435,7 @@ CatalogHandler = Callable[[JobContext], dict[str, Any]]
 
 HANDLERS: dict[str, CatalogHandler] = {
     "catalog_validation": run_validation,
+    "catalog_preview_generation": run_previews,
     "project_component_import": run_project_import,
     "folder_library_import": run_folder_import,
     "artifact_maintenance": run_artifact_maintenance,
@@ -432,6 +448,7 @@ HANDLERS: dict[str, CatalogHandler] = {
 KICAD_HEAVY_JOB_TYPES = frozenset(
     {
         "catalog_validation",
+        "catalog_preview_generation",
         "folder_library_import",
         "project_component_import",
     }
