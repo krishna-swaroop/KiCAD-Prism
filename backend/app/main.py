@@ -5,6 +5,7 @@ from app.api import _blocking as blocking
 from app.core import thread_limits
 from app.core.errors import install_error_handlers
 from app.core.gzip_config import (
+    DECODED_LENGTH_HEADER,
     GZIP_COMPRESS_LEVEL,
     GZIP_EXCLUDED_CONTENT_TYPES,
     GZIP_MINIMUM_SIZE,
@@ -384,7 +385,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["Content-Encoding"],
+    expose_headers=["Content-Encoding", DECODED_LENGTH_HEADER],
 )
 
 # ADR scripting-and-mcp §10 D19: a bearer token's HTTP writes are audited beside

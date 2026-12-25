@@ -226,6 +226,7 @@ test("gzip-encoded response with compressed Content-Length is stored in OPFS and
         headers: {
           "content-encoding": "gzip",
           "content-length": "400",
+          "x-prism-decoded-length": "2000",
         },
       });
     };
@@ -264,7 +265,7 @@ test("other content encodings (br, zstd, deflate, uppercase, comma-separated) ar
       if (url.endsWith("/oversized.glb")) {
         return new Response(new Uint8Array(600), {
           status: 200,
-          headers: { "content-encoding": "gzip", "content-length": "100" },
+          headers: { "content-encoding": "gzip", "content-length": "100", "x-prism-decoded-length": "600" },
         });
       }
       if (url.endsWith("/empty.glb")) {
@@ -276,7 +277,7 @@ test("other content encodings (br, zstd, deflate, uppercase, comma-separated) ar
       const enc = encodings[(calls - 1) % encodings.length];
       return new Response(payload, {
         status: 200,
-        headers: { "content-encoding": enc, "content-length": "120" },
+        headers: { "content-encoding": enc, "content-length": "120", "x-prism-decoded-length": "500" },
       });
     };
 
@@ -334,6 +335,34 @@ test("truncated unencoded response is still rejected and not cached in OPFS", ()
       await cache.fetchBytes(urlIdentityList);
       await opfs.drain();
       assert.equal(cache.summary().files, 0, "truncated response with Content-Encoding: identity, identity must not be cached");
+    } finally {
+      clearTimeout(cache.flushTimer);
+    }
+  }));
+
+test("an encoded response that decodes short, or states no decoded size, is not cached in OPFS", () =>
+  withFakeOpfs(async (opfs) => {
+    let calls = 0;
+    globalThis.fetch = async (url) => {
+      calls += 1;
+      const stated = url.endsWith("/short.glb") ? { "x-prism-decoded-length": "2000" } : {};
+      return new Response(new Uint8Array(1000).fill(42), {
+        status: 200,
+        headers: { "content-encoding": "gzip", "content-length": "400", ...stated },
+      });
+    };
+
+    const cache = new AssetCache();
+    try {
+      await cache.ready;
+      for (const name of ["short", "unstated"]) {
+        const url = `${ASSET}/design-bundle/viewer/models/${name}.glb`;
+        await cache.fetchBytes(url);
+        await opfs.drain();
+        assert.equal(cache.summary().files, 0, name);
+        await cache.fetchBytes(url);
+      }
+      assert.equal(calls, 4, "neither may be served from OPFS");
     } finally {
       clearTimeout(cache.flushTimer);
     }
