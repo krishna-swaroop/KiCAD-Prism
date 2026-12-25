@@ -7,9 +7,10 @@ import json
 import os
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -319,6 +320,43 @@ def _component_row_from_symbol(
     return row, footprint_ref
 
 
+class _SavepointRecoveryError(RuntimeError):
+    """Raised when a savepoint cannot be created, rolled back, or released."""
+
+
+def _exec_savepoint_sql(conn: Any, sql: str) -> None:
+    try:
+        conn.execute(sql, prepare=False)
+    except TypeError:
+        conn.execute(sql)
+
+
+@contextmanager
+def _savepoint(conn: Any, name: str) -> Iterator[None]:
+    try:
+        _exec_savepoint_sql(conn, f"SAVEPOINT {name}")
+    except Exception as exc:
+        raise _SavepointRecoveryError(f"Failed to create savepoint {name}: {exc}") from exc
+    try:
+        yield
+    except Exception:
+        try:
+            _exec_savepoint_sql(conn, f"ROLLBACK TO SAVEPOINT {name}")
+            _exec_savepoint_sql(conn, f"RELEASE SAVEPOINT {name}")
+        except Exception as rollback_exc:
+            raise _SavepointRecoveryError(
+                f"Failed to roll back savepoint {name}: {rollback_exc}"
+            ) from rollback_exc
+        raise
+    else:
+        try:
+            _exec_savepoint_sql(conn, f"RELEASE SAVEPOINT {name}")
+        except Exception as release_exc:
+            raise _SavepointRecoveryError(
+                f"Failed to release savepoint {name}: {release_exc}"
+            ) from release_exc
+
+
 def _register_asset(
     service: ComponentCatalogService,
     conn: Any | None,
@@ -333,19 +371,23 @@ def _register_asset(
 ) -> None:
     if conn is None:
         return
-    asset = service.asset_registry.register_asset(
-        service.runtime,
-        conn,
-        asset_type=asset_type,
-        canonical_path=canonical_path,
-        target_library=target_library,
-        target_name=target_name,
-        source_group=source_group,
-    )
+    preview_attempted = False
+    with _savepoint(conn, "register_asset"):
+        asset = service.asset_registry.register_asset(
+            service.runtime,
+            conn,
+            asset_type=asset_type,
+            canonical_path=canonical_path,
+            target_library=target_library,
+            target_name=target_name,
+            source_group=source_group,
+        )
+        if generate_previews and asset_type in {"symbol", "footprint"}:
+            preview_attempted = True
+            service.previews.ensure_asset_previews(conn, service.runtime, asset)
     stats.assets_indexed += 1
-    if generate_previews and asset_type in {"symbol", "footprint"}:
+    if preview_attempted:
         stats.previews_attempted += 1
-        service.previews.ensure_asset_previews(conn, service.runtime, asset)
 
 
 def _import_symbols(
@@ -386,7 +428,10 @@ def _import_symbols(
             text = normalized.decode("utf-8", errors="ignore")
             symbols = _discover_symbol_names_in_text(text)
             parsed_blocks = service.asset_files.extract_top_level_symbol_blocks(text)
-            blocks = dict(parsed_blocks)
+            blocks: dict[str, str] = {}
+            for name, block in parsed_blocks:
+                blocks.setdefault(name, block)
+            top_level_units: dict[str, list[tuple[str, str]]] | None = None
             if not symbols:
                 local_stats.skipped_files += 1
                 local_stats.errors.append(f"No symbols found in {symbol_file}")
@@ -395,7 +440,32 @@ def _import_symbols(
             for symbol_name in symbols:
                 try:
                     print(f"  -> Extracting symbol: {symbol_name}")
-                    canonical_payload = single_symbol_library(text, symbol_name, parsed_blocks)
+                    symbol_block = blocks.get(symbol_name, "")
+                    effective_block = symbol_block
+                    if "(extends" in symbol_block:
+                        from app.services.project_component_bundle_assets import (  # noqa: PLC0415
+                            flatten_symbol_definition,
+                            index_top_level_symbol_units,
+                        )
+
+                        if top_level_units is None:
+                            top_level_units = index_top_level_symbol_units(parsed_blocks)
+                        flattened = flatten_symbol_definition(
+                            text,
+                            symbol_name,
+                            blocks=parsed_blocks,
+                            by_name=blocks,
+                            units_by_parent=top_level_units,
+                        )
+                        if flattened is None:
+                            raise ValueError(
+                                f"Symbol {symbol_name} extends a symbol that is not in {symbol_file.name}"
+                            )
+                        effective_block = flattened
+                    if effective_block and effective_block != symbol_block:
+                        canonical_payload = single_symbol_library(text, symbol_name, [(symbol_name, effective_block)])
+                    else:
+                        canonical_payload = single_symbol_library(text, symbol_name, parsed_blocks)
                     destination = service.asset_files.symbol_destination(service.runtime, library, symbol_name)
                     if destination.exists() and not _same_bytes(destination, canonical_payload) and not overwrite:
                         destination = _unique_destination(destination)
@@ -407,19 +477,6 @@ def _import_symbols(
                         overwrite=overwrite,
                         stats=local_stats,
                     )
-                    local_stats.symbols_written += 1
-                    if symbol_name in blocks:
-                        local_rows.append(
-                            _component_row_from_symbol(
-                                symbol_name=symbol_name,
-                                library=library,
-                                symbol_block=blocks[symbol_name],
-                                symbol_path=canonical,
-                                csv_store_root=csv_store_root,
-                                service_store_root=service.store_root,
-                                stats=local_stats,
-                            )
-                        )
                     _register_asset(
                         service,
                         worker_conn,
@@ -431,8 +488,25 @@ def _import_symbols(
                         generate_previews=generate_previews,
                         stats=local_stats,
                     )
+                    local_stats.symbols_written += 1
+                    if symbol_name in blocks:
+                        local_rows.append(
+                            _component_row_from_symbol(
+                                symbol_name=symbol_name,
+                                library=library,
+                                symbol_block=effective_block,
+                                symbol_path=canonical,
+                                csv_store_root=csv_store_root,
+                                service_store_root=service.store_root,
+                                stats=local_stats,
+                            )
+                        )
+                except _SavepointRecoveryError:
+                    raise
                 except Exception as exc:  # noqa: BLE001
                     local_stats.errors.append(f"{symbol_file}::{symbol_name}: {exc}")
+        except _SavepointRecoveryError:
+            raise
         except Exception as exc:  # noqa: BLE001
             local_stats.errors.append(f"{symbol_file}: {exc}")
         return local_stats, local_rows
@@ -489,7 +563,6 @@ def _import_footprints(
                 overwrite=overwrite,
                 stats=local_stats,
             )
-            local_stats.footprints_written += 1
             _register_asset(
                 service,
                 worker_conn,
@@ -500,7 +573,10 @@ def _import_footprints(
                 generate_previews=generate_previews,
                 stats=local_stats,
             )
+            local_stats.footprints_written += 1
             return local_stats, (footprint_name, (canonical, library, footprint_name))
+        except _SavepointRecoveryError:
+            raise
         except Exception as exc:  # noqa: BLE001
             local_stats.errors.append(f"{footprint_file}: {exc}")
             return local_stats, None
@@ -596,7 +672,6 @@ def _import_auxiliary_files(
                     overwrite=overwrite,
                     stats=stats,
                 )
-                stats.models_written += 1
                 _register_asset(
                     service,
                     conn,
@@ -607,6 +682,9 @@ def _import_auxiliary_files(
                     generate_previews=False,
                     stats=stats,
                 )
+                stats.models_written += 1
+            except _SavepointRecoveryError:
+                raise
             except Exception as exc:  # noqa: BLE001
                 stats.errors.append(f"{model_file}: {exc}")
 
@@ -627,7 +705,6 @@ def _import_auxiliary_files(
                     overwrite=overwrite,
                     stats=stats,
                 )
-                stats.spice_written += 1
                 _register_asset(
                     service,
                     conn,
@@ -638,6 +715,9 @@ def _import_auxiliary_files(
                     generate_previews=False,
                     stats=stats,
                 )
+                stats.spice_written += 1
+            except _SavepointRecoveryError:
+                raise
             except Exception as exc:  # noqa: BLE001
                 stats.errors.append(f"{spice_file}: {exc}")
 
@@ -715,6 +795,7 @@ def main() -> int:
 
     conn = None
     conn_context = None
+    conn_exc: tuple[Any, Any, Any] = (None, None, None)
     fatal_error = False
     try:
         # A dry run only reads the store and opens no catalog connection: it
@@ -724,8 +805,9 @@ def main() -> int:
                 service.runtime.ensure_storage_dirs()
             else:
                 service.initialize()
-                conn_context = service.connection()
-                conn = conn_context.__enter__()
+                entered_context = service.connection()
+                conn = entered_context.__enter__()
+                conn_context = entered_context
                 if jobs > 1:
                     print("--jobs is ignored while indexing DB rows directly; use --no-index-db for parallel file import.", file=sys.stderr)
                     jobs = 1
@@ -778,12 +860,20 @@ def main() -> int:
                 conn.commit()
     except Exception as exc:  # noqa: BLE001
         fatal_error = True
-        if conn is not None:
-            conn.rollback()
+        conn_exc = (type(exc), exc, exc.__traceback__)
         stats.errors.append(str(exc))
+        if conn is not None:
+            try:
+                conn.rollback()
+            except Exception as rollback_exc:  # noqa: BLE001
+                stats.errors.append(f"Rollback failed after fatal error: {rollback_exc}")
     finally:
         if conn_context is not None:
-            conn_context.__exit__(None, None, None)
+            try:
+                conn_context.__exit__(*conn_exc)
+            except Exception as exit_exc:  # noqa: BLE001
+                fatal_error = True
+                stats.errors.append(f"Connection cleanup failed: {exit_exc}")
         service.close()
 
     report = asdict(stats)

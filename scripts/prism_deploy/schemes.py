@@ -164,7 +164,10 @@ DNS_PROVIDERS: dict[str, DnsProvider] = {
         "googleclouddns",
         "Google Cloud DNS",
         "github.com/caddy-dns/googleclouddns",
-        "dns googleclouddns {env.GCE_PROJECT}",
+        "dns googleclouddns {\n"
+        "\tgcp_project {env.GCE_PROJECT}\n"
+        "\tgcp_application_default {env.GOOGLE_APPLICATION_CREDENTIALS}\n"
+        "}",
         "GCE_PROJECT",
         "Google Cloud project ID",
         "The project that owns the managed zone.",
@@ -184,7 +187,13 @@ DNS_PROVIDERS: dict[str, DnsProvider] = {
         "azure",
         "Azure DNS",
         "github.com/caddy-dns/azure",
-        "dns azure {env.AZURE_CLIENT_SECRET}",
+        "dns azure {\n"
+        "\ttenant_id {env.AZURE_TENANT_ID}\n"
+        "\tclient_id {env.AZURE_CLIENT_ID}\n"
+        "\tclient_secret {env.AZURE_CLIENT_SECRET}\n"
+        "\tsubscription_id {env.AZURE_SUBSCRIPTION_ID}\n"
+        "\tresource_group_name {env.AZURE_RESOURCE_GROUP_NAME}\n"
+        "}",
         "AZURE_CLIENT_SECRET",
         "Azure client secret",
         "The secret for an app registration with DNS Zone Contributor on this zone.",

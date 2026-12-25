@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  buildProposalDrafts,
   groupProblems,
   groupProposals,
   rowProblems,
@@ -215,6 +216,21 @@ describe("groupProposals", () => {
     ];
     expect(groupProposals(rows, {}, true)[0].references).toEqual(["C149", "C150", "C151"]);
   });
+
+  it("sorts grouped references in natural case-insensitive order matching localeCompare", () => {
+    const unsorted = ["R10", "R2", "r2", "R02", "C100", "C9", "C10", "U1A", "U1B"];
+    const rows = [
+      proposal({
+        id: "p1",
+        reference: "R10",
+        metadata: { ...proposal().metadata, references: unsorted },
+      }),
+    ];
+    const expected = [...new Set(unsorted)].sort((a, b) =>
+      a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })
+    );
+    expect(groupProposals(rows, {}, true)[0].references).toEqual(expected);
+  });
 });
 
 describe("groupProblems", () => {
@@ -271,5 +287,67 @@ describe("custom required fields (D43)", () => {
 
     const cleared: RowEdits = { "proposal-1": { metadata: {}, extraFields: { approval_ref: " " }, footprintAssetId: "asset-9" } };
     expect(rowProblems(drafted, cleared, [customField()])).toEqual(["Approval Ref is required"]);
+  });
+});
+
+describe("buildProposalDrafts", () => {
+  it("preserves prior saved metadata overrides, extra fields, asset links, and selections on a new edit", () => {
+    const saved = proposal({
+      draft: {
+        metadata_overrides: {
+          manufacturer: "Texas Instruments",
+          description: "Op-amp",
+          extra_fields: { approval_ref: "QA-1" },
+        },
+        asset_links: { footprint: "asset-fp-1" },
+        asset_selections: { "3dmodel": ["sha-1"] },
+      },
+    });
+    const edits: RowEdits = {
+      "proposal-1": {
+        metadata: { datasheet: "https://ti.com/opamp.pdf" },
+      },
+    };
+
+    expect(buildProposalDrafts([saved], edits)).toEqual({
+      "proposal-1": {
+        metadata_overrides: {
+          manufacturer: "Texas Instruments",
+          description: "Op-amp",
+          datasheet: "https://ti.com/opamp.pdf",
+          extra_fields: { approval_ref: "QA-1" },
+        },
+        asset_links: { footprint: "asset-fp-1" },
+        asset_selections: { "3dmodel": ["sha-1"] },
+      },
+    });
+  });
+
+  it("allows clearing a saved footprint link while keeping saved metadata and other links", () => {
+    const saved = proposal({
+      draft: {
+        metadata_overrides: {
+          manufacturer: "Texas Instruments",
+          extra_fields: { approval_ref: "QA-1" },
+        },
+        asset_links: { footprint: "asset-fp-1", symbol: "asset-sym-1" },
+      },
+    });
+    const edits: RowEdits = {
+      "proposal-1": {
+        metadata: {},
+        footprintAssetId: "",
+      },
+    };
+
+    expect(buildProposalDrafts([saved], edits)).toEqual({
+      "proposal-1": {
+        metadata_overrides: {
+          manufacturer: "Texas Instruments",
+          extra_fields: { approval_ref: "QA-1" },
+        },
+        asset_links: { symbol: "asset-sym-1" },
+      },
+    });
   });
 });

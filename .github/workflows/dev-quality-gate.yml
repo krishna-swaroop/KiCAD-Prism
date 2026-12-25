@@ -7,6 +7,7 @@ on:
       - main
       - feature/release-studio
       - feature/system-builder
+      - feature/system-builder-v5
       - feature/native-design-bundle
       - feature/scripting-mcp
       - feature/supply
@@ -18,6 +19,7 @@ on:
       - dev
       - main
       - feature/release-studio
+      - feature/system-builder-v5
       - feature/native-design-bundle
       - feature/scripting-mcp
       - feature/supply

@@ -135,6 +135,10 @@ def merge_fields(
         raise ValueError(f"Project '{project_id}' not found")
     invalidate()
     path_config_service.clear_config_cache(str(_field(project, "path") or "") or None)
+    from app.services.design_query import board_summary, index as design_index
+
+    design_index.invalidate_project(project_id)
+    board_summary.invalidate_project(project_id)
     return merged
 
 
