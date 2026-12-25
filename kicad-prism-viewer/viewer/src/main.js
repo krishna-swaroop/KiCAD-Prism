@@ -68,7 +68,7 @@ import { compiledWasm, hostedPack, LowerPool, MAX_LOWER_WORKERS, storedPack, wor
 import { AnalyticRenderer } from "./analytic-renderer.js";
 import { analyticSceneManifest } from "./analytic-scene.js";
 import { analyticBoardLooks, appearanceView, applyAppearance, boardFinishColor, noAppearance } from "./board-appearance.js";
-import { analyticFeatureId, analyticOperationFeature, applyAnalyticOverlay, applyAnalyticStyle, applyAnalyticVectors, attachAnalyticPack, describeAnalyticHit, fieldAlongRay, netIdByName, operationSliceKey, reliefSlices, viaOperations } from "./analytic-board.js";
+import { analyticFeatureId, analyticOperationFeature, applyAnalyticOverlay, applyAnalyticStyle, applyAnalyticVectors, attachAnalyticPack, describeAnalyticHit, fieldAlongRay, netIdByName, netPartLookup, operationSliceKey, reliefSlices, viaOperations } from "./analytic-board.js";
 import { FieldRelief } from "./field-relief.js";
 import { meshPortMembers } from "./mesh-view.js";
 import { barrelsAtCopperFaces } from "./barrel-records.js";
@@ -3829,20 +3829,6 @@ async function netParts(b, nets) {
     for (const reference of await parts) references.add(reference);
   }));
   return references;
-}
-
-/** The parts with a pad on `net`: its pad operations' bindings, asked all at once; a failed one is skipped. */
-async function netPartLookup(analytic, net) {
-  const ids = analytic.netIds;
-  const asks = [];
-  for (let op = 0; op < ids.length; op += 1) {
-    if (ids[op] === net) asks.push(Promise.resolve().then(() => analytic.pack.binding(op)).catch(() => null));
-  }
-  const parts = new Set();
-  for (const binding of await Promise.all(asks)) {
-    if (binding?.refdes && binding.pad_number !== undefined && binding.pad_number !== "") parts.add(String(binding.refdes));
-  }
-  return parts;
 }
 const highlightPing = { key: "", at: -Infinity };
 
