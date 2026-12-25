@@ -43,13 +43,21 @@ class ArtifactFile(tuple):
 
     generator: str
     headers: dict[str, str]
+    archive_path: Path | None
 
     def __new__(
-        cls, path: Path, revision_key: str, generator: str, headers: dict[str, str] | None = None
+        cls,
+        path: Path,
+        revision_key: str,
+        generator: str,
+        headers: dict[str, str] | None = None,
+        *,
+        archive_path: Path | None = None,
     ) -> Self:
         result = super().__new__(cls, (path, revision_key))
         result.generator = generator
         result.headers = dict(headers or {})
+        result.archive_path = archive_path
         return result
 
 
@@ -57,11 +65,13 @@ def artifact(read: BundleRead) -> ArtifactFile:
     """The member's file in the verified unpacked cache, keyed by the design revision key."""
 
     opened = read.opened
+    archive_path = opened.archive.path if opened.archive is not None else None
     return ArtifactFile(
         read.extract([MEMBER]) / MEMBER,
         str(opened.revision_key),
         opened.generator_digest,
         read.response_headers(),
+        archive_path=archive_path,
     )
 
 

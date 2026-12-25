@@ -36,9 +36,11 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import subprocess
 import tempfile
 import threading
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterator, Mapping, Optional
@@ -139,13 +141,55 @@ def _repo_root_of(where: ProjectLocation | Path | str) -> Path:
     return where.repo_root if isinstance(where, ProjectLocation) else Path(where)
 
 
-def resolve_commit(where: ProjectLocation | Path | str, ref: str) -> str:
-    """The full commit id ``ref`` names, or ``RevisionNotFound``."""
+_FULL_SHA = re.compile(r"^[0-9a-fA-F]{40}$")
+_HEAD_CACHE_MAX = 256
+_VERIFIED_COMMITS_MAX = 2048
+_commit_cache_lock = threading.Lock()
+#: repo_key -> (git_stamp, resolved_head_sha)
+_head_commits: "OrderedDict[str, tuple[tuple[Any, ...], str]]" = OrderedDict()
+#: (repo_key, (st_dev, st_ino) of .git dir, sha_lower) -> None
+_verified_commits: "OrderedDict[tuple[str, tuple[int, int], str], None]" = OrderedDict()
 
-    if not ref or not isinstance(ref, str) or ref.startswith("-"):
-        raise RevisionNotFound(f"Commit not found: {ref}")
+
+def _repo_cache_key(repo_root: Path) -> str:
+    try:
+        return str(repo_root.resolve())
+    except OSError:
+        return str(repo_root)
+
+
+def _git_dir_id(repo_root: Path) -> tuple[int, int] | None:
+    from app.services.design_bundle import revision_key as rk
+
+    directory = rk._git_dir(repo_root)
+    if directory is None:
+        return None
+    try:
+        info = directory.stat()
+    except OSError:
+        return None
+    return (info.st_dev, info.st_ino)
+
+
+def _remember_verified(repo_key: str, git_id: tuple[int, int], sha: str) -> None:
+    key = (repo_key, git_id, sha)
+    _verified_commits[key] = None
+    _verified_commits.move_to_end(key)
+    while len(_verified_commits) > _VERIFIED_COMMITS_MAX:
+        _verified_commits.popitem(last=False)
+
+
+def clear_commit_cache() -> None:
+    """Drop cached ``HEAD`` and verified commit resolutions (tests and operators)."""
+
+    with _commit_cache_lock:
+        _head_commits.clear()
+        _verified_commits.clear()
+
+
+def _rev_parse_commit(repo_root: Path, ref: str) -> str:
     result = subprocess.run(
-        ["git", "-C", str(_repo_root_of(where)), "rev-parse", "--verify", f"{ref}^{{commit}}"],
+        ["git", "-C", str(repo_root), "rev-parse", "--verify", f"{ref}^{{commit}}"],
         capture_output=True,
         text=True,
         check=False,
@@ -153,6 +197,62 @@ def resolve_commit(where: ProjectLocation | Path | str, ref: str) -> str:
     if result.returncode != 0:
         raise RevisionNotFound(f"Commit not found: {ref}")
     return result.stdout.strip()
+
+
+def resolve_commit(where: ProjectLocation | Path | str, ref: str) -> str:
+    """The full commit id ``ref`` names, or ``RevisionNotFound``.
+
+    ``HEAD`` is cached while the repository's ``.git`` ref/``HEAD``/``packed-refs``
+    stat stamp (``design_bundle.revision_key._git_stamp``) is unchanged, and
+    already-verified 40-hex commit SHAs skip re-spawning ``git rev-parse``.
+    Unknown or non-commit SHAs and invalid repositories always fall through to
+    Git and raise ``RevisionNotFound`` identically.
+    """
+
+    if not ref or not isinstance(ref, str) or ref.startswith("-"):
+        raise RevisionNotFound(f"Commit not found: {ref}")
+    repo_root = _repo_root_of(where)
+    if ref == "HEAD":
+        from app.services.design_bundle import revision_key as rk
+
+        repo_key = _repo_cache_key(repo_root)
+        before = rk._git_stamp(repo_root)
+        if before is not None:
+            with _commit_cache_lock:
+                hit = _head_commits.get(repo_key)
+                if hit is not None and hit[0] == before:
+                    _head_commits.move_to_end(repo_key)
+                    return hit[1]
+        resolved = _rev_parse_commit(repo_root, "HEAD")
+        after = rk._git_stamp(repo_root)
+        git_id = _git_dir_id(repo_root)
+        with _commit_cache_lock:
+            if before is not None and before == after:
+                _head_commits[repo_key] = (before, resolved)
+                _head_commits.move_to_end(repo_key)
+                while len(_head_commits) > _HEAD_CACHE_MAX:
+                    _head_commits.popitem(last=False)
+            if git_id is not None and _FULL_SHA.match(resolved):
+                _remember_verified(repo_key, git_id, resolved.lower())
+        return resolved
+
+    if _FULL_SHA.match(ref):
+        normalized = ref.lower()
+        repo_key = _repo_cache_key(repo_root)
+        git_id = _git_dir_id(repo_root)
+        if git_id is not None:
+            cache_key = (repo_key, git_id, normalized)
+            with _commit_cache_lock:
+                if cache_key in _verified_commits:
+                    _verified_commits.move_to_end(cache_key)
+                    return normalized
+        resolved = _rev_parse_commit(repo_root, ref)
+        if git_id is not None and _FULL_SHA.match(resolved):
+            with _commit_cache_lock:
+                _remember_verified(repo_key, git_id, resolved.lower())
+        return resolved
+
+    return _rev_parse_commit(repo_root, ref)
 
 
 def remote_default_ref(repo_root: Path | str) -> str | None:
