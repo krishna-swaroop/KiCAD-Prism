@@ -3,6 +3,7 @@ import logging
 import hashlib
 import os
 from pathlib import Path, PurePosixPath
+import subprocess
 import threading
 from fastapi import HTTPException
 from git import Repo
@@ -344,23 +345,50 @@ def _count_tree_entries(commit, relative_path: str) -> int | None:
     return None
 
 
-def _commit_touches_path(repo: Repo, commit, relative_path: str) -> bool:
+def _merged_tags(repo: Repo, resolved_ref_sha: str) -> set[str]:
     try:
-        args = ["--no-commit-id", "--name-only", "-r", "-m"]
-        if not commit.parents:
-            args.append("--root")
-        output = repo.git.diff_tree(*args, commit.hexsha, "--", relative_path)
-        return bool(output.strip())
+        output = repo.git.for_each_ref(
+            f"--merged={resolved_ref_sha}",
+            "--format=%(refname:strip=2)",
+            "refs/tags",
+        )
     except GitCommandError:
-        return False
+        return set()
+    return {line for line in output.split("\n") if line}
 
 
-def _is_ancestor(repo: Repo, ancestor: str, descendant: str) -> bool:
-    try:
-        repo.git.merge_base("--is-ancestor", ancestor, descendant)
-        return True
-    except GitCommandError:
-        return False
+def _commits_touching_path(
+    repo: Repo,
+    commit_shas: list[str],
+    relative_path: str,
+    *,
+    include_root: bool = False,
+) -> set[str]:
+    if not commit_shas:
+        return set()
+    args = [
+        repo.git.GIT_PYTHON_GIT_EXECUTABLE,
+        "--git-dir",
+        str(repo.git_dir),
+        "diff-tree",
+        "--stdin",
+        "-r",
+        "-m",
+    ]
+    if include_root:
+        args.append("--root")
+    args.extend(["-s", "--format=%H", "--", relative_path])
+    result = subprocess.run(
+        args,
+        input="\n".join(commit_shas) + "\n",
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if result.returncode != 0:
+        return set()
+    return {line for line in result.stdout.split("\n") if line}
 
 
 def _get_releases(
@@ -397,12 +425,25 @@ def _get_releases(
     releases = list(cached) if isinstance(cached, list) else []
     try:
         if not isinstance(cached, list):
-            for tag in repo.tags:
-                commit = tag.commit
-                if ref and not _is_ancestor(repo, commit.hexsha, resolved_ref_sha):
-                    continue
-                if relative_path and not _commit_touches_path(repo, commit, relative_path):
-                    continue
+            repo_tags = list(repo.tags)
+            if repo_tags:
+                reachable = _merged_tags(repo, resolved_ref_sha) if ref else None
+                tags = [
+                    (tag, tag.commit)
+                    for tag in repo_tags
+                    if reachable is None or tag.name in reachable
+                ]
+                if relative_path and tags:
+                    non_root_shas = list(dict.fromkeys(commit.hexsha for _, commit in tags if commit.parents))
+                    root_shas = list(dict.fromkeys(commit.hexsha for _, commit in tags if not commit.parents))
+                    touched = _commits_touching_path(repo, non_root_shas, relative_path, include_root=False)
+                    if root_shas:
+                        touched |= _commits_touching_path(repo, root_shas, relative_path, include_root=True)
+                    tags = [(tag, commit) for tag, commit in tags if commit.hexsha in touched]
+            else:
+                tags = []
+
+            for tag, commit in tags:
                 release = {
                     "tag": tag.name,
                     "commit_hash": commit.hexsha[:7],
