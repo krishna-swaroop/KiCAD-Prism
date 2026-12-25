@@ -68,8 +68,7 @@ fn board_facts_intersect_caller_and_plot_parse_limits() {
         &BoardNetClassAssignments::default(),
         &BoardTextVariables::default(),
     )
-    .err()
-    .expect("caller PCB limit must remain authoritative");
+    .expect_err("caller PCB limit must remain authoritative");
     assert!(
         error.to_string().to_ascii_lowercase().contains("limit"),
         "{error}"
