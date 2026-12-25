@@ -10,7 +10,6 @@ Board artwork is composited separately; KiCad remains the renderer of copper.
 from __future__ import annotations
 
 import io
-import logging
 import math
 import re
 from dataclasses import dataclass
@@ -21,7 +20,6 @@ from fontTools.ttLib import TTFont
 from app.release_studio.documents.fonts import (
     FontAsset,
     StrokeTextBatch,
-    fallback_glyph,
     is_newstroke,
     newstroke_width,
     ttfont,
@@ -41,7 +39,6 @@ from app.release_studio.documents.layout import (
 )
 
 MM_TO_PT = 72.0 / 25.4
-logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,51 +165,40 @@ def _rgb(colour: str) -> tuple[float, float, float]:
     return tuple(int(value[i:i + 2], 16) / 255.0 for i in (0, 2, 4))  # type: ignore[return-value]
 
 
-def _glyph_hex(value: str, asset: FontAsset) -> tuple[str, dict[int, int], set[int]]:
-    """Encode text as glyph IDs, substituting unsupported codepoints safely.
-
-    Returns ``(hex_string, used_cid_to_unicode, missing_codepoints)``.
-    Unsupported characters are rendered using the face's replacement glyph
-    (``U+FFFD``, ASCII ``?``, or ``.notdef``) so an unexpected Unicode character
-    in a BOM cell or board field never drops the entire PDF document.
-    """
+def _glyph_hex(value: str, asset: FontAsset) -> tuple[str, dict[int, int]]:
+    """Encode text as glyph IDs and return the used CID→Unicode mapping."""
 
     font = ttfont(asset)
     cmap = font.getBestCmap() or {}
     glyph_ids = font.getReverseGlyphMap()
-    fallback_name, fallback_cp = fallback_glyph(font)
-    fallback_gid = glyph_ids[fallback_name]
     encoded = bytearray()
     used: dict[int, int] = {}
-    missing: set[int] = set()
+    missing: list[str] = []
     for char in value:
-        codepoint = ord(char)
-        glyph_name = cmap.get(codepoint)
+        glyph_name = cmap.get(ord(char))
         if glyph_name is None:
-            missing.add(codepoint)
-            glyph_id = fallback_gid
-            mapped_cp = fallback_cp
-        else:
-            glyph_id = glyph_ids[glyph_name]
-            mapped_cp = codepoint
+            missing.append(f"U+{ord(char):04X}")
+            continue
+        glyph_id = glyph_ids[glyph_name]
         if glyph_id > 0xFFFF:
             raise ValueError(f"glyph id {glyph_id} does not fit Identity-H")
         encoded += glyph_id.to_bytes(2, "big")
-        used.setdefault(glyph_id, mapped_cp)
-    return encoded.hex().upper(), used, missing
+        used.setdefault(glyph_id, ord(char))
+    if missing:
+        raise ValueError(
+            f"{asset.filename} cannot render " + ", ".join(sorted(set(missing)))
+        )
+    return encoded.hex().upper(), used
 
 
-def render_pdf(sheet: Sheet, *, warnings: list[str] | None = None) -> bytes:
+def render_pdf(sheet: Sheet) -> bytes:
     """Serialize *sheet* to a standalone one-page PDF."""
 
-    return render_pdf_pages([sheet], warnings=warnings)
+    return render_pdf_pages([sheet])
 
 
 def render_pdf_pages(
-    sheets: Sequence[Sheet],
-    *,
-    stroke_text: StrokeTextBatch | None = None,
-    warnings: list[str] | None = None,
+    sheets: Sequence[Sheet], *, stroke_text: StrokeTextBatch | None = None
 ) -> bytes:
     """Serialize *sheets* into one PDF, a page each.
 
@@ -241,27 +227,17 @@ def render_pdf_pages(
 
     plans = _font_plans(typography)
     used_glyphs: dict[str, dict[int, int]] = {plan.resource: {} for plan in plans}
-    missing_by_font: dict[str, set[int]] = {}
     pages: list[tuple[bytes, float, float, list[Image]]] = []
     use_search_font = False
     for sheet in sheets:
         page_images: list[Image] = []
         content, page_search_font = _page_content(
-            sheet, plans, used_glyphs, page_images, stroke_text, missing_by_font
+            sheet, plans, used_glyphs, page_images, stroke_text
         )
         use_search_font = use_search_font or page_search_font
         pages.append(
             (content, sheet.width * MM_TO_PT, sheet.height * MM_TO_PT, page_images)
         )
-
-    for filename, codepoints in sorted(missing_by_font.items()):
-        if not codepoints:
-            continue
-        rendered = ", ".join(f"U+{cp:04X}" for cp in sorted(codepoints))
-        message = f"{filename} substituted unsupported glyph(s) with placeholder: {rendered}"
-        logger.warning("Release Studio PDF: %s", message)
-        if warnings is not None:
-            warnings.append(message)
 
     return _assemble(pages, plans, used_glyphs, use_search_font=use_search_font)
 
@@ -297,7 +273,6 @@ def _page_content(
     used_glyphs: dict[str, dict[int, int]],
     images: list[Image] | None = None,
     stroke_text: StrokeTextBatch | None = None,
-    missing_by_font: dict[str, set[int]] | None = None,
 ) -> tuple[bytes, bool]:
     """Build one page's content stream, recording the glyphs it sets.
 
@@ -432,10 +407,8 @@ def _page_content(
 
             resource = _resource_for(element)
             plan = plan_by_resource[resource]
-            glyph_hex, mapping, missing = _glyph_hex(element.value, plan.asset)
+            glyph_hex, mapping = _glyph_hex(element.value, plan.asset)
             used_glyphs[resource].update(mapping)
-            if missing and missing_by_font is not None:
-                missing_by_font.setdefault(plan.asset.filename, set()).update(missing)
             width = text_width(
                 element.value,
                 element.size,

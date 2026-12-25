@@ -153,8 +153,15 @@ export async function attachAnalyticPack({
   const written = cacheIdentity && toWrite.size ? writeLowered(cache.store, cacheIdentity, toWrite) : Promise.resolve();
   const lowerMs = performance.now() - started;
   lap("lower");
+  const releaseOnDispose = (analytic = null) => {
+    analytic?.destroy();
+    if (local && local !== pack) local.free();
+    if (!openPack) pack.free();
+    return null;
+  };
   // Compiled off the frame since boot (main.js); a no-op once they are cached.
   await AnalyticRenderer.prewarm(renderer);
+  if (renderer.disposed) return releaseOnDispose();
   const analytic = new AnalyticRenderer(renderer);
   analytic.setSlices(slices);
   lap("slices");
@@ -164,6 +171,7 @@ export async function attachAnalyticPack({
   // The board clip, from the same outline (V2a; analytic-clip.js).
   const clipMask = rasterizeBoardClip(outline);
   const barrels = await pack.barrels();
+  if (renderer.disposed) return releaseOnDispose(analytic);
   analytic.setBarrels(planBarrels(pack.header, barrels, slices, outline));
   analytic.holeCentres = holeCentres(barrels.floats, BARREL_FLOATS);
   analytic.setBoardClipMask(clipMask);
@@ -177,6 +185,7 @@ export async function attachAnalyticPack({
   // Net glow and isolation read each operation's viewer net.
   // Per pack, not per slice: a later phase passes the first one's.
   const netIndices = knownNetIds ? null : await pack.netIndices?.();
+  if (renderer.disposed) return releaseOnDispose(analytic);
   const netIds = knownNetIds || operationNetIds(netIndices ? { header: pack.header, netIndices: () => netIndices } : pack, nets);
   analytic.setOperationNets(netIds);
   lap("nets");

@@ -238,7 +238,10 @@ export class PrismSemanticViewerElement extends HTMLElement {
       const entry = entries[entries.length - 1];
       if (!entry) return;
       this.intersecting = entry.isIntersecting;
-      if (entry.isIntersecting) this.queueReload();
+      if (entry.isIntersecting) {
+        this.queueReload();
+        this.mounted?.attachedPort?.wake?.();
+      }
     });
     this.visibilityObserver.observe(this);
   }
@@ -267,7 +270,10 @@ export class PrismSemanticViewerElement extends HTMLElement {
     // IntersectionObserver; it stays a trigger everywhere. A scene it no longer
     // owns must be rebuilt when it comes back (queueReload checks).
     if (name === "active") {
-      if (newValue === "true") this.queueReload();
+      if (newValue === "true") {
+        this.queueReload();
+        this.mounted?.attachedPort?.wake?.();
+      }
       return;
     }
     this.queueReload();

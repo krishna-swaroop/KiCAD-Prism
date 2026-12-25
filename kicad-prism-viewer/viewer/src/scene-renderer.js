@@ -139,6 +139,7 @@ export class SceneRenderer {
    * there, when given, is that board's exploded-stackup offsets.
    */
   render(panel, optionsFor, { interactive = false } = {}) {
+    if (this.disposed || this.host.disposed) return;
     const host = this.host;
     host.resize();
     const live = this.renderers.filter((renderer) => renderer.occurrenceCount > 0);
@@ -204,12 +205,15 @@ export class SceneRenderer {
   }
 
   async performPick(panel, x, y, optionsFor) {
+    const empty = () => ({ occurrenceIndex: -1, occurrenceKey: null, featureId: 0, kind: "empty", renderer: null, standIn: false });
     const host = this.host;
+    if (this.disposed || host.disposed) return empty();
     host.resize();
     const pixelX = Math.max(0, Math.min(this.canvas.width - 1, Math.floor(x)));
     const pixelY = Math.max(0, Math.min(this.canvas.height - 1, Math.floor(y)));
     for (const renderer of this.renderers) {
-      if (renderer.occurrenceCount === 0) continue;
+      if (this.disposed || host.disposed) return empty();
+      if (renderer.disposed || renderer.occurrenceCount === 0) continue;
       const options = optionsFor(renderer);
       writeLayerOffsets(renderer, options);
       if (renderer.analytic) renderer.analytic.viewport = clampedViewport(panel.viewport, this.canvas);
@@ -222,6 +226,8 @@ export class SceneRenderer {
       renderer.encodePick(pass, panel, options);
       pass.end();
       const hit = await host.readPick(encoder, pixelX, pixelY, renderer);
+      if (this.disposed || host.disposed) return empty();
+      if (renderer.disposed) continue;
       if (hit.kind === "analytic" || hit.occurrenceIndex >= 0) {
         // The read names a scene-wide occurrence; this asset's keys are local.
         const local = hit.occurrenceIndex - renderer.occurrenceBase;
@@ -233,7 +239,7 @@ export class SceneRenderer {
         };
       }
     }
-    return { occurrenceIndex: -1, occurrenceKey: null, featureId: 0, kind: "empty", renderer: null, standIn: false };
+    return empty();
   }
 
   gpuMemoryBytes() {
@@ -276,12 +282,16 @@ export class SceneRenderer {
 
   /** Release everything, the device included: a closed tab frees its GPU memory at once, not at GC. */
   dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
     this.tubes?.dispose();
     this.tubes = null;
     for (const id of [...this.assets.keys()]) this.removeAsset(id);
     this.host.dispose();
-    this.host.context?.unconfigure?.();
-    this.device.destroy?.();
+    if (!this.host.disposed) {
+      this.host.context?.unconfigure?.();
+      this.device.destroy?.();
+    }
   }
 }
 

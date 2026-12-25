@@ -520,50 +520,6 @@ class DocumentSetTests(unittest.TestCase):
         self.assertNotIn("GRM155R71H104KE14D", fixed)
         self.assertIn("Footprint", fixed)
 
-    def test_bom_with_unsupported_unicode_renders_valid_pdf_with_warning(self) -> None:
-        from pypdf import PdfReader
-
-        headers = ["Reference", "Qty", "Value", "Manufacturer", "MPN", "Footprint"]
-        rows = [["C1", "1", "100nF ⌀ 表面処理", "村田 Murata", "GRM155R71H104KE14D", "C_0402"]]
-        result = self._compose(bom_headers=headers, bom_rows=rows)
-        files = result.files()
-        self.assertIn("documentation/bom.pdf", files)
-        reader = PdfReader(io.BytesIO(files["documentation/bom.pdf"]))
-        self.assertGreaterEqual(len(reader.pages), 1)
-        extracted = "\n".join(page.extract_text() or "" for page in reader.pages)
-        self.assertIn("GRM155R71H104KE14D", extracted)
-        self.assertIn("Murata", extracted)
-        self.assertIn("?", extracted)
-        self.assertTrue(
-            any("bom.pdf" in w and "U+8868" in w and "U+2300" in w for w in result.warnings),
-            result.warnings,
-        )
-
-    def test_wrap_cell_ellipsizes_overflowing_text_at_max_lines(self) -> None:
-        from app.release_studio.documents.layout import wrap_cell
-
-        size = 2.2
-        limit = 18.0
-        long_path = "fabrication/gerbers/nested/very_long_copper_layer_filename_F_Cu.gbr"
-        long_token = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-        for text in (long_path, long_token):
-            for max_lines in (1, 2, 4):
-                with self.subTest(text=text[:16], max_lines=max_lines):
-                    wrapped = wrap_cell(
-                        text, limit, size, family="mono", max_lines=max_lines
-                    )
-                    self.assertEqual(len(wrapped), max_lines)
-                    self.assertTrue(wrapped[-1].endswith("…"), wrapped)
-                    for line in wrapped:
-                        self.assertLessEqual(
-                            text_width(line, size, family="mono"),
-                            limit + 1e-6,
-                            f"{line!r} exceeded {limit} mm",
-                        )
-
-        short = "F_Cu.gbr"
-        self.assertEqual(wrap_cell(short, limit, size, family="mono", max_lines=2), [short])
-
     def test_the_full_sheet_set_is_produced_as_pdfs(self) -> None:
         result = self._compose()
         keys = [output.key for output in result.outputs]

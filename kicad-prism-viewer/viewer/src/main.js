@@ -40,6 +40,7 @@ import {
 import { escapeHtml } from "./escape-html.js";
 import { findNetByName } from "./net-emphasis.js";
 import { hasCommandModifier, isTypingTarget } from "./key-target.js";
+import { createViewerFrameLoop } from "./viewer-frame-loop.js";
 import { decodeComponentGlbBytes, terminateGltfDecodeWorker } from "./gltf-decode-client.js";
 import { loadGltf } from "./gltf-loader.js";
 import { modelSource } from "./model-source.js";
@@ -384,7 +385,6 @@ let panel;
 let compareOffsets = new Map();
 let lastFrame = performance.now();
 let activeViewerToken = 0;
-let animationFrameId = 0;
 let selectionChangeCallback = null;
 let viewStateChangeCallback = null;
 let contextMenuCallback = null;
@@ -394,6 +394,21 @@ let suppressSelectionChange = false;
 let emittedSelection = null;
 let viewerIsActive = () => true;
 let legacyWorkspacesEnabled = true;
+
+const frameLoop = createViewerFrameLoop({
+  isCurrent: (token) => token === activeViewerToken,
+  isActive: () => viewerIsActive(),
+  onFrame: (now, token) => frame(now, token),
+  invalidate(now) {
+    board.renderer?.invalidate?.();
+    lastRender.key = "";
+    if (system) {
+      for (const b of systemBoards()) b.renderer?.invalidate?.();
+      lastSystemRender.key = "";
+    }
+    lastFrame = now;
+  },
+});
 
 function buildNetDetails(topo) {
   const components = new Map((topo.components || []).map(c => [c.uid, c]));
@@ -448,10 +463,7 @@ function resetObject(target, source) {
 }
 
 function disposeRuntimeResources() {
-  if (animationFrameId) {
-    cancelAnimationFrame(animationFrameId);
-    animationFrameId = 0;
-  }
+  frameLoop.cancel();
   window.removeEventListener("keydown", handleKey);
   if (system) {
     for (const b of system.boards.values()) {
@@ -464,6 +476,8 @@ function disposeRuntimeResources() {
     board.renderer = null;
   }
   releaseAnalytic();
+  releaseInsets();
+  Object.assign(lastSystemRender, { scene: null, key: "", at: 0, movedAt: 0, interactive: false });
   terminateGltfDecodeWorker();
   board.renderer?.dispose?.();
   board.renderer = null;
@@ -510,11 +524,7 @@ function disposeViewerSession(token) {
 }
 
 function scheduleFrame(token) {
-  if (token !== activeViewerToken || animationFrameId) return;
-  animationFrameId = requestAnimationFrame((now) => {
-    animationFrameId = 0;
-    frame(now, token);
-  });
+  frameLoop.schedule(token);
 }
 
 function viewerSessionActive(token) {
@@ -617,9 +627,9 @@ export async function mountStandaloneViewer(options = {}) {
         features: board.scene.manifest?.objectFeatures,
         boardZOffsetMm: board.scene.manifest?.boardZOffsetMm,
       });
-      if (generation !== board.analyticGeneration || !board.renderer) {
-        attached.analytic.destroy();
-        attached.pack.free();
+      if (!attached || generation !== board.analyticGeneration || !viewerSessionActive(token) || !board.renderer) {
+        attached?.analytic?.destroy?.();
+        attached?.pack?.free?.();
         return null;
       }
       const attachStarted = performance.now();
@@ -729,7 +739,6 @@ export async function mountStandaloneViewer(options = {}) {
       return board.renderer?.device.queue.onSubmittedWorkDone() ?? Promise.resolve();
     },
     dispose() {
-      releaseInsets();
       disposeViewerSession(token);
     },
   };
@@ -899,16 +908,16 @@ async function loadAnalyticBoard(token, b, performanceTimings) {
   // The host worker stays for the pack; the rest of the pool goes once its
   // cache writes have settled, written or not.
   const pool = source.pool;
-  if (pool && full.pack.hosted) {
+  if (pool && full?.pack?.hosted) {
     const release = () => pool.release();
     void full.cacheWrites.then(release, release);
   } else pool?.close();
   source.pool = null;
   // Attached: the pack is the board's now, and the fetched bytes are not needed.
   if (b.analyticSource === source) b.analyticSource = null;
-  if (generation !== b.analyticGeneration || !viewerSessionActive(token) || !b.renderer) {
-    full.analytic.destroy();
-    full.pack.free();
+  if (!full || generation !== b.analyticGeneration || !viewerSessionActive(token) || !b.renderer) {
+    full?.analytic?.destroy?.();
+    (full?.pack || source.pack)?.free?.();
     return null;
   }
   b.renderer.setAnalytic(full.analytic);
@@ -1453,11 +1462,15 @@ function unfocusBoard() {
 // ----- frame ------------------------------------------------------------------
 
 function frameSystem(now, token) {
+  if (!camera) return;
+  if (frameLoop.shouldPause(lastSystemRender.scene === system.scene && lastSystemRender.at > 0)) {
+    lastFrame = now;
+    return;
+  }
   const frameStarted = performance.now();
   const frameInterval = Math.max(0, now - lastFrame);
-  const dt = Math.min(0.05, (now - lastFrame) / 1000);
+  const dt = Math.min(0.05, Math.max(0, (now - lastFrame) / 1000));
   lastFrame = now;
-  if (!camera) return;
   camera.update(dt);
   system.scene.resize();
   panel = {
@@ -2731,6 +2744,10 @@ function sharedPortMembers(token) {
     isCurrent() {
       return viewerSessionActive(token);
     },
+    /** Resume the animation loop and repaint after becoming active again. */
+    wake() {
+      return frameLoop.wake(token);
+    },
     nets: () => board.scene.nets,
     quietly(apply) {
       suppressSelectionChange = true;
@@ -2783,6 +2800,7 @@ function sharedPortMembers(token) {
 }
 
 function releaseInsets() {
+  insetGpu.context?.unconfigure?.();
   insetGpu.depth?.destroy();
   Object.assign(insetGpu, { canvas: null, context: null, depth: null, depthView: null, width: 0, height: 0 });
   insetViews.clear();
@@ -3670,12 +3688,11 @@ function frame(now, token = activeViewerToken) {
     return;
   }
   if (token !== activeViewerToken || !board.renderer || !camera) return;
-  // Pause WebGPU rendering while the 3D tab is hidden (after the initial frame
-  // has populated lastFrameInputs for any inset views) so hidden tabs consume
-  // zero GPU and negligible CPU.
-  if (!viewerIsActive() && lastFrameInputs) {
+  // Pause WebGPU rendering and stop scheduling rAF while the 3D tab is hidden
+  // (after the initial frame has populated lastFrameInputs for any inset views)
+  // so hidden tabs consume zero GPU and zero idle CPU.
+  if (frameLoop.shouldPause(lastFrameInputs)) {
     lastFrame = now;
-    scheduleFrame(token);
     return;
   }
   const frameStarted = performance.now();
@@ -3693,7 +3710,7 @@ function frame(now, token = activeViewerToken) {
     scheduleFrame(token);
     return;
   }
-  const dt = Math.min(0.05, (now - lastFrame) / 1000);
+  const dt = Math.min(0.05, Math.max(0, (now - lastFrame) / 1000));
   lastFrame = now;
   camera.update(dt);
   board.renderer.resize();
