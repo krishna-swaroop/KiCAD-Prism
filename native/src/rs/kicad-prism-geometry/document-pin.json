@@ -1,9 +1,9 @@
 {
-  "version": "0.1.0",
+  "version": "0.1.1",
   "content": {
     "contract": "978cbf5300235b593365d43b337f662c850cd245414efddf2df92e43d53f5b66",
     "boards": {
-      "fixtures/release-studio/cynthion/cynthion.kicad_pcb": "79e8068f12fe1926d3b6f5d8210e2c9c852021eb2ed8630640517dd8e9457313",
+      "fixtures/release-studio/cynthion/cynthion.kicad_pcb": "59d14d1b0f3f550dfe7d25b59f2fbcaa087278430d6e32f35fb484af4f5a11b7",
       "fixtures/release-studio/usb-pd/USB-PD-Trigger-Board.kicad_pcb": "34201fb6826ac957acdea1785e3514f7552bdced6cee2c9d4f649acc3e84a1c9",
       "native/src/rs/kicad-prism-geometry/tests/boards/kicad8.kicad_pcb": "11a9a7502e250c172be92810327b9e03fae6024fdc58e384edb6faeafddbc328",
       "native/src/rs/kicad-prism-geometry/tests/boards/kicad10.kicad_pcb": "7cfff36931fad8832418476e57e5937c2b62b0aef4f08e1016b018ba66d2a473"
