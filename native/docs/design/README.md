@@ -40,9 +40,8 @@ Current design notes:
   net-class enrichment, and bounded KiCad version-E S-expression output.
 - `rust-kicad-version-compatibility.html` - exact stable-release format and
   operation evidence matrix policy plus opt-in nightly observation rules.
-- `rust-font-text-contracts.html` - TypeSpec-owned out-of-band font bundles,
-  deterministic selection, and independently attributable shaping and outline
-  oracle records.
+- `rust-font-text-contracts.html` - TypeSpec-owned, independently attributable shaping
+  and outline oracle records.
 - `rust-native-text-shaping.html` - accepted native HarfRust shaping parity,
   fixed records, resource policy, and explicit version-bound flag evidence.
 - `rust-native-font-outlines.html` - accepted bounded native TTF/gvar/CFF
