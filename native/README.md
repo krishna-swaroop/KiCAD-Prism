@@ -36,9 +36,8 @@ CLI under `packages/kicad_cruncher/`. The CLI depends on Monkey; Monkey never
 depends on the CLI.
 
 The Rust port has closed its Plotter-IR boundary and its bounded Windows x64
-native Cruncher delivery milestone. See
-the [native Cruncher delivery audit](docs/design/rust-phase6-native-cruncher-audit.html).
-The accepted [native base SVG slice](docs/design/rust-native-svg-phase6-slice.html)
+native Cruncher delivery milestone. The accepted
+[native base SVG slice](docs/design/rust-native-svg-phase6-slice.html)
 is followed by the accepted
 [Windows no-fallback PCB physical provider](docs/design/rust-native-physical-provider-phase6-slice.html),
 which retains Cruncher-owned enrichment and composition while replacing its
@@ -49,9 +48,7 @@ Python Design JSON, netlist JSON, presentation, and orchestration. The
 [accepted native-backed CLI compatibility slice](docs/design/rust-native-full-cli-phase6-slice.html)
 governs the installed entry points, primary design aliases, artifact tree,
 logs, exits, and no-fallback failures without claiming a separate all-Rust
-Cruncher executable. The accepted
-[Windows x64 release exit](docs/design/rust-phase6-exit.html) binds one tested
-candidate set to CI and release publication. That milestone remains the
+Cruncher executable. That milestone remains the
 historical native-provider boundary: Linux and macOS retained the established
 Python provider path, and Python still owned Cruncher orchestration and
 presentation.
