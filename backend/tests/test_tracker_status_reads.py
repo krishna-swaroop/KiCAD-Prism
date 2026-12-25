@@ -20,7 +20,7 @@ from tracker_fault_harness import (
 )
 
 
-@requires_scratch_postgres
+@requires_scratch_postgres("tracker status reads")
 class TrackerStatusReadTests(unittest.TestCase):
     def setUp(self) -> None:
         self.scratch = tracker_schema(self, "trk_reads")
@@ -36,7 +36,7 @@ class TrackerStatusReadTests(unittest.TestCase):
             conn, project_id, comments_schema=self.scratch.name, workspace_schema=self.scratch.name,
         )))
         app = FastAPI()
-        app.include_router(api.router, prefix="/api/projects")
+        app.include_router(api.router)
         app.dependency_overrides[require_viewer] = lambda: AuthenticatedUser(
             email="v@example.com", name="V", role="viewer"
         )

@@ -43,7 +43,7 @@ class MonorepoRouteTests(unittest.TestCase):
         def projects(role=None):
             return VISIBLE + ([] if role else HIDDEN)
 
-        workspace = mock.Mock()
+        workspace = self.workspace = mock.Mock()
         workspace.get_all_projects.side_effect = projects
         workspace.get_repositories.return_value = REPOS
         workspace._abs_clone_path.side_effect = lambda path: str(base / path)
@@ -86,9 +86,46 @@ class MonorepoRouteTests(unittest.TestCase):
                 self.assertEqual((response.status_code, response.json()["detail"]), (404, "Path not found"))
 
     def test_a_path_cannot_leave_the_repository(self) -> None:
-        for path in ("..", "../outside", "/etc", "escape", "../boards-other"):
+        for path in ("..", "../outside", "/etc", "escape", "psu/../../outside", "\0"):
             with self.subTest(path=path):
-                self.assertEqual(self.get("/boards/structure", subpath=path).status_code, 400)
+                self.assertEqual(self.get("/boards/structure", subpath=path).status_code, 404)
+
+    def test_another_spelling_of_a_hidden_folder_looks_missing(self) -> None:
+        # A case-insensitive disk opens these.
+        for path in ("Classified", "CLASSIFIED/RADAR"):
+            with self.subTest(path=path):
+                self.assertEqual(self.get("/boards/structure", subpath=path).status_code, 404)
+
+    def use(self, visible: list[dict], hidden: list[dict], *folders: str) -> None:
+        for folder in folders:
+            (self.root / folder).mkdir(parents=True, exist_ok=True)
+        self.workspace.get_all_projects.side_effect = lambda role=None: visible + ([] if role else hidden)
+
+    def test_the_nearest_project_decides_for_a_folder_inside_it(self) -> None:
+        self.use([_project("in", "r1", "a/b")], [_project("out", "r1", "a")], "a/b/gerbers", "a/secret-fab")
+        self.assertEqual([f["name"] for f in self.structure("a")["folders"]], ["b"])
+        self.assertEqual([f["name"] for f in self.structure("a/b")["folders"]], ["gerbers"])
+        self.structure("a/b/gerbers")
+        self.assertEqual(self.get("/boards/structure", subpath="a/secret-fab").status_code, 404)
+
+    def test_a_hidden_project_at_the_root_conceals_its_own_folders(self) -> None:
+        self.use([_project("psu", "r1", "psu")], [_project("root", "r1", ".")])
+        body = self.structure()
+        self.assertEqual([f["name"] for f in body["folders"]], ["psu"])
+        self.assertEqual([p["id"] for p in body["projects"]], ["psu"])
+
+    def test_every_visible_project_is_counted_and_listed(self) -> None:
+        self.use(
+            [_project("one", "r1", "a"), _project("two", "r1", "a"), _project("root", "r1", ".")],
+            [_project("three", "r1", "a")], "a/fab",
+        )
+        self.assertEqual(self.get().json()[0]["project_count"], 3)
+        self.assertEqual([p["id"] for p in self.structure()["projects"]], ["one", "two", "root"])
+        self.structure("a/fab")
+
+    def test_a_server_folder_is_not_given_as_the_address(self) -> None:
+        self.workspace.get_repositories.return_value = [{**REPOS[0], "url": "/srv/repos/boards"}]
+        self.assertIsNone(self.get().json()[0]["repo_url"])
 
     def test_a_hidden_repository_and_a_path_as_a_name_look_missing(self) -> None:
         for name in ("secret-repo", "outside", "..", "%2e%2e", "..%2foutside"):
