@@ -33,7 +33,8 @@ ACTION_CREATE = "create"
 ACTION_RESTORE = "restore"
 ACTION_UPDATE = "update"
 
-MAX_FILE_NAME = 200
+# File systems limit a name to 255 bytes; the suffixes need some of them.
+MAX_NAME_BYTES = 200
 
 
 @dataclass(frozen=True)
@@ -232,7 +233,7 @@ class CatalogMetadataBatchCreation:
     def _stored_path(self, runtime: CatalogRuntime, asset_type: str, value: str) -> Path | None:
         """The library file on disk. Only an exact name will do: registering the file records the name given here."""
         library, name = _reference(value)
-        if len(name) > MAX_FILE_NAME or sanitize_name(library, "") != library or sanitize_name(name, "") != name:
+        if any(len(part.encode()) > MAX_NAME_BYTES or sanitize_name(part, "") != part for part in (library, name)):
             return None
         if asset_type == "symbol":
             return self._asset_files.symbol_destination(runtime, library, name)

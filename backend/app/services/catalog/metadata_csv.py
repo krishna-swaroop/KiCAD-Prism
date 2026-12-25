@@ -109,7 +109,9 @@ class _MetadataCsvColumns:
         if key in self._fields:
             return key
         proposed_key = re.sub(r"[^a-z0-9_]+", "_", key.casefold()).strip("_")
-        if proposed_key:
+        if proposed_key in _BUILTIN_KEYS:
+            raise ValueError(f"Column {header} is a standard field: name it {proposed_key}")
+        if proposed_key and proposed_key not in self._fields:
             self.proposed.append({
                 "key": proposed_key, "label": key, "description": "Imported from CSV",
                 "type": "text", "enum_values": [],

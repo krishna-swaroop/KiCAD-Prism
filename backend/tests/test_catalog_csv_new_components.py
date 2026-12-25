@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 import csv
 import io
 from pathlib import Path
@@ -9,6 +10,7 @@ import uuid
 
 import pytest
 
+from app.services.catalog.locking import PostgresCatalogLocks
 from app.services.catalog.metadata_csv import CatalogMetadataCsv
 from app.services.catalog_job_service import CatalogJobService
 from app.services.component_catalog_service_postgres import ComponentCatalogPostgresService
@@ -85,6 +87,14 @@ def test_a_header_without_latin_letters_only_matches_its_own_field() -> None:
     own = [*FIELDS, {"key": "f_1", "label": "\u6e29\u5ea6", "type": "text"}, {"key": "pct", "label": "%", "type": "text"}]
     parsed = CatalogMetadataCsv.parse_preview("MPN,\u6e29\u5ea6,\u5907\u6ce8,,\nA,85,note,,\n", own)
     assert parsed.parsed_rows[0].patch == {"mpn": "A", "f_1": "85"}
+
+
+def test_a_column_that_would_become_an_existing_key_is_not_proposed() -> None:
+    own = [*FIELDS, {"key": "aec_q", "label": "AEC Q", "type": "text", "archived": True}]
+    parsed = CatalogMetadataCsv.parse_preview("AEC Q\nyes\n", own)
+    assert (parsed.parsed_rows[0].patch, parsed.proposed_fields) == ({"aec_q": "yes"}, [])
+    with pytest.raises(ValueError, match="custom:SAP Code is a standard field: name it sap_code"):
+        CatalogMetadataCsv.parse_preview("custom:SAP Code\nX\n", FIELDS)
 
 
 def test_a_label_two_fields_share_is_refused() -> None:
@@ -201,7 +211,7 @@ class TestCsvCreatesComponents:
         assert item["validation_status"] == "invalid"
         assert f"Footprint: link {library}:R_0805 on the component" in item["error_message"]
 
-    @pytest.mark.parametrize("name", ["Lib/:R", "../Lib:R", "Lib:/R", "Lib:../R", "Lib", "Lib:" + "R" * 300])
+    @pytest.mark.parametrize("name", ["Lib/:R", "../Lib:R", "Lib:/R", "Lib:../R", "Lib", "Lib:" + "R" * 300, "Lib" + "L" * 300 + ":R", "Lib:" + "\u6e29" * 100])
     def test_only_the_exact_name_of_a_stored_file_is_accepted(self, name: str) -> None:
         self._store("symbol", f"Lib{self.token}", "R")
         (item,) = self._stage(_row(f"NAME-{self.token}", Symbol=name.replace("Lib", f"Lib{self.token}", 1)))["items"]
@@ -219,6 +229,22 @@ class TestCsvCreatesComponents:
         restored = self._created(applied)
         assert (applied["items"][0]["action"], restored["id"], restored["is_active"]) == ("restore", retired["id"], True)
         assert (restored["category"], restored["vendor"], restored["workflow_stage"]) == ("Resistors", "Other", "open")
+
+    def test_a_restore_waits_for_someone_creating_the_same_part(self) -> None:
+        """**New** locks the identity, then the component; a restore in the other order would deadlock with it."""
+        mpn = f"LOCK-{self.token}"
+        retired = self._created(self._apply(self._stage(_row(mpn))))
+        assert self.service.deactivate_component(retired["id"], actor=ACTOR, reason="test")
+        batch = self._stage(_row(mpn))
+        locks = PostgresCatalogLocks()
+        with self.service.connection() as conn, ThreadPoolExecutor(1) as pool:
+            locks.lock_component_identity(conn, "csv maker", mpn)
+            applying = pool.submit(self._apply, batch)
+            with pytest.raises(FutureTimeout):
+                applying.result(timeout=1)
+            locks.lock_component_for_mutation(conn, retired["id"])
+            conn.rollback()
+            assert applying.result(timeout=20)["applied_items"] == 1
 
     def test_an_exported_row_and_a_new_row_for_one_retired_part_do_not_stop_the_batch(self) -> None:
         mpn, good = f"TWO-{self.token}", f"TWOB-{self.token}"

@@ -176,6 +176,13 @@ class CatalogMetadataBatchWorkflow:
             self._batches.mark_item_applied(conn, item_id, created_id, str(created["id"]), utc_now_iso())
             return self._application.applied_result(item_id, str(created["id"]))
         component_id = str(item["component_id"])
+        if item["action"] == ACTION_RESTORE:
+            # Creating this part by hand restores it too, and locks the identity before the component.
+            unlocked, _ = self._revision_kernel.active_revision_row(conn, component_id, released=False)
+            if unlocked:
+                self._catalog_locks.lock_component_identity(
+                    conn, str(unlocked["normalized_manufacturer"]), str(unlocked["normalized_part_number"])
+                )
         self._catalog_locks.lock_component_for_mutation(conn, component_id)
         component, revision = self._revision_kernel.active_revision_row(conn, component_id, released=False)
         if not component or not revision:
