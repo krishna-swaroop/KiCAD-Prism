@@ -560,6 +560,24 @@ def build_fingerprints(build_id: str) -> dict[str, dict[str, Any]]:
     return {row["domain"]: dict(row) for row in rows}
 
 
+def build_projections(build_id: str) -> dict[str, Any]:
+    """The exact board facts this build observed, for re-evaluation.
+
+    Re-evaluation must read the facts the *build* saw.  Recomputing them from a
+    checkout would make governance depend on files that have moved since, and
+    dropping them would make every projection-backed rule report ``unsupported``
+    on the second evaluation of a build that passed on the first.
+    """
+
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT name, payload FROM ws_release_build_projections "
+            "WHERE build_id = %s ORDER BY name",
+            (build_id,),
+        ).fetchall()
+    return {row["name"]: row["payload"] for row in rows}
+
+
 # ---------------------------------------------------------------------------
 # LM-shaped dual sign-off and publish records
 # ---------------------------------------------------------------------------
