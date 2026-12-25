@@ -65,31 +65,34 @@ impl CopperStack {
         self.names.last().and_then(|name| self.key(name))
     }
 
-    /// Expand KiCad layer requests (`*.Cu`, `F&B.Cu`, a two-layer span, or a
-    /// list) into concrete copper layer names, front to back.
+    /// Expand a KiCad copper layer set (`*.Cu`, `F&B.Cu`, or explicit layer
+    /// names) into concrete copper layer names, front to back.
     pub(crate) fn expand(&self, requested: &[String]) -> Vec<String> {
         if requested.iter().any(|name| name == "*.Cu") {
             return self.names.clone();
         }
-        if requested.iter().any(|name| name == "F&B.Cu") {
-            return self
-                .names
-                .iter()
-                .filter(|name| matches!(name.as_str(), "F.Cu" | "B.Cu"))
-                .cloned()
-                .collect();
-        }
+        let has_front_and_back = requested.iter().any(|name| name == "F&B.Cu");
+        self.names
+            .iter()
+            .filter(|name| {
+                requested.contains(name)
+                    || (has_front_and_back && matches!(name.as_str(), "F.Cu" | "B.Cu"))
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Expand a KiCad via layer span (`[start, stop]`) into every copper layer
+    /// between the endpoints, inclusive, front to back. Falls back to
+    /// [`Self::expand`] for wildcards or non-pair requests.
+    pub(crate) fn expand_span(&self, requested: &[String]) -> Vec<String> {
         if let [first, last] = requested
             && first != last
             && let (Some(a), Some(b)) = (self.position(first), self.position(last))
         {
             return self.names[a.min(b)..=a.max(b)].to_vec();
         }
-        self.names
-            .iter()
-            .filter(|name| requested.contains(name))
-            .cloned()
-            .collect()
+        self.expand(requested)
     }
 
     /// Explicit copper layers in `requested` that this board does not
@@ -105,5 +108,50 @@ impl CopperStack {
 
     fn position(&self, name: &str) -> Option<usize> {
         self.names.iter().position(|candidate| candidate == name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn six_layer_stack() -> CopperStack {
+        let layers: Vec<PcbLayer> = ["F.Cu", "In1.Cu", "In2.Cu", "In3.Cu", "In4.Cu", "B.Cu"]
+            .into_iter()
+            .enumerate()
+            .map(|(ordinal, name)| PcbLayer {
+                ordinal: ordinal as i64,
+                name: name.to_owned(),
+                kind: "signal".to_owned(),
+                user_name: None,
+                source_range: 0..0,
+            })
+            .collect();
+        CopperStack::from_layers(&layers)
+    }
+
+    #[test]
+    fn expand_treats_layer_lists_as_sets_while_expand_span_fills_vias() {
+        let stack = six_layer_stack();
+        let pair = vec!["In1.Cu".to_owned(), "In4.Cu".to_owned()];
+
+        assert_eq!(stack.expand(&pair), vec!["In1.Cu", "In4.Cu"]);
+        assert_eq!(
+            stack.expand_span(&pair),
+            vec!["In1.Cu", "In2.Cu", "In3.Cu", "In4.Cu"]
+        );
+        assert_eq!(
+            stack.expand_span(&["In4.Cu".to_owned(), "In1.Cu".to_owned()]),
+            vec!["In1.Cu", "In2.Cu", "In3.Cu", "In4.Cu"]
+        );
+        assert_eq!(
+            stack.expand(&["*.Cu".to_owned()]),
+            vec!["F.Cu", "In1.Cu", "In2.Cu", "In3.Cu", "In4.Cu", "B.Cu"]
+        );
+        assert_eq!(stack.expand(&["F&B.Cu".to_owned()]), vec!["F.Cu", "B.Cu"]);
+        assert_eq!(
+            stack.expand(&["F&B.Cu".to_owned(), "In2.Cu".to_owned()]),
+            vec!["F.Cu", "In2.Cu", "B.Cu"]
+        );
     }
 }
