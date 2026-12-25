@@ -65,9 +65,6 @@ class CatalogJobService:
             return None
         return self._decode(row)
 
-    def events(self, job_id: str) -> list[dict[str, Any]]:
-        return jobs.events(job_id, limit=1000)
-
     def request_cancel(self, job_id: str, *, requested_by: str = "") -> str | None:
         return jobs.request_cancel(job_id, requested_by=requested_by)
 

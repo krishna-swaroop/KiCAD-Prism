@@ -644,20 +644,6 @@
         "title": "AlertRules",
         "type": "object"
       },
-      "AliasConfirmed": {
-        "additionalProperties": true,
-        "properties": {
-          "listings_updated": {
-            "title": "Listings Updated",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "listings_updated"
-        ],
-        "title": "AliasConfirmed",
-        "type": "object"
-      },
       "AliasUndone": {
         "additionalProperties": true,
         "properties": {
@@ -5643,327 +5629,6 @@
         "title": "CatalogJobQueued",
         "type": "object"
       },
-      "CatalogJobWithEvents": {
-        "additionalProperties": true,
-        "properties": {
-          "artifact_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Artifact Key"
-          },
-          "attempt": {
-            "title": "Attempt",
-            "type": "integer"
-          },
-          "attempts": {
-            "title": "Attempts",
-            "type": "integer"
-          },
-          "available_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Available At"
-          },
-          "cancel_requested_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cancel Requested At"
-          },
-          "checkpoint": {
-            "additionalProperties": true,
-            "title": "Checkpoint",
-            "type": "object"
-          },
-          "completed_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Completed At"
-          },
-          "created_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Created At"
-          },
-          "created_by": {
-            "title": "Created By",
-            "type": "string"
-          },
-          "error_code": {
-            "title": "Error Code",
-            "type": "string"
-          },
-          "error_message": {
-            "title": "Error Message",
-            "type": "string"
-          },
-          "events": {
-            "items": {
-              "$ref": "#/components/schemas/app__api__catalog_admin_models__JobEvent"
-            },
-            "title": "Events",
-            "type": "array"
-          },
-          "fence": {
-            "title": "Fence",
-            "type": "integer"
-          },
-          "heartbeat_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Heartbeat At"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "job_id": {
-            "title": "Job Id",
-            "type": "string"
-          },
-          "job_type": {
-            "title": "Job Type",
-            "type": "string"
-          },
-          "kind": {
-            "title": "Kind",
-            "type": "string"
-          },
-          "lease_expires_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Lease Expires At"
-          },
-          "lease_owner": {
-            "title": "Lease Owner",
-            "type": "string"
-          },
-          "lock_requirements": {
-            "items": {},
-            "title": "Lock Requirements",
-            "type": "array"
-          },
-          "log_path": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Log Path"
-          },
-          "max_attempts": {
-            "title": "Max Attempts",
-            "type": "integer"
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "payload": {
-            "additionalProperties": true,
-            "title": "Payload",
-            "type": "object"
-          },
-          "percent": {
-            "title": "Percent",
-            "type": "number"
-          },
-          "priority": {
-            "title": "Priority",
-            "type": "integer"
-          },
-          "progress": {
-            "title": "Progress",
-            "type": "number"
-          },
-          "project_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Project Id"
-          },
-          "repository_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Repository Id"
-          },
-          "requested_by": {
-            "title": "Requested By",
-            "type": "string"
-          },
-          "resource_requirements": {
-            "additionalProperties": true,
-            "title": "Resource Requirements",
-            "type": "object"
-          },
-          "result": {
-            "additionalProperties": true,
-            "title": "Result",
-            "type": "object"
-          },
-          "result_digest": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Result Digest"
-          },
-          "result_metadata": {
-            "additionalProperties": true,
-            "title": "Result Metadata",
-            "type": "object"
-          },
-          "result_path": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Result Path"
-          },
-          "stage": {
-            "title": "Stage",
-            "type": "string"
-          },
-          "started_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Started At"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          },
-          "updated_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Updated At"
-          },
-          "worker_pool": {
-            "title": "Worker Pool",
-            "type": "string"
-          }
-        },
-        "required": [
-          "job_id",
-          "kind",
-          "status",
-          "message",
-          "percent",
-          "payload",
-          "created_at",
-          "updated_at",
-          "worker_pool",
-          "priority",
-          "artifact_key",
-          "project_id",
-          "repository_id",
-          "requested_by",
-          "stage",
-          "result_path",
-          "result_digest",
-          "result_metadata",
-          "log_path",
-          "error_code",
-          "error_message",
-          "fence",
-          "lease_owner",
-          "lease_expires_at",
-          "heartbeat_at",
-          "available_at",
-          "attempt",
-          "max_attempts",
-          "cancel_requested_at",
-          "started_at",
-          "completed_at",
-          "resource_requirements",
-          "lock_requirements",
-          "id",
-          "job_type",
-          "result",
-          "checkpoint",
-          "created_by",
-          "attempts",
-          "progress",
-          "events"
-        ],
-        "title": "CatalogJobWithEvents",
-        "type": "object"
-      },
       "CategoryCount": {
         "additionalProperties": true,
         "properties": {
@@ -9659,47 +9324,6 @@
           "runs"
         ],
         "title": "ComponentValidation",
-        "type": "object"
-      },
-      "ConfirmAliasRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "alias_key": {
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Alias Key",
-            "type": "string"
-          },
-          "manufacturer_id": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Manufacturer Id"
-          },
-          "new_manufacturer_name": {
-            "anyOf": [
-              {
-                "maxLength": 120,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "New Manufacturer Name"
-          }
-        },
-        "required": [
-          "alias_key"
-        ],
-        "title": "ConfirmAliasRequest",
         "type": "object"
       },
       "ConnectorCredentials": {
@@ -19039,6 +18663,60 @@
         "title": "JobCancelRequested",
         "type": "object"
       },
+      "JobEvent": {
+        "additionalProperties": true,
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "details": {
+            "additionalProperties": true,
+            "title": "Details",
+            "type": "object"
+          },
+          "event_type": {
+            "title": "Event Type",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Percent"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          }
+        },
+        "required": [
+          "id",
+          "event_type",
+          "stage",
+          "percent",
+          "details",
+          "created_at"
+        ],
+        "title": "JobEvent",
+        "type": "object"
+      },
       "JobEventOut": {
         "properties": {
           "created_at": {
@@ -19095,7 +18773,7 @@
         "properties": {
           "events": {
             "items": {
-              "$ref": "#/components/schemas/app__api__jobs__JobEvent"
+              "$ref": "#/components/schemas/JobEvent"
             },
             "title": "Events",
             "type": "array"
@@ -28612,156 +28290,6 @@
         "title": "MoneyOther",
         "type": "object"
       },
-      "Monorepo": {
-        "properties": {
-          "last_synced": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Synced"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "path": {
-            "title": "Path",
-            "type": "string"
-          },
-          "project_count": {
-            "title": "Project Count",
-            "type": "integer"
-          },
-          "repo_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Repo Url"
-          }
-        },
-        "required": [
-          "name",
-          "path",
-          "project_count"
-        ],
-        "title": "Monorepo",
-        "type": "object"
-      },
-      "MonorepoFolder": {
-        "additionalProperties": true,
-        "properties": {
-          "item_count": {
-            "title": "Item Count",
-            "type": "integer"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "path": {
-            "title": "Path",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "path",
-          "item_count"
-        ],
-        "title": "MonorepoFolder",
-        "type": "object"
-      },
-      "MonorepoProject": {
-        "additionalProperties": true,
-        "properties": {
-          "display_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Display Name"
-          },
-          "has_thumbnail": {
-            "title": "Has Thumbnail",
-            "type": "boolean"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "last_modified": {
-            "title": "Last Modified",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "relative_path": {
-            "title": "Relative Path",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "display_name",
-          "relative_path",
-          "has_thumbnail",
-          "last_modified"
-        ],
-        "title": "MonorepoProject",
-        "type": "object"
-      },
-      "MonorepoStructure": {
-        "additionalProperties": true,
-        "properties": {
-          "current_path": {
-            "title": "Current Path",
-            "type": "string"
-          },
-          "folders": {
-            "items": {
-              "$ref": "#/components/schemas/MonorepoFolder"
-            },
-            "title": "Folders",
-            "type": "array"
-          },
-          "projects": {
-            "items": {
-              "$ref": "#/components/schemas/MonorepoProject"
-            },
-            "title": "Projects",
-            "type": "array"
-          },
-          "repo_name": {
-            "title": "Repo Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "repo_name",
-          "current_path",
-          "folders",
-          "projects"
-        ],
-        "title": "MonorepoStructure",
-        "type": "object"
-      },
       "MoveProjectRequest": {
         "properties": {
           "folder_id": {
@@ -32991,20 +32519,6 @@
         "title": "ProjectDeleted",
         "type": "object"
       },
-      "ProjectDescription": {
-        "additionalProperties": true,
-        "properties": {
-          "description": {
-            "title": "Description",
-            "type": "string"
-          }
-        },
-        "required": [
-          "description"
-        ],
-        "title": "ProjectDescription",
-        "type": "object"
-      },
       "ProjectDescriptionRequest": {
         "properties": {
           "description": {
@@ -33199,32 +32713,6 @@
           "total"
         ],
         "title": "ProjectMoney",
-        "type": "object"
-      },
-      "ProjectName": {
-        "additionalProperties": true,
-        "properties": {
-          "display_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Display Name"
-          },
-          "fallback_name": {
-            "title": "Fallback Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "display_name",
-          "fallback_name"
-        ],
-        "title": "ProjectName",
         "type": "object"
       },
       "ProjectNameRequest": {
@@ -34139,20 +33627,6 @@
         "title": "ProjectPropertiesTitleBlock",
         "type": "object"
       },
-      "ProjectReadme": {
-        "additionalProperties": true,
-        "properties": {
-          "content": {
-            "title": "Content",
-            "type": "string"
-          }
-        },
-        "required": [
-          "content"
-        ],
-        "title": "ProjectReadme",
-        "type": "object"
-      },
       "ProjectRelease": {
         "additionalProperties": true,
         "properties": {
@@ -34980,59 +34454,6 @@
           "variants"
         ],
         "title": "ProjectTrackingState",
-        "type": "object"
-      },
-      "ProjectVariantCatalog": {
-        "additionalProperties": true,
-        "description": "The revision's variant catalog and its diagnostics.",
-        "properties": {
-          "commit": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Commit"
-          },
-          "diagnostics": {
-            "items": {
-              "$ref": "#/components/schemas/VariantCatalogDiagnostic"
-            },
-            "title": "Diagnostics",
-            "type": "array"
-          },
-          "projectId": {
-            "title": "Projectid",
-            "type": "string"
-          },
-          "schema": {
-            "title": "Schema",
-            "type": "string"
-          },
-          "sourceRevisionKey": {
-            "title": "Sourcerevisionkey",
-            "type": "string"
-          },
-          "variants": {
-            "items": {
-              "$ref": "#/components/schemas/VariantCatalogEntry"
-            },
-            "title": "Variants",
-            "type": "array"
-          }
-        },
-        "required": [
-          "schema",
-          "projectId",
-          "commit",
-          "sourceRevisionKey",
-          "variants",
-          "diagnostics"
-        ],
-        "title": "ProjectVariantCatalog",
         "type": "object"
       },
       "Promises": {
@@ -37989,10 +37410,6 @@
       "ReviewCounts": {
         "additionalProperties": true,
         "properties": {
-          "aliases": {
-            "title": "Aliases",
-            "type": "integer"
-          },
           "near": {
             "title": "Near",
             "type": "integer"
@@ -38003,7 +37420,6 @@
           }
         },
         "required": [
-          "aliases",
           "unresolved",
           "near"
         ],
@@ -46250,41 +45666,6 @@
         "title": "SupplyRecentChange",
         "type": "object"
       },
-      "SupplyReviewAlias": {
-        "additionalProperties": true,
-        "description": "A spelling a distributor used that maps to no manufacturer yet.",
-        "properties": {
-          "alias_key": {
-            "title": "Alias Key",
-            "type": "string"
-          },
-          "alias_text": {
-            "title": "Alias Text",
-            "type": "string"
-          },
-          "first_seen_at": {
-            "title": "First Seen At",
-            "type": "string"
-          },
-          "seen_at_provider": {
-            "title": "Seen At Provider",
-            "type": "string"
-          },
-          "waiting_listings": {
-            "title": "Waiting Listings",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "alias_key",
-          "alias_text",
-          "seen_at_provider",
-          "first_seen_at",
-          "waiting_listings"
-        ],
-        "title": "SupplyReviewAlias",
-        "type": "object"
-      },
       "SupplyReviewListing": {
         "additionalProperties": true,
         "properties": {
@@ -46391,13 +45772,6 @@
       "SupplyReviewQueue": {
         "additionalProperties": true,
         "properties": {
-          "aliases": {
-            "items": {
-              "$ref": "#/components/schemas/SupplyReviewAlias"
-            },
-            "title": "Aliases",
-            "type": "array"
-          },
           "choices": {
             "description": "Parts whose maker waits for a person.",
             "items": {
@@ -46416,13 +45790,6 @@
             "title": "Listings",
             "type": "array"
           },
-          "manufacturers": {
-            "items": {
-              "$ref": "#/components/schemas/SupplyManufacturer"
-            },
-            "title": "Manufacturers",
-            "type": "array"
-          },
           "matched": {
             "$ref": "#/components/schemas/SupplyMatched"
           },
@@ -46438,14 +45805,12 @@
           }
         },
         "required": [
-          "aliases",
           "listings",
           "other_numbers",
           "choices",
           "matched",
           "to_approve",
-          "counts",
-          "manufacturers"
+          "counts"
         ],
         "title": "SupplyReviewQueue",
         "type": "object"
@@ -50395,113 +49760,6 @@
         "title": "VariableUsage",
         "type": "object"
       },
-      "VariantCatalogDiagnostic": {
-        "additionalProperties": true,
-        "description": "A catalog-builder diagnostic, in today's key order.",
-        "properties": {
-          "code": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Code"
-          },
-          "detail": {
-            "anyOf": [
-              {},
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Detail"
-          },
-          "message": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Message"
-          },
-          "path": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Path"
-          },
-          "severity": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Severity"
-          },
-          "source": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source"
-          }
-        },
-        "title": "VariantCatalogDiagnostic",
-        "type": "object"
-      },
-      "VariantCatalogEntry": {
-        "additionalProperties": true,
-        "description": "One named design variant in the catalog order.",
-        "properties": {
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "sources": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Sources",
-            "type": "array"
-          }
-        },
-        "required": [
-          "name",
-          "description",
-          "sources"
-        ],
-        "title": "VariantCatalogEntry",
-        "type": "object"
-      },
       "VendorProfileList": {
         "additionalProperties": true,
         "properties": {
@@ -52007,53 +51265,6 @@
         "title": "WorkspaceBootstrap",
         "type": "object"
       },
-      "app__api__catalog_admin_models__JobEvent": {
-        "additionalProperties": true,
-        "properties": {
-          "created_at": {
-            "title": "Created At",
-            "type": "string"
-          },
-          "details": {
-            "additionalProperties": true,
-            "title": "Details",
-            "type": "object"
-          },
-          "event_type": {
-            "title": "Event Type",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "integer"
-          },
-          "percent": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Percent"
-          },
-          "stage": {
-            "title": "Stage",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "event_type",
-          "stage",
-          "percent",
-          "details",
-          "created_at"
-        ],
-        "title": "JobEvent",
-        "type": "object"
-      },
       "app__api__fabrication_view__PlacementView": {
         "additionalProperties": true,
         "description": "The parts of a folder's position files, checked against its BOM.",
@@ -52155,60 +51366,6 @@
           "warnings"
         ],
         "title": "PlacementView",
-        "type": "object"
-      },
-      "app__api__jobs__JobEvent": {
-        "additionalProperties": true,
-        "properties": {
-          "created_at": {
-            "title": "Created At",
-            "type": "string"
-          },
-          "details": {
-            "additionalProperties": true,
-            "title": "Details",
-            "type": "object"
-          },
-          "event_type": {
-            "title": "Event Type",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "integer"
-          },
-          "percent": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Percent"
-          },
-          "stage": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Stage"
-          }
-        },
-        "required": [
-          "id",
-          "event_type",
-          "stage",
-          "percent",
-          "details",
-          "created_at"
-        ],
-        "title": "JobEvent",
         "type": "object"
       },
       "app__api__supply_parts_models__PartName": {
@@ -54536,55 +53693,6 @@
       }
     },
     "/api/v1/catalog/components/{component_id}/assets/{asset_type}": {
-      "delete": {
-        "operationId": "detach_component_asset",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "component_id",
-            "required": true,
-            "schema": {
-              "title": "Component Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "asset_type",
-            "required": true,
-            "schema": {
-              "title": "Asset Type",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ComponentMutation"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Detach an auxiliary asset from a component",
-        "tags": [
-          "catalog"
-        ]
-      },
       "post": {
         "operationId": "import_auxiliary_asset",
         "parameters": [
@@ -57008,48 +56116,6 @@
         ]
       }
     },
-    "/api/v1/catalog/jobs/{job_id}": {
-      "get": {
-        "operationId": "get_catalog_job",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "job_id",
-            "required": true,
-            "schema": {
-              "title": "Job Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CatalogJobWithEvents"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Read a catalog job",
-        "tags": [
-          "catalog"
-        ]
-      }
-    },
     "/api/v1/catalog/metadata/batches": {
       "post": {
         "operationId": "create_metadata_batch",
@@ -57876,69 +56942,6 @@
           }
         },
         "summary": "Read a converted model GLB",
-        "tags": [
-          "catalog"
-        ]
-      }
-    },
-    "/api/v1/catalog/previews/generate-missing": {
-      "post": {
-        "operationId": "generate_missing_previews",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CatalogJobQueued"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Generate missing component previews",
-        "tags": [
-          "catalog"
-        ]
-      }
-    },
-    "/api/v1/catalog/previews/jobs/{job_id}": {
-      "get": {
-        "operationId": "get_preview_job",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "job_id",
-            "required": true,
-            "schema": {
-              "title": "Job Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CatalogJob"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Read a preview generation job",
         "tags": [
           "catalog"
         ]
@@ -60114,85 +59117,6 @@
         ]
       }
     },
-    "/api/v1/projects/monorepos": {
-      "get": {
-        "description": "List all monorepos with their metadata.\nUses workspace DB \u2014 no subprocess calls.",
-        "operationId": "list_monorepos",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/Monorepo"
-                  },
-                  "title": "Response List Monorepos",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "List Monorepos",
-        "tags": [
-          "projects"
-        ]
-      }
-    },
-    "/api/v1/projects/monorepos/{repo_name}/structure": {
-      "get": {
-        "description": "Get folder structure for a monorepo at a given subpath.\nReturns folders and projects at that level.",
-        "operationId": "get_monorepo_structure",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "repo_name",
-            "required": true,
-            "schema": {
-              "title": "Repo Name",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "subpath",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Subpath",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MonorepoStructure"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Folders and projects under one monorepo path",
-        "tags": [
-          "projects"
-        ]
-      }
-    },
     "/api/v1/projects/search": {
       "get": {
         "description": "Search across all projects (standalone and monorepo sub-projects).\nUses SQL LIKE \u2014 no full hydration needed. An empty query lists every project\nthe caller may see, by name, up to ``limit``.",
@@ -62252,112 +61176,6 @@
         ]
       }
     },
-    "/api/v1/projects/{project_id}/comments/{comment_id}/tracker": {
-      "get": {
-        "operationId": "thread_sync_status",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "title": "Project Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "comment_id",
-            "required": true,
-            "schema": {
-              "title": "Comment Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Thread Sync Status",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Thread Sync Status",
-        "tags": [
-          "tracker-sync"
-        ]
-      }
-    },
-    "/api/v1/projects/{project_id}/comments/{comment_id}/tracker/history": {
-      "get": {
-        "operationId": "thread_sync_history",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "title": "Project Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "comment_id",
-            "required": true,
-            "schema": {
-              "title": "Comment Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Thread Sync History",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Thread Sync History",
-        "tags": [
-          "tracker-sync"
-        ]
-      }
-    },
     "/api/v1/projects/{project_id}/comments/{comment_id}/tracker/repromote": {
       "post": {
         "description": "Promote again after confirmed remote deletion (TR-34 / F8).",
@@ -63087,47 +61905,6 @@
       }
     },
     "/api/v1/projects/{project_id}/description": {
-      "get": {
-        "description": "Get project description from project registry.",
-        "operationId": "get_project_description",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "title": "Project Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProjectDescription"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "The project description",
-        "tags": [
-          "projects"
-        ]
-      },
       "put": {
         "description": "Update project description in project registry.",
         "operationId": "update_project_description",
@@ -65897,47 +64674,6 @@
       }
     },
     "/api/v1/projects/{project_id}/name": {
-      "get": {
-        "description": "Get the display name for a project.\nReturns custom name from .prism.json or fallback name.",
-        "operationId": "get_project_name",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "title": "Project Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProjectName"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "The project's display name and fallback name",
-        "tags": [
-          "projects"
-        ]
-      },
       "put": {
         "description": "Update the display name for a project (stored in Prism, not the checkout).",
         "operationId": "update_project_name",
@@ -66215,58 +64951,6 @@
           }
         },
         "summary": "Get Project Properties",
-        "tags": [
-          "projects"
-        ]
-      }
-    },
-    "/api/v1/projects/{project_id}/readme": {
-      "get": {
-        "description": "Get README content from project root.\nIf commit is provided, fetch from that commit; otherwise use working directory.\nFor Type-2 projects, uses parent repo with relative path prefix.",
-        "operationId": "get_project_readme",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "title": "Project Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "commit",
-            "required": false,
-            "schema": {
-              "title": "Commit",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProjectReadme"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "The project README text",
         "tags": [
           "projects"
         ]
@@ -70416,108 +69100,6 @@
         "summary": "Acknowledge Project Tracker",
         "tags": [
           "project-trackers"
-        ]
-      }
-    },
-    "/api/v1/projects/{project_id}/tracker/health": {
-      "get": {
-        "operationId": "project_tracker_health",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "title": "Project Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Project Tracker Health",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Project Tracker Health",
-        "tags": [
-          "tracker-sync"
-        ]
-      }
-    },
-    "/api/v1/projects/{project_id}/variants": {
-      "get": {
-        "operationId": "get_project_variants",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "title": "Project Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "commit",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Commit"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProjectVariantCatalog"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "The revision's ordered design-variant catalog",
-        "tags": [
-          "variants"
         ]
       }
     },
@@ -78414,47 +76996,6 @@
           }
         },
         "summary": "Get Review Queue",
-        "tags": [
-          "supply"
-        ]
-      }
-    },
-    "/api/v1/supply/review/aliases/confirm": {
-      "post": {
-        "operationId": "confirm_alias",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConfirmAliasRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AliasConfirmed"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Confirm Alias",
         "tags": [
           "supply"
         ]

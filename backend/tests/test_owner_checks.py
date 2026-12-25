@@ -26,31 +26,23 @@ ADMIN = AuthenticatedUser(email="admin@example.com", name="Admin", role="admin")
 
 class CatalogOwnerTests(unittest.TestCase):
     def test_owner_match_ignores_email_case(self) -> None:
-        job = {"id": "job-1", "created_by": "Designer@Example.COM"}
         session = {"id": "session-1", "created_by": "Designer@Example.COM"}
-        with patch.object(catalog_admin.catalog_jobs, "get", return_value=job), patch.object(
-            catalog_admin.catalog_jobs, "events", return_value=[]
-        ), patch.object(catalog_admin.catalog_service, "get_project_import_session", return_value=session):
-            self.assertEqual(catalog_admin.get_catalog_job("job-1", DESIGNER)["id"], "job-1")
+        with patch.object(catalog_admin.catalog_service, "get_project_import_session", return_value=session):
             self.assertEqual(catalog_admin.get_project_import_session("session-1", DESIGNER)["id"], "session-1")
 
     def test_other_users_are_refused_and_admin_is_not(self) -> None:
-        job = {"id": "job-1", "created_by": "designer@example.com"}
-        with patch.object(catalog_admin.catalog_jobs, "get", return_value=job), patch.object(
-            catalog_admin.catalog_jobs, "events", return_value=[]
-        ):
+        session = {"id": "session-1", "created_by": "designer@example.com"}
+        with patch.object(catalog_admin.catalog_service, "get_project_import_session", return_value=session):
             with self.assertRaises(HTTPException) as ctx:
-                catalog_admin.get_catalog_job("job-1", OTHER)
+                catalog_admin.get_project_import_session("session-1", OTHER)
             self.assertEqual(ctx.exception.status_code, 403)
-            self.assertEqual(catalog_admin.get_catalog_job("job-1", ADMIN)["id"], "job-1")
+            self.assertEqual(catalog_admin.get_project_import_session("session-1", ADMIN)["id"], "session-1")
 
     def test_ownerless_record_belongs_to_nobody(self) -> None:
-        job = {"id": "job-1", "created_by": ""}
-        with patch.object(catalog_admin.catalog_jobs, "get", return_value=job), patch.object(
-            catalog_admin.catalog_jobs, "events", return_value=[]
-        ):
+        session = {"id": "session-1", "created_by": ""}
+        with patch.object(catalog_admin.catalog_service, "get_project_import_session", return_value=session):
             with self.assertRaises(HTTPException):
-                catalog_admin.get_catalog_job("job-1", DESIGNER)
+                catalog_admin.get_project_import_session("session-1", DESIGNER)
 
 
 class AgentTokenOwnerTests(unittest.TestCase):

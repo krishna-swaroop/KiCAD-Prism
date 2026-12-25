@@ -391,17 +391,6 @@ class ImportProposalPage(BaseModel):
     items: list[ImportProposal]
 
 
-class JobEvent(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    id: int
-    event_type: str
-    stage: str
-    percent: float | None
-    details: dict[str, Any]
-    created_at: str
-
-
 class CatalogJob(BaseModel):
     """A ``ws_jobs`` row after the catalog adapter and result spread.
 
@@ -451,12 +440,6 @@ class CatalogJob(BaseModel):
     created_by: str
     attempts: int
     progress: float
-
-
-class CatalogJobWithEvents(CatalogJob):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    events: list[JobEvent]
 
 
 class ComponentRevision(BaseModel):
@@ -1091,7 +1074,6 @@ __all__ = [
     "CatalogHealth",
     "CatalogJob",
     "CatalogJobQueued",
-    "CatalogJobWithEvents",
     "ComponentAsset",
     "ComponentDeleteResult",
     "ComponentMutation",
