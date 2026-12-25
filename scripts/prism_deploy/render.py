@@ -99,6 +99,8 @@ def normalise(answers: dict) -> dict:
     opportunity.
     """
     result = dict(answers)
+    if isinstance(result.get("extra_provider_env"), dict):
+        result["extra_provider_env"] = dict(result["extra_provider_env"])
     scheme = result["scheme"]
     hostname = result["hostname"]
 
@@ -313,7 +315,8 @@ def render_caddyfile(answers: dict) -> str | None:
     elif scheme == DNS_01:
         provider = DNS_PROVIDERS[answers["dns_provider"]]
         resolvers = answers.get("dns_resolvers", "1.1.1.1 8.8.8.8")
-        lines = ["\ttls {", f"\t\t{provider.directive}", f"\t\tresolvers {resolvers}"]
+        directive_lines = [f"\t\t{line}" for line in provider.directive.splitlines()]
+        lines = ["\ttls {", *directive_lines, f"\t\tresolvers {resolvers}"]
         if answers.get("acme_staging"):
             lines.append(f"\t\tca {schemes.STAGING_ACME}")
         lines.append("\t}")
@@ -444,7 +447,7 @@ def render_compose(answers: dict) -> str:
 
         if answers["scheme"] == DNS_01:
             provider = DNS_PROVIDERS[answers["dns_provider"]]
-            env_vars = [provider.env_var, *answers.get("extra_provider_env", {})]
+            env_vars = list(dict.fromkeys([provider.env_var, *answers.get("extra_provider_env", {})]))
             caddy.append("    environment:")
             for name in env_vars:
                 caddy.append(f"      - {name}=${{{name}:?Set {name} in the generated .env}}")
@@ -507,7 +510,7 @@ def render_plan(answers: dict) -> str:
     }
     redacted.pop("extra_provider_env", None)
     # What the preset wrote, so a re-run can tell an operator's change from it.
-    redacted["sizing_values"] = SIZINGS[answers["sizing"]].values
+    redacted["sizing_values"] = dict(SIZINGS[answers["sizing"]].values)
     return json.dumps(redacted, indent=2, sort_keys=True) + "\n"
 
 
