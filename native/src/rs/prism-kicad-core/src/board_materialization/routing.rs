@@ -189,7 +189,7 @@ pub(crate) fn via_lands(
             .vias
             .get(&uid)
             .cloned()
-            .unwrap_or_else(|| stack.expand_span(&via.layers));
+            .unwrap_or_else(|| stack.expand(&via.layers));
         let source = Origin::routed(BindingSourceKind::Via, uid, net_key(&via.net));
         for layer in layers {
             let (Some(slice), diameter) = (stack.key(&layer), via_diameter(via, &layer)) else {

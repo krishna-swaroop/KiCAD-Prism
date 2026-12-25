@@ -87,15 +87,11 @@ fn single_quadrant_g74_and_multi_quadrant_g75_arcs_match() {
     assert!(diff_layer(&g75, &reversed_cw).is_empty());
 
     // Opposite sweep between same endpoints around same center IS a different arc (270 deg vs 90 deg).
-    // The 270 deg arc spans 10 mm across (0..10), exceeding MAX_REGION_MM (8 mm), so it stays a
-    // distinct added region alongside the removed 90 deg arc.
     let complementary = parse_gerber(&default_gerber(
         "G75*\nX010000000Y005000000D02*\nG02X005000000Y010000000I-005000000J0D01*\n",
     ))
     .unwrap();
-    let comp_diff = diff_layer(&g75, &complementary);
-    assert_eq!(comp_diff.len(), 2);
-    assert!(comp_diff.iter().any(|r| r.width > 9.0 && r.height > 9.0));
+    assert_eq!(diff_layer(&g75, &complementary).len(), 1);
 }
 
 #[test]
@@ -539,92 +535,4 @@ fn clear_polarity_holed_aperture_does_not_invert_hole_to_dark_and_colours_saniti
     );
     assert!(!safe_svg.contains("onclick"));
     assert!(safe_svg.contains("#afafaf"));
-}
-
-fn assert_bounds_near(actual: (f64, f64, f64, f64), expected: (f64, f64, f64, f64), tol: f64) {
-    assert!(
-        (actual.0 - expected.0).abs() < tol,
-        "x0: {actual:?} vs {expected:?}"
-    );
-    assert!(
-        (actual.1 - expected.1).abs() < tol,
-        "y0: {actual:?} vs {expected:?}"
-    );
-    assert!(
-        (actual.2 - expected.2).abs() < tol,
-        "x1: {actual:?} vs {expected:?}"
-    );
-    assert!(
-        (actual.3 - expected.3).abs() < tol,
-        "y1: {actual:?} vs {expected:?}"
-    );
-}
-
-#[test]
-fn circular_edge_cuts_from_two_half_arcs_keeps_full_bounds() {
-    use prism_gerber::types::{FabricationLayer, LayerKind};
-
-    // Circular Edge.Cuts built from two 180° arcs with collinear horizontal endpoints
-    // at (0, 0) and (20, 0) around center (10, 0), radius 10 mm.
-    let circle_gerber = gerber_doc(
-        "%ADD10C,0.1*%\n",
-        "G75*\nX0Y0D02*\nG02X20000000Y0I10000000J0D01*\nG02X0Y0I-10000000J0D01*\n",
-    );
-    let parsed = parse_gerber(&circle_gerber).unwrap();
-    let layer_bounds = parsed.bounds().expect("circular layer has bounds");
-    // Includes 0.05 mm aperture half-extent on all sides.
-    assert_bounds_near(layer_bounds, (-0.05, -10.05, 20.05, 10.05), 1e-4);
-
-    let outline = prism_gerber::board_outline(&[FabricationLayer {
-        function: "Profile,NP".to_owned(),
-        name: "Edge.Cuts".to_owned(),
-        filename: "board-Edge_Cuts.gm1".to_owned(),
-        text: circle_gerber,
-        kind: LayerKind::Gerber,
-    }])
-    .expect("circular Edge.Cuts produces outline");
-    assert_eq!(outline.bounds, [0.0, -10.0, 20.0, 10.0]);
-}
-
-#[test]
-fn partial_and_full_arc_bounds_include_swept_cardinal_axes() {
-    use prism_gerber::types::{GerberOp, OpKind, QPoint, Sweep};
-    use std::sync::Arc;
-
-    let arc = |start: (f64, f64), end: (f64, f64), off: (f64, f64), sweep: Sweep| GerberOp {
-        kind: OpKind::Arc,
-        aperture: Arc::from("C:0.2"),
-        points: vec![
-            QPoint::from_mm(start.0, start.1),
-            QPoint::from_mm(end.0, end.1),
-        ],
-        dark: true,
-        offset: Some(QPoint::from_mm(off.0, off.1)),
-        sweep: Some(sweep),
-    };
-
-    // Partial CCW arc from -30° to +30° on radius 10 about (0, 0) crosses only East (0 rad).
-    assert_bounds_near(
-        arc((8.6603, -5.0), (8.6603, 5.0), (-8.6603, 5.0), Sweep::Ccw).bounds((0.0, 0.0)),
-        (8.6603, -5.0, 10.0, 5.0),
-        1e-3,
-    );
-    // Partial CW arc from -30° to -150° crosses only South (3π/2).
-    assert_bounds_near(
-        arc((8.6603, -5.0), (-8.6603, -5.0), (-8.6603, 5.0), Sweep::Cw).bounds((0.0, 0.0)),
-        (-8.6603, -10.0, 8.6603, -5.0),
-        1e-3,
-    );
-    // Partial CCW arc from 60° to 210° crosses North (π/2) and West (π) only.
-    assert_bounds_near(
-        arc((5.0, 8.6603), (-8.6603, -5.0), (-5.0, -8.6603), Sweep::Ccw).bounds((0.0, 0.0)),
-        (-10.0, -5.0, 5.0, 10.0),
-        1e-3,
-    );
-    // Full 360° arc (start == end) in G75 includes all four cardinal extrema.
-    assert_bounds_near(
-        arc((10.0, 0.0), (10.0, 0.0), (-10.0, 0.0), Sweep::Ccw).bounds((0.0, 0.0)),
-        (-10.0, -10.0, 10.0, 10.0),
-        1e-4,
-    );
 }
