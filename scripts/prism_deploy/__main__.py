@@ -154,21 +154,22 @@ def promote(
         return 0
 
     env = load_existing_env(env_path)
-    answers = render.normalise(dict(rehydrate(plan, env), acme_staging=False))
-    if answers["scheme"] == DNS_01:
-        provider = DNS_PROVIDERS.get(answers.get("dns_provider", ""))
+    rehydrated = dict(rehydrate(plan, env), acme_staging=False)
+    if rehydrated.get("scheme") == DNS_01:
+        provider = DNS_PROVIDERS.get(rehydrated.get("dns_provider", ""))
         if not provider:
-            raise SystemExit(f"Unknown dns_provider '{answers.get('dns_provider', '')}' in deploy-plan.json.")
-        if not str(answers.get("dns_credential", "")).strip():
+            raise SystemExit(f"Unknown dns_provider '{rehydrated.get('dns_provider', '')}' in deploy-plan.json.")
+        if not str(rehydrated.get("dns_credential", "")).strip():
             raise SystemExit(
                 f"Missing {provider.env_var} in generated/.env; cannot promote without DNS-01 credentials."
             )
-        supplied = answers.get("extra_provider_env") or {}
+        supplied = rehydrated.get("extra_provider_env") or {}
         absent = [c.key for c in provider.companions if not str(supplied.get(c.key, "")).strip()]
         if absent:
             raise SystemExit(
                 f"Missing {', '.join(absent)} in generated/.env; cannot promote without DNS-01 credentials."
             )
+    answers = render.normalise(rehydrated)
     example = (root / ".env.example").read_text(encoding="utf-8")
     carried = render.carried_values(example, answers, env, plan.get("sizing_values"))
     files = render.render_all(example, answers, carried)
@@ -197,8 +198,13 @@ def promote(
     tui.ok("Configuration rewritten for production")
 
     if not skip_preflight:
-        report = preflight.run(answers, root, compose=compose, skip_network=skip_network)
-        if not report_preflight(report):
+        try:
+            report = preflight.run(answers, root, compose=compose, skip_network=skip_network)
+            passed = report_preflight(report)
+        except BaseException:
+            _restore_backup(root, backup)
+            raise
+        if not passed:
             _restore_backup(root, backup)
             tui.write()
             tui.fail(

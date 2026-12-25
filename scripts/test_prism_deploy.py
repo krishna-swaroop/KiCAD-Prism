@@ -873,10 +873,6 @@ class BuildIdentityTests(unittest.TestCase):
         self.assertIn("PATH", environment)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class PreflightProbeTests(unittest.TestCase):
     """The probes must describe the network path the deployment actually uses."""
 
@@ -934,9 +930,9 @@ class PreflightProbeTests(unittest.TestCase):
 
         from prism_deploy import preflight
 
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as cert_dir:
             root = Path(directory)
-            abs_certs = Path("/etc/prism/certs")
+            abs_certs = Path(cert_dir)
             answers = answers_for(INTERNAL_CA, certificate_dir=str(abs_certs))
             apply(root, render.render_all(ENV_EXAMPLE, answers))
 
@@ -951,6 +947,63 @@ class PreflightProbeTests(unittest.TestCase):
 
             self.assertTrue(result.ok)
             self.assertIn(f"{abs_certs}:/certs:ro", captured[0])
+
+    def test_caddy_validate_fails_without_running_docker_when_internal_ca_cert_dir_missing(self) -> None:
+        from unittest import mock
+
+        from prism_deploy import preflight
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            answers = answers_for(INTERNAL_CA, certificate_dir="./deploy/certs")
+            apply(root, render.render_all(ENV_EXAMPLE, answers))
+
+            with mock.patch.object(preflight, "_run") as mock_run:
+                result = preflight.check_caddy_config(answers, root)
+
+            self.assertFalse(result.ok)
+            self.assertEqual(result.severity, preflight.FATAL)
+            self.assertIn("does not exist", result.detail)
+            mock_run.assert_not_called()
+
+    def test_caddy_validate_fails_without_running_docker_when_internal_ca_cert_dir_unset(self) -> None:
+        from unittest import mock
+
+        from prism_deploy import preflight
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            answers = answers_for(INTERNAL_CA, certificate_dir="./deploy/certs")
+            apply(root, render.render_all(ENV_EXAMPLE, answers))
+            answers["certificate_dir"] = ""
+
+            with mock.patch.object(preflight, "_run") as mock_run:
+                result = preflight.check_caddy_config(answers, root)
+
+            self.assertFalse(result.ok)
+            self.assertEqual(result.severity, preflight.FATAL)
+            self.assertIn("certificate_dir", result.detail)
+            mock_run.assert_not_called()
+
+    def test_compose_config_check_runs_in_root_directory(self) -> None:
+        from unittest import mock
+
+        from prism_deploy import preflight
+
+        root = Path("/tmp/prism-root")
+        captured: dict = {}
+
+        def fake_run(command: list[str], timeout: int = 60, *, cwd: Path | None = None) -> tuple[int, str]:
+            captured["command"] = command
+            captured["cwd"] = cwd
+            return 0, ""
+
+        with mock.patch.object(preflight, "_run", side_effect=fake_run):
+            result = preflight.check_compose_config(["docker", "compose", "-f", "docker-compose.yml"], root)
+
+        self.assertTrue(result.ok)
+        self.assertEqual(captured["cwd"], root)
+        self.assertEqual(captured["command"][-2:], ["config", "--quiet"])
 
     def test_caddy_validate_does_not_mount_certs_for_http_01(self) -> None:
         from unittest import mock
@@ -1318,6 +1371,106 @@ class PromoteTests(unittest.TestCase):
                 promote(root, assume_yes=True, dry_run=False)
             self.assertIn("AWS_ACCESS_KEY_ID", str(ctx.exception))
 
+    def test_promote_refuses_unknown_dns_provider_cleanly(self) -> None:
+        from prism_deploy.__main__ import promote
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_text(root / ".env.example", ENV_EXAMPLE)
+            initial = answers_for(DNS_01, acme_staging=True)
+            apply(root, render.render_all(ENV_EXAMPLE, initial))
+            plan_path = root / "generated" / "deploy-plan.json"
+            plan = json.loads(plan_path.read_text(encoding="utf-8"))
+            plan["dns_provider"] = "bogus-provider"
+            write_text(plan_path, json.dumps(plan))
+
+            with self.assertRaises(SystemExit) as ctx:
+                promote(root, assume_yes=True, dry_run=False)
+            self.assertIn("Unknown dns_provider 'bogus-provider'", str(ctx.exception))
+
+    def test_promote_refuses_when_primary_dns_credential_is_missing_from_env(self) -> None:
+        from prism_deploy.__main__ import promote
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_text(root / ".env.example", ENV_EXAMPLE)
+            initial = answers_for(
+                DNS_01,
+                acme_staging=True,
+                dns_provider="route53",
+                dns_credential="aws-secret-access-key-value",
+                extra_provider_env={"AWS_ACCESS_KEY_ID": "AKIAEXAMPLE", "AWS_REGION": "us-east-1"},
+            )
+            apply(root, render.render_all(ENV_EXAMPLE, initial))
+            env_path = root / "generated" / ".env"
+            stripped = "\n".join(
+                line for line in env_path.read_text(encoding="utf-8").splitlines()
+                if not line.startswith("AWS_SECRET_ACCESS_KEY=")
+            ) + "\n"
+            write_text(env_path, stripped)
+
+            with self.assertRaises(SystemExit) as ctx:
+                promote(root, assume_yes=True, dry_run=False)
+            self.assertIn("AWS_SECRET_ACCESS_KEY", str(ctx.exception))
+
+    def test_promote_restores_backup_and_cleans_up_on_preflight_exception(self) -> None:
+        from unittest import mock
+
+        from prism_deploy import preflight
+        from prism_deploy.__main__ import promote
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_text(root / ".env.example", ENV_EXAMPLE)
+            initial = answers_for(
+                DNS_01,
+                acme_staging=True,
+                dns_provider="route53",
+                dns_credential="aws-secret-access-key-value",
+                extra_provider_env={"AWS_ACCESS_KEY_ID": "AKIAEXAMPLE", "AWS_REGION": "us-east-1"},
+            )
+            apply(root, render.render_all(ENV_EXAMPLE, initial))
+            original_env = (root / "generated" / ".env").read_text(encoding="utf-8")
+            original_compose = (root / "generated" / "docker-compose.generated.yml").read_text(encoding="utf-8")
+            original_caddy = (root / "generated" / "Caddyfile").read_text(encoding="utf-8")
+            original_plan = (root / "generated" / "deploy-plan.json").read_text(encoding="utf-8")
+
+            with (
+                mock.patch.object(preflight, "run", side_effect=KeyboardInterrupt),
+                mock.patch("prism_deploy.__main__.subprocess.run") as mock_subproc,
+            ):
+                with self.assertRaises(KeyboardInterrupt):
+                    promote(root, assume_yes=True, dry_run=False)
+
+            mock_subproc.assert_not_called()
+            self.assertEqual((root / "generated" / ".env").read_text(encoding="utf-8"), original_env)
+            self.assertEqual(
+                (root / "generated" / "docker-compose.generated.yml").read_text(encoding="utf-8"),
+                original_compose,
+            )
+            self.assertEqual((root / "generated" / "Caddyfile").read_text(encoding="utf-8"), original_caddy)
+            self.assertEqual((root / "generated" / "deploy-plan.json").read_text(encoding="utf-8"), original_plan)
+            self.assertEqual(list(root.glob("generated.bak.*")), [])
+
+    def test_backup_existing_avoids_same_second_collision(self) -> None:
+        from unittest import mock
+
+        from prism_deploy import apply as apply_mod
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_text(root / "generated" / ".env", "FIRST=1\n")
+            with mock.patch.object(apply_mod.time, "strftime", return_value="20261225-000000"):
+                first = apply_mod.backup_existing(root, ["generated/.env"])
+                write_text(root / "generated" / ".env", "SECOND=2\n")
+                second = apply_mod.backup_existing(root, ["generated/.env"])
+
+            self.assertIsNotNone(first)
+            self.assertIsNotNone(second)
+            self.assertNotEqual(first, second)
+            self.assertEqual((first / "generated" / ".env").read_text(encoding="utf-8"), "FIRST=1\n")
+            self.assertEqual((second / "generated" / ".env").read_text(encoding="utf-8"), "SECOND=2\n")
+
 
 class FrontendNginxTests(unittest.TestCase):
     def test_backend_route_prefixes_are_proxied(self):
@@ -1399,3 +1552,7 @@ class FrontendNginxTests(unittest.TestCase):
         self.assertNotIn("add_header Cache-Control $prism_viewer_cache_control always;", block)
         self.assertIn("add_header Content-Security-Policy ", block)
         self.assertIn('add_header X-Content-Type-Options "nosniff" always;', block)
+
+
+if __name__ == "__main__":
+    unittest.main()
