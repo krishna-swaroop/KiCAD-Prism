@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import tempfile
 import unittest
 from pathlib import Path
@@ -45,7 +47,7 @@ class ProjectReportTests(unittest.TestCase):
 
     def open(self, url: str = PAGE) -> str:
         response = self.client.get(url, headers=BROWSER)
-        self.assertEqual(response.status_code, 307)
+        self.assertEqual((response.status_code, response.headers["cache-control"]), (307, "no-store"))
         # From here on there is no session.
         app.dependency_overrides.pop(require_viewer)
         return response.headers["location"]
@@ -78,6 +80,39 @@ class ProjectReportTests(unittest.TestCase):
         other = page.replace("docs/report/index.html", "docs/other.html")
         self.assertEqual(self.client.get(other).headers["location"], "/api/projects/p/asset/docs/other.html")
 
+    def test_a_link_in_the_folder_leads_nowhere_without_the_session(self) -> None:
+        report = self.root / "docs/report"
+        for name, target in (
+            ("x.js", "../../.git/config"), ("b.json", "board.kicad_pcb"), ("all", "../.."), ("o.html", "../other.html"),
+            ("loop.js", "loop.js"),
+        ):
+            (report / name).symlink_to(target)
+        (report / "same.js").symlink_to("a.js")
+        page = self.open()
+        for name in ("x.js", "b.json", "all/docs/other.html", "o.html", "loop.js"):
+            with self.subTest(name):
+                self.assertNotEqual(self.client.get(urljoin(page, name)).status_code, 200)
+        self.assertEqual(self.client.get(urljoin(page, "same.js")).text, "new")
+
+    def test_a_folder_that_is_a_link_is_not_opened_without_the_session(self) -> None:
+        (self.root / "docs/linked").symlink_to("..")
+        (self.root / "index.html").write_text("root page")
+        page = self.open("/api/projects/p/asset/docs/linked/index.html")
+        self.assertEqual(self.client.get(page).status_code, 307)
+
+    def test_without_a_session_secret_nothing_is_signed_or_opened(self) -> None:
+        with patch.object(settings, "SESSION_SECRET", ""):
+            self.assertEqual(self.client.get(PAGE, headers=BROWSER).text, "old docs/report/index.html")
+            payload = "WyJkb2NzIixudWxsLCJ2aWV3ZXIiLDk5OTk5OTk5OTld"
+            forged = f"{payload}.{report_links._signature('p', payload)}"
+            self.assertEqual(self.client.get(f"{report_links.PUBLIC_PATH}/p/{forged}/docs/other.html").status_code, 404)
+
+    def test_the_signature_is_not_the_bare_session_secret(self) -> None:
+        payload = "WyJkb2NzIixudWxsLCJ2aWV3ZXIiLDk5OTk5OTk5OTld"
+        bare = hmac.new(b"test-only-value", f"p\n{payload}".encode(), hashlib.sha256).hexdigest()
+        self.assertIsNone(report_links.read_token("p", f"{payload}.{bare}"))
+        self.assertIsNotNone(report_links.read_token("p", f"{payload}.{report_links._signature('p', payload)}"))
+
     def test_an_expired_address_goes_back_to_the_session(self) -> None:
         page = self.open(f"{PAGE}?commit={self.commit}")
         with patch.object(report_links.time, "time", return_value=report_links.time.time() + 3700):
@@ -102,6 +137,7 @@ class ProjectReportTests(unittest.TestCase):
     def test_an_api_client_still_gets_the_file_itself(self) -> None:
         response = self.client.get(PAGE)
         self.assertEqual((response.status_code, response.text), (200, "old docs/report/index.html"))
+        self.assertIn("Accept", response.headers["vary"].split(", "))
 
 
 if __name__ == "__main__":

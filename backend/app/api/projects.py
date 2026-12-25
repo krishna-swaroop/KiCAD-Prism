@@ -842,12 +842,15 @@ async def get_project_asset(
     """
     def _load():
         project = get_project_for_role_or_404(project_id, user.role)
-        if report_links.is_page(asset_path) and "text/html" in request.headers.get("accept", ""):
-            # A browser opening a page; anything else gets the file here.
-            url = report_links.report_url(project_id, asset_path, commit=commit, role=user.role)
-            if url:
-                return RedirectResponse(url, status_code=307, headers={"Cache-Control": "no-store"})
-        return asset_response(project, asset_path, commit, request)
+        if not report_links.is_page(asset_path):
+            return asset_response(project, asset_path, commit, request)
+        # A browser opening a page is sent to an address its files load from; anything else gets the page here.
+        url = report_links.report_url(project_id, asset_path, commit=commit, role=user.role)
+        if url and "text/html" in request.headers.get("accept", ""):
+            return RedirectResponse(url, status_code=307, headers={"Cache-Control": "no-store", "Vary": "Accept"})
+        response = asset_response(project, asset_path, commit, request)
+        response.headers.add_vary_header("Accept")
+        return response
 
     return await run_large_read(_load)
 
