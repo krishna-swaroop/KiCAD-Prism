@@ -154,11 +154,19 @@ def sync(conn, now: datetime | None = None) -> dict[str, int]:
 
     stale = [key for key in existing if key not in desired]
     removed = len(stale)
-    for part_id, connector_id in stale:
-        conn.execute("DELETE FROM supply_admissions WHERE part_id = %s AND connector_id = %s", (part_id, connector_id))
-        existing.pop((part_id, connector_id))
+    if stale:
+        conn.execute(
+            "DELETE FROM supply_admissions a USING unnest(%s::text[], %s::text[]) AS s(part_id, connector_id) "
+            "WHERE a.part_id = s.part_id AND a.connector_id = s.connector_id",
+            ([key[0] for key in stale], [key[1] for key in stale]),
+        )
+        for key in stale:
+            existing.pop(key)
 
     counts = {"admitted": 0, "waiting": 0, "promoted": 0, "demoted": 0, "removed": removed}
+    demote_keys: list[tuple[str, str]] = []
+    insert_rows: list[tuple[str, str, str]] = []
+    promote_keys: list[tuple[str, str]] = []
     for account in accounts:
         members = set(account.connector_ids)
         mine = {key: row for key, row in existing.items() if key[1] in members}
@@ -169,7 +177,7 @@ def sync(conn, now: datetime | None = None) -> dict[str, int]:
             for key, row in sorted(((k, r) for k, r in mine.items() if r["state"] == ADMITTED), key=lambda item: item[1]["since"], reverse=True):
                 if budget.total([used]) <= account.capacity:
                     break
-                conn.execute("UPDATE supply_admissions SET state = 'waiting', since = %s WHERE part_id = %s AND connector_id = %s", (now, *key))
+                demote_keys.append(key)
                 used -= desired[key]
                 mine[key] = {**row, "state": WAITING, "since": now}
                 counts["demoted"] += 1
@@ -180,9 +188,7 @@ def sync(conn, now: datetime | None = None) -> dict[str, int]:
         for key in new:
             fits = budget.total([used + desired[key]]) <= account.capacity
             state = ADMITTED if fits else WAITING
-            conn.execute(
-                "INSERT INTO supply_admissions (part_id, connector_id, state, since) VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING", (*key, state, now)
-            )
+            insert_rows.append((key[0], key[1], state))
             mine[key] = {"state": state, "since": now}
             used += desired[key] if fits else 0
             counts[state] += 1
@@ -190,9 +196,33 @@ def sync(conn, now: datetime | None = None) -> dict[str, int]:
         # Room that has freed goes to the oldest waiting pair that fits.
         for key, _row in sorted(((k, r) for k, r in mine.items() if r["state"] == WAITING), key=lambda item: (item[1]["since"], item[0])):
             if budget.total([used + desired[key]]) <= account.capacity:
-                conn.execute("UPDATE supply_admissions SET state = 'admitted', since = %s WHERE part_id = %s AND connector_id = %s", (now, *key))
+                promote_keys.append(key)
                 used += desired[key]
                 counts["promoted"] += 1
+
+    # Apply the three phases in the same order they were decided (demote -> insert -> promote).
+    if demote_keys:
+        conn.execute(
+            "UPDATE supply_admissions a SET state = 'waiting', since = %s "
+            "FROM unnest(%s::text[], %s::text[]) AS u(part_id, connector_id) "
+            "WHERE a.part_id = u.part_id AND a.connector_id = u.connector_id",
+            (now, [key[0] for key in demote_keys], [key[1] for key in demote_keys]),
+        )
+    if insert_rows:
+        conn.execute(
+            "INSERT INTO supply_admissions (part_id, connector_id, state, since) "
+            "SELECT u.part_id, u.connector_id, u.state, %s "
+            "FROM unnest(%s::text[], %s::text[], %s::text[]) AS u(part_id, connector_id, state) "
+            "ON CONFLICT DO NOTHING",
+            (now, [row[0] for row in insert_rows], [row[1] for row in insert_rows], [row[2] for row in insert_rows]),
+        )
+    if promote_keys:
+        conn.execute(
+            "UPDATE supply_admissions a SET state = 'admitted', since = %s "
+            "FROM unnest(%s::text[], %s::text[]) AS u(part_id, connector_id) "
+            "WHERE a.part_id = u.part_id AND a.connector_id = u.connector_id",
+            (now, [key[0] for key in promote_keys], [key[1] for key in promote_keys]),
+        )
     return counts
 
 
