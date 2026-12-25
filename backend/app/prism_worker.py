@@ -23,6 +23,7 @@ from app.services.job_handlers import settle_job_end, sweep_job_ends
 from app.services.job_kinds import resource_capacities
 from app.services.job_runtime import job_state_root
 from app.services.job_service import jobs
+from app.services.job_wakeup import IDLE_WAIT_SECONDS, JobWakeups, work_due
 
 # SIGKILL does not exist on Windows; the stop that cannot be ignored is then a tree kill (see ``_signal_group``).
 FORCE = getattr(signal, "SIGKILL", signal.SIGABRT)
@@ -217,6 +218,7 @@ class PrismWorker:
         self.running: dict[str, RunningJob] = {}
         self.pending_releases: dict[str, PendingRelease] = {}
         self.stopping = False
+        self.wakeups = JobWakeups(worker_pool)
         self.started_at = datetime.now(timezone.utc)
         self._last_database_error_log = 0.0
         self._catalog_maintenance_date = ""
@@ -236,7 +238,6 @@ class PrismWorker:
         self._next_webhook_delivery = 0.0
         self._webhook_delivery: threading.Thread | None = None
         self._next_worker_heartbeat = 0.0
-        self._next_profile_poll = 0.0
         self._profile_run: threading.Thread | None = None
         self._next_claim_maintenance = 0.0
         self.claim_maintenance_interval_seconds = CLAIM_MAINTENANCE_INTERVAL_SECONDS
@@ -274,12 +275,31 @@ class PrismWorker:
 
     def request_stop(self, *_args: object) -> None:
         self.stopping = True
+        self.wakeups.wake()
 
     def _log_database_error(self, operation: str) -> None:
         now = time.monotonic()
         if now - self._last_database_error_log >= 10:
             logger.exception("Database operation failed while trying to %s", operation)
             self._last_database_error_log = now
+
+    def idle_wait_seconds(self) -> float:
+        """How long an idle worker may sleep: until its next five-second scan, if that comes first.
+
+        Without this, a wake-up just before a scan was due put it off by a whole idle wait.
+        """
+
+        now = time.monotonic()
+        scans = (self._next_tracker_scan, self._next_webhook_delivery, self._next_supply_scan)
+        remaining = [scan - now for scan in scans if scan > now]
+        return max(self.poll_seconds, min([IDLE_WAIT_SECONDS, *remaining]))
+
+    def work_due(self) -> bool:
+        try:
+            return work_due(self.worker_pool)
+        except Exception:
+            self._log_database_error("look for the next job")
+            return True
 
     def _get_job(self, job_id: str) -> tuple[dict[str, object] | None, bool]:
         try:
@@ -1022,15 +1042,15 @@ class PrismWorker:
         self._webhook_delivery.start()
 
     def schedule_profiles(self) -> None:
-        """Take a requested ops profile of this supervisor (ADR §11, D26), once a second.
+        """Take a requested ops profile of this supervisor (ADR §11, D26).
 
         The sampling runs in its own daemon thread, so it watches the
         supervision loop rather than stalling it.
         """
 
-        if self.worker_pool != "prism" or time.monotonic() < self._next_profile_poll:
+        # Every pass: a request wakes the worker, and looking for one is a single read.
+        if self.worker_pool != "prism":
             return
-        self._next_profile_poll = time.monotonic() + 1.0
         if self._profile_run is not None and self._profile_run.is_alive():
             return
         from app.services.ops import profiler
@@ -1108,6 +1128,7 @@ class PrismWorker:
         self.validate_memory_admission()
         self.mount_tracker_composition()
         runtime_logging.start_poller()
+        self.wakeups.start()
         logger.info(
             "Worker %s started pool=%s concurrency=%s memory_budget=%sMiB",
             self.worker_id,
@@ -1166,7 +1187,10 @@ class PrismWorker:
                 if self.unhealthy or self.stopping
                 else self.concurrency - len(self.running) - len(self.pending_releases)
             )
-            while available_slots > 0:
+            # Read before the queue: a job queued after this look then sends a wake-up.
+            listening = self.wakeups.listening.is_set()
+            due = available_slots > 0 and self.work_due()
+            while due and available_slots > 0:
                 try:
                     claimed = jobs.claim(
                         self.worker_id,
@@ -1185,7 +1209,12 @@ class PrismWorker:
                     if self.unhealthy or self.stopping
                     else self.concurrency - len(self.running) - len(self.pending_releases)
                 )
-            time.sleep(self.poll_seconds)
+            if available_slots <= 0:
+                time.sleep(self.poll_seconds)
+            elif due or self.running or self.pending_releases or not listening:
+                self.wakeups.wait(self.poll_seconds)
+            else:
+                self.wakeups.wait(self.idle_wait_seconds())
 
         for running in self.running.values():
             self.begin_termination(running, "worker_shutdown")

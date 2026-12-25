@@ -23,7 +23,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.core import errors
-from app.services import job_claims
+from app.services import job_claims, job_wakeup
 
 
 class JobNotFound(errors.NotFound):
@@ -111,7 +111,7 @@ def requeue(service: Any, job_id: str, *, requested_by: str = "") -> dict[str, A
                 max_attempts = GREATEST(max_attempts, attempt + 1),
                 updated_at = NOW()
             WHERE id = %s AND fence = %s AND status = %s
-            RETURNING fence, max_attempts
+            RETURNING fence, max_attempts, worker_pool
             """,
             (job_id, old_fence, previous_status),
         ).fetchone()
@@ -130,6 +130,7 @@ def requeue(service: Any, job_id: str, *, requested_by: str = "") -> dict[str, A
                 "previous_fence": old_fence,
             },
         )
+        job_wakeup.notify(conn, updated["worker_pool"])
         conn.commit()
 
     return {
