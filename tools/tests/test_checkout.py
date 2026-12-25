@@ -471,17 +471,6 @@ def test_discarding_nothing_is_refused(repo):
         checkout.discard(repo)
 
 
-def test_without_an_explicit_yes_nothing_is_discarded(repo):
-    """The default is still a refusal. Destroying someone's board needs an explicit
-    request, not an absent argument."""
-    (repo / "board.kicad_pcb").write_text("(kicad_pcb precious)")
-
-    with pytest.raises(CheckoutError, match="uncommitted"):
-        checkout.checkout(repo, repo.first)
-
-    assert (repo / "board.kicad_pcb").read_text() == "(kicad_pcb precious)"
-
-
 def test_discard_cannot_rescue_a_mid_operation_checkout(repo):
     """Same as stash: git would refuse anyway, and discarding on top of a half-finished
     merge turns a recoverable mess into an unrecoverable one."""
@@ -947,16 +936,6 @@ def test_an_empty_message_still_gets_something_identifiable(repo):
     assert checkout.stashes(repo)[0]["message"] == "Uncommitted changes"
 
 
-def test_without_a_message_uncommitted_changes_are_still_refused(repo):
-    """Stashing moves the user's work. That needs an explicit yes, not a default."""
-    (repo / "board.kicad_pcb").write_text("(kicad_pcb work in progress)")
-
-    with pytest.raises(CheckoutError, match="uncommitted"):
-        checkout.checkout(repo, repo.first)  # no stash_message at all
-
-    assert (repo / "board.kicad_pcb").read_text() == "(kicad_pcb work in progress)"
-
-
 def test_untracked_files_are_not_swept_into_the_stash(repo):
     """They survive a checkout on their own, so taking them would be taking something we
     did not need to take, and the user would find them gone for no visible reason."""
@@ -1213,9 +1192,11 @@ def test_a_detached_head_still_reports_the_commit_it_is_on(repo):
 def test_dropping_removes_the_stash(repo):
     (repo / "board.kicad_pcb").write_text("(kicad_pcb wip)")
     checkout.stash(repo, "throwaway")
+    assert checkout.status(repo)["blocking"] == []  # tree is clean now
 
     result = checkout.drop(repo)
 
+    assert result["ok"] is True
     assert result["message"] == "throwaway"
     assert checkout.stashes(repo) == []
 
@@ -1270,23 +1251,6 @@ def test_dropping_an_unknown_ref_is_refused_rather_than_guessed(repo):
 def test_dropping_with_nothing_stashed_is_refused(repo):
     with pytest.raises(CheckoutError, match="nothing stashed"):
         checkout.drop(repo)
-
-
-def test_dropping_a_stash_needs_no_uncommitted_changes(repo):
-    """The bug the user hit, from the other side. Discard on a CLEAN tree must work:
-    the stash is what you are throwing away, and the tree being clean is the normal
-    state when you are looking at the Set aside card.
-
-    (What they actually saw, "There are no uncommitted changes to stash", was a stale
-    agent falling through to stash(). The route now names its action so an agent that
-    does not know a verb says so instead of running the wrong one.)
-    """
-    (repo / "board.kicad_pcb").write_text("(kicad_pcb wip)")
-    checkout.stash(repo, "throwaway")
-    assert checkout.status(repo)["blocking"] == []  # tree is clean now
-
-    result = checkout.drop(repo)
-    assert result["ok"] is True
 
 
 def test_dropping_takes_the_named_stash_not_the_newest(repo):

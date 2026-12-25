@@ -5,12 +5,13 @@ The fixture below is the real environment captured from a plugin-launched agent 
 Debian 13 with KiCad 10.0.6's AppImage, trimmed to the variables that matter.
 """
 
-import importlib.util
 import sys
 import types
 from pathlib import Path
 
 import pytest
+
+from plugin_modules import load_plugin_modules
 
 TOOLS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(TOOLS))
@@ -122,19 +123,7 @@ def test_clean_process_environment_applies_to_os_environ(linux, monkeypatch):
 
 
 def _load_agent_launcher():
-    """kicad_plugin/__init__.py imports pcbnew/wx, so load the one module directly,
-    under a package name private to this file (see test_agent_launcher_restart)."""
-    pkg_name = "kicad_plugin_linux_env_test"
-    pkg = types.ModuleType(pkg_name)
-    pkg.__path__ = [str(TOOLS / "kicad_plugin")]
-    sys.modules[pkg_name] = pkg
-    spec = importlib.util.spec_from_file_location(
-        f"{pkg_name}.agent_launcher", TOOLS / "kicad_plugin" / "agent_launcher.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    module.__package__ = pkg_name
-    sys.modules[f"{pkg_name}.agent_launcher"] = module
-    spec.loader.exec_module(module)
+    (module,) = load_plugin_modules("kicad_plugin_linux_env_test", "agent_launcher")
     return module
 
 

@@ -2,50 +2,27 @@
 
 The plugin package imports pcbnew and wx at import (kicad_plugin/__init__.py),
 neither of which exists off KiCad, so agent_client is loaded standalone into a
-synthetic package, the same trick test_profiles_parity uses. Then a fake agent on
+synthetic package (see plugin_modules). Then a fake agent on
 loopback records what the client sent, so we can assert the route, method, and
 body without a real agent or backend.
 """
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import sys
 import threading
-import types
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from pathlib import Path
 from urllib.parse import urlparse
 
 import pytest
 
-TOOLS = Path(__file__).resolve().parents[1]
-PLUGIN = TOOLS / "kicad_plugin"
+from plugin_modules import load_plugin_modules
 
 
-def _load_agent_client():
-    """Load kicad_plugin.agent_client without importing the plugin package.
-
-    The module does `from .profiles import resolve`, so both it and profiles are
-    installed into a bare synthetic `kicad_plugin` package (no __init__, so no wx
-    or pcbnew import) that satisfies the relative import.
-    """
-    pkg = types.ModuleType("kicad_plugin")
-    pkg.__path__ = [str(PLUGIN)]
-    sys.modules["kicad_plugin"] = pkg
-
-    for name in ("profiles", "agent_client"):
-        spec = importlib.util.spec_from_file_location(
-            f"kicad_plugin.{name}", PLUGIN / f"{name}.py"
-        )
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[f"kicad_plugin.{name}"] = module
-        spec.loader.exec_module(module)
-    return sys.modules["kicad_plugin.agent_client"]
-
-
-agent_client = _load_agent_client()
+_, agent_client = load_plugin_modules(
+    "kicad_plugin_signin_client_test", "profiles", "agent_client"
+)
 
 
 class _FakeAgent(BaseHTTPRequestHandler):
