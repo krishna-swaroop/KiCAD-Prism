@@ -1541,6 +1541,7 @@ class FrontendNginxTests(unittest.TestCase):
             "add_header Strict-Transport-Security $upstream_http_strict_transport_security always;",
             "add_header Access-Control-Allow-Origin $upstream_http_access_control_allow_origin always;",
             "add_header Access-Control-Allow-Credentials $upstream_http_access_control_allow_credentials always;",
+            "add_header Access-Control-Expose-Headers $upstream_http_access_control_expose_headers always;",
         ):
             with self.subTest(directive=directive):
                 self.assertIn(directive, block)

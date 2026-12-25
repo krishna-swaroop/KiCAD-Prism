@@ -185,9 +185,17 @@ export class AssetCache {
     if (!response.ok) throw new Error(`Failed to load ${url}: ${response.status}`);
     const bytes = await response.arrayBuffer();
     const expected = Number(response.headers.get("content-length") || 0);
+    const isEncoded = (response.headers.get("content-encoding") || "")
+      .split(",")
+      .map((token) => token.trim().toLowerCase())
+      .some((token) => token && token !== "identity");
     this.stats.networkBytes += bytes.byteLength;
-    // Only a complete, successful download is stored (content-length checked when sent).
-    if (store && key && this.directory && (!expected || expected === bytes.byteLength)) {
+    // Content-Length counts encoded wire bytes when Content-Encoding is set, so
+    // only compare it against decoded byteLength for unencoded responses.
+    // Encoded streams (e.g. gzip) fail arrayBuffer() on truncation at decode time.
+    const withinBudget = bytes.byteLength > 0 && bytes.byteLength <= this.maxBytes;
+    const lengthMatches = isEncoded || !expected || expected === bytes.byteLength;
+    if (store && key && this.directory && withinBudget && lengthMatches) {
       void this.write(key, bytes);
     }
     return bytes;
