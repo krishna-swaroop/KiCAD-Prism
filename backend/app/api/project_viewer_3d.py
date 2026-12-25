@@ -28,6 +28,7 @@ from app.api._helpers import (
     get_project_for_role_or_404,
     gzip_served_path,
 )
+from app.core.gzip_config import DECODED_LENGTH_HEADER
 from app.core.errors import caller_errors, value_errors_as
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
 from app.services import viewer_3d_bundle
@@ -177,6 +178,7 @@ async def get_webgpu_3d_asset(
             headers["Vary"] = "Accept-Encoding"
         if etag_matches(request, etag):
             return Response(status_code=304, headers=headers)
+        headers[DECODED_LENGTH_HEADER] = str(extracted.stat().st_size)
         served = gzip_served_path(request, extracted, media_type, digest, headers)
         return accel_file_response(request, served, media_type=media_type, headers=headers)
 

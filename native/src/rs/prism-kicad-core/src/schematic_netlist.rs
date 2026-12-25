@@ -1,130 +1,7 @@
 use crate::{
-    SchematicBundleIndex, SchematicDriverPriority, SchematicOccurrenceConnectivityLimits,
-    SchematicPinDriver, SchematicSubpartSettings, SchematicWireDriverKind, SchematicWireSubgraph,
-    SourceBundleError, SourceBundleErrorKind, build_schematic_occurrence_subgraphs_with_settings,
+    SchematicPinDriver, SchematicWireDriverKind, SchematicWireSubgraph, SourceBundleError,
+    SourceBundleErrorKind,
 };
-use std::collections::HashMap;
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SchematicLocalNetTerminal {
-    pub symbol_index: usize,
-    pub designator: String,
-    pub pin: String,
-    pub pin_name: String,
-    pub pin_type: String,
-    pub sheet_path: String,
-    pub source_pin_id: String,
-    pub svg_id: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SchematicLocalNet {
-    pub name: String,
-    pub code: u64,
-    pub driver_priority: SchematicDriverPriority,
-    pub driver_kind: Option<SchematicWireDriverKind>,
-    pub auto_named: bool,
-    pub terminals: Vec<SchematicLocalNetTerminal>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SchematicLocalNetLimits {
-    pub connectivity: SchematicOccurrenceConnectivityLimits,
-    pub max_nets: usize,
-    pub max_terminals: usize,
-    pub max_name_bytes: usize,
-    pub max_retained_string_bytes: usize,
-}
-
-impl Default for SchematicLocalNetLimits {
-    fn default() -> Self {
-        Self {
-            connectivity: SchematicOccurrenceConnectivityLimits::default(),
-            max_nets: 8_000_000,
-            max_terminals: 16_000_000,
-            max_name_bytes: 512 * 1024 * 1024,
-            max_retained_string_bytes: 1024 * 1024 * 1024,
-        }
-    }
-}
-
-pub fn build_schematic_occurrence_nets(
-    index: &SchematicBundleIndex,
-    occurrence_index: usize,
-    code_offset: u64,
-    limits: SchematicLocalNetLimits,
-) -> Result<Vec<SchematicLocalNet>, SourceBundleError> {
-    build_schematic_occurrence_nets_with_settings(
-        index,
-        occurrence_index,
-        code_offset,
-        index.subpart_settings(),
-        limits,
-    )
-}
-
-pub fn build_schematic_occurrence_nets_with_settings(
-    index: &SchematicBundleIndex,
-    occurrence_index: usize,
-    code_offset: u64,
-    subparts: SchematicSubpartSettings,
-    limits: SchematicLocalNetLimits,
-) -> Result<Vec<SchematicLocalNet>, SourceBundleError> {
-    let occurrence = index.occurrence(occurrence_index).ok_or_else(|| {
-        SourceBundleError::new(
-            SourceBundleErrorKind::Schematic,
-            None,
-            "schematic occurrence index is out of range",
-        )
-    })?;
-    let mut builder = NetBuilder {
-        source_path: &occurrence.source_path,
-        sheet_path: &occurrence.legacy_address,
-        limits,
-        retained_string_bytes: 0,
-        terminal_count: 0,
-    };
-    let subgraphs = build_schematic_occurrence_subgraphs_with_settings(
-        index,
-        occurrence_index,
-        subparts,
-        limits.connectivity,
-    )?;
-    builder.preflight_output_shape(&subgraphs, code_offset)?;
-    let mut nets = Vec::new();
-    for mut subgraph in subgraphs {
-        if subgraph.pin_drivers.is_empty() && subgraph.label_drivers.is_empty() {
-            continue;
-        }
-        if nets.len() >= limits.max_nets {
-            return Err(builder.limit_error("local net count exceeds its limit"));
-        }
-        let code = code_offset
-            .checked_add(
-                u64::try_from(nets.len())
-                    .map_err(|_| builder.limit_error("local net code exceeds the platform size"))?,
-            )
-            .ok_or_else(|| builder.limit_error("local net code overflows"))?;
-        let (name, auto_named) = builder.name_net(&subgraph)?;
-        builder.retain_string_bytes(name.len())?;
-        subgraph.pin_drivers.sort_by(|left, right| {
-            left.reference
-                .cmp(&right.reference)
-                .then_with(|| left.pin_number.cmp(&right.pin_number))
-        });
-        let terminals = builder.materialize_terminals(&subgraph.pin_drivers)?;
-        nets.push(SchematicLocalNet {
-            name,
-            code,
-            driver_priority: subgraph.chosen_priority,
-            driver_kind: subgraph.chosen_kind,
-            auto_named,
-            terminals,
-        });
-    }
-    builder.uniquify_sheet_pin_names(&mut nets)?;
-    Ok(nets)
-}
 
 pub(crate) fn name_schematic_subgraph(
     source_path: &str,
@@ -132,69 +9,21 @@ pub(crate) fn name_schematic_subgraph(
     subgraph: &SchematicWireSubgraph,
     max_name_bytes: usize,
 ) -> Result<(String, bool), SourceBundleError> {
-    NetBuilder {
+    NetNamer {
         source_path,
         sheet_path,
-        limits: SchematicLocalNetLimits {
-            max_name_bytes,
-            max_retained_string_bytes: usize::MAX,
-            ..SchematicLocalNetLimits::default()
-        },
-        retained_string_bytes: 0,
-        terminal_count: 0,
+        max_name_bytes,
     }
     .name_net(subgraph)
 }
 
-struct NetBuilder<'a> {
+struct NetNamer<'a> {
     source_path: &'a str,
     sheet_path: &'a str,
-    limits: SchematicLocalNetLimits,
-    retained_string_bytes: usize,
-    terminal_count: usize,
+    max_name_bytes: usize,
 }
 
-impl NetBuilder<'_> {
-    fn preflight_output_shape(
-        &self,
-        subgraphs: &[SchematicWireSubgraph],
-        code_offset: u64,
-    ) -> Result<(), SourceBundleError> {
-        let mut net_count = 0_usize;
-        let mut terminal_count = 0_usize;
-        for subgraph in subgraphs {
-            if subgraph.pin_drivers.is_empty() && subgraph.label_drivers.is_empty() {
-                continue;
-            }
-            net_count = net_count
-                .checked_add(1)
-                .ok_or_else(|| self.limit_error("local net count overflows"))?;
-            terminal_count = terminal_count
-                .checked_add(
-                    subgraph
-                        .pin_drivers
-                        .iter()
-                        .filter(|pin| !pin.reference.is_empty())
-                        .count(),
-                )
-                .ok_or_else(|| self.limit_error("local net terminal count overflows"))?;
-        }
-        if net_count > self.limits.max_nets {
-            return Err(self.limit_error("local net count exceeds its limit"));
-        }
-        if terminal_count > self.limits.max_terminals {
-            return Err(self.limit_error("local net terminal count exceeds its limit"));
-        }
-        if net_count != 0 {
-            let final_offset = u64::try_from(net_count - 1)
-                .map_err(|_| self.limit_error("local net code exceeds the platform size"))?;
-            code_offset
-                .checked_add(final_offset)
-                .ok_or_else(|| self.limit_error("local net code overflows"))?;
-        }
-        Ok(())
-    }
-
+impl NetNamer<'_> {
     fn name_net(
         &self,
         subgraph: &SchematicWireSubgraph,
@@ -348,90 +177,8 @@ impl NetBuilder<'_> {
         Ok(output)
     }
 
-    fn materialize_terminals(
-        &mut self,
-        pins: &[SchematicPinDriver],
-    ) -> Result<Vec<SchematicLocalNetTerminal>, SourceBundleError> {
-        let emitted = pins.iter().filter(|pin| !pin.reference.is_empty()).count();
-        let total = self
-            .terminal_count
-            .checked_add(emitted)
-            .ok_or_else(|| self.limit_error("local net terminal count overflows"))?;
-        if total > self.limits.max_terminals {
-            return Err(self.limit_error("local net terminal count exceeds its limit"));
-        }
-        let mut terminals = Vec::with_capacity(emitted);
-        for pin in pins.iter().filter(|pin| !pin.reference.is_empty()) {
-            let svg_id = if pin.pin_svg_id.is_empty() {
-                &pin.symbol_uuid
-            } else {
-                &pin.pin_svg_id
-            };
-            let bytes = [
-                pin.reference.len(),
-                pin.pin_number.len(),
-                pin.pin_name.len(),
-                pin.electrical_type.len(),
-                self.sheet_path.len(),
-                pin.source_pin_uuid.len(),
-                svg_id.len(),
-            ]
-            .into_iter()
-            .try_fold(0_usize, usize::checked_add)
-            .ok_or_else(|| self.limit_error("local net retained string bytes overflow"))?;
-            self.retain_string_bytes(bytes)?;
-            terminals.push(SchematicLocalNetTerminal {
-                symbol_index: pin.symbol_index,
-                designator: pin.reference.clone(),
-                pin: pin.pin_number.clone(),
-                pin_name: pin.pin_name.clone(),
-                pin_type: pin.electrical_type.clone(),
-                sheet_path: self.sheet_path.to_owned(),
-                source_pin_id: pin.source_pin_uuid.clone(),
-                svg_id: svg_id.to_owned(),
-            });
-        }
-        self.terminal_count = total;
-        Ok(terminals)
-    }
-
-    fn uniquify_sheet_pin_names(
-        &mut self,
-        nets: &mut [SchematicLocalNet],
-    ) -> Result<(), SourceBundleError> {
-        let suffixes = {
-            let mut seen = HashMap::<&str, usize>::new();
-            nets.iter()
-                .map(|net| {
-                    if net.driver_kind != Some(SchematicWireDriverKind::SheetPin) {
-                        return None;
-                    }
-                    let count = seen.entry(&net.name).or_default();
-                    let suffix = (*count != 0).then_some(*count);
-                    *count += 1;
-                    suffix
-                })
-                .collect::<Vec<_>>()
-        };
-        for (net, suffix) in nets.iter_mut().zip(suffixes) {
-            let Some(suffix) = suffix else {
-                continue;
-            };
-            let suffix = format!("_{suffix}");
-            let final_bytes = net
-                .name
-                .len()
-                .checked_add(suffix.len())
-                .ok_or_else(|| self.limit_error("local net name bytes overflow"))?;
-            self.ensure_name_bytes(final_bytes)?;
-            self.retain_string_bytes(suffix.len())?;
-            net.name.push_str(&suffix);
-        }
-        Ok(())
-    }
-
     fn ensure_name_bytes(&self, bytes: usize) -> Result<(), SourceBundleError> {
-        if bytes > self.limits.max_name_bytes {
+        if bytes > self.max_name_bytes {
             return Err(self.limit_error("local net name bytes exceed their limit"));
         }
         Ok(())
@@ -440,18 +187,6 @@ impl NetBuilder<'_> {
     fn escaped_name_bytes(&self, value: &str) -> Result<usize, SourceBundleError> {
         escaped_name_bytes(value)
             .ok_or_else(|| self.limit_error("escaped local net name bytes overflow"))
-    }
-
-    fn retain_string_bytes(&mut self, bytes: usize) -> Result<(), SourceBundleError> {
-        let total = self
-            .retained_string_bytes
-            .checked_add(bytes)
-            .ok_or_else(|| self.limit_error("local net retained string bytes overflow"))?;
-        if total > self.limits.max_retained_string_bytes {
-            return Err(self.limit_error("local net retained string bytes exceed their limit"));
-        }
-        self.retained_string_bytes = total;
-        Ok(())
     }
 
     fn error(&self, message: &str) -> SourceBundleError {

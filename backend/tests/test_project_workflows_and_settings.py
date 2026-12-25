@@ -19,20 +19,7 @@ DESIGNER = AuthenticatedUser(email="designer@example.com", name="Designer", role
 
 
 class WorkflowAuditActorTests(unittest.TestCase):
-    def test_trigger_workflow_uses_session_user_and_ignores_request_author(self) -> None:
-        request = projects.WorkflowRequest(type="design", author="spoofed@evil.test", force=True)
-        with (
-            patch.object(projects, "get_project_for_role_or_404", return_value=SimpleNamespace(id="prj_1")),
-            patch.object(projects.project_service, "start_workflow_job", return_value="job-123") as start,
-        ):
-            result = asyncio.run(projects.trigger_workflow("prj_1", request, DESIGNER))
-
-        self.assertEqual(result, {"job_id": "job-123"})
-        start.assert_called_once_with("prj_1", "design", "designer@example.com", force=True)
-
-    def test_trigger_workflow_default_author_still_records_authenticated_user(self) -> None:
-        request = projects.WorkflowRequest(type="render")
-        self.assertEqual(request.author, "anonymous")
+    def _queued(self, request: projects.WorkflowRequest):
         row = {"id": "prj_1", "name": "Board", "project_file_rel": "board.kicad_pro"}
         with (
             patch.object(projects, "get_project_for_role_or_404", return_value=SimpleNamespace(id="prj_1")),
@@ -41,11 +28,21 @@ class WorkflowAuditActorTests(unittest.TestCase):
         ):
             workflow_kind.enqueue.return_value = {"job_id": "job-456"}
             result = asyncio.run(projects.trigger_workflow("prj_1", request, DESIGNER))
-
         self.assertEqual(result, {"job_id": "job-456"})
-        payload = workflow_kind.enqueue.call_args.args[0]
-        self.assertEqual(payload["author"], "designer@example.com")
-        self.assertEqual(workflow_kind.enqueue.call_args.kwargs["requested_by"], "designer@example.com")
+        return workflow_kind.enqueue.call_args
+
+    def test_the_job_records_the_account_and_the_commit_names_the_author(self) -> None:
+        for sent, named in (
+            ("release-bot", "release-bot"),
+            ("Release\n\nSigned-off-by: x", "Release Signed-off-by: x"),
+            (None, "Designer"),
+            ("  ", "Designer"),
+            ("anonymous", "Designer"),
+        ):
+            with self.subTest(author=sent):
+                call = self._queued(projects.WorkflowRequest(type="render", author=sent))
+                self.assertEqual(call.args[0]["author"], named)
+                self.assertEqual(call.kwargs["requested_by"], "designer@example.com")
 
 
 class ProjectSettingsAtomicMergeTests(unittest.TestCase):

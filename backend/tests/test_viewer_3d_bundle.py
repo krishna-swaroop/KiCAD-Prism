@@ -331,6 +331,7 @@ class RouteTest(unittest.TestCase):
                 )
                 self.assertEqual(gz_resp.headers["content-encoding"], "gzip")
                 self.assertEqual(gz_resp.headers["vary"], "Accept-Encoding")
+                self.assertEqual(gz_resp.headers["x-prism-decoded-length"], str(len(raw_glb)))
                 self.assertEqual(gz_resp.headers["etag"], f'"{digest}-gzip"')
                 gz_bytes = Path(gz_resp.path).read_bytes()
                 self.assertLess(len(gz_bytes), len(raw_glb))

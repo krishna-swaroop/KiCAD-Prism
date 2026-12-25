@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import ast
+import importlib
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
 from app.prism_worker import PrismWorker
 from app.services import catalog_worker_tasks
 from app.services.job_handlers import (
+    KIND_MODULES,
     get_job_handler,
     get_job_kind,
     load_builtin_job_handlers,
@@ -50,6 +54,31 @@ class JobKindRegistryTests(unittest.TestCase):
                 self.assertTrue(callable(kind.handler))
                 self.assertIs(get_job_handler(name), kind.handler)
                 self.assertGreaterEqual(kind.max_attempts, 1)
+
+    def test_each_module_is_listed_with_exactly_the_kinds_it_declares(self) -> None:
+        for module_name, names in KIND_MODULES.items():
+            with self.subTest(module=module_name):
+                declared = [kind.name for kind in importlib.import_module(module_name).JOB_KINDS]
+                self.assertCountEqual(names, declared)
+
+    def test_a_job_process_loads_only_its_own_kind(self) -> None:
+        """Checked in a new process, where no other test has imported the modules."""
+
+        code = (
+            "import sys; from app import job_runner; from app.services import job_handlers;"
+            "job_runner._initialize_for({kind!r});"
+            "assert job_handlers.get_job_handler({kind!r}) is not None;"
+            "assert 'app.services.catalog_worker_tasks' not in sys.modules;"
+            "from app.services.trackers import composition;"
+            "assert composition.has_outbound_executor() is {trackers}"
+        )
+        for kind, trackers in (("design_bundle", False), ("tracker_dispatch", True)):
+            with self.subTest(kind=kind):
+                done = subprocess.run(
+                    [sys.executable, "-c", code.format(kind=kind, trackers=trackers)],
+                    cwd=APP.parent, capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(done.returncode, 0, done.stderr[-2000:])
 
     def test_the_design_bundle_kind_holds_its_slot_and_a_legacy_unit(self) -> None:
         """cli-spec.md §7.4: one design_bundle slot (memory-bounded), plus one semantic_compile unit

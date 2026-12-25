@@ -548,6 +548,7 @@ def other_cases() -> list[Case]:
     add(_pair("attach_catalog_asset", _write_args(asset_type="symbol", content="(kicad_symbol_lib)"), sizes={"assets": 3, "previews": 2}, worst_sizes={"assets": 6, "previews": 6}))
     add(_pair("reuse_catalog_asset", _write_args(asset_type="footprint", asset_id="ast-91f2"), sizes={"assets": 3, "previews": 2}, worst_sizes={"assets": 6, "previews": 6}))
     add(_pair("validate_catalog_component", {"component_id": COMPONENT}, sizes={"runs": 2, "findings": 3, "assets": 2}, worst_sizes={"runs": 6, "findings": 25, "assets": 6}))
+    add(_pair("generate_catalog_previews", {}))
     add(_pair("update_catalog_representation", _write_args(representation_id=REPRESENTATION, label="Default"), sizes={"assets": 3, "previews": 2}, worst_sizes={"assets": 6, "previews": 6}))
     add(_pair(
         "remove_catalog_representation",

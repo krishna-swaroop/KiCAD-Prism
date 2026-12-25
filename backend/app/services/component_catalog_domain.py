@@ -875,6 +875,16 @@ class ComponentCatalogDomainService:
             now=time.monotonic(),
         )
 
+    def generate_missing_component_previews(
+        self,
+        progress_callback: Callable[[dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any]:
+        self.initialize()
+        with self._connect() as conn:
+            return self._preview_pipeline.generate_missing_component_previews(
+                conn, self._runtime_for_compat(), progress_callback
+            )
+
     def link_library_asset(
         self,
         component_id: str,
