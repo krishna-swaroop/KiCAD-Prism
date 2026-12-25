@@ -130,10 +130,18 @@ class MonorepoRouteTests(unittest.TestCase):
         self.assertEqual([p["id"] for p in self.structure("new")["projects"]], ["new"])
         self.assertEqual(self.structure("new/board")["folders"], [])
 
-    def test_a_project_folder_that_links_outside_shows_nothing_from_there(self) -> None:
+    def test_a_project_path_through_a_link_shows_nothing_from_behind_it(self) -> None:
         (self.root.parent / "outside/private").mkdir()
-        self.use([_project("linked", "r1", "escape")], [])
-        self.assertEqual(self.structure("escape")["folders"], [])
+        (self.root / "inside").symlink_to(self.root / "classified", target_is_directory=True)
+        (self.root / "loop").symlink_to(self.root / "loop", target_is_directory=True)
+        self.use(
+            [_project(link, "r1", f"{link}/board") for link in ("escape", "inside", "loop")],
+            [_project("radar", "r1", "classified/radar")],
+        )
+        for link in ("escape", "inside", "loop"):
+            with self.subTest(link=link):
+                self.assertEqual([f["name"] for f in self.structure(link)["folders"]], ["board"])
+        self.assertEqual(self.get("/boards/structure", subpath="inside/radar").status_code, 404)
 
     def test_an_archive_folder_shows_only_for_a_visible_project_in_it(self) -> None:
         self.use([_project("kept", "r1", "archive/kept")], [])

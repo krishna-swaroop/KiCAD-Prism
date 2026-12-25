@@ -73,16 +73,6 @@ def _remote_url(url: Optional[str]) -> Optional[str]:
     return url if url and re.match(r"(?!file:)[a-z][a-z0-9+.-]*://|[^/\\:]+@[^/\\:]+:", url, re.IGNORECASE) else None
 
 
-def _names_on_disk(folder: Path) -> set[str]:
-    try:
-        return {
-            item.name for item in folder.iterdir()
-            if not item.name.startswith(".") and not item.is_symlink() and item.is_dir()
-        }
-    except OSError:  # not in this checkout, or a sync removed it meanwhile
-        return set()
-
-
 def _folded(folder: PurePosixPath) -> PurePosixPath:
     return PurePosixPath(str(folder).casefold())
 
@@ -91,15 +81,30 @@ class _FolderTree:
     """The folders of one repository that the caller may know about."""
 
     def __init__(self, root: Path, visible: list[dict[str, Any]], hidden: list[dict[str, Any]]) -> None:
-        self._root = root.resolve()
+        self._root = root
         self._visible = {_folder_of(project) for project in visible}
         # A rename that only changes case upstream must not uncover a hidden folder.
         self._hidden = {_folded(_folder_of(project)) for project in hidden}
 
+    def _names_on_disk(self, folder: PurePosixPath) -> set[str]:
+        path = self._root
+        try:
+            for part in folder.parts:
+                path /= part
+                if path.is_symlink():  # leads outside, or to a folder hidden under its own name
+                    return set()
+            return {
+                item.name for item in path.iterdir()
+                if not item.name.startswith(".") and not item.is_symlink() and item.is_dir()
+            }
+        except OSError:  # not in this checkout, or a sync removed it meanwhile
+            return set()
+
     def _allows(self, folder: PurePosixPath) -> bool:
         if any(path.is_relative_to(folder) for path in self._visible):
             return True  # the way to a visible project
-        if any(path.is_relative_to(_folded(folder)) for path in self._hidden):
+        folded = _folded(folder)
+        if any(path.is_relative_to(folded) for path in self._hidden):
             return False
         # Neither holds a project, so the nearest project around it decides.
         for parent in folder.parents:
@@ -111,10 +116,8 @@ class _FolderTree:
 
     def children(self, folder: PurePosixPath, *, archived: bool = False) -> list[PurePosixPath]:
         """The folders in ``folder``, with those of visible projects this checkout does not have."""
-        here = (self._root / folder).resolve()
-        on_disk = _names_on_disk(here) if here.is_relative_to(self._root) else set()  # a link can lead out
         names = {
-            name for name in on_disk if archived or name.lower() not in ARCHIVE_DIR_NAMES
+            name for name in self._names_on_disk(folder) if archived or name.lower() not in ARCHIVE_DIR_NAMES
         }
         depth = len(folder.parts)
         names.update(
