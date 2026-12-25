@@ -77,6 +77,7 @@ class SymbolLibrary:
     block_items: list[tuple[str, str]]
     blocks: dict[str, str]
     aliases: dict[str, str]
+    top_level_units: dict[str, list[tuple[str, str]]] | None = None
 
 
 @dataclass
@@ -349,18 +350,25 @@ class _SavepointRecoveryError(RuntimeError):
     """Raised when a savepoint cannot be created, rolled back, or released."""
 
 
+def _exec_savepoint_sql(conn: Any, sql: str) -> None:
+    try:
+        conn.execute(sql, prepare=False)
+    except TypeError:
+        conn.execute(sql)
+
+
 @contextmanager
 def _savepoint(conn: Any, name: str) -> Iterator[None]:
     try:
-        conn.execute(f"SAVEPOINT {name}")
+        _exec_savepoint_sql(conn, f"SAVEPOINT {name}")
     except Exception as exc:
         raise _SavepointRecoveryError(f"Failed to create savepoint {name}: {exc}") from exc
     try:
         yield
     except Exception:
         try:
-            conn.execute(f"ROLLBACK TO SAVEPOINT {name}")
-            conn.execute(f"RELEASE SAVEPOINT {name}")
+            _exec_savepoint_sql(conn, f"ROLLBACK TO SAVEPOINT {name}")
+            _exec_savepoint_sql(conn, f"RELEASE SAVEPOINT {name}")
         except Exception as rollback_exc:
             raise _SavepointRecoveryError(
                 f"Failed to roll back savepoint {name}: {rollback_exc}"
@@ -368,7 +376,7 @@ def _savepoint(conn: Any, name: str) -> Iterator[None]:
         raise
     else:
         try:
-            conn.execute(f"RELEASE SAVEPOINT {name}")
+            _exec_savepoint_sql(conn, f"RELEASE SAVEPOINT {name}")
         except Exception as release_exc:
             raise _SavepointRecoveryError(
                 f"Failed to release savepoint {name}: {release_exc}"
@@ -1005,6 +1013,10 @@ def _database_tables(conn: sqlite3.Connection, include_tables: set[str]) -> list
 
 
 def _build_symbol_index(service: Any, symbols_root: Path) -> dict[str, SymbolLibrary]:
+    from app.services.project_component_bundle_assets import (  # noqa: PLC0415
+        index_top_level_symbol_units,
+    )
+
     libraries: dict[str, SymbolLibrary] = {}
     for symbol_file in sorted(symbols_root.glob("*.kicad_sym")):
         raw_library = symbol_file.stem
@@ -1012,7 +1024,9 @@ def _build_symbol_index(service: Any, symbols_root: Path) -> dict[str, SymbolLib
         text = _read_text(symbol_file)
         blocks_list = service.asset_files.extract_top_level_symbol_blocks(text)
         version, generator = service.asset_files.symbol_header(text)
-        blocks = {name: block for name, block in blocks_list}
+        blocks: dict[str, str] = {}
+        for name, block in blocks_list:
+            blocks.setdefault(name, block)
         aliases: dict[str, str | None] = {}
         for symbol_name in blocks:
             for alias in _alias_values(symbol_name):
@@ -1027,6 +1041,7 @@ def _build_symbol_index(service: Any, symbols_root: Path) -> dict[str, SymbolLib
             block_items=blocks_list,
             blocks=blocks,
             aliases={key: value for key, value in aliases.items() if value},
+            top_level_units=index_top_level_symbol_units(blocks_list),
         )
     return libraries
 
@@ -1041,7 +1056,13 @@ def _symbol_payload_from_index(library: SymbolLibrary, selected_symbol: str) -> 
             flatten_symbol_definition,
         )
 
-        flattened = flatten_symbol_definition(library.text, selected_symbol)
+        flattened = flatten_symbol_definition(
+            library.text,
+            selected_symbol,
+            blocks=library.block_items,
+            by_name=library.blocks,
+            units_by_parent=library.top_level_units,
+        )
         if flattened is None:
             raise ValueError(
                 f"Symbol {selected_symbol} extends a symbol that is not in {library.path.name}"
@@ -1049,9 +1070,12 @@ def _symbol_payload_from_index(library: SymbolLibrary, selected_symbol: str) -> 
     if flattened is not None and flattened != base_block:
         all_blocks_text = flattened
     else:
-        escaped_name = re.escape(selected_symbol)
-        unit_pattern = re.compile(rf"^{escaped_name}_\d+_\d+$")
-        unit_blocks = [block for name, block in library.block_items if unit_pattern.match(name)]
+        if library.top_level_units is not None:
+            unit_blocks = [block for _, block in library.top_level_units.get(selected_symbol, ())]
+        else:
+            escaped_name = re.escape(selected_symbol)
+            unit_pattern = re.compile(rf"^{escaped_name}_\d+_\d+$")
+            unit_blocks = [block for name, block in library.block_items if unit_pattern.match(name)]
         all_blocks_text = "\n  ".join([base_block] + unit_blocks)
     return (
         f"(kicad_symbol_lib (version {library.version}) (generator {library.generator})\n"
@@ -1306,6 +1330,7 @@ def main() -> int:
 
     target_conn_context = None
     target_conn = None
+    conn_exc: tuple[Any, Any, Any] = (None, None, None)
     try:
         if stats.hard_conflicts:
             fatal_error = True
@@ -1313,8 +1338,9 @@ def main() -> int:
                 _record_error(stats, conflict)
         elif not args.dry_run:
             service.initialize()
-            target_conn_context = service.connection()
-            target_conn = target_conn_context.__enter__()
+            entered_context = service.connection()
+            target_conn = entered_context.__enter__()
+            target_conn_context = entered_context
             writer.begin_batch(target_conn)
             if args.replace_catalog:
                 print("Clearing existing Prism catalog rows ...", flush=True)
@@ -1357,13 +1383,21 @@ def main() -> int:
                 )
     except Exception as exc:  # noqa: BLE001
         fatal_error = True
-        if target_conn is not None:
-            target_conn.rollback()
+        conn_exc = (type(exc), exc, exc.__traceback__)
         _record_error(stats, str(exc))
+        if target_conn is not None:
+            try:
+                target_conn.rollback()
+            except Exception as rollback_exc:  # noqa: BLE001
+                _record_error(stats, f"Rollback failed after fatal error: {rollback_exc}")
     finally:
         source_conn.close()
         if target_conn_context is not None:
-            target_conn_context.__exit__(None, None, None)
+            try:
+                target_conn_context.__exit__(*conn_exc)
+            except Exception as exit_exc:  # noqa: BLE001
+                fatal_error = True
+                _record_error(stats, f"Connection cleanup failed: {exit_exc}")
 
     report = asdict(stats)
     report["groups"] = [

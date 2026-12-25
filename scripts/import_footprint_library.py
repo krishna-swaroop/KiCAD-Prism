@@ -161,18 +161,25 @@ class _SavepointRecoveryError(RuntimeError):
     """Raised when a savepoint cannot be created, rolled back, or released."""
 
 
+def _exec_savepoint_sql(conn: Any, sql: str) -> None:
+    try:
+        conn.execute(sql, prepare=False)
+    except TypeError:
+        conn.execute(sql)
+
+
 @contextmanager
 def _savepoint(conn: Any, name: str) -> Iterator[None]:
     try:
-        conn.execute(f"SAVEPOINT {name}")
+        _exec_savepoint_sql(conn, f"SAVEPOINT {name}")
     except Exception as exc:
         raise _SavepointRecoveryError(f"Failed to create savepoint {name}: {exc}") from exc
     try:
         yield
     except Exception:
         try:
-            conn.execute(f"ROLLBACK TO SAVEPOINT {name}")
-            conn.execute(f"RELEASE SAVEPOINT {name}")
+            _exec_savepoint_sql(conn, f"ROLLBACK TO SAVEPOINT {name}")
+            _exec_savepoint_sql(conn, f"RELEASE SAVEPOINT {name}")
         except Exception as rollback_exc:
             raise _SavepointRecoveryError(
                 f"Failed to roll back savepoint {name}: {rollback_exc}"
@@ -180,7 +187,7 @@ def _savepoint(conn: Any, name: str) -> Iterator[None]:
         raise
     else:
         try:
-            conn.execute(f"RELEASE SAVEPOINT {name}")
+            _exec_savepoint_sql(conn, f"RELEASE SAVEPOINT {name}")
         except Exception as release_exc:
             raise _SavepointRecoveryError(
                 f"Failed to release savepoint {name}: {release_exc}"
@@ -689,6 +696,8 @@ def main() -> int:
     service = ComponentCatalogService(store_root=args.store_root, database_url=args.database_url or None)
     fatal_error = False
     conn_context = None
+    conn = None
+    conn_exc: tuple[Any, Any, Any] = (None, None, None)
     try:
         if args.dry_run:
             for plan in plans:
@@ -704,8 +713,9 @@ def main() -> int:
         else:
             service.initialize()
             writer = build_import_writer(service.runtime)
-            conn_context = service.connection()
-            conn = conn_context.__enter__()
+            entered_context = service.connection()
+            conn = entered_context.__enter__()
+            conn_context = entered_context
             writer.begin_batch(conn)
             _import_plans(
                 plans,
@@ -722,10 +732,20 @@ def main() -> int:
             conn.commit()
     except Exception as exc:  # noqa: BLE001
         fatal_error = True
+        conn_exc = (type(exc), exc, exc.__traceback__)
         _record_error(stats, str(exc))
+        if conn is not None:
+            try:
+                conn.rollback()
+            except Exception as rollback_exc:  # noqa: BLE001
+                _record_error(stats, f"Rollback failed after fatal error: {rollback_exc}")
     finally:
         if conn_context is not None:
-            conn_context.__exit__(None, None, None)
+            try:
+                conn_context.__exit__(*conn_exc)
+            except Exception as exit_exc:  # noqa: BLE001
+                fatal_error = True
+                _record_error(stats, f"Connection cleanup failed: {exit_exc}")
         service.close()
 
     report = asdict(stats)

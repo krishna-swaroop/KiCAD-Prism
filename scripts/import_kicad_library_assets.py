@@ -324,18 +324,25 @@ class _SavepointRecoveryError(RuntimeError):
     """Raised when a savepoint cannot be created, rolled back, or released."""
 
 
+def _exec_savepoint_sql(conn: Any, sql: str) -> None:
+    try:
+        conn.execute(sql, prepare=False)
+    except TypeError:
+        conn.execute(sql)
+
+
 @contextmanager
 def _savepoint(conn: Any, name: str) -> Iterator[None]:
     try:
-        conn.execute(f"SAVEPOINT {name}")
+        _exec_savepoint_sql(conn, f"SAVEPOINT {name}")
     except Exception as exc:
         raise _SavepointRecoveryError(f"Failed to create savepoint {name}: {exc}") from exc
     try:
         yield
     except Exception:
         try:
-            conn.execute(f"ROLLBACK TO SAVEPOINT {name}")
-            conn.execute(f"RELEASE SAVEPOINT {name}")
+            _exec_savepoint_sql(conn, f"ROLLBACK TO SAVEPOINT {name}")
+            _exec_savepoint_sql(conn, f"RELEASE SAVEPOINT {name}")
         except Exception as rollback_exc:
             raise _SavepointRecoveryError(
                 f"Failed to roll back savepoint {name}: {rollback_exc}"
@@ -343,7 +350,7 @@ def _savepoint(conn: Any, name: str) -> Iterator[None]:
         raise
     else:
         try:
-            conn.execute(f"RELEASE SAVEPOINT {name}")
+            _exec_savepoint_sql(conn, f"RELEASE SAVEPOINT {name}")
         except Exception as release_exc:
             raise _SavepointRecoveryError(
                 f"Failed to release savepoint {name}: {release_exc}"
@@ -421,7 +428,10 @@ def _import_symbols(
             text = normalized.decode("utf-8", errors="ignore")
             symbols = _discover_symbol_names_in_text(text)
             parsed_blocks = service.asset_files.extract_top_level_symbol_blocks(text)
-            blocks = dict(parsed_blocks)
+            blocks: dict[str, str] = {}
+            for name, block in parsed_blocks:
+                blocks.setdefault(name, block)
+            top_level_units: dict[str, list[tuple[str, str]]] | None = None
             if not symbols:
                 local_stats.skipped_files += 1
                 local_stats.errors.append(f"No symbols found in {symbol_file}")
@@ -435,9 +445,18 @@ def _import_symbols(
                     if "(extends" in symbol_block:
                         from app.services.project_component_bundle_assets import (  # noqa: PLC0415
                             flatten_symbol_definition,
+                            index_top_level_symbol_units,
                         )
 
-                        flattened = flatten_symbol_definition(text, symbol_name)
+                        if top_level_units is None:
+                            top_level_units = index_top_level_symbol_units(parsed_blocks)
+                        flattened = flatten_symbol_definition(
+                            text,
+                            symbol_name,
+                            blocks=parsed_blocks,
+                            by_name=blocks,
+                            units_by_parent=top_level_units,
+                        )
                         if flattened is None:
                             raise ValueError(
                                 f"Symbol {symbol_name} extends a symbol that is not in {symbol_file.name}"
@@ -776,6 +795,7 @@ def main() -> int:
 
     conn = None
     conn_context = None
+    conn_exc: tuple[Any, Any, Any] = (None, None, None)
     fatal_error = False
     try:
         # A dry run only reads the store and opens no catalog connection: it
@@ -785,8 +805,9 @@ def main() -> int:
                 service.runtime.ensure_storage_dirs()
             else:
                 service.initialize()
-                conn_context = service.connection()
-                conn = conn_context.__enter__()
+                entered_context = service.connection()
+                conn = entered_context.__enter__()
+                conn_context = entered_context
                 if jobs > 1:
                     print("--jobs is ignored while indexing DB rows directly; use --no-index-db for parallel file import.", file=sys.stderr)
                     jobs = 1
@@ -839,12 +860,20 @@ def main() -> int:
                 conn.commit()
     except Exception as exc:  # noqa: BLE001
         fatal_error = True
-        if conn is not None:
-            conn.rollback()
+        conn_exc = (type(exc), exc, exc.__traceback__)
         stats.errors.append(str(exc))
+        if conn is not None:
+            try:
+                conn.rollback()
+            except Exception as rollback_exc:  # noqa: BLE001
+                stats.errors.append(f"Rollback failed after fatal error: {rollback_exc}")
     finally:
         if conn_context is not None:
-            conn_context.__exit__(None, None, None)
+            try:
+                conn_context.__exit__(*conn_exc)
+            except Exception as exit_exc:  # noqa: BLE001
+                fatal_error = True
+                stats.errors.append(f"Connection cleanup failed: {exit_exc}")
         service.close()
 
     report = asdict(stats)
