@@ -115,11 +115,6 @@ class CatalogPreviewPipeline:
     # -- paths and identity -------------------------------------------------
 
     @staticmethod
-    def preview_output_path(runtime: CatalogRuntime, asset_id: str, kind: str) -> Path:
-        bucket = "symbols" if kind == PREVIEW_KIND_SYMBOL else "footprints"
-        return runtime.store_root / "previews" / bucket / f"{asset_id}.svg"
-
-    @staticmethod
     def preview_version_path(runtime: CatalogRuntime, asset_id: str, kind: str, sha256: str) -> Path:
         bucket = "symbols" if preview_base_kind(kind) == PREVIEW_KIND_SYMBOL else "footprints"
         return runtime.store_root / "previews" / "versions" / bucket / asset_id / f"{sha256}.svg"

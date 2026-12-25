@@ -595,83 +595,6 @@ class TitleBlockField:
     value: str
 
 
-def draw_frame(builder: SheetBuilder, *, margin: float = 10.0) -> Rect:
-    """Draw the sheet border and return the usable interior rectangle."""
-
-    outer = Rect(0.0, 0.0, builder.width, builder.height)
-    inner = outer.inset(margin)
-    builder.rect(inner, width=0.5)
-    return inner
-
-
-def draw_title_block(
-    builder: SheetBuilder,
-    area: Rect,
-    *,
-    title: str,
-    fields: Sequence[TitleBlockField],
-    height: float = 30.0,
-    width: float = 110.0,
-) -> Rect:
-    """Draw a title block in *area*'s bottom-right; return the space left above.
-
-    The fields are supplied by the caller and rendered in the given order --
-    the engine never invents a date or an author, because a sheet that carries
-    build-time metadata is not reproducible.
-    """
-
-    block = Rect(area.right - width, area.bottom - height, width, height)
-    builder.rect(block, width=0.5)
-
-    title_height = 8.0
-    builder.line(block.x, block.y + title_height, block.right, block.y + title_height, width=0.35)
-    builder.text(
-        block.x + 2.0,
-        block.y + title_height - 2.5,
-        fit_text(
-            title,
-            width - 4.0,
-            3.5,
-            family="display",
-            typography=builder.typography,
-        ),
-        size=3.5,
-        family="display",
-    )
-
-    rows = max(1, len(fields))
-    row_height = (height - title_height) / rows
-    for index, entry in enumerate(fields):
-        top = block.y + title_height + index * row_height
-        if index:
-            builder.line(block.x, top, block.right, top, width=0.2, colour="#666666")
-        baseline = top + row_height - 1.6
-        builder.text(
-            block.x + 2.0,
-            baseline,
-            entry.label,
-            size=2.2,
-            family="display",
-            colour="#444444",
-        )
-        builder.text(
-            block.right - 2.0,
-            baseline,
-            fit_text(
-                entry.value,
-                width - 34.0,
-                2.6,
-                family="mono",
-                typography=builder.typography,
-            ),
-            size=2.6,
-            anchor="end",
-            family="mono",
-        )
-
-    return Rect(area.x, area.y, area.width, block.y - area.y)
-
-
 #: Smallest text a released drawing may carry.  ISO 3098 puts the floor for
 #: printed technical lettering at 1.8 mm, and a table nobody can read is not a
 #: cheaper way to fit content -- it is a missing table.
@@ -939,22 +862,6 @@ def split_columns(
                 spilling = True
         fitted.append(kept)
     return fitted, overflow, factor
-
-
-def fit_tables(
-    tables: Sequence[Table],
-    area: "Rect",
-    *,
-    gap: float = 6.0,
-    min_font: float = MIN_TABLE_FONT,
-    sheet_style: str = DEFAULT_SHEET_STYLE,
-) -> tuple[list[Table], float]:
-    """Scale one stacked column of tables to sit inside *area*."""
-
-    fitted, factor = fit_columns(
-        [tables], area, gap=gap, min_font=min_font, sheet_style=sheet_style
-    )
-    return fitted[0], factor
 
 
 #: Gutter kept clear at a cell's trailing edge, as a fraction of the drawn font

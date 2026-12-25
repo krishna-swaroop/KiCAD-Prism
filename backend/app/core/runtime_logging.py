@@ -233,17 +233,6 @@ def start_poller() -> None:
         _POLLER.start()
 
 
-def _stop_poller() -> None:
-    """Stop the poller for a test that inspects levels directly."""
-
-    global _POLLER
-    with _POLLER_LOCK:
-        thread, _POLLER = _POLLER, None
-        _STOP.set()
-    if thread is not None and thread.is_alive():
-        thread.join(timeout=POLL_SECONDS + 5)
-
-
 __all__ = [
     "DEFAULT_LOGGERS",
     "MINUTES_MAX",

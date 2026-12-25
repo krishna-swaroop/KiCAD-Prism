@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import os
@@ -12,7 +11,6 @@ import uuid
 from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
 from psycopg.types.json import Jsonb
@@ -63,15 +61,6 @@ def _utc_now_iso() -> str:
 
 def _new_id(prefix: str = "") -> str:
     return f"{prefix}{uuid.uuid4().hex[:12]}"
-
-
-def _hash_file(path: Path) -> Optional[str]:
-    if not path.is_file():
-        return None
-    try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()
-    except OSError:
-        return None
 
 
 def _git_origin(tree: str) -> str:
@@ -249,16 +238,6 @@ class WorkspaceService:
             "Registered repository %s (%s) origin_owner=%s", name, repo_id, origin_owner
         )
         return repo_id
-
-    def get_repository_by_url(self, url: str) -> Optional[Dict[str, Any]]:
-        with self._connect() as conn:
-            row = conn.execute("SELECT * FROM ws_repositories WHERE url=%s", (url,)).fetchone()
-        return self._row_to_dict(row) if row else None
-
-    def get_repository(self, repo_id: str) -> Optional[Dict[str, Any]]:
-        with self._connect() as conn:
-            row = conn.execute("SELECT * FROM ws_repositories WHERE id=%s", (repo_id,)).fetchone()
-        return self._row_to_dict(row) if row else None
 
     def repository_clone_path(self, repository: Dict[str, Any]) -> str:
         """Absolute checkout path for a repository row.
@@ -678,89 +657,6 @@ class WorkspaceService:
             for table, trigger in _RELEASE_IMMUTABLE_TRIGGERS:
                 conn.execute(f"ALTER TABLE {table} ENABLE TRIGGER {trigger}")
 
-    # ------------------------------------------------------------------
-    # Job CRUD
-    # ------------------------------------------------------------------
-
-    @staticmethod
-    def _job_payload(fields: Dict[str, Any]) -> str:
-        return json.dumps(fields, separators=(",", ":"), sort_keys=True)
-
-    @staticmethod
-    def _row_to_job(row: Any) -> Dict[str, Any]:
-        raw_payload = row["payload"] or {}
-        payload = json.loads(raw_payload) if isinstance(raw_payload, str) else dict(raw_payload)
-        payload.update({
-            "job_id": row["id"],
-            "status": row["status"],
-            "message": row["message"],
-            "percent": row["percent"],
-            "type": payload.get("type") or row["kind"],
-            "created_at": row["created_at"],
-            "updated_at": row["updated_at"],
-        })
-        return payload
-
-    def create_job(self, job_id: str, kind: str, **fields: Any) -> None:
-        now = _utc_now_iso()
-        status = str(fields.pop("status", "running"))
-        message = str(fields.pop("message", ""))
-        percent = float(fields.pop("percent", 0) or 0)
-        fields.setdefault("type", kind)
-        with self._connect() as conn:
-            conn.execute(
-                """INSERT INTO ws_jobs
-                   (id,kind,status,message,percent,payload,created_at,updated_at)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
-                   ON CONFLICT (id) DO UPDATE SET
-                     kind=EXCLUDED.kind, status=EXCLUDED.status,
-                     message=EXCLUDED.message, percent=EXCLUDED.percent,
-                     payload=EXCLUDED.payload, updated_at=EXCLUDED.updated_at""",
-                (job_id, kind, status, message, percent, self._job_payload(fields), now, now),
-            )
-            conn.commit()
-
-    def update_job(self, job_id: str, **fields: Any) -> bool:
-        with self._connect() as conn:
-            row = conn.execute("SELECT payload FROM ws_jobs WHERE id=%s", (job_id,)).fetchone()
-            if not row:
-                return False
-            raw_payload = row["payload"] or {}
-            payload = json.loads(raw_payload) if isinstance(raw_payload, str) else dict(raw_payload)
-            status = fields.pop("status", None)
-            message = fields.pop("message", None)
-            percent = fields.pop("percent", None)
-            payload.update(fields)
-            updates = ["payload=%s", "updated_at=%s"]
-            values: List[Any] = [self._job_payload(payload), _utc_now_iso()]
-            if status is not None:
-                updates.append("status=%s")
-                values.append(str(status))
-            if message is not None:
-                updates.append("message=%s")
-                values.append(str(message))
-            if percent is not None:
-                updates.append("percent=%s")
-                values.append(float(percent or 0))
-            values.append(job_id)
-            cur = conn.execute(f"UPDATE ws_jobs SET {', '.join(updates)} WHERE id=%s", values)
-            conn.commit()
-        return cur.rowcount > 0
-
-    def get_job(self, job_id: str, kind: Optional[str] = None) -> Optional[Dict[str, Any]]:
-        with self._connect() as conn:
-            if kind:
-                row = conn.execute("SELECT * FROM ws_jobs WHERE id=%s AND kind=%s", (job_id, kind)).fetchone()
-            else:
-                row = conn.execute("SELECT * FROM ws_jobs WHERE id=%s", (job_id,)).fetchone()
-        return self._row_to_job(row) if row else None
-
-    def delete_job(self, job_id: str) -> bool:
-        with self._connect() as conn:
-            cur = conn.execute("DELETE FROM ws_jobs WHERE id=%s", (job_id,))
-            conn.commit()
-        return cur.rowcount > 0
-
     def search_projects(self, query: str, limit: int = 100, user_role: Optional[Role] = None) -> List[Dict[str, Any]]:
         like = f"%{query}%"
         # One branch per column so each can use its trigram index (``m149``); an OR across the join cannot.
@@ -851,33 +747,6 @@ class WorkspaceService:
             conn.commit()
 
     # ------------------------------------------------------------------
-    # Portfolio CRUD
-    # ------------------------------------------------------------------
-
-    def upsert_portfolio(self, project_id: str, model_rel: Optional[str] = None,
-                         tags: Optional[List[str]] = None, scene_config: Optional[str] = None) -> None:
-        tags_json = json.dumps(tags or [])
-        with self._connect() as conn:
-            conn.execute(
-                """INSERT INTO ws_project_portfolio (project_id,model_rel,tags,scene_config)
-                   VALUES (%s,%s,%s,%s)
-                   ON CONFLICT(project_id) DO UPDATE SET
-                     model_rel=excluded.model_rel, tags=excluded.tags, scene_config=excluded.scene_config""",
-                (project_id, model_rel, tags_json, scene_config),
-            )
-            conn.commit()
-
-    def get_portfolio(self, project_id: str) -> Optional[Dict[str, Any]]:
-        with self._connect() as conn:
-            row = conn.execute("SELECT * FROM ws_project_portfolio WHERE project_id=%s", (project_id,)).fetchone()
-        if not row:
-            return None
-        d = self._row_to_dict(row)
-        raw_tags = d.get("tags") or []
-        d["tags"] = json.loads(raw_tags) if isinstance(raw_tags, str) else raw_tags
-        return d
-
-    # ------------------------------------------------------------------
     # Folder CRUD
     # ------------------------------------------------------------------
 
@@ -964,7 +833,6 @@ class WorkspaceService:
         raw_roles = folder.get("allowed_roles") or []
         folder["allowed_roles"] = json.loads(raw_roles) if isinstance(raw_roles, str) else raw_roles
         return folder
-
 
 
     def delete_folder(self, folder_id: str, cascade: bool = True) -> bool:
@@ -1091,14 +959,6 @@ class WorkspaceService:
             "folders": cf_list,
             "projects": [self._project_row_to_dict(p) for p in projects],
         }
-
-    def is_folder_visible_to_role(self, folder_id: Optional[str], user_role: Optional[Role]) -> bool:
-        if folder_id is None:
-            return True
-        f = self.get_folder(folder_id)
-        if not f:
-            return False
-        return self._is_folder_visible(f, user_role)
 
     # ------------------------------------------------------------------
     # Bootstrap (single query for workspace view)

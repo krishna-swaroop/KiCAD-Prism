@@ -330,16 +330,6 @@ class CatalogComponentReadModels:
             grouped.setdefault(str(row["component_id"]), []).append(dict(row))
         return grouped
 
-    def load_previews_for_assets(self, conn: Any, asset_ids: list[str]) -> list[dict[str, Any]]:
-        if not asset_ids:
-            return []
-        placeholders = ",".join("%s" for _ in asset_ids)
-        rows = conn.execute(
-            f"SELECT * FROM asset_previews WHERE asset_id IN ({placeholders}) ORDER BY kind, updated_at DESC",
-            tuple(asset_ids),
-        ).fetchall()
-        return [dict(row) for row in rows]
-
     def load_previews_for_revision(self, conn: Any, revision_id: str) -> list[dict[str, Any]]:
         output_rows = conn.execute(
             """

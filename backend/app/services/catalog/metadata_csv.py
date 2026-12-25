@@ -9,29 +9,9 @@ import io
 import re
 from typing import Any, Iterable, Iterator, Mapping
 
-from app.services.catalog.metadata_descriptors import BUILTIN_METADATA_DESCRIPTORS
 from app.services.catalog.metadata_schema import METADATA_SCHEMA_VERSION
-from app.services.catalog.normalization import json_loads as _json_loads, slugify
+from app.services.catalog.normalization import json_loads as _json_loads
 
-
-CSV_REQUIRED_COLUMNS = (
-    "value",
-    "datasheet",
-    "description",
-    "manufacturer",
-    "manufacturer_part_number",
-)
-
-CSV_ASSET_COLUMNS = (
-    "symbol_file_path",
-    "symbol_target_library",
-    "symbol_target_name",
-    "footprint_file_path",
-    "footprint_target_library",
-    "footprint_target_name",
-    "model_3d_file_path",
-    "spice_file_path",
-)
 
 CSV_SPREADSHEET_TEXT_GUARD = "\u200b"
 
@@ -64,15 +44,6 @@ class FilteredMetadataCsvChanges:
     items: list[dict[str, Any]]
     skipped_unchanged_rows: int
     used_proposals: list[dict[str, Any]]
-
-
-@dataclass(frozen=True)
-class PreparedMetadataCsvImportRow:
-    """A normalized legacy import row and its pure derived payloads."""
-
-    row: dict[str, str]
-    asset_links: tuple[tuple[str, str, str, str], ...]
-    payload: dict[str, str]
 
 
 class CatalogMetadataCsv:
@@ -292,51 +263,11 @@ class CatalogMetadataCsv:
             used_proposals=used_proposals,
         )
 
-    @staticmethod
-    def normalize_csv_row(row: dict[str, str], row_index: int) -> dict[str, str]:
-        normalized = {
-            slugify(key, key).replace("-", "_"): (value or "").strip()
-            for key, value in row.items()
-        }
-        for required in CSV_REQUIRED_COLUMNS:
-            if not normalized.get(required, "").strip():
-                raise ValueError(f"Row {row_index}: missing required column '{required}'")
-        return normalized
-
-    @staticmethod
-    def prepare_import_row(row: dict[str, str]) -> PreparedMetadataCsvImportRow:
-        asset_links: list[tuple[str, str, str, str]] = []
-        if row.get("symbol_file_path"):
-            asset_links.append(("symbol", row["symbol_file_path"], row.get("symbol_target_library", ""), row.get("symbol_target_name", "")))
-        if row.get("footprint_file_path"):
-            asset_links.append(("footprint", row["footprint_file_path"], row.get("footprint_target_library", ""), row.get("footprint_target_name", "")))
-        if row.get("model_3d_file_path"):
-            asset_links.append(("3dmodel", row["model_3d_file_path"], "", ""))
-        if row.get("spice_file_path"):
-            asset_links.append(("spice", row["spice_file_path"], "", ""))
-        payload = {
-            descriptor.key: (
-                row[descriptor.request_csv_field()]
-                if descriptor.request_csv_field() in CSV_REQUIRED_COLUMNS
-                else row.get(descriptor.request_csv_field(), "")
-            )
-            for descriptor in BUILTIN_METADATA_DESCRIPTORS
-        }
-        return PreparedMetadataCsvImportRow(
-            row=row,
-            asset_links=tuple(asset_links),
-            payload=payload,
-        )
-
-
 __all__ = [
-    "CSV_ASSET_COLUMNS",
     "CSV_EXPORT_CHUNK_CHARS",
-    "CSV_REQUIRED_COLUMNS",
     "CSV_SPREADSHEET_TEXT_GUARD",
     "CatalogMetadataCsv",
     "FilteredMetadataCsvChanges",
     "ParsedMetadataCsvPreview",
     "PreparedMetadataCsvExport",
-    "PreparedMetadataCsvImportRow",
 ]

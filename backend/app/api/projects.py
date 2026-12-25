@@ -157,13 +157,6 @@ def _read_file_from_commit(
         raise HTTPException(status_code=400, detail="Binary file cannot be decoded") from error
 
 
-def _filter_projects_for_user(
-    projects: List[project_service.Project],
-    user: AuthenticatedUser,
-) -> List[project_service.Project]:
-    return [p for p in projects if workspace.is_folder_visible_to_role(p.folder_id, user.role)]
-
-
 def _load_project_readme_content(
     project: project_service.Project,
     commit: Optional[str] = None,
