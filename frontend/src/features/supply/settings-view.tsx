@@ -1,13 +1,13 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { Bell, Calculator, Database, Link2, RefreshCw, ShieldCheck, type LucideIcon } from "lucide-react";
 
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { User } from "@/types/auth";
 import type { AssessmentSettingsView } from "@/types/supply";
 import { ExchangeRates } from "./exchange-rates";
+import { LoadError } from "./load-error";
 import { MakerSpellings } from "./maker-spellings";
 import { NumberEndings } from "./number-endings";
 import { ScheduleSettings } from "./schedule-settings";
@@ -63,12 +63,7 @@ function Body({ user }: { user: User | null }) {
   if (loaded.status === "error" || !loaded.data) {
     return (
       <div className="flex-1 p-6">
-        <Alert variant="destructive">
-          <AlertDescription className="flex items-center justify-between gap-3">
-            {loaded.error}
-            <Button size="sm" variant="outline" onClick={loaded.retry}>Retry</Button>
-          </AlertDescription>
-        </Alert>
+        <LoadError error={loaded.error} onRetry={loaded.retry} />
       </div>
     );
   }

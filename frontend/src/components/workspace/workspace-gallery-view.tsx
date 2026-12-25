@@ -17,13 +17,11 @@ import {
 interface WorkspaceGalleryViewProps {
   searchQuery: string;
   isSearching: boolean;
-  searchResults: Project[];
   selectedProjectId: string | null;
-  propertiesPanelOpen?: boolean;
   bulkSelectedProjectIds: ReadonlySet<string>;
-  currentFolderId: string | null;
   visibleFolders: FolderTreeItem[];
-  visibleProjects: Project[];
+  /** The boards on this page: the search matches, or the folder's own. */
+  projects: Project[];
   getProjectDisplayName: (project: Project) => string;
   onSelectProject: (project: Project) => void;
   onToggleProjectSelection: (projectId: string, selected: boolean) => void;
@@ -44,12 +42,10 @@ interface WorkspaceGalleryViewProps {
 export function WorkspaceGalleryView({
   searchQuery,
   isSearching,
-  searchResults,
   selectedProjectId,
-  propertiesPanelOpen = false,
   bulkSelectedProjectIds,
   visibleFolders,
-  visibleProjects,
+  projects,
   getProjectDisplayName,
   onSelectProject,
   onToggleProjectSelection,
@@ -64,65 +60,70 @@ export function WorkspaceGalleryView({
   projectsToolbar,
   projectCount,
 }: WorkspaceGalleryViewProps) {
+  const propertiesPanelOpen = selectedProjectId !== null;
   const projectGridClass = propertiesPanelOpen ? PROJECT_GRID_CLASS_COMPACT : PROJECT_GRID_CLASS;
   const folderGridClass = propertiesPanelOpen ? FOLDER_GRID_CLASS_COMPACT : FOLDER_GRID_CLASS;
   const selectCheckboxClass = propertiesPanelOpen
     ? "h-4 w-4 border-2 bg-background/95 shadow-md"
     : "h-5 w-5 border-2 bg-background/95 shadow-md";
 
+  const projectGrid = (
+    <div className={projectGridClass} data-testid="project-gallery-grid">
+      {projects.map((project) => (
+        <div key={project.id} className="group relative">
+          {canManageProjects && (
+            <div
+              className={`absolute left-2 top-2 z-10 transition-opacity focus-within:opacity-100 group-hover:opacity-100 ${
+                bulkSelectedProjectIds.has(project.id) ? "opacity-100" : "opacity-0"
+              }`}
+              onClick={(event) => event.stopPropagation()}
+              onDoubleClick={(event) => event.stopPropagation()}
+            >
+              <Checkbox
+                className={selectCheckboxClass}
+                checked={bulkSelectedProjectIds.has(project.id)}
+                onCheckedChange={(checked) => onToggleProjectSelection(project.id, checked === true)}
+                aria-label={`Select ${getProjectDisplayName(project)}`}
+              />
+            </div>
+          )}
+          <ProjectCard
+            project={project}
+            dense={propertiesPanelOpen}
+            selected={selectedProjectId === project.id || bulkSelectedProjectIds.has(project.id)}
+            searchQuery={isSearching ? searchQuery : ""}
+            onClick={() => onSelectProject(project)}
+            onDoubleClick={() => onOpenProject(project)}
+            actions={
+              <ProjectActionMenu
+                project={project}
+                projectName={getProjectDisplayName(project)}
+                onMove={onMoveProject}
+                onDelete={onDeleteProject}
+                onRegenerateThumbnail={onRegenerateThumbnail}
+                canManage={canManageProjects}
+              />
+            }
+          />
+        </div>
+      ))}
+    </div>
+  );
+
   return (
     <div className="space-y-8">
       {isSearching ? (
         <>
           <section className="space-y-3">
-          <WorkspaceSectionHeading icon={CircuitBoard} title="Matching boards" count={searchResults.length}>
+          <WorkspaceSectionHeading icon={CircuitBoard} title="Matching boards" count={projects.length}>
             {projectsToolbar}
           </WorkspaceSectionHeading>
-          {searchResults.length === 0 ? (
+          {projects.length === 0 ? (
             <div className="rounded-xl border border-dashed p-10 text-center text-sm text-muted-foreground">
               No projects found for "{searchQuery}".
             </div>
           ) : (
-            <div className={projectGridClass} data-testid="project-gallery-grid">
-              {searchResults.map((project) => (
-                <div key={project.id} className="group relative">
-                  {canManageProjects && (
-                    <div
-                      className={`absolute left-2 top-2 z-10 transition-opacity focus-within:opacity-100 group-hover:opacity-100 ${
-                        bulkSelectedProjectIds.has(project.id) ? "opacity-100" : "opacity-0"
-                      }`}
-                      onClick={(event) => event.stopPropagation()}
-                      onDoubleClick={(event) => event.stopPropagation()}
-                    >
-                      <Checkbox
-                        className={selectCheckboxClass}
-                        checked={bulkSelectedProjectIds.has(project.id)}
-                        onCheckedChange={(checked) => onToggleProjectSelection(project.id, checked === true)}
-                        aria-label={`Select ${getProjectDisplayName(project)}`}
-                      />
-                    </div>
-                  )}
-                  <ProjectCard
-                    project={project}
-                    dense={propertiesPanelOpen}
-                    selected={selectedProjectId === project.id || bulkSelectedProjectIds.has(project.id)}
-                    searchQuery={searchQuery}
-                    onClick={() => onSelectProject(project)}
-                    onDoubleClick={() => onOpenProject(project)}
-                    actions={
-                      <ProjectActionMenu
-                        project={project}
-                        projectName={getProjectDisplayName(project)}
-                        onMove={onMoveProject}
-                        onDelete={onDeleteProject}
-                        onRegenerateThumbnail={onRegenerateThumbnail}
-                        canManage={canManageProjects}
-                      />
-                    }
-                  />
-                </div>
-              ))}
-            </div>
+            projectGrid
           )}
           </section>
         </>
@@ -172,53 +173,15 @@ export function WorkspaceGalleryView({
           )}
 
           <section className="space-y-3">
-            <WorkspaceSectionHeading icon={CircuitBoard} title="Boards" count={projectCount ?? visibleProjects.length}>
+            <WorkspaceSectionHeading icon={CircuitBoard} title="Boards" count={projectCount ?? projects.length}>
               {projectsToolbar}
             </WorkspaceSectionHeading>
-            {visibleProjects.length === 0 ? (
+            {projects.length === 0 ? (
               <div className="rounded-xl border border-dashed p-10 text-center text-sm text-muted-foreground">
                 No boards in this folder.
               </div>
             ) : (
-              <div className={projectGridClass} data-testid="project-gallery-grid">
-                {visibleProjects.map((project) => (
-                  <div key={project.id} className="group relative">
-                    {canManageProjects && (
-                      <div
-                        className={`absolute left-2 top-2 z-10 transition-opacity focus-within:opacity-100 group-hover:opacity-100 ${
-                          bulkSelectedProjectIds.has(project.id) ? "opacity-100" : "opacity-0"
-                        }`}
-                        onClick={(event) => event.stopPropagation()}
-                        onDoubleClick={(event) => event.stopPropagation()}
-                      >
-                        <Checkbox
-                          className={selectCheckboxClass}
-                          checked={bulkSelectedProjectIds.has(project.id)}
-                          onCheckedChange={(checked) => onToggleProjectSelection(project.id, checked === true)}
-                          aria-label={`Select ${getProjectDisplayName(project)}`}
-                        />
-                      </div>
-                    )}
-                    <ProjectCard
-                      project={project}
-                      dense={propertiesPanelOpen}
-                      selected={selectedProjectId === project.id || bulkSelectedProjectIds.has(project.id)}
-                      onClick={() => onSelectProject(project)}
-                      onDoubleClick={() => onOpenProject(project)}
-                      actions={
-                        <ProjectActionMenu
-                          project={project}
-                          projectName={getProjectDisplayName(project)}
-                          onMove={onMoveProject}
-                          onDelete={onDeleteProject}
-                          onRegenerateThumbnail={onRegenerateThumbnail}
-                          canManage={canManageProjects}
-                        />
-                      }
-                    />
-                  </div>
-                ))}
-              </div>
+              projectGrid
             )}
           </section>
         </>

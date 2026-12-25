@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 
 import { isDialogSubmitShortcut } from "@/lib/dialog-shortcuts";
 import { Button } from "@/components/ui/button";
@@ -12,17 +12,32 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 
-interface CreateFolderDialogProps {
-  open: boolean;
+interface FolderNameDialogProps {
+  title: string;
+  description: string;
+  initialName?: string;
+  submitLabel: string;
+  submittingLabel: string;
   isSubmitting: boolean;
-  onOpenChange: (open: boolean) => void;
+  onClose: () => void;
   onSubmit: (name: string) => void | Promise<void>;
 }
 
-export function CreateFolderDialog({ open, isSubmitting, onOpenChange, onSubmit }: CreateFolderDialogProps) {
+/** Create a folder, or rename one. */
+export function FolderNameDialog({
+  title,
+  description,
+  initialName = "",
+  submitLabel,
+  submittingLabel,
+  isSubmitting,
+  onClose,
+  onSubmit,
+}: FolderNameDialogProps) {
   // Mounted only while open (see workspace.tsx), so each open is a fresh
   // component and the initial value is already the reset.
-  const [name, setName] = useState("");
+  const [name, setName] = useState(initialName);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   const submit = () => {
     const trimmed = name.trim();
@@ -46,13 +61,22 @@ export function CreateFolderDialog({ open, isSubmitting, onOpenChange, onSubmit 
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent onKeyDown={handleDialogKeyDown}>
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent
+        onKeyDown={handleDialogKeyDown}
+        onOpenAutoFocus={(event) => {
+          // The default selects the whole name, so typing a suffix would replace it.
+          event.preventDefault();
+          inputRef.current?.focus();
+          inputRef.current?.setSelectionRange(initialName.length, initialName.length);
+        }}
+      >
         <DialogHeader>
-          <DialogTitle>Create Folder</DialogTitle>
-          <DialogDescription>Create a folder in the current workspace level.</DialogDescription>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         <Input
+          ref={inputRef}
           value={name}
           onChange={(event) => setName(event.target.value)}
           onKeyDown={(event) => {
@@ -64,11 +88,11 @@ export function CreateFolderDialog({ open, isSubmitting, onOpenChange, onSubmit 
           placeholder="Folder name"
         />
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
+          <Button variant="outline" onClick={onClose} disabled={isSubmitting}>
             Cancel
           </Button>
           <Button onClick={submit} disabled={isSubmitting || !name.trim()}>
-            {isSubmitting ? "Creating..." : "Create"}
+            {isSubmitting ? submittingLabel : submitLabel}
           </Button>
         </DialogFooter>
       </DialogContent>

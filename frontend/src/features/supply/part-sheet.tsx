@@ -1,13 +1,12 @@
 import { useEffect } from "react";
 
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { canEditSupply, canFollowSupply, canReviewSupply } from "@/lib/roles";
 import type { User } from "@/types/auth";
 import type { SupplyPartDetail } from "@/types/supply";
+import { LoadError } from "./load-error";
 import { PartDetailSections } from "./part-detail-sections";
 import { StatusDot } from "./status-dot";
 import { PartActions } from "./part-actions";
@@ -69,12 +68,7 @@ function PartBody({ partId, user, onWatchChanged }: { partId: string; user: User
     return (
       <>
         <SheetHeader><SheetTitle>Part</SheetTitle></SheetHeader>
-        <Alert variant="destructive" className="mt-4">
-          <AlertDescription className="flex items-center justify-between gap-3">
-            {error}
-            <Button size="sm" variant="outline" onClick={retry}>Retry</Button>
-          </AlertDescription>
-        </Alert>
+        <LoadError error={error} onRetry={retry} className="mt-4" />
       </>
     );
   }

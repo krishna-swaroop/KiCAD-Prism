@@ -26,12 +26,3 @@ export interface AuthConfig {
 export interface PasswordLoginResult extends User {
     must_change_password: boolean;
 }
-
-export interface ActiveSession {
-    id: string;
-    created_at: string;
-    last_seen_at: string;
-    expires_at: string;
-    user_agent: string;
-    client_ip: string;
-}

@@ -4,7 +4,6 @@ import {
   ChevronDown,
   ChevronUp,
   CircleAlert,
-  ExternalLink,
   FileText,
   Loader2,
   MoreHorizontal,
@@ -26,7 +25,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { formatAgo, formatPrice as formatSupplyPrice } from "@/features/supply/supply-format";
+import { formatAgo } from "@/features/supply/supply-format";
 import { OutsideLink } from "@/panel/components/OutsideLink";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -93,11 +92,6 @@ function formatAvailability(state: string): string {
   if (state === "place_ready") return "CAD complete";
   if (state === "files_partial") return "Files partial";
   return "Metadata only";
-}
-
-/** A price from the panel's API as the app writes one (`formatPrice`). */
-function formatPrice(value: number, currency?: string): string {
-  return formatSupplyPrice(String(value), currency ?? "");
 }
 
 // react-doctor-disable-next-line no-giant-component - detail panel whose sections share one part resource
@@ -635,12 +629,10 @@ function ParameterTable({
 // ─── Availability cards ────────────────────────────────────────────
 
 function AvailabilityCard({ source }: { source: PanelSupplySource }) {
-  const isVendor = source.kind === "vendor";
   const mixedUnits = Boolean(source.mixed_units);
   const warnings = inventoryWarnings(source);
   const uncertain = warnings.length > 0;
   const asOf = formatAgo(source.fetched_at);
-  const breaks = isVendor ? (source.price_breaks ?? []) : [];
   const inStock = !uncertain && source.stock > 0;
   const plentiful = inStock && source.stock > 100;
   const dotTone =
@@ -663,15 +655,6 @@ function AvailabilityCard({ source }: { source: PanelSupplySource }) {
       <div className="flex items-center gap-2 px-3 pb-1 pt-2.5">
         <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dotTone)} />
         <span className="truncate text-xs font-medium">{source.display_name}</span>
-        {isVendor && source.product_url ? (
-          <OutsideLink
-            href={source.product_url}
-            label={`Open ${source.display_name} product page`}
-            className="shrink-0 text-muted-foreground/70 transition-colors hover:text-primary"
-          >
-            <ExternalLink className="h-3 w-3" />
-          </OutsideLink>
-        ) : null}
         {asOf ? (
           <span className="ml-auto shrink-0 text-[10px] text-muted-foreground/60">
             {source.mixed_freshness ? "Latest location update" : "Updated"} {asOf}
@@ -708,29 +691,8 @@ function AvailabilityCard({ source }: { source: PanelSupplySource }) {
               {statusLabel}
             </Badge>
           ) : null}
-          {isVendor && source.unit_price != null ? (
-            <div className="text-right">
-              <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                Unit{source.price_break_qty ? ` × ${formatQuantity(source.price_break_qty)}` : ""}
-              </div>
-              <div className="mt-1.5 text-lg font-semibold leading-none tabular-nums">
-                {formatPrice(source.unit_price, source.currency)}
-              </div>
-            </div>
-          ) : null}
         </div>
       </div>
-
-      {breaks.length > 0 ? (
-        <div className="grid grid-cols-2 gap-x-4 gap-y-1 border-t border-border/40 px-3 py-2">
-          {breaks.map((brk) => (
-            <div key={brk.qty} className="flex items-baseline justify-between text-[10px]">
-              <span className="tabular-nums text-muted-foreground">{formatQuantity(brk.qty)}+</span>
-              <span className="font-medium tabular-nums">{formatPrice(brk.price, source.currency)}</span>
-            </div>
-          ))}
-        </div>
-      ) : null}
     </div>
   );
 }

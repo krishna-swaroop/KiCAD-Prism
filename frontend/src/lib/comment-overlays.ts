@@ -147,14 +147,6 @@ export function worldToViewportScreen(
     return { x: rect.left + local.x, y: rect.top + local.y };
 }
 
-/** Screen position of an existing comment's own anchor point. */
-export function commentScreenPosition(
-    viewer: ScreenLocator | null | undefined,
-    comment: Pick<Comment, "location">,
-): ScreenPoint | null {
-    return worldToViewportScreen(viewer, comment.location.x, comment.location.y);
-}
-
 /** The comment an overlay hit refers to, preferring the metadata we published. */
 export function commentIdFromOverlayHit(detail: EcadCommentOverlayHitDetail): string | null {
     const metadata = detail.metadata as { commentId?: string } | null | undefined;

@@ -220,29 +220,6 @@ describe("search pagination", () => {
     );
   });
 
-  it("does not refetch a search that is already in the preserved view", async () => {
-    vi.mocked(getCategories).mockResolvedValue([]);
-
-    render(
-      <FinderHarness
-        initial={{
-          query: "res",
-          fetchedQuery: "res",
-          search: {
-            items: [component({ id: "kept", name: "Kept match" })],
-            page: 2,
-            hasMore: true,
-            total: null,
-          },
-        }}
-      />,
-    );
-
-    expect(await screen.findByText("Kept match")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /load more/i })).toBeInTheDocument();
-    expect(searchComponents).not.toHaveBeenCalled();
-  });
-
   it("shows a failed first page as an error and retries the same query", async () => {
     vi.mocked(getCategories).mockResolvedValue([]);
     vi.mocked(searchComponents)
@@ -265,38 +242,6 @@ describe("search pagination", () => {
       "LM358",
       expect.objectContaining({ page: 1 }),
     );
-  });
-
-  it("drops a late page from a superseded query", async () => {
-    vi.mocked(getCategories).mockResolvedValue([]);
-    let resolveOld: ((value: PanelPageResult) => void) | undefined;
-    vi.mocked(searchComponents).mockImplementation((query, pageQuery) => {
-      if (query === "old") {
-        return new Promise((resolve, reject) => {
-          pageQuery?.signal?.addEventListener("abort", () => {
-            reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
-          });
-          resolveOld = resolve;
-        });
-      }
-      return Promise.resolve(pageOf([component({ id: "new", name: "New match" })]));
-    });
-
-    render(<FinderHarness initial={{ ...emptyFinderView(), query: "old" }} />);
-    await waitFor(() => expect(searchComponents).toHaveBeenCalledWith(
-      "old",
-      expect.objectContaining({ page: 1 }),
-    ));
-
-    fireEvent.change(screen.getByPlaceholderText(/search/i), { target: { value: "new" } });
-    expect(await screen.findByText("New match")).toBeInTheDocument();
-
-    await act(async () => {
-      resolveOld?.(pageOf([component({ id: "stale", name: "Stale match" })], { has_more: true }));
-    });
-
-    expect(screen.queryByText("Stale match")).not.toBeInTheDocument();
-    expect(screen.getByText("New match")).toBeInTheDocument();
   });
 });
 

@@ -14,6 +14,7 @@ import { canEditSupply, canFollowSupply } from "@/lib/roles";
 import type { User } from "@/types/auth";
 import type { PartsScope } from "@/types/supply";
 import { BomFileView } from "./bom-file-view";
+import { LoadError } from "./load-error";
 import { PartSheet } from "./part-sheet";
 import { refreshSupplyUsage } from "./supply-api";
 import { VendorSelect } from "./vendor-filter";
@@ -115,12 +116,7 @@ export function PartsView({ user, headerSlot }: { user: User | null; headerSlot?
 
         {status === "loading" ? <Skeleton className="h-48 w-full" aria-label="Loading parts" /> : null}
         {status === "error" ? (
-          <Alert variant="destructive">
-            <AlertDescription className="flex items-center justify-between gap-3">
-              {error}
-              <Button size="sm" variant="outline" onClick={retry}>Retry</Button>
-            </AlertDescription>
-          </Alert>
+          <LoadError error={error} onRetry={retry} />
         ) : null}
         {status === "ready" && data ? (
           <>

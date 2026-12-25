@@ -4,13 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConnectorHealthPanel, formatIsoDuration, formatIsoTimestamp, healthIsRateLimited } from "./connector-health";
 import {
     ConnectorSettings,
-    connectorWebhookPublicUrl,
-    credentialRotationHint,
     describeConnectorSettingsError,
 } from "./connector-settings";
 import { trackerUiMocks } from "@/lib/trackers-client-fixtures";
 import { fetchApi } from "@/lib/api";
-import { TrackerApiError } from "./index";
+import { TrackerApiError } from "@/lib/trackers-client";
+import { connectorWebhookPublicUrl } from "./connector-delivery-settings";
+import { credentialRotationHint } from "./connector-installation-settings";
 
 vi.mock("sonner", () => ({
     toast: { error: vi.fn(), success: vi.fn() },

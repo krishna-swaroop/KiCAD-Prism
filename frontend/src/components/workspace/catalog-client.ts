@@ -41,7 +41,6 @@ import type {
 import type { PrismJobState } from "@/lib/jobs";
 import type { MatingPart } from "./library-component-mates";
 import type { CatalogModel } from "./library-component-models";
-import type { CatalogValidationJobPayload } from "./library-component-validation";
 
 const CATALOG = "/api/catalog";
 const id = encodeURIComponent;
@@ -130,11 +129,6 @@ export function getComponentValidation(componentId: string, signal?: AbortSignal
 
 export function queueComponentValidation(componentId: string, signal?: AbortSignal) {
   return fetchJson<{ job_id: string }>(`${component(componentId)}/validate`, { method: "POST", signal });
-}
-
-/** The validation job's own payload, for jobs whose result carries no component. */
-export function getValidationJob(jobId: string, signal?: AbortSignal) {
-  return fetchJson<CatalogValidationJobPayload>(`${CATALOG}/validation/jobs/${id(jobId)}`, { signal });
 }
 
 /** A stored preview render (SVG). */

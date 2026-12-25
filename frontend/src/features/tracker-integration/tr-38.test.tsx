@@ -3,19 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { trackerUiMocks } from "@/lib/trackers-client-fixtures";
 import { fetchApi } from "@/lib/api";
-import {
-    DestinationDisclosure,
-    ProjectTrackerSettingsPanel,
-    TrackerApiError,
-    autoPromoteSummary,
-    destinationPolicyAlerts,
-    destinationSourceLabel,
-    formatDestinationLine,
-    isImportedDefaultDestination,
-    promoteRoleExplanation,
-    visibilityAckState,
-} from "./index";
-import { describeProjectTrackerError } from "./project-tracker-settings";
+import { TrackerApiError } from "@/lib/trackers-client";
+import { isImportedDefaultDestination, visibilityAckState } from "./destination-disclosure";
+import { autoPromoteSummary, promoteRoleExplanation } from "./project-tracker-policy";
+import { ProjectTrackerSettingsPanel, describeProjectTrackerError } from "./project-tracker-settings";
 import { ProjectTrackerDestinationSection } from "./project-tracker-destination";
 import { buildUpdatePayload, draftFromSettings, type TrackerSettingsDraft } from "./project-tracker-settings-model";
 
@@ -82,41 +73,15 @@ beforeEach(() => {
 });
 
 describe("destination disclosure helpers (C4 / F8)", () => {
-    it("formats destination text from exact backend fields without guessing paths", () => {
-        expect(formatDestinationLine(trackerUiMocks.destination)).toBe("repo · acme/openswitch · generation 2");
-        expect(formatDestinationLine({
-            containerKind: "repo",
-            containerPath: "",
-            remoteContainerId: "pending:prj_x",
-            generation: 1,
-        })).toBe("repo · (not configured) · generation 1");
-    });
-
     it("distinguishes imported default from administrator override", () => {
         expect(isImportedDefaultDestination({ remoteContainerId: "pending:acme/openswitch" })).toBe(true);
-        expect(destinationSourceLabel({ remoteContainerId: "987654321" })).toBe("override");
+        expect(isImportedDefaultDestination({ remoteContainerId: "987654321" })).toBe(false);
     });
 
     it("reports stale public visibility acknowledgement", () => {
         expect(visibilityAckState(trackerUiMocks.publicAckRequired.destination, trackerUiMocks.publicAckRequired.acknowledgement)).toBe(
             "stale",
         );
-        expect(destinationPolicyAlerts(trackerUiMocks.publicAckRequired)).toEqual([
-            "Visibility acknowledgement is stale. Queued writes stay paused until an administrator re-acknowledges the current destination.",
-        ]);
-    });
-
-    it("renders compact disclosure for promotion surfaces", () => {
-        render(
-            <DestinationDisclosure
-                variant="compact"
-                destination={trackerUiMocks.publicAckRequired.destination}
-                acknowledgement={trackerUiMocks.publicAckRequired.acknowledgement}
-            />,
-        );
-        expect(screen.getByTestId("destination-line")).toHaveTextContent("repo · acme/openswitch · generation 2");
-        expect(screen.getByTestId("destination-ack-badge")).toHaveTextContent(/stale ack/i);
-        expect(screen.getAllByTestId("destination-policy-alert").length).toBeGreaterThan(0);
     });
 });
 

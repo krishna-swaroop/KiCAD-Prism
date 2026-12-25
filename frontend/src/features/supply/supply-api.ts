@@ -1,6 +1,6 @@
 /** Typed client for `/api/supply`. Errors are `ApiHttpError` with the server's code. */
 
-import { ApiHttpError, apiErrorFrom, fetchApi, fetchJson, fetchText, readApiError } from "@/lib/api";
+import { ApiHttpError, apiErrorFrom, fetchApi, fetchChecked, fetchJson, fetchText } from "@/lib/api";
 import type {
   ForecastInsights,
   PartForecast,
@@ -133,10 +133,7 @@ function testSupplyConnectorRequest(id: string): Promise<SupplyConnectorCheck> {
 
 
 async function deleteSupplyConnectorRequest(id: string): Promise<void> {
-  const response = await fetchApi(connectorPath(id), { method: "DELETE" });
-  if (!response.ok) {
-    throw new ApiHttpError(response.status, await readApiError(response, "Could not delete the connector"));
-  }
+  await fetchChecked(connectorPath(id), { method: "DELETE" }, "Could not delete the connector");
 }
 
 /** Where to send the browser to sign in at DigiKey. */
@@ -145,10 +142,7 @@ export async function startSupplySignin(id: string): Promise<string> {
 }
 
 async function forgetSupplySigninRequest(id: string): Promise<void> {
-  const response = await fetchApi(connectorPath(id, "signin"), { method: "DELETE" });
-  if (!response.ok) {
-    throw new ApiHttpError(response.status, await readApiError(response, "Could not sign out"));
-  }
+  await fetchChecked(connectorPath(id, "signin"), { method: "DELETE" }, "Could not sign out");
 }
 
 export const SUPPLY_CSV_TEMPLATE_URL = `${BASE}/csv-template`;
@@ -184,10 +178,7 @@ async function uploadSupplyCsvRequest(id: string, file: File): Promise<SupplyCsv
 }
 
 async function clearSupplyCsvRequest(id: string): Promise<void> {
-  const response = await fetchApi(connectorPath(id, "csv"), { method: "DELETE" });
-  if (!response.ok) {
-    throw new ApiHttpError(response.status, await readApiError(response, "Could not remove the data"));
-  }
+  await fetchChecked(connectorPath(id, "csv"), { method: "DELETE" }, "Could not remove the data");
 }
 
 export function getSupplyReviewQueue(signal?: AbortSignal): Promise<SupplyReviewQueue> {
@@ -195,18 +186,14 @@ export function getSupplyReviewQueue(signal?: AbortSignal): Promise<SupplyReview
 }
 
 async function decide(listingId: string, decision: "pin" | "reject", fallback: string): Promise<void> {
-  const response = await fetchApi(`${BASE}/review/listings/${encodeURIComponent(listingId)}/${decision}`, { method: "POST" });
-  if (!response.ok) {
-    throw new ApiHttpError(response.status, await readApiError(response, fallback));
-  }
+  await fetchChecked(`${BASE}/review/listings/${encodeURIComponent(listingId)}/${decision}`, { method: "POST" }, fallback);
 }
 
 async function pinSupplyListingRequest(listingId: string, addNumber = false): Promise<void> {
-  const response = await fetchApi(`${BASE}/review/listings/${encodeURIComponent(listingId)}/pin`, {
+  await fetchChecked(`${BASE}/review/listings/${encodeURIComponent(listingId)}/pin`, {
     method: "POST",
     body: JSON.stringify({ add_number: addNumber }),
-  });
-  if (!response.ok) throw new ApiHttpError(response.status, await readApiError(response, "Could not confirm the listing"));
+  }, "Could not confirm the listing");
 }
 
 function rejectSupplyListingRequest(listingId: string): Promise<void> {
@@ -334,13 +321,10 @@ export function listSupplyAlerts(includeResolved: boolean, signal?: AbortSignal)
 }
 
 async function alertAction(alertId: number, action: string, body: unknown, fallback: string): Promise<void> {
-  const response = await fetchApi(`${BASE}/alerts/${alertId}/${action}`, {
+  await fetchChecked(`${BASE}/alerts/${alertId}/${action}`, {
     method: "POST",
     body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  if (!response.ok) {
-    throw new ApiHttpError(response.status, await readApiError(response, fallback));
-  }
+  }, fallback);
 }
 
 function acknowledgeSupplyAlertRequest(alertId: number): Promise<void> {
@@ -405,8 +389,7 @@ export async function askSubstitutes(partId: string): Promise<SubstitutesAsked> 
 }
 
 async function send(url: string, method: string, body: unknown, fallback: string): Promise<void> {
-  const response = await fetchApi(url, { method, body: body === undefined ? undefined : JSON.stringify(body) });
-  if (!response.ok) throw new ApiHttpError(response.status, await readApiError(response, fallback));
+  await fetchChecked(url, { method, body: body === undefined ? undefined : JSON.stringify(body) }, fallback);
 }
 
 function commentsPath(projectId: string): string {

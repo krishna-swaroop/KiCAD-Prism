@@ -8,11 +8,9 @@
 
 import { ApiHttpError, apiErrorFrom, fetchApi } from "@/lib/api";
 import type {
-    CommentTrackerProjection,
     ConnectorHealth,
     ConnectorTestResult,
     CreateConnectorRequest,
-    LegacyForgeProjection,
     OAuthBeginResponse,
     ProjectTrackerSettings,
     TrackerConnector,
@@ -92,14 +90,6 @@ export const TRACKER_ROUTES = {
         `/api/projects/${encodeURIComponent(projectId)}/tracker`,
     projectAck: (projectId: string) =>
         `/api/projects/${encodeURIComponent(projectId)}/tracker/acknowledge`,
-    commentPromote: (projectId: string, commentId: string) =>
-        `/api/projects/${encodeURIComponent(projectId)}/comments/${encodeURIComponent(commentId)}/promote`,
-    commentRetry: (projectId: string, commentId: string) =>
-        `/api/projects/${encodeURIComponent(projectId)}/comments/${encodeURIComponent(commentId)}/tracker/retry`,
-    commentUnlink: (projectId: string, commentId: string) =>
-        `/api/projects/${encodeURIComponent(projectId)}/comments/${encodeURIComponent(commentId)}/tracker/unlink`,
-    commentRepromote: (projectId: string, commentId: string) =>
-        `/api/projects/${encodeURIComponent(projectId)}/comments/${encodeURIComponent(commentId)}/tracker/repromote`,
 } as const;
 
 function stripSecrets<T>(value: T): T {
@@ -251,59 +241,3 @@ export function beginIdentityLink(connectorId: string, returnTo?: string): Promi
 export function unlinkIdentity(connectorId: string): Promise<void> {
     return request(TRACKER_ROUTES.identityUnlink(connectorId), { method: "DELETE" }, "Failed to unlink account");
 }
-
-export function promoteComment(projectId: string, commentId: string): Promise<CommentTrackerProjection> {
-    return request(
-        TRACKER_ROUTES.commentPromote(projectId, commentId),
-        { method: "POST" },
-        "Failed to promote comment",
-    );
-}
-
-export function retryThreadSync(projectId: string, commentId: string): Promise<CommentTrackerProjection> {
-    return request(
-        TRACKER_ROUTES.commentRetry(projectId, commentId),
-        { method: "POST" },
-        "Failed to retry tracker sync",
-    );
-}
-
-export function unlinkThread(projectId: string, commentId: string): Promise<CommentTrackerProjection> {
-    return request(
-        TRACKER_ROUTES.commentUnlink(projectId, commentId),
-        { method: "POST" },
-        "Failed to unlink tracker thread",
-    );
-}
-
-export function repromoteComment(projectId: string, commentId: string): Promise<CommentTrackerProjection> {
-    return request(
-        TRACKER_ROUTES.commentRepromote(projectId, commentId),
-        { method: "POST" },
-        "Failed to promote again",
-    );
-}
-
-/**
- * Prefer the typed `tracker` object. Fall back to legacy forge_* columns so
- * older comment payloads still render a destination chip.
- */
-export function projectionFromComment(comment: LegacyForgeProjection): CommentTrackerProjection {
-    if (comment.tracker) {
-        return comment.tracker;
-    }
-    if (comment.forgeIssueId) {
-        return {
-            linkState: "linked",
-            provider: comment.forgeProvider ?? undefined,
-            externalId: comment.forgeIssueId,
-            externalUrl: comment.forgeIssueUrl ?? null,
-            pendingIntent: null,
-            remoteState: null,
-            syncState: comment.forgeSyncState ?? null,
-        };
-    }
-    return { linkState: null, pendingIntent: null, remoteState: null };
-}
-
-export { stripSecrets as stripTrackerSecrets };

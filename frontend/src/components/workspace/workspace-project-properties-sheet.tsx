@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { fetchDesignJson, DesignDataPendingError } from "@/lib/api";
+import { folderPath } from "@/lib/folder-path";
 import { repositoryWebUrl } from "@/lib/repository-url";
 import { cn } from "@/lib/utils";
 import type { FolderTreeItem, Project, ProjectPropertiesResponse } from "@/types/project";
@@ -131,28 +132,6 @@ function formatFileFormat(
   ].filter(Boolean);
 
   return parts.length > 0 ? parts.join(" • ") : "Not available";
-}
-
-function buildFolderPath(folderId: string | null | undefined, folderById: Map<string, FolderTreeItem>): string {
-  if (!folderId) {
-    return "Workspace Root";
-  }
-
-  const segments: string[] = [];
-  let currentId: string | null = folderId;
-  let guard = 0;
-
-  while (currentId && guard < 64) {
-    const folder = folderById.get(currentId);
-    if (!folder) {
-      break;
-    }
-    segments.unshift(folder.name);
-    currentId = folder.parent_id ?? null;
-    guard += 1;
-  }
-
-  return segments.length > 0 ? segments.join(" / ") : "Workspace Root";
 }
 
 function hasMetadataValue(value: ReactNode | null | undefined): boolean {
@@ -313,8 +292,8 @@ export function WorkspaceProjectPropertiesSheet({
   const displayName = activeProject?.display_name || activeProject?.name || "Project";
   const repositoryLabel = panelProject ? resolveRepositoryLabel(panelProject) : "Standalone Project";
   const repositoryUrl = panelProject ? repositoryWebUrl(panelProject.repo_url) : null;
-  const folderPath = useMemo(
-    () => buildFolderPath(panelProject?.folder_id ?? null, folderById),
+  const projectFolderPath = useMemo(
+    () => folderPath(panelProject?.folder_id ?? null, folderById),
     [panelProject?.folder_id, folderById]
   );
   const thumbnailSource = panelProject?.thumbnail_source ?? "generated";
@@ -469,7 +448,7 @@ export function WorkspaceProjectPropertiesSheet({
 
               <MetadataSection title="Project Details" icon={FolderTree}>
                 <MetadataRow label="Description" value={panelProject.description} />
-                <MetadataRow label="Folder" value={folderPath} />
+                <MetadataRow label="Folder" value={projectFolderPath} />
                 <MetadataRow
                   label="Repository Link"
                   value={

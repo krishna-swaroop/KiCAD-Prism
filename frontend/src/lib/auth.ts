@@ -1,5 +1,5 @@
 import { fetchJson } from "@/lib/api";
-import type { ActiveSession, AuthConfig, PasswordLoginResult, User } from "@/types/auth";
+import type { AuthConfig, PasswordLoginResult, User } from "@/types/auth";
 
 const AUTH_CALLBACK_PATH = "/auth/callback";
 
@@ -34,11 +34,6 @@ export async function startOidcLogin() {
 }
 
 let cachedAuthConfig: Promise<AuthConfig> | null = null;
-
-export function resetAuthConfigCache() {
-  cachedAuthConfig = null;
-  commentLiveAvailability = null;
-}
 
 export function fetchAuthConfig(signal?: AbortSignal) {
   if (signal?.aborted) {
@@ -139,22 +134,6 @@ export function changeOwnPassword(currentPassword: string, newPassword: string) 
       body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
     },
     "Failed to change password"
-  );
-}
-
-export function fetchActiveSessions(signal?: AbortSignal) {
-  return fetchJson<ActiveSession[]>(
-    "/api/auth/sessions",
-    signal ? { signal } : undefined,
-    "Failed to load active sessions"
-  );
-}
-
-export function revokeOtherSessions() {
-  return fetchJson<{ revoked: number }>(
-    "/api/auth/sessions/revoke-others",
-    { method: "POST" },
-    "Failed to sign out other sessions"
   );
 }
 

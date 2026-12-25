@@ -59,19 +59,6 @@ export interface ProviderErrorDto {
     newRef?: string | null;
 }
 
-export interface ProviderCapabilities {
-    provider: string;
-    canEditOwnComment: boolean;
-    canDeleteOwnComment: boolean;
-    canEditIssueBody: boolean;
-    hasStateEvents: boolean;
-    hasTransferEvents: boolean;
-    supportsConditionalGet: boolean;
-    maxAssignees: number;
-    apiVersion: string;
-    instanceKind: string;
-}
-
 /**
  * Admin-visible connector. `credentialConfigured` is the only secret signal;
  * ciphertext and PEMs never appear on this object.
@@ -199,25 +186,6 @@ export interface UserIdentity {
     status: IdentityStatus;
 }
 
-export interface TrackedThread {
-    id: string;
-    commentId: string;
-    projectTrackerId: string;
-    destinationGeneration: number;
-    externalId: string;
-    externalUrl?: string | null;
-    linkState: LinkState;
-    pausedReason?: string | null;
-    bodyAuthority: string;
-    remoteState?: string | null;
-    remoteVersion?: { updatedAt?: string | null; etag?: string | null } | null;
-    lastTitleHash?: string | null;
-    pendingOpId?: string | null;
-    lastVerifiedAt?: string | null;
-    unlinkedAt?: string | null;
-    lineage: Array<Record<string, unknown>>;
-}
-
 /**
  * Comment-embedded tracker projection. Observed remote state, pending local
  * intent, and link existence are independent fields — UI must not collapse them.
@@ -253,15 +221,6 @@ export interface TrackerErrorPayload {
     class?: ProviderErrorClass;
     retryable?: boolean;
     resumeAt?: string | null;
-}
-
-/** Legacy comments.forge_* columns — read projection only. */
-export interface LegacyForgeProjection {
-    forgeProvider?: string | null;
-    forgeIssueId?: string | null;
-    forgeIssueUrl?: string | null;
-    forgeSyncState?: string | null;
-    tracker?: CommentTrackerProjection | null;
 }
 
 export interface CreateConnectorRequest {

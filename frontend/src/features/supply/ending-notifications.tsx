@@ -11,6 +11,7 @@ import { allowedWorkflowTransitionsFrom, canEditSupply, canReviewSupply } from "
 import type { UserRole } from "@/types/auth";
 import type { EndingPart } from "@/types/supply";
 import { dismissEnding, getEndingParts, retireComponent, setRestriction } from "./ending-api";
+import { LoadError } from "./load-error";
 import { StatusDot } from "./status-dot";
 import { formatDay, formatStock } from "./supply-format";
 import { WorkItemButton } from "./work-item-dialog";
@@ -122,9 +123,7 @@ export function EndingNotifications({ role, onOpenComponent }: { role: UserRole 
   const canPropose = canEditSupply(role);
   if (loaded.status === "error") {
     return (
-      <Alert variant="destructive">
-        <AlertDescription className="flex items-center justify-between gap-3">{loaded.error}<Button size="sm" variant="outline" onClick={loaded.retry}>Retry</Button></AlertDescription>
-      </Alert>
+      <LoadError error={loaded.error} onRetry={loaded.retry} />
     );
   }
   const items = (loaded.data?.items ?? []).filter((item) => item.restriction === null && !item.dismissed);

@@ -1,9 +1,7 @@
 import { Project } from "@/types/project";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { CalendarDays, Box, Trash2 } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { CalendarDays, Box } from "lucide-react";
 import React from "react";
 import { cn } from "@/lib/utils";
 import { projectLastUpdated } from "@/lib/project-dates";
@@ -11,13 +9,10 @@ import { getDisplayName } from "@/lib/project-display-name";
 
 interface ProjectCardProps {
     project: Project;
-    compact?: boolean;
     dense?: boolean;
     selected?: boolean;
-    onClick?: () => void;
+    onClick: () => void;
     onDoubleClick?: () => void;
-    onDelete?: () => void;
-    showDelete?: boolean;
     searchQuery?: string;
     actions?: React.ReactNode;
 }
@@ -45,58 +40,18 @@ function highlightMatch(text: string, query: string): React.ReactNode {
 
 export function ProjectCard({
     project,
-    compact,
     dense = false,
     selected,
     onClick,
     onDoubleClick,
-    onDelete,
-    showDelete,
     searchQuery = "",
     actions,
 }: ProjectCardProps) {
-    const navigate = useNavigate();
-
     const thumbnailUrl = project.thumbnail_url ? project.thumbnail_url : null;
-
-    // Helper function to get display name
-    const handleClick = () => {
-        if (onClick) {
-            onClick();
-        } else {
-            navigate(`/project/${project.id}`);
-        }
-    };
 
     const displayName = getDisplayName(project);
     const description = project.description || "No description available.";
     const parentRepo = project.parent_repo;
-
-    if (compact) {
-        return (
-            <Card
-                className={`overflow-hidden transition-all cursor-pointer group bg-card border shadow-sm ${selected ? "border-primary shadow-md" : "hover:border-primary/50 hover:shadow-md"}`}
-                onClick={handleClick}
-                onDoubleClick={onDoubleClick}
-            >
-                <div className="flex items-center gap-3 p-3">
-                    <div className="w-12 h-12 rounded-lg bg-muted flex items-center justify-center shrink-0 overflow-hidden">
-                        {thumbnailUrl ? (
-                            <img src={thumbnailUrl} alt={displayName} loading="lazy" decoding="async" className="w-full h-full object-cover" />
-                        ) : (
-                            <Box className="h-6 w-6 opacity-20" />
-                        )}
-                    </div>
-                    <div className="min-w-0">
-                        <h3 className="font-medium text-sm truncate">
-                            {highlightMatch(displayName, searchQuery)}
-                        </h3>
-                        <p className="text-xs text-muted-foreground">{projectLastUpdated(project)}</p>
-                    </div>
-                </div>
-            </Card>
-        );
-    }
 
     return (
         <Card
@@ -104,7 +59,7 @@ export function ProjectCard({
                 "overflow-hidden py-0 gap-0 transition-all cursor-pointer group bg-card border shadow-sm",
                 selected ? "border-primary shadow-md" : "hover:border-primary/50 hover:shadow-md",
             )}
-            onClick={handleClick}
+            onClick={onClick}
             onDoubleClick={onDoubleClick}
         >
             <div className="relative aspect-video w-full overflow-hidden border-b bg-muted">
@@ -143,19 +98,6 @@ export function ProjectCard({
                             {actions}
                         </div>
                     ) : null}
-                    {showDelete && onDelete && (
-                        <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-6 w-6 shrink-0 bg-background/80 backdrop-blur-sm hover:bg-destructive hover:text-destructive-foreground"
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                onDelete();
-                            }}
-                        >
-                            <Trash2 className="h-3 w-3" />
-                        </Button>
-                    )}
                 </div>
             </div>
 

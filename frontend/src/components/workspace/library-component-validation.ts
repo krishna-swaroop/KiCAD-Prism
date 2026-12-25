@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
-import { getValidationJob, queueComponentValidation } from "./catalog-client";
+import { queueComponentValidation } from "./catalog-client";
 import { useCommittedRef } from "@/hooks/use-committed-ref";
 import { isAbortError, watchPrismJob, type PrismJobStatus } from "@/lib/jobs";
 import type { CatalogComponent } from "@/types/catalog";
@@ -19,15 +19,6 @@ export type CatalogValidationOutcome =
   | { kind: "failed"; error: string }
   | { kind: "cancelled"; message: string };
 
-export type CatalogValidationJobPayload = {
-  component?: unknown;
-  errors?: unknown;
-  result?: {
-    component?: unknown;
-    errors?: unknown;
-  };
-};
-
 const MISSING_COMPONENT_ERROR = "Validation did not return an updated component.";
 
 function readErrors(source: unknown): Array<{ error: string }> {
@@ -39,29 +30,11 @@ function readErrors(source: unknown): Array<{ error: string }> {
   });
 }
 
-function readComponent(source: unknown): CatalogComponent | null {
-  if (isCatalogComponent(source)) return source;
-  if (!source || typeof source !== "object") return null;
-  const payload = source as CatalogValidationJobPayload;
-  if (isCatalogComponent(payload.component)) return payload.component;
-  if (isCatalogComponent(payload.result?.component)) return payload.result.component;
-  return null;
-}
-
-function collectErrors(source: unknown): Array<{ error: string }> {
-  const fromRoot = readErrors((source as CatalogValidationJobPayload | undefined)?.errors);
-  if (fromRoot.length) return fromRoot;
-  return readErrors((source as CatalogValidationJobPayload | undefined)?.result?.errors);
-}
-
 function jobFailureMessage(job: PrismJobStatus, fallback: string): string {
   return job.error_message || job.message || fallback;
 }
 
-export async function resolveCatalogValidationResult(
-  job: PrismJobStatus,
-  signal?: AbortSignal,
-): Promise<CatalogValidationOutcome> {
+export function resolveCatalogValidationResult(job: PrismJobStatus): CatalogValidationOutcome {
   if (job.status === "cancelled") {
     return {
       kind: "cancelled",
@@ -75,21 +48,11 @@ export async function resolveCatalogValidationResult(
     };
   }
 
-  let component = readComponent(job.result_metadata);
-  let errors = collectErrors(job.result_metadata);
-  if (!component) {
-    try {
-      const legacy = await getValidationJob(job.job_id, signal);
-      component = readComponent(legacy);
-      if (!errors.length) errors = collectErrors(legacy);
-    } catch (reason) {
-      if (isAbortError(reason)) throw reason;
-    }
-  }
-  if (component) return { kind: "completed", component };
+  const component = job.result_metadata?.component;
+  if (isCatalogComponent(component)) return { kind: "completed", component };
   return {
     kind: "completed_without_component",
-    error: errors[0]?.error || MISSING_COMPONENT_ERROR,
+    error: readErrors(job.result_metadata?.errors)[0]?.error || MISSING_COMPONENT_ERROR,
   };
 }
 
@@ -106,7 +69,7 @@ export async function watchCatalogValidationJob(
   },
 ): Promise<CatalogValidationOutcome> {
   const job = await watchPrismJob(jobId, { signal, intervalMs, onUpdate });
-  return resolveCatalogValidationResult(job, signal);
+  return resolveCatalogValidationResult(job);
 }
 
 export function applyCatalogValidationOutcome(outcome: CatalogValidationOutcome): void {
