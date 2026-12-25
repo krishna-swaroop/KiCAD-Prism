@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
+from psycopg.types.json import Jsonb
+
 from app.core import errors
 from app.core.config import settings
 from app.core.policy import folder_visibility_params, folder_visible, folder_visible_sql
@@ -464,6 +466,53 @@ class WorkspaceService:
             cur = conn.execute(f"UPDATE ws_projects SET {sets} WHERE id=%s", vals)
             conn.commit()
         return cur.rowcount > 0
+
+    def merge_project_path_settings(
+        self,
+        project_id: str,
+        patch: Dict[str, Any],
+        **kwargs: Any,
+    ) -> Optional[Dict[str, Any]]:
+        """Atomically merge ``patch`` into ``ws_projects.path_settings``.
+
+        Additional whitelisted project columns (such as ``display_name`` or
+        ``description``) are updated in the same ``UPDATE`` statement so
+        concurrent writes to different settings keys cannot clobber each other.
+        Returns the merged ``path_settings`` dict, or ``None`` if no row matched.
+        """
+        allowed = {
+            "name", "display_name", "description", "folder_id",
+            "project_file_rel", "import_branch",
+            "schematic_rel", "pcb_rel", "thumbnail_rel", "jobset_rel",
+            "thumbnail_source", "thumbnail_digest", "thumbnail_media_type",
+            "thumbnail_size_bytes",
+            "has_3d_model", "has_ibom", "last_modified", "prism_json_hash",
+        }
+        fields = {k: v for k, v in kwargs.items() if k in allowed}
+        if "has_3d_model" in fields:
+            fields["has_3d_model"] = bool(fields["has_3d_model"])
+        if "has_ibom" in fields:
+            fields["has_ibom"] = bool(fields["has_ibom"])
+
+        sets = [
+            "path_settings = (CASE WHEN jsonb_typeof(path_settings) = 'object' "
+            "THEN path_settings ELSE '{}'::jsonb END) || %s::jsonb"
+        ]
+        vals: List[Any] = [Jsonb(patch)]
+        for k, v in fields.items():
+            sets.append(f"{k}=%s")
+            vals.append(v)
+        vals.append(project_id)
+
+        with self._connect() as conn:
+            row = conn.execute(
+                f"UPDATE ws_projects SET {', '.join(sets)} WHERE id=%s RETURNING path_settings",
+                vals,
+            ).fetchone()
+            conn.commit()
+        if not row:
+            return None
+        return dict(row.get("path_settings") or {})
 
     def move_project_to_folder(self, project_id: str, folder_id: Optional[str]) -> bool:
         try:
