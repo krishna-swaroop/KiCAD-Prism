@@ -117,6 +117,9 @@ class ProviderConfig:
     credentials: Mapping[str, str] = field(default_factory=dict, repr=False)
     # Told the limit headers of every answer that states any, and the address that answered (``limits.note``). Set by Prism.
     on_limits: Callable[[dict[str, str], str], None] | None = field(default=None, repr=False, compare=False)
+    # Other enabled, unpaused provider keys currently active in this workspace. Aggregator adapters (such as TrustedParts)
+    # use this to skip distributors that already have a direct connector, avoiding double-counted stock and offers.
+    active_providers: frozenset[str] = field(default_factory=frozenset)
 
 
 @runtime_checkable
