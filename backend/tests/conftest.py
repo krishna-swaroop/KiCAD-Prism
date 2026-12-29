@@ -115,3 +115,10 @@ def _application_schema_at_head():
 
     bring_every_schema_to_head()
 
+
+@pytest.fixture(autouse=True)
+def _unpinned_kicad_libraries():
+    yield
+    from app.services import kicad_libraries
+
+    kicad_libraries.unpin()
