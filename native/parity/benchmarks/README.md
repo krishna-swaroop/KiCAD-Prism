@@ -225,7 +225,22 @@ Measured in throwaway containers of the worker image (`egse-prism-prism-worker`,
 - **Both parse budgets are missed in the container, and the miss is accepted for now (2026-10-22).** Two causes:
   - **The parse inputs:** most of the remaining peak is the board's decode cache that the producers share (about 450 MB) and the semantic index's inputs.
   - **glibc's allocator:** the same parse spends 8–12 s in the kernel on Linux, against about 1 s on macOS. `MALLOC_ARENA_MAX` and `GLIBC_TUNABLES` (mmap/trim thresholds, `arena_max=4`) recovered some time (10.2–10.8 s at best) but no memory.
-- **Not tried:** a different global allocator (mimalloc/jemalloc, a new dependency), a slimmer decode cache, or a measurement on the production host.
+- **Not tried:** a slimmer decode cache, or a measurement on the production host. A different global allocator came later; see the next section.
+
+### mimalloc as the allocator (2026-12-31)
+
+The counting allocator now takes its memory from mimalloc instead of glibc. Measured in the worker image (arm64 Docker on a Mac, 6 CPUs, 6 GB), at least three runs each of `bundle build --stage parse` on KiCad's own demo boards:
+
+| | glibc, as deployed (`MALLOC_ARENA_MAX=2`) | glibc, no arena cap | mimalloc |
+|---|---|---|---|
+| vme-wren (70 MB), wall | 7.9–9.6 s | 3.0–3.9 s | 2.6–3.3 s |
+| vme-wren, peak RSS | 1,389–1,527 MiB | 1,637–1,679 MiB | 1,578–1,651 MiB |
+| Thor baseboard (85 MB), wall | 12.6–14.6 s | 6.3–6.9 s | 5.0–5.8 s |
+| Thor baseboard, peak RSS | 1,978–2,299 MiB | 2,441–2,477 MiB | 1,812–2,057 MiB |
+
+- **Archives are byte-identical** on both boards.
+- **Most of the kernel time was the image's arena cap.** `backend/Dockerfile` sets `MALLOC_ARENA_MAX=2` to keep the Python processes small, and `prism-kicad` inherits it, so its threads wait for each other on each allocation. mimalloc ignores the setting.
+- **The memory limit works as before:** at 64, 256 and 700 MiB the build exits 4 with `limit-exceeded`. A cap close to the real need can now be hit where it was not (1,200 MiB on vme-wren): probably because the faster producers overlap more. The default is 4 GiB.
 
 ### Large designs and Design Comparison
 
