@@ -214,10 +214,23 @@ def locate_kicad_cli(settings: "Settings | None" = None) -> str | None:
     return next((path for path in kicad_cli_install_candidates() if Path(path).is_file()), None)
 
 
-def isolated_env(scratch: Path, base: Mapping[str, str] | None = None) -> dict[str, str]:
-    """Point temp and runtime directories at ``scratch`` for KiCad's instance lock."""
+def tool_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The environment for a KiCad process: ours, without the image's malloc arena cap.
+
+    The image sets ``MALLOC_ARENA_MAX=2`` to keep the long-lived Python
+    processes small. KiCad fills zones and runs DRC on every core, and with two
+    arenas its threads wait for each other on each allocation.
+    """
 
     env = dict(base if base is not None else os.environ)
+    env.pop("MALLOC_ARENA_MAX", None)
+    return env
+
+
+def isolated_env(scratch: Path, base: Mapping[str, str] | None = None) -> dict[str, str]:
+    """:func:`tool_env`, with temp and runtime directories at ``scratch`` for KiCad's instance lock."""
+
+    env = tool_env(base)
     for key in ("TMPDIR", "TMP", "TEMP", "XDG_RUNTIME_DIR"):
         env[key] = str(scratch)
     return env
@@ -308,7 +321,7 @@ class LocalTool:
         tee: bool = False,
     ) -> ToolResult:
         argv = [self.executable(), *(str(part) for part in args)]
-        base = (self._libraries or kicad_libraries.current()).env(os.environ)
+        base = tool_env((self._libraries or kicad_libraries.current()).env(os.environ))
         base.update(env or {})
         if not self._isolate:
             return _record(
