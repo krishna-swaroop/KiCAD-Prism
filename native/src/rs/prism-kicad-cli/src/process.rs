@@ -8,7 +8,8 @@
 //! This is the only module that uses `unsafe`, each block for one libc or
 //! Win32 call or for the `GlobalAlloc` contract.
 
-use std::alloc::{GlobalAlloc, Layout, System};
+use mimalloc::MiMalloc;
+use std::alloc::{GlobalAlloc, Layout};
 use std::process::Child;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
@@ -26,6 +27,10 @@ static STDOUT_TAKEN: AtomicBool = AtomicBool::new(false);
 /// A global allocator that counts live heap bytes and refuses to go over
 /// `max-memory-bytes`: it writes the pre-serialized `CliErrorA0` and
 /// diagnostic without allocating, then `_exit(4)`.
+///
+/// The memory itself comes from mimalloc: the parse stage's producers allocate
+/// from many threads at once, which the platform allocators (glibc's above all)
+/// serve slowly.
 pub struct CountingAllocator;
 
 /// What a thread takes from [`LIVE`] at a time. Each thread keeps between 0
@@ -179,7 +184,7 @@ fn out_of_memory() -> ! {
     exit_now(4)
 }
 
-// SAFETY: every method forwards to `System` with the caller's layout and
+// SAFETY: every method forwards to `MiMalloc` with the caller's layout and
 // pointers unchanged; the counter only decides whether to call it.
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
@@ -187,7 +192,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
             out_of_memory();
         }
         // SAFETY: forwarded under the caller's contract.
-        let pointer = unsafe { System.alloc(layout) };
+        let pointer = unsafe { MiMalloc.alloc(layout) };
         if pointer.is_null() {
             release(layout.size());
         }
@@ -199,7 +204,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
             out_of_memory();
         }
         // SAFETY: forwarded under the caller's contract.
-        let pointer = unsafe { System.alloc_zeroed(layout) };
+        let pointer = unsafe { MiMalloc.alloc_zeroed(layout) };
         if pointer.is_null() {
             release(layout.size());
         }
@@ -208,7 +213,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
         // SAFETY: forwarded under the caller's contract.
-        unsafe { System.dealloc(pointer, layout) };
+        unsafe { MiMalloc.dealloc(pointer, layout) };
         release(layout.size());
     }
 
@@ -218,7 +223,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
             out_of_memory();
         }
         // SAFETY: forwarded under the caller's contract.
-        let moved = unsafe { System.realloc(pointer, layout, new_size) };
+        let moved = unsafe { MiMalloc.realloc(pointer, layout, new_size) };
         if moved.is_null() {
             if new_size > old {
                 release(new_size - old);

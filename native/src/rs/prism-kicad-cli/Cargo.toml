@@ -42,6 +42,7 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dependencies]
+mimalloc.workspace = true
 prism-artwork = { path = "../prism-artwork" }
 prism-bundle = { path = "../prism-bundle" }
 prism-gerber = { path = "../prism-gerber" }
