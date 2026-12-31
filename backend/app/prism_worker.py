@@ -673,12 +673,14 @@ class PrismWorker:
         if running.session is None:
             return
         try:
-            stopped = kill_session(running.session)
+            stopped, surviving = kill_session(running.session)
         except Exception:
             logger.exception("Could not stop what job=%s left running", running.job_id)
             return
         if stopped:
             logger.warning("Stopped %s processes left by job=%s", stopped, running.job_id)
+        if surviving:
+            logger.error("%s processes left by job=%s could not be stopped", surviving, running.job_id)
 
     def begin_termination(self, running: RunningJob, reason: str) -> None:
         if running.termination_started is not None:

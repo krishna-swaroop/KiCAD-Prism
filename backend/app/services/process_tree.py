@@ -40,12 +40,19 @@ def group_popen_kwargs() -> dict[str, Any]:
     return {"start_new_session": True}
 
 
-def _is_zombie(pid: int) -> bool:
+def _has_ended(pid: int) -> bool:
+    """Whether ``pid`` is a zombie with no thread left. Linux only.
+
+    KiCad has many threads: its main one shows as a zombie while the others
+    are still ending, and until they have, its memory is not free.
+    """
+
     try:
         stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
     except OSError:
         return False
-    return stat.rpartition(")")[2].split()[0] == "Z"
+    fields = stat.rpartition(")")[2].split()  # from field 3, the state; field 20 counts the threads
+    return fields[0] == "Z" and int(fields[17]) <= 1
 
 
 def _session_members(session: int) -> list[int]:
@@ -64,17 +71,20 @@ def _session_members(session: int) -> list[int]:
                 continue
         except OSError:
             continue  # it ended, or it is another user's
-        if linux and _is_zombie(pid):
+        if linux and _has_ended(pid):
             # Orphans become children of the container's first process, the worker: nobody else reaps them.
-            with contextlib.suppress(ChildProcessError):
-                os.waitpid(pid, os.WNOHANG)
-            continue
+            try:
+                reaped, _ = os.waitpid(pid, os.WNOHANG)
+            except ChildProcessError:
+                continue  # its parent reaps it
+            if reaped:
+                continue
         members.append(pid)
     return members
 
 
-def kill_session(session: int, *, grace_seconds: float = 1.0, timeout_seconds: float = 2.0) -> int:
-    """Stop what an ended job left running in its ``session``; returns how many processes.
+def kill_session(session: int, *, grace_seconds: float = 1.0, timeout_seconds: float = 2.0) -> tuple[int, int]:
+    """Stop what an ended job left running in its ``session``; returns how many stopped and how many did not.
 
     Each gets SIGTERM first: git removes its lock files on it, and a lock left
     in a library's store fails every later fetch. What still runs after
@@ -98,7 +108,7 @@ def kill_session(session: int, *, grace_seconds: float = 1.0, timeout_seconds: f
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.kill(pid, signal.SIGKILL if force else signal.SIGTERM)
         time.sleep(0.01)
-    return len(asked)
+    return len(asked - set(members)), len(members)
 
 
 def kill_group(process: subprocess.Popen[Any]) -> None:
