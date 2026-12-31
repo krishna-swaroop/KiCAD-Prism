@@ -337,11 +337,11 @@ projects before raising concurrency.
 
 The general worker admits heavy jobs against a memory budget, by default half of
 its container's memory. A Release Studio build reserves 3.25 GiB, a design
-comparison 3 GiB, a design bundle build 2.5 GiB. Jobs that do not fit wait
+comparison or a design bundle build 3 GiB. Jobs that do not fit wait
 rather than fail. On an 8 GB worker container, one heavy job runs at a time.
 
 A cold design bundle for a large board, about 55 MB of `.kicad_pcb`, takes 2 to
-2.5 minutes and peaks around 2.5 GB. After the first deployment or a bulk
+2.5 minutes and peaks around 3 GB. After the first deployment or a bulk
 import, the worker builds bundles for every project's recent commits one at a
 time, so expect it to stay busy for a while. Plan about 50 MB of disk per
 bundled revision of such a board.
