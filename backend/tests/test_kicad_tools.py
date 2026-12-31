@@ -146,6 +146,15 @@ class LocalRunTests(unittest.TestCase):
             self.assertGreater(result.peak_rss_bytes, 64 * 1024 * 1024)
             self.assertLess(result.peak_rss_bytes, 1024 * 1024 * 1024)
 
+    def test_kicad_does_not_inherit_the_images_malloc_arena_cap(self) -> None:
+        body = "print(os.environ.get('MALLOC_ARENA_MAX'))"
+        with mock.patch.dict(os.environ, {"MALLOC_ARENA_MAX": "2"}):
+            for isolate in (True, False):
+                tool = LocalTool("kicad-cli", lambda: str(_script(self.root, "arenas", body)), isolate=isolate)
+                self.assertEqual(tool.run([], timeout=30).stdout.strip(), "None")
+            self.assertNotIn("MALLOC_ARENA_MAX", kicad_tools.isolated_env(self.root))
+            self.assertEqual(os.environ["MALLOC_ARENA_MAX"], "2")
+
     def test_runs_are_recorded_only_inside_a_recording(self) -> None:
         tool = self._tool("sys.exit(2)")
         tool.run([], timeout=30)

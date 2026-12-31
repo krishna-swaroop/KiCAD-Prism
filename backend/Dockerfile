@@ -157,6 +157,7 @@ RUN UV_NO_CACHE=1 uv python install ${PYTHON_VERSION} \
 ENV PATH="/app/venv/bin:$PATH"
 # glibc gives each thread its own malloc arena and rarely returns their memory;
 # two arenas keep a long-lived API or worker process near its working set.
+# KiCad runs without this cap (kicad_tools.tool_env).
 ENV MALLOC_ARENA_MAX=2
 
 # API, workers and Release Studio share one fully resolved runtime. The uv
