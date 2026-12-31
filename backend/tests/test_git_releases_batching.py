@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -427,7 +428,7 @@ class GitReleasesBatchingTests(unittest.TestCase):
             # Non-UTF8 stderr from git executable must not raise UnicodeDecodeError.
             fake_git = Path(tmp) / "fake_git.py"
             fake_git.write_text(
-                "#!/usr/bin/env python3\n"
+                f"#!{sys.executable}\n"
                 "import sys\n"
                 "sys.stdout.buffer.write((sys.stdin.readline().strip() + '\\n').encode('ascii'))\n"
                 "sys.stderr.buffer.write(b'warn: bad bytes \\xff\\xfe\\x80\\n')\n"
