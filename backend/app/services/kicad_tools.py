@@ -219,7 +219,8 @@ def tool_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
 
     The image sets ``MALLOC_ARENA_MAX=2`` to keep the long-lived Python
     processes small. KiCad fills zones and runs DRC on every core, and with two
-    arenas its threads wait for each other on each allocation.
+    arenas its threads wait for each other on each allocation. A value an
+    operator sets is dropped too: it is meant for the Python processes.
     """
 
     env = dict(base if base is not None else os.environ)

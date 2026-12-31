@@ -106,7 +106,7 @@ class JobKindRegistryTests(unittest.TestCase):
             "release_studio_build": 13,  # 3328 MiB: 6.4 GiB two builds
             "design_compare": 12,      # 3072 MiB: two parsers plus a plot
             "sim_run": 4,              # 1024 MiB: estimate for the engine child
-            "kicad_workflow": 6,       # 1536 MiB: DRC 1.4 GiB
+            "kicad_workflow": 9,       # 2304 MiB: DRC with schematic parity 2.0 GiB
         }
         capacity = PrismWorker.resource_capacities()["memory"]
         for name, units in expected.items():

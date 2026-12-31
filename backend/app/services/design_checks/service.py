@@ -464,8 +464,8 @@ def run_design_checks_job(context: JobContext) -> JobResult:
 DESIGN_CHECKS = JobKind(
     KIND,
     run_design_checks_job,
-    # kicad-cli's DRC peaks at 1.4 GiB on a 70 MB board.
-    resources={"prism_worker": 1, **memory_units(1536)},
+    # DRC with --schematic-parity peaks at 2.0 GiB on a 70 MB board.
+    resources={"prism_worker": 1, **memory_units(2304)},
     lock=repository_lock("read"),
     max_attempts=2,
     priority=110,
