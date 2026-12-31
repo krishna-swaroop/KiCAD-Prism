@@ -24,6 +24,7 @@ from app.services.job_kinds import resource_capacities
 from app.services.job_runtime import job_state_root
 from app.services.job_service import jobs
 from app.services.job_wakeup import IDLE_WAIT_SECONDS, JobWakeups, work_due
+from app.services.process_tree import kill_session
 
 # SIGKILL does not exist on Windows; the stop that cannot be ignored is then a tree kill (see ``_signal_group``).
 FORCE = getattr(signal, "SIGKILL", signal.SIGABRT)
@@ -155,6 +156,8 @@ class RunningJob:
     cancel_event: threading.Event | None = None
     shutdown_event: threading.Event | None = None
     inline: bool = False
+    #: The session a job process leads; its tools (KiCad, git) stay in it. None on Windows.
+    session: int | None = None
 
     def poll(self) -> int | None:
         if self.inline:
@@ -600,7 +603,7 @@ class PrismWorker:
                 stdout=log_handle,
                 stderr=subprocess.STDOUT,
                 cwd=str(Path(__file__).resolve().parents[1]),
-                # Its own process group, so the worker can stop the job and anything the job started.
+                # Its own process group, so the worker can stop the job, and its own session, so it finds what the job leaves running.
                 **(
                     {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
                     if os.name == "nt" else {"start_new_session": True}
@@ -632,6 +635,7 @@ class PrismWorker:
             last_heartbeat=now,
             kind=str(job.get("kind") or ""),
             started_at=datetime.now(timezone.utc),
+            session=None if os.name == "nt" else process.pid,
         )
         logger.info(
             "Started job=%s fence=%s attempt=%s pid=%s",
@@ -656,6 +660,27 @@ class PrismWorker:
             os.killpg(process.pid, sig)
         except ProcessLookupError:
             return
+
+    @staticmethod
+    def _stop_leftovers(running: RunningJob) -> None:
+        """Stop the tools an ended job process left running.
+
+        They have their own process groups, so stopping the job does not reach
+        them. For a job that was stopped or died, this runs before it is settled
+        and its memory is given to another job.
+        """
+
+        if running.session is None:
+            return
+        try:
+            stopped, surviving = kill_session(running.session)
+        except Exception:
+            logger.exception("Could not stop what job=%s left running", running.job_id)
+            return
+        if stopped:
+            logger.warning("Stopped %s processes left by job=%s", stopped, running.job_id)
+        if surviving:
+            logger.error("%s processes left by job=%s could not be stopped", surviving, running.job_id)
 
     def begin_termination(self, running: RunningJob, reason: str) -> None:
         if running.termination_started is not None:
@@ -711,6 +736,7 @@ class PrismWorker:
             return_code = return_codes[job_id]
             current = states.get(job_id) if database_available else None
             if return_code is not None:
+                self._stop_leftovers(running)
                 self._close_log(running)
                 if not database_available:
                     self._queue_pending_release(
