@@ -431,6 +431,13 @@ class ConnectorService:
 
         with self._store.connection() as conn:
             row = _fetch(conn, connector_id)
+            active_providers = frozenset(
+                str(item["provider"])
+                for item in conn.execute(
+                    "SELECT DISTINCT provider FROM supply_connectors WHERE enabled AND paused_reason = '' AND id <> %s",
+                    (connector_id,),
+                ).fetchall()
+            )
         if not row["enabled"] or row["paused_reason"]:
             raise ConnectorError("connector_inactive", "The connector is disabled or paused.")
         spec = self._spec(row["provider"])
@@ -446,6 +453,7 @@ class ConnectorService:
             account=accounts.pace_key(row["account_key"], row["provider"]),
             credentials=creds,
             on_limits=lambda found, url: limits.note(self._store, connector_id, found, supply_clock.now(), url=url),
+            active_providers=active_providers,
         ))
         return provider
 

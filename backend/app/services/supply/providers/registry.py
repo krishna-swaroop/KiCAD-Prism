@@ -12,7 +12,7 @@ import threading
 from importlib.metadata import entry_points
 from typing import Iterable
 
-from app.services.supply.providers import arrow, avnet, csv_provider, digikey, fake, farnell, jlcpcb, lcsc, mouser, tme
+from app.services.supply.providers import arrow, avnet, csv_provider, digikey, fake, farnell, jlcpcb, lcsc, mouser, tme, trustedparts
 from app.services.supply.providers.base import ProviderSpec
 
 logger = logging.getLogger(__name__)
@@ -99,3 +99,4 @@ register(jlcpcb.SPEC)
 register(avnet.SPEC)
 
 register(arrow.SPEC)
+register(trustedparts.SPEC)

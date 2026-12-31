@@ -12,6 +12,7 @@ export function providerNote(provider: string, catalogue = false): string {
   if (catalogue) return "jlcparts catalogue · twice a day";
   if (provider === "lcsc" || provider === "jlcpcb") return "CSV upload";
   if (provider === "arrow") return "Reads 100 parts a call.";
+  if (provider === "trustedparts") return "Authorized distributors · 50 parts a call; skips active direct connectors.";
   return "";
 }
 
