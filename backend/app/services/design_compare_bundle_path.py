@@ -195,7 +195,8 @@ class BundlePathStages:
         )
 
     def compare(self, args: List[str], *, source_tree: bool, cancel: Callable[[], None]) -> cli.CliRun:
-        stage_limits = cli.limits("parse") if source_tree else []
+        # Two ready bundles too: the CLI's own 2 GiB default refuses an 85 MB board.
+        stage_limits = cli.limits("parse")
         # A source tree is parsed beside the other side: with more malloc arenas
         # than the image's two, the largest public board peaks at 4.2 GiB, above
         # the worker's budget.
