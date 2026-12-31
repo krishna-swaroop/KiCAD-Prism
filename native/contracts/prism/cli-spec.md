@@ -834,7 +834,7 @@ So the CLI's own timeout normally fires first, and K gets a clean `CliErrorA0`.
 
 **In the backend.** Today's resource slots count concurrency, not bytes (`backend/app/services/job_kinds.py:29-41`). The worker container has a cgroup memory limit (`docker-compose.yml:253-254`: 6 CPUs, 12 GiB). The memory bound comes from three things together:
 1. **A `design_bundle` slot**, as ADR §4.4 names it, with capacity `C` (K's setting, default 1). The `design_bundle` job kind holds `{"prism_worker": 1, "design_bundle": 1}`. The paced backfill uses the same slot (ADR §8).
-2. **A per-invocation cap `M`**, passed as `--limit max-memory-bytes=M`. K's settings validate that C × (M + 1.25 GiB backstop overhead) ≤ the worker memory budget minus what the other slots can hold.
+2. **A per-invocation cap `M`**, passed as `--limit max-memory-bytes=M`. K's settings validate that C × (M + 1.25 GiB backstop overhead) ≤ the worker memory budget minus what the other slots can hold. The bound is for `prism-kicad` alone: the GLB export may run beside stage `board` (§9.1) and takes about 1.4 GiB more on a board with many models.
    - With 12 GiB, C = 1 and M = 6 GiB for `board` leave about 4.75 GiB.
    - Today's Python index alone peaks at 2.6 GB on EDA-04903 (ADR §1), and two `semantic_compile` slots exist by default (`backend/app/core/config.py:594`).
    - So while legacy consumers still run, the `design_bundle` kind also holds one `semantic_compile` unit. Bundle builds then share the legacy memory budget instead of adding to it. Wave 4 removes that unit together with the legacy index.
@@ -909,7 +909,7 @@ Codes are `DiagnosticCode` (kebab-case). A code never changes meaning; a new mea
 
 ### 9.1 The job
 
-The CLI never runs KiCad. The `design_bundle` job (ADR §4.4) runs the KiCad steps itself and hands their outputs in. One job runs all stages of one bundle key, in order. It holds `{"prism_worker": 1, "design_bundle": 1}` (§7.4) and the repository read lock, as the semantic-index kind does (`backend/app/services/project_service.py:631-636`).
+The CLI never runs KiCad. The `design_bundle` job (ADR §4.4) runs the KiCad steps itself and hands their outputs in. One job runs all stages of one bundle key, in order; only step 5 overlaps others (below). It holds `{"prism_worker": 1, "design_bundle": 1}` (§7.4) and the repository read lock, as the semantic-index kind does (`backend/app/services/project_service.py:631-636`).
 
 The commands below use three names:
 - `$B` is `prism-kicad`, located like the other tools (`backend/app/services/kicad_tools.py:137-158`). WP-L puts it on `PATH`.
@@ -942,6 +942,7 @@ The commands below use three names:
 ```
 
 **Running each step:**
+- **Step 5 runs beside steps 3 and 4.** It needs only what stage parse left, so K starts it when step 2 has published and hands its GLB to step 6. K reads what the export needs from the archive before step 4 replaces it. When step 3 or 4 fails, K stops the export; when the export fails, stage board is still published. A job resuming with only stage models pending runs step 5 on its own.
 - **Later stages run on the archive's sources** (ADR amendment K2 §3.5). Before step 3, K replaces `$JOB/src` with the archive's own `sources/`, extracted with `bundle extract`, so the refill and the GLB export read exactly the files stage parse read. They are the upgraded bytes (§9.4), which is what step 1 left in `$JOB/src` before. Steps 4 and 6 run on the archive as stored, with the `--revision-key` it records: the key it was built for, also when the job runs for another key that reaches it through an alias (revision-key.md §10).
 - **Zone fills.** K reads `zone_fills` from the effective configuration it wrote in step 1 (revision-key.md §4.4). With `"saved"`, it skips step 3 and runs step 4 without `--refilled-board` and `--refill-tool`. Otherwise it runs step 3, and a refill failure follows §9.2 step 4: retried, then the board stage stays `pending`; K never switches to saved mode itself.
 - Before each later step, K reads `stages` from the previous `CliBuildResultA0`. It skips a step whose stage is `skipped`, and stops when no later stage can run.

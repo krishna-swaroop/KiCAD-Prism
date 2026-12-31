@@ -189,7 +189,7 @@ retried.
 | Setting | Purpose |
 | --- | --- |
 | `PRISM_DESIGN_BUNDLE_AUTO_BUILD` | queue the HEAD bundle after every import and sync, and run the paced prebuild of each branch's newest commits and every tagged commit (ADR amendment K2 §7). Default `true` since the C2r switch; `false` builds bundles on demand only, and a comparison of a commit without one reads its source tree, the cold path |
-| `PRISM_DESIGN_BUNDLE_CONCURRENCY` | bundle builds at once (default 1, at most 8); the prebuild fills every free slot. Each build also holds one `PRISM_SEMANTIC_COMPILE_SLOTS` slot, one `PRISM_WORKER_CONCURRENCY` slot and 2.5 GiB of `PRISM_WORKER_MEMORY_BUDGET_MIB`, and a build waits until all are free. Raise `PRISM_DESIGN_BUNDLE_MEMORY_BUDGET_BYTES` with it: 2 builds need 14.5 GiB with the default stage caps |
+| `PRISM_DESIGN_BUNDLE_CONCURRENCY` | bundle builds at once (default 1, at most 8); the prebuild fills every free slot. Each build also holds one `PRISM_SEMANTIC_COMPILE_SLOTS` slot, one `PRISM_WORKER_CONCURRENCY` slot and 2.75 GiB of `PRISM_WORKER_MEMORY_BUDGET_MIB`, and a build waits until all are free. Raise `PRISM_DESIGN_BUNDLE_MEMORY_BUDGET_BYTES` with it: 2 builds need 14.5 GiB with the default stage caps |
 | `PRISM_DESIGN_BUNDLE_*_MEMORY_BYTES`, `_*_TIMEOUT_MS` (PARSE, BOARD, MODELS) | per-stage heap cap and wall timeout passed to `prism-kicad` (defaults 4/6/2 GiB, 300/600/120 s) |
 | `PRISM_DESIGN_BUNDLE_VERIFY_TIMEOUT_MS` | `prism-kicad bundle verify` when an archive is stored (default 300 s) |
 | `PRISM_DESIGN_BUNDLE_MEMORY_BUDGET_BYTES` | worker memory for the slot; startup refuses `CONCURRENCY x (largest cap + 1.25 GiB)` above it (default 8 GiB) |
