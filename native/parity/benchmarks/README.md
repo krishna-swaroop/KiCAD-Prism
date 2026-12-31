@@ -225,7 +225,8 @@ Measured in throwaway containers of the worker image (`egse-prism-prism-worker`,
 - **Both parse budgets are missed in the container, and the miss is accepted for now (2026-10-22).** Two causes:
   - **The parse inputs:** most of the remaining peak is the board's decode cache that the producers share (about 450 MB) and the semantic index's inputs.
   - **glibc's allocator:** the same parse spends 8–12 s in the kernel on Linux, against about 1 s on macOS. `MALLOC_ARENA_MAX` and `GLIBC_TUNABLES` (mmap/trim thresholds, `arena_max=4`) recovered some time (10.2–10.8 s at best) but no memory.
-- **Not tried:** a different global allocator (mimalloc/jemalloc, a new dependency), a slimmer decode cache, or a measurement on the production host.
+  - **Update (2026-12-31):** most of that time was the image's own `MALLOC_ARENA_MAX=2`, set for the Python processes and inherited here: every thread waited on two arenas. `prism-kicad` no longer inherits it. With `--threads 4`, parsing vme-wren (70 MB) goes from 9.2 s to 3.2 s and jetson-agx-thor-baseboard (85 MB) from 15.5 s to 9.0–11.4 s; their peaks go from 1.46 to 1.65 GiB and from 2.13 to 2.42 GiB. A comparison of two source trees keeps the cap: without it, the second board peaks at 4.2 GiB instead of 3.5 GiB.
+- **Not tried:** a slimmer decode cache, or a measurement on the production host.
 
 ### Large designs and Design Comparison
 

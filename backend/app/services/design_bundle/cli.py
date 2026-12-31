@@ -170,7 +170,7 @@ def _execute(
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            env={**os.environ, **(env or {})},
+            env={**kicad_tools.tool_env(), **(env or {})},
             **group_popen_kwargs(),  # its own process group: a kill reaches git and children too
             close_fds=True,
         )

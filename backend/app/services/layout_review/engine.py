@@ -23,6 +23,7 @@ from typing import Any, Callable, Mapping, TypeVar
 
 from app.core.config import settings
 from app.core.errors import BadRequest, DomainError, Invalid, Unavailable, UpstreamFailure
+from app.services import kicad_tools
 from app.services.design_bundle import cli, consumer
 from app.services.layout_review import cache
 
@@ -108,7 +109,9 @@ def run(bundle: Bundle, query: str, request: Mapping[str, Any], *, png: bool = F
 def _execute(args: list[str], body: bytes) -> bytes:
     timeout = settings.PRISM_LAYOUT_QUERY_TIMEOUT_SECONDS
     try:
-        done = subprocess.run(args, input=body, capture_output=True, timeout=timeout, check=False)
+        done = subprocess.run(
+            args, input=body, capture_output=True, timeout=timeout, check=False, env=kicad_tools.tool_env()
+        )
     except subprocess.TimeoutExpired as error:
         raise DomainError(
             f"The layout query ran past {timeout} s and was stopped; ask for fewer nets, a smaller region or fewer layers",
