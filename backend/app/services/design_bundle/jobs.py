@@ -873,15 +873,18 @@ DESIGN_BUNDLE = JobKind(
     run_design_bundle_job,
     # cli-spec.md §7.4: while legacy consumers still run, a bundle build also
     # holds one semantic_compile unit, sharing the legacy memory budget.
-    # 3072 MiB covers the measured peaks: 2.9 GiB with a refill and a GLB
-    # export side by side (vme-wren), 2.6 GiB in stage parse (an 85 MB board).
+    # Measured peaks: 2.6 GiB in stage parse (an 85 MB board), and for some
+    # seconds 2.9-3.0 GiB with a refill beside a GLB export (vme-wren). 2816 MiB
+    # is deliberately just under the second: one unit more and a build could no
+    # longer run beside a Release Studio build within the 6 GiB budget of a
+    # 12 GiB worker, and that budget is only half the container's memory.
     # The build must not share the worker with a Release Studio build on the
     # 7.75 GiB deployment (see job_kinds.memory_units).
     resources={
         "prism_worker": 1,
         "design_bundle": 1,
         "semantic_compile": 1,
-        **memory_units(3072),
+        **memory_units(2816),
     },
     lock=repository_lock("read"),
     max_attempts=settings.PRISM_DESIGN_BUNDLE_MAX_ATTEMPTS,

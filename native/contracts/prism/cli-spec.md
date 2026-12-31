@@ -834,7 +834,7 @@ So the CLI's own timeout normally fires first, and K gets a clean `CliErrorA0`.
 
 **In the backend.** Today's resource slots count concurrency, not bytes (`backend/app/services/job_kinds.py:29-41`). The worker container has a cgroup memory limit (`docker-compose.yml:253-254`: 6 CPUs, 12 GiB). The memory bound comes from three things together:
 1. **A `design_bundle` slot**, as ADR §4.4 names it, with capacity `C` (K's setting, default 1). The `design_bundle` job kind holds `{"prism_worker": 1, "design_bundle": 1}`. The paced backfill uses the same slot (ADR §8).
-2. **A per-invocation cap `M`**, passed as `--limit max-memory-bytes=M`. K's settings validate that C × (M + 1.25 GiB backstop overhead) ≤ the worker memory budget minus what the other slots can hold.
+2. **A per-invocation cap `M`**, passed as `--limit max-memory-bytes=M`. K's settings validate that C × (M + 1.25 GiB backstop overhead) ≤ the worker memory budget minus what the other slots can hold. The bound is for `prism-kicad` alone: the GLB export may run beside stage `board` (§9.1) and takes about 1.4 GiB more on a board with many models.
    - With 12 GiB, C = 1 and M = 6 GiB for `board` leave about 4.75 GiB.
    - Today's Python index alone peaks at 2.6 GB on EDA-04903 (ADR §1), and two `semantic_compile` slots exist by default (`backend/app/core/config.py:594`).
    - So while legacy consumers still run, the `design_bundle` kind also holds one `semantic_compile` unit. Bundle builds then share the legacy memory budget instead of adding to it. Wave 4 removes that unit together with the legacy index.

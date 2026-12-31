@@ -23,7 +23,7 @@ from app.core.config import settings
 from app.services import event_log
 from app.services.design_bundle import cli, jobs, kicad_steps, manifest, reader, rows, stage_models, store
 from app.services.design_bundle.archive import open_archive
-from app.services.job_runtime import JobCancelled, PermanentJobError, RetryableJobError
+from app.services.job_runtime import JobCancelled, JobContext, PermanentJobError, RetryableJobError
 from app.services.workspace_schema_migrations import WORKSPACE_LEDGER
 from app.services.workspace_service import workspace
 from in_memory_jobs import InMemoryJobService, claimed_context
@@ -89,7 +89,7 @@ class DesignBundleJobTests(_Workspace, unittest.TestCase):
         self.assertEqual(self.queue.rows[job_id]["artifact_key"], f"p1:{payload['bundle_key']}")  # dedup on the bundle key
         self.assertEqual(
             self.queue.rows[job_id]["resource_requirements"],
-            {"prism_worker": 1, "design_bundle": 1, "semantic_compile": 1, "memory": 12},
+            {"prism_worker": 1, "design_bundle": 1, "semantic_compile": 1, "memory": 11},
         )
         result = self.run_job(job_id)
         self.assertEqual(result.details["stages"], {"parse": "complete", "board": "complete", "models": "complete"})
@@ -249,6 +249,48 @@ class DesignBundleJobTests(_Workspace, unittest.TestCase):
             self.run_job(jobs.start_design_bundle_job("p1"))
         self.assertEqual(caught.exception.code, "zone-refill-failed")
         self.assertTrue(stopped.is_set())
+
+    def test_a_cancellation_is_noticed_while_only_the_export_runs(self) -> None:
+        self.add_project()
+        cancelled = threading.Event()
+        models = jobs._Run.models
+
+        def export(*args, cancel, **kwargs):
+            for _ in range(200):
+                cancel()
+                time.sleep(0.05)
+            raise AssertionError("the cancellation was not noticed")
+
+        def waiting(run, archive, exported):
+            # Set once stage models only waits for the export: nothing else is left to look.
+            return models(run, archive, lambda: cancelled.set() or exported())
+
+        def check(context, **kwargs):
+            if cancelled.is_set():
+                raise JobCancelled("Cancellation requested")
+
+        with (
+            mock.patch.object(stage_models, "export_components_glb", export),
+            mock.patch.object(jobs._Run, "models", waiting),
+            mock.patch.object(JobContext, "check_cancelled", check),
+            self.assertRaisesRegex(JobCancelled, "requested"),
+        ):
+            self.run_job(jobs.start_design_bundle_job("p1"))
+
+    def test_a_board_stage_that_fails_its_content_skips_the_models_and_stops_the_export(self) -> None:
+        self.add_project()
+        set_modes("bundle build:board=partial")
+
+        def export(*args, cancel, **kwargs):
+            for _ in range(200):
+                cancel()
+                time.sleep(0.05)
+            raise AssertionError("the export was not stopped")
+
+        with mock.patch.object(stage_models, "export_components_glb", export):
+            result = self.run_job(jobs.start_design_bundle_job("p1"))
+        self.assertEqual(result.details["stages"], {"parse": "complete", "board": "partial", "models": "skipped"})
+        self.assertEqual([argv[argv.index("--stage") + 1] for argv in self.builds()], ["parse", "board"])
 
     def test_a_failed_export_still_leaves_the_board_stage_ready(self) -> None:
         self.add_project()
