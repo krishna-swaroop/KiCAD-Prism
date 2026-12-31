@@ -362,8 +362,8 @@ class SizingPresetTests(unittest.TestCase):
                 self.assertLess(int(budget), container_mib)
                 # The heaviest job kind (Release Studio, 3328 MiB) must fit.
                 self.assertGreaterEqual(int(budget), 3328)
-                # Concurrent bundle builds reserve 2560 MiB each.
-                self.assertGreaterEqual(int(budget), 2560 * int(values["PRISM_DESIGN_BUNDLE_CONCURRENCY"]))
+                # Concurrent bundle builds reserve 2816 MiB each.
+                self.assertGreaterEqual(int(budget), 2816 * int(values["PRISM_DESIGN_BUNDLE_CONCURRENCY"]))
 
     def test_large_runs_two_bundle_builds_and_smaller_presets_one(self) -> None:
         self.assertEqual(schemes.SIZINGS["large"].values["PRISM_DESIGN_BUNDLE_CONCURRENCY"], "2")
