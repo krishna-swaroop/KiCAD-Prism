@@ -196,8 +196,9 @@ class BundlePathStages:
 
     def compare(self, args: List[str], *, source_tree: bool, cancel: Callable[[], None]) -> cli.CliRun:
         stage_limits = cli.limits("parse") if source_tree else []
-        # Two source trees in one process: without the image's malloc arena cap
-        # the largest public board peaks at 4.2 GiB, above the worker's budget.
+        # A source tree is parsed beside the other side: with more malloc arenas
+        # than the image's two, the largest public board peaks at 4.2 GiB, above
+        # the worker's budget.
         env = {"MALLOC_ARENA_MAX": "2"} if source_tree else None
         return cli.run(
             ["compare", *args, *stage_limits],

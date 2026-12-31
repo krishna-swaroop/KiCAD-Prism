@@ -153,6 +153,18 @@ def run_plain(
     return _interpret(result, stdout, None)
 
 
+def process_env() -> dict[str, str]:
+    """The environment for a ``prism-kicad`` process.
+
+    The image's ``MALLOC_ARENA_MAX=2`` makes its threads wait for each other.
+    With no cap at all, each thread's arena reserves address space, and a run
+    near a lowered memory limit aborts at its ``RLIMIT_AS`` instead of refusing
+    with exit 4. Eight arenas parse as fast as no cap and stay clear of it.
+    """
+
+    return {**kicad_tools.tool_env(), "MALLOC_ARENA_MAX": "8"}
+
+
 def _execute(
     args: Sequence[str],
     *,
@@ -170,7 +182,7 @@ def _execute(
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            env={**kicad_tools.tool_env(), **(env or {})},
+            env={**process_env(), **(env or {})},
             **group_popen_kwargs(),  # its own process group: a kill reaches git and children too
             close_fds=True,
         )

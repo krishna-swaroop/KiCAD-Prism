@@ -215,11 +215,11 @@ def locate_kicad_cli(settings: "Settings | None" = None) -> str | None:
 
 
 def tool_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The environment for a KiCad or ``prism-kicad`` process: ours, without the image's malloc arena cap.
+    """The environment for a KiCad process: ours, without the image's malloc arena cap.
 
     The image sets ``MALLOC_ARENA_MAX=2`` to keep the long-lived Python
-    processes small. KiCad and ``prism-kicad`` work on several cores, and with
-    two arenas their threads wait for each other on each allocation. A value an
+    processes small. KiCad fills zones and runs DRC on every core, and with two
+    arenas its threads wait for each other on each allocation. A value an
     operator sets is dropped too: it is meant for the Python processes.
     """
 
