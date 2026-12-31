@@ -632,7 +632,7 @@ This spec fixes only the process contract:
   - changes are sorted by `id`, and every map's keys in code point order (C2 D2, divergence `compare-1`);
   - the BOM columns are the head revision's `.prism.json` `bom.fields`, else `Reference`, `Value`, `Footprint`, `Datasheet`.
 - **Exit codes.** 0, or 1–7 as in §4.
-- **Limits.** The reader limits of §7.2 bound the inputs. `max-memory-bytes` and `timeout-ms` have `compare` defaults; when either side is a source tree, the command takes the parse stage's defaults instead, since it runs that stage.
+- **Limits.** The reader limits of §7.2 bound the inputs. `max-memory-bytes` and `timeout-ms` have `compare` defaults; when either side is a source tree, the command takes the parse stage's defaults instead, since it runs that stage. K always passes the parse stage's limits: two ready bundles of an 85 MB board need more than 2 GiB.
 - **Idempotence.** The same two sides give byte-identical `-o` and stdout.
 
 ### 5.7 `artwork`
