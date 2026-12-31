@@ -663,11 +663,11 @@ class PrismWorker:
 
     @staticmethod
     def _stop_leftovers(running: RunningJob) -> None:
-        """Kill the tools an ended job process left running.
+        """Stop the tools an ended job process left running.
 
         They have their own process groups, so stopping the job does not reach
-        them. This runs before the job is settled and its memory is given to
-        another job.
+        them. For a job that was stopped or died, this runs before it is settled
+        and its memory is given to another job.
         """
 
         if running.session is None:

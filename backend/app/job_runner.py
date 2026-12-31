@@ -23,6 +23,7 @@ from app.services.job_runtime import (
     RetryableJobError,
 )
 from app.services.job_service import jobs
+from app.services.process_tree import keep_tools_in_session
 
 
 logging.basicConfig(
@@ -294,6 +295,7 @@ def main() -> None:
     parser.add_argument("--fence", required=True, type=int)
     parser.add_argument("--worker-id", required=True)
     args = parser.parse_args()
+    keep_tools_in_session()
     # A job process is short-lived: its counters (cache hits) flush at exit.
     from app.services.ops import stats as ops_stats
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import signal
 import subprocess
@@ -16,25 +17,42 @@ IS_WINDOWS = sys.platform == "win32"
 KILLED_EXIT_CODE = -signal.SIGTERM if IS_WINDOWS else -signal.SIGKILL
 
 
-def group_popen_kwargs() -> dict[str, Any]:
-    """``Popen`` arguments that give the child its own group, so a kill reaches its children too.
+_tools_stay_in_session = False
 
-    A job process leads its own session, and its children stay in it, so the
-    worker can still find them once the job is gone (``kill_session``). Any
-    other process gives the child a session of its own, away from its terminal.
+
+def keep_tools_in_session() -> None:
+    """Called by a job process, which leads its own session: the tools it starts stay in it.
+
+    The worker can then still find them once the job is gone (``kill_session``).
     """
+
+    global _tools_stay_in_session
+    _tools_stay_in_session = True
+
+
+def group_popen_kwargs() -> dict[str, Any]:
+    """``Popen`` arguments that give the child its own group, so a kill reaches its children too."""
 
     if IS_WINDOWS:
         return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
-    if os.getsid(0) == os.getpid():
+    if _tools_stay_in_session:
         return {"process_group": 0}
     return {"start_new_session": True}
 
 
-def _session_members(session: int) -> list[int]:
-    """The processes in ``session``, zombies included."""
+def _is_zombie(pid: int) -> bool:
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return stat.rpartition(")")[2].split()[0] == "Z"
 
-    if sys.platform.startswith("linux"):
+
+def _session_members(session: int) -> list[int]:
+    """The processes still running in ``session``. Reaps the ended ones this process inherited."""
+
+    linux = sys.platform.startswith("linux")
+    if linux:
         pids = [int(entry.name) for entry in Path("/proc").iterdir() if entry.name.isdigit()]
     else:
         listing = subprocess.run(["ps", "-axo", "pid="], capture_output=True, text=True, check=False)
@@ -42,37 +60,45 @@ def _session_members(session: int) -> list[int]:
     members = []
     for pid in pids:
         try:
-            if os.getsid(pid) == session:
-                members.append(pid)
+            if os.getsid(pid) != session:
+                continue
         except OSError:
             continue  # it ended, or it is another user's
+        if linux and _is_zombie(pid):
+            # Orphans become children of the container's first process, the worker: nobody else reaps them.
+            with contextlib.suppress(ChildProcessError):
+                os.waitpid(pid, os.WNOHANG)
+            continue
+        members.append(pid)
     return members
 
 
-def kill_session(session: int, *, timeout_seconds: float = 2.0) -> int:
-    """Kill what an ended job left running in its ``session``; returns how many processes.
+def kill_session(session: int, *, grace_seconds: float = 1.0, timeout_seconds: float = 2.0) -> int:
+    """Stop what an ended job left running in its ``session``; returns how many processes.
 
-    Waits until they are gone, so their memory is free again. The caller has
-    already reaped the session's leader.
+    Each gets SIGTERM first: git removes its lock files on it, and a lock left
+    in a library's store fails every later fetch. What still runs after
+    ``grace_seconds`` is killed. Waits until they are gone, so their memory is
+    free again. The caller has already reaped the session's leader.
     """
 
     if session <= 1 or session == os.getsid(0):
         raise ValueError(f"refusing to kill session {session}")
-    killed: set[int] = set()
-    deadline = time.monotonic() + timeout_seconds
+    asked: set[int] = set()
+    started = time.monotonic()
     while members := _session_members(session):
-        for pid in members:
-            try:
-                os.kill(pid, signal.SIGKILL)
-                killed.add(pid)
-                # Orphans become children of the container's first process, the worker: nobody else reaps them.
-                os.waitpid(pid, os.WNOHANG)
-            except (ProcessLookupError, PermissionError, ChildProcessError):
-                continue
-        if time.monotonic() >= deadline:
+        elapsed = time.monotonic() - started
+        if elapsed >= grace_seconds + timeout_seconds:
             break
+        for pid in members:
+            force = elapsed >= grace_seconds
+            if pid in asked and not force:
+                continue
+            asked.add(pid)
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(pid, signal.SIGKILL if force else signal.SIGTERM)
         time.sleep(0.01)
-    return len(killed)
+    return len(asked)
 
 
 def kill_group(process: subprocess.Popen[Any]) -> None:
