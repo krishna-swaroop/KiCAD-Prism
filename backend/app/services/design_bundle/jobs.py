@@ -797,14 +797,14 @@ DESIGN_BUNDLE = JobKind(
     run_design_bundle_job,
     # cli-spec.md §7.4: while legacy consumers still run, a bundle build also
     # holds one semantic_compile unit, sharing the legacy memory budget.
-    # 2304 MiB is the measured prism-kicad parse peak (2.0-2.1 GiB) with a
-    # small margin; the build must not share the worker with a Release Studio
-    # build on the 7.75 GiB deployment (see job_kinds.memory_units).
+    # 2560 MiB is the measured prism-kicad parse peak (2.4 GiB on an 85 MB
+    # board) with a small margin; the build must not share the worker with a
+    # Release Studio build on the 7.75 GiB deployment (see job_kinds.memory_units).
     resources={
         "prism_worker": 1,
         "design_bundle": 1,
         "semantic_compile": 1,
-        **memory_units(2304),
+        **memory_units(2560),
     },
     lock=repository_lock("read"),
     max_attempts=settings.PRISM_DESIGN_BUNDLE_MAX_ATTEMPTS,

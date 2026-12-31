@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from app.core.config import settings
 from app.services.design_bundle import cli, manifest, schemas
 from app.services.design_bundle.archive import open_archive
 from app.services.design_bundle.revision_key import CONFIG_SCHEMA
@@ -204,19 +207,27 @@ class StubCliTests(unittest.TestCase):
                 self.assertEqual(caught.exception.exit_code, 2)
                 self.assertFalse(caught.exception.retryable)
 
+    def test_a_run_gets_eight_malloc_arenas_unless_it_asks_for_others(self) -> None:
+        seen = self.tmp / "arenas"
+        script = self.tmp / "prism-kicad"
+        script.write_text(f'#!/bin/sh\necho "${{MALLOC_ARENA_MAX-none}}" >> "{seen}"\nexit 2\n', encoding="utf-8")
+        script.chmod(0o755)
+        with (
+            mock.patch.object(settings, "PRISM_DESIGN_BUNDLE_CLI_PATH", str(script)),
+            mock.patch.dict(os.environ, {"MALLOC_ARENA_MAX": "4"}),
+        ):
+            for env in (None, {"MALLOC_ARENA_MAX": "2"}):
+                with self.assertRaises(cli.CliFailure):
+                    cli.run(["bundle"], timeout_seconds=30, expect=None, env=env)
+        self.assertEqual(seen.read_text(encoding="utf-8").split(), ["8", "2"])
+
     def test_a_missing_binary_is_unavailable(self) -> None:
-        from unittest import mock
-
-        from app.core.config import settings
-
         with mock.patch.object(settings, "PRISM_DESIGN_BUNDLE_CLI_PATH", ""), mock.patch.object(shutil, "which", return_value=None):
             with self.assertRaises(cli.CliUnavailable):
                 cli.executable()
 
     def test_the_binary_digest_is_the_executables_and_follows_it(self) -> None:
         import hashlib
-        import os
-        from unittest import mock
 
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / "prism-kicad"

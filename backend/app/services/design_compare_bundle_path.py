@@ -196,11 +196,16 @@ class BundlePathStages:
 
     def compare(self, args: List[str], *, source_tree: bool, cancel: Callable[[], None]) -> cli.CliRun:
         stage_limits = cli.limits("parse") if source_tree else []
+        # A source tree is parsed beside the other side: with more malloc arenas
+        # than the image's two, the largest public board peaks at 4.2 GiB, above
+        # the worker's budget.
+        env = {"MALLOC_ARENA_MAX": "2"} if source_tree else None
         return cli.run(
             ["compare", *args, *stage_limits],
             timeout_seconds=cli.outer_timeout("parse"),
             expect="prism.cli.compare_result.a1",
             cancel=cancel,
+            env=env,
         )
 
     def fabrication(self, side: Side, work: Path, logs: List[str]) -> Dict[str, Any]:

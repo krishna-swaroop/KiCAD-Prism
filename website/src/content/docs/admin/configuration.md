@@ -201,7 +201,7 @@ unavailable. Nothing else depends on it.
 
 Heavy jobs reserve their measured peak memory, in 256 MiB units, against
 `PRISM_WORKER_MEMORY_BUDGET_MIB`: a Release Studio build 3.25 GiB, a design
-comparison 3 GiB, a design bundle build, a jobset or design checks
+comparison 3 GiB, a design bundle build 2.5 GiB, a jobset or design checks
 2.25 GiB each, and a simulation 1 GiB. A job that would exceed the budget waits. The budget must fit
 the heaviest job, or the worker refuses to start. Raise it only together with
 the `prism-worker` container's memory limit.

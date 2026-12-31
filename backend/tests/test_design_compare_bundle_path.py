@@ -144,6 +144,16 @@ def test_a_source_tree_side_compares_with_parse_limits(tmp_path: Path) -> None:
     assert outcome.modes == {"base": "bundle", "head": "source-tree"}
 
 
+def test_only_a_source_tree_comparison_keeps_the_malloc_arena_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two parses in one process outgrow the worker's budget without it."""
+
+    seen: list[Any] = []
+    monkeypatch.setattr(cli, "run", lambda args, **kwargs: seen.append(kwargs["env"]))
+    for source_tree in (True, False):
+        bundle_path.BundlePathStages().compare([], source_tree=source_tree, cancel=lambda: None)
+    assert seen == [{"MALLOC_ARENA_MAX": "2"}, None]
+
+
 # -------------------------------------------------------------- publishing
 
 

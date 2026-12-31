@@ -91,7 +91,7 @@ class JobKindRegistryTests(unittest.TestCase):
                 "prism_worker": 1,
                 "design_bundle": 1,
                 "semantic_compile": 1,
-                "memory": 9,  # 2304 MiB / 256
+                "memory": 10,  # 2560 MiB / 256
             },
         )
         self.assertEqual(PrismWorker.resource_capacities()["design_bundle"], 1)
@@ -102,7 +102,7 @@ class JobKindRegistryTests(unittest.TestCase):
         """A wave is admitted by summed peak, not by a slot per kind (item A)."""
 
         expected = {
-            "design_bundle": 9,        # 2304 MiB: prism-kicad parse 2.0-2.1 GiB
+            "design_bundle": 10,       # 2560 MiB: prism-kicad parse 2.4 GiB
             "release_studio_build": 13,  # 3328 MiB: 6.4 GiB two builds
             "design_compare": 12,      # 3072 MiB: two parsers plus a plot
             "sim_run": 4,              # 1024 MiB: estimate for the engine child
