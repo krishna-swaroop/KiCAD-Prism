@@ -207,7 +207,7 @@ class StubCliTests(unittest.TestCase):
                 self.assertEqual(caught.exception.exit_code, 2)
                 self.assertFalse(caught.exception.retryable)
 
-    def test_the_images_malloc_arena_cap_is_not_inherited_but_can_be_asked_for(self) -> None:
+    def test_a_run_gets_eight_malloc_arenas_unless_it_asks_for_others(self) -> None:
         seen = self.tmp / "arenas"
         script = self.tmp / "prism-kicad"
         script.write_text(f'#!/bin/sh\necho "${{MALLOC_ARENA_MAX-none}}" >> "{seen}"\nexit 2\n', encoding="utf-8")
@@ -219,7 +219,7 @@ class StubCliTests(unittest.TestCase):
             for env in (None, {"MALLOC_ARENA_MAX": "2"}):
                 with self.assertRaises(cli.CliFailure):
                     cli.run(["bundle"], timeout_seconds=30, expect=None, env=env)
-        self.assertEqual(seen.read_text(encoding="utf-8").split(), ["none", "2"])
+        self.assertEqual(seen.read_text(encoding="utf-8").split(), ["8", "2"])
 
     def test_a_missing_binary_is_unavailable(self) -> None:
         with mock.patch.object(settings, "PRISM_DESIGN_BUNDLE_CLI_PATH", ""), mock.patch.object(shutil, "which", return_value=None):
