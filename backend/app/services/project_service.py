@@ -348,9 +348,10 @@ def find_ibom_file(project_path: str) -> Optional[str]:
 KICAD_WORKFLOW = JobKind(
     "kicad_workflow",
     run_kicad_workflow_job_v3,
-    # DRC is the heaviest kicad-cli load this job runs (1.1 GiB); ERC follows
-    # it sequentially in the same job.
-    resources={"prism_worker": 1, "workflow": 1, **memory_units(1280)},
+    # DRC is the heaviest kicad-cli load this job runs: 2.0 GiB on
+    # a 70 MB board when the jobset checks schematic parity. ERC follows it
+    # sequentially in the same job.
+    resources={"prism_worker": 1, "workflow": 1, **memory_units(2304)},
     lock=repository_lock("write"),
     max_attempts=1,
 )
