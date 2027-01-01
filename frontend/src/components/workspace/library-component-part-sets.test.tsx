@@ -213,3 +213,42 @@ it("keeps a set whose undo is refused, and gives it a name of its own", async ()
   expect(screen.getByText("Set 3")).toBeTruthy();
   expect(store.now()).toMatchObject([{ name: "Plain" }, { name: "Long", housing: "THEIRS" }]);
 });
+
+it("puts a set back once when its deletion was refused", async () => {
+  const store = stored([PLAIN, { name: "B", housing: "HSG-3" }]);
+  render(<Toaster />);
+  fireEvent.click(await screen.findByText("B"));
+  store.failOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Delete B" }));
+  fireEvent.click((await screen.findAllByRole("button", { name: "Undo" }))[0]);
+  await new Promise((done) => setTimeout(done, 80));
+  expect(store.now().map((s) => s.name)).toEqual(["Plain", "B"]);
+  expect(screen.getAllByRole("button", { name: /^Delete/ })).toHaveLength(2);
+});
+
+it.each<[string, () => void, () => void, object[]]>([
+  ["a new set, then an edit", () => type("Housing", "HSG-3"), () => type("Backshell", "SHELL"), [{ name: "Plain" }, { name: "Long", housing: "HSG-3", backshell: "SHELL" }]],
+  ["a new set, then its deletion", () => type("Housing", "HSG-3"), () => fireEvent.click(screen.getByRole("button", { name: "Delete Long" })), [{ name: "Plain" }]],
+])("goes on from a save whose answer was lost: %s", async (_, first, next, expected) => {
+  const store = stored([PLAIN]);
+  const save = vi.mocked(client.savePartSets).getMockImplementation()!;
+  fireEvent.click(await screen.findByRole("button", { name: "Add a part set" }));
+  type("Name", "Long");
+  vi.mocked(client.savePartSets).mockImplementationOnce(async (...args) => { await save(...args); throw new Error("Lost"); });
+  first();
+  next();
+  await waitFor(() => expect(store.now()).toMatchObject(expected));
+  await new Promise((done) => setTimeout(done, 80));
+  expect(store.now()).toHaveLength(expected.length);
+  expect(screen.queryByText("Not saved")).toBeNull();
+});
+
+it("keeps the edit behind a rename whose answer was lost", async () => {
+  const store = stored([PLAIN]);
+  const save = vi.mocked(client.savePartSets).getMockImplementation()!;
+  fireEvent.click(await screen.findByText("Plain"));
+  vi.mocked(client.savePartSets).mockImplementationOnce(async (...args) => { await save(...args); throw new Error("Lost"); });
+  type("Name", "P2");
+  type("Backshell", "SHELL");
+  await waitFor(() => expect(store.now()).toMatchObject([{ name: "P2", backshell: "SHELL" }]));
+});

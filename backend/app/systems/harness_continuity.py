@@ -57,12 +57,15 @@ Parts = Mapping[int, list[Mapping[str, Any]]]
 @dataclass(frozen=True)
 class Run:
     """What joins two nets a probe reaches: one part, a chain of them, or parts that branch (``way`` then has only the
-    ends). ``blocked`` when its diodes let nothing through either way."""
+    ends). ``blocked`` when its diodes let nothing through either way, ``one_way`` when they let it through from first to
+    last only, and ``unread`` when there were too many ways to tell."""
 
     way: tuple[int, ...]
     parts: tuple[str, ...]
     branched: bool = False
     blocked: bool = False
+    one_way: bool = False
+    unread: bool = False
 
 
 def _far(part: Mapping[str, Any], net: int) -> int:
@@ -132,7 +135,7 @@ def _between(nets: list[Mapping[str, Any]], parts: list[Mapping[str, Any]], anod
         ways = _ways(start, on, reached)
         if ways is None:
             others, joining = _around(start, on, reached)
-            runs += [Run((start, far), listed(joining), branched=True) for far in sorted(others)]
+            runs += [Run((start, far), listed(joining), branched=True, unread=bool(joining & anode.keys())) for far in sorted(others)]
             continue
         found: dict[int, list[Run]] = {}
         for way in ways:
@@ -143,7 +146,7 @@ def _between(nets: list[Mapping[str, Any]], parts: list[Mapping[str, Any]], anod
             run = several[0] if len(several) == 1 else Run((start, far), listed({p for way in several for p in way.parts}), branched=True)
             if back and not ahead:
                 run = replace(run, way=run.way[::-1], parts=run.parts if run.branched else run.parts[::-1])
-            runs.append(replace(run, blocked=not ahead and not back))
+            runs.append(replace(run, blocked=not ahead and not back, one_way=ahead != back))
     return runs
 
 
@@ -191,8 +194,12 @@ def rows(h: Mapping[str, Any]) -> list[Row]:
         fuses = all(nodes[p]["kind"] == "fuse" for p in run.parts)
         if run.blocked:
             return f"{', '.join(map(part, run.parts))}, {'combined' if run.branched else 'in series'}: open both ways"
+        if run.unread:
+            return f"Joined by {', '.join(map(part, run.parts))}: not worked out"
         if run.branched:
-            return f"{', '.join(map(part, run.parts))}: closed" if fuses else f"{listed}, combined"
+            # Diodes here may face either way; what they do together is said once.
+            each = ", ".join(f"{called[p]}: {'diode' if p in anode else said(p)}" for p in run.parts)
+            return f"{', '.join(map(part, run.parts))}: closed" if fuses else f"{each}, combined{', conducts this way only' if run.one_way else ''}"
         return f"{listed}, in series" if len(run.parts) > 1 else listed
 
     runs = _between(nets, checks["parts"], anode)

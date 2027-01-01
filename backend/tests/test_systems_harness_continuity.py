@@ -74,6 +74,13 @@ class ContinuityTests(unittest.TestCase):
         self.assertEqual(fuses[:2], ["F1, F2, F3: closed", "Open, but for F1 and F2 and F3"])
         ladder = reads(("r1", "resistor", "1k", 0, 2), ("r2", "resistor", "1k", 2, 1), ("r3", "resistor", "1k", 0, 3), ("r4", "resistor", "1k", 3, 1))
         self.assertEqual(ladder[0], "R1: 1k, R2: 1k, R3: 1k, R4: 1k, combined")
+        mixed = reads(("f1", "fuse", None, 0, 2), ("f2", "fuse", None, 0, 2), ("d1", "diode", None, 2, 1))
+        self.assertEqual(mixed[0], "F1: closed, F2: closed, D1: diode, combined, conducts this way only")
+        both = reads(("d1", "diode", None, 0, 2), ("d2", "diode", None, 2, 0), ("f1", "fuse", None, 2, 1))
+        self.assertEqual(both[0], "D1: diode, D2: diode, F1: closed, combined")
+        with patch.object(continuity, "_STEPS", 0):
+            unread = reads(("f1", "fuse", None, 0, 2), ("d1", "diode", None, 2, 1))
+        self.assertEqual(unread[0], "Joined by F1, D1: not worked out")
         self.assertEqual(reads(("d1", "diode", None, 0, 2), ("d2", "diode", None, 1, 2))[0], "D1, D2, in series: open both ways")
 
     def test_branched_parts_are_read_the_way_they_conduct(self) -> None:

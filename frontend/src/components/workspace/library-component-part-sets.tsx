@@ -17,10 +17,16 @@ import { PanelCard } from "./library-component-chrome";
 type Kept = PartSet & { key: number };
 interface Page { items: Kept[]; updatedBy: string | null; updatedAt: string | null }
 let made = 0;
-/** The sets with the keys of the `known` ones of the same name. */
+/** The sets with the keys of the `known` ones of the same name, the last of them first. Each key goes to one set. */
 const keyed = (sets: readonly PartSet[], known: readonly Kept[]): Kept[] => {
   const keys = new Map(known.map((s) => [s.name, s.key]));
-  return sets.map((s) => ({ ...s, key: keys.get(s.name) ?? (made += 1) }));
+  const used = new Set<number>();
+  return sets.map((s) => {
+    const known = keys.get(s.name);
+    const key = known === undefined || used.has(known) ? made += 1 : known;
+    used.add(key);
+    return { ...s, key };
+  });
 };
 const plain = (sets: readonly Kept[]): PartSet[] => sets.map(({ key: _, ...s }) => s);
 const same = (x: PartSet, y: PartSet) => x.name === y.name && setParts(x).join("\n") === setParts(y).join("\n");
@@ -66,8 +72,8 @@ const shown = (on: Page | undefined, changes: readonly Waiting[]) => on && chang
 function usePartSets(componentId: string) {
   const key = useMemo(() => ["catalog", "component", componentId, "part-sets"] as const, [componentId]);
   const now = useRef<{ page: Page | undefined; waiting: readonly Waiting[]; tail: Promise<void> }>({ page: undefined, waiting: [], tail: Promise.resolve() });
-  const read = async (signal?: AbortSignal): Promise<Page> => { const page = await listPartSets(componentId, signal); return { ...page, items: keyed(page.items, now.current.page?.items ?? []) }; };
-  const { data, error } = useServerState<Page>(key, read);
+  const read = async (signal?: AbortSignal, wanted: readonly Kept[] = []): Promise<Page> => { const page = await listPartSets(componentId, signal); return { ...page, items: keyed(page.items, [...(now.current.page?.items ?? []), ...wanted]) }; };
+  const { data, error } = useServerState<Page>(key, (signal) => read(signal));
   // What the last save or refusal found, until a read brings it too.
   const [saved, setSaved] = useState<{ page: Page; over: Page | undefined } | null>(null);
   const [waiting, setWaiting] = useState<readonly Waiting[]>([]);
@@ -91,13 +97,15 @@ function usePartSets(componentId: string) {
         }
       } catch (refusal) {
         // Someone else may have changed them, so the next change starts from what is there now.
-        const there = await read().catch(() => null);
+        const there = await read(undefined, wanted).catch(() => null);
         // After the read, which took a while: what was changed meanwhile counts too.
         const before = shown(now.current.page, now.current.waiting)!;
         if (there) found(there);
-        onRefused?.(before, now.current.page!.items);
-        if (there && there.updatedAt !== from.updatedAt) toast.warning(`${there.updatedBy ?? "Someone else"} changed these part sets. Your last change was not saved.`);
-        else toast.error(refusal instanceof Error ? refusal.message : "Could not save the part sets");
+        const landed = there?.items.length === wanted.length && there.items.every((s, i) => same(s, wanted[i]) && !!s.default === !!wanted[i].default);
+        if (!landed) onRefused?.(before, now.current.page!.items);
+        // Saved after all: only the answer was lost.
+        if (!landed && there && there.updatedAt !== from.updatedAt) toast.warning(`${there.updatedBy ?? "Someone else"} changed these part sets. Your last change was not saved.`);
+        else if (!landed) toast.error(refusal instanceof Error ? refusal.message : "Could not save the part sets");
       }
       queue(now.current.waiting.filter((w) => w !== own));
       if (!now.current.waiting.length) void invalidateServerState(key);
@@ -112,12 +120,16 @@ export function PartSetsPanel({ componentId, canMutate }: { componentId: string;
   // A new set is kept here until it has a part, since one without any says nothing.
   const [drafts, setDrafts] = useState<readonly Kept[]>([]);
   const [open, setOpen] = useState<number | null>(null);
+  const latest = useRef<readonly Kept[]>([]);
+  useEffect(() => { latest.current = sets ?? []; });
 
   if (!sets || (!canMutate && !sets.length)) return null;
   const rows = [...sets, ...drafts];
   const isDraft = new Set(drafts);
   /** Adds a set at `at`. Refused, it is a draft, with what was done to it since. */
   const insert = (set: Kept, at?: number) => save((all) => {
+    // Its deletion was refused, so it is there.
+    if (all.some((s) => s.key === set.key)) return all;
     const others = set.default && at === undefined ? all.map((s) => ({ ...s, default: false })) : all;
     return [...others.slice(0, at), fitted(set, others), ...(at === undefined ? [] : others.slice(at))];
   }, (wanted, there) => {
@@ -136,7 +148,7 @@ export function PartSetsPanel({ componentId, canMutate }: { componentId: string;
     const at = sets.indexOf(set);
     if (isDraft.has(set)) setDrafts(drafts.filter((d) => d !== set));
     else save((all) => all.filter((s) => s.key !== set.key));
-    toast(`Deleted ${set.name}`, { action: { label: "Undo", onClick: () => { if (at < 0) setDrafts((all) => [...all, fitted(set, [...sets, ...all])]); else insert(set, at); } } });
+    toast(`Deleted ${set.name}`, { action: { label: "Undo", onClick: () => { if (at < 0) setDrafts((all) => [...all, fitted(set, [...latest.current, ...all])]); else insert(set, at); } } });
   };
   return (
     <PanelCard title="Part sets" action={canMutate ? (
