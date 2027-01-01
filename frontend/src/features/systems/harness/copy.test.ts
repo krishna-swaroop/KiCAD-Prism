@@ -67,6 +67,31 @@ it("takes a free link only when it joins the same pins, whichever way it is draw
   expect(taken(["1", "2"], { ...along, mapping: map({ 1: "1", 2: "2" }) })[0]).not.toBe("l2");
 });
 
+it("takes a free link with a mapping when the wires of an unmapped one agree with it", () => {
+  const unmapped = { ...BASE, connections: BASE.connections!.map(({ mapping: _, ...c }) => c) } as SystemDocument;
+  const taken = (link: object) => {
+    const sheet = preview(unmapped, [{ op: "add-subport", id: "sp2", occ: "c", conn: "J1", name: "Fan", pins: ["1", "2"] }, { op: "connect", id: "l2", kind: "link", ...link } as Op]);
+    const out = copyOps(sheet, SEEN, unmapped.harnesses![0], "Fan 2", new Map([["c1", "c/J1"], ["c2", "d/J1"]]));
+    if ("error" in out) throw new Error(out.error);
+    return (out.ops.find((o) => o.op === "add-harness") as unknown as { links: string[] }).links[0];
+  };
+  const along = { a: end("c", "sp2"), b: end("d") };
+  const map = (pinMap: Record<string, string>) => ({ kind: "pin-map", pinMap });
+  expect(taken({ ...along, mapping: map({ 1: "2", 2: "1" }) })).toBe("l2");
+  expect(taken({ a: end("d"), b: end("c", "sp2"), mapping: map({ 2: "1", 1: "2" }) })).toBe("l2");
+  expect(taken({ ...along, mapping: map({ 1: "1", 2: "2" }) })).not.toBe("l2");
+  expect(taken({ ...along, mapping: { kind: "by-number" } })).not.toBe("l2");
+});
+
+it("says when the free link joins other pins", () => {
+  const whole = preview(BASE, [
+    { op: "connect", id: "l3", kind: "link", a: end("a"), b: end("d"), mapping: { kind: "by-number" } },
+    { op: "connect", id: "l4", kind: "link", a: end("c"), b: end("b"), mapping: { kind: "pin-map", pinMap: { 3: "1" } } },
+  ] as Op[]);
+  const twin = { id: "h3", name: "Whole", links: [{ link: "l3" }], ends: [{ id: "c1", kind: "connector", ...end("a") }, { id: "c2", kind: "connector", ...end("d") }] } as typeof source;
+  expect(copyOps({ ...whole, harnesses: [...whole.harnesses!, twin] }, SEEN, twin, "W", new Map([["c1", "c/J1"], ["c2", "b/J1"]]))).toEqual({ error: "L4 joins other pins of these connectors" });
+});
+
 it("leaves out wires whose pin is not there or is kept unconnected, and says which", () => {
   expect(made([["c1", "c/J1"], ["c2", "small/J1"]]).left).toEqual(["W1 (C2-2)"]);
   expect(made([["c1", "c/J1"], ["c2", "shut/J1"]]).left).toEqual(["W1 (C2-2)"]);

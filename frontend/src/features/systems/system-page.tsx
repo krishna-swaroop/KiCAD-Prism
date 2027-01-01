@@ -442,7 +442,7 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
           {canEdit ? <Button size="sm" disabled={saving || failure !== null || (record.latestRevision !== null && !record.unexportedChanges)} onClick={() => setExporting(true)}>Export revision</Button> : null}
         </div>
       </header>
-      <div className="flex min-h-0 flex-1 [@media(max-width:767px)_and_(min-height:600px)]:flex-col">
+      <div className="flex min-h-0 flex-1 stacked:flex-col">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="relative flex min-h-0 flex-1 flex-col">
           {harness ? (
@@ -514,7 +514,7 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
         </div>
         <ResizablePanel side="right" storageKey="prism.system.rail" defaultWidth={340} minWidth={280} maxWidth={640} aria-label="Selection"
           // Under the drawing where there is no room beside it.
-          className="bg-card [@media(max-width:767px)_and_(min-height:600px)]:h-[45%] [@media(max-width:767px)_and_(min-height:600px)]:!w-full [@media(max-width:767px)_and_(min-height:600px)]:border-l-0 [@media(max-width:767px)_and_(min-height:600px)]:border-t [@media(max-width:767px)_and_(min-height:600px)]:[&>[role=separator]]:hidden">
+          className="bg-card stacked:h-[45%] stacked:!w-full stacked:border-l-0 stacked:border-t stacked:[&>[role=separator]]:hidden">
           <div className="min-h-0 flex-1 overflow-y-auto">
             {request ? (
               <TracePanel request={request} patches={document.patches} trace={trace} error={untraced} onSelect={show} onTrace={follow} onClose={() => follow(null)} />

@@ -1,7 +1,7 @@
 //! What to buy and cut for a harness.
 
 use super::out::{BomItem, BomLine, BomUse, EndOut, HarnessOut, SystemBomLine, WireOut};
-use super::{Shared, Work};
+use super::{Shared, Work, own_fittings};
 use crate::harness::{EndKind, Finish, Fitting, NodeKind, designator};
 
 struct Bom<'a> {
@@ -85,7 +85,7 @@ impl Bom<'_> {
             if let Some(what) = what.filter(|_| owns) {
                 self.add(what, item.part.as_deref(), None, id, Amount::Each);
             }
-            for fitting in item.accessories.iter().filter(|_| owns) {
+            for fitting in own_fittings(self.work, end) {
                 self.fitting(fitting, id, Amount::Each);
             }
             for pin in &end.pins {

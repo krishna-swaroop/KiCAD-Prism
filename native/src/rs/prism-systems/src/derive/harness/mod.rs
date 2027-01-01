@@ -403,15 +403,28 @@ fn one(
     }
 }
 
-/// What is fitted to an end: its own, or what the harness that brings their housing has on it.
+/// The end another harness has at the same connector, when that one brings the housing.
+fn brought<'a>(work: &Work<'a>, end: &EndOut) -> Option<&'a HarnessEnd> {
+    let id = end.housing_in.as_deref()?;
+    let harness = work.cx.document.harnesses.iter().find(|h| h.id == id)?;
+    let place = end.item.place();
+    let at = |e: &&HarnessEnd| e.place() == place && e.finish.is_none();
+    harness.ends.iter().find(at)
+}
+
+/// What an end brings itself: everything, or only a backshell for another harness's housing that has none.
+fn own_fittings<'b>(work: &Work<'_>, end: &'b EndOut) -> impl Iterator<Item = &'b Fitting> {
+    let shell = |f: &Fitting| f.kind == "backshell";
+    let other = brought(work, end).map(|o| o.accessories.iter().any(shell));
+    let own = end.item.accessories.iter();
+    own.filter(move |f| other.is_none_or(|has_one| !has_one && shell(f)))
+}
+
+/// What is fitted to an end, whichever harness brings it.
 fn fitted(work: &Work<'_>, end: &EndOut) -> Vec<Fitting> {
-    let brought = end.housing_in.as_deref().and_then(|id| {
-        let harness = work.cx.document.harnesses.iter().find(|h| h.id == id)?;
-        let place = end.item.place();
-        let at = |e: &&HarnessEnd| e.place() == place && e.finish.is_none();
-        harness.ends.iter().find(at)
-    });
-    brought.unwrap_or(&end.item).accessories.clone()
+    let theirs = brought(work, end).map_or(&[][..], |o| &o.accessories);
+    let own = own_fittings(work, end);
+    theirs.iter().chain(own).cloned().collect()
 }
 
 /// The ends and nodes something is on.

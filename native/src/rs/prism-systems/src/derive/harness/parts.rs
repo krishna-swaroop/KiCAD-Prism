@@ -1,16 +1,42 @@
 //! What each cavity takes: a contact and a seal that fit its wires, or a plug.
 
 use super::out::{EndOut, EndPin, Lengths};
-use super::size::{self, Size};
+use super::size::{Range, Size};
 use super::{Shared, Work, is_reserved};
 use crate::connector::{Connector, takes_cavity};
 use crate::harness::{EndKind, Finish, HarnessEnd, Wire, designator};
 use crate::out::PartRef;
 use crate::sources::{HarnessFacts, Part};
 
-/// The size of all the wires together; None while one is unknown.
-pub(super) fn combined(work: &Work<'_>, wires: &[&Wire]) -> Option<Size> {
-    Size::together(wires.iter().map(|w| work.size(w)))
+/// Wires in one barrel.
+#[derive(Clone, Copy)]
+pub(super) struct Load {
+    /// Of those with a size, together.
+    pub size: Size,
+    /// A shield whose size nobody gave is in there too.
+    pub more: bool,
+}
+
+impl Load {
+    /// Whether a part takes them; None when that is not known.
+    pub fn taken_by(self, facts: Option<&HarnessFacts>) -> Option<bool> {
+        let range = Range::of(facts)?;
+        if self.more {
+            return range.too_thick(self.size).then_some(false);
+        }
+        Some(range.takes(self.size))
+    }
+}
+
+/// The wires together; None while one that is no shield has no size, or when none has one.
+pub(super) fn combined(work: &Work<'_>, wires: &[&Wire]) -> Option<Load> {
+    let (bare, sized): (Vec<&Wire>, Vec<&Wire>) = wires
+        .iter()
+        .partition(|w| w.is_shield() && work.size(w).is_none());
+    Some(Load {
+        size: Size::together(sized.iter().map(|w| work.size(w)))?,
+        more: !bare.is_empty(),
+    })
 }
 
 fn takes_diameter(facts: Option<&HarnessFacts>, mm: f64) -> Option<bool> {
@@ -61,9 +87,9 @@ pub(super) fn contact(
     if !end.chooses(cavity) {
         return None;
     }
-    let size = combined(work, wires);
+    let load = combined(work, wires);
     choose(&end.contacts, |mpn| {
-        size::takes(work.cx.catalog.facts(mpn), size?)
+        load?.taken_by(work.cx.catalog.facts(mpn))
     })
 }
 

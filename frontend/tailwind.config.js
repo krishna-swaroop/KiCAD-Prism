@@ -82,6 +82,9 @@ module.exports = {
             },
         },
     },
-    plugins: [],
+    plugins: [
+        // A panel goes under the drawing where there is no room beside it. A short window keeps it beside while it can.
+        ({ addVariant }) => addVariant('stacked', '@media (max-width: 559px), (max-width: 767px) and (min-height: 600px)'),
+    ],
     darkMode: 'class',
 }

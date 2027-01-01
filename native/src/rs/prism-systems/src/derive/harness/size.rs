@@ -140,12 +140,10 @@ impl Range {
             let (x, y) = (x.unwrap_or(one), y.unwrap_or(one));
             (x.min(y), x.max(y))
         });
-        let areas = (least.is_some() || most.is_some()).then(|| {
-            (
-                most.unwrap_or(f64::NEG_INFINITY),
-                least.unwrap_or(f64::INFINITY),
-            )
-        });
+        // Where it says no area, its gauges are the limit.
+        let open = gauges.unwrap_or((f64::NEG_INFINITY, f64::INFINITY));
+        let areas = (least.is_some() || most.is_some())
+            .then(|| (most.unwrap_or(open.0), least.unwrap_or(open.1)));
         let (thick, thin) = match (gauges, areas) {
             (Some(g), Some(a)) => (g.0.min(a.0), g.1.max(a.1)),
             (one, other) => one.or(other)?,
@@ -216,6 +214,11 @@ mod tests {
         let least = part(serde_json::json!({ "role": "contact", "areaMinMm2": 0.5 }));
         let sizes = [0.1, 0.5, 6.0].map(|a| takes(Some(&least), Size::Mm2(a)));
         assert_eq!(sizes, [Some(false), Some(true), Some(true)]);
+        let both = part(
+            serde_json::json!({ "role": "contact", "gaugeMinAwg": "24", "gaugeMaxAwg": "20", "areaMaxMm2": 0.75 }),
+        );
+        let sizes = [32.0, 22.0, 18.0, 14.0].map(|g| takes(Some(&both), Size::Awg(g)));
+        assert_eq!(sizes, [Some(false), Some(true), Some(true), Some(false)]);
     }
 
     #[test]

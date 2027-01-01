@@ -1377,6 +1377,54 @@ fn a_wire_goes_through_the_backshell_another_harness_brings() {
     let beside = &view(&doc).harnesses[1];
     assert_eq!(beside.ends[0].housing_in.as_deref(), Some("h1"));
     assert_eq!(beside.wires[0].cut_mm, Some(62.0));
+
+    // The other brings a housing and no backshell: this one's is used, and bought once.
+    let doc = sharing(
+        &json!({ "part": "HSG" }),
+        &json!({ "accessories": [{ "kind": "backshell", "part": "SHELL" }, { "kind": "boot", "part": "SLEEVE" }] }),
+    );
+    let found = view(&doc);
+    let bought = |h: usize| -> Vec<&str> {
+        let lines = found.harnesses[h].bom.iter();
+        let own = lines.filter(|l| l.items.contains(&"C1".to_owned()));
+        own.map(|l| l.kind.as_str())
+            .filter(|k| ["housing", "backshell", "boot"].contains(k))
+            .collect()
+    };
+    assert_eq!(found.harnesses[1].wires[0].cut_mm, Some(62.0));
+    assert_eq!((bought(0), bought(1)), (vec!["housing"], vec!["backshell"]));
+}
+
+#[test]
+fn a_shield_beside_a_wire_hides_no_size_that_is_wrong() {
+    let doc = |awg: i32| {
+        done(
+            &base(),
+            &json!([
+                set(
+                    "ends",
+                    &json!(["c1"]),
+                    &json!({ "part": "HSG", "contacts": ["THIN", "THICK"] })
+                ),
+                add("ends", &json!([{ "kind": "terminal", "part": "THICK" }])),
+                add("cables", &json!([{ "kind": "cable", "shielded": true }])),
+                add(
+                    "wires",
+                    &json!([
+                    { "a": cav("c1", "2"), "b": { "at": "t1" }, "awg": awg, "shared": true },
+                    { "a": cav("c1", "2"), "b": { "at": "t1" }, "cable": "cb1", "core": "S", "shared": true }])
+                )
+            ]),
+        )
+    };
+    assert_eq!(
+        said(&doc(10), "harness.terminal-gauge"),
+        ["T1: THICK does not take 10 AWG"]
+    );
+    assert_eq!(said(&doc(10), "harness.contact-gauge").len(), 1);
+    // How much thicker the shield makes it is not known.
+    assert!(said(&doc(28), "harness.terminal-gauge").is_empty());
+    assert!(said(&doc(28), "harness.contact-gauge").is_empty());
 }
 
 #[test]

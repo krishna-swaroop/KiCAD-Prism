@@ -3,7 +3,7 @@
 
 use super::out::BundleOut;
 use super::parts::combined;
-use super::size::{Range, takes};
+use super::size::Range;
 use super::{Findings, Work};
 use crate::harness::{EndKind, Fitting, NodeKind, Wire, designator};
 use crate::out::Severity;
@@ -39,12 +39,13 @@ fn terminals(work: &Work<'_>, findings: &mut Findings<'_>) {
     for end in ends.filter(|e| e.kind == EndKind::Terminal) {
         let Some(mpn) = &end.part else { continue };
         let wires = wires_on(work, &end.id);
-        let Some(size) = combined(work, &wires) else {
+        let Some(load) = combined(work, &wires) else {
             continue;
         };
-        if takes(work.cx.catalog.facts(mpn), size) == Some(false) {
-            let together = if wires.len() > 1 { " together" } else { "" };
-            let what = format!("{mpn} does not take {size}{together}");
+        if load.taken_by(work.cx.catalog.facts(mpn)) == Some(false) {
+            let sized = wires.iter().filter(|w| work.size(w).is_some()).count();
+            let together = if sized > 1 { " together" } else { "" };
+            let what = format!("{mpn} does not take {}{together}", load.size);
             add(work, findings, &end.id, &wires, &what);
         }
     }
@@ -68,7 +69,7 @@ fn splices(work: &Work<'_>, findings: &mut Findings<'_>) {
             (Some((wire, size)), _) => {
                 format!("{mpn} does not take {}, {size}", designator(&wire.id))
             }
-            (None, Some(size)) if range.too_thin(size) => {
+            (None, Some(load)) if !load.more && range.too_thin(load.size) => {
                 format!("{mpn} is too large for its wires")
             }
             _ => continue,

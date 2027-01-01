@@ -475,17 +475,17 @@ fn contacts(work: &Work<'_>, ends: &[EndOut], findings: &mut Findings<'_>) {
         let mut wrong: BTreeMap<(bool, String), Wrong<'_>> = BTreeMap::new();
         for pin in end.pins.iter().filter(|p| !p.wires.is_empty()) {
             let wires = on_cavity(work, &item.id, &pin.number);
-            let Some(size) = combined(work, &wires) else {
+            let Some(load) = combined(work, &wires) else {
                 continue;
             };
             let fits = match &pin.contact {
-                Some(mpn) => takes(catalog.facts(mpn), size) != Some(false),
+                Some(mpn) => load.taken_by(catalog.facts(mpn)) != Some(false),
                 None => item.contacts.is_empty() || !item.chooses(&pin.number),
             };
             if !fits {
                 let entry = wrong
-                    .entry((!item.chooses(&pin.number), size.token()))
-                    .or_insert((size, Vec::new(), Vec::new()));
+                    .entry((!item.chooses(&pin.number), load.size.token()))
+                    .or_insert((load.size, Vec::new(), Vec::new()));
                 entry.1.push(pin.number.clone());
                 entry.2.extend(wires);
             }
