@@ -28,7 +28,7 @@ How lookups work:
 * Opportunistic enrichment (0 extra calls when Catalog already answers):
   - When ``CatalogPartV3`` has empty ``customerBookPrice`` and ``price``, the adapter
     queries ``GET /pricing/v1/customerpricing/{part}`` once for contract/book pricing.
-  - When ``CatalogPartV3`` omits ``standardLeadDays``, the adapter queries
+  - When ``CatalogPartV3`` omits ``standardLeadDays`` for a part that is out of stock, the adapter queries
     ``GET /leadtime/v1/scheduling/{part}?quantity={moq}`` for ``businessDaysToShip``.
   - If the provisioned JWT lacks claims for Pricing or Lead Time (HTTP 403), that
     optional enrichment disables itself for the session without failing the connector.
@@ -36,6 +36,11 @@ How lookups work:
   via ``isoCurrencyCode`` and return HTTP 400 for other codes (e.g. ``INR``). When the
   connector names an unsupported currency, ``USD`` is requested so Prism's FX conversion
   can price BOMs in the workspace currency.
+* HTTP 400: how Catalog answers a part number that is not Samtec's, or not a valid one.
+* ``standardLeadDays`` of -1 means Samtec cannot calculate a lead time; the Lead Time API answers the same.
+* ``minimumOrderQuantity`` can be 1 for a full-reel part (``-FR``) whose first price tier is the reel; Samtec has no
+  price below that tier, so it is the minimum.
+* ``buyNowUrl`` ends in tracking parameters that name the customer the token belongs to, and can hold a space. They are dropped.
 * HTTP 204: Both Catalog ``/v3/{part}`` and Lead Time ``/v1/scheduling/{part}`` answer
   ``204 No Content`` when a part is unknown or unscheduled; the adapter reads raw
   responses so ``204`` is treated cleanly as no result rather than invalid JSON.
@@ -92,6 +97,8 @@ _LIFECYCLE = {
     "obsolete": Lifecycle.OBSOLETE,
 }
 _HARMLESS_LIFECYCLE = frozenset({"pre-release", "prerelease", "pre release"})
+# Not a count: Samtec cannot calculate a lead time.
+_NO_LEAD_TIME = -1
 _LINEBREAKS = re.compile(r"[\r\n]+")
 _BEARER_PREFIX = re.compile(r"^bearer\s+", re.IGNORECASE)
 
@@ -107,6 +114,10 @@ def _normalize_token(raw: str) -> str:
 def _requested_currency(raw: str) -> str:
     code = (raw or "").strip().upper()
     return code if code in SUPPORTED_CURRENCIES else "USD"
+
+
+class _Rejected(ProviderError):
+    """Samtec refused the request itself (HTTP 400): the part number is not one of its own, or not a valid one."""
 
 
 class SamtecProvider(HttpProvider):
@@ -146,7 +157,12 @@ class SamtecProvider(HttpProvider):
         if paced:
             self._pacer.wait()
         self.calls += 1
-        response = self._client.request("GET", url, params=params, headers=headers)
+        try:
+            response = self._client.request("GET", url, params=params, headers=headers)
+        except ProviderError as exc:
+            if type(exc) is ProviderError:
+                raise _Rejected(str(exc)) from None
+            raise
         if response.status == 204 or not response.body.strip():
             return None
         return response.json()
@@ -158,12 +174,8 @@ class SamtecProvider(HttpProvider):
                 f"{CATALOG_URL}/{encoded}",
                 params={"isoCurrencyCode": self._currency},
             )
-        except (NotFound, ProviderError) as exc:
-            # Samtec returns 204 for unknown parts, and 400 when a non-Samtec part number fails validation.
-            # AuthError, RateLimited, Blocked, Unavailable, EgressBlocked are subclasses we must NOT swallow.
-            if type(exc) in (NotFound, ProviderError):
-                return None
-            raise
+        except (NotFound, _Rejected):
+            return None
         return payload if isinstance(payload, Mapping) else None
 
     def _fetch_customer_pricing(self, part: str, moq: int) -> tuple[str, tuple[PriceBreak, ...]]:
@@ -183,11 +195,9 @@ class SamtecProvider(HttpProvider):
         except AuthError:
             self._pricing_allowed = False
             return "", ()
-        except ProviderError as exc:
-            # 400 happens for CM accounts without oemPart/customerName or non-quoteable parts; degrade gracefully.
-            if type(exc) in (NotFound, ProviderError):
-                return "", ()
-            raise
+        except (NotFound, _Rejected):
+            # 400 happens for CM accounts without oemPart/customerName or non-quoteable parts.
+            return "", ()
         if not isinstance(payload, Mapping):
             return "", ()
         return _parse_customer_pricing(payload, self._currency)
@@ -206,10 +216,8 @@ class SamtecProvider(HttpProvider):
         except AuthError:
             self._leadtime_allowed = False
             return None
-        except ProviderError as exc:
-            if type(exc) in (NotFound, ProviderError):
-                return None
-            raise
+        except (NotFound, _Rejected):
+            return None
         if not isinstance(payload, Mapping):
             return None
         # Lead Time API can return HTTP 200 with error.code in {1, 2, 3} and null businessDaysToShip.
@@ -233,17 +241,21 @@ class SamtecProvider(HttpProvider):
         currency, breaks = _catalog_pricing(item, self._currency)
         if allow_enrichment and not breaks:
             currency, breaks = self._fetch_customer_pricing(sku, moq)
-        lead_days = parse_count(item.get("standardLeadDays"))
-        if lead_days is not None and lead_days < 0:
-            lead_days = None
-        if allow_enrichment and lead_days is None:
-            lead_days = self._fetch_lead_days(sku, moq)
+        if breaks:
+            moq = max(moq, breaks[0].quantity)
+        lead_days = None
+        if _stock(item) < moq:
+            stated = item.get("standardLeadDays")
+            lead_days = parse_count(stated) if stated != _NO_LEAD_TIME else None
+            if allow_enrichment and stated is None:
+                lead_days = self._fetch_lead_days(sku, moq)
         return _build_offer(
             item,
             now,
             fallback_sku=sku,
             currency=currency,
             breaks=breaks,
+            moq=moq,
             lead_days=lead_days,
         )
 
@@ -287,10 +299,8 @@ class SamtecProvider(HttpProvider):
                     "isoCurrencyCode": self._currency,
                 },
             )
-        except ProviderError as exc:
-            if type(exc) in (NotFound, ProviderError):
-                return []
-            raise
+        except (NotFound, _Rejected):
+            return []
         if not isinstance(payload, list):
             return []
         now = self._clock()
@@ -512,6 +522,16 @@ def _compliance(item: Mapping[str, Any]) -> tuple[bool | None, bool | None, list
     return rohs, reach_affected, fact_pairs
 
 
+def _stock(item: Mapping[str, Any]) -> int:
+    return max(parse_count(item.get("stockQuantity")) or 0, 0)
+
+
+def _product_url(item: Mapping[str, Any]) -> str:
+    """The part's page, without the tracking parameters that name the customer."""
+
+    return https_link(normalise.link(item.get("buyNowUrl")).partition("?")[0])
+
+
 def _datasheet_url(item: Mapping[str, Any]) -> str:
     """Pick the best English catalog page / product specification link from ``additionalDocuments``."""
 
@@ -596,13 +616,12 @@ def _build_offer(
     fallback_sku: str,
     currency: str,
     breaks: tuple[PriceBreak, ...],
+    moq: int,
     lead_days: int | None,
 ) -> Offer | None:
     sku = str(item.get("part") or fallback_sku).strip()
     if not sku:
         return None
-    stock = max(parse_count(item.get("stockQuantity")) or 0, 0)
-    moq = max(parse_count(item.get("minimumOrderQuantity")) or 1, 1)
     packaging, order_multiple, reel_size, inferred = _packaging_terms(item, moq)
     rohs, reach_affected, compliance_facts = _compliance(item)
     return Offer(
@@ -610,7 +629,7 @@ def _build_offer(
         sku=sku,
         mpn=sku,
         manufacturer=MANUFACTURER,
-        stock=stock,
+        stock=_stock(item),
         fetched_at=now,
         moq=moq,
         order_multiple=order_multiple,
@@ -623,7 +642,7 @@ def _build_offer(
         lifecycle=_lifecycle(item),
         rohs=rohs,
         reach_affected=reach_affected,
-        product_url=https_link(normalise.link(item.get("buyNowUrl"))),
+        product_url=_product_url(item),
         datasheet_url=_datasheet_url(item),
         facts=_facts(item, compliance_facts),
     )
@@ -639,7 +658,7 @@ def _match(item: Mapping[str, Any], *, offer: Offer | None) -> PartMatch | None:
         mpn=sku,
         manufacturer=MANUFACTURER,
         description=str(item.get("description") or "").strip(),
-        product_url=https_link(normalise.link(item.get("buyNowUrl"))),
+        product_url=_product_url(item),
         datasheet_url=_datasheet_url(item),
         parameters=_parameters(item),
         offer=offer,

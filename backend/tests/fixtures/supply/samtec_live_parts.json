@@ -1,0 +1,401 @@
+{
+  "in_stock": {
+    "currency": "USD",
+    "minimumOrderQuantity": 1,
+    "relatedParts": [],
+    "customerBookPrice": [
+      {
+        "column": 1,
+        "minimumQuantity": 1,
+        "maximumQuantity": 49,
+        "price": 1.273
+      },
+      {
+        "column": 2,
+        "minimumQuantity": 50,
+        "maximumQuantity": 99,
+        "price": 1.054
+      },
+      {
+        "column": 3,
+        "minimumQuantity": 100,
+        "maximumQuantity": 499,
+        "price": 0.872
+      },
+      {
+        "column": 4,
+        "minimumQuantity": 500,
+        "maximumQuantity": 999,
+        "price": 0.724
+      },
+      {
+        "column": 5,
+        "minimumQuantity": 1000,
+        "maximumQuantity": 1999,
+        "price": 0.599
+      },
+      {
+        "column": 6,
+        "minimumQuantity": 2000,
+        "maximumQuantity": 4999,
+        "price": 0.5
+      },
+      {
+        "column": 7,
+        "minimumQuantity": 5000,
+        "maximumQuantity": 9999,
+        "price": 0.417
+      },
+      {
+        "column": 8,
+        "minimumQuantity": 10000,
+        "maximumQuantity": 32751,
+        "price": 0.34
+      }
+    ],
+    "environmentalCompliance": [
+      {
+        "regulationName": "Halogen",
+        "result": "Halogenated",
+        "additionalAttributes": {}
+      },
+      {
+        "regulationName": "Penta Octa",
+        "result": "Compliant",
+        "additionalAttributes": {}
+      },
+      {
+        "regulationName": "Moisture Sensitivity Level",
+        "result": "Not Moisture Sensitive",
+        "additionalAttributes": {}
+      },
+      {
+        "regulationName": "WEEE",
+        "result": "Not in Scope",
+        "additionalAttributes": {}
+      },
+      {
+        "regulationName": "EU ROHS 2 + Pthalate Directive",
+        "result": "Compliant",
+        "additionalAttributes": {}
+      },
+      {
+        "regulationName": "EU REACH",
+        "result": "No SVHCs",
+        "additionalAttributes": {
+          "Revision": "REACH 253",
+          "RevisionDate": "Feb 4, 2026"
+        }
+      },
+      {
+        "regulationName": "China ROHS",
+        "result": "Non Hazardous - E",
+        "additionalAttributes": {}
+      },
+      {
+        "regulationName": "California Proposition 65",
+        "result": "WARNING: Risk of Cancer (Antimony & Nickel). www.p65warnings.ca.gov",
+        "additionalAttributes": {}
+      },
+      {
+        "regulationName": "EU CE Mark",
+        "result": "Not Applicable",
+        "additionalAttributes": {}
+      },
+      {
+        "regulationName": "UKCA Mark",
+        "result": "Not Applicable",
+        "additionalAttributes": {}
+      },
+      {
+        "regulationName": "PFAS",
+        "result": "No Known PFAS",
+        "additionalAttributes": {}
+      },
+      {
+        "regulationName": "Regulatory Verification Method",
+        "result": "Automatic",
+        "additionalAttributes": {}
+      }
+    ],
+    "additionalDocuments": [
+      {
+        "description": "Print",
+        "path": "https://suddendocs.samtec.com/prints/tsw-xxx-xx-xxx-x-xx-xxx-mkt.pdf",
+        "languageISO": null,
+        "type": "default",
+        "typeFull": null
+      },
+      {
+        "description": "Footprint",
+        "path": "https://suddendocs.samtec.com/prints/tsw-xxx-xx-x-x-xx-xxx-footprint.pdf",
+        "languageISO": null,
+        "type": "default",
+        "typeFull": null
+      },
+      {
+        "description": "Catalog Page",
+        "path": "https://suddendocs.samtec.com/catalog_english/tsw_th.pdf",
+        "languageISO": null,
+        "type": "default",
+        "typeFull": null
+      },
+      {
+        "description": "Spec Sheet",
+        "path": "https://suddendocs.samtec.com/productspecs/tsw-sxx.pdf",
+        "languageISO": null,
+        "type": "default",
+        "typeFull": null
+      }
+    ],
+    "description": "Classic PCB Header Strips, 0.100\" pitch",
+    "imageUrl": "https://suddendocs.samtec.com/kineticimages/images/product/parts/tsw/tsw-110-08-t-d.png",
+    "series": "TSW",
+    "seriesWithOption": "TSW",
+    "buyNowUrl": "https://www.samtec.com/products/TSW-110-08-T-D?utm_source=example customer&utm_medium=referral&utm_campaign=s2x_example customer_ppc",
+    "requestSampleUrl": "https://www.samtec.com/products/freesample?partnumber=TSW-110-08-T-D",
+    "nonCancellableNonReturnable": true,
+    "lifecycleStatus": "Production",
+    "models": [
+      {
+        "modelType": "Package",
+        "url": "https://snapeda.s3.amazonaws.com/partimage/Samtec/TSW-110-08-T-D-Footprint.png"
+      },
+      {
+        "modelType": "3D",
+        "url": "https://snapeda.s3.amazonaws.com/partimage/Samtec/TSW-110-08-T-D-3Dmodel.png"
+      },
+      {
+        "modelType": "Symbol",
+        "url": "https://snapeda.s3.amazonaws.com/partimage/Samtec/TSW-110-08-T-D-Symbol.png"
+      }
+    ],
+    "standardLeadDays": 1,
+    "eccnCategory": "EAR99",
+    "htsNumber": "8536.69",
+    "probableCountryOfOrigin": "VN",
+    "reserve": true,
+    "mates": [],
+    "id": "5cd92da3cd7c1c4c3889ecaa",
+    "part": "TSW-110-08-T-D",
+    "stockQuantity": 1805,
+    "price": [
+      {
+        "column": 1,
+        "minimumQuantity": 1,
+        "maximumQuantity": 49,
+        "price": 1.273
+      },
+      {
+        "column": 2,
+        "minimumQuantity": 50,
+        "maximumQuantity": 99,
+        "price": 1.054
+      },
+      {
+        "column": 3,
+        "minimumQuantity": 100,
+        "maximumQuantity": 499,
+        "price": 0.872
+      },
+      {
+        "column": 4,
+        "minimumQuantity": 500,
+        "maximumQuantity": 999,
+        "price": 0.724
+      },
+      {
+        "column": 5,
+        "minimumQuantity": 1000,
+        "maximumQuantity": 1999,
+        "price": 0.599
+      },
+      {
+        "column": 6,
+        "minimumQuantity": 2000,
+        "maximumQuantity": 4999,
+        "price": 0.5
+      },
+      {
+        "column": 7,
+        "minimumQuantity": 5000,
+        "maximumQuantity": 9999,
+        "price": 0.417
+      },
+      {
+        "column": 8,
+        "minimumQuantity": 10000,
+        "maximumQuantity": 32751,
+        "price": 0.34
+      }
+    ],
+    "packaging": {
+      "description": "Bulk",
+      "standardQuantity": 1,
+      "fullIncrementRequired": false
+    }
+  },
+  "full_reel": {
+    "currency": "USD",
+    "minimumOrderQuantity": 1,
+    "relatedParts": [],
+    "customerBookPrice": [
+      {
+        "column": 1,
+        "minimumQuantity": 500,
+        "maximumQuantity": 999,
+        "price": 4.254
+      },
+      {
+        "column": 2,
+        "minimumQuantity": 1000,
+        "maximumQuantity": 1999,
+        "price": 3.765
+      },
+      {
+        "column": 3,
+        "minimumQuantity": 2000,
+        "maximumQuantity": 2147483647,
+        "price": 3.297
+      }
+    ],
+    "environmentalCompliance": [
+      {
+        "regulationName": "Halogen",
+        "result": "Halogen Free (Br/Cl per JS-709C)",
+        "additionalAttributes": {}
+      },
+      {
+        "regulationName": "Penta Octa",
+        "result": "Compliant",
+        "additionalAttributes": {}
+      },
+      {
+        "regulationName": "Moisture Sensitivity Level",
+        "result": "1",
+        "additionalAttributes": {}
+      },
+      {
+        "regulationName": "WEEE",
+        "result": "Not in Scope",
+        "additionalAttributes": {}
+      },
+      {
+        "regulationName": "EU ROHS 2 + Pthalate Directive",
+        "result": "Compliant",
+        "additionalAttributes": {}
+      },
+      {
+        "regulationName": "EU REACH",
+        "result": "No SVHCs",
+        "additionalAttributes": {
+          "Revision": "REACH 253",
+          "RevisionDate": "Feb 4, 2026"
+        }
+      },
+      {
+        "regulationName": "China ROHS",
+        "result": "Non Hazardous - E",
+        "additionalAttributes": {}
+      },
+      {
+        "regulationName": "California Proposition 65",
+        "result": "WARNING: Risk of Cancer & Reproductive Harm (Nickel). www.p65warnings.ca.gov",
+        "additionalAttributes": {}
+      },
+      {
+        "regulationName": "EU CE Mark",
+        "result": "Not Applicable",
+        "additionalAttributes": {}
+      },
+      {
+        "regulationName": "UKCA Mark",
+        "result": "Not Applicable",
+        "additionalAttributes": {}
+      },
+      {
+        "regulationName": "PFAS",
+        "result": "No Known PFAS",
+        "additionalAttributes": {}
+      },
+      {
+        "regulationName": "Regulatory Verification Method",
+        "result": "Automatic",
+        "additionalAttributes": {}
+      }
+    ],
+    "additionalDocuments": [
+      {
+        "description": "Print",
+        "path": "https://suddendocs.samtec.com/prints/lshm-1xx-xx-xxx-dh-a-x-x-xr-mkt.pdf",
+        "languageISO": null,
+        "type": "default",
+        "typeFull": null
+      },
+      {
+        "description": "Footprint",
+        "path": "https://suddendocs.samtec.com/prints/lshm-1xx-xx.x-xx-dh-a-x-xx-xx-footprint.pdf",
+        "languageISO": null,
+        "type": "default",
+        "typeFull": null
+      },
+      {
+        "description": "Catalog Page",
+        "path": "https://suddendocs.samtec.com/catalog_english/lshm_dh.pdf",
+        "languageISO": null,
+        "type": "default",
+        "typeFull": null
+      },
+      {
+        "description": "Spec Sheet",
+        "path": "https://suddendocs.samtec.com/productspecs/lshm.pdf",
+        "languageISO": null,
+        "type": "default",
+        "typeFull": null
+      }
+    ],
+    "description": "0.50 mm Razor Beam™ High-Speed Hermaphroditic Terminal/Socket Strip, Optional Shielding",
+    "imageUrl": "https://cms.samtec-cdn.net/series/lshm_thumb_52262f2d6c.png",
+    "series": "LSHM",
+    "seriesWithOption": "LSHM-DH",
+    "buyNowUrl": "https://www.samtec.com/products/LSHM-120-01-F-DH-A-N-FR?utm_source=example customer&utm_medium=referral&utm_campaign=s2x_example customer_ppc",
+    "requestSampleUrl": "https://www.samtec.com/products/freesample?partnumber=LSHM-120-01-F-DH-A-N-FR",
+    "nonCancellableNonReturnable": true,
+    "lifecycleStatus": "Production",
+    "models": [],
+    "standardLeadDays": -1,
+    "eccnCategory": "EAR99",
+    "htsNumber": "8536.69",
+    "probableCountryOfOrigin": "",
+    "reserve": false,
+    "mates": [],
+    "id": "604a2d2411770480d0a2abc3",
+    "part": "LSHM-120-01-F-DH-A-N-FR",
+    "stockQuantity": 0,
+    "price": [
+      {
+        "column": 1,
+        "minimumQuantity": 500,
+        "maximumQuantity": 999,
+        "price": 4.254
+      },
+      {
+        "column": 2,
+        "minimumQuantity": 1000,
+        "maximumQuantity": 1999,
+        "price": 3.765
+      },
+      {
+        "column": 3,
+        "minimumQuantity": 2000,
+        "maximumQuantity": 2147483647,
+        "price": 3.297
+      }
+    ],
+    "packaging": {
+      "description": "Bulk",
+      "standardQuantity": 1,
+      "fullIncrementRequired": false
+    }
+  }
+}

@@ -20,6 +20,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from app.services.supply.http_client import HttpResponse, SafeHttpClient  # noqa: E402
 from app.services.supply.models import PartMatch, PriceBreak  # noqa: E402
@@ -35,6 +36,7 @@ from app.services.supply.providers.base import (  # noqa: E402
     Unavailable,
 )
 from app.services.supply.vocabulary import Lifecycle, Packaging  # noqa: E402
+from supply_provider_kit import load_recording  # noqa: E402
 
 NOW = datetime(2026, 12, 23, 0, 0, tzinfo=timezone.utc)
 PUBLIC = "93.184.216.34"
@@ -134,7 +136,7 @@ def _provider(
     *,
     currency: str = "INR",
     token: str = "eyJhbGciOiJSUzI1NiJ9.samtec-test-jwt",
-    app_name: str = "kicad-prism-pixxel",
+    app_name: str = "kicad-prism",
 ) -> tuple[samtec.SamtecProvider, _ScriptedTransport]:
     transport = _ScriptedTransport(responses)
     client = SafeHttpClient(samtec.ALLOWED_HOSTS, transport=transport, resolve=lambda _h: [PUBLIC])
@@ -174,7 +176,7 @@ class SamtecProviderTests(unittest.TestCase):
         # INR is unsupported by Samtec, so adapter falls back to USD cleanly.
         self.assertEqual(parse_qs(parts.query)["isoCurrencyCode"], ["USD"])
         self.assertEqual(headers["Authorization"], "Bearer eyJhbGciOiJSUzI1NiJ9.samtec-test-jwt")
-        self.assertEqual(headers["client-app-name"], "kicad-prism-pixxel")
+        self.assertEqual(headers["client-app-name"], "kicad-prism")
 
         m = matches[0]
         self.assertEqual(m.provider, "samtec")
@@ -199,7 +201,7 @@ class SamtecProviderTests(unittest.TestCase):
                 PriceBreak(100, Decimal("6.10")),
             ),
         )
-        self.assertEqual(offer.lead_time_days, 10)
+        self.assertIsNone(offer.lead_time_days, "in stock")
         self.assertEqual(offer.lifecycle, Lifecycle.ACTIVE)
         self.assertTrue(offer.rohs)
         self.assertFalse(offer.reach_affected)
@@ -247,13 +249,37 @@ class SamtecProviderTests(unittest.TestCase):
         self.assertEqual(offers[0].order_multiple, 125)
         self.assertEqual(offers[0].reel_size, 125)
 
+    def test_what_samtec_answers_for_a_stocked_part(self) -> None:
+        live = load_recording("samtec_live_parts.json")["in_stock"]
+        provider, _ = _provider([_response(200, live)])
+        offer = provider.get_offers([live["part"]])[0]
+        # The live link holds a no-break space and the customer's name in its tracking parameters.
+        self.assertEqual(offer.product_url, "https://www.samtec.com/products/TSW-110-08-T-D")
+        self.assertEqual(offer.datasheet_url, "https://suddendocs.samtec.com/catalog_english/tsw_th.pdf")
+        self.assertEqual((offer.moq, offer.stock, len(offer.price_breaks)), (1, 1805, 8))
+        self.assertTrue(offer.rohs)
+        self.assertIs(offer.reach_affected, False)
+
+    def test_a_full_reel_part_sells_from_its_first_price_tier(self) -> None:
+        live = load_recording("samtec_live_parts.json")["full_reel"]
+        self.assertEqual((live["minimumOrderQuantity"], live["standardLeadDays"]), (1, -1))
+        provider, _ = _provider([_response(200, live)])
+        offer = provider.get_offers([live["part"]])[0]
+        self.assertEqual((offer.moq, offer.price_breaks[0].quantity), (500, 500))
+        self.assertIsNone(offer.lead_time_days)
+        self.assertEqual(provider.calls, 1, "-1 is an answer: the Lead Time API has no better one")
+
+    def test_lead_time_is_kept_when_stock_is_short(self) -> None:
+        provider, _ = _provider([_response(200, _catalog_part(stockQuantity=0))])
+        self.assertEqual(provider.get_offers(["SEAM-20-02.0-S-06-2-A-GP-K-TR"])[0].lead_time_days, 10)
+
     def test_204_and_404_and_400_return_empty_on_lookup(self) -> None:
         for status in (204, 404, 400):
             provider, _ = _provider([_response(status)])
             self.assertEqual(provider.lookup_mpn("NOT-A-SAMTEC-PART"), [])
 
     def test_pricing_v1_and_leadtime_v1_enrichment_when_catalog_omits_them(self) -> None:
-        catalog_sparse = _catalog_part(price=[], customerBookPrice=[], standardLeadDays=None)
+        catalog_sparse = _catalog_part(price=[], customerBookPrice=[], standardLeadDays=None, stockQuantity=0)
         pricing_resp = {
             "part": "SEAM-20-02.0-S-06-2-A-GP-K-TR",
             "isoCurrencyCode": "USD",
@@ -292,7 +318,7 @@ class SamtecProviderTests(unittest.TestCase):
         self.assertEqual(offers[0].lead_time_days, 12)
 
     def test_optional_enrichment_disables_cleanly_on_403_missing_claims(self) -> None:
-        sparse = _catalog_part(price=[], customerBookPrice=[], standardLeadDays=None)
+        sparse = _catalog_part(price=[], customerBookPrice=[], standardLeadDays=None, stockQuantity=0)
         provider, _ = _provider(
             [
                 _response(200, sparse),
@@ -309,7 +335,7 @@ class SamtecProviderTests(unittest.TestCase):
         self.assertIsNone(offers[0].lead_time_days)
 
     def test_leadtime_error_object_or_204_leaves_lead_days_none(self) -> None:
-        sparse = _catalog_part(standardLeadDays=None)
+        sparse = _catalog_part(standardLeadDays=None, stockQuantity=0)
         err_resp = {
             "part": "SEAM-20-02.0-S-06-2-A-GP-K-TR",
             "businessDaysToShip": None,
@@ -326,7 +352,7 @@ class SamtecProviderTests(unittest.TestCase):
         self.assertIsNone(offers2[0].lead_time_days)
 
     def test_family_search_uses_catalog_search_without_fanout(self) -> None:
-        p1 = _catalog_part(part="SEAM-20-02.0-S-06-2-A-GP-K-TR", price=[], standardLeadDays=None)
+        p1 = _catalog_part(part="SEAM-20-02.0-S-06-2-A-GP-K-TR", price=[], standardLeadDays=None, stockQuantity=0)
         p2 = _catalog_part(part="SEAM-20-02.0-L-06-2-A-GP-K-TR")
         provider, transport = _provider([_response(200, [p1, p2])])
         matches = provider.lookup_family("SEAM-20-02.0")

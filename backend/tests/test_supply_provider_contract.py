@@ -1,7 +1,7 @@
 """What every registered provider must offer, and every built-in web adapter, and the template, through the contract kit
 (``supply_provider_kit``).
 
-DigiKey, Mouser, Farnell and TME replay what the live services answered. Avnet and Arrow replay answers shaped by their
+DigiKey, Mouser, Farnell, Samtec and TME replay what the live services answered. Avnet and Arrow replay answers shaped by their
 documentation (no key was available to record them); replace them with recordings as soon as one is.
 """
 
@@ -14,7 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from app.services.supply.providers import arrow, avnet, digikey, farnell, mouser, registry, template, tme  # noqa: E402
+from app.services.supply.providers import arrow, avnet, digikey, farnell, mouser, registry, samtec, template, tme  # noqa: E402
 from app.services.supply.providers.base import CAPABILITIES, CAP_OFFERS, CAP_SEARCH, ProviderConfig  # noqa: E402
 from supply_provider_kit import ContractChecks, load_recording  # noqa: E402
 
@@ -190,6 +190,14 @@ def _arrow_recording() -> dict:
     ]}
 
 
+def _samtec_recording() -> dict:
+    """Samtec's answer recorded on 1 Jan 2027. One catalog address answers the search, the offers and the part data."""
+
+    part = load_recording("samtec_live_parts.json")["in_stock"]
+    call = {"method": "GET", "path": f"/catalog/v3/{part['part']}", "answer": part}
+    return {"name": "samtec_live_parts.json", "provider": "samtec", "mpn": part["part"], "calls": [call, call, call]}
+
+
 class TemplateContract(ContractChecks, unittest.TestCase):
     spec = template.SPEC
     build = staticmethod(template.ExampleProvider)
@@ -244,7 +252,13 @@ class ArrowContract(ContractChecks, unittest.TestCase):
     credentials = {"remote_ip": "198.51.100.7"}
 
 
-CONTRACTS = (DigiKeyContract, MouserContract, FarnellContract, TmeContract, AvnetContract, ArrowContract)
+class SamtecContract(ContractChecks, unittest.TestCase):
+    spec = samtec.SPEC
+    build = staticmethod(samtec.SamtecProvider)
+    recordings = (_samtec_recording(),)
+
+
+CONTRACTS = (DigiKeyContract, MouserContract, FarnellContract, TmeContract, AvnetContract, ArrowContract, SamtecContract)
 
 
 class EveryAdapterTests(unittest.TestCase):
