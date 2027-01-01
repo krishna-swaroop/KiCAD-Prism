@@ -58,6 +58,6 @@ it("prints labels for what is ticked", async () => {
   fireEvent.click(within(screen.getByRole("group", { name: "Draft" })).getByRole("menuitem", { name: "Labels" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Connectors" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Wires, both ends" }));
-  fireEvent.click(screen.getByRole("button", { name: "PDF" }));
+  fireEvent.click(screen.getByRole("button", { name: "Download PDF" }));
   await vi.waitFor(() => expect(vi.mocked(fetchChecked).mock.calls[0]?.[0]).toBe("/api/systems/sys_1/harnesses/h1/labels.pdf?label=bundles&label=wires&label_size=small"));
 });

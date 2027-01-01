@@ -79,7 +79,7 @@ function WirePath({ wire, a, b, strand, selected, faded }: { wire: ViewWire; a: 
 function WireName({ wire, at, faded }: { wire: ViewWire; at: Port; faded: boolean }) {
   return (
     <text data-item={wire.id} x={at.x + at.dir * 10} y={at.y - 4} textAnchor={at.dir < 0 ? "end" : "start"} fontSize={10} opacity={faded ? 0.15 : 1} paintOrder="stroke" strokeWidth={3} strokeLinejoin="round"
-      className="cursor-pointer select-none fill-muted-foreground stroke-background font-mono">{wire.designator}</text>
+      className="cursor-pointer select-none fill-muted-foreground stroke-background font-mono">{wire.label ? `${wire.designator} ${clip(wire.label, 18)}` : wire.designator}</text>
   );
 }
 

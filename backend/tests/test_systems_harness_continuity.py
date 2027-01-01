@@ -74,7 +74,35 @@ class ContinuityTests(unittest.TestCase):
         self.assertEqual(fuses[:2], ["F1, F2, F3: closed", "Open, but for F1 and F2 and F3"])
         ladder = reads(("r1", "resistor", "1k", 0, 2), ("r2", "resistor", "1k", 2, 1), ("r3", "resistor", "1k", 0, 3), ("r4", "resistor", "1k", 3, 1))
         self.assertEqual(ladder[0], "R1: 1k, R2: 1k, R3: 1k, R4: 1k, combined")
+        mixed = reads(("f1", "fuse", None, 0, 2), ("f2", "fuse", None, 0, 2), ("d1", "diode", None, 2, 1))
+        self.assertEqual(mixed[0], "F1: closed, F2: closed, D1: diode, combined, conducts this way only")
+        both = reads(("d1", "diode", None, 0, 2), ("d2", "diode", None, 2, 0), ("f1", "fuse", None, 2, 1))
+        self.assertEqual(both[0], "D1: diode, D2: diode, F1: closed, combined")
+        with patch.object(continuity, "_STEPS", 0):
+            unread = reads(("f1", "fuse", None, 0, 2), ("d1", "diode", None, 2, 1))
+        self.assertEqual(unread[0], "Joined by F1, D1: not worked out")
         self.assertEqual(reads(("d1", "diode", None, 0, 2), ("d2", "diode", None, 1, 2))[0], "D1, D2, in series: open both ways")
+
+    def test_branched_parts_are_read_the_way_they_conduct(self) -> None:
+        def run(*parts: tuple[str, int, int]) -> continuity.Run:
+            """Nets 0 and 1 have a probe, 2 has none."""
+            return continuity._between([{"points": [1]}, {"points": [1]}, {"points": []}], [{"id": p, "nets": [a, b]} for p, a, b in parts],
+                                       {p: a for p, a, _ in parts if p.startswith("d")})[0]
+
+        fuses = (("f1", 0, 2), ("f2", 0, 2))
+        self.assertEqual(run(*fuses, ("d1", 1, 2)).way, (1, 0))
+        self.assertEqual(run(*fuses, ("d1", 2, 1)).way, (0, 1))
+        self.assertTrue(run(("d1", 0, 2), ("d2", 0, 2), ("d3", 1, 2)).blocked)
+
+    def test_more_ways_than_can_be_followed_still_name_every_part_and_net(self) -> None:
+        stages = 40
+        nets = [{"points": [1]}, {"points": [1]}, {"points": [1]}, *({"points": []} for _ in range(stages - 1))]
+        line = [0, *range(3, 3 + stages - 1), 1]
+        parts = [{"id": f"f{2 * n + side}", "nets": [line[n], line[n + 1]]} for n in range(stages) for side in (1, 2)]
+        parts += [{"id": "r1", "nets": [3, 4]}, {"id": "r2", "nets": [4, 2]}]
+        runs = continuity._between(nets, parts, {})
+        self.assertEqual([r.way for r in runs], [(0, 1), (0, 2), (1, 2)])
+        self.assertEqual({len(r.parts) for r in runs}, {len(parts)})
 
     def test_parts_side_by_side_name_each_other(self) -> None:
         first, second, *_ = continuity.rows(parted(("r1", "resistor", None), ("d1", "diode", None)))

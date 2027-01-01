@@ -22,7 +22,7 @@ function match(wires: ViewWire[], pinout: Pinout, is: (w: ViewWire, p: PinoutWir
 
 /** The wires on a pre-wired connector, each with the one of the pinout it is. */
 export const onEnd = (h: ViewHarness, end: ViewEnd, pinout: Pinout): Match[] => (
-  match(h.wires.filter((w) => !w.cable), pinout, (w, p) => [w.a, w.b].some((e) => e.at === end.id && e.cavity === p.pin)));
+  match(h.wires.filter((w) => !w.cable), pinout, (w, p) => [w.a, w.b].find((e) => e.at === end.id)?.cavity === p.pin));
 
 /** The same for a ready-made cable's. Its pinout may be written from either end: the way more wires agree with counts. */
 export function inCable(h: ViewHarness, cable: ViewCable, pinout: Pinout): Match[] {
@@ -30,7 +30,7 @@ export function inCable(h: ViewHarness, cable: ViewCable, pinout: Pinout): Match
   const first = cores[0]?.a.at;
   const way = (turned: boolean) => match(cores, pinout, (w, p) => {
     const [x, y] = (w.a.at === first) === turned ? [w.b, w.a] : [w.a, w.b];
-    return x.cavity === p.pin && y.cavity === p.to;
+    return !!y.cavity && x.cavity === p.pin && y.cavity === p.to;
   });
   const [straight, turned] = [way(false), way(true)];
   // A crossed pair agrees either way round, and then its colours tell.
@@ -54,5 +54,5 @@ export async function findPinout(mpn: string): Promise<Pinout | null> {
 export function boughtOps(h: ViewHarness, item: { end: ViewEnd } | { cable: ViewCable }, mpn: string | null, pinout: Pinout | null): Op[] {
   const set = "end" in item ? setItems(h, "ends", [item.end.id], { part: mpn }) : setItems(h, "cables", [item.cable.id], { part: mpn });
   if (!pinout) return [set];
-  return [set, ..."end" in item ? looks(h, onEnd(h, item.end, pinout), false) : looks(h, inCable(h, item.cable, pinout), true)];
+  return [set, ..."end" in item ? looks(h, onEnd(h, item.end, pinout), false) : looks(h, inCable(h, item.cable, pinout), !!pinout.lengthMm)];
 }

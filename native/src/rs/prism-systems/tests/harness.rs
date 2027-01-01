@@ -2339,3 +2339,18 @@ fn a_core_takes_no_pin_from_a_pre_wired_connectors_own_wire() {
     );
     assert_eq!(said(&doc, "harness.bought-unjoined").len(), 1);
 }
+
+#[test]
+fn a_typed_length_counts_while_the_catalog_has_none() {
+    let mut sources = sources();
+    let cable = sources.catalog.parts.get_mut("cable").expect("the part");
+    for color in &mut cable.pinout.as_mut().expect("its wires").wires {
+        color.color = None;
+    }
+    cable.pinout.as_mut().expect("its wires").length_mm = None;
+    let typed = json!([set("wires", &json!(["w1"]), &json!({ "lengthMm": 900 }))]);
+    let doc = serde_json::from_value(done(&ready_made(), &typed)).expect("the document reads");
+    let found = prism_systems::view(&doc, &sources);
+    assert!(!codes(&found).contains(&"harness.pinout-look"));
+    assert_eq!(found.harnesses[0].wires[0].cut_mm, Some(900.0));
+}

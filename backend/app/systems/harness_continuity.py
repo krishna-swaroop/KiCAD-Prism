@@ -8,9 +8,8 @@ with an end plugged in would show them joined.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from itertools import islice
-from typing import Any, Iterator, Mapping
+from dataclasses import dataclass, replace
+from typing import Any, Mapping
 
 from app.core import errors
 from app.release_studio.documents.layout import Table
@@ -50,57 +49,104 @@ def _runs(pins: list[str]) -> str:
     return ", ".join(run[0] if len(run) == 1 else f"{run[0]}{', ' if len(run) == 2 else '–'}{run[-1]}" for run in runs)
 
 
-#: Most ways followed from one net.
-_WAYS = 200
+#: Most steps taken from one net to find the ways on. Past it, all that could join two nets is named.
+_STEPS = 2000
+Parts = Mapping[int, list[Mapping[str, Any]]]
 
 
 @dataclass(frozen=True)
 class Run:
-    """What joins two nets a probe reaches: one part, a chain of them, or parts that branch (``way`` then has only the ends)."""
+    """What joins two nets a probe reaches: one part, a chain of them, or parts that branch (``way`` then has only the
+    ends). ``blocked`` when its diodes let nothing through either way, ``one_way`` when they let it through from first to
+    last only, and ``unread`` when there were too many ways to tell."""
 
     way: tuple[int, ...]
     parts: tuple[str, ...]
     branched: bool = False
+    blocked: bool = False
+    one_way: bool = False
+    unread: bool = False
 
 
-def _ways(start: int, on: Mapping[int, list[Mapping[str, Any]]], reached: list[bool]) -> Iterator[Run]:
-    """Every way from a net through parts and unprobed nets to another probed one, no net twice."""
-    waiting: list[Run] = [Run((start,), ())]
+def _far(part: Mapping[str, Any], net: int) -> int:
+    return part["nets"][part["nets"][0] == net]
+
+
+def _ways(start: int, on: Parts, reached: list[bool]) -> list[Run] | None:
+    """Every way from a net through parts and unprobed nets to another probed one, no net twice; None when there are
+    too many to follow."""
+    found: list[Run] = []
+    waiting, steps = [Run((start,), ())], 0
     while waiting:
         run = waiting.pop()
         for p in on[run.way[-1]]:
-            far = p["nets"][p["nets"][0] == run.way[-1]]
+            steps += 1
+            if steps > _STEPS:
+                return None
+            far = _far(p, run.way[-1])
             if far in run.way:
                 continue
-            on_to = Run((*run.way, far), (*run.parts, p["id"]))
+            longer = Run((*run.way, far), (*run.parts, p["id"]))
             if not reached[far]:
-                waiting.append(on_to)
+                waiting.append(longer)
             elif run.parts and far > start:
-                yield on_to
+                found.append(longer)
+    return found
+
+
+def _around(start: int, on: Parts, reached: list[bool]) -> tuple[set[int], set[str]]:
+    """The probed nets that parts and unprobed nets join a net to, and those parts."""
+    nets, parts, waiting = {start}, set(), [start]
+    while waiting:
+        at = waiting.pop()
+        for p in on[at]:
+            far = _far(p, at)
+            if at == start and reached[far]:
+                continue
+            parts.add(p["id"])
+            if far not in nets:
+                nets.add(far)
+                if not reached[far]:
+                    waiting.append(far)
+    return {n for n in nets if reached[n] and n > start}, parts
+
+
+def _conducts(run: Run, anode: Mapping[str, int]) -> tuple[bool, bool]:
+    """Whether its diodes let a current through from its first net to its last, and back."""
+    ahead = [anode[p] == n for n, p in zip(run.way, run.parts) if p in anode]
+    return all(ahead), not any(ahead)
 
 
 def _between(nets: list[Mapping[str, Any]], parts: list[Mapping[str, Any]], anode: Mapping[str, int]) -> list[Run]:
-    """Each part alone between two probed nets, then what joins two of them through nets no probe reaches. A chain runs
-    the way its first diode conducts."""
+    """Each part alone between two probed nets, then what joins two of them through nets no probe reaches, running the
+    way it conducts."""
     whole = [p for p in parts if None not in p["nets"] and p["nets"][0] != p["nets"][1]]
     reached = [bool(net["points"]) for net in nets]
     on: dict[int, list[Mapping[str, Any]]] = {}
     for p in whole:
         for side in p["nets"]:
             on.setdefault(side, []).append(p)
+
+    def listed(ids: set[str]) -> tuple[str, ...]:
+        return tuple(p["id"] for p in whole if p["id"] in ids)
+
     runs = [Run(tuple(p["nets"]), (p["id"],)) for p in whole if all(reached[n] for n in p["nets"])]
     for start in sorted(n for n in on if reached[n]):
+        ways = _ways(start, on, reached)
+        if ways is None:
+            others, joining = _around(start, on, reached)
+            runs += [Run((start, far), listed(joining), branched=True, unread=bool(joining & anode.keys())) for far in sorted(others)]
+            continue
         found: dict[int, list[Run]] = {}
-        for run in islice(_ways(start, on, reached), _WAYS):
-            found.setdefault(run.way[-1], []).append(run)
-        for far, ways in sorted(found.items()):
-            if len(ways) > 1:
-                named = {p for way in ways for p in way.parts}
-                runs.append(Run((start, far), tuple(p["id"] for p in whole if p["id"] in named), branched=True))
-                continue
-            [way] = ways
-            first = next((anode[p] == n for n, p in zip(way.way, way.parts) if p in anode), True)
-            runs.append(way if first else Run(way.way[::-1], way.parts[::-1]))
+        for way in ways:
+            found.setdefault(way.way[-1], []).append(way)
+        for far, several in sorted(found.items()):
+            through = [_conducts(way, anode) for way in several]
+            ahead, back = any(a for a, _ in through), any(b for _, b in through)
+            run = several[0] if len(several) == 1 else Run((start, far), listed({p for way in several for p in way.parts}), branched=True)
+            if back and not ahead:
+                run = replace(run, way=run.way[::-1], parts=run.parts if run.branched else run.parts[::-1])
+            runs.append(replace(run, blocked=not ahead and not back, one_way=ahead != back))
     return runs
 
 
@@ -146,10 +192,14 @@ def rows(h: Mapping[str, Any]) -> list[Row]:
         """What a meter should say between the two ends of ``run``."""
         listed = ", ".join(f"{called[p]}: {said(p)}" for p in run.parts)
         fuses = all(nodes[p]["kind"] == "fuse" for p in run.parts)
+        if run.blocked:
+            return f"{', '.join(map(part, run.parts))}, {'combined' if run.branched else 'in series'}: open both ways"
+        if run.unread:
+            return f"Joined by {', '.join(map(part, run.parts))}: not worked out"
         if run.branched:
-            return f"{', '.join(map(part, run.parts))}: closed" if fuses else f"{listed}, combined"
-        if any(anode.get(p, n) != n for n, p in zip(run.way, run.parts)):
-            return f"{', '.join(map(part, run.parts))}, in series: open both ways"
+            # Diodes here may face either way; what they do together is said once.
+            each = ", ".join(f"{called[p]}: {'diode' if p in anode else said(p)}" for p in run.parts)
+            return f"{', '.join(map(part, run.parts))}: closed" if fuses else f"{each}, combined{', conducts this way only' if run.one_way else ''}"
         return f"{listed}, in series" if len(run.parts) > 1 else listed
 
     runs = _between(nets, checks["parts"], anode)

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Toaster } from "sonner";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import * as client from "./catalog-client";
@@ -159,4 +160,95 @@ it("shows a viewer the sets and nothing to change", async () => {
   show([PLAIN], false);
   expect(await screen.findByText("HSG · PIN")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Add|Delete/ })).toBeNull();
+});
+
+it("puts a deleted set back where it was", async () => {
+  const store = stored([{ ...PLAIN, default: false }, { name: "Shielded", housing: "HSG", default: true }, { name: "Long", housing: "HSG" }]);
+  render(<Toaster />);
+  fireEvent.click(await screen.findByRole("button", { name: "Delete Shielded" }));
+  await waitFor(() => expect(store.now()).toHaveLength(2));
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(store.now().map((s) => [s.name, !!s.default])).toEqual([["Plain", false], ["Shielded", true], ["Long", false]]));
+});
+
+/** Crimp, once called Set 2; then Plain deleted and another Set 2 begun, called Long, whose save is refused. */
+const reused = async () => {
+  const store = stored([PLAIN]);
+  const begin = async (name: string, housing: string) => { fireEvent.click(await screen.findByRole("button", { name: "Add a part set" })); type("Name", name); type("Housing", housing); };
+  await begin("Crimp", "HSG-2");
+  await waitFor(() => expect(store.now()).toHaveLength(2));
+  fireEvent.click(screen.getByRole("button", { name: "Delete Plain" }));
+  await waitFor(() => expect(store.now()).toHaveLength(1));
+  store.failOnce();
+  await begin("Long", "HSG-3");
+  return store;
+};
+
+it("never takes one set for another that had its name", async () => {
+  const store = await reused();
+  type("Backshell", "SHELL");
+  expect(await screen.findByText("Not saved")).toBeTruthy();
+  expect(screen.getByText("HSG-3 · SHELL")).toBeTruthy();
+  expect(store.now()).toMatchObject([{ name: "Crimp", housing: "HSG-2" }]);
+  expect(store.now()[0]).not.toHaveProperty("backshell");
+});
+
+it("deletes only the set that was deleted", async () => {
+  const store = await reused();
+  fireEvent.click(screen.getByRole("button", { name: "Delete Long" }));
+  await new Promise((done) => setTimeout(done, 80));
+  expect(store.now()).toMatchObject([{ name: "Crimp" }]);
+  expect(screen.queryByText("Not saved")).toBeNull();
+});
+
+it("keeps a set whose undo is refused, and gives it a name of its own", async () => {
+  const store = stored([PLAIN, { name: "Long", housing: "HSG-3" }]);
+  render(<Toaster />);
+  fireEvent.click(await screen.findByRole("button", { name: "Delete Long" }));
+  await waitFor(() => expect(store.now()).toHaveLength(1));
+  // Someone takes the name meanwhile, so the undo is refused.
+  store.other([PLAIN, { name: "Long", housing: "THEIRS" }]);
+  for (const undo of (await screen.findAllByRole("button", { name: "Undo" })).slice(0, 1)) fireEvent.click(undo);
+  expect(await screen.findByText("Not saved")).toBeTruthy();
+  expect(screen.getByText("Set 3")).toBeTruthy();
+  expect(store.now()).toMatchObject([{ name: "Plain" }, { name: "Long", housing: "THEIRS" }]);
+});
+
+it("puts a set back once when its deletion was refused", async () => {
+  const store = stored([PLAIN, { name: "B", housing: "HSG-3" }]);
+  render(<Toaster />);
+  fireEvent.click(await screen.findByText("B"));
+  store.failOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Delete B" }));
+  fireEvent.click((await screen.findAllByRole("button", { name: "Undo" }))[0]);
+  await new Promise((done) => setTimeout(done, 80));
+  expect(store.now().map((s) => s.name)).toEqual(["Plain", "B"]);
+  expect(screen.getAllByRole("button", { name: /^Delete/ })).toHaveLength(2);
+});
+
+it.each<[string, () => void, () => void, object[]]>([
+  ["a new set, then an edit", () => type("Housing", "HSG-3"), () => type("Backshell", "SHELL"), [{ name: "Plain" }, { name: "Long", housing: "HSG-3", backshell: "SHELL" }]],
+  ["a new set, then its deletion", () => type("Housing", "HSG-3"), () => fireEvent.click(screen.getByRole("button", { name: "Delete Long" })), [{ name: "Plain" }]],
+])("goes on from a save whose answer was lost: %s", async (_, first, next, expected) => {
+  const store = stored([PLAIN]);
+  const save = vi.mocked(client.savePartSets).getMockImplementation()!;
+  fireEvent.click(await screen.findByRole("button", { name: "Add a part set" }));
+  type("Name", "Long");
+  vi.mocked(client.savePartSets).mockImplementationOnce(async (...args) => { await save(...args); throw new Error("Lost"); });
+  first();
+  next();
+  await waitFor(() => expect(store.now()).toMatchObject(expected));
+  await new Promise((done) => setTimeout(done, 80));
+  expect(store.now()).toHaveLength(expected.length);
+  expect(screen.queryByText("Not saved")).toBeNull();
+});
+
+it("keeps the edit behind a rename whose answer was lost", async () => {
+  const store = stored([PLAIN]);
+  const save = vi.mocked(client.savePartSets).getMockImplementation()!;
+  fireEvent.click(await screen.findByText("Plain"));
+  vi.mocked(client.savePartSets).mockImplementationOnce(async (...args) => { await save(...args); throw new Error("Lost"); });
+  type("Name", "P2");
+  type("Backshell", "SHELL");
+  await waitFor(() => expect(store.now()).toMatchObject([{ name: "P2", backshell: "SHELL" }]));
 });

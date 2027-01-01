@@ -168,7 +168,7 @@ export function AsyncSearchPicker<T>({
     // the result list. As the topmost modal layer it may scroll; nothing else moves.
     <Popover open={open} onOpenChange={onOpenChange} modal={modal}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent align="start" className={cn("p-0", contentClassName)}>
+      <PopoverContent align="start" collisionPadding={8} className={cn("max-w-[calc(100vw-1rem)] p-0", contentClassName)}>
         <div className="flex items-center gap-2 border-b px-2.5 py-2">
           <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
           <Input

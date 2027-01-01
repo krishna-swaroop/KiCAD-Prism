@@ -46,7 +46,7 @@ export function PartsTable({ lines, reading = false, names, short, selected = []
                 {lacking ? <Button size="xs" variant={only ? "secondary" : "ghost"} className="text-warning-text" aria-pressed={only} onClick={() => setOpen(!only)}>{`${lacking} not chosen`}</Button> : null}
               </span>
             </th>
-            <th>Description</th><th className="w-52 text-right">Quantity</th><th className="w-2/5">Used by</th>
+            <th>Description</th><th className="w-40 text-right">Quantity</th><th className="w-1/4">Used by</th>
           </tr>
         </thead>
         {kinds(only ? lines.filter(lacks) : lines).map(({ kind, lines: own }) => (
@@ -56,7 +56,7 @@ export function PartsTable({ lines, reading = false, names, short, selected = []
               <tr key={i} className="border-b align-top [&>td]:px-4 [&>td]:py-2">
                 <td className={cn("break-all", lacks(line) ? "text-warning-text" : line.mpn ? "font-mono" : undefined)}>{line.mpn ?? (line.with ? "Shared" : "Not chosen")}</td>
                 <td>{[line.manufacturer, line.description].filter(Boolean).join(" · ")}</td>
-                <td className={cn("text-right font-medium tabular-nums", line.lengthMm !== null && line.uses.some((use) => use.items.some((item) => short.has(`${use.harness}/${item.id}`))) && "text-warning-text")}>{line.with ? `With ${line.with}` : amount(line)}</td>
+                <td className={cn("text-right font-medium tabular-nums", !line.unknownLengths && !line.with && "whitespace-nowrap", line.lengthMm !== null && line.uses.some((use) => use.items.some((item) => short.has(`${use.harness}/${item.id}`))) && "text-warning-text")}>{line.with ? `With ${line.with}` : amount(line)}</td>
                 <td>
                   <ul className="space-y-0.5">
                     {line.uses.map((use) => (

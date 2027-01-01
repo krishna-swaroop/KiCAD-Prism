@@ -74,7 +74,7 @@ function LabelsDialog({ systemId, harness, revision, onClose }: { systemId: stri
   const [busy, setBusy] = useState(false);
   const get = async (file: HarnessOutput) => {
     setBusy(true);
-    try { await downloadHarnessOutput(systemId, harness, file, revision, { label: kinds, ...(file === "labels.pdf" ? { label_size: size } : {}) }); onClose(); } catch (error) { toast.error((error as Error).message); setBusy(false); }
+    try { await downloadHarnessOutput(systemId, harness, file, revision, { label: kinds, ...(file === "labels.pdf" ? { label_size: size } : {}) }); } catch (error) { toast.error((error as Error).message); } finally { setBusy(false); }
   };
   return (
     <Dialog open onOpenChange={onClose}>
@@ -87,16 +87,16 @@ function LabelsDialog({ systemId, harness, revision, onClose }: { systemId: stri
             </label>
           ))}
         </div>
+        <Select value={size} onValueChange={(v) => setSize(v as "small" | "large")}>
+          <SelectTrigger className="w-full" aria-label="Label size of the PDF"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="small">38 × 21 mm, 65 per A4</SelectItem>
+            <SelectItem value="large">63.5 × 38 mm, 21 per A4</SelectItem>
+          </SelectContent>
+        </Select>
         <DialogFooter>
-          <Button variant="outline" disabled={busy || !kinds.length} onClick={() => void get("labels.csv")}><Table2 /> CSV</Button>
-          <Select value={size} onValueChange={(v) => setSize(v as "small" | "large")}>
-            <SelectTrigger className="min-w-0 flex-1" aria-label="Label size of the PDF"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="small">38 × 21 mm, 65 per A4</SelectItem>
-              <SelectItem value="large">63.5 × 38 mm, 21 per A4</SelectItem>
-            </SelectContent>
-          </Select>
-          <Button disabled={busy || !kinds.length} onClick={() => void get("labels.pdf")}>{busy ? <Loader2 className="animate-spin" /> : <FileText />} PDF</Button>
+          <Button variant="outline" disabled={busy || !kinds.length} onClick={() => void get("labels.csv")}><Table2 /> Download CSV</Button>
+          <Button disabled={busy || !kinds.length} onClick={() => void get("labels.pdf")}>{busy ? <Loader2 className="animate-spin" /> : <FileText />} Download PDF</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
