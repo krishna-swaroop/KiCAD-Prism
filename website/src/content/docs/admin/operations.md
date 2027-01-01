@@ -54,7 +54,7 @@ Docker.
 :::caution
 Archives made with the backup tool of v5.4.0-alpha or older do not contain
 `artifacts` or `validation`. Take a new backup with the current tool. Always
-restore with the current tool too: the older one deletes the `artifacts` of the
+restore with the current tool too: the older one deletes both folders from the
 installation it restores over.
 :::
 
@@ -146,7 +146,8 @@ Practise a restore on an isolated host before you need one.
    Library Manager and place a part in KiCad.
 
 `restore` replaces the database, project storage and SSH keys, and asks before
-it does. If the archive has no `artifacts`, it keeps the ones already there. It also puts back `data/secrets` and the Caddy data volume when the
+it does. If the archive has no `artifacts` or `validation`, it keeps
+the ones already there. It also puts back `data/secrets` and the Caddy data volume when the
 archive has them. It leaves the environment file, `generated/` and `sites/`
 alone unless you add `--with-config`, which writes the archived `generated/`
 and `sites/` over yours. Leave that off when the new host needs a different

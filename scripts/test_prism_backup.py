@@ -45,6 +45,7 @@ class RegenerableContentTests(unittest.TestCase):
             ".kicad-prism/git/prj_1.git/HEAD",
             ".kicad-prism/sim/models/prj_1/abcd",
             ".kicad-prism/sim/runs/run-1/result.json",
+            ".kicad-prism/validation/klc/run-3.json",
             "JTYU-OBC/JTYU-OBC.kicad_pcb",
         ):
             self.assertFalse(prism_backup.is_regenerable(path), path)
@@ -57,7 +58,6 @@ class RegenerableContentTests(unittest.TestCase):
             ".kicad-prism/design-compare/revision-cache/prj_1/abcd/index.json",
             ".kicad-prism/sim/meshes/prj_1/abcd.dcmesh",
             ".kicad-prism/exports/kicad-dbl/library.sqlite",
-            ".kicad-prism/validation/klc/run-3.json",
         ):
             self.assertTrue(prism_backup.is_regenerable(path), path)
 
@@ -364,32 +364,6 @@ class PayloadResolutionTests(unittest.TestCase):
         )
 
 
-class SwapDirectoryTests(unittest.TestCase):
-    RELEASED = prism_backup.ARTIFACT_STORE + "/objects/sha256/ab/cd/abcd"
-
-    def _swap(self, tmp: str, incoming_files: dict[str, str]) -> Path:
-        live, incoming = Path(tmp) / "projects", Path(tmp) / ".projects.incoming"
-        for root, files in ((live, {self.RELEASED: "live", "Old/Old.kicad_pcb": "x"}), (incoming, incoming_files)):
-            for relative, content in files.items():
-                path = root / relative
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(content, encoding="utf-8")
-        prism_backup.swap_directory(incoming, live, carry_over=prism_backup.ARTIFACT_STORE)
-        self.assertFalse((live / "Old").exists())
-        self.assertEqual([path.name for path in Path(tmp).iterdir()], ["projects"])
-        return live
-
-    def test_an_archive_without_artifacts_keeps_the_live_ones(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            live = self._swap(tmp, {"Board/Board.kicad_pcb": "x"})
-            self.assertEqual((live / self.RELEASED).read_text(encoding="utf-8"), "live")
-
-    def test_archived_artifacts_replace_the_live_ones(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            live = self._swap(tmp, {self.RELEASED: "archived"})
-            self.assertEqual((live / self.RELEASED).read_text(encoding="utf-8"), "archived")
-
-
 class RestoreStageTests(unittest.TestCase):
     """Restore drives Docker through `run` and `subprocess.run`; both are faked here.
 
@@ -518,6 +492,73 @@ class RestoreStageTests(unittest.TestCase):
             self.assertTrue((root / "data/.ssh.incoming/restored.txt").is_file(), "staged copy retained")
             self.assertIn("data/ssh not replaced", output)
             self.assertNotIn("Restore complete", output)
+
+    RELEASED = prism_backup.ARTIFACT_STORE + "/objects/sha256/ab/cd/abcd"
+
+    def _released(self, root: Path) -> Path:
+        path = root / "data/projects" / self.RELEASED
+        path.parent.mkdir(parents=True)
+        path.write_text("released", encoding="utf-8")
+        return path
+
+    def test_an_older_archive_keeps_the_live_stores_it_lacks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, archive = self._deployment(tmp)
+            released = self._released(root)
+            report = root / "data/projects/.kicad-prism/validation/klc/run-3/report.html"
+            report.parent.mkdir(parents=True)
+            report.write_text("report", encoding="utf-8")
+            code, _, _, _ = self._restore(root, archive, failing=set())
+
+            self.assertEqual(code, 0)
+            self.assertEqual(released.read_text(encoding="utf-8"), "released")
+            self.assertEqual(report.read_text(encoding="utf-8"), "report")
+            self.assertFalse((root / "data/projects/live.txt").exists())
+            self.assertFalse((root / "data/.projects.previous").exists())
+
+    def test_released_files_survive_an_interrupted_swap_and_a_retry(self) -> None:
+        """Cut short between its two renames, a swap leaves the live tree only in
+        ``.previous``, and starting Prism then creates an empty store in its place."""
+        for restarted in (False, True):
+            with self.subTest(restarted=restarted), tempfile.TemporaryDirectory() as tmp:
+                root, archive = self._deployment(tmp)
+                released = self._released(root)
+                (root / "data/projects").rename(root / "data/.projects.previous")
+                if restarted:
+                    (root / "data/projects" / prism_backup.ARTIFACT_STORE / "objects/sha256").mkdir(parents=True)
+                code, _, _, _ = self._restore(root, archive, failing=set())
+
+                self.assertEqual(code, 0)
+                self.assertEqual(released.read_text(encoding="utf-8"), "released")
+
+    def test_released_files_survive_a_failed_database_restore(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, archive = self._deployment(tmp)
+            released = self._released(root)
+            code, _, _, _ = self._restore(root, archive, failing={"pg_restore"})
+
+            self.assertEqual(code, 1)
+            self.assertEqual(released.read_text(encoding="utf-8"), "released")
+
+    def test_artifacts_are_copied_where_hard_links_are_not_supported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, archive = self._deployment(tmp)
+            released = self._released(root)
+            with patch.object(prism_backup.os, "link", side_effect=OSError("not supported")):
+                code, _, _, _ = self._restore(root, archive, failing=set())
+
+            self.assertEqual(code, 0)
+            self.assertEqual(released.read_text(encoding="utf-8"), "released")
+
+    def test_archived_artifacts_win_over_the_live_ones(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            destination, incoming = Path(tmp) / "projects", Path(tmp) / ".projects.incoming"
+            for root, content in ((destination, "live"), (incoming, "archived")):
+                path = root / self.RELEASED
+                path.parent.mkdir(parents=True)
+                path.write_text(content, encoding="utf-8")
+            prism_backup.keep_live_stores(incoming, destination)
+            self.assertEqual((incoming / self.RELEASED).read_text(encoding="utf-8"), "archived")
 
     def test_a_clean_run_reports_completion(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -21,8 +21,8 @@ Compose overlay and Caddyfile, operator Caddy sites, and the ``.env``.
 Staging happens next to the output archive, not in the system temp directory,
 so the free space needed is on the disk the operator chose.
 
-Regenerable content is left out. Design bundles, KiCad database-library exports,
-validation runs and caches all rebuild from the authoritative data, and on a
+Regenerable content is left out. Design bundles, KiCad database-library exports
+and caches all rebuild from the authoritative data, and on a
 working installation they are the bulk of the bytes. Job artifacts are kept:
 Release Studio's released files live among them.
 """
@@ -156,6 +156,10 @@ UNKNOWN_IDENTITY = {"", "development", "unknown"}
 # to job outputs. Objects are named by their content and never change.
 ARTIFACT_STORE = ".kicad-prism/artifacts"
 
+# Stores that archives made by v5.4.0-alpha and older left out. Restoring such an
+# archive keeps the live ones. Both hold files written once and never changed.
+MISSING_FROM_OLDER_ARCHIVES = (ARTIFACT_STORE, ".kicad-prism/validation")
+
 # Regenerable, and excluded from the projects payload. Each rebuilds from the
 # database, the repositories and the component store. Name a directory here only
 # if nothing in it is work: a directory left out of this list is archived.
@@ -175,7 +179,6 @@ REGENERABLE = (
     ".kicad-prism/upgrade-cache",
     ".kicad-prism/viewer-subsheets",
     ".kicad-prism/exports",
-    ".kicad-prism/validation",
     ".kicad-prism/cache",
     ".kicad-prism/tmp",
 )
@@ -655,17 +658,46 @@ def staging_directory(near: Path, purpose: str) -> tempfile.TemporaryDirectory:
     return tempfile.TemporaryDirectory(dir=near, prefix=f".prism-{purpose}-")
 
 
-def swap_directory(incoming: Path, destination: Path, *, carry_over: str | None = None) -> None:
+def previous_directory(destination: Path) -> Path:
+    """Where ``swap_directory`` moves the live copy aside."""
+    return destination.parent / f".{destination.name}.previous"
+
+
+def _link_or_copy(source: str, target: str) -> str:
+    if not os.path.exists(target):
+        try:
+            os.link(source, target)
+        except OSError:  # a filesystem without hard links
+            shutil.copy2(source, target)
+    return target
+
+
+def keep_live_stores(incoming: Path, destination: Path) -> None:
+    """Put the live ``MISSING_FROM_OLDER_ARCHIVES`` into an unpacked archive without them.
+
+    An older archive would otherwise drop released files the database still
+    lists. Linked before anything is replaced, so the
+    live copy is never the only one in motion. ``.previous`` is read too: after
+    a swap that was cut short, the files may be only there, and the next swap
+    deletes it.
+    """
+    for store in MISSING_FROM_OLDER_ARCHIVES:
+        if (incoming / store).exists():
+            continue
+        for holder in (destination, previous_directory(destination)):
+            if (holder / store).is_dir():
+                shutil.copytree(
+                    holder / store, incoming / store, copy_function=_link_or_copy, dirs_exist_ok=True
+                )
+
+
+def swap_directory(incoming: Path, destination: Path) -> None:
     """Put ``incoming`` at ``destination``, keeping the live copy until the swap succeeds.
 
     The live directory is moved aside rather than removed first, so a rename
     that fails leaves it exactly where it was and the incoming copy intact.
-
-    ``carry_over`` names a directory inside it that survives the swap when the
-    incoming copy has none. If moving it fails, the replaced copy is left beside
-    the destination rather than deleted with it.
     """
-    previous = destination.parent / f".{destination.name}.previous"
+    previous = previous_directory(destination)
     if previous.exists():
         shutil.rmtree(previous)
     if destination.is_dir():
@@ -676,9 +708,6 @@ def swap_directory(incoming: Path, destination: Path, *, carry_over: str | None 
         if previous.exists():
             previous.replace(destination)
         raise
-    if carry_over and (previous / carry_over).is_dir() and not (destination / carry_over).exists():
-        (destination / carry_over).parent.mkdir(parents=True, exist_ok=True)
-        (previous / carry_over).replace(destination / carry_over)
     if previous.exists():
         shutil.rmtree(previous, ignore_errors=True)
 
@@ -1104,6 +1133,14 @@ def restore(args: argparse.Namespace) -> int:
             unpacked.mkdir(parents=True, exist_ok=True)
             with tarfile.open(payload, "r:gz") as handle:
                 extract_all(handle, unpacked)
+            if name == "projects":
+                try:
+                    keep_live_stores(unpacked, destination)
+                except OSError as error:
+                    raise BackupError(
+                        f"Could not keep the files in {relative} that this archive lacks: {error}. "
+                        "Nothing was replaced, but the application is stopped."
+                    ) from error
             incoming.append((destination, unpacked, relative))
 
         # Stage 1: the database, as one transaction. Without
@@ -1140,9 +1177,7 @@ def restore(args: argparse.Namespace) -> int:
         swapped: list[str] = []
         try:
             for destination, unpacked, relative in incoming:
-                # Archives made before artifacts were included have none. Dropping
-                # the live ones would lose released files the database still lists.
-                swap_directory(unpacked, destination, carry_over=ARTIFACT_STORE)
+                swap_directory(unpacked, destination)
                 swapped.append(relative)
                 tui.ok(relative)
         except OSError as error:
