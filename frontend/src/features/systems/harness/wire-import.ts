@@ -329,7 +329,7 @@ export function importOps(h: ViewHarness, rows: readonly Row[], stored: readonly
     alike.set(key, { set: r.set, ids: [...(alike.get(key)?.ids ?? []), r.wire!.id] });
   }
   for (const { set, ids } of alike.values()) ops.push(setItems(h, "wires", ids, set));
-  const fresh = rows.flatMap((r) => (r.status !== "new" ? [] : Object.fromEntries(Object.entries(r.set).filter(([, v]) => v !== null))));
+  const fresh = rows.flatMap((r) => (r.status !== "new" ? [] : [Object.fromEntries(Object.entries(r.set).filter(([, v]) => v !== null))]));
   if (fresh.length) ops.push(items(h, "wires", fresh));
   return ops;
 }
