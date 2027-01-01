@@ -12,6 +12,7 @@
  * `revision_conflict`; where `revisionId` is optional, omitting it writes
  * unguarded.
  */
+import type { PartSet } from "@/features/systems/api";
 import { fetchBlob, fetchChecked, fetchJson, ifMatch } from "@/lib/api";
 import type {
   BulkAcceptResult,
@@ -229,6 +230,18 @@ export function addMate(componentId: string, partnerId: string) {
 
 export function removeMate(componentId: string, partnerId: string) {
   return fetchJson<Items<MatingPart>>(`${component(componentId)}/mates-with/${id(partnerId)}`, { method: "DELETE" });
+}
+
+/** What a harness that mates this connector is usually finished with. */
+export interface PartSetPage { items: PartSet[]; updatedBy: string | null; updatedAt: string | null }
+
+export function listPartSets(componentId: string, signal?: AbortSignal) {
+  return fetchJson<PartSetPage>(`${component(componentId)}/part-sets`, withSignal(signal));
+}
+
+/** Replaces all of them; `updatedAt` is as they were read, so nobody else's change is lost. */
+export function savePartSets(componentId: string, items: PartSet[], updatedAt: string | null) {
+  return fetchJson<PartSetPage>(`${component(componentId)}/part-sets`, { method: "PUT", body: JSON.stringify({ items, updatedAt }) });
 }
 
 /** The STEP models of the current revision, or of `revisionId` (a revision a system pins). */

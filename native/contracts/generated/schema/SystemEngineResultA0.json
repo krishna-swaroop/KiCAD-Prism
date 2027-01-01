@@ -2998,6 +2998,13 @@
                     ],
                     "description": "The backshell the device's maker lists for its mating part; null without one, or once one is fitted."
                 },
+                "proposedSets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemPartSet"
+                    },
+                    "description": "The part sets the catalog has for the connector it mates, in the author's order but for the default, which is first; absent without one, or once a housing or contact is chosen."
+                },
                 "wireLengths": {
                     "$ref": "#/$defs/SystemEndLengths",
                     "description": "The lengths its wires take unless they say otherwise."
@@ -4737,6 +4744,52 @@
                 "not": {}
             },
             "description": "A cavity: the pin it meets, its wires, and what is fitted in it."
+        },
+        "SystemPartSet": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "What it is called in the catalog."
+                },
+                "default": {
+                    "type": "boolean",
+                    "description": "Whether it is the connector's usual one; absent when not."
+                },
+                "housing": {
+                    "type": "string",
+                    "description": "The housing; absent without one."
+                },
+                "contacts": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Contacts to choose from by wire size, in the author's order; absent when none."
+                },
+                "seals": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Seals to choose from by wire diameter, in the author's order; absent when none."
+                },
+                "plug": {
+                    "type": "string",
+                    "description": "What closes an empty cavity; absent without one."
+                },
+                "backshell": {
+                    "type": "string",
+                    "description": "The backshell; absent without one."
+                }
+            },
+            "required": [
+                "name"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Parts that finish a harness on a connector together, by MPN."
         },
         "SystemEndLengths": {
             "type": "object",

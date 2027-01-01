@@ -62,6 +62,7 @@ describe("catalog client", () => {
     ["createComponent", () => catalog.createComponent({ kind: "part" }), "/api/catalog/components", "POST", { kind: "part" }],
     ["releaseComponent unguarded", () => catalog.releaseComponent("c", { workflow_stage: "done" }), "/api/catalog/components/c/release", "POST", { workflow_stage: "done" }],
     ["addMate", () => catalog.addMate("c", "m1"), "/api/catalog/components/c/mates-with", "POST", { componentId: "m1" }],
+    ["savePartSets", () => catalog.savePartSets("c", [{ name: "Set 1", housing: "H" }], "t"), "/api/catalog/components/c/part-sets", "PUT", { items: [{ name: "Set 1", housing: "H" }], updatedAt: "t" }],
     ["saveModelAlignment", () => catalog.saveModelAlignment("c", "a1", { scale: 1 }), "/api/catalog/components/c/models/a1/alignment", "PUT", { scale: 1 }],
     ["createMetadataField", () => catalog.createMetadataField({ key: "k" }), "/api/catalog/metadata/fields", "POST", { key: "k" }],
     ["updateMetadataField", () => catalog.updateMetadataField("f1", { key: "k" }), "/api/catalog/metadata/fields/f1", "PATCH", { key: "k" }],

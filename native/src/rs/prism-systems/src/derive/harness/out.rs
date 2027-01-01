@@ -6,6 +6,7 @@ use crate::harness::{Bundle, Cable, Defaults, Fitting, HarnessEnd, Land, Node, W
 use crate::out::{PartRef, Seat};
 use crate::patch::{Saver, Stretch};
 use crate::pose::Vec3;
+use crate::sources::PartSet;
 use serde::Serialize;
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -87,6 +88,9 @@ pub struct EndOut {
     /// What the device's maker lists for the part that mates it, while none is chosen.
     pub proposed_contacts: Vec<PartRef>,
     pub proposed_backshell: Option<PartRef>,
+    /// The part sets of what it mates, while it has neither a housing nor contacts.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub proposed_sets: Vec<PartSet>,
     /// What is on the housing its wires go through, whichever harness brings it.
     #[serde(skip)]
     pub(super) fitted: Vec<Fitting>,

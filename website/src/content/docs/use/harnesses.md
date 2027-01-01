@@ -175,6 +175,16 @@ harness's **Lengths** bar. They are marked * on the drawing and listed under
 **Strip** is how much insulation to remove. It is printed but not added to the cut length,
 because it is part of the insertion depth.
 
+### Part sets
+
+If you finish a connector the same way each time, save its parts as a set. Open the board's
+connector in the Component Database, go to **Part sets** and select **+**. A set can have a
+housing, contacts, seals, cavity plugs and a backshell.
+
+A harness that mates this connector then shows its sets while it has neither a housing nor
+contacts. Select **Use set** to fill in all the parts at once. You can change each of them
+afterwards. Changing a set later does not change harnesses that already use it.
+
 ### Ratings and bends
 
 You can add a **Bend radius** under **Wire defaults**, as a multiple of the bundle's diameter.

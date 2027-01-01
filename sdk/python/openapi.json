@@ -31961,6 +31961,150 @@
         "title": "PartReadOnView",
         "type": "object"
       },
+      "PartSet": {
+        "additionalProperties": false,
+        "description": "Parts that finish a harness on this connector, by MPN. At least one is needed.",
+        "properties": {
+          "backshell": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backshell"
+          },
+          "contacts": {
+            "description": "To choose from by wire size",
+            "items": {
+              "type": "string"
+            },
+            "title": "Contacts",
+            "type": "array"
+          },
+          "default": {
+            "default": false,
+            "description": "Offered first. One set at most",
+            "title": "Default",
+            "type": "boolean"
+          },
+          "housing": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Housing"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "plug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What closes an empty cavity",
+            "title": "Plug"
+          },
+          "seals": {
+            "description": "To choose from by wire diameter",
+            "items": {
+              "type": "string"
+            },
+            "title": "Seals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "PartSet",
+        "type": "object"
+      },
+      "PartSetPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PartSet"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "updatedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Send it back with a change",
+            "title": "Updatedat"
+          },
+          "updatedBy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updatedby"
+          }
+        },
+        "required": [
+          "items",
+          "updatedBy",
+          "updatedAt"
+        ],
+        "title": "PartSetPage",
+        "type": "object"
+      },
+      "PartSetsRequest": {
+        "additionalProperties": false,
+        "description": "All of the part's sets, in order.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PartSet"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "updatedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "As read. Refused if someone has changed the sets since",
+            "title": "Updatedat"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PartSetsRequest",
+        "type": "object"
+      },
       "PartTracking": {
         "additionalProperties": true,
         "description": "How Prism follows a part: tier 1 is read daily, tier 2 weekly or monthly. Tier 3 (not followed) is null.",
@@ -57235,6 +57379,103 @@
           }
         },
         "summary": "Render a model preview",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
+    "/api/v1/catalog/components/{component_id}/part-sets": {
+      "get": {
+        "description": "Housings, contacts, seals, plugs and backshells that belong together. System Builder offers them where a harness mates this part.",
+        "operationId": "list_part_sets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "component_id",
+            "required": true,
+            "schema": {
+              "title": "Component Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartSetPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List a connector's part sets for harnesses",
+        "tags": [
+          "catalog"
+        ]
+      },
+      "put": {
+        "description": "Harnesses that used a set keep the parts they have.",
+        "operationId": "set_part_sets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "component_id",
+            "required": true,
+            "schema": {
+              "title": "Component Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartSetsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartSetPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "Someone else changed the sets since `updatedAt`."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Replace a connector's part sets for harnesses",
         "tags": [
           "catalog"
         ]

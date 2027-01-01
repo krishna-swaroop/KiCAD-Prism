@@ -6,7 +6,7 @@ use super::{Shared, Work, is_reserved};
 use crate::connector::{Connector, takes_cavity};
 use crate::harness::{EndKind, Finish, HarnessEnd, Wire, designator};
 use crate::out::PartRef;
-use crate::sources::{HarnessFacts, Part};
+use crate::sources::{HarnessFacts, Part, PartSet};
 
 /// Wires in one barrel.
 #[derive(Clone, Copy)]
@@ -229,6 +229,7 @@ pub(super) fn end_out(
         proposed_parts: offer.parts,
         proposed_contacts: offer.contacts,
         proposed_backshell: offer.backshell,
+        proposed_sets: offer.sets,
         fitted: Vec::new(),
         wire_lengths: Lengths::default(),
         item: end.clone(),
@@ -241,6 +242,7 @@ struct Offer {
     parts: Vec<PartRef>,
     contacts: Vec<PartRef>,
     backshell: Option<PartRef>,
+    sets: Vec<PartSet>,
 }
 
 impl Offer {
@@ -251,6 +253,10 @@ impl Offer {
         };
         let named = |mpns: &[String]| mpns.iter().map(|m| part_ref(work, m)).collect::<Vec<_>>();
         let mut offer = Self::default();
+        if end.part.is_none() && end.contacts.is_empty() {
+            let mated = work.cx.part(connector);
+            offer.sets = mated.map(|p| p.part_sets.clone()).unwrap_or_default();
+        }
         match &end.part {
             None => {
                 offer.parts = named(&connector.mating);

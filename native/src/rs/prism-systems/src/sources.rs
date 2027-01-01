@@ -13,7 +13,7 @@ use crate::out::{Bounds, Seat};
 use crate::pose::{Pose, Vec3};
 use crate::tall::TallPart;
 use crate::text::py_str;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -306,6 +306,28 @@ pub struct Part {
     pub footprint_datums: BTreeMap<String, FootprintDatum>,
     #[serde(default)]
     pub harness: Option<HarnessFacts>,
+    /// What a harness that mates it is usually finished with, the default first.
+    #[serde(default)]
+    pub part_sets: Vec<PartSet>,
+}
+
+/// Parts that finish a harness on a connector together, by MPN.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PartSet {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub default: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub housing: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contacts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seals: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plug: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backshell: Option<String>,
 }
 
 /// What a harness needs to know of a housing, contact, seal, wire or cable.

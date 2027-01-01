@@ -284,7 +284,9 @@ export interface Housing { atMm: Point3; key: Point3; sizeMm: Point3 }
 export type Point3 = [number, number, number];
 /** A bundle in 3D: points from its `a` end, and what runs in it by its cross section. */
 interface BundleRun { points: Point3[]; source: "cad" | "estimated"; diameterMm: number; section: { id: string; x: number; y: number; d: number }[] }
-export interface ViewEnd extends HarnessEnd { /** Null while nothing says where it is. */ at: Seat | null; designator: string; name: string | null; assembly: number; /** The harness that brings the housing both share, when it is not this one. */ housingIn?: string; pins: EndPin[]; proposedParts: ViewPart[]; /** What a device's maker lists for its mating part, while none is chosen. */ proposedContacts: ViewPart[]; proposedBackshell: ViewPart | null; /** What its wires take unless they say otherwise. */ wireLengths: EndLengths }
+/** Parts that finish a harness on a connector together, by MPN. */
+export interface PartSet { name: string; default?: boolean; housing?: string | null; contacts?: string[]; seals?: string[]; plug?: string | null; backshell?: string | null }
+export interface ViewEnd extends HarnessEnd { /** Null while nothing says where it is. */ at: Seat | null; designator: string; name: string | null; assembly: number; /** The harness that brings the housing both share, when it is not this one. */ housingIn?: string; pins: EndPin[]; proposedParts: ViewPart[]; /** What a device's maker lists for its mating part, while none is chosen. */ proposedContacts: ViewPart[]; proposedBackshell: ViewPart | null; /** The catalog's part sets for what it mates, while it has no parts. */ proposedSets?: PartSet[]; /** What its wires take unless they say otherwise. */ wireLengths: EndLengths }
 export interface ViewNode extends HarnessNode { designator: string; assembly: number }
 export interface ViewBundle extends Bundle { designator: string; wires: string[]; diameterMm: number | null; minBendMm: number | null; /** Null while an end has no place. */ run: BundleRun | null }
 /** One length at the end of a wire. `mm` is null while nobody has said, and then counts as nothing. */
