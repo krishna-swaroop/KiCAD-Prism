@@ -929,22 +929,27 @@ class CatalogComponentReadModels:
         Reopening a release copies it: until the copy is edited, it is the work of whoever wrote the release."""
         rows = conn.execute(
             """
-            WITH made AS (
-                SELECT revision.version, revision.created_by, parent.created_by AS copied_from,
-                       revision.id = component.current_revision_id AS head,
-                       revision.change_kind = 'new_draft' AND revision.manifest_hash <> ''
-                           AND revision.manifest_hash = parent.manifest_hash AS copy
+            WITH RECURSIVE made AS (
+                SELECT revision.id, revision.parent_revision_id, revision.version, revision.created_by,
+                       COALESCE(revision.change_kind = 'new_draft' AND revision.manifest_hash <> ''
+                                AND revision.manifest_hash = parent.manifest_hash, false) AS copy
                 FROM component_revisions revision
-                JOIN components component ON component.id = revision.component_id
                 LEFT JOIN component_revisions parent ON parent.id = revision.parent_revision_id
                 WHERE revision.component_id = %(part)s
+            ), head AS (
+                SELECT made.* FROM made JOIN components component ON component.current_revision_id = made.id
+                WHERE component.id = %(part)s
+                UNION
+                SELECT made.* FROM made JOIN head ON head.copy AND made.id = head.parent_revision_id
             )
-            SELECT DISTINCT CASE WHEN copy THEN copied_from ELSE created_by END AS created_by
-            FROM made
-            WHERE head OR (copy IS NOT TRUE AND version > COALESCE((
-                SELECT MAX(released.version) FROM component_release_records record
-                JOIN component_revisions released ON released.id = record.revision_id
-                WHERE record.component_id = %(part)s), 0))
+            SELECT DISTINCT created_by FROM (
+                SELECT created_by FROM head WHERE NOT copy
+                UNION
+                SELECT created_by FROM made WHERE NOT copy AND version > COALESCE((
+                    SELECT MAX(released.version) FROM component_release_records record
+                    JOIN component_revisions released ON released.id = record.revision_id
+                    WHERE record.component_id = %(part)s), 0)
+            ) authors
             ORDER BY created_by
             """,
             {"part": component_id},
