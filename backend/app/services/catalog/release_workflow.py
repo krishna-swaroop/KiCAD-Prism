@@ -132,7 +132,7 @@ class CatalogReleaseWorkflow:
             and not self_approval_override_reason.strip()
             and actor.casefold() in map(str.casefold, self._read_models.changed_by(conn, component_id))
         ):
-            raise ValueError("Two-person approval required: you changed this part since its last release")
+            raise ValueError("Two-person approval required: you wrote this revision or changed the part since its last release")
         if (
             release_status in {"done", "released"}
             and str(component.get("identity_kind") or IDENTITY_KIND_MPN) != IDENTITY_KIND_MPN
