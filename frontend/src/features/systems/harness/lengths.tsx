@@ -55,7 +55,7 @@ function Line({ label, children, field, strong }: { label: ReactNode; children?:
 }
 
 const Reset = ({ of, to, onReset }: { of: string; to?: number; onReset: () => void }) => (
-  <Button size="xs" variant="ghost" className="-my-1 -ml-2 font-normal text-muted-foreground" aria-label={`Reset ${of}`} onClick={onReset}>{to === undefined ? "Reset" : `Reset to ${mm(to)}`}</Button>
+  <Button size="xs" variant="ghost" className="-my-1 px-0 font-normal text-muted-foreground hover:bg-transparent hover:underline" aria-label={`Reset ${of}`} onClick={onReset}>{to === undefined ? "Reset" : `Reset to ${mm(to)}`}</Button>
 );
 
 /** One length: its name, what it is from, and the field that replaces it. */
