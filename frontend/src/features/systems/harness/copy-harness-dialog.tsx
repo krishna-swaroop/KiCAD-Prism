@@ -18,7 +18,7 @@ export function CopyHarnessDialog({ document, occurrences, harness, onOpenChange
   document: SystemDocument; occurrences: ViewOccurrence[]; harness: DocumentHarness; onOpenChange: (open: boolean) => void; /** `left` are the wires with no pin to go on. */ onCopy: (id: string, ops: Op[], left: string[]) => void;
 }) {
   const ends = endsToPlace(harness);
-  const [name, setName] = useState(() => freeName(harness.name, (document.harnesses ?? []).map((h) => h.name)));
+  const [name, setName] = useState(() => freeName(harness.name.slice(0, 115).trim(), (document.harnesses ?? []).map((h) => h.name)));
   const [to, setTo] = useState<ReadonlyMap<string, string>>(new Map());
   const ready = name.trim().length > 0 && ends.every((e) => to.has(e.id));
   const made = ready ? copyOps(document, occurrences, harness, name.trim(), to) : null;

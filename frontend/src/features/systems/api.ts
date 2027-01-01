@@ -285,7 +285,7 @@ export interface ViewEnd extends HarnessEnd { /** Null while nothing says where 
 export interface ViewNode extends HarnessNode { designator: string; assembly: number }
 export interface ViewBundle extends Bundle { designator: string; wires: string[]; diameterMm: number | null; minBendMm: number | null; /** Null while an end has no place. */ run: BundleRun | null }
 /** One length at the end of a wire. `mm` is null while nobody has said, and then counts as nothing. */
-export interface LengthTerm { mm: number | null; /** `part` without `from` stands for several contacts. */ basis: "wire" | "end" | "part" | "harness" | null; /** The MPN it is from. */ from?: string; /** The MPN the catalog has no such length for. */ missing?: string }
+export interface LengthTerm { mm: number | null; /** `part` without `from` stands for several contacts. */ basis: "wire" | "end" | "part" | "harness" | null; /** The MPN it is from. */ from?: string; /** What it would be without the length someone typed. */ given?: number; /** The MPN the catalog has no such length for. */ missing?: string }
 /** Each is absent where there is nothing to have one. */
 export interface EndLengths { strip?: LengthTerm; insertion?: LengthTerm; entry?: LengthTerm; extra?: LengthTerm }
 export interface ViewWire extends Wire {

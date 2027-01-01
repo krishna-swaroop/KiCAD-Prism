@@ -394,7 +394,7 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
 
   return (
     <div className="flex h-app-viewport flex-col bg-background text-foreground" onPointerDownCapture={(event) => { pressed.current = true; leaveField(event.target as Element); }}>
-      <header className="flex min-h-12 shrink-0 items-center gap-2 border-b px-3 max-[640px]:flex-wrap max-[640px]:py-1.5">
+      <header className="flex min-h-12 shrink-0 items-center gap-2 border-b px-3 py-1 max-[640px]:flex-wrap max-[640px]:py-1.5">
         <Button variant="ghost" size="icon-sm" title="Systems" aria-label="Systems" onClick={() => navigate("/?section=systems")}><ArrowLeft /></Button>
         <h1 className="min-w-20 truncate max-[640px]:max-w-40 text-sm font-semibold" title={record.name}>{record.name}</h1>
         <span className="shrink-0 text-xs text-muted-foreground max-[1000px]:hidden">{revision}</span>
@@ -410,22 +410,22 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
             <StudioTabsTrigger value="3d">3D</StudioTabsTrigger>
           </StudioTabsList>
         </Tabs>
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5 [&>button]:shrink-0">
           <Button variant="outline" size="sm" title={FIND_KEYS} onClick={() => setFinding(true)}><Search /> <span className="max-[1000px]:sr-only">Find</span></Button>
           {error ? (
-            <span role="alert" className="flex items-center gap-1.5 text-xs text-destructive-text">
-              <span className="max-w-96 truncate" title={error.message}>{error.message}</span>
+            <span role="alert" className="flex min-w-0 max-w-full items-center gap-1.5 text-xs text-destructive-text [&>button]:shrink-0">
+              <span className="min-w-0 max-w-96 truncate" title={error.message}>{error.message}</span>
               <Button size="xs" variant="outline" onClick={() => void reread()}>Retry</Button>
             </span>
           ) : view.status === "pending" ? <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" /> Reading boards</span> : null}
           {failure ? (
-            <span role="alert" className="flex items-center gap-1.5 text-xs text-destructive-text">
-              <span className="max-w-96 truncate" title={failure.message}>{`Not saved${waiting > 1 ? ` (${waiting})` : ""}: ${failure.message}`}</span>
+            <span role="alert" className="flex min-w-0 max-w-full items-center gap-1.5 text-xs text-destructive-text [&>button]:shrink-0">
+              <span className="min-w-0 max-w-96 truncate" title={failure.message}>{`Not saved${waiting > 1 ? ` (${waiting})` : ""}: ${failure.message}`}</span>
               <Button size="xs" variant="outline" className="text-foreground" onClick={copy.retry}>{failure.clash ? "Keep mine" : "Retry"}</Button>
               <Button size="xs" variant="ghost" className="text-foreground" onClick={copy.discard}>{failure.clash ? "Keep theirs" : "Discard"}</Button>
             </span>
           ) : behind ? (
-            <span role="alert" className="flex items-center gap-1.5 text-xs text-destructive-text">
+            <span role="alert" className="flex min-w-0 max-w-full items-center gap-1.5 text-xs text-destructive-text [&>button]:shrink-0">
               Out of date
               <Button size="xs" variant="outline" className="text-foreground" onClick={() => void readAgain()}>Retry</Button>
             </span>
@@ -442,7 +442,7 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
           {canEdit ? <Button size="sm" disabled={saving || failure !== null || (record.latestRevision !== null && !record.unexportedChanges)} onClick={() => setExporting(true)}>Export revision</Button> : null}
         </div>
       </header>
-      <div className="flex min-h-0 flex-1 max-[767px]:flex-col">
+      <div className="flex min-h-0 flex-1 [@media(max-width:767px)_and_(min-height:600px)]:flex-col">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="relative flex min-h-0 flex-1 flex-col">
           {harness ? (
@@ -514,7 +514,7 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
         </div>
         <ResizablePanel side="right" storageKey="prism.system.rail" defaultWidth={340} minWidth={280} maxWidth={640} aria-label="Selection"
           // Under the drawing where there is no room beside it.
-          className="bg-card max-[767px]:h-[45%] max-[767px]:!w-full max-[767px]:border-l-0 max-[767px]:border-t max-[767px]:[&>[role=separator]]:hidden">
+          className="bg-card [@media(max-width:767px)_and_(min-height:600px)]:h-[45%] [@media(max-width:767px)_and_(min-height:600px)]:!w-full [@media(max-width:767px)_and_(min-height:600px)]:border-l-0 [@media(max-width:767px)_and_(min-height:600px)]:border-t [@media(max-width:767px)_and_(min-height:600px)]:[&>[role=separator]]:hidden">
           <div className="min-h-0 flex-1 overflow-y-auto">
             {request ? (
               <TracePanel request={request} patches={document.patches} trace={trace} error={untraced} onSelect={show} onTrace={follow} onClose={() => follow(null)} />

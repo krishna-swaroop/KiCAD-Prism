@@ -2,21 +2,22 @@
 //! bend. Only what a net's name or a path shaped in CAD says is checked.
 
 use super::out::{BundleOut, HarnessOut, Run, RunSource, WireOut};
-use super::runs::{Vec3, minus, size};
+use super::runs::{Vec3, minus, plus, size};
 use super::{Findings, Work};
-use crate::derive::listed;
+use crate::derive::{electrical, listed};
 use crate::names::{Rail, rail};
 use crate::out::{Net, Severity};
 use crate::pose::cross;
-use crate::text::{short, token};
+use crate::text::token;
 use std::collections::{BTreeMap, HashMap};
 
 /// A path drawn to its limit comes out a little tighter between its points.
 const SLACK: f64 = 0.95;
 
-/// The highest voltage a net's names state, either side of ground.
-fn volts(net: &Net) -> Option<f64> {
-    let stated = net.nets.iter().filter_map(|l| match rail(short(&l.net))? {
+/// The highest voltage a net's names state, on boards and on devices' pins, either side of ground.
+fn volts(work: &Work<'_>, net: &Net) -> Option<f64> {
+    let names = electrical::names(work.cx, net);
+    let stated = names.iter().filter_map(|n| match rail(n.name)? {
         Rail::Volts(v) => Some(v.abs()),
         Rail::Ground => None,
     });
@@ -32,7 +33,7 @@ pub(super) fn voltages(
 ) {
     let stated: HashMap<&str, f64> = nets
         .values()
-        .filter_map(|n| Some((n.id.as_str(), volts(n)?)))
+        .filter_map(|n| Some((n.id.as_str(), volts(work, n)?)))
         .collect();
     let mut over: BTreeMap<&str, (f64, f64, Vec<&WireOut>)> = BTreeMap::new();
     for wire in wires {
@@ -77,15 +78,32 @@ fn radius(a: Vec3, b: Vec3, c: Vec3) -> f64 {
     size(ab) * size(bc) * size(ca) / (2.0 * twice_area)
 }
 
-/// The tightest bend of a path, mm, measured over pieces at least `reach` long either side, so that
-/// the rounding of points close together is no bend.
+/// Where a path is `reach` mm on from its first point, going along it; None when it ends sooner.
+fn along<'a>(path: impl Iterator<Item = &'a Vec3>, reach: f64) -> Option<Vec3> {
+    let mut path = path.copied();
+    let mut at = path.next()?;
+    let mut left = reach;
+    for next in path {
+        let leg = minus(next, at);
+        let long = size(leg);
+        if long >= left && long > 0.0 {
+            return Some(plus(at, leg, left / long));
+        }
+        left -= long;
+        at = next;
+    }
+    None
+}
+
+/// The tightest bend of a path, mm, measured over `reach` mm of it either side of each point.
+/// A path is stored with only the points it needs, so the next one can be far down a straight; and
+/// over a shorter way the rounding of its points would be a bend.
 fn tightest(path: &[Vec3], reach: f64) -> f64 {
-    let apart = |p: &Vec3, q: &Vec3| size(minus(*p, *q)) >= reach;
     let inner = 1..path.len().saturating_sub(1);
     let bends = inner.filter_map(|i| {
-        let before = path[..i].iter().rev().find(|p| apart(p, &path[i]))?;
-        let after = path[i + 1..].iter().find(|p| apart(p, &path[i]))?;
-        Some(radius(*before, path[i], *after))
+        let before = along(path[..=i].iter().rev(), reach)?;
+        let after = along(path[i..].iter(), reach)?;
+        Some(radius(before, path[i], after))
     });
     bends.fold(f64::INFINITY, f64::min)
 }
@@ -133,11 +151,29 @@ mod tests {
 
     #[test]
     fn a_turn_measures_its_radius_however_close_its_points() {
-        for step in [0.5, 2.0, 8.0] {
+        for step in [0.5, 2.0, 3.5] {
             let found = tightest(&turn(30.0, step), 10.0);
             assert!((found - 30.0).abs() < 1.5, "{step}: {found}");
         }
         assert!(tightest(&turn(10.0, 1.0), 15.0) < 15.0);
+    }
+
+    #[test]
+    fn a_bend_shows_between_straights_that_are_stored_as_their_ends_only() {
+        for (r, least) in [(5.0, 24.0), (10.0, 24.0), (15.0, 24.0), (20.0, 44.0)] {
+            let stored: Vec<Vec3> = [[-200.0, 0.0, 0.0]]
+                .into_iter()
+                .chain(turn(r, 2.0).into_iter().skip(20))
+                .filter(|p| p[1] <= r)
+                .chain([[r, r + 200.0, 0.0]])
+                .collect();
+            let found = tightest(&stored, least / 2.0);
+            assert!(found < least * SLACK, "{r} under {least}: {found}");
+        }
+        let corner = [[0.0; 3], [200.0, 0.0, 0.0], [200.0, 200.0, 0.0]];
+        assert!(tightest(&corner, 12.0) < 12.0);
+        // As wide as it may be, and stored with few points, it is none.
+        assert!(tightest(&turn(40.0, 4.0), 20.0) >= 40.0 * SLACK);
     }
 
     #[test]

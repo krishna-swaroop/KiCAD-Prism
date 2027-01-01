@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { Op, SystemDocument, SystemView, ViewEnd, ViewHarness } from "../api";
 import { AddMenu, Fact, Row, Section } from "../rail-parts";
 import { ChoiceField, FittingRows, Offered, PartField, PartList, Removable, fittingChoices, useAdded } from "./fields";
-import { PinFinish } from "./finish";
+import { PinFinish, finishOps } from "./finish";
 import { FINISHES, finishAt, gripOf, pinText, setItems } from "./model";
 
 const SEATS = { catalog: "From the catalog", marked: "Marked", body: "From its footprint", pads: "From its pads" };
@@ -55,8 +55,7 @@ export function EndParts({ document, view, harness, end, title = "Parts", saver 
         {cavities && shapes && end.at ? <Fact label="Shape">{shapes.get(end.id) ?? "Approximate"}</Fact> : null}
         {end.kind === "connector" ? (
           <ChoiceField label="Finish" value={end.finish ?? "housing"} choices={{ housing: "Housing", ...FINISHES }} disabled={!canEdit}
-            // The parts of one finish are none of another's.
-            onSave={(finish) => set({ finish: finish === "housing" ? null : finish, part: null, contacts: null, seals: null, plug: null, cavities: null })} />
+            onSave={(finish) => onApply(finishOps(harness, end, finish === "housing" ? null : finish))} />
         ) : null}
         {/* Pins finished unlike the rest. */}
         {Object.entries(end.cavities ?? {}).filter(([, c]) => c.finish && c.finish !== end.finish).map(([number]) => <PinFinish key={number} label={`Pin ${pinText(number)}`} harness={harness} end={end} number={number} canEdit={canEdit} onApply={onApply} />)}

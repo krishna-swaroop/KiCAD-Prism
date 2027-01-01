@@ -45,9 +45,9 @@ struct Parts<'a> {
 }
 
 /// One occurrence's name for a system net.
-struct Named<'a> {
+pub(super) struct Named<'a> {
     occ: &'a str,
-    name: &'a str,
+    pub(super) name: &'a str,
 }
 
 fn net_of(pin: &ComponentPin) -> Option<&str> {
@@ -156,7 +156,7 @@ fn called(pin: &crate::connector::Pin) -> Option<&str> {
 }
 
 /// What each occurrence calls the net, once per name, leaving out the names KiCad makes up.
-fn names<'a>(cx: &Context<'a>, net: &'a Net) -> Vec<Named<'a>> {
+pub(super) fn names<'a>(cx: &Context<'a>, net: &'a Net) -> Vec<Named<'a>> {
     let nets = net.nets.iter().map(|l| (l.occ.as_str(), short(&l.net)));
     let pins = net.pins.iter().filter_map(|key| {
         let (occ, rest) = key.split_once('/')?;

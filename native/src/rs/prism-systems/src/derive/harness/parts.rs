@@ -203,6 +203,7 @@ pub(super) fn end_out(
         proposed_parts: offer.parts,
         proposed_contacts: offer.contacts,
         proposed_backshell: offer.backshell,
+        fitted: Vec::new(),
         wire_lengths: Lengths::default(),
         item: end.clone(),
     }

@@ -3249,9 +3249,16 @@ async function boot(token, performanceTimings = {}, onPerformanceEvent = null) {
       return renderer;
     })
     : null;
-  if (!(await indexBoardScene(board, token, performanceTimings))) {
-    if (early) void early.then((renderer) => renderer?.dispose?.()).catch(() => {});
-    return;
+  const letGo = () => { if (early) void early.then((renderer) => renderer?.dispose?.()).catch(() => {}); };
+  try {
+    if (!(await indexBoardScene(board, token, performanceTimings))) {
+      letGo();
+      return;
+    }
+  } catch (error) {
+    // The board could not be read, so nothing else will free the device.
+    letGo();
+    throw error;
   }
 
   let started = performance.now();

@@ -29,7 +29,7 @@ use super::mates::{intent, name_pairs};
 use super::nets::{Union, net_nodes};
 use super::{Context, is_reserved, node};
 use crate::connector::{Connector, Pin};
-use crate::harness::{EndKind, Harness, HarnessEnd, Land, Wire, WireEnd, designator};
+use crate::harness::{EndKind, Fitting, Harness, HarnessEnd, Land, Wire, WireEnd, designator};
 use crate::out::Net;
 use crate::patch::Patch;
 use crate::sources::HarnessFacts;
@@ -149,7 +149,12 @@ impl<'a> Work<'a> {
     /// Its conductor: typed, else what its part is made in, else the harness's.
     pub fn size(&self, wire: &Wire) -> Option<Size> {
         let defaults = &self.harness.defaults;
-        Size::typed(wire.awg, wire.mm2)
+        let typed = Size::typed(wire.awg, wire.mm2);
+        if wire.is_shield() {
+            // A braid is no wire of the harness's size.
+            return typed;
+        }
+        typed
             .or_else(|| size::only(self.cx.catalog.facts(self.cut_from(wire)?)))
             .or_else(|| self.core_size(wire))
             .or_else(|| Size::typed(defaults.awg, defaults.mm2))
@@ -247,10 +252,13 @@ fn shared<'a>(cx: &Context<'a>) -> Shared<'a> {
             let Some((occ, conn)) = end.place() else {
                 continue;
             };
-            if end.part.is_some() && with_part.insert((occ, conn)) {
-                found.owner.insert((occ, conn), &harness.id);
+            // One that finishes without a housing brings none.
+            if end.finish.is_none() {
+                if end.part.is_some() && with_part.insert((occ, conn)) {
+                    found.owner.insert((occ, conn), &harness.id);
+                }
+                found.owner.entry((occ, conn)).or_insert(&harness.id);
             }
-            found.owner.entry((occ, conn)).or_insert(&harness.id);
             for wire_end in harness.wires.iter().flat_map(Wire::ends) {
                 if let (true, Some(cavity)) = (wire_end.at == end.id, &wire_end.cavity) {
                     let users = found.cavities.entry((occ, conn, cavity)).or_default();
@@ -313,6 +321,7 @@ fn one(
         .iter()
         .map(|end| {
             let mut out = parts::end_out(work, end, assembly[end.id.as_str()], shared);
+            out.fitted = fitted(work, &out);
             out.wire_lengths = lengths::of_end(work, &out);
             out
         })
@@ -392,6 +401,17 @@ fn one(
         bom,
         continuity,
     }
+}
+
+/// What is fitted to an end: its own, or what the harness that brings their housing has on it.
+fn fitted(work: &Work<'_>, end: &EndOut) -> Vec<Fitting> {
+    let brought = end.housing_in.as_deref().and_then(|id| {
+        let harness = work.cx.document.harnesses.iter().find(|h| h.id == id)?;
+        let place = end.item.place();
+        let at = |e: &&HarnessEnd| e.place() == place && e.finish.is_none();
+        harness.ends.iter().find(at)
+    });
+    brought.unwrap_or(&end.item).accessories.clone()
 }
 
 /// The ends and nodes something is on.

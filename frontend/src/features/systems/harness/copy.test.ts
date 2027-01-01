@@ -47,7 +47,24 @@ it("makes the harness again on other connectors, with a link of its own", () => 
 it("takes a link that is on the sheet and free", () => {
   const sheet = preview(BASE, [{ op: "add-subport", id: "sp2", occ: "c", conn: "J1", name: "Fan", pins: ["1", "2"] }, { op: "connect", id: "l2", kind: "link", a: end("c", "sp2"), b: end("d") }]);
   const out = copy([["c1", "c/J1"], ["c2", "d/J1"]], sheet);
-  expect("ops" in out && out.ops.map((o) => o.op)).toEqual(["add-harness", "set-layout"]);
+  // It had no mapping yet, so it takes the source's.
+  expect("ops" in out && out.ops.map((o) => o.op)).toEqual(["set-mapping", "add-harness", "set-layout"]);
+});
+
+it("takes a free link only when it joins the same pins, whichever way it is drawn", () => {
+  const taken = (pins: string[], link: object) => {
+    const sheet = preview(BASE, [{ op: "add-subport", id: "sp2", occ: "c", conn: "J1", name: "Fan", pins }, { op: "connect", id: "l2", kind: "link", ...link } as Op]);
+    const out = copy([["c1", "c/J1"], ["c2", "d/J1"]], sheet);
+    if ("error" in out) throw new Error(out.error);
+    return [(out.ops.find((o) => o.op === "add-harness") as unknown as { links: string[] }).links[0], out.ops.map((o) => o.op)] as const;
+  };
+  const map = (pinMap: Record<string, string>) => ({ kind: "pin-map", pinMap });
+  const along = { a: end("c", "sp2"), b: end("d") };
+  const back = { a: end("d"), b: end("c", "sp2") };
+  expect(taken(["2", "1"], { ...along, mapping: map({ 2: "1", 1: "2" }) })).toEqual(["l2", ["add-harness", "set-layout"]]);
+  expect(taken(["1", "2"], { ...back, mapping: map({ 2: "1", 1: "2" }) })[0]).toBe("l2");
+  expect(taken(["3", "4"], along)[0]).not.toBe("l2");
+  expect(taken(["1", "2"], { ...along, mapping: map({ 1: "1", 2: "2" }) })[0]).not.toBe("l2");
 });
 
 it("leaves out wires whose pin is not there or is kept unconnected, and says which", () => {

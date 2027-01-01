@@ -1,5 +1,5 @@
 /** A harness made again on other connectors: its wires, parts, lengths and layout, under a harness of its own. */
-import { nextId, spelt, usedIds, type ConnectionEnd, type DocumentConnection, type DocumentHarness, type Op, type SystemDocument, type ViewOccurrence, type WireEnd } from "../api";
+import { nextId, spelt, usedIds, type ConnectionEnd, type DocumentConnection, type DocumentHarness, type Mapping, type Op, type SystemDocument, type ViewOccurrence, type WireEnd } from "../api";
 import { designator, pinText, unconnected } from "./model";
 import { isCarried, linkOf } from "./stretches";
 
@@ -27,6 +27,10 @@ export function otherNets(occurrences: readonly ViewOccurrence[], harness: Docum
   });
 }
 
+/** The same mapping for a link drawn the other way. */
+const turned = (m: Mapping): Mapping => (m.kind === "pin-map" ? { kind: "pin-map", pinMap: Object.fromEntries(Object.entries(m.pinMap).map(([p, q]) => [q, p])) } : m);
+const pairsOf = (m: Mapping | undefined) => (m?.kind === "pin-map" ? Object.entries(m.pinMap).map((pair) => pair.join("=")).sort().join() : m?.kind ?? "");
+
 /** The ops that copy `harness` with each of its connectors, by end, on the one `to` names, and the wires that have no pin there. */
 export function copyOps(document: SystemDocument, occurrences: readonly ViewOccurrence[], harness: DocumentHarness, name: string, to: ReadonlyMap<string, string>): { id: string; ops: Op[]; left: string[] } | { error: string } {
   const used = usedIds(document);
@@ -47,13 +51,22 @@ export function copyOps(document: SystemDocument, occurrences: readonly ViewOccu
     }
     return { ...there, subport: subports.get(made)! };
   };
-  const joins = (c: DocumentConnection, a: ConnectionEnd, b: ConnectionEnd) => [keyOf(c.a), keyOf(c.b)].sort().join() === [keyOf(a), keyOf(b)].sort().join();
+  const pinsIn = (e: ConnectionEnd) => (e.subport ? [...document.subports!.find((p) => p.id === e.subport)!.pins].sort().join() : "");
+  /** Whether a link from `a` to `b`, drawn either way, joins the same pins as `like` does. One without a mapping can take its. */
+  const matches = (c: DocumentConnection, like: DocumentConnection, a: ConnectionEnd, b: ConnectionEnd) => (
+    [[c.a, c.b, c.mapping], [c.b, c.a, c.mapping && turned(c.mapping)]] as const).some(([x, y, mapping]) => (
+    keyOf(x) === keyOf(a) && keyOf(y) === keyOf(b) && pinsIn(x) === pinsIn(like.a) && pinsIn(y) === pinsIn(like.b) && (!mapping || pairsOf(mapping) === pairsOf(like.mapping))));
   const links: string[] = [];
   for (const { link } of harness.links) {
     const like = linkOf(document, link)!;
     const [a, b] = [endFrom(places.get(keyOf(like.a))!), endFrom(places.get(keyOf(like.b))!)];
-    const known = document.connections!.find((c) => c.kind === "link" && !c.through?.length && !isCarried(document, c.id) && !taken.has(c.id) && joins(c, a, b) && !c.a.subport === !like.a.subport && !c.b.subport === !like.b.subport);
-    if (known) { taken.add(known.id); links.push(known.id); continue; }
+    const known = document.connections!.find((c) => c.kind === "link" && !c.through?.length && !isCarried(document, c.id) && !taken.has(c.id) && matches(c, like, a, b));
+    if (known) {
+      taken.add(known.id); links.push(known.id);
+      // Nobody has said yet which pins it joins.
+      if (!known.mapping && like.mapping) ops.push({ op: "set-mapping", id: known.id, mapping: keyOf(known.a) === keyOf(a) ? like.mapping : turned(like.mapping) });
+      continue;
+    }
     const [from, onto] = [moved(like.a), moved(like.b)];
     const same = (p: ConnectionEnd, q: ConnectionEnd) => keyOf(p) === keyOf(q) && (p.subport ?? null) === (q.subport ?? null);
     const other = document.connections!.find((c) => (same(c.a, from) && same(c.b, onto)) || (same(c.a, onto) && same(c.b, from)));

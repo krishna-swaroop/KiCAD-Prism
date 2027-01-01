@@ -134,17 +134,23 @@ pub struct Range {
 
 impl Range {
     pub fn of(facts: Option<&HarnessFacts>) -> Option<Self> {
-        let given = ends(facts?).into_iter().flatten().flatten();
-        given.map(Size::as_awg).fold(None, |range, awg| {
-            let Self { thick, thin } = range.unwrap_or(Self {
-                thick: awg,
-                thin: awg,
-            });
-            Some(Self {
-                thick: thick.min(awg),
-                thin: thin.max(awg),
-            })
-        })
+        let [[x, y], [least, most]] = ends(facts?).map(|unit| unit.map(|s| s.map(Size::as_awg)));
+        // One gauge alone is the only one; an area alone is the limit it is called.
+        let gauges = x.or(y).map(|one| {
+            let (x, y) = (x.unwrap_or(one), y.unwrap_or(one));
+            (x.min(y), x.max(y))
+        });
+        let areas = (least.is_some() || most.is_some()).then(|| {
+            (
+                most.unwrap_or(f64::NEG_INFINITY),
+                least.unwrap_or(f64::INFINITY),
+            )
+        });
+        let (thick, thin) = match (gauges, areas) {
+            (Some(g), Some(a)) => (g.0.min(a.0), g.1.max(a.1)),
+            (one, other) => one.or(other)?,
+        };
+        Some(Self { thick, thin })
     }
 
     pub fn too_thick(self, size: Size) -> bool {
@@ -197,6 +203,19 @@ mod tests {
             Size::together([Some(Size::Mm2(0.5)), None].into_iter()),
             None
         );
+    }
+
+    #[test]
+    fn an_area_alone_is_a_limit_and_open_on_the_other_side() {
+        let part = |fields: serde_json::Value| -> HarnessFacts {
+            serde_json::from_value(fields).expect("the facts read")
+        };
+        let most = part(serde_json::json!({ "role": "contact", "areaMaxMm2": 0.5 }));
+        let sizes = [0.1, 0.5, 0.75].map(|a| takes(Some(&most), Size::Mm2(a)));
+        assert_eq!(sizes, [Some(true), Some(true), Some(false)]);
+        let least = part(serde_json::json!({ "role": "contact", "areaMinMm2": 0.5 }));
+        let sizes = [0.1, 0.5, 6.0].map(|a| takes(Some(&least), Size::Mm2(a)));
+        assert_eq!(sizes, [Some(false), Some(true), Some(true)]);
     }
 
     #[test]

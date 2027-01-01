@@ -1343,6 +1343,160 @@ fn a_cut_adds_what_each_end_takes_and_the_nearest_length_typed_wins() {
     assert_eq!(wire(&moved).cut_mm, Some(382.5));
 }
 
+/// `h1` on C with the housing or finish of `first`, and `h3` beside it on the same connector.
+fn sharing(first: &Value, second: &Value) -> Value {
+    let end = |fields: &Value| {
+        let mut end = json!({ "id": "c1", "kind": "connector", "occ": "a", "conn": "JA" });
+        for (key, value) in fields.as_object().expect("fields") {
+            end[key] = value.clone();
+        }
+        end
+    };
+    let mut doc = wired();
+    let mut own = doc["harnesses"][0].clone();
+    for (key, value) in end(first).as_object().expect("fields") {
+        own["ends"][0][key] = value.clone();
+    }
+    own["wires"] = json!([own["wires"][0]]);
+    let mut other = own.clone();
+    other["id"] = json!("h3");
+    other["name"] = json!("Beside");
+    other["ends"][0] = end(second);
+    let wire = &mut other["wires"][0];
+    (wire["a"]["cavity"], wire["b"]["cavity"]) = (json!("2"), json!("2"));
+    other["bundles"] = json!([{ "id": "b1", "a": "c1", "b": "c2", "lengthMm": 50.0 }]);
+    doc["harnesses"] = json!([own, other]);
+    doc["harnessNumbers"]["h3"] = json!({ "b": 1, "c": 2, "w": 9 });
+    doc
+}
+
+#[test]
+fn a_wire_goes_through_the_backshell_another_harness_brings() {
+    let shell = json!([{ "kind": "backshell", "part": "SHELL" }]);
+    let doc = sharing(&json!({ "part": "HSG", "accessories": shell }), &json!({}));
+    let beside = &view(&doc).harnesses[1];
+    assert_eq!(beside.ends[0].housing_in.as_deref(), Some("h1"));
+    assert_eq!(beside.wires[0].cut_mm, Some(62.0));
+}
+
+#[test]
+fn a_finish_brings_no_housing_for_others_and_lists_its_own_parts() {
+    let kinds = |doc: &Value| -> Vec<String> {
+        let bom = view(doc).harnesses[1].bom.clone();
+        let own = bom
+            .into_iter()
+            .filter(|l| l.items.contains(&"C1".to_owned()));
+        own.map(|l| l.kind).collect()
+    };
+    let housed = sharing(&json!({ "finish": "ring" }), &json!({}));
+    assert_eq!(view(&housed).harnesses[1].ends[0].housing_in, None);
+    assert!(kinds(&housed).contains(&"housing".to_owned()));
+    let shell = json!([{ "kind": "backshell", "part": "SHELL" }]);
+    let both = sharing(
+        &json!({ "finish": "ring" }),
+        &json!({ "finish": "ferrule", "accessories": shell }),
+    );
+    assert!(kinds(&both).contains(&"backshell".to_owned()));
+    let mixed = sharing(
+        &json!({ "part": "HSG" }),
+        &json!({ "finish": "ferrule", "accessories": shell }),
+    );
+    assert!(kinds(&mixed).contains(&"backshell".to_owned()));
+    assert!(!kinds(&mixed).contains(&"housing".to_owned()));
+}
+
+#[test]
+fn a_pin_with_a_finish_of_its_own_is_offered_no_contact_of_the_connector() {
+    let doc = done(
+        &wired(),
+        &json!([
+            { "op": "set-harness", "id": "h1", "defaults": { "awg": 22 } },
+            set("ends", &json!(["c1"]), &json!({ "part": "HSG", "contacts": ["THICK"],
+                "cavities": { "1": { "finish": "ferrule", "contact": "THIN" } } }))
+        ]),
+    );
+    let found = view(&doc).findings;
+    let own = found.iter().find(|f| f.code == "harness.contact-gauge");
+    let own = own.expect("THIN takes no 22 AWG");
+    assert!(
+        own.message.contains("no terminal chosen for pin 1"),
+        "{}",
+        own.message
+    );
+    assert!(own.action.is_none());
+}
+
+#[test]
+fn a_shield_has_no_size_nobody_gave_it_and_a_resistor_no_insertion_depth() {
+    let doc = done(
+        &base(),
+        &json!([
+            { "op": "set-harness", "id": "h1", "defaults": { "awg": 28 } },
+            add("ends", &json!([{ "kind": "terminal", "part": "THICK" }])),
+            add("cables", &json!([{ "kind": "cable", "shielded": true }])),
+            add("nodes", &json!([{ "id": "r1", "kind": "resistor", "part": "SLEEVE" }])),
+            add("bundles", &json!([{ "a": "c1", "b": "r1", "lengthMm": 10 }])),
+            add("wires", &json!([
+                { "a": { "at": "c1", "land": "backshell" }, "b": { "at": "t1" }, "cable": "cb1", "core": "S" },
+                { "a": cav("c1", "1"), "b": cav("r1", "1") }]))
+        ]),
+    );
+    assert!(said(&doc, "harness.terminal-gauge").is_empty());
+    assert!(
+        view(&doc).harnesses[0].wires[1]
+            .lengths
+            .b
+            .insertion
+            .is_none()
+    );
+}
+
+#[test]
+fn a_typed_length_shows_what_it_replaced_and_one_note_covers_every_spelling() {
+    let doc = done(
+        &wired(),
+        &json!([
+            { "op": "set-harness", "id": "h1", "defaults": { "awg": 24 } },
+            add("bundles", &json!([{ "a": "c1", "b": "c2", "lengthMm": 100 }])),
+            set("ends", &json!(["c1"]), &json!({ "contacts": ["PIN"], "lengths": { "insertionMm": 9 },
+                "accessories": [{ "kind": "backshell", "part": "hsg" }] })),
+            set("ends", &json!(["c2"]), &json!({ "accessories": [{ "kind": "backshell", "part": "HSG" }] })),
+            set("wires", &json!(["w1"]), &json!({ "a": { "at": "c1", "cavity": "1", "lengths": { "insertionMm": 7 } } }))
+        ]),
+    );
+    let harness = &view(&doc).harnesses[0];
+    let term = |w: usize| {
+        harness.wires[w]
+            .lengths
+            .a
+            .insertion
+            .clone()
+            .expect("a depth")
+    };
+    assert_eq!((term(0).mm, term(0).given), (Some(7.0), Some(9.0)));
+    assert_eq!((term(1).mm, term(1).given), (Some(9.0), Some(4.5)));
+    assert_eq!(said(&doc, "harness.length-unlisted").len(), 1);
+}
+
+#[test]
+fn a_voltage_on_a_devices_pin_counts() {
+    let unit = |id: &str, name: &str| {
+        json!({ "op": "add-occurrence", "id": id, "name": id, "kind": "device",
+                "connectors": [{ "name": "J1", "pinCount": 1, "pins": [{ "number": "1", "name": name }] }] })
+    };
+    let doc = done(
+        &json!(Document::empty()),
+        &json!([unit("psu", "+24V"), unit("load", "IN"),
+            { "op": "connect", "id": "l1", "kind": "link", "a": { "occ": "psu", "conn": "J1" }, "b": { "occ": "load", "conn": "J1" } },
+            { "op": "add-harness", "id": "h1", "name": "Power", "links": ["l1"], "content": {
+                "defaults": { "part": "RATED" }, "wires": [{ "id": "w1", "a": cav("c1", "1"), "b": cav("c2", "1") }] } }]),
+    );
+    assert_eq!(
+        said(&doc, "harness.wire-voltage"),
+        ["W1: RATED is rated for 10 V, the net is at 24 V"]
+    );
+}
+
 #[test]
 fn a_finish_takes_the_place_of_a_housing() {
     let finish = |finish: &str, more: Value| {

@@ -5,7 +5,7 @@
 
 use super::Work;
 use super::out::{Basis, EndOut, Lengths, Term, WireLengths};
-use crate::harness::{EndKind, Finish, HarnessEnd, OwnLengths, Wire, WireEnd};
+use crate::harness::{EndKind, Finish, Fitting, NodeKind, OwnLengths, Wire, WireEnd};
 use crate::sources::HarnessFacts;
 
 type Fact = fn(&HarnessFacts) -> Option<f64>;
@@ -18,14 +18,15 @@ fn of_part(work: &Work<'_>, part: &str, fact: Fact) -> Term {
         mm,
         basis: Some(Basis::Part),
         from: Some(part.to_owned()),
+        given: None,
         missing: mm.is_none().then(|| part.to_owned()),
     }
 }
 
 /// The way through what is fitted to an end. Only a backshell is known to have one.
-fn entry(work: &Work<'_>, end: &HarnessEnd) -> Option<Term> {
+fn entry(work: &Work<'_>, fitted: &[Fitting]) -> Option<Term> {
     let mut found: Option<Term> = None;
-    for fitting in &end.accessories {
+    for fitting in fitted {
         let Some(part) = &fitting.part else { continue };
         let own = of_part(work, part, |f| f.entry_mm);
         if own.mm.is_none() && fitting.kind != "backshell" {
@@ -36,6 +37,7 @@ fn entry(work: &Work<'_>, end: &HarnessEnd) -> Option<Term> {
             Some(had) => Term {
                 mm: had.mm.zip(own.mm).map(|(p, q)| p + q).or(had.mm).or(own.mm),
                 basis: had.basis,
+                given: None,
                 from: had.from.zip(own.from).map(|(p, q)| format!("{p}, {q}")),
                 missing: had.missing.or(own.missing),
             },
@@ -46,22 +48,23 @@ fn entry(work: &Work<'_>, end: &HarnessEnd) -> Option<Term> {
 
 /// The first of the lengths someone typed, else `given`.
 fn chosen(own: &[(Basis, Option<&OwnLengths>)], read: Own, given: Option<Term>) -> Option<Term> {
-    let typed = own
+    let mut typed = own
         .iter()
-        .find_map(|(basis, lengths)| Some((*basis, lengths.and_then(read)?)));
-    typed
-        .map(|(basis, mm)| Term {
-            mm: Some(mm),
-            basis: Some(basis),
-            from: None,
-            missing: None,
-        })
-        .or(given)
+        .filter_map(|(basis, lengths)| Some((*basis, lengths.and_then(read)?)));
+    let Some((basis, mm)) = typed.next() else {
+        return given;
+    };
+    Some(Term {
+        mm: Some(mm),
+        basis: Some(basis),
+        given: typed.next().map(|(_, mm)| mm).or(given.and_then(|t| t.mm)),
+        ..Term::default()
+    })
 }
 
 /// Where a wire finishes, and what takes its conductor there.
 struct Place<'a> {
-    end: Option<&'a HarnessEnd>,
+    fitted: &'a [Fitting],
     /// Whether something takes the conductor, and its part once chosen.
     grip: Option<Option<&'a str>>,
     /// Whether the conductor is bared.
@@ -84,7 +87,7 @@ fn resolve(work: &Work<'_>, own: &[(Basis, Option<&OwnLengths>)], place: &Place<
     Lengths {
         strip: chosen(own, |l| l.strip_mm, strip),
         insertion: chosen(own, |l| l.insertion_mm, of(|f| f.insertion_mm)),
-        entry: chosen(own, |l| l.entry_mm, place.end.and_then(|e| entry(work, e))),
+        entry: chosen(own, |l| l.entry_mm, entry(work, place.fitted)),
         extra: chosen(own, |l| l.extra_mm, Some(extra.unwrap_or_default())),
     }
 }
@@ -106,14 +109,19 @@ fn at(work: &Work<'_>, ends: &[EndOut], on: &WireEnd) -> Lengths {
                 EndKind::Lead => None,
             };
             Place {
-                end: Some(&out.item),
+                fitted: &out.fitted,
                 grip,
                 bared: soldered || out.item.kind == EndKind::Lead,
             }
         }
         None => Place {
-            end: None,
-            grip: work.harness.node(&on.at).map(|n| n.part.as_deref()),
+            fitted: &[],
+            // A resistor or a diode has leads of its own.
+            grip: work
+                .harness
+                .node(&on.at)
+                .filter(|n| n.kind == NodeKind::Splice)
+                .map(|n| n.part.as_deref()),
             bared: true,
         },
     };
@@ -165,7 +173,7 @@ pub(super) fn of_end(work: &Work<'_>, end: &EndOut) -> Lengths {
         _ => None,
     };
     let place = Place {
-        end: Some(item),
+        fitted: &end.fitted,
         grip,
         bared: soldered || item.kind == EndKind::Lead,
     };

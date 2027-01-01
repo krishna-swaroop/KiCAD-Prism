@@ -88,7 +88,7 @@ export function sizeText(awg: number | null | undefined, mm2: number | null | un
 
 /** What `sizeText` writes, read back. A number alone is in mm² where `metric` or when it is not whole, else a gauge. */
 export function readSize(text: string, metric = false): { awg: number | null; mm2: number | null } | null {
-  const [, number, unit] = /^(.*?)\s*(awg|mm(?:²|2|\^2)?)?$/i.exec(text.trim()) ?? [];
+  const [, number, unit] = /^(.*?)\s*(awg|mm(?:²|2|\^2))?$/i.exec(text.trim()) ?? [];
   const value = readNumber(number ?? "");
   if (value === null) return null;
   if (unit ? unit.toLowerCase() === "awg" : !metric && Number.isInteger(value)) return Number.isInteger(value) && value >= -3 && value <= 50 ? { awg: value, mm2: null } : null;

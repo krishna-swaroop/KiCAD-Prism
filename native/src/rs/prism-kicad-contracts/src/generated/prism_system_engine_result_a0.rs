@@ -5046,6 +5046,10 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemLengthBasis {
 ///      "description": "The MPN it is from, or several with commas between; absent unless the catalog's.",
 ///      "type": "string"
 ///    },
+///    "given": {
+///      "description": "What it would be without the length someone typed, mm; absent when nobody typed one, or nothing else gives one.",
+///      "type": "number"
+///    },
 ///    "missing": {
 ///      "description": "The MPN the catalog has no such length for; absent when none.",
 ///      "type": "string"
@@ -5076,6 +5080,9 @@ pub struct SystemLengthTerm {
     ///The MPN it is from, or several with commas between; absent unless the catalog's.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub from: ::std::option::Option<::std::string::String>,
+    ///What it would be without the length someone typed, mm; absent when nobody typed one, or nothing else gives one.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub given: ::std::option::Option<f64>,
     ///The MPN the catalog has no such length for; absent when none.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub missing: ::std::option::Option<::std::string::String>,
