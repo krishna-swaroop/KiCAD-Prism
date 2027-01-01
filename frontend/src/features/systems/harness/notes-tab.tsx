@@ -48,7 +48,7 @@ export function NotesTab({ systemId, harness, canEdit, onApply, onSelect }: {
       </DropdownMenu>
     );
   };
-  const about = (at: string[] | undefined) => (at ?? []).filter((id) => here.has(id)).map((id) => (
+  const about = (at: string[] | undefined) => (at ?? []).flatMap((id) => (!here.has(id) ? [] :
     <Button key={id} size="xs" variant="outline" className="h-5 px-1.5 font-mono" title={here.get(id)!.label} onClick={() => onSelect([id])}>{designator(id)}</Button>
   ));
   return (
@@ -120,13 +120,14 @@ function AboutField({ harness, value, onChange }: { harness: ViewHarness; value:
   const id = useId();
   const [open, setOpen] = useState(false);
   const here = itemsOf(harness);
-  const options = [...here.values()].filter((o) => !value.includes(o.value));
+  const chosen = new Set(value);
+  const options = [...here.values()].filter((o) => !chosen.has(o.value));
   const add = <Button type="button" size="sm" variant="outline" disabled={!options.length} onClick={() => setOpen(true)}>Add <ChevronDown /></Button>;
   return (
     <div className="space-y-1.5" role="group" aria-labelledby={id}>
       <Label id={id} asChild><span className="block">Applies to</span></Label>
       <div className="flex flex-wrap items-center gap-1.5">
-        {value.filter((id) => here.has(id)).map((id) => (
+        {value.flatMap((id) => (!here.has(id) ? [] :
           <span key={id} className="inline-flex h-8 items-center gap-1.5 rounded-md border pl-2.5 text-xs">
             <span className="font-mono">{designator(id)}</span><span className="max-w-40 truncate text-muted-foreground">{here.get(id)!.label}</span>
             <Button type="button" size="icon-xs" variant="ghost" className="mr-1" title={`Remove ${designator(id)}`} aria-label={`Remove ${designator(id)}`} onClick={() => onChange(value.filter((x) => x !== id))}><X /></Button>
