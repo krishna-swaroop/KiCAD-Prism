@@ -124,6 +124,35 @@ a time when nobody works:
 3. Only if that passes, delete the older archives. Keeping the last two is enough
    for most teams.
 
+On Linux, save this as `nightly-backup.sh`, set the two folders, and run it from cron as
+a user who may use Docker:
+
+```bash
+#!/bin/bash
+set -euo pipefail
+prism=/path/to/prism
+backups=/path/to/backup-disk
+archive="$backups/prism-nightly-$(date +%Y%m%d-%H%M%S).tar.gz"
+tool() { python3 "$prism/scripts/prism_backup.py" --root "$prism" "$@" >> "$backups/nightly.log" 2>&1; }
+
+if ! tool create --output "$archive" || ! tool verify "$archive"; then
+  if [ -e "$archive" ]; then mv -- "$archive" "$archive.failed"; fi
+  echo "The Prism backup failed. See $backups/nightly.log, and check that Prism is running." >&2
+  exit 1
+fi
+ls -1t "$backups"/prism-nightly-*.tar.gz | tail -n +3 | while IFS= read -r old; do rm -- "$old"; done
+```
+
+```text
+30 2 * * * /path/to/nightly-backup.sh
+```
+
+It deletes only its own archives, and only after the new one has passed. It prints
+something only when the backup fails, which cron then mails to `MAILTO` if the host can
+send mail. Otherwise look at `nightly.log` now and then. Delete `.failed` files yourself. On Windows,
+run the same commands from Task Scheduler. Docker Desktop starts when someone
+signs in, so after a restart no backup runs, and Prism stays down, until then.
+
 Don't let it overlap an upgrade: while the database is being saved, schema changes
 wait, and Prism can wait behind them.
 
@@ -179,7 +208,10 @@ question.
 `restore` refuses an archive whose schema is newer than the build you restore
 into. On an empty database it cannot compare and warns instead; stop and check
 before you continue. It unpacks into the deployment directory first, so that
-disk needs room for the unpacked archive as well as the data it replaces.
+disk needs room for the unpacked archive as well as the data it replaces. It compares
+every unpacked file with the archive before it replaces anything, and writes a damaged one again. If
+it reports one, check the host's memory and disk: other files written there may be
+damaged too.
 
 `restore` stops before it changes anything if the containers of the same Compose
 project were started from another folder, because it would replace that installation's
@@ -207,7 +239,9 @@ Prism and disk space for about three times the archive.
    `PUBLIC_BASE_URL` and `CORS_ORIGINS_STR` to `http://127.0.0.1:18080`. Single
    sign-on cannot work in the copy. If you have no password in Prism, also set
    `PASSWORD_AUTH_ENABLED=true`, `BOOTSTRAP_ADMIN_USERS_STR` to your address and
-   `BOOTSTRAP_ADMIN_PASSWORD` to a new one-time password.
+   `BOOTSTRAP_ADMIN_PASSWORD` to a new one-time password. If sign-in does not last,
+   set `SESSION_COOKIE_SECURE=false`, because the copy has no HTTPS.
+   `PRISM_WORKER_MEMORY_BUDGET_MIB` below 3328 keeps the workers from starting.
 3. Save this as `trial.yml` beside it, with the images the live installation runs
    (`docker compose images` there lists them):
 

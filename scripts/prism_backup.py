@@ -49,6 +49,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import unicodedata
 from collections.abc import Callable, Iterator
 from datetime import datetime, timezone
 from pathlib import Path
@@ -737,7 +738,7 @@ def dump_database(compose: list[str], root: Path, env: dict[str, str], target: P
         raise BackupError("pg_dump produced an empty file; refusing to call this a backup.")
 
 
-def extract_all(handle: tarfile.TarFile, target: Path) -> None:
+def extract_all(handle: tarfile.TarFile, target: Path, members: list[tarfile.TarInfo] | None = None) -> None:
     """Extract with the member sanitising filter where the runtime has one.
 
     Python 3.14 rejects unfiltered extraction outright. Older runtimes have no
@@ -745,9 +746,97 @@ def extract_all(handle: tarfile.TarFile, target: Path) -> None:
     have, so ask for the safe behaviour and fall back rather than refuse.
     """
     try:
-        handle.extractall(target, filter="data")
+        handle.extractall(target, members, filter="data")
     except TypeError:
-        handle.extractall(target)
+        handle.extractall(target, members)
+
+
+def _same_content(expected: BinaryIO, path: Path) -> bool:
+    try:
+        with path.open("rb") as found:
+            while True:
+                chunk = expected.read(1024 * 1024)
+                if chunk != found.read(len(chunk) or 1):
+                    return False
+                if not chunk:
+                    return True
+    except FileNotFoundError:
+        return False
+
+
+def damaged_files(payload: Path, unpacked: Path) -> list[str]:
+    """The files in ``unpacked`` that are not what ``payload`` holds."""
+    intact: dict[str, bool] = {}
+    links: dict[str, str] = {}
+    with tarfile.open(payload, "r:gz") as handle:
+        progress = Progress()
+        for member in handle:
+            if member.isfile():
+                # A quick archive can hold a file twice; the last one was unpacked last.
+                intact.pop(member.name, None)
+                with handle.extractfile(member) as expected:
+                    intact[member.name] = _same_content(expected, unpacked / member.name)
+                progress.add(1, member.size)
+            elif member.islnk():
+                links[member.name] = member.linkname
+    # Where README and readme are one file, the last one is what is there.
+    last: dict[str, str] = {}
+    for name in intact:
+        last[unicodedata.normalize("NFC", name).casefold()] = name
+    for name, is_intact in intact.items():
+        other = last[unicodedata.normalize("NFC", name).casefold()]
+        if not is_intact and other != name and (unpacked / name).exists() and (unpacked / name).samefile(unpacked / other):
+            intact[name] = True
+            tui.warn(f"{_shown(name)} and {_shown(other)} are one file on this disk; only the second was restored.")
+    for name, target in links.items():
+        if not intact.get(target, True):
+            intact[name] = False
+        elif not (unpacked / target).is_file():
+            intact[name] = False
+        else:
+            with (unpacked / target).open("rb") as expected:
+                intact[name] = _same_content(expected, unpacked / name)
+    return sorted(name for name, is_intact in intact.items() if not is_intact)
+
+
+def _shown(name: str) -> str:
+    """A name that can be printed even when it is not valid UTF-8."""
+    return name.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def unpack_checked(payload: Path, unpacked: Path) -> None:
+    """Unpack ``payload`` and compare every file with it.
+
+    The archive's checksums say nothing about what was written from it, and a host with
+    bad memory does change a bit in one file of many. Such a file is written again.
+    """
+    with tarfile.open(payload, "r:gz") as handle:
+        extract_all(handle, unpacked)
+    damaged = damaged_files(payload, unpacked)
+    for _attempt in range(3):
+        if not damaged:
+            return
+        for name in damaged[:20]:
+            tui.warn(f"{_shown(name)} is not what the archive holds; writing it again.")
+        tui.info("That points at this host's memory or disk. Check both.")
+        try:
+            for name in damaged:
+                with contextlib.suppress(FileNotFoundError):
+                    os.chmod(unpacked / name, stat.S_IREAD | stat.S_IWRITE)  # Windows keeps read-only files
+                    (unpacked / name).unlink()
+            again = set(damaged)
+            with tarfile.open(payload, "r:gz") as handle:
+                extract_all(handle, unpacked, [member for member in handle if member.name in again])
+        except OSError as error:
+            raise BackupError(
+                f"Could not write a damaged file again: {error}. Nothing was replaced, but the application is stopped."
+            ) from error
+        damaged = damaged_files(payload, unpacked)
+    if damaged:
+        raise BackupError(
+            f"{len(damaged)} file(s) from {payload.name} keep coming out damaged, so nothing was replaced. "
+            "The application is stopped. Check this host's memory and disk."
+        )
 
 
 def archive_directory(source: Path, target: Path) -> None:
@@ -889,8 +978,7 @@ def add_missing_files(stores: Path, projects: Path, staging: Path) -> list[str]:
     the ones whose size is not the archive's, for the operator to look at."""
     unpacked = staging / "stores"
     unpacked.mkdir()
-    with tarfile.open(stores, "r:gz") as handle:
-        extract_all(handle, unpacked)
+    unpack_checked(stores, unpacked)
     # Not copytree: it would also give the live directories the unpacked ones' modes.
     differing = []
     for folder, _folders, names in os.walk(unpacked):
@@ -1115,6 +1203,25 @@ def staging_directory(near: Path, purpose: str) -> tempfile.TemporaryDirectory:
     return tempfile.TemporaryDirectory(dir=near, prefix=f".prism-{purpose}-")
 
 
+def remove_tree(folder: Path, *, ignore_errors: bool = False) -> None:
+    """Delete a folder. Windows refuses to delete read-only files, such as Git's objects."""
+
+    def again(function: Callable, path: str, _error: object) -> None:
+        try:
+            os.chmod(path, stat.S_IWRITE)
+            function(path)
+        except OSError:
+            if not ignore_errors:
+                raise
+
+    if os.name != "nt":
+        shutil.rmtree(folder, ignore_errors=ignore_errors)
+    elif sys.version_info >= (3, 12):
+        shutil.rmtree(folder, onexc=again)
+    else:
+        shutil.rmtree(folder, onerror=again)
+
+
 def previous_directory(destination: Path) -> Path:
     """Where ``swap_directory`` moves the live copy aside."""
     return destination.parent / f".{destination.name}.previous"
@@ -1185,7 +1292,7 @@ def swap_directory(incoming: Path, destination: Path) -> None:
     """
     previous = previous_directory(destination)
     if previous.exists():
-        shutil.rmtree(previous)
+        remove_tree(previous)
     if destination.is_dir():
         destination.replace(previous)
     try:
@@ -1195,7 +1302,7 @@ def swap_directory(incoming: Path, destination: Path) -> None:
             previous.replace(destination)
         raise
     if previous.exists():
-        shutil.rmtree(previous, ignore_errors=True)
+        remove_tree(previous, ignore_errors=True)
 
 
 # ---------------------------------------------------------------------------
@@ -1628,6 +1735,9 @@ def restore(args: argparse.Namespace) -> int:
         tui.hint(note)
     tui.write()
 
+    # Before PostgreSQL starts, which creates the volume.
+    volume = "" if containers else database_volume(config, root)
+
     # Start PostgreSQL and wait until its healthcheck reports ready before
     # reading the ledgers. Asking a stopped or still-booting server and then
     # treating the silence as agreement disabled this check in the one case
@@ -1659,7 +1769,6 @@ def restore(args: argparse.Namespace) -> int:
     else:
         tui.warn("This replaces the database and the storage listed above in place.")
         tui.info("Everything currently in this deployment is discarded.")
-    volume = "" if containers else database_volume(config, root)
     if volume:
         tui.warn(f"There is a database already, in the volume {volume}, but no container that says whose.")
         tui.info("Go on only if it belongs to this installation and not to one in another folder.")
@@ -1727,10 +1836,10 @@ def restore(args: argparse.Namespace) -> int:
             destination = root / relative
             unpacked = destination.parent / f".{destination.name}.incoming"
             if unpacked.exists():
-                shutil.rmtree(unpacked)
+                remove_tree(unpacked)
             unpacked.mkdir(parents=True, exist_ok=True)
-            with tarfile.open(payload, "r:gz") as handle:
-                extract_all(handle, unpacked)
+            tui.note(f"Unpacking and checking {name}")
+            unpack_checked(payload, unpacked)
             if name == "projects":
                 try:
                     keep_live_stores(unpacked, destination)
@@ -1760,7 +1869,7 @@ def restore(args: argparse.Namespace) -> int:
             )
         if result.returncode != 0:
             for _, unpacked, _ in incoming:
-                shutil.rmtree(unpacked, ignore_errors=True)
+                remove_tree(unpacked, ignore_errors=True)
             tui.fail("pg_restore reported errors.", "Inspect the output above before starting.")
             tui.write()
             tui.info("The restore ran as one transaction and was rolled back, so the")
@@ -1793,7 +1902,7 @@ def restore(args: argparse.Namespace) -> int:
             tui.info("then start the application.")
             return 1
         for destination, _unpacked, _relative in incoming:
-            shutil.rmtree(kept_directory(destination), ignore_errors=True)
+            remove_tree(kept_directory(destination), ignore_errors=True)
 
         # Stage 3: Caddy's certificates and the deployment configuration.
         # Both are rebuildable by hand, so a failure here is reported with the

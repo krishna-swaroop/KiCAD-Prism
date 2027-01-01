@@ -24,15 +24,33 @@ that rule; then a rollback needs the backup.
 Prism brings its database schema up to date at startup, under a lock, before it
 accepts requests. There is no separate migration command.
 
-## How long Prism is unavailable
+## Upgrade with little downtime
 
-Building or downloading the new images does not interrupt anyone, and neither does
-a quick backup. Prism is unavailable while you:
+Only two things stop Prism. Everything else, including building or downloading the
+new images, happens while people work.
 
-| Step | How long |
+| Step | Prism is stopped for |
 | --- | --- |
-| Take a full backup, if you need one | As long as dumping the database and looking for changed files takes. Copying and compressing happen while Prism runs. |
-| Start the new release | Usually well under a minute, longer when the release has large schema changes to apply. |
+| Full backup | As long as dumping the database and looking for changed files takes. |
+| Quick backup | Not at all. |
+| Switch to the new release | Usually well under a minute, longer when the release has large schema changes to apply. |
+
+As an example, one installation on Windows with Docker Desktop has 133,000 files (23 GB)
+to back up. A full backup took 21 minutes and stopped Prism for 42 seconds, a
+quick one took 11 minutes, and the switch took 12 seconds.
+
+So the least disruptive routine is:
+
+1. Take and verify a full backup
+   [every night](/KiCAD-Prism/admin/operations/#back-up-every-night). Its short pause
+   then falls when nobody works.
+2. Before an upgrade, take a quick backup.
+3. Build or pull the new images.
+4. Switch.
+
+The steps below follow this order. Backup tools up to v5.4.0-alpha stop Prism for the
+whole full backup. The tool runs on its own, so take the new one
+[as shown below](#2-back-up) even while you run an older Prism.
 
 Prism shows no notice while it is stopped; the browser gets an error page. Tell
 your users first. A job that the restart interrupts is queued again.
