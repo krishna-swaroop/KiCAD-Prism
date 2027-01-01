@@ -630,8 +630,8 @@ def inspect_containers(compose: list[str], root: Path) -> list[dict]:
     return data if isinstance(data, list) else []
 
 
-def other_installation(inspected: list[dict], root: Path) -> str:
-    """The folder this Compose project was started from, if that is another one that still exists.
+def other_installation(inspected: list[dict], here: Path) -> str:
+    """The folder this Compose project was started from, if that is not ``here`` and still exists.
 
     The project name decides which containers and database volume a command means. A
     copied ``.env`` can carry the live installation's name into a trial copy.
@@ -639,8 +639,22 @@ def other_installation(inspected: list[dict], root: Path) -> str:
     for item in inspected:
         labels = ((item.get("Config") or {}).get("Labels") or {}) if isinstance(item, dict) else {}
         folder = str(labels.get("com.docker.compose.project.working_dir") or "")
-        if folder and Path(folder).is_dir() and not Path(folder).samefile(root):
+        try:
+            if folder and Path(folder).is_dir() and not Path(folder).samefile(here):
+                return folder
+        except OSError:  # not ours to look into, so not ours
             return folder
+    return ""
+
+
+def database_volume(config: dict, root: Path) -> str:
+    """The name of the volume PostgreSQL keeps its data in, if that volume exists already."""
+    for volume in (_service_mounts(config, "postgres") or {}).values():
+        declared = (config.get("volumes") or {}).get(str(volume.get("source") or "")) or {}
+        name = str(declared.get("name") or "")
+        if volume.get("type") == "volume" and name:
+            if run(["docker", "volume", "inspect", name], root, capture=True).returncode == 0:
+                return name
     return ""
 
 
@@ -1559,8 +1573,10 @@ def restore(args: argparse.Namespace) -> int:
     # an unsupported layout stops the restore while nothing has changed.
     config = compose_config(compose, root)
     payloads = resolve_payloads(compose, root, config)
-    other = other_installation(inspect_containers(compose, root), root)
-    if other and not getattr(args, "moved", False):
+    containers = inspect_containers(compose, root)
+    # Compose records the folder of the first Compose file.
+    other = "" if getattr(args, "moved", False) else other_installation(containers, (root / files[0]).parent)
+    if other:
         raise BackupError(
             f"The Compose project `{config.get('name', '')}` is the installation in {other}. Restoring here would "
             "replace its database. Nothing was changed. For a separate copy, give this one a project name of its own "
@@ -1595,6 +1611,7 @@ def restore(args: argparse.Namespace) -> int:
 
     tui.banner("Restore backup", archive.name)
     tui.info(f"Into        {root}")
+    tui.info(f"Project     {config.get('name', 'unknown')}")
     tui.info(f"Taken       {manifest.get('created_at', 'unknown')}")
     if quick:
         payloads, skipped = [], [note for note in skipped if note.startswith("configuration")]
@@ -1642,6 +1659,10 @@ def restore(args: argparse.Namespace) -> int:
     else:
         tui.warn("This replaces the database and the storage listed above in place.")
         tui.info("Everything currently in this deployment is discarded.")
+    volume = "" if containers else database_volume(config, root)
+    if volume:
+        tui.warn(f"There is a database already, in the volume {volume}, but no container that says whose.")
+        tui.info("Go on only if it belongs to this installation and not to one in another folder.")
     tui.write()
     if not args.yes and not tui.confirm("Proceed?", default=False):
         tui.warn("Cancelled. Nothing changed.")

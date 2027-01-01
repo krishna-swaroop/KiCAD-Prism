@@ -181,9 +181,11 @@ into. On an empty database it cannot compare and warns instead; stop and check
 before you continue. It unpacks into the deployment directory first, so that
 disk needs room for the unpacked archive as well as the data it replaces.
 
-`restore` stops before it changes anything if the Compose project name belongs to an
-installation in another folder, because it would replace that one's database. Add
-`--moved` only if you moved the installation to the folder you are in. A restore that
+`restore` stops before it changes anything if the containers of the same Compose
+project were started from another folder, because it would replace that installation's
+database. Add `--moved` only if you moved the installation to the folder you are in.
+After `docker compose down` there are no containers to tell by. `restore` then only
+warns that a database exists, so check the project name it prints. A restore that
 was killed can be run again. It leaves a `.prism-restore-` folder; delete it.
 
 ### Try a restore beside the live installation
@@ -194,7 +196,8 @@ call suppliers with the live credentials in the backup. It needs the memory of a
 Prism and disk space for about three times the archive.
 
 1. Make an empty folder outside the live installation. Copy `docker-compose.yml`
-   into it (`compose.yml` from a bundle), and the backup's `env` file as `.env`:
+   into it, from a bundle `compose.yml` under the name `docker-compose.yml`, and the
+   backup's `env` file as `.env`:
 
    ```bash
    tar -xzOf /path/to/prism-backup-<timestamp>.tar.gz env > .env
@@ -230,10 +233,11 @@ Prism and disk space for about three times the archive.
    inside the trial's, and only `door` may publish a port:
 
    ```bash
-   docker compose --env-file .env -f docker-compose.yml -f trial.yml config
+   docker compose -p prism-trial --env-file .env -f docker-compose.yml -f trial.yml config
    ```
 
-5. Restore the full backup, then the quick one if you have a newer one:
+5. Restore the full backup, then the quick one if you have a newer one. The project it
+   prints must be `prism-trial`; if not, answer no and run `unset COMPOSE_PROJECT_NAME`:
 
    ```bash
    python3 /path/to/prism_backup.py --root . --env-file .env --compose-file docker-compose.yml --compose-file trial.yml restore /path/to/prism-backup-<timestamp>.tar.gz
@@ -244,7 +248,7 @@ Prism and disk space for about three times the archive.
 7. Remove the copy, with its database, from inside the trial folder. Then delete the folder:
 
    ```bash
-   docker compose --env-file .env -f docker-compose.yml -f trial.yml down -v
+   docker compose -p prism-trial --env-file .env -f docker-compose.yml -f trial.yml down -v
    ```
 
 ### Restore tracker connections

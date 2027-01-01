@@ -449,6 +449,37 @@ class RestoreStageTests(unittest.TestCase):
             for folder in (root, Path(tmp) / "no-longer-there"):
                 self.assertEqual(prism_backup.other_installation(started_from(folder), root), "")
             self.assertEqual(prism_backup.other_installation([{}, {"Config": None}], root), "")
+            with patch.object(Path, "is_dir", side_effect=PermissionError(13, "denied")):
+                self.assertEqual(prism_backup.other_installation(started_from(live), root), str(live))
+
+    def test_moved_skips_the_lookup_and_a_compose_file_in_a_subfolder_is_this_installation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, archive = self._deployment(tmp)
+            (root / "deploy").mkdir()
+            (root / "deploy/compose.yml").write_text("services: {}", encoding="utf-8")
+            labelled = [{"Config": {"Labels": {"com.docker.compose.project.working_dir": str(root / "deploy")}}}]
+            base = {"root": root, "archive": archive, "env_file": None, "yes": False, "with_config": False}
+            for extra in ({"compose_file": None, "moved": True}, {"compose_file": ["deploy/compose.yml"]}):
+                with self.subTest(extra=extra), \
+                        patch.object(prism_backup, "inspect_containers", return_value=labelled), \
+                        patch.object(prism_backup, "compose_config", return_value=json.loads(full_config_json(root))), \
+                        patch.object(prism_backup, "run", return_value=subprocess.CompletedProcess([], 1, b"", b"")), \
+                        contextlib.redirect_stdout(io.StringIO()) as out:
+                    # It gets past the guard, to the PostgreSQL that does not start here.
+                    self.assertEqual(prism_backup.restore(argparse.Namespace(**base, **extra)), 1)
+                    self.assertIn("Could not start PostgreSQL", out.getvalue())
+
+    def test_a_database_without_containers_is_pointed_out(self) -> None:
+        config = {"services": {"postgres": {"volumes": [
+            {"type": "volume", "source": "data", "target": "/var/lib/postgresql/data"}]}},
+            "volumes": {"data": {"name": "kicad-prism_data"}}}
+        for code, expected in ((0, "kicad-prism_data"), (1, "")):
+            with patch.object(prism_backup, "run", return_value=subprocess.CompletedProcess([], code)):
+                self.assertEqual(prism_backup.database_volume(config, Path(".")), expected)
+        with tempfile.TemporaryDirectory() as tmp:
+            root, archive = self._deployment(tmp)
+            with patch.object(prism_backup, "database_volume", return_value="kicad-prism_data"):
+                self.assertIn("in the volume kicad-prism_data", self._restore(root, archive, failing=set())[3])
 
     def test_a_failed_stop_does_nothing_destructive(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
