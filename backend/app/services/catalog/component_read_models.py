@@ -7,6 +7,7 @@ from typing import Any, Mapping
 from app.core.config import settings
 from app.services.catalog import harness_catalog
 from app.services.catalog.asset_types import PLACE_REQUIRED_ASSET_TYPES
+from app.services.catalog.harness_fields import harness_facts
 from app.services.catalog.inventory_policy import aggregate_inventory_locations
 from app.services.catalog.metadata_normalization import IDENTITY_KIND_MPN
 from app.services.catalog.normalization import (
@@ -705,7 +706,7 @@ class CatalogComponentReadModels:
             is_active=bool(component_row["is_active"]),
             identity_kind=str(component_row.get("identity_kind") or IDENTITY_KIND_MPN),
             kind=str(component_row.get("kind") or "part"),
-            harness=harness_type is not None,
+            harness=harness_facts(json_loads(revision_row["extra_fields"], {})) is not None,
         )
         if preloaded_local_inventory is _PRELOAD_UNSET:
             local_inventory = self.local_inventory(conn, str(component_row["id"]))
@@ -860,7 +861,7 @@ class CatalogComponentReadModels:
             is_active=bool(component_row["is_active"]),
             identity_kind=str(component_row.get("identity_kind") or IDENTITY_KIND_MPN),
             kind=str(component_row.get("kind") or "part"),
-            harness=harness_type is not None,
+            harness=harness_facts(json_loads(revision_row["extra_fields"], {})) is not None,
         )
         # Lightweight payloads are used by the KiCad remote panel; avoid validation lookups on search paths.
         validation_summary = validation_summary or {

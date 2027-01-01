@@ -56294,6 +56294,20 @@
     "/api/v1/catalog/categories": {
       "get": {
         "operationId": "list_catalog_categories",
+        "parameters": [
+          {
+            "description": "Leave out harness parts that have neither a symbol nor a footprint",
+            "in": "query",
+            "name": "hide_harness_parts",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Leave out harness parts that have neither a symbol nor a footprint",
+              "title": "Hide Harness Parts",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -56304,6 +56318,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "List released catalog categories",

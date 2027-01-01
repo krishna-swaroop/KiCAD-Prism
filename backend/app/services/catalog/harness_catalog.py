@@ -1,8 +1,9 @@
 """The catalog seen by harness: which parts are for harnesses, of what type, and how they go together.
 
 A harness part is an ordinary ``part`` component whose harness role is set, or that is bought
-with its wires. It can be released without a symbol and footprint; one that has them can be
-placed in KiCad like any other part.
+with its wires. With a role it can be released without a symbol and footprint; one that has them
+can be placed in KiCad like any other part. A pinout alone does not do that: it is beside the
+revisions, so it can change after one was reviewed and released.
 """
 
 from __future__ import annotations
@@ -19,12 +20,17 @@ from app.services.catalog.revision_kernel import WORKFLOW_STAGES, normalize_work
 #: How far outside a part's range a wire may be, in gauges, as the engine has it (``size.rs``).
 SLACK_AWG = 0.5
 
-_ROLE_PATTERN = rf'"harness_role"\s*:\s*"({"|".join(ROLES)})"'
+_ROLE_PATTERN = rf'"harness_role"\s*:\s*" *({"|".join(ROLES)}) *"'
+
+
+def has_role(extra_fields_ref: str) -> str:
+    """SQL predicate: the revision says what the part is on a harness. The argument is a column reference."""
+    return f"{extra_fields_ref} ~ '{_ROLE_PATTERN}'"
 
 
 def is_harness_part(component_ref: str, extra_fields_ref: str) -> str:
     """SQL predicate: the part is a harness part. Both arguments are column references."""
-    return (f"({extra_fields_ref} ~ '{_ROLE_PATTERN}' OR EXISTS (SELECT 1 FROM catalog_harness_parts harness_part "
+    return (f"({has_role(extra_fields_ref)} OR EXISTS (SELECT 1 FROM catalog_harness_parts harness_part "
             f"WHERE harness_part.component_id = {component_ref} AND harness_part.pinout IS NOT NULL))")
 
 
@@ -50,7 +56,7 @@ def _as_gauge(mm2: float) -> float:
 
 def read_size(text: str) -> float:
     """The gauge of a typed wire size, such as ``28 AWG`` or ``0.5 mm²``; raises ValueError."""
-    number, unit = re.fullmatch(r"\s*([-\d./]*)\s*(.*?)\s*", text).groups()
+    number, unit = re.fullmatch(r"\s*([-\d./]*)\s*(.*?)\s*", text, re.DOTALL).groups()
     if unit.casefold() in ("mm2", "mm²"):
         area = _gauge(number)
         if area is not None and area > 0:
@@ -162,4 +168,4 @@ def read(conn: Any, component_id: str) -> dict[str, Any]:
     return {**_summary(item), "goesWith": [_summary(i) for i in together]}
 
 
-__all__ = ["is_harness_part", "read", "read_size", "search", "types"]
+__all__ = ["has_role", "is_harness_part", "read", "read_size", "search", "types"]

@@ -560,8 +560,11 @@ class ComponentCatalogDomainService:
         with self._connect() as conn:
             return self._remote_heads.projection_version(conn)
 
-    def list_categories(self) -> list[dict[str, Any]]:
+    def list_categories(self, *, hide_harness_parts: bool = False) -> list[dict[str, Any]]:
         self.initialize()
+        if hide_harness_parts:  # a pinout changes what it leaves out, and clears no cache
+            with self._connect() as conn:
+                return self._component_queries.list_categories(conn, hide_harness_parts=True)
         now = time.monotonic()
         runtime = self._catalog_runtime
         if runtime.category_cache is not None and (now - runtime.category_cache_ts) < runtime.category_cache_ttl:

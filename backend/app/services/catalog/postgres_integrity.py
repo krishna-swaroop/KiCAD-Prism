@@ -348,7 +348,7 @@ def ensure_postgres_integrity_guards(runtime: PostgresCatalogRuntime) -> None:
                           AND symbol_asset_id IS NOT NULL AND footprint_asset_id IS NOT NULL;
                     END IF;
                     IF NEW.release_status = 'released' AND complete_defaults <> 1
-                       AND NOT {harness_catalog.is_harness_part('NEW.component_id', 'NEW.extra_fields')} THEN
+                       AND NOT {harness_catalog.has_role('NEW.extra_fields')} THEN
                         RAISE EXCEPTION 'released revisions require exactly one complete default representation';
                     END IF;
                     RETURN NEW;
