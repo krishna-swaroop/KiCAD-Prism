@@ -1,0 +1,59 @@
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+
+import { addPicture, type HarnessAbout, type Op, type ViewHarness } from "../api";
+import { NotesTab } from "./notes-tab";
+
+vi.mock("../api", async (original) => ({ ...(await original<object>()), addPicture: vi.fn(async () => ({ file: "new.png" })) }));
+afterEach(cleanup);
+
+const open = (about: HarnessAbout, canEdit = true) => {
+  const harness = {
+    id: "h1", name: "Main", nodes: [], wires: [], cables: [], bundles: [{ id: "b1", designator: "B1" }],
+    ends: [{ id: "c1", kind: "connector", name: "Fan J1" }, { id: "c2", kind: "connector", name: "Board J2" }], ...about,
+  } as unknown as ViewHarness;
+  const [onApply, onSelect] = [vi.fn<(ops: Op[]) => void>(), vi.fn()];
+  render(<NotesTab systemId="sys_1" harness={harness} canEdit={canEdit} onApply={onApply} onSelect={onSelect} />);
+  return { onApply, onSelect };
+};
+const choose = (name: string, item: string) => {
+  fireEvent.keyDown(screen.getByRole("button", { name: `${name} actions` }), { key: "Enter" });
+  fireEvent.click(screen.getByRole("menuitem", { name: item }));
+};
+
+it("adds a note about a connector, and changes, moves and deletes notes", () => {
+  const notes = [{ text: "First" }, { text: "Second", at: ["b1"] }];
+  const { onApply, onSelect } = open({ notes });
+  const saved = () => onApply.mock.calls.at(-1)![0][0].notes;
+  fireEvent.click(screen.getByRole("button", { name: "Note" }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect((dialog.getByRole("button", { name: "Add note" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(dialog.getByLabelText("Note"), { target: { value: " Crimp it. " } });
+  fireEvent.click(dialog.getByRole("button", { name: "Add" }));
+  fireEvent.click(screen.getByRole("option", { name: /C1/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Add note" }));
+  expect(saved()).toEqual([...notes, { text: "Crimp it.", at: ["c1"] }]);
+  choose("Note 2", "Move up");
+  expect(saved()).toEqual([notes[1], notes[0]]);
+  choose("Note 1", "Delete");
+  expect(saved()).toEqual([notes[1]]);
+  fireEvent.click(screen.getByRole("button", { name: "B1" }));
+  expect(onSelect).toHaveBeenCalledWith(["b1"]);
+});
+
+it("brings a picture in before it is added", async () => {
+  const { onApply } = open({});
+  fireEvent.click(screen.getByRole("button", { name: "Picture" }));
+  fireEvent.change(screen.getByLabelText("Picture"), { target: { files: [new File(["x"], "latch.png", { type: "image/png" })] } });
+  await vi.waitFor(() => expect((screen.getByRole("button", { name: "Add picture" }) as HTMLButtonElement).disabled).toBe(false));
+  expect(vi.mocked(addPicture).mock.calls[0][0]).toBe("sys_1");
+  fireEvent.change(screen.getByLabelText("Caption"), { target: { value: "Latch side up" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add picture" }));
+  expect(onApply.mock.calls[0][0]).toEqual([{ op: "set-harness", id: "h1", pictures: [{ file: "new.png", caption: "Latch side up" }] }]);
+});
+
+it("only shows them to someone who cannot edit", () => {
+  open({ notes: [{ text: "First" }], pictures: [{ file: "a.png", caption: "Latch" }] }, false);
+  expect(screen.queryAllByRole("button")).toEqual([]);
+  expect(screen.getByRole("img", { name: "Latch" }).getAttribute("src")).toBe("/api/systems/sys_1/pictures/a.png");
+});

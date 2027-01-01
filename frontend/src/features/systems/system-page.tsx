@@ -307,7 +307,7 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
   const left = () => recall<HarnessPlace>(`${systemId} harness`);
   const openAll = (selection: string | null = null, hview: string | null = null, also = {}) => { leave(); change({ ...also, harness: null, hview, view: "wiring", select: selection }); };
   const openHarness = (id: string, items: string[] = []) => change({
-    harness: id, view: null, ...(items.length && params.get("hview") === "parts" ? { hview: items.every((item) => item.startsWith("b")) ? "layout" : null } : {}), select: items.length ? `${id}/${items.join(",")}` : null });
+    harness: id, view: null, ...(items.length && ["parts", "notes"].includes(params.get("hview") ?? "") ? { hview: items.every((item) => item.startsWith("b")) ? "layout" : null } : {}), select: items.length ? `${id}/${items.join(",")}` : null });
   const openHarnessTab = () => {
     if (!document) return;
     const to = inHarness(document, selected, left());
@@ -383,7 +383,7 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
       return;
     }
     const laid = item && (view.harnesses.find((h) => h.id === first)?.bundles.some((b) => b.id === item) || item.startsWith("bp"));
-    change({ ...also, harness: first, view: null, select: item ? id : null, ...(laid ? { hview: "layout" } : harnessTab(params.get("hview")) === "parts" ? { hview: null } : {}) });
+    change({ ...also, harness: first, view: null, select: item ? id : null, ...(laid ? { hview: "layout" } : ["parts", "notes"].includes(harnessTab(params.get("hview"))) ? { hview: null } : {}) });
   };
   /** What a problem is about: its net, else the thing itself. */
   const showItems = (items: string[]) => {
@@ -464,7 +464,7 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
             <SystemWiringView tab={inParts ? "parts" : "wiring"} bom={view.bom} reading={view.status === "pending"} source={source} document={document} model={model} pins={pins} harnesses={view.harnesses} selected={pickedAll} lit={allLit} canEdit={canEdit} fitRequest={fit} reveal={zoom} cancelled={cancelled}
               onSelect={(ids) => select(ids.join(",") || null)} onOpen={openHarness} onNew={() => setCreating(true)} onApply={copy.apply} onFit={() => setFit((n) => n + 1)} onHold={onHold}
               onTab={(tab) => {
-                if (tab !== "layout") { change({ hview: tab === "parts" ? tab : null, select: null }, true); return; }
+                if (tab === "wiring" || tab === "parts") { change({ hview: tab === "parts" ? tab : null, select: null }, true); return; }
                 const to = document.harnesses?.find((h) => h.id === selected) ?? document.harnesses?.find((h) => h.id === left()?.harness) ?? document.harnesses?.[0];
                 if (to) { change({ harness: to.id, view: null, select: null, hview: tab }); }
               }} />

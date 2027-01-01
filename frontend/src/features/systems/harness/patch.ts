@@ -150,8 +150,10 @@ export function patchOps(document: SystemDocument, h: ViewHarness, bundle: ViewB
   const [first, second] = bundle ? halves(bundle, t) : [];
   const guess = guessed(bundle?.lengthMm !== undefined);
   const run = bundle && own.bundles!.find((b) => b.id === bundle.id)!;
+  const farBundles = new Set((own.bundles ?? []).filter((b) => b.id === bundle?.id || isFar(b.a)).map((b) => b.id));
   const content: Partial<DocumentHarness> = {
     defaults: own.defaults ?? {},
+    ...noted(own, (at) => at.some((id) => isFar(id) || farBundles.has(id))),
     ends: [...(own.ends ?? []).filter((e) => isFar(e.id)).map(bare), { id: ends.far, kind: "patch", patch, half: "b" }],
     nodes: (own.nodes ?? []).filter((n) => isFar(n.id)).map(bare),
     cables: (own.cables ?? []).filter((c) => uses(farWires).has(c.id)).map(bare),
@@ -188,7 +190,8 @@ export function patchOps(document: SystemDocument, h: ViewHarness, bundle: ViewB
     ...(Object.keys(pins).length ? [{ op: "set-patch-pins", id: patch, pins }] : []),
     ...(["wires", "bundles"] as const).flatMap((list) => (gone(list).length ? [removeItems(h, list, gone(list).map((x) => x.id))] : [])),
     ...(["nodes", "ends"] as const).flatMap((list) => (gone(list).length ? [removeItems(h, list, gone(list).map((x) => x.id))] : [])),
-    { op: "set-harness", id: h.id, links: nearLinks },
+    // What is said of the other half alone goes there.
+    { op: "set-harness", id: h.id, links: nearLinks, ...(content.notes || content.pictures ? { notes: [], pictures: [], ...noted(own, (at) => !at.length || at.some((id) => !isFar(id) && (!farBundles.has(id) || id === bundle?.id))) } : {}) },
     ...(run ? [{ ...items(h, "bundles", [bare({ ...run, measured: undefined, path: undefined, b: ends.near, ...first, ...guess })]), restore: true }] : []),
     { ...items(h, "wires", parted.map((p) => p.near)), restore: true },
     ...(left.length ? [removeItems(h, "cables", left.map((c) => c.id))] : []),
@@ -196,6 +199,22 @@ export function patchOps(document: SystemDocument, h: ViewHarness, bundle: ViewB
     ...(Object.keys(layout).length ? [{ op: "set-layout", items: layout }] : []),
   ];
   return { ops, id: ends.near, harness: far };
+}
+
+/** The harness's notes and pictures whose items `takes` lets through; nothing where there are none. */
+function noted(h: DocumentHarness, takes: (at: string[]) => boolean): Pick<DocumentHarness, "notes" | "pictures"> {
+  const [notes, pictures] = [h.notes?.filter((x) => takes(x.at ?? [])), h.pictures?.filter((x) => takes(x.at ?? []))];
+  return { ...(notes?.length ? { notes } : {}), ...(pictures?.length ? { pictures } : {}) };
+}
+
+/** Notes or pictures of a harness whose items have other ids now. */
+const renamed = <T extends { at?: string[] }>(list: T[] | undefined, names: ReadonlyMap<string, string>): T[] =>
+  (list ?? []).map((x) => (x.at ? { ...x, at: x.at.flatMap((id) => names.get(id) ?? []) } : x));
+
+/** What both halves say, once. */
+function both<T>(mine: T[] | undefined, theirs: T[], what: (x: T) => string): T[] {
+  const said = new Set(mine?.map(what));
+  return [...(mine ?? []), ...theirs.filter((x) => !said.has(what(x)))];
 }
 
 /** A patch connector for `wires`: in the bundle that has just those, else in the wires alone. */
@@ -328,6 +347,7 @@ export function joinOps(document: SystemDocument, patch: string): { ops: Op[]; h
     ...(add.wires.length ? [items(ref, "wires", add.wires)] : []),
     ...(orphaned.length ? [removeItems(ref, "cables", orphaned.map((c) => c.id))] : []),
     ...free,
+    ...(far?.h.notes || far?.h.pictures ? [{ op: "set-harness", id: own.id, notes: both(own.notes, renamed(far.h.notes, names), (n) => n.text), pictures: both(own.pictures, renamed(far.h.pictures, names), (p1) => `${p1.file} ${p1.caption}`) }] : []),
     ...(Object.keys(layout).length ? [{ op: "set-layout", items: layout }] : []),
   );
   return { ops, harness: own.id, lost };

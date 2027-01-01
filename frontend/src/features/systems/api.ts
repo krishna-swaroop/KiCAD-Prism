@@ -171,8 +171,14 @@ export interface Cable { id: string; kind: "cable" | "twist"; label?: string; pa
 
 /** What the finished harness is ordered and filed under. Its revision is not the system's. */
 export interface HarnessNumber { partNumber?: string; partRevision?: string }
+/** An instruction for the workshop, about the items it names. */
+export interface HarnessNote { text: string; at?: string[] }
+/** A picture printed with the notes; `file` is its name among the system's. */
+export interface HarnessPicture { file: string; caption?: string; at?: string[] }
+/** What a harness says of itself beside its items. */
+export interface HarnessAbout extends HarnessNumber { notes?: HarnessNote[]; pictures?: HarnessPicture[] }
 
-export interface DocumentHarness extends HarnessNumber {
+export interface DocumentHarness extends HarnessAbout {
   id: string;
   name: string;
   links: Stretch[];
@@ -354,7 +360,7 @@ export interface ViewPatch extends Omit<DocumentPatch, "pins" | "part"> {
 }
 
 /** A harness with what follows from it. */
-export interface ViewHarness extends HarnessNumber {
+export interface ViewHarness extends HarnessAbout {
   id: string;
   name: string;
   links: Stretch[];
@@ -768,5 +774,8 @@ export interface SystemCad { link: CadLinkInfo | null; /** The edit the design h
 
 export const readScene = (id: string, signal?: AbortSignal) => fetchJson<SystemScene>(at(id, "/scene"), { signal }, "Could not load the 3D view");
 export const readCad = (id: string, signal?: AbortSignal) => fetchJson<SystemCad>(at(id, "/cad"), { signal });
+export const pictureUrl = (id: string, file: string) => at(id, `/pictures/${file}`);
+export const addPicture = (id: string, file: File) =>
+  fetchJson<{ file: string }>(at(id, "/pictures"), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file }, "Could not read the picture");
 export const addModel = (id: string, file: File) =>
   fetchJson<SystemModel>(at(id, `/models?name=${encodeURIComponent(file.name)}`), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file }, "Could not read the model");

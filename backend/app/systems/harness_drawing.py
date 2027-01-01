@@ -9,14 +9,16 @@ PDF writer.
 
 from __future__ import annotations
 
+import io
 import math
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Mapping, Sequence
 
+from app.core import errors
 from app.release_studio.documents.fonts import FontRole, unsupported_codepoints
 from app.release_studio.documents.layout import (
-    PRISM_STYLE, Polyline, Rect, Sheet, SheetBuilder, Table, draw_notes, draw_table, text_width)
+    PRISM_STYLE, Image, Polyline, Rect, Sheet, SheetBuilder, Table, _wrap, draw_notes, draw_table, fit_text, text_width)
 from app.release_studio.documents.pdf import render_pdf_pages
 from app.release_studio.documents.sheets import body_rect
 from app.release_studio.documents.style import INK, MUTED
@@ -370,10 +372,27 @@ def _sheathe(builder: SheetBuilder, at: Mapping[str, Point], key: str, bundles: 
             _Pen(builder, at[key], way, symbol).path((x, -wide / 2), (x, wide / 2), width=0.13)
 
 
+#: The radius of a note's number in its circle, mm.
+_ROUND = 2.3
+
+
+def _number(builder: SheetBuilder, at: Point, value: int) -> None:
+    corners = [(at[0] + math.cos(math.tau * i / 32) * _ROUND, at[1] + math.sin(math.tau * i / 32) * _ROUND) for i in range(32)]
+    builder.add(Polyline(tuple(corners), width=0.25, colour=INK, fill=_PAPER, close=True))
+    builder.text(at[0], at[1] + 0.85, str(value), size=2.4 if value < 10 else 2.1, bold=True, anchor="middle", colour=INK)
+
+
+def _numbers(builder: SheetBuilder, at: Point, values: Sequence[int]) -> None:
+    """The notes on one thing, side by side with their middle ``at`` a point."""
+    for i, value in enumerate(values):
+        _number(builder, (at[0] + (i - (len(values) - 1) / 2) * (2 * _ROUND + 0.8), at[1]), value)
+
+
 def draw_harness(builder: SheetBuilder, h: Mapping[str, Any], places: Mapping[str, _Place], at: Mapping[str, Point], symbol: float,
-                 girth: Callable[[Mapping[str, Any]], float] = _girth) -> None:
+                 girth: Callable[[Mapping[str, Any]], float] = _girth, noted: Mapping[str, Sequence[int]] | None = None) -> None:
     """Bundles, coverings, connectors and their names with each place ``at`` a point on the sheet, ``symbol`` millimetres
-    to a symbol's unit."""
+    to a symbol's unit. ``noted`` are the numbers of the notes on each item."""
+    noted = noted or {}
     girths: dict[str, float] = defaultdict(float)
     for b in h["bundles"]:
         for key in (b["a"], b["b"]):
@@ -415,6 +434,12 @@ def draw_harness(builder: SheetBuilder, h: Mapping[str, Any], places: Mapping[st
         a, z = at[b["a"]], at[b["b"]]
         grown = girth(b) / 2 + (3 + 2 * len(b["coverings"]) if b.get("coverings") else 0)
         _along(builder, a, z, grown * symbol, _bundle_words(b), math.dist(a, z) - 56 * symbol, b.get("lengthMm") is None)
+        if b["id"] in noted:
+            # Under its words.
+            turn = math.atan2(z[1] - a[1], z[0] - a[0])
+            side = 1 if math.cos(turn) > 1e-9 or (abs(math.cos(turn)) <= 1e-9 and math.sin(turn) > 0) else -1
+            off = (grown * symbol + 2.8 + _ROUND + 1.6) * side
+            _numbers(builder, ((a[0] + z[0]) / 2 - math.sin(turn) * off, (a[1] + z[1]) / 2 + math.cos(turn) * off), noted[b["id"]])
     names = outputs.place_names(h)
     for key, place in places.items():
         item = place.end or place.node or {}
@@ -443,6 +468,9 @@ def draw_harness(builder: SheetBuilder, h: Mapping[str, Any], places: Mapping[st
                      (names[key], 2.2, False, INK), (part, 2.1, False, MUTED)]
             spot = (x, y + (-out if up else out) * symbol)
         _write(builder, spot, lines, up=up)
+        if key in noted:
+            # Across from its name.
+            _numbers(builder, (spot[0], y + (out * symbol + _ROUND + 1) * (1 if up else -1)), noted[key])
 
 
 def _formboard(h: Mapping[str, Any], layout: Mapping[str, Any], scaled: bool) -> SheetBuilder:
@@ -461,9 +489,95 @@ def _formboard(h: Mapping[str, Any], layout: Mapping[str, Any], scaled: bool) ->
     origin = (body.x + body.width / 2 - (min(xs) + max(xs)) / 2 * scale, body.y + body.height / 2 - (min(ys) + max(ys)) / 2 * scale)
     at = {k: (origin[0] + p.at[0] * scale, origin[1] + p.at[1] * scale) for k, p in places.items()}
 
-    draw_harness(builder, h, places, at, symbol)
-    draw_notes(builder, notes, (body.x + 4, body.bottom + 4), width=body.width - 125)
+    noted: dict[str, list[int]] = defaultdict(list)
+    for i, note in enumerate(h.get("notes") or [], 1):
+        for item in note.get("at") or []:
+            noted[item].append(i)
+    draw_harness(builder, h, places, at, symbol, noted=noted)
+    # Two lists of notes would share their numbers.
+    draw_notes(builder, notes, (body.x + 4, body.bottom + 4), width=body.width - 125, title="ABOUT THIS DRAWING" if h.get("notes") else "NOTES")
     return builder
+
+
+# ------------------------------------------------------------------------------------------------ notes and pictures
+
+
+_ACROSS, _CAPTION = 3, 9.0
+
+
+def _note_sheets(h: Mapping[str, Any], picture: Callable[[str], bytes] | None) -> list[SheetBuilder]:
+    """What the workshop has to know, then the pictures, three across."""
+    notes, shown = h.get("notes") or [], (h.get("pictures") or []) if picture else []
+    if not notes and not shown:
+        return []
+    called = outputs.designators(h)
+    body = body_rect(_TABLE_SIZE)
+    area = Rect(body.x + 4, body.y + 5, body.width - 8, body.height - 8)
+    sheets: list[SheetBuilder] = []
+
+    def sheet(title: str) -> float:
+        sheets.append(SheetBuilder(f"notes-{len(sheets) + 1}", h["name"], _TABLE_SIZE, sheet_style=PRISM_STYLE))
+        sheets[-1].text(area.x, area.y + 3.2, title, size=3.4, family="display", colour=INK)
+        return area.y + 9.0
+
+    y = sheet("BUILD NOTES" if notes else "PICTURES")
+    size, left = 3.0, area.x + 2 * _ROUND + 4
+    for i, note in enumerate(notes, 1):
+        lines = [line for part in note["text"].splitlines() for line in (_wrap(_text(part, "sans"), 230.0, size) or [""])]
+        about = ", ".join(called[item] for item in note.get("at") or [] if item in called)
+        for first in range(0, len(lines), 50):
+            some = lines[first:first + 50]
+            tall = max(len(some) * size * 1.45, 2 * _ROUND) + 3.2
+            if y + tall > area.bottom:
+                y = sheet("BUILD NOTES, CONTINUED")
+            if first == 0:
+                _number(sheets[-1], (area.x + _ROUND, y + _ROUND), i)
+                sheets[-1].text(left + text_width(some[0], size) + 4, y + _ROUND + 1, _text(about), size=2.4, colour=MUTED)
+            for n, line in enumerate(some):
+                sheets[-1].text(left, y + _ROUND + 1 + n * size * 1.45, line, size=size, colour=INK)
+            y += tall
+    wide = (area.width - (_ACROSS - 1) * _GAP) / _ACROSS
+    y += 3.0 if shown and notes else 0.0
+    for start in range(0, len(shown), _ACROSS):
+        row = [(one, _raster(one, picture)) for one in shown[start:start + _ACROSS]]  # type: ignore[arg-type]
+        # As tall as its tallest picture at full width, within reason.
+        tall = max(min(wide * (image.height_px / image.width_px if image else 0.5), wide * 0.75) for _, image in row)
+        if y + tall + _CAPTION > area.bottom:
+            y = sheet("PICTURES")
+        for n, (one, image) in enumerate(row):
+            _picture(sheets[-1], Rect(area.x + n * (wide + _GAP), y, wide, tall), one, image, called)
+        y += tall + _CAPTION
+    return sheets
+
+
+def _raster(one: Mapping[str, Any], read: Callable[[str], bytes]) -> Image | None:
+    """The picture, placed later; None when its file is gone."""
+    from PIL import Image as Opened
+
+    try:
+        data = read(one["file"])
+    except errors.NotFound:
+        return None
+    with Opened.open(io.BytesIO(data)) as source:
+        width, height = source.size
+    return Image(Rect(0, 0, 0, 0), data, width, height, source_digest=one["file"], label=one.get("caption") or "")
+
+
+def _picture(builder: SheetBuilder, box: Rect, one: Mapping[str, Any], image: Image | None, called: Mapping[str, str]) -> None:
+    if image:
+        fitted = replace(image, rect=box).fitted()
+        # Beside its caption's start, and down to it.
+        box = Rect(box.x, box.bottom - fitted.height, fitted.width, fitted.height)
+        builder.add(replace(image, rect=box))
+    else:
+        builder.text(box.x + box.width / 2, box.y + box.height / 2, "This picture is missing from storage", size=2.6, anchor="middle", colour=_WARN)
+    builder.rect(box, colour=MUTED, width=0.18)
+    about = _text(", ".join(called[item] for item in one.get("at") or [] if item in called))
+    room = box.width - (text_width(about, 2.4) + 4 if about else 0)
+    builder.text(box.x, box.bottom + 4.2, fit_text(_text(one.get("caption") or "", "sans"), room, 2.6), size=2.6, colour=INK)
+    if about:
+        builder.text(box.right, box.bottom + 4.2, about, size=2.4, anchor="end", colour=MUTED)
+
 
 
 # ------------------------------------------------------------------------------------------------ tables
@@ -612,15 +726,16 @@ def _finish(builder: SheetBuilder, index: int, count: int, h: Mapping[str, Any],
     return replace(sheet, elements=(*shell, *sheet.elements))
 
 
-def sheets(h: Mapping[str, Any], layout: Mapping[str, Any], title: Title, scaled: bool = False) -> list[Sheet]:
+def sheets(h: Mapping[str, Any], layout: Mapping[str, Any], title: Title, scaled: bool = False, picture: Callable[[str], bytes] | None = None) -> list[Sheet]:
+    """``picture`` reads one of the system's pictures by its name; without it none is printed."""
     h = {**h, "designator": h["id"].upper()}
     tables = [*_connector_tables(h), *_inner_table(h), *([_wire_table(h)] if h["wires"] else []), *_cable_table(h), *_bundle_table(h), *_mating_table(h), *_bom_table(h)]
-    drawn = [_formboard(h, layout, scaled), *_table_sheets(tables, h["name"])]
+    drawn = [_formboard(h, layout, scaled), *_note_sheets(h, picture), *_table_sheets(tables, h["name"])]
     return [_finish(builder, i, len(drawn), h, title) for i, builder in enumerate(drawn, 1)]
 
 
-def pdf(h: Mapping[str, Any], layout: Mapping[str, Any], title: Title, scaled: bool = False) -> bytes:
-    return render_pdf_pages(sheets(h, layout, title, scaled))
+def pdf(h: Mapping[str, Any], layout: Mapping[str, Any], title: Title, scaled: bool = False, picture: Callable[[str], bytes] | None = None) -> bytes:
+    return render_pdf_pages(sheets(h, layout, title, scaled, picture))
 
 
 __all__ = ["Title", "draw_harness", "pdf", "sheets"]

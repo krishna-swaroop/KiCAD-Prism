@@ -9,7 +9,8 @@ import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
-from app.release_studio.documents.layout import Text
+from app.core import errors
+from app.release_studio.documents.layout import Image, Text
 from app.systems import harness_drawing as drawing, harness_files as files, harness_outputs as outputs
 
 
@@ -233,6 +234,33 @@ class HarnessOutputTests(unittest.TestCase):
         words = [v for s in sheets[1:] for v in s]
         for n in (1, 200, 400):
             self.assertEqual(words.count(f"W{n}"), 3)
+
+    def test_notes_and_pictures_have_a_sheet_and_their_numbers_are_on_the_layout(self) -> None:
+        from PIL import Image as Opened
+
+        def read(name: str) -> bytes:
+            if name == "gone.png":
+                raise errors.NotFound()
+            out = io.BytesIO()
+            Opened.new("RGB", (30, 20), "red").save(out, format="JPEG")
+            return out.getvalue()
+
+        h = harness(notes=[{"text": "Tie every 50 mm.", "at": ["c1", "b1"]}, {"text": "Bake it.\nLet it cool. " + "word " * 900}],
+                    pictures=[{"file": "a.jpg", "caption": "Latch side up", "at": ["c2"]}, {"file": "gone.png"}])
+        title = drawing.Title(system="Sat", revision=3, date="2026-12-22", file="x.pdf")
+        with (patch("app.release_studio.documents.worksheet._drawing_sheet_elements", _elements),
+              patch("app.release_studio.documents.worksheet.prism_kicad_generator_digest", lambda: "")):
+            board, *sheets = drawing.sheets(h, {}, title, picture=read)
+        words = [[e.value for e in s.elements if isinstance(e, Text)] for s in (board, *sheets)]
+        self.assertEqual((words[0].count("1"), words[0].count("2")), (2, 0))
+        self.assertIn("ABOUT THIS DRAWING", words[0])
+        said = [w for sheet in words[1:] for w in sheet]
+        for wanted in ("BUILD NOTES", "Tie every 50 mm.", "C1, B1", "Let it cool.", "Latch side up", "C2", "This picture is missing from storage"):
+            self.assertTrue(any(w.startswith(wanted) for w in said), wanted)
+        self.assertEqual(" ".join(said).count("word"), 900)
+        placed = [e for s in sheets for e in s.elements if isinstance(e, Image)]
+        self.assertEqual([(e.width_px, round(e.rect.width / e.rect.height, 2)) for e in placed], [(30, 1.5)])
+        self.assertNotIn("BUILD NOTES", [w for sheet in printed(harness()) for w in sheet])
 
     def patched(self) -> dict:
         """H1 from C1 to PC1, whose other half is on H2."""

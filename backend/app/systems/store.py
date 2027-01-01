@@ -23,7 +23,7 @@ from app.core import errors, policy, preconditions
 from app.core.roles import Role
 from app.services import event_log
 from app.services.workspace_connection import connect as workspace_connection
-from app.systems import document as system_document, masking
+from app.systems import document as system_document, masking, pictures
 from app.systems.access import project_visible, system_visible
 from app.systems.engine import Engine, full_commit, resolved
 
@@ -125,7 +125,7 @@ def _nesting(conn: Any, system_id: str) -> dict[str, Any]:
 
 
 def _check_models(conn: Any, system_id: str, ops: list[Any]) -> None:
-    """Refuse a model, or a CAD assembly, that was never brought into this system."""
+    """Refuse a model, CAD assembly or picture that was never brought into this system."""
     given = [op for op in ops if isinstance(op, dict)]
     wanted = {str(op["model"]) for op in given if op.get("op") in ("add-body", "set-body") and op.get("model")}
     wanted |= {str(part["model"]) for op in given if op.get("op") == "set-assembly-parts" and isinstance(op.get("items"), dict)
@@ -136,6 +136,9 @@ def _check_models(conn: Any, system_id: str, ops: list[Any]) -> None:
                              (system_id, sorted(files))).fetchone()
         if known["n"] != len(files):
             raise errors.NotFound("This system has no such CAD assembly", code="system_assembly_not_found")
+    harnesses = [body for op in given for body in (op, op.get("content")) if op.get("op") in ("set-harness", "add-harness") and isinstance(body, dict)]
+    for shown in (p for body in harnesses if isinstance(body.get("pictures"), list) for p in body["pictures"] if isinstance(p, dict)):
+        pictures.SystemPictures().file(system_id, str(shown.get("file")))
     found = conn.execute("SELECT count(*) AS n FROM ws_system_models WHERE system_id = %s AND key = ANY(%s)",
                          (system_id, sorted(wanted))).fetchone() if wanted else {"n": 0}
     if found["n"] != len(wanted):

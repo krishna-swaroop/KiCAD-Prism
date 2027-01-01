@@ -229,15 +229,17 @@
     {"name": "id", "required": true, "description": "A new id."},
     {"name": "name", "required": true, "description": "Up to 120 characters."},
     {"name": "links", "required": true, "description": "A list of link ids, or of `stretch` for part of a link. Each goes in one harness.", "shapes": ["stretch"]},
-    {"name": "content", "required": false, "description": "A harness's `ends`, `nodes`, `bundles`, `wires`, `cables` and `defaults`, to put back one that was removed or copy one.", "shapes": ["harnessEnd", "node", "bundle", "wire", "cable", "defaults"]}],
+    {"name": "content", "required": false, "description": "A harness's `ends`, `nodes`, `bundles`, `wires`, `cables`, `defaults`, `notes` and `pictures`, to put back one that was removed or copy one.", "shapes": ["harnessEnd", "node", "bundle", "wire", "cable", "defaults"]}],
    "example": {"op": "add-harness", "id": "h2", "name": "Fan harness", "links": ["l2"]}},
-  {"op": "set-harness", "group": "Harnesses", "description": "Rename or number a harness, or change its defaults or links.",
+  {"op": "set-harness", "group": "Harnesses", "description": "Rename or number a harness, or change its defaults, notes, pictures or links.",
    "fields": [
     {"name": "id", "required": true, "description": "The harness."},
     {"name": "name", "required": false, "description": "Up to 120 characters."},
     {"name": "partNumber", "required": false, "description": "What it is ordered under. `null` clears it and its revision."},
     {"name": "partRevision", "required": false, "description": "That number's revision, up to 40 characters. `null` clears it."},
     {"name": "defaults", "required": false, "description": "Any of `defaults`; `null` clears one.", "shapes": ["defaults"]},
+    {"name": "notes", "required": false, "description": "Every note for the workshop, in order: a list of `note`.", "shapes": ["note"]},
+    {"name": "pictures", "required": false, "description": "Every picture printed with them: a list of `picture`.", "shapes": ["picture"]},
     {"name": "links", "required": false, "description": "Every link it carries, as in `add-harness`. Refused while a wire is on an end that would go.", "shapes": ["stretch"]},
     {"name": "ends", "required": false, "description": "With `links`: a list of `harnessEnd` to put back as they were.", "shapes": ["harnessEnd"]}],
    "example": {"op": "set-harness", "id": "h1", "defaults": {"awg": 26}}},
@@ -435,6 +437,15 @@
    "fields": [
     {"name": "kind", "required": true, "description": "What it is."},
     {"name": "part", "required": false, "description": "Part number."},
-    {"name": "lengthMm", "required": false, "description": "How much is cut. On a bundle, its whole length when left out."}]}
- ]
+    {"name": "lengthMm", "required": false, "description": "How much is cut. On a bundle, its whole length when left out."}]},
+  {"name": "note", "description": "An instruction for the workshop, printed with the drawing.",
+   "fields": [
+    {"name": "text", "required": true, "description": "Up to 2000 characters."},
+    {"name": "at", "required": false, "description": "The ids of the harness's items it is about, such as `c1` or `b2`."}]},
+  {"name": "picture", "description": "A picture printed with the notes.",
+   "fields": [
+    {"name": "file", "required": true, "description": "Its name, from `POST /api/systems/{id}/pictures`."},
+    {"name": "caption", "required": false, "description": "What is printed under it, up to 120 characters."},
+    {"name": "at", "required": false, "description": "As in `note`."}]}
+]
 }

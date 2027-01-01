@@ -1284,6 +1284,20 @@
                 "continuity": {
                     "$ref": "#/$defs/SystemHarnessContinuity",
                     "description": "What a continuity tester should find on it by itself."
+                },
+                "notes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemHarnessNote"
+                    },
+                    "description": "What whoever builds it has to know, in the order it is printed; absent without any."
+                },
+                "pictures": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemHarnessPicture"
+                    },
+                    "description": "Pictures printed with the notes, in order; absent without any."
                 }
             },
             "required": [
@@ -3640,6 +3654,56 @@
                 "not": {}
             },
             "description": "A harness as a tester should find it, with nothing plugged in: each net joined, and open to every other but through a part."
+        },
+        "SystemHarnessNote": {
+            "type": "object",
+            "properties": {
+                "text": {
+                    "type": "string",
+                    "description": "What to do."
+                },
+                "at": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The ids of the items it is about, in the author's order; absent when it is about the whole harness."
+                }
+            },
+            "required": [
+                "text"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "An instruction for the workshop."
+        },
+        "SystemHarnessPicture": {
+            "type": "object",
+            "properties": {
+                "file": {
+                    "type": "string",
+                    "description": "Its name among the system's pictures."
+                },
+                "caption": {
+                    "type": "string",
+                    "description": "What is under it; absent when unset."
+                },
+                "at": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The ids of the items it shows, in the author's order; absent when it names none."
+                }
+            },
+            "required": [
+                "file"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A picture someone brought into the system."
         },
         "SystemPatchKind": {
             "type": "string",

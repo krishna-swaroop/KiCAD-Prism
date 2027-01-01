@@ -38,6 +38,7 @@ it.each<[string, Op[]]>([
   ]],
   ["a removed harness", [{ op: "remove-harness", id: "h1" }]],
   ["a part number", [{ op: "set-harness", id: "h1", partNumber: "CBL-100", partRevision: "B" }]],
+  ["notes and a picture", [{ op: "set-harness", id: "h1", notes: [{ text: "Tie it.", at: ["c1"] }], pictures: [{ file: "a.png" }] }]],
   ["a link more and a default", [{ op: "set-harness", id: "h1", links: ["l1", "l2"], defaults: { awg: 26 } }]],
 ])("undoes %s", (_what, ops) => {
   const back = undone(BASE, ops);
@@ -53,6 +54,14 @@ it("keeps a part number through a removal, and clears it", () => {
   const gone: Op[] = [{ op: "set-harness", id: "h1", partNumber: null }];
   expect(harness(preview(numbered, gone)).partRevision).toBeUndefined();
   expect(harness(undone(numbered, gone))).toEqual(harness(numbered));
+});
+
+it("keeps notes through a removal, and puts a cleared list back", () => {
+  const noted = preview(BASE, [{ op: "set-harness", id: "h1", notes: [{ text: "Tie it." }], pictures: [{ file: "a.png", at: ["c1"] }] }]);
+  expect(harness(undone(noted, [{ op: "remove-harness", id: "h1" }]))).toMatchObject({ notes: [{ text: "Tie it." }], pictures: [{ file: "a.png", at: ["c1"] }] });
+  const cleared: Op[] = [{ op: "set-harness", id: "h1", notes: [] }];
+  expect(harness(preview(noted, cleared)).notes).toBeUndefined();
+  expect(harness(undone(noted, cleared))).toEqual(harness(noted));
 });
 
 it("undoes a new harness, and brings an end back with its link", () => {

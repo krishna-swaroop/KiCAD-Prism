@@ -51,7 +51,7 @@ export interface HarnessPlace { harness: string | null; hview: string | null; sc
 /** Where the Harness tab opens: on what is selected, else where it was left. */
 export function inHarness(document: SystemDocument, selected: string | null, last: HarnessPlace | undefined): HarnessPlace {
   const left = last && (last.harness === null || harnessOf(document, last.harness)) ? { ...last, selected: existing(document, last.selected) } : { harness: null, hview: null, scale: null, selected: null };
-  const at = (harness: string, item: string): HarnessPlace => ({ ...left, harness, hview: left.hview === "parts" ? null : left.hview, selected: `${harness}/${item}` });
+  const at = (harness: string, item: string): HarnessPlace => ({ ...left, harness, hview: left.hview === "parts" || left.hview === "notes" ? null : left.hview, selected: `${harness}/${item}` });
   // Back with what the harness had selected, or with nothing else.
   if (left.harness && left.selected && onSheet(document, left.selected) === selected) return left;
   if (!selected) return { ...left, selected: null };

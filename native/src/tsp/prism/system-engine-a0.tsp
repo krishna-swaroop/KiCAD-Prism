@@ -2200,6 +2200,33 @@ model SystemHarness {
 
   /** What a continuity tester should find on it by itself. */
   continuity: SystemHarnessContinuity;
+
+  /** What whoever builds it has to know, in the order it is printed; absent without any. */
+  notes?: SystemHarnessNote[];
+
+  /** Pictures printed with the notes, in order; absent without any. */
+  pictures?: SystemHarnessPicture[];
+}
+
+/** An instruction for the workshop. */
+model SystemHarnessNote {
+  /** What to do. */
+  text: string;
+
+  /** The ids of the items it is about, in the author's order; absent when it is about the whole harness. */
+  at?: string[];
+}
+
+/** A picture someone brought into the system. */
+model SystemHarnessPicture {
+  /** Its name among the system's pictures. */
+  file: string;
+
+  /** What is under it; absent when unset. */
+  caption?: string;
+
+  /** The ids of the items it shows, in the author's order; absent when it names none. */
+  at?: string[];
 }
 
 /** A harness as a tester should find it, with nothing plugged in: each net joined, and open to every other but through a part. */

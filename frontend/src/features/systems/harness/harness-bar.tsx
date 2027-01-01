@@ -9,12 +9,12 @@ import { Tabs } from "@/components/ui/tabs";
 import type { ViewHarness } from "../api";
 import { designator } from "./model";
 
-export type HarnessTab = "wiring" | "layout" | "parts";
+export type HarnessTab = "wiring" | "layout" | "parts" | "notes";
 /** For a button's label that a narrow bar has no room for; its icon and title stay. */
 export const WIDE = "[@container(max-width:1200px)]:sr-only";
 /** The same for the tools that lie on the drawing, which a small window has less room for. */
 export const ROOMY = "max-[640px]:sr-only";
-export const harnessTab = (value: string | null): HarnessTab => (value === "formboard" ? "layout" : value === "layout" || value === "parts" ? value : "wiring");
+export const harnessTab = (value: string | null): HarnessTab => (value === "formboard" ? "layout" : value === "layout" || value === "parts" || value === "notes" ? value : "wiring");
 
 const Named = ({ harness }: { harness: ViewHarness }) => <><span className="font-mono font-normal text-muted-foreground">{designator(harness.id)}</span><span className="max-w-48 truncate">{harness.name}</span></>;
 
@@ -47,6 +47,7 @@ export function HarnessBar({ harness, harnesses, tab, canEdit, onOpen, onAll, on
             <StudioTabsTrigger value="wiring">Wiring</StudioTabsTrigger>
             <StudioTabsTrigger value="layout" disabled={!harnesses.length}>Layout</StudioTabsTrigger>
             <StudioTabsTrigger value="parts">Parts</StudioTabsTrigger>
+            <StudioTabsTrigger value="notes" disabled={!harnesses.length}>Notes</StudioTabsTrigger>
           </StudioTabsList>
         </Tabs>
         {children}

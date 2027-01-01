@@ -10,7 +10,7 @@ import io
 import re
 import zipfile
 from dataclasses import dataclass, field
-from typing import Any, Literal, Mapping, Sequence, get_args
+from typing import Any, Callable, Literal, Mapping, Sequence, get_args
 
 from app.systems import harness_outputs
 
@@ -39,6 +39,8 @@ class Source:
     partial: bool = False
     #: Prism's address, which the labels' codes open.
     base_url: str = ""
+    #: Reads one of the system's pictures by its name.
+    picture: Callable[[str], bytes] | None = None
 
 
 @dataclass(frozen=True)
@@ -98,7 +100,7 @@ def make(source: Source, output: str, options: Options) -> bytes:
     if stem == "continuity":
         return harness_continuity.pdf(h, title)
     if stem == "drawing":
-        return harness_drawing.pdf(h, source.layout, title, options.to_scale)
+        return harness_drawing.pdf(h, source.layout, title, options.to_scale, source.picture)
     return harness_formboard.pdf(h, source.layout, title, options.paper)
 
 

@@ -2374,3 +2374,38 @@ fn a_bought_part_is_offered_by_its_role_before_it_has_a_pinout() {
     assert_eq!(offered(json!({ "finish": "prewired" })), ["UNDRAWN"]);
     assert_eq!(offered(json!({ "label": "P1" })), ["HSG"]);
 }
+
+#[test]
+fn a_harness_carries_notes_and_pictures_for_the_workshop() {
+    let set = |fields: Value| {
+        let mut op = json!({ "op": "set-harness", "id": "h1" });
+        for (key, value) in fields.as_object().expect("fields") {
+            op[key] = value.clone();
+        }
+        json!([op])
+    };
+    let given = json!({
+        "notes": [{ "text": "Tie every 50 mm.", "at": ["c1", "b99"] }, { "text": "Bake it." }],
+        "pictures": [{ "file": "a.png", "caption": "Latch side up", "at": ["c2"] }],
+    });
+    let noted = done(&wired(), &set(given));
+    let seen = view(&noted).harnesses.swap_remove(0);
+    // One that is gone, or never was, is not listed.
+    assert_eq!(seen.notes[0].at, ["c1"]);
+    assert_eq!(
+        (seen.notes.len(), seen.pictures[0].file.as_str()),
+        (2, "a.png")
+    );
+    let cleared = done(&noted, &set(json!({ "notes": [] })));
+    let seen = view(&cleared).harnesses.swap_remove(0);
+    assert_eq!((seen.notes.len(), seen.pictures.len()), (0, 1));
+    for bad in [
+        json!({ "notes": [{ "text": " " }] }),
+        json!({ "notes": [{ "text": "x".repeat(2001) }] }),
+        json!({ "notes": [{ "note": "x" }] }),
+        json!({ "notes": vec![json!({ "text": "x" }); 101] }),
+        json!({ "pictures": [{ "caption": "No file" }] }),
+    ] {
+        assert!(apply(&noted, &set(bad)).is_err());
+    }
+}

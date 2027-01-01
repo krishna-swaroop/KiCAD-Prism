@@ -37,10 +37,37 @@ pub struct Harness {
     pub wires: Vec<Wire>,
     #[serde(default)]
     pub cables: Vec<Cable>,
+    /// What whoever builds it has to know, in the order it is printed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<Note>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<Picture>,
     /// Designator letters → the highest number given out, removed items included. The document
     /// keeps it apart, since it is not part of the design.
     #[serde(skip)]
     pub(crate) last_numbers: BTreeMap<String, u32>,
+}
+
+/// An instruction for the workshop.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Note {
+    pub text: String,
+    /// The items it is about. One that has gone since is not listed any more.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub at: Vec<String>,
+}
+
+/// A picture someone brought into the system, printed with the notes.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Picture {
+    /// Its name among the system's pictures.
+    pub file: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub at: Vec<String>,
 }
 
 /// What a wire or bundle that does not say otherwise takes.
@@ -235,6 +262,8 @@ pub struct Node {
 const FAR_MM: f64 = 100_000.0;
 /// The most points a bundle's path may have.
 const MOST_POINTS: usize = 2000;
+const MOST_NOTES: usize = 100;
+const MOST_PICTURES: usize = 24;
 
 /// A run of the harness between two ends or nodes. The bundles never form a loop.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -576,6 +605,11 @@ impl Harness {
             return Err(("invalid", format!("{}: {detail}", cable.id)));
         }
         self.check_bundles()?;
+        if self.notes.len() > MOST_NOTES || self.pictures.len() > MOST_PICTURES {
+            let detail =
+                format!("a harness has at most {MOST_NOTES} notes and {MOST_PICTURES} pictures");
+            return Err(("invalid", detail));
+        }
         self.check_wires(patches)
     }
 
