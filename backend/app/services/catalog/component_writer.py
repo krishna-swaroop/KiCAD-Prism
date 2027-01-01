@@ -623,11 +623,11 @@ class CatalogComponentWriter:
     ) -> bool:
         """Give a part the wires it is bought with and the harness role they stand for, or take them away.
 
-        A draft that is being worked on changes in place, so that trying things out makes no
-        revisions; any other revision gets a new one after it. As a draft keeps its id, the hash
+        The author's own draft changes in place while it is worked on, so that trying things out
+        makes no revisions; any other revision gets a new one after it. As a draft keeps its id, the hash
         says whether it is still the one that was read. False when the part has these wires already.
         """
-        # Identity first, then the component, as every writer that checks the identity does.
+        # Identity first, then the component, as every writer that takes both.
         _, head = self._revision_kernel.active_revision_row(conn, component_id, released=False)
         if head:
             self._catalog_locks.lock_component_identity(conn, str(head["manufacturer"] or ""), str(head["mpn"] or ""))

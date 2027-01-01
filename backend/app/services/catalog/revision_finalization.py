@@ -65,10 +65,12 @@ class CatalogRevisionFinalizer:
         """Change a sealed draft in place and seal it again; False when it needs a new revision.
 
         Only one that is being worked on and was never reviewed or released, and only the
-        columns that hold a part's pinout: the database refuses any other. The audit trail
-        keeps the hash it had.
+        columns that hold a part's pinout: the database refuses any other. And only its
+        author's own, since whoever wrote a revision may not approve it, and its author is
+        the one named in it. The audit trail keeps the hash it had.
         """
-        if str(revision["release_status"]) not in ("open", "in_progress"):
+        own = actor and actor.casefold() == str(revision["created_by"] or "").casefold()
+        if not own or str(revision["release_status"]) not in ("open", "in_progress"):
             return False
         revision_id = str(revision["id"])
         seen = conn.execute(

@@ -20,7 +20,7 @@ from app.services.catalog.metadata_batch_staging import CatalogMetadataBatchStag
 from app.services.catalog.metadata_batches import CatalogMetadataBatches
 from app.services.catalog.metadata_fields import CatalogMetadataFields
 from app.services.catalog.metadata_schema import METADATA_SCHEMA_VERSION
-from app.services.catalog.normalization import utc_now_iso
+from app.services.catalog.normalization import json_loads, utc_now_iso
 from app.services.catalog.revision_finalization import CatalogRevisionFinalizer
 from app.services.catalog.revision_kernel import CatalogRevisionKernel
 from app.services.catalog.runtime import CatalogRuntime
@@ -140,6 +140,10 @@ class CatalogMetadataBatchWorkflow:
         if early_result is not None:
             return early_result
         component_id = str(item["component_id"])
+        # Identity first, then the component, as every writer that takes both: the other way round two of them deadlock.
+        _, head = self._revision_kernel.active_revision_row(conn, component_id, released=False)
+        target = {**(head or {}), **json_loads(item["patch_json"], {})}
+        self._catalog_locks.lock_component_identity(conn, str(target.get("manufacturer") or ""), str(target.get("mpn") or ""))
         self._catalog_locks.lock_component_for_mutation(conn, component_id)
         component, revision = self._revision_kernel.active_revision_row(conn, component_id, released=False)
         if not component or not revision:
@@ -149,7 +153,6 @@ class CatalogMetadataBatchWorkflow:
         definitions = {field["key"]: field for field in self._metadata_fields.list_fields(conn)}
         prepared = self._application.prepare_revision(item, component, revision, definitions)
         metadata = prepared.metadata
-        self._catalog_locks.lock_component_identity(conn, metadata["manufacturer"], metadata["mpn"])
         _, revision_id = self._component_writer.upsert_metadata_row(
             conn,
             runtime,

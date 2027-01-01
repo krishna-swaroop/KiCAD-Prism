@@ -326,8 +326,8 @@ def get_pinout(component_id: str, user: AuthenticatedUser = Depends(require_cata
 def write_pinout(component_id: str, body: PinoutRequest, request: Request,
                  _if_match: str | None = Header(default=None, alias="If-Match", description="The ETag of the revision it was written from."),
                  user: AuthenticatedUser = Depends(require_catalog_writer)):
-    """A revision that is Open or In progress, and was never reviewed or released, changes in place; after any other a new
-    draft is made. Its harness role becomes ``pre-wired-connector``, or
+    """Your own revision that is Open or In progress, and was never reviewed or released, changes in place; after any other a
+    new draft is made. Its harness role becomes ``pre-wired-connector``, or
     ``ready-made-cable`` when the wires have a pin at both ends. ``If-Match`` names the revision it was written from."""
     expected = preconditions.if_match(request, "component", component_id, required=True) or ""
     with value_errors_as(400, keep_typed=True):

@@ -58046,7 +58046,7 @@
         ]
       },
       "put": {
-        "description": "A revision that is Open or In progress, and was never reviewed or released, changes in place; after any other a new\ndraft is made. Its harness role becomes ``pre-wired-connector``, or\n``ready-made-cable`` when the wires have a pin at both ends. ``If-Match`` names the revision it was written from.",
+        "description": "Your own revision that is Open or In progress, and was never reviewed or released, changes in place; after any other a\nnew draft is made. Its harness role becomes ``pre-wired-connector``, or\n``ready-made-cable`` when the wires have a pin at both ends. ``If-Match`` names the revision it was written from.",
         "operationId": "write_pinout",
         "parameters": [
           {

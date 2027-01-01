@@ -123,6 +123,21 @@ class PartSetStoreTest(unittest.TestCase):
         # The same again is no change.
         self.assertEqual(self._write({"wires": [{"pin": "1", "to": "2"}]})["manifest_hash"], seen[-1]["manifest_hash"])
 
+    def test_someone_else_s_change_is_a_revision_of_their_own(self) -> None:
+        """Whoever wrote a revision may not approve it, so a draft is changed in place by its author alone."""
+        self._write({"wires": [{"pin": "1"}]})
+        first, heads = self._head(), []
+        for pin in ("2", "3"):
+            head = self._head()
+            self.service.part_relations.write_pinout(self.part, {"wires": [{"pin": pin}]}, actor="Bob@example.com", change_summary="x",
+                                                     expected_revision_id=head["revision_id"], expected_manifest_hash=head["manifest_hash"])
+            heads.append(self._head())
+        self.assertEqual([h["revision"] for h in heads], [first["revision"] + 1] * 2)
+        for stage in ("in_progress", "qa_review"):
+            self.service.set_release_status(self.part, stage, actor="bob@example.com")
+        with self.assertRaisesRegex(ValueError, "Two-person approval"):
+            self.service.set_release_status(self.part, "done", actor="bob@example.com")
+
     def test_what_was_reviewed_or_released_keeps_its_pinout(self) -> None:
         one, two, three = ({"lengthMm": 300, "wires": [{"pin": "1", "color": c, "awg": 28}]} for c in ("red", "blue", "green"))
         self._write(one)
@@ -139,6 +154,28 @@ class PartSetStoreTest(unittest.TestCase):
         changes = self.service.compare_component_revisions(self.part, returned["revision_id"], after["revision_id"])["metadataChanges"]
         said = {c["field"]: (c["before"], c["after"]) for c in changes if c["field"].startswith("pinout")}
         self.assertEqual(said, {"pinout": ("300 mm", ""), "pinout:1": ("blue, 28 AWG", ""), "pinout:1 – 2": ("", "red/white, 28 AWG")})
+
+    def test_every_writer_locks_the_identity_before_the_component(self) -> None:
+        """Two that do it the other way round wait for each other."""
+        from unittest.mock import patch
+
+        from app.services.catalog.locking import PostgresCatalogLocks
+
+        self._write({"wires": [{"pin": "1"}]})
+        head = self._move("in_progress", "qa_review")
+        order: list[str] = []
+        identity, component = PostgresCatalogLocks.lock_component_identity, PostgresCatalogLocks.lock_component_for_mutation
+        batch = self.service.stage_metadata_batch(
+            [{"component_id": self.part, "expected_revision_id": head["revision_id"], "patch": {"description": "bulk"}}],
+            source="grid", actor="author@example.com", change_summary="Bulk")
+        with patch.object(PostgresCatalogLocks, "lock_component_identity", lambda *a: (order.append("identity"), identity(*a))), \
+                patch.object(PostgresCatalogLocks, "lock_component_for_mutation", lambda *a: (order.append("component"), component(*a))):
+            self.service.apply_metadata_batch(batch["id"], actor="author@example.com")
+            self.assertEqual(self._head()["description"], "bulk")
+            self.assertEqual(order[:2], ["identity", "component"])
+            order.clear()
+            self._write({"wires": [{"pin": "2"}]})
+            self.assertEqual(order[:2], ["identity", "component"])
 
     def test_a_pinout_and_another_edit_at_once_end_in_a_conflict_and_no_deadlock(self) -> None:
         from concurrent.futures import ThreadPoolExecutor
