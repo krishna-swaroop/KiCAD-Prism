@@ -86,7 +86,7 @@ export function undoHarnessOps(changes: HarnessChange[]): { before: Op[]; after:
     const linked = (c: HarnessChange) => ["connector", "patch"].includes(((c.before ?? c.after) as HarnessEnd).kind);
     // A bundle or wire that moved is lifted and put back: on the way it could close a loop, or take a pin still in use.
     // So are wires of more different changes than one batch has room for.
-    const sets = of("wires").filter((c) => c.before && c.after).map((c) => text(patch(c.after as Fields, c.before as Fields)));
+    const sets = of("wires").flatMap((c) => (c.before && c.after ? [text(patch(c.after as Fields, c.before as Fields))] : []));
     const many = new Set(sets).size > MOST_SETS;
     const ran = (c: HarnessChange) => { const [p, q] = [c.before, c.after] as (Fields | undefined)[]; return /\/(bundles|wires)$/.test(c.list) && !!p && !!q && ((many && c.list.endsWith("/wires")) || text(p.a) !== text(q.a) || text(p.b) !== text(q.b)); };
     const back = (list: HarnessList) => of(list).filter((c) => (c.after === undefined || ran(c)) && !(list === "ends" && linked(c)));
