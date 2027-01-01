@@ -89,12 +89,17 @@ def asset_path(store_root: Path, canonical_path: str) -> Path:
 
 
 def check_assets(conn: Any, store_root: Path) -> dict[str, list[dict[str, Any]]]:
-    """Missing or changed linked asset files, grouped by impact."""
+    """Missing or changed linked asset files, grouped by impact.
+
+    No transaction stays open while files are read: on a large library that takes longer than PostgreSQL's
+    ``idle_in_transaction_session_timeout``, which would end the connection."""
 
     from app.services.catalog.step_quarantine import excusing_event  # noqa: PLC0415
 
     report: dict[str, list[dict[str, Any]]] = {group: [] for group in GROUPS}
-    for row in conn.execute(LINKED_ASSETS_SQL).fetchall():
+    rows = conn.execute(LINKED_ASSETS_SQL).fetchall()
+    conn.commit()  # not rollback, which would also undo the connection's search_path
+    for row in rows:
         path = asset_path(store_root, str(row["canonical_path"]))
         if not path.is_file():
             problem = "missing"
@@ -103,7 +108,10 @@ def check_assets(conn: Any, store_root: Path) -> dict[str, list[dict[str, Any]]]
         else:
             continue
         group = "placement_broken" if row["placement"] else "history_broken" if row["history"] else "draft_only"
-        ledger = excusing_event(conn, str(row["id"])) if problem == "missing" else ""
+        ledger = ""
+        if problem == "missing":
+            ledger = excusing_event(conn, str(row["id"]))
+            conn.commit()
         report[group].append({
             "ledger": ledger,
             "asset_id": str(row["id"]),
