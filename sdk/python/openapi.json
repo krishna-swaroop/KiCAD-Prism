@@ -5879,6 +5879,17 @@
             "title": "Extra Fields",
             "type": "object"
           },
+          "harness_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Harness Type"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -18748,6 +18759,260 @@
           "unmatched"
         ],
         "title": "HarnessCad",
+        "type": "object"
+      },
+      "HarnessPart": {
+        "additionalProperties": false,
+        "properties": {
+          "componentId": {
+            "title": "Componentid",
+            "type": "string"
+          },
+          "createdBy": {
+            "title": "Createdby",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "facts": {
+            "additionalProperties": true,
+            "description": "Its harness fields that are set, such as contactFamily or gaugeMinAwg",
+            "title": "Facts",
+            "type": "object"
+          },
+          "lengthMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long those are, mm",
+            "title": "Lengthmm"
+          },
+          "manufacturer": {
+            "title": "Manufacturer",
+            "type": "string"
+          },
+          "mpn": {
+            "title": "Mpn",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "revisionId": {
+            "title": "Revisionid",
+            "type": "string"
+          },
+          "type": {
+            "description": "Its harness role. A pinout makes it a pre-wired connector or a ready-made cable",
+            "title": "Type",
+            "type": "string"
+          },
+          "updatedAt": {
+            "title": "Updatedat",
+            "type": "string"
+          },
+          "wireSizes": {
+            "description": "The sizes of those",
+            "items": {
+              "$ref": "#/components/schemas/WireSize"
+            },
+            "title": "Wiresizes",
+            "type": "array"
+          },
+          "wires": {
+            "description": "How many wires its pinout has",
+            "title": "Wires",
+            "type": "integer"
+          },
+          "workflowStage": {
+            "title": "Workflowstage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "componentId",
+          "revisionId",
+          "revision",
+          "type",
+          "name",
+          "mpn",
+          "manufacturer",
+          "description",
+          "facts",
+          "wires",
+          "lengthMm",
+          "wireSizes",
+          "workflowStage",
+          "updatedAt",
+          "createdBy"
+        ],
+        "title": "HarnessPart",
+        "type": "object"
+      },
+      "HarnessPartDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "componentId": {
+            "title": "Componentid",
+            "type": "string"
+          },
+          "createdBy": {
+            "title": "Createdby",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "facts": {
+            "additionalProperties": true,
+            "description": "Its harness fields that are set, such as contactFamily or gaugeMinAwg",
+            "title": "Facts",
+            "type": "object"
+          },
+          "goesWith": {
+            "description": "A housing's contacts and seals, or the housings a contact or seal goes in, by contact family",
+            "items": {
+              "$ref": "#/components/schemas/HarnessPart"
+            },
+            "title": "Goeswith",
+            "type": "array"
+          },
+          "lengthMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long those are, mm",
+            "title": "Lengthmm"
+          },
+          "manufacturer": {
+            "title": "Manufacturer",
+            "type": "string"
+          },
+          "mpn": {
+            "title": "Mpn",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "revisionId": {
+            "title": "Revisionid",
+            "type": "string"
+          },
+          "type": {
+            "description": "Its harness role. A pinout makes it a pre-wired connector or a ready-made cable",
+            "title": "Type",
+            "type": "string"
+          },
+          "updatedAt": {
+            "title": "Updatedat",
+            "type": "string"
+          },
+          "wireSizes": {
+            "description": "The sizes of those",
+            "items": {
+              "$ref": "#/components/schemas/WireSize"
+            },
+            "title": "Wiresizes",
+            "type": "array"
+          },
+          "wires": {
+            "description": "How many wires its pinout has",
+            "title": "Wires",
+            "type": "integer"
+          },
+          "workflowStage": {
+            "title": "Workflowstage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "componentId",
+          "revisionId",
+          "revision",
+          "type",
+          "name",
+          "mpn",
+          "manufacturer",
+          "description",
+          "facts",
+          "wires",
+          "lengthMm",
+          "wireSizes",
+          "workflowStage",
+          "updatedAt",
+          "createdBy",
+          "goesWith"
+        ],
+        "title": "HarnessPartDetail",
+        "type": "object"
+      },
+      "HarnessPartPage": {
+        "properties": {
+          "families": {
+            "description": "Every contact family in the catalog",
+            "items": {
+              "type": "string"
+            },
+            "title": "Families",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HarnessPart"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "pages": {
+            "title": "Pages",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size",
+          "pages",
+          "families"
+        ],
+        "title": "HarnessPartPage",
         "type": "object"
       },
       "HistoryConnector": {
@@ -53605,6 +53870,39 @@
         "title": "WhatIfRequest",
         "type": "object"
       },
+      "WireSize": {
+        "description": "Sized in one of the two.",
+        "properties": {
+          "awg": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Awg"
+          },
+          "mm2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mm2"
+          }
+        },
+        "required": [
+          "awg",
+          "mm2"
+        ],
+        "title": "WireSize",
+        "type": "object"
+      },
       "WorkItemChange": {
         "additionalProperties": false,
         "properties": {
@@ -55996,6 +56294,20 @@
     "/api/v1/catalog/categories": {
       "get": {
         "operationId": "list_catalog_categories",
+        "parameters": [
+          {
+            "description": "Leave out harness parts that have neither a symbol nor a footprint",
+            "in": "query",
+            "name": "hide_harness_parts",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Leave out harness parts that have neither a symbol nor a footprint",
+              "title": "Hide Harness Parts",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -56006,6 +56318,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "List released catalog categories",
@@ -56120,6 +56442,18 @@
               ],
               "title": "Kind",
               "type": "string"
+            }
+          },
+          {
+            "description": "Leave out harness parts that have neither a symbol nor a footprint",
+            "in": "query",
+            "name": "hide_harness_parts",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Leave out harness parts that have neither a symbol nor a footprint",
+              "title": "Hide Harness Parts",
+              "type": "boolean"
             }
           },
           {
@@ -57036,6 +57370,48 @@
           }
         },
         "summary": "Import a footprint for a component",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
+    "/api/v1/catalog/components/{component_id}/harness-part": {
+      "get": {
+        "operationId": "read_harness_part",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "component_id",
+            "required": true,
+            "schema": {
+              "title": "Component Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessPartDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read a harness part and what goes with it",
         "tags": [
           "catalog"
         ]
@@ -58664,6 +59040,123 @@
           }
         },
         "summary": "Export a KiCad database library bundle",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
+    "/api/v1/catalog/harness-parts": {
+      "get": {
+        "operationId": "search_harness_parts",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A harness role, such as contact",
+            "in": "query",
+            "name": "type",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "A harness role, such as contact",
+              "maxLength": 40,
+              "title": "Type",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A wire size the part takes or has, such as 28 AWG or 0.5 mm\u00b2",
+            "in": "query",
+            "name": "size",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "A wire size the part takes or has, such as 28 AWG or 0.5 mm\u00b2",
+              "maxLength": 20,
+              "title": "Size",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Contact family",
+            "in": "query",
+            "name": "family",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Contact family",
+              "maxLength": 120,
+              "title": "Family",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workflow_stage",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 20,
+              "title": "Workflow Stage",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessPartPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search harness parts",
         "tags": [
           "catalog"
         ]

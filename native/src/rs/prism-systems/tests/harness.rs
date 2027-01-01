@@ -43,6 +43,13 @@ fn contact(mpn: &str, thin: &str, thick: &str) -> (String, Value) {
     )
 }
 
+/// A part bought with wires whose pinout nobody has written down yet.
+fn undrawn(mpn: &str, role: &str) -> (String, Value) {
+    let (key, mut found) = part(mpn, json!({ "role": role }));
+    found["mount"] = json!("cable");
+    (key, found)
+}
+
 /// A part bought with wires, 28 AWG and 300 mm: a pre-wired connector, or a cable whose pins go
 /// straight through.
 fn bought(mpn: &str, colors: &[&str], cable: bool) -> (String, Value) {
@@ -114,6 +121,8 @@ fn sources() -> Sources {
         bought("PIGTAIL", &["black", "red", "white", "green"], false),
         bought("CABLE", &["black", "red", "white", "green"], true),
         part("PLAIN", json!(null)),
+        undrawn("UNDRAWN", "pre-wired-connector"),
+        undrawn("LEAD", "ready-made-cable"),
     ]
     .into_iter()
     .collect();
@@ -121,7 +130,7 @@ fn sources() -> Sources {
         "boards": { "a@c0ffee1": make("JA", refs(&a)), "b@c0ffee1": make("JB", refs(&b)),
                     "c@c0ffee1": board(&[("JC", &[("1", "+12V_C")])]) },
         "catalog": { "parts": parts,
-                     "pairs": { "JA-MPN|HSG": {}, "HSG|JA-MPN": {} } } }))
+                     "pairs": { "JA-MPN|HSG": {}, "HSG|JA-MPN": {}, "JA-MPN|UNDRAWN": {}, "JA-MPN|LEAD": {} } } }))
     .expect("the sources read")
 }
 
@@ -2353,4 +2362,15 @@ fn a_typed_length_counts_while_the_catalog_has_none() {
     let found = prism_systems::view(&doc, &sources);
     assert!(!codes(&found).contains(&"harness.pinout-look"));
     assert_eq!(found.harnesses[0].wires[0].cut_mm, Some(900.0));
+}
+
+#[test]
+fn a_bought_part_is_offered_by_its_role_before_it_has_a_pinout() {
+    let offered = |fields: Value| -> Vec<String> {
+        let doc = done(&wired(), &json!([set("ends", &json!(["c1"]), &fields)]));
+        let end = &view(&doc).harnesses[0].ends[0];
+        end.proposed_parts.iter().map(|p| p.mpn.clone()).collect()
+    };
+    assert_eq!(offered(json!({ "finish": "prewired" })), ["UNDRAWN"]);
+    assert_eq!(offered(json!({ "label": "P1" })), ["HSG"]);
 }

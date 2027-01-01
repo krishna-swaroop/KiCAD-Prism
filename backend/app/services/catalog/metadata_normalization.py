@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any, Iterable
 
+from app.services.catalog.harness_fields import harness_facts
 from app.services.catalog.metadata_descriptors import (
     BUILTIN_KEYWORD_KEYS,
     BUILTIN_SEARCH_DOCUMENT_KEYS,
@@ -98,9 +99,10 @@ def normalize_metadata(payload: dict[str, Any]) -> dict[str, Any]:
             ).strip(),
         }
     )
+    extra_fields = dict(payload.get("extra_fields") or payload.get("fields") or {})
     for descriptor in BUILTIN_METADATA_DESCRIPTORS:
-        # A device's ICD often comes by mail and has no address.
-        if descriptor.key == "datasheet_url" and payload.get("kind") == "device":
+        # A device's ICD often comes by mail and has no address, and a pigtail or a tape has none at all.
+        if descriptor.key == "datasheet_url" and (payload.get("kind") == "device" or harness_facts(extra_fields)):
             continue
         if descriptor.normalize_required and not normalized[descriptor.key]:
             raise ValueError(f"{descriptor.key} is required")
@@ -133,12 +135,13 @@ def normalize_metadata(payload: dict[str, Any]) -> dict[str, Any]:
     normalized["mpn_source"] = (
         MPN_SOURCE_MANUFACTURER if identity_kind == IDENTITY_KIND_MPN else MPN_SOURCE_PROVISIONAL_IPN
     )
-    raw_extra_fields = payload.get("extra_fields") or payload.get("fields") or {}
     normalized["extra_fields"] = {
         str(key): str(value or "")
-        for key, value in dict(raw_extra_fields).items()
+        for key, value in extra_fields.items()
         if str(key).strip()
     }
+    if "harness_role" in normalized["extra_fields"]:  # the database reads it too, and does not trim
+        normalized["extra_fields"]["harness_role"] = normalized["extra_fields"]["harness_role"].strip()
     return normalized
 
 

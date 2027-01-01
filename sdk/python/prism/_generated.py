@@ -976,6 +976,7 @@ class CatalogComponent(TypedDict, total=False):
     external_workflow_source: str | None
     external_workflow_url: str | None
     extra_fields: dict[str, Any]
+    harness_type: str | None
     id: str
     identity_kind: str
     interface: dict[str, Any]
@@ -3339,6 +3340,52 @@ class HarnessCad(TypedDict, total=False):
     link: CadLinkInfo | None
     shape: CadShape | None
     unmatched: list[str]
+
+
+class HarnessPart(TypedDict, total=True):
+    componentId: str
+    createdBy: str
+    description: str
+    facts: dict[str, Any]
+    lengthMm: float | None
+    manufacturer: str
+    mpn: str
+    name: str
+    revision: int
+    revisionId: str
+    type: str
+    updatedAt: str
+    wireSizes: list[WireSize]
+    wires: int
+    workflowStage: str
+
+
+class HarnessPartDetail(TypedDict, total=True):
+    componentId: str
+    createdBy: str
+    description: str
+    facts: dict[str, Any]
+    goesWith: list[HarnessPart]
+    lengthMm: float | None
+    manufacturer: str
+    mpn: str
+    name: str
+    revision: int
+    revisionId: str
+    type: str
+    updatedAt: str
+    wireSizes: list[WireSize]
+    wires: int
+    workflowStage: str
+
+
+class HarnessPartPage(TypedDict, total=True):
+    families: list[str]
+    items: list[HarnessPart]
+    page: int
+    page_size: int
+    pages: int
+    total: int
 
 
 class HistoryConnector(TypedDict, total=True):
@@ -9285,6 +9332,12 @@ class WhatIfRequest(TypedDict, total=True):
     operations: list[dict[str, Any]]
 
 
+class WireSize(TypedDict, total=True):
+    """Sized in one of the two."""
+    awg: int | None
+    mm2: float | None
+
+
 class WorkItemChange(TypedDict, total=False):
     action: str | None
     clear_recheck: bool
@@ -12096,19 +12149,20 @@ class GeneratedClient:
             query={"config_key": config_key},
         )
 
-    def list_catalog_categories(self) -> CatalogCategories:
+    def list_catalog_categories(self, *, hide_harness_parts: bool = False) -> CatalogCategories:
         """List released catalog categories"""
         return self._request(
             "GET",
             "/api/v1/catalog/categories",
+            query={"hide_harness_parts": hide_harness_parts},
         )
 
-    def list_catalog_components(self, *, q: str = '', source: str | None = None, availability_state: str | None = None, workflow_stage: str | None = None, validation_status: str | None = None, category: str | None = None, kind: str = 'part', include_inactive: bool = False, page: int = 1, page_size: int = 50, sort_by: str = '', sort_dir: str = 'asc', lightweight: bool = False) -> CatalogComponentPage:
+    def list_catalog_components(self, *, q: str = '', source: str | None = None, availability_state: str | None = None, workflow_stage: str | None = None, validation_status: str | None = None, category: str | None = None, kind: str = 'part', hide_harness_parts: bool = False, include_inactive: bool = False, page: int = 1, page_size: int = 50, sort_by: str = '', sort_dir: str = 'asc', lightweight: bool = False) -> CatalogComponentPage:
         """List catalog components"""
         return self._request(
             "GET",
             "/api/v1/catalog/components",
-            query={"q": q, "source": source, "availability_state": availability_state, "workflow_stage": workflow_stage, "validation_status": validation_status, "category": category, "kind": kind, "include_inactive": include_inactive, "page": page, "page_size": page_size, "sort_by": sort_by, "sort_dir": sort_dir, "lightweight": lightweight},
+            query={"q": q, "source": source, "availability_state": availability_state, "workflow_stage": workflow_stage, "validation_status": validation_status, "category": category, "kind": kind, "hide_harness_parts": hide_harness_parts, "include_inactive": include_inactive, "page": page, "page_size": page_size, "sort_by": sort_by, "sort_dir": sort_dir, "lightweight": lightweight},
         )
 
     def list_categories(self) -> CategoryList:
@@ -13076,6 +13130,14 @@ class GeneratedClient:
             "/api/v1/sim/a0/catalog",
         )
 
+    def read_harness_part(self, component_id: str) -> HarnessPartDetail:
+        """Read a harness part and what goes with it"""
+        return self._request(
+            "GET",
+            "/api/v1/catalog/components/{component_id}/harness-part",
+            path_params={"component_id": component_id},
+        )
+
     def read_impedance_sites(self, project_id: str, setup_id: str) -> list[dict[str, Any]]:
         """Read Impedance Sites"""
         return self._request(
@@ -13663,6 +13725,14 @@ class GeneratedClient:
             "GET",
             "/api/v1/catalog/devices",
             query={"q": q, "limit": limit},
+        )
+
+    def search_harness_parts(self, *, q: str = '', type: str = '', size: str = '', family: str = '', workflow_stage: str = '', page: int = 1, page_size: int = 50) -> HarnessPartPage:
+        """Search harness parts"""
+        return self._request(
+            "GET",
+            "/api/v1/catalog/harness-parts",
+            query={"q": q, "type": type, "size": size, "family": family, "workflow_stage": workflow_stage, "page": page, "page_size": page_size},
         )
 
     def search_parts(self, *, q: str = '', limit: int = 8) -> dict[str, Any]:

@@ -468,11 +468,13 @@ app.include_router(search_parts_router)
 # System Builder's routes exist only while it is on (PRISM_SYSTEMS_ENABLED); off, they 404.
 if settings.PRISM_SYSTEMS_ENABLED:
     from app.api.catalog_devices import router as catalog_devices_router
+    from app.api.catalog_harness_parts import router as catalog_harness_parts_router
     from app.api.systems import router as systems_router
     from app.api.systems_assembly import router as systems_assembly_router
     from app.api.systems_uploads import router as systems_uploads_router
 
     app.include_router(catalog_devices_router)
+    app.include_router(catalog_harness_parts_router)
     app.include_router(systems_router)
     app.include_router(systems_assembly_router)
     app.include_router(systems_uploads_router)

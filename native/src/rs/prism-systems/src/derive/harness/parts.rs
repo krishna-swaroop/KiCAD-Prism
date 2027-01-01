@@ -337,12 +337,17 @@ fn catalog_ref(p: &Part) -> PartRef {
 
 /// Whether a part is a housing, or any other cable-side part without wires of its own.
 fn housing(part: &Part) -> bool {
-    let housing = part.harness.as_ref().is_some_and(|h| h.role == "housing");
-    part.pinout.is_none() && (housing || part.mount.as_deref() == Some("cable"))
+    let role = part.harness.as_ref().map(|h| h.role.as_str());
+    let bought = matches!(role, Some("pre-wired-connector" | "ready-made-cable"));
+    let cable_side = role == Some("housing") || part.mount.as_deref() == Some("cable");
+    part.pinout.is_none() && !bought && cable_side
 }
 
+/// Whether a part is a connector bought with its wires, which its pinout says over its role.
 fn prewired(part: &Part) -> bool {
-    part.pinout.as_ref().is_some_and(|p| !p.is_cable())
+    let role = part.harness.as_ref().map(|h| h.role.as_str());
+    let pinout = part.pinout.as_ref().map(|p| !p.is_cable());
+    pinout.unwrap_or(role == Some("pre-wired-connector"))
 }
 
 /// The parts of a kind that the catalog pairs with a connector's part; None without one.

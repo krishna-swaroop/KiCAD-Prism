@@ -12,7 +12,7 @@ from typing import Any
 import uuid
 
 from app.core import errors, policy
-from app.services.catalog import device_store
+from app.services.catalog import device_store, harness_catalog, harness_parts
 from app.services.catalog.conflicts import manifest_conflict, revision_conflict
 from app.services.catalog.component_read_models import (
     VALIDATION_STATUS_FAILED,
@@ -387,16 +387,27 @@ class CatalogReleaseWorkflow:
             """,
             (revision_id,),
         ).fetchone()
-        if (
-            not default_representation
-            or not default_representation["symbol_asset_id"]
-            or not default_representation["footprint_asset_id"]
-        ):
+        complete = (
+            default_representation
+            and default_representation["symbol_asset_id"]
+            and default_representation["footprint_asset_id"]
+        )
+        if not complete and not self._has_harness_role(conn, revision_id):
+            if harness_parts.engine_pinouts(conn, [str((component or {}).get("id") or "")]):
+                raise ValueError("Cannot release a part with a pinout before its harness type is saved")
             raise ValueError("Cannot release component without one complete default representation")
-        if self._klc.release_gate() == "block" and validation["status"] in _RELEASE_BLOCKING_VALIDATION:
+        # What a harness part does have is checked like any other part's.
+        checked = bool(complete or validation["assets"])
+        if checked and self._klc.release_gate() == "block" and validation["status"] in _RELEASE_BLOCKING_VALIDATION:
             raise ValueError("Cannot release component until required symbol and footprint assets pass KLC validation")
         if policy.systems_enabled():
             self._assert_device_complete(conn, revision_id)
+
+    @staticmethod
+    def _has_harness_role(conn: Any, revision_id: str) -> bool:
+        return bool(conn.execute(
+            f"SELECT 1 FROM component_revisions WHERE id = %s AND {harness_catalog.has_role('extra_fields')}", (revision_id,)
+        ).fetchone())
 
     @staticmethod
     def _assert_device_complete(conn: Any, revision_id: str) -> None:

@@ -94,7 +94,7 @@ COMPONENT_PAYLOAD_KEYS = (
     "value", "manufacturer", "mpn", "description", "package_name", "category",
     "datasheet_url", "vendor", "vendor_part_number", "mass_g", "rqjc_c_w",
     "rqjc_top_c_w", "temp_max_c", "temp_min_c", "power_dissipation_w", "rate",
-    "sap_code", "keywords", "extra_fields", "interface", "source_ref", "availability_state", "missing_assets",
+    "sap_code", "keywords", "extra_fields", "interface", "source_ref", "availability_state", "missing_assets", "harness_type",
     "place_enabled", "local_inventory", "stock_known", "stock_quantity", "stock_uom",
     "inventory_status", "supply", "serial_number", "lot_number", "pedigree",
     "last_synced_at", "is_active", "revision_id", "revision", "version",
@@ -1023,7 +1023,7 @@ class ComponentCatalogPostgresIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(
             _contract_digest(imported_symbol),
-            "6c3b17c9d7a8a64543946db5617816f4b7aec3cef86956571e440f7ad4583562",
+            "afb2b25ad2b1a75d06ca4c6a2d16815fec09d4df395a3cd658f554cc76987da5",
             {
                 "preview_status": [item.get("status") for item in imported_symbol["previews"]],
                 "preview_paths": [
@@ -1039,7 +1039,7 @@ class ComponentCatalogPostgresIntegrationTests(unittest.TestCase):
         self.assertEqual(tuple(imported_footprint), COMPONENT_PAYLOAD_KEYS)
         self.assertEqual(
             _contract_digest(imported_footprint),
-            "02087755b225e854f98fecc4c564b9c02c00a0f46e47fd3e4a8e15ec64c4ba18",
+            "3d26e0686663f79b06fe2a9d80ccbc3ea9ca3bc56c12ccd86a50546ca79c8f91",
         )
         with_model = self.service.attach_auxiliary_asset(
             component["id"],
@@ -1095,7 +1095,7 @@ class ComponentCatalogPostgresIntegrationTests(unittest.TestCase):
         self.assertEqual(tuple(released), COMPONENT_PAYLOAD_KEYS)
         self.assertEqual(
             _contract_digest(released),
-            "367962ef16d37c090efb18ac9e37e286c55e276ce114e9a3ec2bf070fe0b1c45",
+            "8d564f1b15a96d40c5bad9b044df2164cd2a98af95f1e424e4973f0ae6e15230",
         )
         self.assertEqual(released["identity_kind"], "mpn")
         self.assertEqual(released["mpn"], component["mpn"])
@@ -1788,7 +1788,7 @@ class ComponentCatalogPostgresIntegrationTests(unittest.TestCase):
         self.assertEqual(survivor["slug"], component["slug"])
 
     def test_an_older_catalog_gains_the_harness_manufacturing_fields(self) -> None:
-        """A catalog from before migration 29 gets the new fields and roles; a list of roles someone changed stays."""
+        """A catalog from before migrations 29 and 32 gets the new fields and roles; a list of roles someone changed stays."""
         for before, after in ((list(SECOND_ROLES), list(ROLES)), (["housing", "bracket"], ["housing", "bracket"])):
             with self.subTest(roles=before):
                 with self.service.connection() as conn:

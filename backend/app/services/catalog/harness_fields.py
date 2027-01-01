@@ -3,7 +3,7 @@
 Housings, contacts, cables and coverings are ordinary ``part`` components.
 Their harness attributes are metadata fields in the ``harness`` group, stored in
 a revision's ``extra_fields`` and seeded as built-in definitions by catalog
-migrations 15 and 29, so they are versioned and reviewed with the revision. All are
+migrations 15, 29 and 32, so they are versioned and reviewed with the revision. All are
 optional; :func:`harness_facts` reads them the way a system build does.
 """
 
@@ -14,10 +14,13 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 GROUP = "harness"
-#: The roles migration 15 seeded, those migration 27 left, and those there are now (migration 29).
+#: The roles migration 15 seeded, those migrations 27 and 29 left, and those there are now (migration 32).
 FIRST_ROLES = ("housing", "contact", "cable", "sleeve", "heat-shrink", "tape", "zip-ties", "label", "marker")
 SECOND_ROLES = (*FIRST_ROLES, "wire", "seal")
-ROLES = (*SECOND_ROLES, "backshell", "terminal", "splice")
+THIRD_ROLES = (*SECOND_ROLES, "backshell", "terminal", "splice")
+#: A connector bought with its wires, and a cable bought finished.
+PREWIRED, READY_MADE = "pre-wired-connector", "ready-made-cable"
+ROLES = (*THIRD_ROLES, PREWIRED, READY_MADE, "other")
 
 
 @dataclass(frozen=True)
@@ -109,3 +112,14 @@ def harness_facts(extra_fields: Mapping[str, Any]) -> dict[str, Any] | None:
         if value is not None:
             facts[field.fact] = value
     return facts if "role" in facts else None
+
+
+def harness_type(extra_fields: Mapping[str, Any], pinout: Mapping[str, Any] | None) -> str | None:
+    """What a part is on a harness, one of :data:`ROLES`; None for a part that is for none.
+
+    A pinout says it over the role: it belongs to what is bought with its wires, and parts
+    had one before there were roles for them.
+    """
+    if pinout:
+        return READY_MADE if "to" in pinout["wires"][0] else PREWIRED
+    return (harness_facts(extra_fields) or {}).get("role")
