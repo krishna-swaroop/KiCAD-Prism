@@ -2145,6 +2145,8 @@ function frameParts(parts) {
   }
   const bounds = mergeBounds(boxes);
   if (!bounds) return false;
+  // Gone to: the opening view no longer follows the boards as they load or move.
+  system.framed = true;
   camera.frame(bounds);
   return true;
 }
