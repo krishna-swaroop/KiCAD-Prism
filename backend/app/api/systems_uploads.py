@@ -67,7 +67,7 @@ class Sheets(BaseModel):
 @router.post("/spreadsheet", response_model=Sheets, summary="Read a spreadsheet",
              openapi_extra={"requestBody": {"required": True, "content": {
                  "application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}},
-             responses={413: {"description": "The file is too large."}, 422: {"description": "Not a readable Excel file (`invalid_spreadsheet`)."}})
+             responses={400: {"description": "Not a readable Excel file (`invalid_spreadsheet`)."}, 413: {"description": "The file is too large."}})
 async def read_spreadsheet(request: Request, _user: AuthenticatedUser = Depends(require_designer)):
     """The sheets of an Excel file (.xlsx or .xlsm) as rows of text, to import a wire list from. Nothing is stored."""
     data = b""
@@ -75,10 +75,7 @@ async def read_spreadsheet(request: Request, _user: AuthenticatedUser = Depends(
         data += chunk
         if len(data) > SHEET_MAX_BYTES:
             raise errors.BadRequest(f"The file is over {SHEET_MAX_BYTES // 2**20} MiB", status_code=413)
-    try:
-        found = await run_in_threadpool(spreadsheet.sheet_rows, data, max_bytes=SHEET_MAX_BYTES, max_unpacked=SHEET_MAX_UNPACKED, sheets=MOST_SHEETS)
-    except spreadsheet.SpreadsheetError as error:
-        raise errors.Invalid(str(error), code=error.code) from error
+    found = await run_in_threadpool(spreadsheet.sheet_rows, data, max_bytes=SHEET_MAX_BYTES, max_unpacked=SHEET_MAX_UNPACKED, sheets=MOST_SHEETS)
     return {"sheets": [{"name": name, "rows": rows} for name, rows in found]}
 
 
