@@ -887,7 +887,7 @@ export class Renderer {
         console.error(`Uncaptured WebGPU error: ${event.error?.message || event.error}`);
       });
       device.lost.then((info) => {
-        // A scene that is closed destroys its device on purpose (SB2-27); that is not a loss.
+        // A view that is closed destroys its device on purpose (SB2-27); that is not a loss.
         if (info.reason !== "destroyed") console.error(`WebGPU device lost: ${info.reason}`, info.message);
       });
       this.context = canvas.getContext("webgpu");
@@ -2182,7 +2182,9 @@ export class Renderer {
     else setTimeout(warm, 16);
   }
 
+  /** Release everything, the device included unless it is another renderer's: GPU memory goes now, not at GC. */
   dispose() {
+    if (this.disposed) return;
     this.disposed = true;
     this.highlightPass?.dispose();
     this.highlightPass = null;
@@ -2229,6 +2231,9 @@ export class Renderer {
     this.featureMaskBuffer = null;
     this.drawStateCache = null;
     this.bundleCache.clear();
+    if (this.shareFrom) return;
+    this.context?.unconfigure?.();
+    this.device.destroy?.();
   }
 
   setBarrels(records) {

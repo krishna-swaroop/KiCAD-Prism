@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Boxes, Cable, ChevronDown, FileBox, Loader2, Plug, Maximize, Move3d, MousePointer2, Tag } from "lucide-react";
+import { Boxes, Cable, ChevronDown, Eye, FileBox, Loader2, Plug, Maximize, Move3d, MousePointer2, Tag } from "lucide-react";
 import { toast } from "sonner";
 
 import { Semantic3dControls, prismViewerThemeStyle } from "@/components/semantic-3d-controls";
@@ -18,8 +18,11 @@ import { useServerState } from "@/lib/server-state";
 import { AssemblyDialog } from "./assembly-dialog";
 import { ConnectorMarks, type Pointing } from "./connector-marks";
 import { ownHarnesses, packagedHarnesses } from "./harness";
-import { changeCount, MATE, sceneDescriptor, takeChanges, waitingChanges } from "./scene";
+import { changeCount, hiddenCount, MATE, NOTHING_HIDDEN, sceneDescriptor, takeChanges, waitingChanges } from "./scene";
+import { SceneMenu } from "./scene-menu";
 import type { SceneState } from "./use-scene";
+import { notPlaced, notRouted, type Waiting } from "./waiting";
+import { WaitingMenu } from "./waiting-menu";
 
 const MODELS = ".step,.stp,.glb";
 
@@ -61,6 +64,7 @@ export function System3d({ systemId, document, view, state, below, selected, tra
   const [dragging, setDragging] = useState(false);
   const [labels, setLabels] = useState(false);
   const [cabled, setCabled] = useState(true);
+  const [hidden, setHidden] = useState(NOTHING_HIDDEN);
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
   const file = useRef<HTMLInputElement>(null);
@@ -71,17 +75,17 @@ export function System3d({ systemId, document, view, state, below, selected, tra
   // Where the harnesses were worked out from, which a part just moved has left.
   const homes = useMemo(() => new Map(view.places.map(({ id, translationMm, rotation }) => [id, { translationMm, rotation }])), [view]);
   const harnesses = useMemo(() => (scene ? [...ownHarnesses(view.harnesses, shaping), ...packagedHarnesses(scene, homes)] : []), [scene, view, shaping, homes]);
-  const made = useMemo(() => (scene ? sceneDescriptor(scene, own, changes, names, canEdit, cabled ? harnesses : [], homes) : null), [scene, own, changes, names, canEdit, cabled, harnesses, homes]);
+  const made = useMemo(() => (scene ? sceneDescriptor(scene, own, changes, names, canEdit, cabled ? harnesses : [], homes, hidden) : null), [scene, own, changes, names, canEdit, cabled, harnesses, homes, hidden]);
   const unrouted = harnesses.flatMap((h) => (h.inside ? [] : h.bundles.filter((b) => b.run?.source !== "cad"))).length;
-  // The first with no path at all is held up by a connector with no position: its device is where that is put right.
-  const showUnrouted = () => {
-    const all = view.harnesses.flatMap((h) => h.bundles.flatMap((b) => (b.run?.source === "cad" ? [] : [{ h, b }])));
-    const next = all.find((u) => !u.b.run) ?? all[0];
-    if (!next) return;
-    const lost = next.b.run ? undefined : next.h.ends.find((e) => e.occ && !e.at);
-    onSelect(lost?.occ ?? `${next.h.id}/${next.b.id}`);
-  };
   const models = useMemo(() => new Map((scene?.items ?? []).flatMap((i) => { const model = changes.reshaped.get(i.path) ?? i.model; return model ? [[i.path, model] as const] : []; })), [scene, changes]);
+  // Where what is missing is put right: in view, selected, and with the tool for it on.
+  const goTo = (row: Waiting) => {
+    onSelect(row.select);
+    setHidden(NOTHING_HIDDEN);
+    setMoving(canEdit && Boolean(row.move));
+    onPointing(canEdit ? row.point ?? null : null);
+    whenReady(element, (v) => v.frameParts(row.frame.map((occurrence) => ({ occurrence, reference: null }))));
+  };
   const drawn = useMemo(() => new Map([...own].map(([id, pose]) => [id, changes.moved.get(id) ?? pose])), [own, changes]);
   const lastSent = useRef<typeof made>(null);
   const latest = useCommittedRef({ onSelect, onItem, onPick, onApply });
@@ -194,7 +198,8 @@ export function System3d({ systemId, document, view, state, below, selected, tra
 
   const count = changeCount(changes);
   const live = Boolean(cad?.link?.live) && !state.offline;
-  const loose = scene?.items.filter((i) => i.source === "unplaced" && !i.path.includes("/")) ?? [];
+  const loose = scene ? notPlaced(scene, names) : [];
+  const away = hiddenCount(hidden);
   const failed = scene?.assets.filter((a) => a.status === "failed").length ?? 0;
   const building = scene?.assets.filter((a) => a.status === "building").length ?? 0;
   const tool = (label: string, keys: string, on: boolean, icon: React.ReactNode, run: () => void) => (
@@ -219,8 +224,9 @@ export function System3d({ systemId, document, view, state, below, selected, tra
           </>
         ) : null}
         <span className="ml-auto flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-          {unrouted ? <Button size="xs" variant="ghost" className="text-warning-text" onClick={showUnrouted}>{`${unrouted} ${unrouted === 1 ? "bundle" : "bundles"} not routed`}</Button> : null}
-          {loose.length ? <Button size="xs" variant="ghost" className="text-warning-text" onClick={() => onSelect(loose[0].path)}>{`${loose.length} not placed`}</Button> : null}
+          {away ? <Button size="xs" variant="ghost" title="Show all" onClick={() => setHidden(NOTHING_HIDDEN)}><Eye /> {`${away} hidden`}</Button> : null}
+          {unrouted ? <WaitingMenu label={`${unrouted} ${unrouted === 1 ? "bundle" : "bundles"} not routed`} rows={notRouted(view.harnesses, document, new Set(models.keys()))} onGo={goTo} /> : null}
+          {loose.length ? <WaitingMenu label={`${loose.length} not placed`} rows={loose} onGo={goTo} /> : null}
           {failed ? <span className="shrink-0 text-destructive-text">{`${failed} ${failed === 1 ? "board" : "boards"} failed`}</span> : null}
           {scene && state.error ? <span role="alert" className="flex min-w-0 items-center gap-1.5 text-destructive-text"><span className="truncate" title={state.error}>Out of date</span><Button size="xs" variant="outline" onClick={() => void state.again()}>Retry</Button></span> : null}
           {building ? <span className="flex items-center gap-1.5"><Loader2 className="size-3 animate-spin" />{`${building} ${building === 1 ? "board" : "boards"}`}</span> : null}
@@ -245,6 +251,7 @@ export function System3d({ systemId, document, view, state, below, selected, tra
       <div ref={area} className={cn("relative min-h-0 flex-1 overflow-hidden", pointing && "[&_prism-semantic-viewer]:cursor-crosshair")}>
         <prism-semantic-viewer ref={setElement} mode="system" hide-panel="true" active={onScreen ? "true" : "false"} move-allowed={canEdit ? "true" : "false"} className="block h-full min-h-0 w-full" />
         <Semantic3dControls viewer={element} mode="system" defaultOpen={false} onVisibleWidthChange={setInset} />
+        <SceneMenu viewer={element} names={names} hidden={hidden} onHide={setHidden} />
         <ConnectorMarks viewer={element} host={area} document={document} poses={drawn} models={models} selected={top} pointing={canEdit ? pointing : null}
           onPlaced={(op, device) => { onApply([op]); onSelect(device); onPointing(null); }} onStop={() => onPointing(null)} onSelect={onSelect} />
         {!scene ? (

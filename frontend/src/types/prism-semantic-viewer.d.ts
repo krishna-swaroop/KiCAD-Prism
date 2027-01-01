@@ -103,6 +103,8 @@ export interface PrismSemanticContextMenuDetail {
     /** Component under the cursor, if any. */
     reference?: string;
     value?: string;
+    /** mode="system": what is under the cursor, by its path; absent off everything. */
+    occurrence?: string;
 }
 
 export type PrismSemanticLayerPreset = "all" | "none" | "outer" | "inner";

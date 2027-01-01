@@ -329,8 +329,6 @@ export class SceneRenderer {
     this.tubes = null;
     for (const id of [...this.assets.keys()]) this.removeAsset(id);
     this.host.dispose();
-    this.host.context?.unconfigure?.();
-    this.device.destroy?.();
   }
 }
 

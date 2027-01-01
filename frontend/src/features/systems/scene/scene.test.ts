@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Pose, SceneItem, SystemCad, SystemDocument, SystemModel, SystemScene } from "../api";
 import { placeConnector } from "./connector-marks";
 import type { Drawn } from "./harness";
-import { cadChanges, changeCount, matePlaces, matrixOf, NO_CHANGES, ownPoses, quarterTurn, samePose, sceneDescriptor, spotIn, takeChanges, viewerPoint } from "./scene";
+import { cadChanges, changeCount, hiddenCount, hidePart, hideThings, matePlaces, matrixOf, NO_CHANGES, NOTHING_HIDDEN, ownPoses, quarterTurn, samePose, sceneDescriptor, spotIn, takeChanges, viewerPoint } from "./scene";
 
 const at = (x: number, y = 0, z = 0): Pose => ({ translationMm: [x, y, z], rotation: [0, 0, 0, 1] });
 const model = (key: string): SystemModel => ({ key, name: "fan.glb", kind: "glb", up: "y", boundsMm: { minMm: [0, 0, 0], maxMm: [1, 1, 1] }, url: `/m/${key}.glb` });
@@ -140,4 +140,17 @@ it("puts a mating part's model face to face with its connector, pin 1 to pin 1",
   expect(at(-1, 0, 0)).toEqual([0, 1, -5]);
   expect(at(0, 0, 1)).toEqual([-1, 0, -5]);
   expect(matePlaces([{ harness: "h2", end: "c1", model, matrixMm: [] }], [h], homes)).toEqual([]);
+});
+
+it("leaves out what is hidden, and keeps its board loaded", () => {
+  const things = { ...scene(item("a", at(0)), item("a/x", at(1), { parent: "a" }), item("b", at(2))), assets: [{ id: "a", status: "ready" as const, bundleUrl: "/a" }, { id: "b", status: "ready" as const, bundleUrl: "/b" }] };
+  const own = ownPoses(things, document(["a", "b"]));
+  const hidden = hidePart(hideThings(NOTHING_HIDDEN, ["a"]), "b", "J4");
+  const { assets, occurrences } = sceneDescriptor(things, own, NO_CHANGES, new Map(), false, [], new Map(), hidden);
+  expect(occurrences.map((o) => o.path)).toEqual(["b"]);
+  expect(occurrences[0]).toMatchObject({ hiddenParts: ["J4"] });
+  expect(assets.map((a) => a.assetId)).toEqual(["at:a", "at:b"]);
+  expect(hiddenCount(hidden)).toBe(2);
+  // A part of something hidden whole is not counted again.
+  expect(hiddenCount(hidePart(hidden, "a", "U1"))).toBe(2);
 });
