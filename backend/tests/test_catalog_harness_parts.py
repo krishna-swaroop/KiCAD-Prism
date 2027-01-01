@@ -179,12 +179,12 @@ class PartSetStoreTest(unittest.TestCase):
         head = self._write(pinout)
         edit = lambda extra: self.service.update_component_metadata(  # noqa: E731
             self.part, {"description": str(extra), "extra_fields": extra}, actor="author@example.com", expected_revision_id=self._head()["revision_id"])
-        kept = edit({"rohs": "yes"})
-        self.assertEqual((kept["interface"], kept["harness_type"], kept["extra_fields"]["rohs"]), (head["interface"], "pre-wired-connector", "yes"))
+        kept = edit({"harness_strip_mm": "2"})
+        self.assertEqual((kept["interface"], kept["harness_type"], kept["extra_fields"]["harness_strip_mm"]), (head["interface"], "pre-wired-connector", "2"))
         with self.assertRaisesRegex(ValueError, "Delete the pinout"):
             edit({"harness_role": "contact"})
         # Clearing the role changes nothing, and a bulk edit says so before it is applied.
-        self.assertEqual(edit({"rohs": "yes", "harness_role": ""})["harness_type"], "pre-wired-connector")
+        self.assertEqual(edit({"harness_strip_mm": "2", "harness_role": ""})["harness_type"], "pre-wired-connector")
         head = self._head()
         batch = self.service.stage_metadata_batch(
             [{"component_id": self.part, "expected_revision_id": head["revision_id"], "patch": {"harness_role": "contact"}}],
