@@ -32953,28 +32953,48 @@
             "description": "How long the wires are, mm",
             "title": "Lengthmm"
           },
-          "updatedAt": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Send it back with a change",
-            "title": "Updatedat"
+          "wires": {
+            "items": {
+              "$ref": "#/components/schemas/PinoutWire"
+            },
+            "title": "Wires",
+            "type": "array"
+          }
+        },
+        "required": [
+          "wires"
+        ],
+        "title": "Pinout",
+        "type": "object"
+      },
+      "PinoutRequest": {
+        "additionalProperties": false,
+        "description": "The whole pinout. Without wires the part has none.",
+        "properties": {
+          "change_summary": {
+            "default": "Change pinout",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Change Summary",
+            "type": "string"
           },
-          "updatedBy": {
+          "lengthMm": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "number"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Updatedby"
+            "description": "How long the wires are, mm",
+            "title": "Lengthmm"
+          },
+          "manifest_hash": {
+            "description": "Of the revision it was written from. A draft keeps its id while its pinout changes",
+            "maxLength": 100,
+            "title": "Manifest Hash",
+            "type": "string"
           },
           "wires": {
             "items": {
@@ -32986,49 +33006,7 @@
         },
         "required": [
           "wires",
-          "updatedBy",
-          "updatedAt"
-        ],
-        "title": "Pinout",
-        "type": "object"
-      },
-      "PinoutRequest": {
-        "additionalProperties": false,
-        "description": "The whole pinout. Without wires the part has none.",
-        "properties": {
-          "lengthMm": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Lengthmm"
-          },
-          "updatedAt": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "As read. Refused if someone has changed the pinout since",
-            "title": "Updatedat"
-          },
-          "wires": {
-            "items": {
-              "$ref": "#/components/schemas/PinoutWire"
-            },
-            "title": "Wires",
-            "type": "array"
-          }
-        },
-        "required": [
-          "wires"
+          "manifest_hash"
         ],
         "title": "PinoutRequest",
         "type": "object"
@@ -58027,7 +58005,7 @@
     },
     "/api/v1/catalog/components/{component_id}/pinout": {
       "get": {
-        "description": "For a pre-wired connector or a ready-made cable. System Builder checks the harness's wires against them.",
+        "description": "Of the current revision. System Builder checks the harness's wires against them. An earlier revision has its own under ``interface``.",
         "operationId": "get_pinout",
         "parameters": [
           {
@@ -58068,8 +58046,8 @@
         ]
       },
       "put": {
-        "description": "Harnesses that use the part are checked against the new wires from then on.",
-        "operationId": "set_pinout",
+        "description": "Your own revision that is Open or In progress, and was never reviewed or released, changes in place; after any other a\nnew draft is made. Its harness role becomes ``pre-wired-connector``, or\n``ready-made-cable`` when the wires have a pin at both ends. ``If-Match`` names the revision it was written from.",
+        "operationId": "write_pinout",
         "parameters": [
           {
             "in": "path",
@@ -58078,6 +58056,24 @@
             "schema": {
               "title": "Component Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "The ETag of the revision it was written from.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The ETag of the revision it was written from.",
+              "title": "If-Match"
             }
           }
         ],
@@ -58096,14 +58092,20 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Pinout"
+                  "$ref": "#/components/schemas/CatalogComponent"
                 }
               }
             },
             "description": "Successful Response"
           },
-          "409": {
-            "description": "Someone else changed the pinout since `updatedAt`."
+          "400": {
+            "description": "It cannot be stored."
+          },
+          "404": {
+            "description": "No such part."
+          },
+          "412": {
+            "description": "Someone changed it since."
           },
           "422": {
             "content": {
@@ -58116,7 +58118,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Replace the wires a connector or cable is bought with",
+        "summary": "Write the wires a connector or cable is bought with",
         "tags": [
           "catalog"
         ]

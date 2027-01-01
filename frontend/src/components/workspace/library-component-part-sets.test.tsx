@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { Toaster } from "sonner";
+import { Toaster, toast } from "sonner";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import * as client from "./catalog-client";
@@ -13,7 +13,8 @@ const show = (items: object[], canMutate = true) => {
   vi.mocked(client.savePartSets).mockImplementation(async (_, saved) => ({ items: saved, updatedBy: "me", updatedAt: "t2" }));
   render(<PartSetsPanel componentId={`c${part += 1}`} canMutate={canMutate} />);
 };
-beforeEach(() => vi.clearAllMocks());
+// What an earlier test was told does not stand in the way of this one.
+beforeEach(() => { vi.clearAllMocks(); toast.dismiss(); });
 
 it("saves a new set once it has a part, as the version it read", async () => {
   show([PLAIN]);

@@ -562,7 +562,7 @@ class ComponentCatalogDomainService:
 
     def list_categories(self, *, hide_harness_parts: bool = False) -> list[dict[str, Any]]:
         self.initialize()
-        if hide_harness_parts:  # a pinout changes what it leaves out, and clears no cache
+        if hide_harness_parts:
             with self._connect() as conn:
                 return self._component_queries.list_categories(conn, hide_harness_parts=True)
         now = time.monotonic()

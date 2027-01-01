@@ -20,7 +20,7 @@ const cable = { id: "cb1", kind: "cable" } as ViewCable;
 
 beforeEach(() => {
   vi.mocked(client.listComponents).mockResolvedValue({ items: [{ id: "p0", mpn: "PIGTAIL-LONG" }, { id: "p1", mpn: "Pigtail" }] } as never);
-  vi.mocked(client.readPinout).mockResolvedValue({ ...PIGTAIL, updatedBy: null, updatedAt: null });
+  vi.mocked(client.readPinout).mockResolvedValue(PIGTAIL);
 });
 
 it("says how many wires of which size a part has, and how long", () => {

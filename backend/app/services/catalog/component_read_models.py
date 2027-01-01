@@ -5,9 +5,8 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from app.core.config import settings
-from app.services.catalog import harness_catalog
 from app.services.catalog.asset_types import PLACE_REQUIRED_ASSET_TYPES
-from app.services.catalog.harness_fields import harness_facts
+from app.services.catalog.harness_fields import harness_type
 from app.services.catalog.inventory_policy import aggregate_inventory_locations
 from app.services.catalog.metadata_normalization import IDENTITY_KIND_MPN
 from app.services.catalog.normalization import (
@@ -662,14 +661,8 @@ class CatalogComponentReadModels:
         preloaded_local_inventory: Any = _PRELOAD_UNSET,
         preloaded_supply_sources: list[dict[str, Any]] | None = None,
         representation_id: str = "",
-        preloaded_harness_type: Any = _PRELOAD_UNSET,
     ) -> dict[str, Any]:
-        component_id = str(component_row["id"])
-        harness_type = (
-            harness_catalog.types(conn, [(component_id, revision_row["extra_fields"])]).get(component_id)
-            if preloaded_harness_type is _PRELOAD_UNSET
-            else preloaded_harness_type
-        )
+        harness_role = harness_type(json_loads(revision_row["extra_fields"], {}))
         assets = (
             preloaded_assets
             if preloaded_assets is not None
@@ -706,7 +699,7 @@ class CatalogComponentReadModels:
             is_active=bool(component_row["is_active"]),
             identity_kind=str(component_row.get("identity_kind") or IDENTITY_KIND_MPN),
             kind=str(component_row.get("kind") or "part"),
-            harness=harness_facts(json_loads(revision_row["extra_fields"], {})) is not None,
+            harness=harness_role is not None,
         )
         if preloaded_local_inventory is _PRELOAD_UNSET:
             local_inventory = self.local_inventory(conn, str(component_row["id"]))
@@ -783,7 +776,7 @@ class CatalogComponentReadModels:
             "source_ref": json_loads(revision_row.get("source_ref_json"), {}),
             "availability_state": availability_state,
             "missing_assets": missing_assets,
-            "harness_type": harness_type,
+            "harness_type": harness_role,
             "place_enabled": place_enabled,
             "local_inventory": local_inventory,
             "stock_known": local_inventory is not None,
@@ -849,8 +842,8 @@ class CatalogComponentReadModels:
         validation_summary: dict[str, Any] | None = None,
         default_symbol_asset_id: str = "",
         default_footprint_asset_id: str = "",
-        harness_type: str | None = None,
     ) -> dict[str, Any]:
+        harness_role = harness_type(json_loads(revision_row["extra_fields"], {}))
         assets_by_id = {str(asset["id"]): asset for asset in assets}
         symbol_asset = assets_by_id.get(str(default_symbol_asset_id or ""))
         footprint_asset = assets_by_id.get(str(default_footprint_asset_id or ""))
@@ -861,7 +854,7 @@ class CatalogComponentReadModels:
             is_active=bool(component_row["is_active"]),
             identity_kind=str(component_row.get("identity_kind") or IDENTITY_KIND_MPN),
             kind=str(component_row.get("kind") or "part"),
-            harness=harness_facts(json_loads(revision_row["extra_fields"], {})) is not None,
+            harness=harness_role is not None,
         )
         # Lightweight payloads are used by the KiCad remote panel; avoid validation lookups on search paths.
         validation_summary = validation_summary or {
@@ -909,7 +902,7 @@ class CatalogComponentReadModels:
             "symbol_name": str(symbol_asset["target_name"]) if symbol_asset else "",
             "availability_state": availability_state,
             "missing_assets": missing_assets,
-            "harness_type": harness_type,
+            "harness_type": harness_role,
             "place_enabled": place_enabled,
             "local_inventory": None,
             "stock_known": False,

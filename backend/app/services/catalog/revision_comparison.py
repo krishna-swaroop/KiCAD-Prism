@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
+from app.services.catalog import harness_parts
 from app.services.catalog.normalization import (
     json_loads,
     preview_base_kind,
@@ -33,6 +35,11 @@ REVISION_DIFF_METADATA_FIELDS: tuple[str, ...] = (
     "rate",
     "sap_code",
 )
+
+
+def _pin_order(field: str) -> str:
+    """Pins in the order people count them; every other field by its name."""
+    return re.sub(r"\d+", lambda digits: digits[0].zfill(9), field) if field.startswith("pinout:") else field
 
 
 class CatalogRevisionComparison:
@@ -100,6 +107,19 @@ class CatalogRevisionComparison:
             }
         return said
 
+    @staticmethod
+    def _pinout_fields(revision: dict[str, Any]) -> dict[str, str]:
+        """The wires a part is bought with, one field for each."""
+        pinout = harness_parts.pinout_of(revision)
+        if not pinout:
+            return {}
+        said = {"pinout": f"{pinout['lengthMm']:g} mm"} if pinout.get("lengthMm") else {}
+        for wire in pinout["wires"]:
+            size = f"{wire['awg']} AWG" if "awg" in wire else f"{wire['mm2']:g} mm²" if "mm2" in wire else ""
+            look = "/".join(wire[key] for key in ("color", "stripe") if key in wire)
+            said[f"pinout:{' – '.join(wire[key] for key in ('pin', 'to') if key in wire)}"] = ", ".join(filter(None, (look, size))) or "Wire"
+        return said
+
     def compare_component_revisions(
         self,
         conn: Any,
@@ -125,8 +145,10 @@ class CatalogRevisionComparison:
         if str(component["kind"]) == "device":
             before_metadata |= self._device_fields(conn, before)
             after_metadata |= self._device_fields(conn, after)
+        before_metadata |= self._pinout_fields(before)
+        after_metadata |= self._pinout_fields(after)
         metadata_changes = []
-        for field in sorted(set(before_metadata) | set(after_metadata)):
+        for field in sorted(set(before_metadata) | set(after_metadata), key=_pin_order):
             old_value = before_metadata.get(field, "")
             new_value = after_metadata.get(field, "")
             status = "unchanged" if old_value == new_value else "added" if not old_value else "removed" if not new_value else "modified"

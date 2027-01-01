@@ -1,4 +1,4 @@
-"""What the catalog knows of a part on a harness: its part sets, and its pinout.
+"""What the catalog knows of a part on a harness beside its fields: its part sets, and its pinout.
 
 A set is a housing, contacts, seals, cavity plugs and a backshell that belong
 together. System Builder offers the sets of the part a harness end mates while the
@@ -8,8 +8,10 @@ later changes no harness.
 A pinout is the wires a part is bought with: a pre-wired connector's, or with a
 pin at both ends a ready-made cable's. System Builder checks the harness against it.
 
-Both are stored in ``catalog_harness_parts`` (catalog migrations 30 and 31), one row
-per part, beside the part like its "mates with" pairs and not in a revision.
+Part sets are stored in ``catalog_harness_parts`` (catalog migration 30), one row per part,
+beside the part like its "mates with" pairs and not in a revision. A pinout is under ``pinout``
+in a revision's ``interface_json``, as a device's connectors are, so it is versioned, reviewed and
+released with the part. Its revision has the harness role it stands for (:func:`pinout_role`).
 """
 
 from __future__ import annotations
@@ -17,6 +19,9 @@ from __future__ import annotations
 import json
 import math
 from typing import Any, Iterable, Mapping
+
+from app.services.catalog.harness_fields import PREWIRED, READY_MADE
+from app.services.catalog.normalization import json_loads
 
 #: Most sets a part has, and most contacts or seals a set names.
 MAX_SETS = 50
@@ -26,6 +31,7 @@ LISTS = ("contacts", "seals")
 SINGLES = ("housing", "plug", "backshell")
 FIELDS = ("name", "default", *SINGLES, *LISTS)
 MAX_WIRES = 500
+ROLE_FIXED = "Delete the pinout before changing the harness role"
 WIRE_FIELDS = ("pin", "to", "color", "stripe", "awg", "mm2")
 
 
@@ -153,45 +159,37 @@ def set_part_sets(conn: Any, component_id: str, checked: list[dict[str, Any]], *
     return True
 
 
-def _pinout(stored: Any) -> dict[str, Any] | None:
-    return json.loads(stored) if isinstance(stored, str) else stored
+def pinout_role(pinout: Mapping[str, Any]) -> str:
+    """The harness role of a part with this pinout."""
+    return READY_MADE if "to" in pinout["wires"][0] else PREWIRED
 
 
-def pinout(conn: Any, component_id: str) -> dict[str, Any]:
-    row = conn.execute(
-        "SELECT pinout, pinout_updated_by AS by, pinout_updated_at AS at FROM catalog_harness_parts WHERE component_id = %s", (component_id,)
-    ).fetchone()
-    stored = _pinout(row["pinout"]) if row else None
-    return {"lengthMm": None, "wires": [], **(stored or {}), "updatedBy": (row and str(row["by"])) or None, "updatedAt": (row and str(row["at"])) or None}
+def pinout_of(revision: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The pinout of a revision row."""
+    return json_loads(revision.get("interface_json"), {}).get("pinout")
 
 
-def set_pinout(conn: Any, component_id: str, checked: dict[str, Any] | None, *, seen: str | None, actor: str, now: str) -> bool:
-    """Replace the part's pinout; False when it already is so. ``seen`` is the ``updatedAt`` it was read with."""
-    conn.execute(
-        "INSERT INTO catalog_harness_parts (component_id, updated_at) VALUES (%s, '') ON CONFLICT (component_id) DO NOTHING",
-        (component_id,))
-    row = conn.execute(
-        "SELECT pinout, pinout_updated_at AS at FROM catalog_harness_parts WHERE component_id = %s FOR UPDATE", (component_id,)
-    ).fetchone()
-    if _pinout(row["pinout"]) == checked:
-        return False
-    if str(row["at"]) != (seen or ""):
-        raise Changed("Someone else changed this pinout. Read it again.")
-    conn.execute(
-        "UPDATE catalog_harness_parts SET pinout = %s::jsonb, pinout_updated_by = %s, pinout_updated_at = %s WHERE component_id = %s",
-        (None if checked is None else json.dumps(checked, ensure_ascii=False), actor, now, component_id))
-    return True
+def with_role(revision: Mapping[str, Any], extra_fields: Mapping[str, str]) -> dict[str, str]:
+    """``extra_fields`` for the revision after this one, which keeps its pinout; raises ValueError for another role."""
+    pinout = pinout_of(revision)
+    if pinout is None:
+        return dict(extra_fields)
+    role = pinout_role(pinout)
+    if extra_fields.get("harness_role") not in (None, "", role):
+        raise ValueError(ROLE_FIXED)
+    return {**extra_fields, "harness_role": role}
 
 
 def engine_pinouts(conn: Any, component_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
-    """Component id → its pinout, for those that have one."""
+    """Component id → the pinout of its current revision, for those that have one."""
     ids = sorted(set(component_ids))
     if not ids:
         return {}
     rows = conn.execute(
-        "SELECT component_id, pinout FROM catalog_harness_parts WHERE component_id = ANY(%s) AND pinout IS NOT NULL", (ids,)
+        "SELECT c.id, r.interface_json FROM components c JOIN component_revisions r ON r.id = c.current_revision_id "
+        "WHERE c.id = ANY(%s) AND c.kind = 'part' AND strpos(r.interface_json, '\"pinout\"') > 0", (ids,)
     ).fetchall()
-    return {str(row["component_id"]): _pinout(row["pinout"]) for row in rows}
+    return {str(row["id"]): pinout for row in rows if (pinout := pinout_of(row))}
 
 
 def engine_sets(conn: Any, component_ids: Iterable[str]) -> dict[str, list[dict[str, Any]]]:
@@ -205,4 +203,4 @@ def engine_sets(conn: Any, component_ids: Iterable[str]) -> dict[str, list[dict[
     return {str(row["component_id"]): sorted(_read(row["part_sets"]), key=lambda s: not s.get("default")) for row in rows}
 
 
-__all__ = ["Changed", "engine_pinouts", "engine_sets", "part_sets", "pinout", "set_part_sets", "set_pinout", "validate_pinout", "validate_sets"]
+__all__ = ["ROLE_FIXED", "Changed", "engine_pinouts", "engine_sets", "part_sets", "pinout_of", "pinout_role", "set_part_sets", "validate_pinout", "validate_sets", "with_role"]

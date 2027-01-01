@@ -6,11 +6,11 @@ import { Button } from "@/components/ui/button";
 import { useServerState } from "@/lib/server-state";
 import type { CatalogComponent } from "@/types/catalog";
 
-import { readHarnessPart, readPinout } from "./catalog-client";
+import { readHarnessPart } from "./catalog-client";
 import { DefinitionRows, humanize, PanelCard } from "./library-component-chrome";
 import { MatesWithPanel } from "./library-component-mates";
 import { ModelsPanel } from "./library-component-models";
-import { PinoutPanel } from "./library-component-pinout";
+import { PinoutPanel, pinoutOf } from "./library-component-pinout";
 import { HarnessPartDialog } from "./library-harness-part-dialog";
 import { factsOf, harnessTypeLabel, hasWires, listCells, rowsOf, rowText } from "./library-harness-part-facts";
 
@@ -33,15 +33,14 @@ export function HarnessPartOverview({ component, type, historical, canMutate, on
   const facts = factsOf(component.extra_fields);
   const rows = rowsOf(type);
   const [editing, setEditing] = useState(false);
-  const related = useServerState(historical ? null : ["catalog", "component", component.id, "harness-part", component.revision_id], (signal) => readHarnessPart(component.id, signal));
-  const pinout = useServerState(["catalog", "component", component.id, "pinout"], (signal) => readPinout(component.id, signal));
+  const related = useServerState(historical ? null : ["catalog", "component", component.id, "harness-part", component.manifest_hash], (signal) => readHarnessPart(component.id, signal));
   const model = component.assets.find((asset) => asset.asset_type === "3dmodel");
   const goesWith = related.data?.goesWith ?? [];
   const edit = canMutate ? <Button size="sm" variant="outline" onClick={() => setEditing(true)}><Pencil /> Edit</Button> : undefined;
   return (
     <div className="space-y-4">
       <div className="grid items-start gap-4 xl:grid-cols-2">
-        {hasWires(type) ? <PinoutPanel componentId={component.id} canMutate={canMutate} kind={type === "ready-made-cable" ? "cable" : "connector"} pins={Number(facts.cavities) || 1} onSaved={onSaved} /> : null}
+        {hasWires(type) ? <PinoutPanel component={component} canMutate={canMutate} kind={type === "ready-made-cable" ? "cable" : "connector"} pins={Number(facts.cavities) || 1} onSaved={onSaved} /> : null}
         {rows.length ? (
           <PanelCard title={harnessTypeLabel(type)} action={edit}>
             <DefinitionRows rows={rows.map((row) => ({
@@ -83,7 +82,7 @@ export function HarnessPartOverview({ component, type, historical, canMutate, on
         {plugs(type) ? <MatesWithPanel componentId={component.id} canMutate={canMutate} /> : null}
       </div>
       <ModelsPanel componentId={component.id} canMutate={canMutate} />
-      {editing ? <HarnessPartDialog part={component} wired={Boolean(pinout.data?.wires.length)} onOpenChange={setEditing} onSaved={() => { setEditing(false); onSaved(); }} /> : null}
+      {editing ? <HarnessPartDialog part={component} wired={pinoutOf(component).wires.length > 0} onOpenChange={setEditing} onSaved={() => { setEditing(false); onSaved(); }} /> : null}
     </div>
   );
 }

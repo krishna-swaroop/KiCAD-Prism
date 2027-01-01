@@ -257,16 +257,15 @@ export function savePartSets(componentId: string, items: PartSet[], updatedAt: s
   return fetchJson<PartSetPage>(`${component(componentId)}/part-sets`, { method: "PUT", body: JSON.stringify({ items, updatedAt }) });
 }
 
-/** The wires a pre-wired connector or a ready-made cable is bought with. */
-export type PinoutPage = Pinout & { updatedBy: string | null; updatedAt: string | null };
-
+/** The wires a pre-wired connector or a ready-made cable is bought with, in its current revision. */
 export function readPinout(componentId: string, signal?: AbortSignal) {
-  return fetchJson<PinoutPage>(`${component(componentId)}/pinout`, withSignal(signal));
+  return fetchJson<Pinout>(`${component(componentId)}/pinout`, withSignal(signal));
 }
 
-/** Replaces it whole; `updatedAt` is as it was read. */
-export function savePinout(componentId: string, { lengthMm, wires }: Pinout, updatedAt: string | null) {
-  return fetchJson<PinoutPage>(`${component(componentId)}/pinout`, { method: "PUT", body: JSON.stringify({ lengthMm: lengthMm ?? null, wires, updatedAt }) });
+/** Replaces it whole, in the draft being worked on or in a new one, which takes the harness role it stands for. A draft keeps its id
+ *  while its pinout changes, so `over` has the hash too. */
+export function savePinout(componentId: string, { lengthMm, wires }: Pinout, over: Pick<CatalogComponent, "revision_id" | "manifest_hash">) {
+  return fetchJson<CatalogComponent>(`${component(componentId)}/pinout`, guarded(componentId, over.revision_id, { method: "PUT", body: JSON.stringify({ lengthMm: lengthMm ?? null, wires, manifest_hash: over.manifest_hash }) }));
 }
 
 /** The STEP models of the current revision, or of `revisionId` (a revision a system pins). */

@@ -11,7 +11,7 @@ from app.services.catalog.postgres_runtime import PostgresCatalogRuntime
 logger = logging.getLogger(__name__)
 
 POSTGRES_SEARCH_VERSION = "catalog-search-v5"
-POSTGRES_INTEGRITY_GUARDS_VERSION = "catalog-integrity-guards-v7"
+POSTGRES_INTEGRITY_GUARDS_VERSION = "catalog-integrity-guards-v8"
 
 # The supply tables ``/search/parts`` matches a typed fragment against (``supply.part_search.supply_hits``), one trigram index per
 # searched column: the query has one branch per column, so each branch can use its index. (On a few hundred makers the planner
@@ -241,6 +241,15 @@ def ensure_postgres_integrity_guards(runtime: PostgresCatalogRuntime) -> None:
                 AS $$
                 BEGIN
                     IF current_setting('prism.catalog_migration', true) = 'on' THEN
+                        RETURN NEW;
+                    END IF;
+                    -- The pinout of a draft nobody has reviewed (``revision_finalization.amend_draft``).
+                    IF current_setting('prism.catalog_amend', true) = 'on'
+                       AND OLD.release_status IN ('open', 'in_progress') AND NEW.manifest_hash <> ''
+                       AND (to_jsonb(NEW) - ARRAY['interface_json', 'extra_fields', 'search_document', 'manifest_hash', 'updated_at'])
+                           = (to_jsonb(OLD) - ARRAY['interface_json', 'extra_fields', 'search_document', 'manifest_hash', 'updated_at'])
+                       AND NOT EXISTS (SELECT 1 FROM component_review_decisions WHERE revision_id = OLD.id)
+                       AND NOT EXISTS (SELECT 1 FROM component_release_records WHERE revision_id = OLD.id) THEN
                         RETURN NEW;
                     END IF;
                     IF COALESCE(OLD.manifest_hash, '') <> ''

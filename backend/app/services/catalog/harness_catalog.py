@@ -1,19 +1,17 @@
 """The catalog seen by harness: which parts are for harnesses, of what type, and how they go together.
 
-A harness part is an ordinary ``part`` component whose harness role is set, or that is bought
-with its wires. With a role it can be released without a symbol and footprint; one that has them
-can be placed in KiCad like any other part. A pinout alone does not do that: it is beside the
-revisions, so it can change after one was reviewed and released.
+A harness part is an ordinary ``part`` component whose harness role is set. It can be released
+without a symbol and footprint; one that has them can be placed in KiCad like any other part.
 """
 
 from __future__ import annotations
 
 import math
 import re
-from typing import Any, Iterable, Mapping
+from typing import Any, Mapping
 
-from app.services.catalog import harness_parts
 from app.services.catalog.harness_fields import ROLES, harness_facts, harness_type
+from app.services.catalog.harness_parts import pinout_of
 from app.services.catalog.normalization import json_loads
 from app.services.catalog.revision_kernel import WORKFLOW_STAGES, normalize_workflow_stage
 
@@ -26,20 +24,6 @@ _ROLE_PATTERN = rf'"harness_role"\s*:\s*" *({"|".join(ROLES)}) *"'
 def has_role(extra_fields_ref: str) -> str:
     """SQL predicate: the revision says what the part is on a harness. The argument is a column reference."""
     return f"{extra_fields_ref} ~ '{_ROLE_PATTERN}'"
-
-
-def is_harness_part(component_ref: str, extra_fields_ref: str) -> str:
-    """SQL predicate: the part is a harness part. Both arguments are column references."""
-    return (f"({has_role(extra_fields_ref)} OR EXISTS (SELECT 1 FROM catalog_harness_parts harness_part "
-            f"WHERE harness_part.component_id = {component_ref} AND harness_part.pinout IS NOT NULL))")
-
-
-def types(conn: Any, parts: Iterable[tuple[str, Any]]) -> dict[str, str]:
-    """Component id → its type, for the harness parts among ``(component id, stored extra fields)``."""
-    fields = {component_id: json_loads(stored, {}) if isinstance(stored, str) else (stored or {}) for component_id, stored in parts}
-    pinouts = harness_parts.engine_pinouts(conn, fields)
-    found = {component_id: harness_type(extra, pinouts.get(component_id)) for component_id, extra in fields.items()}
-    return {component_id: kind for component_id, kind in found.items() if kind}
 
 
 def _gauge(text: Any) -> float | None:
@@ -89,9 +73,8 @@ def _family(item: Mapping[str, Any]) -> str:
 
 _SELECT = """
     SELECT c.id, r.id AS revision_id, r.version, r.name, r.mpn, r.manufacturer, r.description, r.extra_fields,
-           r.release_status, r.updated_at, r.created_by, h.pinout
+           r.release_status, r.updated_at, r.created_by, r.interface_json
     FROM components c JOIN component_revisions r ON r.id = c.current_revision_id
-    LEFT JOIN catalog_harness_parts h ON h.component_id = c.id
     WHERE c.is_active = 1 AND c.kind = 'part' AND {where}
     ORDER BY r.updated_at DESC, c.id
 """
@@ -99,14 +82,13 @@ _SELECT = """
 
 def _items(conn: Any, where: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
     items = []
-    for row in conn.execute(_SELECT.format(where=f"{is_harness_part('c.id', 'r.extra_fields')} AND {where}"), params).fetchall():
+    for row in conn.execute(_SELECT.format(where=f"{has_role('r.extra_fields')} AND {where}"), params).fetchall():
         extra = json_loads(row["extra_fields"], {})
-        pinout = json_loads(row["pinout"], None) if isinstance(row["pinout"], str) else row["pinout"]
-        kind = harness_type(extra, pinout)
+        pinout = pinout_of(row)
+        kind = harness_type(extra)
         if kind is None:
             continue
-        # A part that only has a pinout still says its ratings and sizes.
-        facts = {k: v for k, v in (harness_facts({**extra, "harness_role": kind}) or {}).items() if k != "role"}
+        facts = {k: v for k, v in (harness_facts(extra) or {}).items() if k != "role"}
         items.append({
             "componentId": str(row["id"]), "revisionId": str(row["revision_id"]), "revision": int(row["version"]),
             "type": kind, "name": str(row["name"] or ""), "mpn": str(row["mpn"] or ""), "manufacturer": str(row["manufacturer"] or ""),
@@ -168,4 +150,4 @@ def read(conn: Any, component_id: str) -> dict[str, Any]:
     return {**_summary(item), "goesWith": [_summary(i) for i in together]}
 
 
-__all__ = ["has_role", "is_harness_part", "read", "read_size", "search", "types"]
+__all__ = ["has_role", "read", "read_size", "search"]

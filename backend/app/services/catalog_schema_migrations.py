@@ -34,6 +34,7 @@ search indexes and integrity guards
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable
 from typing import Any
 
@@ -53,6 +54,8 @@ Migration = Callable[[Any], None]
 
 # Bumping this rewrites the listed columns, so a database that already carries
 # the marker must not be made to do the work again.
+logger = logging.getLogger(__name__)
+
 PORTABLE_TYPES_MARKER = "postgres_portable_types_version"
 PORTABLE_TYPES_VERSION = "catalog-portable-types-v1"
 
@@ -819,6 +822,17 @@ def _harness_bought_roles(conn: Any) -> None:
     )
 
 
+def _pinout_in_revisions(conn: Any) -> None:
+    """A pinout is in a revision's ``interface_json`` now. The columns of migration 31 go, unless a database of the time has one in them."""
+    kept = conn.execute("SELECT component_id FROM catalog_harness_parts WHERE pinout IS NOT NULL").fetchall()
+    if kept:
+        logger.warning("Pinouts to enter again, kept in catalog_harness_parts: %s", ", ".join(str(row["component_id"]) for row in kept))
+        return
+    conn.execute(
+        "ALTER TABLE catalog_harness_parts DROP COLUMN pinout, DROP COLUMN pinout_updated_by, DROP COLUMN pinout_updated_at"
+    )
+
+
 MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (0, "baseline", _baseline),
     (1, "portable_column_types", _portable_column_types),
@@ -853,6 +867,7 @@ MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (30, "harness_parts", _harness_parts),
     (31, "harness_pinout", _harness_pinout),
     (32, "harness_bought_roles", _harness_bought_roles),
+    (33, "pinout_in_revisions", _pinout_in_revisions),
 )
 
 # Migrations that a long-lived branch database recorded under an earlier number.
