@@ -39,27 +39,36 @@ class RegenerableContentTests(unittest.TestCase):
             ".kicad-prism/components/footprints/R_0402.kicad_mod",
             ".kicad-prism/components/3dmodels/R_0402.step",
             ".kicad-prism/components/revisions/rev-1.json",
+            ".kicad-prism/artifacts/objects/sha256/ab/cd/abcd",
+            ".kicad-prism/comment-attachments/ab/abcd.png",
+            ".kicad-prism/derived/thumbnails/board/custom.webp",
+            ".kicad-prism/git/prj_1.git/HEAD",
+            ".kicad-prism/sim/models/prj_1/abcd",
+            ".kicad-prism/sim/runs/run-1/result.json",
+            ".kicad-prism/validation/klc/run-3.json",
             "JTYU-OBC/JTYU-OBC.kicad_pcb",
         ):
             self.assertFalse(prism_backup.is_regenerable(path), path)
 
     def test_derived_output_is_dropped(self) -> None:
         for path in (
-            ".kicad-prism/artifacts/job-1/out.glb",
             ".kicad-prism/bundles/project/scene.glb",
+            ".kicad-prism/refill-cache/abcd.kicad_pcb",
+            ".kicad-prism/semantic-cache/project/scene.glb",
+            ".kicad-prism/design-compare/revision-cache/prj_1/abcd/index.json",
+            ".kicad-prism/sim/meshes/prj_1/abcd.dcmesh",
             ".kicad-prism/exports/kicad-dbl/library.sqlite",
-            ".kicad-prism/validation/klc/run-3.json",
         ):
             self.assertTrue(prism_backup.is_regenerable(path), path)
 
     def test_a_prefix_match_is_not_a_path_match(self) -> None:
         """`components` must not be dropped because `cache` starts a rule."""
-        self.assertFalse(prism_backup.is_regenerable(".kicad-prism/artifacts-authoritative/x"))
+        self.assertFalse(prism_backup.is_regenerable(".kicad-prism/bundles-authoritative/x"))
         self.assertFalse(prism_backup.is_regenerable(".kicad-prism/cached-work/x"))
 
     def test_leading_dot_slash_from_tarfile_is_handled(self) -> None:
-        # tarfile hands the filter names like "./.kicad-prism/artifacts/x".
-        self.assertTrue(prism_backup.is_regenerable("./.kicad-prism/artifacts/x"))
+        # tarfile hands the filter names like "./.kicad-prism/bundles/x".
+        self.assertTrue(prism_backup.is_regenerable("./.kicad-prism/bundles/x"))
 
 
 class ArchiveShapeTests(unittest.TestCase):
@@ -68,7 +77,8 @@ class ArchiveShapeTests(unittest.TestCase):
             root = Path(tmp) / "projects"
             for relative in (
                 ".kicad-prism/components/symbols/a.kicad_sym",
-                ".kicad-prism/artifacts/job/out.glb",
+                ".kicad-prism/artifacts/objects/sha256/ab/cd/abcd",
+                ".kicad-prism/bundles/project/scene.glb",
                 "Board/Board.kicad_pcb",
             ):
                 path = root / relative
@@ -81,7 +91,8 @@ class ArchiveShapeTests(unittest.TestCase):
             names = member_names(target)
             self.assertIn(".kicad-prism/components/symbols/a.kicad_sym", names)
             self.assertIn("Board/Board.kicad_pcb", names)
-            self.assertNotIn(".kicad-prism/artifacts/job/out.glb", names)
+            self.assertIn(".kicad-prism/artifacts/objects/sha256/ab/cd/abcd", names)
+            self.assertNotIn(".kicad-prism/bundles/project/scene.glb", names)
 
     def test_ssh_payload_keeps_everything(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -482,6 +493,139 @@ class RestoreStageTests(unittest.TestCase):
             self.assertIn("data/ssh not replaced", output)
             self.assertNotIn("Restore complete", output)
 
+    RELEASED = prism_backup.ARTIFACT_STORE + "/objects/sha256/ab/cd/abcd"
+
+    def _released(self, root: Path) -> Path:
+        path = root / "data/projects" / self.RELEASED
+        path.parent.mkdir(parents=True)
+        path.write_text("released", encoding="utf-8")
+        return path
+
+    def test_an_older_archive_keeps_the_live_stores_it_lacks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, archive = self._deployment(tmp)
+            released = self._released(root)
+            report = root / "data/projects/.kicad-prism/validation/klc/run-3/report.html"
+            report.parent.mkdir(parents=True)
+            report.write_text("report", encoding="utf-8")
+            code, _, _, _ = self._restore(root, archive, failing=set())
+
+            self.assertEqual(code, 0)
+            self.assertEqual(released.read_text(encoding="utf-8"), "released")
+            self.assertEqual(report.read_text(encoding="utf-8"), "report")
+            self.assertFalse((root / "data/projects/live.txt").exists())
+            self.assertFalse((root / "data/.projects.previous").exists())
+            self.assertFalse((root / "data/.projects.kept").exists())
+
+    def test_released_files_survive_an_interrupted_swap_and_a_retry(self) -> None:
+        """Cut short between its two renames, a swap leaves the live tree only in
+        ``.previous``, and starting Prism then creates an empty store in its place."""
+        for restarted in (False, True):
+            with self.subTest(restarted=restarted), tempfile.TemporaryDirectory() as tmp:
+                root, archive = self._deployment(tmp)
+                released = self._released(root)
+                (root / "data/projects").rename(root / "data/.projects.previous")
+                if restarted:
+                    (root / "data/projects" / prism_backup.ARTIFACT_STORE / "objects/sha256").mkdir(parents=True)
+                code, _, _, _ = self._restore(root, archive, failing=set())
+
+                self.assertEqual(code, 0)
+                self.assertEqual(released.read_text(encoding="utf-8"), "released")
+
+    def test_released_files_survive_any_number_of_failed_swaps(self) -> None:
+        """Each failure also fails to put the live tree back, and the retry discards
+        ``.incoming`` and ``.previous``. Checked with and without hard links."""
+        real_replace = Path.replace
+
+        def failing_replace(self_path, target):
+            if Path(target).name == "projects":
+                raise OSError("in use")
+            return real_replace(self_path, target)
+
+        for links in (True, False):
+            with self.subTest(links=links), tempfile.TemporaryDirectory() as tmp:
+                root, archive = self._deployment(tmp)
+                released = self._released(root)
+                no_links = contextlib.nullcontext() if links else patch.object(
+                    prism_backup.os, "link", side_effect=OSError("not supported"))
+                with no_links:
+                    for _ in range(3):
+                        with patch.object(Path, "replace", failing_replace):
+                            code, _, _, _ = self._restore(root, archive, failing=set())
+                        self.assertEqual(code, 1)
+                    code, _, _, _ = self._restore(root, archive, failing=set())
+
+                self.assertEqual(code, 0)
+                self.assertEqual(released.read_text(encoding="utf-8"), "released")
+                self.assertEqual(sorted(p.name for p in (root / "data").iterdir()), ["projects", "ssh"])
+
+    def test_a_repaired_live_file_wins_over_an_earlier_attempts_copy(self) -> None:
+        """The object store replaces an object whose bytes went bad."""
+        for links in (True, False):
+            with self.subTest(links=links), tempfile.TemporaryDirectory() as tmp:
+                root, archive = self._deployment(tmp)
+                released = self._released(root)
+                released.write_text("corrupt", encoding="utf-8")
+                no_links = contextlib.nullcontext() if links else patch.object(
+                    prism_backup.os, "link", side_effect=OSError("not supported"))
+                with no_links:
+                    self._restore(root, archive, failing={"pg_restore"})
+                    repaired = released.with_name("repaired")
+                    repaired.write_text("released", encoding="utf-8")
+                    repaired.replace(released)
+                    leftover = root / "data/.projects.kept" / prism_backup.ARTIFACT_STORE / ("x" + prism_backup.PARTIAL_SUFFIX)
+                    leftover.write_text("half", encoding="utf-8")
+                    code, _, _, _ = self._restore(root, archive, failing=set())
+
+                self.assertEqual(code, 0)
+                self.assertEqual(released.read_text(encoding="utf-8"), "released")
+                self.assertEqual(list(root.rglob("*" + prism_backup.PARTIAL_SUFFIX)), [])
+
+    def test_a_copy_cut_short_is_made_again(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source, target = Path(tmp) / "source", Path(tmp) / "target"
+            source.write_text("whole", encoding="utf-8")
+
+            def cut_short(_source, partial):
+                Path(partial).write_text("wh", encoding="utf-8")
+                raise OSError("disk full")
+
+            with patch.object(prism_backup.os, "link", side_effect=OSError("not supported")):
+                with patch.object(prism_backup.shutil, "copy2", cut_short), self.assertRaises(OSError):
+                    prism_backup._put(str(source), str(target))
+                self.assertEqual([path.name for path in Path(tmp).iterdir()], ["source"])
+                prism_backup._put(str(source), str(target))
+            self.assertEqual(target.read_text(encoding="utf-8"), "whole")
+
+    def test_released_files_survive_a_failed_database_restore(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, archive = self._deployment(tmp)
+            released = self._released(root)
+            code, _, _, _ = self._restore(root, archive, failing={"pg_restore"})
+
+            self.assertEqual(code, 1)
+            self.assertEqual(released.read_text(encoding="utf-8"), "released")
+
+    def test_artifacts_are_copied_where_hard_links_are_not_supported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, archive = self._deployment(tmp)
+            released = self._released(root)
+            with patch.object(prism_backup.os, "link", side_effect=OSError("not supported")):
+                code, _, _, _ = self._restore(root, archive, failing=set())
+
+            self.assertEqual(code, 0)
+            self.assertEqual(released.read_text(encoding="utf-8"), "released")
+
+    def test_archived_artifacts_win_over_the_live_ones(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            destination, incoming = Path(tmp) / "projects", Path(tmp) / ".projects.incoming"
+            for root, content in ((destination, "live"), (incoming, "archived")):
+                path = root / self.RELEASED
+                path.parent.mkdir(parents=True)
+                path.write_text(content, encoding="utf-8")
+            prism_backup.keep_live_stores(incoming, destination)
+            self.assertEqual((incoming / self.RELEASED).read_text(encoding="utf-8"), "archived")
+
     def test_a_clean_run_reports_completion(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root, archive = self._deployment(tmp)
@@ -668,7 +812,7 @@ def make_deployment(tmp: str) -> Path:
     root = Path(tmp) / "deploy"
     for relative, content in (
         ("data/projects/Board/Board.kicad_pcb", "board"),
-        ("data/projects/.kicad-prism/artifacts/job/out.glb", "derived"),
+        ("data/projects/.kicad-prism/bundles/job/out.glb", "derived"),
         ("data/ssh/id_ed25519", "key"),
         ("data/secrets/release-signing.key", "signing"),
         ("generated/Caddyfile", "prism.example.com {}\nimport /etc/caddy/sites/*.caddy\n"),

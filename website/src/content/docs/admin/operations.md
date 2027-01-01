@@ -31,15 +31,32 @@ deployment.
 A database dump on its own is not a backup of Prism. Restored without the
 component files, every part in the catalog points at a file that is not there.
 
-Everything else under `.kicad-prism` (job outputs, design bundles, library
-exports, validation runs) is rebuilt on demand. It is most of the bytes, and the
-backup tool leaves it out.
+`data/projects/.kicad-prism` also holds work that exists nowhere else:
+
+| Folder | Holds |
+| --- | --- |
+| `components` | The library's symbols, footprints and 3D models. |
+| `comment-attachments` | Files attached to comments. The comments themselves are in PostgreSQL. |
+| `artifacts` | Release Studio's released files and build evidence, beside job outputs that can be rebuilt. |
+| `derived/thumbnails` | Project thumbnails, including the ones people uploaded. |
+| `git` | Repositories that Prism hosts itself. |
+| `sim` | Simulation results and uploaded model files. |
+| `validation` | The report files of past library checks. |
+
+Design bundles, library exports and caches are rebuilt on demand.
 
 ## Back up
 
 `scripts/prism_backup.py` captures everything above as one consistent set. It is
 in the release bundle and in the source checkout, and needs only Python 3 and
 Docker.
+
+:::caution
+Archives made with the backup tool of v5.4.0-alpha or older do not contain
+`artifacts` or `validation`. Take a new backup with the current tool. Always
+restore with the current tool too: the older one deletes both folders from the
+installation it restores over.
+:::
 
 1. Create the archive:
 
@@ -59,8 +76,11 @@ Docker.
 PostgreSQL running, dumps the database and packs the files, then starts the
 application again before it writes the final archive. The pause makes the
 database and the files describe the same moment. It lasts as long as packing
-project storage takes: seconds on a small installation, about 2 minutes per GB
-of `data/projects` on Windows with Docker Desktop. Schedule it.
+project storage takes: seconds on a small installation, and between half a minute
+and two minutes per GB on Windows with Docker Desktop. Antivirus scanning slows
+it, because every file is read. The archive leaves out design bundles, library
+exports and caches. After a restore Prism rebuilds them, so
+the first 3D view or comparison of a large board is slow.
 
 | Option | Effect |
 | --- | --- |
@@ -77,6 +97,20 @@ backup before anything is written.
 The archive's manifest records the running images, the Prism release and
 commit, the schema versions and a checksum of every file. The manifest holds no
 secrets.
+
+### Back up every night
+
+Prism has no built-in backup schedule. Use cron, or Task Scheduler on Windows, at
+a time when nobody works:
+
+1. Run `create` with `--output` on a disk other than the one Prism runs from.
+2. Run `verify` on the new archive.
+3. Only if that passes, delete the older archives. Keeping the last two is enough
+   for most teams.
+
+A second disk in the same machine survives a failed disk, but not a lost or
+stolen machine. Copy an archive to another machine now and then if that matters
+to you.
 
 :::caution
 The archive contains source repositories, SSH private keys, tokens and the
@@ -106,17 +140,14 @@ Practise a restore on an isolated host before you need one.
    python3 scripts/prism_backup.py restore prism-backup-<timestamp>.tar.gz
    ```
 
-5. Start everything:
+   It starts the application when it is done.
 
-   ```bash
-   docker compose up -d --wait
-   ```
-
-6. Sign in, open a project, check comments and a comparison, search the
+5. Sign in, open a project, check comments and a comparison, search the
    Library Manager and place a part in KiCad.
 
 `restore` replaces the database, project storage and SSH keys, and asks before
-it does. It also puts back `data/secrets` and the Caddy data volume when the
+it does. If the archive has no `artifacts` or `validation`, it keeps
+the ones already there. It also puts back `data/secrets` and the Caddy data volume when the
 archive has them. It leaves the environment file, `generated/` and `sites/`
 alone unless you add `--with-config`, which writes the archived `generated/`
 and `sites/` over yours. Leave that off when the new host needs a different

@@ -21,9 +21,10 @@ Compose overlay and Caddyfile, operator Caddy sites, and the ``.env``.
 Staging happens next to the output archive, not in the system temp directory,
 so the free space needed is on the disk the operator chose.
 
-Regenerable content is left out. Job artifacts, semantic 3D bundles, KiCad
-database-library exports and validation runs all rebuild from the authoritative
-data, and on a working installation they are the bulk of the bytes.
+Regenerable content is left out. Design bundles, KiCad database-library exports
+and caches all rebuild from the authoritative data, and on a
+working installation they are the bulk of the bytes. Job artifacts are kept:
+Release Studio's released files live among them.
 """
 
 from __future__ import annotations
@@ -151,13 +152,34 @@ IDENTITY_LABELS = {"PRISM_RELEASE": "org.opencontainers.image.version",
                    "PRISM_REVISION": "org.opencontainers.image.revision"}
 UNKNOWN_IDENTITY = {"", "development", "unknown"}
 
+# Released Release Studio files and build evidence, which the database pins, next
+# to job outputs. Objects are named by their content and never change.
+ARTIFACT_STORE = ".kicad-prism/artifacts"
+
+# Stores that archives made by v5.4.0-alpha and older left out. Restoring such an
+# archive keeps the live ones. A file there is only ever replaced by a repaired
+# copy of itself, so the live one wins over any copy left by an earlier attempt.
+MISSING_FROM_OLDER_ARCHIVES = (ARTIFACT_STORE, ".kicad-prism/validation")
+
 # Regenerable, and excluded from the projects payload. Each rebuilds from the
-# database plus the component store.
+# database, the repositories and the component store. Name a directory here only
+# if nothing in it is work: a directory left out of this list is archived.
 REGENERABLE = (
-    ".kicad-prism/artifacts",
     ".kicad-prism/bundles",
+    ".kicad-prism/bundle-models-cache",
+    ".kicad-prism/commit-blobs",
+    ".kicad-prism/design-compare/revision-cache",
+    ".kicad-prism/fabrication-svg-cache",
+    ".kicad-prism/gzip-copies",
+    ".kicad-prism/hlr-cache",
+    ".kicad-prism/layout-cache",
+    ".kicad-prism/placement-bundles",
+    ".kicad-prism/refill-cache",
+    ".kicad-prism/semantic-cache",  # written by releases before v5, read by none since
+    ".kicad-prism/sim/meshes",
+    ".kicad-prism/upgrade-cache",
+    ".kicad-prism/viewer-subsheets",
     ".kicad-prism/exports",
-    ".kicad-prism/validation",
     ".kicad-prism/cache",
     ".kicad-prism/tmp",
 )
@@ -637,13 +659,75 @@ def staging_directory(near: Path, purpose: str) -> tempfile.TemporaryDirectory:
     return tempfile.TemporaryDirectory(dir=near, prefix=f".prism-{purpose}-")
 
 
+def previous_directory(destination: Path) -> Path:
+    """Where ``swap_directory`` moves the live copy aside."""
+    return destination.parent / f".{destination.name}.previous"
+
+
+def kept_directory(destination: Path) -> Path:
+    """Where ``keep_live_stores`` holds on to files until a restore has succeeded."""
+    return destination.parent / f".{destination.name}.kept"
+
+
+PARTIAL_SUFFIX = ".prism-partial"
+
+
+def _put(source: str, target: str) -> str:
+    """Link ``source`` at ``target``, or copy it; ``target`` is always whole or as it was."""
+    if os.path.exists(target) and os.path.samefile(source, target):
+        return target
+    partial = target + PARTIAL_SUFFIX
+    try:
+        if os.path.lexists(partial):
+            os.unlink(partial)
+        try:
+            os.link(source, partial)
+        except OSError:  # a filesystem without hard links
+            shutil.copy2(source, partial)
+        os.replace(partial, target)
+    except OSError:
+        if os.path.lexists(partial):
+            os.unlink(partial)
+        raise
+    return target
+
+
+def _put_missing(source: str, target: str) -> str:
+    return target if os.path.exists(target) else _put(source, target)
+
+
+def keep_live_stores(incoming: Path, destination: Path) -> None:
+    """Put the live ``MISSING_FROM_OLDER_ARCHIVES`` into an unpacked archive without them.
+
+    An older archive would otherwise drop released files the database still
+    lists. They are gathered in ``.kept`` first, which only a successful restore
+    deletes: ``.incoming`` and ``.previous`` are both discarded by a retry, so
+    neither may hold the only copy. ``.previous`` is read because a swap that was
+    cut short leaves the live files there.
+    """
+    for store in MISSING_FROM_OLDER_ARCHIVES:
+        if (incoming / store).exists():
+            continue
+        kept = kept_directory(destination) / store
+        for source, target, put in (
+            (destination / store, kept, _put),
+            (previous_directory(destination) / store, kept, _put_missing),
+            (kept, incoming / store, _put),
+        ):
+            if source.is_dir():
+                shutil.copytree(
+                    source, target, copy_function=put, dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("*" + PARTIAL_SUFFIX),
+                )
+
+
 def swap_directory(incoming: Path, destination: Path) -> None:
     """Put ``incoming`` at ``destination``, keeping the live copy until the swap succeeds.
 
     The live directory is moved aside rather than removed first, so a rename
     that fails leaves it exactly where it was and the incoming copy intact.
     """
-    previous = destination.parent / f".{destination.name}.previous"
+    previous = previous_directory(destination)
     if previous.exists():
         shutil.rmtree(previous)
     if destination.is_dir():
@@ -1079,6 +1163,14 @@ def restore(args: argparse.Namespace) -> int:
             unpacked.mkdir(parents=True, exist_ok=True)
             with tarfile.open(payload, "r:gz") as handle:
                 extract_all(handle, unpacked)
+            if name == "projects":
+                try:
+                    keep_live_stores(unpacked, destination)
+                except OSError as error:
+                    raise BackupError(
+                        f"Could not keep the files in {relative} that this archive lacks: {error}. "
+                        "Nothing was replaced, but the application is stopped."
+                    ) from error
             incoming.append((destination, unpacked, relative))
 
         # Stage 1: the database, as one transaction. Without
@@ -1130,6 +1222,8 @@ def restore(args: argparse.Namespace) -> int:
             tui.info("Move each remaining .incoming directory over its destination,")
             tui.info("then start the application.")
             return 1
+        for destination, _unpacked, _relative in incoming:
+            shutil.rmtree(kept_directory(destination), ignore_errors=True)
 
         # Stage 3: Caddy's certificates and the deployment configuration.
         # Both are rebuildable by hand, so a failure here is reported with the
