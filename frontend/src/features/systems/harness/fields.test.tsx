@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { PartField, PartList } from "./fields";
+import { PartField, PartList, SizeField } from "./fields";
 
 vi.mock("@/components/workspace/catalog-client", () => ({ listComponents: vi.fn(() => Promise.resolve({ items: [], total: 0 })) }));
 afterEach(cleanup);
@@ -29,4 +29,16 @@ it("keeps a housing being typed out of the harness the same way", () => {
   expect(onSave).not.toHaveBeenCalled();
   fireEvent.keyDown(input, { key: "Enter" });
   expect(onSave).toHaveBeenCalledWith("M8");
+});
+
+it("says why it refuses once the press that left it has ended", async () => {
+  render(<SizeField inherited="28 AWG" disabled={false} onSave={vi.fn()} />);
+  const input = screen.getByRole("textbox", { name: "Size" });
+  fireEvent.change(input, { target: { value: "banana" } });
+  fireEvent.pointerDown(document.body);
+  fireEvent.blur(input);
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.pointerUp(document.body);
+  expect((await screen.findByRole("alert")).textContent).toBe("Not a wire size");
 });

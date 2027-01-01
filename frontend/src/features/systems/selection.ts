@@ -88,3 +88,9 @@ export function subjectOf(document: SystemDocument, items: readonly string[]): s
   }).filter((id) => existing(document, id));
   return known.sort((p, q) => rank(p) - rank(q))[0] ?? null;
 }
+
+/** Whether the panel still shows the same list: some were left out of several, each named `harness pin ids`. */
+export function goesOn(was: string, now: string): boolean {
+  const [before, after] = [was, now].map((shown) => { const at = shown.lastIndexOf(" "); return { on: shown.slice(0, at), ids: shown.slice(at + 1).split(",") }; });
+  return was === now || (before.on === after.on && after.ids.length > 1 && after.ids.every((id) => before.ids.includes(id)));
+}

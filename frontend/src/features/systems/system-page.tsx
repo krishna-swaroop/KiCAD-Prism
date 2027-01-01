@@ -41,7 +41,7 @@ import { BodyList, BodyPanel, PlacedPatch, PlaceSection } from "./scene/place-se
 import { System3d } from "./scene/system-3d";
 import { useScene } from "./scene/use-scene";
 import { recall, remember } from "./remembered";
-import { existing, in3d as selectedIn3d, inHarness, onSheet as selectedOnSheet, subjectOf, type HarnessPlace } from "./selection";
+import { existing, goesOn, in3d as selectedIn3d, inHarness, onSheet as selectedOnSheet, subjectOf, type HarnessPlace } from "./selection";
 import { clearSpot } from "./sheet/rules";
 import { sheetGeometry, type Point } from "./sheet/geometry";
 import { SheetManyPanel, sourceUrl, SystemRail } from "./system-rail";
@@ -199,6 +199,14 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
   }, []);
 
   // Said once: the working copy outlives this page.
+  // What is selected next starts at its top, not as far down as the last was read.
+  const rail = useRef<HTMLDivElement>(null);
+  const inRail = request ? `trace ${JSON.stringify(request.start)}` : [params.get("harness"), params.get("on"), params.get("select")].join(" ");
+  const wasInRail = useRef(inRail);
+  useEffect(() => {
+    if (rail.current && !goesOn(wasInRail.current, inRail)) rail.current.scrollTop = 0;
+    wasInRail.current = inRail;
+  }, [inRail]);
   useEffect(() => { if (notice) { toast.error(notice.message); copy.shown(); } }, [notice, copy]);
   // Someone else took the id of something just made here: the address follows it to its new one.
   const followed = useRef<typeof renamed>(null);
@@ -515,7 +523,7 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
         <ResizablePanel side="right" storageKey="prism.system.rail" defaultWidth={340} minWidth={280} maxWidth={640} aria-label="Selection"
           // Under the drawing where there is no room beside it.
           className="bg-card stacked:h-[45%] stacked:!w-full stacked:border-l-0 stacked:border-t stacked:[&>[role=separator]]:hidden">
-          <div className="min-h-0 flex-1 overflow-y-auto">
+          <div ref={rail} className="min-h-0 flex-1 overflow-y-auto">
             {request ? (
               <TracePanel request={request} patches={document.patches} trace={trace} error={untraced} onSelect={show} onTrace={follow} onClose={() => follow(null)} />
             ) : railed ? (

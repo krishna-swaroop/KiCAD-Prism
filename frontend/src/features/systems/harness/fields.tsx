@@ -1,5 +1,5 @@
 /** Inputs of the harness rail. Each saves when it is left; empty takes the value away and shows what is inherited. */
-import { useRef, useState, type FocusEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { Search, X } from "lucide-react";
 
 import { AsyncSearchPicker } from "@/components/workspace/async-search-picker";
@@ -55,30 +55,52 @@ export function TextField({ label, name, bare, missing, value, mixed, inherited,
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [wrong, setWrong] = useState(false);
+  // Saying why moves what is below, so a press that left the field gets to end where it began.
+  const pressed = useRef(false);
+  const [held, setHeld] = useState(false);
+  const typing = draft !== null;
+  useEffect(() => {
+    if (!typing) return;
+    const press = () => { pressed.current = true; };
+    let after: ReturnType<typeof setTimeout>;
+    const release = () => { pressed.current = false; after = setTimeout(() => setHeld(false)); };
+    window.addEventListener("pointerdown", press, true);
+    window.addEventListener("pointerup", release, true);
+    window.addEventListener("pointercancel", release, true);
+    return () => {
+      pressed.current = false;
+      clearTimeout(after);
+      window.removeEventListener("pointerdown", press, true);
+      window.removeEventListener("pointerup", release, true);
+      window.removeEventListener("pointercancel", release, true);
+    };
+  }, [typing]);
   // Enter saves and then leaves the field, which must not save again.
   const saved = useRef(false);
   const save = (): boolean => {
     if (draft === null) return true;
     const text = draft.trim();
     const next = text && parse ? parse(text) : text;
-    if (next === null) { setWrong(true); return false; }
+    if (next === null) { if (!wrong) setHeld(pressed.current); setWrong(true); return false; }
     setDraft(null);
     if (next !== (value ?? "") || (mixed && next)) onSave(next || null);
     return true;
   };
   const wanted = missing && !mixed && !inherited && !(draft ?? value);
   const field = (
-      <div className="relative w-full" onBlur={(event) => { if (!saved.current && !within(event)) save(); }}>
-        <Input className={cn(INPUT, "tabular-nums", mono && "font-mono", tool ? "pr-8" : unit && "pr-10", wanted && "pl-6 placeholder:font-sans")} aria-label={label} aria-invalid={wrong || undefined} title={wrong ? refusal : undefined} disabled={disabled} maxLength={120}
+      <div className="w-full" onBlur={(event) => { if (!saved.current && !within(event)) save(); }}>
+        <div className="relative">
+        <Input className={cn(INPUT, "tabular-nums", mono && "font-mono", tool ? "pr-8" : unit && "pr-10", wanted && "pl-6 placeholder:font-sans", wrong && "border-destructive hover:border-destructive focus-visible:border-destructive")} aria-label={label} aria-invalid={wrong || undefined} title={wrong ? refusal : undefined} disabled={disabled} maxLength={120}
           value={draft ?? value ?? ""} placeholder={mixed ? "Mixed" : inherited ?? missing} onChange={(event) => { setDraft(event.target.value); setWrong(false); }}
           onKeyDown={(event) => {
             if (event.key === "Enter" && save()) { saved.current = true; leave(event.currentTarget); saved.current = false; }
             if (event.key === "Escape") { event.stopPropagation(); setDraft(null); setWrong(false); }
           }} />
         {wanted ? <Wanted /> : null}
-        {wrong && refusal ? <span role="alert" className="absolute right-0 top-full z-20 mt-1 rounded border bg-popover px-2 py-1 text-popover-foreground shadow-md">{refusal}</span> : null}
         {tool ? <span className="absolute inset-y-0 right-0.5 flex items-center">{tool(draft ?? value ?? "")}</span>
           : unit ? <span className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-muted-foreground">{unit}</span> : null}
+        </div>
+        {wrong && !held && refusal ? <span role="alert" className="block py-1 pl-2.5 text-destructive-text">{refusal}</span> : null}
       </div>
   );
   return bare ? field : <Row label={name ?? label}>{field}{after ? <span className="ml-1 shrink-0">{after}</span> : null}</Row>;
