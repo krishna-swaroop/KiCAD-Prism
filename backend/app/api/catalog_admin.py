@@ -294,9 +294,12 @@ def list_catalog_components(
 
 @router.get("/categories", response_model=models.CatalogCategories, response_model_exclude_unset=True,
             summary="List released catalog categories")
-def list_catalog_categories(user: AuthenticatedUser = Depends(require_catalog_browser)):
+def list_catalog_categories(
+    hide_harness_parts: bool = Query(default=False, description="Leave out harness parts that have neither a symbol nor a footprint"),
+    user: AuthenticatedUser = Depends(require_catalog_browser),
+):
     _ = user
-    return {"categories": catalog_service.list_categories()}
+    return {"categories": catalog_service.list_categories(hide_harness_parts=hide_harness_parts)}
 
 
 @router.get("/workflow/summary", response_model=models.WorkflowSummary, response_model_exclude_unset=True,

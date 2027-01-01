@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.services.catalog.field_rules import CONTEXT_BULK, field_error, is_field_required
+from app.services.catalog.harness_fields import harness_facts
 from app.services.catalog.normalization import json_loads as _json_loads
 
 
@@ -72,13 +73,17 @@ class CatalogMetadataBatchStaging:
         else:
             extras = _json_loads(component["extra_fields"], {})
             identity_kind = str(component["identity_kind"] or "")
-            for field_key, raw_value in dict(raw_item.get("patch") or {}).items():
+            patch = dict(raw_item.get("patch") or {})
+            # As in ``normalize_metadata``: a harness part needs no datasheet.
+            for_harness = harness_facts({**extras, **({"harness_role": patch["harness_role"]} if "harness_role" in patch else {})}) is not None
+            for field_key, raw_value in patch.items():
                 field = fields.get(str(field_key))
                 if not field or field.get("archived"):
                     errors.append(f"Unknown or archived field: {field_key}")
                     continue
                 value = str(raw_value or "").strip()
-                validation_error = field_error(field, value, context=CONTEXT_BULK, identity_kind=identity_kind)
+                spared = for_harness and field_key == "datasheet_url" and not value
+                validation_error = "" if spared else field_error(field, value, context=CONTEXT_BULK, identity_kind=identity_kind)
                 if validation_error:
                     errors.append(f"{field['label']}: {validation_error}")
                     continue
@@ -87,7 +92,7 @@ class CatalogMetadataBatchStaging:
                     normalized_patch[str(field_key)] = value
                     diff.append({"field": str(field_key), "label": str(field["label"]), "before": before, "after": value})
             for field_key, field in fields.items():
-                if field.get("archived") or not is_field_required(field, identity_kind=identity_kind):
+                if field.get("archived") or not is_field_required(field, identity_kind=identity_kind) or (for_harness and field_key == "datasheet_url"):
                     continue
                 if field["storage_kind"] == "column":
                     resulting = normalized_patch.get(field_key, str(component[field["storage_key"]] or ""))

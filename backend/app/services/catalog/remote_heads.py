@@ -36,8 +36,7 @@ _PROJECTION_VERSION_SQL = (
 
 # KiCad has no use for a crimp contact, which is released without a symbol and footprint.
 _PLACEABLE_KIND = (
-    "(has_symbol <> 0 OR has_footprint <> 0 OR NOT "
-    f"{harness_catalog.is_harness_part('remote_component_heads.component_id', 'remote_component_heads.extra_fields')})"
+    f"((has_symbol <> 0 AND has_footprint <> 0) OR NOT {harness_catalog.has_role('remote_component_heads.extra_fields')})"
 )
 
 

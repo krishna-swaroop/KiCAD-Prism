@@ -140,6 +140,8 @@ def normalize_metadata(payload: dict[str, Any]) -> dict[str, Any]:
         for key, value in extra_fields.items()
         if str(key).strip()
     }
+    if "harness_role" in normalized["extra_fields"]:  # the database reads it too, and does not trim
+        normalized["extra_fields"]["harness_role"] = normalized["extra_fields"]["harness_role"].strip()
     return normalized
 
 

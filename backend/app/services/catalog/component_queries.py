@@ -43,6 +43,16 @@ def default_representation_has_asset(revision_ref: str, asset_type: str, alias: 
     )
 
 
+def _listed_as_component(revision_ref: str) -> str:
+    """SQL predicate: not a harness part, or one that has a symbol or footprint."""
+
+    return (
+        f"({default_representation_has_asset(revision_ref, 'symbol', 'rr_harness_symbol')} "
+        f"OR {default_representation_has_asset(revision_ref, 'footprint', 'rr_harness_footprint')} "
+        f"OR NOT {harness_catalog.is_harness_part('c.id', f'{revision_ref}.extra_fields')})"
+    )
+
+
 def default_rep_slot_present(asset_type: str) -> str:
     """SQL predicate over the ``default_rep`` join used by the paged list query."""
 
@@ -106,11 +116,7 @@ class CatalogComponentQueries:
             filters.append("c.kind = %s")
             params.append(kind)
         if hide_harness_parts:
-            filters.append(
-                f"({default_representation_has_asset(revision_ref, 'symbol', 'rr_harness_symbol')} "
-                f"OR {default_representation_has_asset(revision_ref, 'footprint', 'rr_harness_footprint')} "
-                f"OR NOT {harness_catalog.is_harness_part('c.id', f'{revision_ref}.extra_fields')})"
-            )
+            filters.append(_listed_as_component(revision_ref))
         if source:
             filters.append("c.source = %s")
             params.append(source)
@@ -476,15 +482,16 @@ class CatalogComponentQueries:
             "pages": pages,
         }
 
-    def list_categories(self, conn: Any) -> list[dict[str, Any]]:
+    def list_categories(self, conn: Any, *, hide_harness_parts: bool = False) -> list[dict[str, Any]]:
         """Read released categories using the supplied connection."""
 
+        listed = _listed_as_component("rr") if hide_harness_parts else "TRUE"
         rows = conn.execute(
-            """
+            f"""
             SELECT rr.category AS name, COUNT(1) AS count
             FROM components c
             JOIN component_revisions rr ON rr.id = c.released_revision_id
-            WHERE c.is_active = 1 AND c.kind = 'part' AND c.released_revision_id <> '' AND rr.release_status = 'released'
+            WHERE c.is_active = 1 AND c.kind = 'part' AND c.released_revision_id <> '' AND rr.release_status = 'released' AND {listed}
             GROUP BY rr.category
             ORDER BY rr.category
             """

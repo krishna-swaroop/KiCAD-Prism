@@ -29,7 +29,7 @@ class TypeAndSizeTest(unittest.TestCase):
         self.assertEqual([harness_catalog.read_size(t) for t in ("28 AWG", "28", "2/0 awg")], [28, 28, -1])
         self.assertAlmostEqual(harness_catalog.read_size("0.5 mm²"), 20.15, places=2)
         self.assertEqual(harness_catalog.read_size("0.5mm2"), harness_catalog.read_size("0.5 mm²"))
-        for bad in ("red", "0 mm²", "-1 mm2", "1/2 AWG", "AWG", "28 kg", "."):
+        for bad in ("red", "0 mm²", "-1 mm2", "1/2 AWG", "AWG", "28 kg", ".", "a\nb", "28\nAWG x"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 harness_catalog.read_size(bad)
 
@@ -136,6 +136,40 @@ class HarnessCatalogStoreTest(unittest.TestCase):
         self.assertEqual((listed(), listed(hide_harness_parts=True)), ({pin, resistor}, {resistor}))
         light = {i["id"]: i["harness_type"] for i in self.service.list_components(query=self.tag, lightweight=True)["items"]}
         self.assertEqual(light, {pin: "contact", resistor: None})
+
+    def test_a_pinout_alone_releases_nothing(self) -> None:
+        """It is in no revision, so nobody reviewed it and it can go again after the release."""
+        part = self._part("TAIL")
+        self.relations.set_pinout(part, {"wires": [{"pin": "1"}]}, seen=None, actor=AUTHOR)
+        self.assertEqual(self.service.get_component(part)["missing_assets"], ["symbol", "footprint"])
+        with self.assertRaisesRegex(ValueError, "harness type is saved"):
+            self._release(part)
+        with self.service.connection() as conn, self.assertRaisesRegex(Exception, "complete default representation"):
+            conn.execute("UPDATE component_revisions SET release_status = 'released' WHERE component_id = %s", (part,))
+
+    def test_a_role_with_spaces_is_the_role(self) -> None:
+        part = self._part("PAD", role=" contact ")
+        self.assertEqual(self.service.get_component(part)["extra_fields"]["harness_role"], "contact")
+        self.assertEqual(self._names(kind="contact"), {"PAD"})
+        self.assertEqual(self._release(part)["workflow_stage"], "released")
+
+    def test_bulk_edit_asks_a_harness_part_for_no_datasheet(self) -> None:
+        pin, resistor = self._part("PIN", role="contact"), self._part("RESISTOR")
+        rows = [{"component_id": i, "expected_revision_id": self.service.get_component(i)["revision_id"], "patch": patch}
+                for i, patch in ((pin, {"harness_strip_mm": "2"}), (resistor, {"datasheet_url": ""}))]
+        batch = self.service.stage_metadata_batch(rows, source="grid", actor=AUTHOR, change_summary="Strip lengths")
+        errors = {i["component_id"]: i["error_message"] for i in batch["items"]}
+        self.assertEqual((errors[pin], "Required" in errors[resistor]), ("", True))
+
+    def test_categories_count_what_the_component_list_shows(self) -> None:
+        created = self.service.create_manual_component(
+            value="PIN", description="contact", datasheet="", manufacturer="Acme", manufacturer_part_number=f"{self.tag}-PIN", category=self.tag,
+            extra_fields={"harness_role": "contact"}, actor=AUTHOR)
+        self.made.append(str(created["id"]))
+        self._release(self.made[-1])
+        with self.service.connection() as conn:
+            counted = [{c["name"] for c in self.service._component_queries.list_categories(conn, hide_harness_parts=hide)} for hide in (False, True)]
+        self.assertEqual([self.tag in names for names in counted], [True, False])
 
 
 if __name__ == "__main__":

@@ -12149,11 +12149,12 @@ class GeneratedClient:
             query={"config_key": config_key},
         )
 
-    def list_catalog_categories(self) -> CatalogCategories:
+    def list_catalog_categories(self, *, hide_harness_parts: bool = False) -> CatalogCategories:
         """List released catalog categories"""
         return self._request(
             "GET",
             "/api/v1/catalog/categories",
+            query={"hide_harness_parts": hide_harness_parts},
         )
 
     def list_catalog_components(self, *, q: str = '', source: str | None = None, availability_state: str | None = None, workflow_stage: str | None = None, validation_status: str | None = None, category: str | None = None, kind: str = 'part', hide_harness_parts: bool = False, include_inactive: bool = False, page: int = 1, page_size: int = 50, sort_by: str = '', sort_dir: str = 'asc', lightweight: bool = False) -> CatalogComponentPage:
