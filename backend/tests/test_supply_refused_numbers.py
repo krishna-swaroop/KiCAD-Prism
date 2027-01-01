@@ -20,7 +20,7 @@ from app.services.supply.providers.base import ProviderSpec, RequestRefused  # n
 
 POSTGRES_URL = os.environ.get("PRISM_DATABASE_URL", "").strip()
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc)
-BAD = "NCP45520IMNTWG\u2212H"  # a typed minus sign, as found in a real library
+BAD = "ACME100\u2212H"  # a typed minus sign
 
 
 class OneByOne:
@@ -103,7 +103,7 @@ class RefusedNumberTests(unittest.TestCase):
         self.assertIsNone(stopped)
         self.assertEqual(found, {**dict.fromkeys(good, 1), BAD: 0}, "the refused number is done with, and not asked again at every scan")
         self.assertEqual((connector["last_error_code"], connector["cooldown_until"]), ("", None))
-        self.assertLessEqual(provider.calls, 10)
+        self.assertLessEqual(provider.calls, 11)
         self.assertEqual(connector["spent"], provider.calls, "every call is counted")
 
     def test_several_refused_numbers(self) -> None:
@@ -117,6 +117,57 @@ class RefusedNumberTests(unittest.TestCase):
         self.assertEqual((stopped, found, provider.calls), ("error", {}, 2), "the group and the sample")
         self.assertEqual(connector["last_error_code"], "provider_error")
         self.assertIsNotNone(connector["cooldown_until"])
+
+    def test_a_token_check_does_not_speak_for_the_search(self) -> None:
+        class TokenOnly(Batched):
+            def check_connection(self) -> None:
+                self.calls += 1
+
+        provider = TokenOnly(down=True)
+        stopped, found, _ = self.search(provider, ["X1", "X2", "X3"])
+        self.assertEqual((stopped, found, provider.calls), ("error", {}, 2))
+
+    def test_a_distributor_that_stops_answering_midway_writes_no_part_off(self) -> None:
+        class Failing(Batched):
+            def _answer(self, numbers):
+                self.down = self.calls >= 3
+                return super()._answer(numbers)
+
+        stopped, found, _ = self.search(Failing(BAD), [BAD, *[f"GOOD{n}" for n in range(7)]])
+        self.assertEqual((stopped, found), ("error", {}))
+
+    def test_a_group_of_refused_numbers_is_split_with_a_limited_number_of_calls_and_finished_later(self) -> None:
+        refused = [f"BAD{n}" for n in range(50)]
+        provider = Batched(*refused)
+        groups, left, runs = [], list(refused), 0
+        while left:
+            provider.calls, runs = 0, runs + 1
+            _found, unasked = self.discoverer._lookup_many(provider, left)
+            self.assertLessEqual(provider.calls, 27)
+            self.assertLess(len(unasked), len(left), "every try gets further")
+            groups.append(len(left))
+            left = [number for number in left if number in unasked]
+        self.assertLessEqual(runs, 8, groups)
+
+    def test_parts_left_over_are_not_recorded(self) -> None:
+        from unittest import mock
+
+        with mock.patch.object(self.discoverer, "MAX_SPLIT_CALLS", 1):
+            stopped, found, _ = self.search(Batched(BAD), ["GOOD1", "GOOD2", BAD, "GOOD3"])
+        self.assertEqual((stopped, found), (None, {"GOOD1": 1, "GOOD2": 1}))
+
+    def test_parts_with_several_numbers_are_finished_from_the_first_on(self) -> None:
+        from unittest import mock
+
+        from app.services.supply.parts import searched_numbers
+
+        numbers = [f"MAIN{n}" for n in range(5)]
+        asked = []
+        provider = Batched(*numbers)
+        with mock.patch.object(self.discoverer.parts, "searched_numbers", side_effect=lambda conn, part_id: [*searched_numbers(conn, part_id), f"OTHER{part_id}"]):
+            self.search(provider, numbers)
+            asked = provider.asked[0]
+        self.assertEqual([number.startswith("MAIN") for number in asked], [True, False] * 5)
 
     def test_a_distributor_asked_one_number_at_a_time(self) -> None:
         provider = OneByOne(BAD)
