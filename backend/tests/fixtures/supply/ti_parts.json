@@ -1,0 +1,167 @@
+{
+  "about": "Made-up figures in the shape of TI's answers: its API terms do not allow its data to be published.",
+  "answers": [
+    {
+      "tiPartNumber": "LM5164DDAR",
+      "genericPartNumber": "LM5164",
+      "buyNowUrl": "https://www.ti.com/product/LM5164/part-details/LM5164DDAR",
+      "quantity": 0,
+      "pricing": [
+        {
+          "currency": "USD",
+          "priceBreaks": [
+            {
+              "priceBreakQuantity": 1,
+              "price": 4
+            },
+            {
+              "priceBreakQuantity": 100,
+              "price": 3
+            },
+            {
+              "priceBreakQuantity": 250,
+              "price": 2
+            },
+            {
+              "priceBreakQuantity": 1000,
+              "price": 1
+            }
+          ]
+        }
+      ],
+      "futureInventory": [],
+      "description": "Example buck converter",
+      "minimumOrderQuantity": 1,
+      "standardPackQuantity": 2500,
+      "exportControlClassificationNumber": "EAR99",
+      "htsCode": "8542390000",
+      "pinCount": 8,
+      "packageType": "LM5164DDA_8_HSOIC_DDA",
+      "packageCarrier": "CUT TAPE",
+      "customReel": true,
+      "lifeCycle": "ACTIVE"
+    },
+    {
+      "tiPartNumber": "TXB0108RGYR",
+      "genericPartNumber": "TXB0108",
+      "buyNowUrl": "https://www.ti.com/product/TXB0108/part-details/TXB0108RGYR",
+      "quantity": 300,
+      "limit": 10,
+      "pricing": [
+        {
+          "currency": "USD",
+          "priceBreaks": [
+            {
+              "priceBreakQuantity": 1,
+              "price": 2
+            },
+            {
+              "priceBreakQuantity": 100,
+              "price": 1.5
+            },
+            {
+              "priceBreakQuantity": 250,
+              "price": 1.25
+            },
+            {
+              "priceBreakQuantity": 1000,
+              "price": 1
+            }
+          ]
+        }
+      ],
+      "futureInventory": [],
+      "description": "Example level shifter",
+      "minimumOrderQuantity": 1,
+      "standardPackQuantity": 3000,
+      "exportControlClassificationNumber": "EAR99",
+      "htsCode": "8542390000",
+      "pinCount": 20,
+      "packageType": "TXB0108RGY_20_VQFN_RGY",
+      "packageCarrier": "CUT TAPE",
+      "customReel": true,
+      "lifeCycle": "ACTIVE"
+    },
+    {
+      "tiPartNumber": "TPS62130RGTT",
+      "genericPartNumber": "TPS62130",
+      "buyNowUrl": "https://www.ti.com/product/TPS62130/part-details/TPS62130RGTT",
+      "quantity": 5,
+      "limit": 5,
+      "pricing": [
+        {
+          "currency": "USD",
+          "priceBreaks": [
+            {
+              "priceBreakQuantity": 1,
+              "price": 3
+            },
+            {
+              "priceBreakQuantity": 100,
+              "price": 2.5
+            },
+            {
+              "priceBreakQuantity": 250,
+              "price": 2
+            },
+            {
+              "priceBreakQuantity": 1000,
+              "price": 1.5
+            }
+          ]
+        }
+      ],
+      "futureInventory": [],
+      "description": "Example buck converter",
+      "minimumOrderQuantity": 1,
+      "standardPackQuantity": 250,
+      "exportControlClassificationNumber": "EAR99",
+      "htsCode": "8542390000",
+      "pinCount": 16,
+      "packageType": "TPS62130RGT_16_VQFN_RGT",
+      "packageCarrier": "CUT TAPE",
+      "customReel": true,
+      "lifeCycle": "ACTIVE"
+    },
+    {
+      "tiPartNumber": "TL431ACLP",
+      "genericPartNumber": "TL431",
+      "buyNowUrl": "https://www.ti.com/product/TL431/part-details/TL431ACLP",
+      "quantity": 1000,
+      "pricing": [
+        {
+          "currency": "USD",
+          "priceBreaks": [
+            {
+              "priceBreakQuantity": 1,
+              "price": 0.4
+            },
+            {
+              "priceBreakQuantity": 100,
+              "price": 0.3
+            },
+            {
+              "priceBreakQuantity": 250,
+              "price": 0.2
+            },
+            {
+              "priceBreakQuantity": 1000,
+              "price": 0.1
+            }
+          ]
+        }
+      ],
+      "futureInventory": [],
+      "description": "Example shunt regulator",
+      "minimumOrderQuantity": 1,
+      "standardPackQuantity": 1000,
+      "exportControlClassificationNumber": "EAR99",
+      "htsCode": "8542390000",
+      "pinCount": 3,
+      "packageType": "TL431ACLP_3_TO-92_LP",
+      "packageCarrier": "See ti.com",
+      "customReel": false,
+      "lifeCycle": "ACTIVE"
+    }
+  ]
+}
