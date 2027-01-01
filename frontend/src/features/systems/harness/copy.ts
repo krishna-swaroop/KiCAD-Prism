@@ -75,7 +75,10 @@ export function copyOps(document: SystemDocument, occurrences: readonly ViewOccu
     };
     return groups.every((group) => {
       const [from, onto] = [pinsOf(group, like.a), pinsOf(group, like.b)];
-      return !from.length || !onto.length || from.some((p) => onto.includes(mapping.kind === "pin-map" ? mapping.pinMap[p] : p));
+      if (!from.length || !onto.length) return true;
+      const pairs = mapping.kind === "pin-map" ? Object.entries(mapping.pinMap) : [...from, ...onto].map((n) => [n, n]);
+      const met = pairs.filter(([p, q]) => from.includes(p) || onto.includes(q));
+      return met.length > 0 && met.every(([p, q]) => from.includes(p) && onto.includes(q));
     });
   };
   /** Whether a link from `a` to `b`, drawn either way, joins the same pins as `like` does. One without a mapping can take its. */

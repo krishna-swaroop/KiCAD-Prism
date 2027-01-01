@@ -1307,6 +1307,10 @@ fn a_cut_adds_what_each_end_takes_and_the_nearest_length_typed_wins() {
     let wire = |doc: &Value| view(doc).harnesses[0].wires[0].clone();
     let w = wire(&doc);
     assert_eq!((w.lengths.bundles_mm, w.cut_mm), (Some(350.0), Some(391.0)));
+    // So does any other fitting the catalog gives an entry length.
+    let relief = json!({ "accessories": [{ "kind": "strain relief", "part": "SHELL" }] });
+    let other = done(&doc, &json!([set("ends", &json!(["c1"]), &relief)]));
+    assert_eq!(wire(&other).cut_mm, Some(391.0));
     // The strip is printed and not added.
     let strip = w.lengths.a.strip.expect("a strip");
     assert_eq!((strip.mm, strip.from.as_deref()), (Some(4.0), Some("PIN")));

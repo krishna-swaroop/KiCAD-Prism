@@ -105,6 +105,8 @@ it("follows a splice, and compares each link with the wires on its own pins", ()
   };
   const direct = (p: string, q: string, i: number) => ({ id: `w${i}`, a: cav("c1", p), b: cav("c2", q) });
   expect(taken([direct("1", "1", 1), direct("3", "3", 2)], [], [{ 1: "1" }, { 3: "3" }])).toEqual(["l3", "l4"]);
+  // One pin of two is not enough.
+  expect(taken([direct("1", "1", 1), direct("2", "1", 2)], [], [{ 1: "1", 2: "2" }, { 3: "3" }])[0]).not.toBe("l3");
   const spliced = [{ id: "w1", a: cav("c1", "1"), b: { at: "s1" } }, { id: "w2", a: { at: "s1" }, b: cav("c2", "2") }];
   expect(taken(spliced, [{ id: "s1", kind: "splice" }], [{ 1: "1", 2: "2" }, { 3: "3" }])[0]).not.toBe("l3");
   expect(taken(spliced, [{ id: "s1", kind: "splice" }], [{ 1: "2" }, { 3: "3" }])[0]).toBe("l3");

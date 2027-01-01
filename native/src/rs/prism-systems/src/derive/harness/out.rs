@@ -85,7 +85,7 @@ pub struct EndOut {
     pub proposed_backshell: Option<PartRef>,
     /// What is on the housing its wires go through, whichever harness brings it.
     #[serde(skip)]
-    pub(super) backshells: Vec<Fitting>,
+    pub(super) fitted: Vec<Fitting>,
     /// What its wires take unless they say otherwise.
     pub wire_lengths: Lengths,
 }

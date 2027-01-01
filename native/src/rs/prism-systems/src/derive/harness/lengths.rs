@@ -109,7 +109,7 @@ fn at(work: &Work<'_>, ends: &[EndOut], on: &WireEnd) -> Lengths {
                 EndKind::Lead => None,
             };
             Place {
-                fitted: &out.backshells,
+                fitted: &out.fitted,
                 grip,
                 bared: soldered || out.item.kind == EndKind::Lead,
             }
@@ -173,7 +173,7 @@ pub(super) fn of_end(work: &Work<'_>, end: &EndOut) -> Lengths {
         _ => None,
     };
     let place = Place {
-        fitted: &end.backshells,
+        fitted: &end.fitted,
         grip,
         bared: soldered || item.kind == EndKind::Lead,
     };

@@ -364,7 +364,7 @@ fn one(
         .iter()
         .map(|end| {
             let mut out = parts::end_out(work, end, assembly[end.id.as_str()], shared);
-            out.backshells = backshells(h, end, shared);
+            out.fitted = fitted(h, end, shared);
             out.wire_lengths = lengths::of_end(work, &out);
             out
         })
@@ -446,10 +446,12 @@ fn one(
     }
 }
 
-/// The backshell a wire goes through at an end, whichever harness brings it.
-fn backshells(harness: &Harness, end: &HarnessEnd, shared: &Shared<'_>) -> Vec<Fitting> {
+/// What the wires go through at an end: its own fittings, and the backshell whichever harness brings it.
+fn fitted(harness: &Harness, end: &HarnessEnd, shared: &Shared<'_>) -> Vec<Fitting> {
     let on = shared.shell_end(harness, end).unwrap_or(end);
-    on.accessories.iter().filter(is_shell).cloned().collect()
+    let own = end.accessories.iter().filter(|f| !is_shell(f));
+    let shell = on.accessories.iter().filter(is_shell);
+    shell.chain(own).cloned().collect()
 }
 
 /// The ends and nodes something is on.
