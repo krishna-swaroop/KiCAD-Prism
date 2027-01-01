@@ -85,6 +85,7 @@ the first 3D view or comparison of a large board is slow.
 | Option | Effect |
 | --- | --- |
 | `--output <path>` | Where to write the archive. Files are staged beside it, so that disk needs about twice the archive's size free. |
+| `--quick` | For just before an upgrade. Saves the database, the library, comment attachments, released files, simulation files, library check reports and project thumbnails without a pause. Leaves out project and hosted repositories, SSH keys, the signing key and certificates, so it restores only over the installation it came from. |
 | `--hot` | Skips the pause. Fine for a routine nightly copy, not before an upgrade. |
 | `--root <dir>` | The deployment directory, when you run the tool from elsewhere. |
 | `--env-file`, `--compose-file` | The environment and Compose files, when the tool cannot find them. |
@@ -107,6 +108,9 @@ a time when nobody works:
 2. Run `verify` on the new archive.
 3. Only if that passes, delete the older archives. Keeping the last two is enough
    for most teams.
+
+Don't let it overlap an upgrade: while the database is being saved, schema changes
+wait, and Prism can wait behind them.
 
 A second disk in the same machine survives a failed disk, but not a lost or
 stolen machine. Copy an archive to another machine now and then if that matters
@@ -146,7 +150,8 @@ Practise a restore on an isolated host before you need one.
    Library Manager and place a part in KiCad.
 
 `restore` replaces the database, project storage and SSH keys, and asks before
-it does. If the archive has no `artifacts` or `validation`, it keeps
+it does. From a `--quick` archive it replaces only the database, and puts back files
+that are missing. If the archive has no `artifacts` or `validation`, it keeps
 the ones already there. It also puts back `data/secrets` and the Caddy data volume when the
 archive has them. It leaves the environment file, `generated/` and `sites/`
 alone unless you add `--with-config`, which writes the archived `generated/`

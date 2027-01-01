@@ -14,6 +14,10 @@ So the two are captured together, by default with the application stopped and
 PostgreSQL still up, which is the only cheap way to get a pair that describes
 one moment. ``--hot`` skips that at the cost of the guarantee.
 
+``--quick`` is the archive to take just before an upgrade: the database and the
+files only Prism has, without the project repositories, while Prism keeps
+running. It restores over the installation it came from, not onto an empty host.
+
 Beside those: the Release Studio signing key (``data/secrets``) and Caddy's
 certificate volume when the deployment has them, the installer's generated
 Compose overlay and Caddyfile, operator Caddy sites, and the ``.env``.
@@ -39,6 +43,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+from collections.abc import Callable, Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -184,6 +190,24 @@ REGENERABLE = (
     ".kicad-prism/tmp",
 )
 
+# What ``--quick`` copies: every store whose files the database points at. Files
+# there are added, and replaced only whole or by a repaired copy of themselves,
+# so they can be read while Prism runs. Checkouts and hosted Git repositories
+# change in place and need the full backup's pause.
+QUICK_STORES = (
+    ARTIFACT_STORE,
+    ".kicad-prism/comment-attachments",
+    ".kicad-prism/components",
+    ".kicad-prism/derived/thumbnails",
+    ".kicad-prism/sim",
+    ".kicad-prism/validation",
+)
+QUICK_NAME = "stores.tar.gz"
+# A file changed this recently is read again by the second pass: a rewrite within
+# the clock's resolution would otherwise look unchanged.
+SETTLED_SECONDS = 5
+SPOOL_BYTES = 64 * 1024 * 1024
+
 APPLICATION_SERVICES = ("frontend", "backend", "prism-worker", "catalog-worker")
 
 PAYLOAD_COMPRESSLEVEL = 6
@@ -278,6 +302,7 @@ def build_manifest(
     versions: dict[str, str],
     entries: dict[str, str],
     hot: bool,
+    quick: bool = False,
     payloads: list[tuple[str, str]] = (),
     containers: dict[str, dict[str, str]] | None = None,
     build: dict[str, str] | None = None,
@@ -294,6 +319,7 @@ def build_manifest(
         "created_at": created_at,
         "source": str(root),
         "hot": hot,
+        "quick": quick,
         "payloads": {
             name: {"source": relative, "target": targets[name]}
             for name, relative in payloads
@@ -652,6 +678,86 @@ def archive_directory(source: Path, target: Path, *, prune_regenerable: bool) ->
         archive.add(source, arcname=".", filter=keep)
 
 
+def quick_files(projects: Path) -> Iterator[tuple[str, os.stat_result]]:
+    """Each file of ``QUICK_STORES`` with its path inside ``projects``."""
+
+    def failed(error: OSError) -> None:
+        if not isinstance(error, FileNotFoundError):  # removed while it was listed
+            raise error
+
+    for store in QUICK_STORES:
+        for folder, folders, names in os.walk(projects / store, onerror=failed):
+            for name in folders:
+                if os.path.islink(os.path.join(folder, name)):
+                    raise BackupError(f"{os.path.join(folder, name)} is a symbolic link; take a full backup instead.")
+            for name in names:
+                path = os.path.join(folder, name)
+                relative = os.path.relpath(path, projects).replace(os.sep, "/")
+                if name.endswith(PARTIAL_SUFFIX) or is_regenerable(relative):
+                    continue
+                try:
+                    yield relative, os.stat(path)
+                except FileNotFoundError:
+                    continue
+
+
+def add_changed_files(archive: tarfile.TarFile, projects: Path, seen: dict[str, tuple[int, int]], spool: Path) -> int:
+    """Add every file that is not in ``seen`` as it is now; return how many.
+
+    Each file is read before its header is written, so one that grows or shrinks
+    meanwhile cannot break the archive. It differs from ``seen`` afterwards, and
+    the next pass adds it again: on extraction the last copy wins.
+    """
+    added = 0
+    for relative, found in quick_files(projects):
+        version = (found.st_size, found.st_mtime_ns)
+        if seen.get(relative) == version:
+            continue
+        with tempfile.SpooledTemporaryFile(max_size=SPOOL_BYTES, dir=spool) as content:
+            try:
+                with (projects / relative).open("rb") as source:
+                    shutil.copyfileobj(source, content, 1024 * 1024)
+            except FileNotFoundError:  # Prism removed it; the database stopped listing it first
+                continue
+            info = tarfile.TarInfo(relative)
+            info.size, info.mtime = content.tell(), found.st_mtime
+            content.seek(0)
+            archive.addfile(info, content)
+        added += 1
+        if time.time() - found.st_mtime > SETTLED_SECONDS:
+            seen[relative] = version
+    return added
+
+
+def capture_quick(projects: Path, staging: Path, dump: Callable[[], None]) -> None:
+    """Copy the stores while Prism runs, so that the dump's files are all there.
+
+    The files go first because they take longest, then the dump, then whatever was
+    added in between. A file the dump lists existed before it, so the second pass
+    has it; one added later is only surplus.
+    """
+    seen: dict[str, tuple[int, int]] = {}
+    with tarfile.open(staging / QUICK_NAME, "w:gz", compresslevel=PAYLOAD_COMPRESSLEVEL) as archive:
+        first = add_changed_files(archive, projects, seen, staging)
+        dump()
+        second = add_changed_files(archive, projects, seen, staging)
+    tui.ok(QUICK_NAME, f"{first} files, then {second} new or changed since")
+
+
+def add_missing_files(stores: Path, projects: Path, staging: Path) -> None:
+    """Put back what ``projects`` lacks. A file that is there stays as it is."""
+    unpacked = staging / "stores"
+    unpacked.mkdir()
+    with tarfile.open(stores, "r:gz") as handle:
+        extract_all(handle, unpacked)
+    # Not copytree: it would also give the live directories the unpacked ones' modes.
+    for folder, _folders, names in os.walk(unpacked):
+        target = projects / os.path.relpath(folder, unpacked)
+        for name in names:
+            target.mkdir(parents=True, exist_ok=True)
+            _put_missing(os.path.join(folder, name), str(target / name))
+
+
 def staging_directory(near: Path, purpose: str) -> tempfile.TemporaryDirectory:
     """A scratch directory beside ``near``, on its filesystem, rather than in the
     system temp directory (often a small system drive, ``%TEMP%`` on Windows)."""
@@ -792,15 +898,20 @@ def create(args: argparse.Namespace) -> int:
         if not (root / relative).is_dir():
             raise BackupError(f"{relative} ({name} storage) does not exist; refusing to write an incomplete backup.")
         tui.info(f"{name:<11} {relative}")
+    quick = bool(getattr(args, "quick", False))
+    projects = root / dict(payloads)["projects"]
     optional, skipped = resolve_optional_payloads(config, root, payloads)
+    if quick:
+        payloads, optional = [], []
+        skipped = ["Quick: no project or hosted repositories, SSH keys, signing key or certificates."]
     for name, relative in optional:
         if (root / relative).is_dir():
             payloads.append((name, relative))
             tui.info(f"{name:<11} {relative}")
         else:
             skipped.append(f"{name}: {relative} does not exist; skipped")
-    caddy = has_caddy_data(config)
-    if not caddy:
+    caddy = has_caddy_data(config) and not quick
+    if not caddy and not quick:
         skipped.append("caddy data: no caddy service with a /data volume; skipped")
     config_members = config_files(root)
     for note in skipped:
@@ -818,7 +929,9 @@ def create(args: argparse.Namespace) -> int:
 
     services = present_application_services(compose, root)
     stopped: list[str] = []
-    if args.hot:
+    if quick:
+        tui.note("Prism keeps running")
+    elif args.hot:
         tui.warn("Hot backup: the database and the files may not describe one moment.")
     elif not services:
         tui.warn("No application services found; capturing without pausing anything.")
@@ -835,11 +948,17 @@ def create(args: argparse.Namespace) -> int:
         staging = Path(staging_name)
         # Only the dump and the payload directories need the pause. Hashing
         # and writing the outer archive happen after the restart.
-        try:
-            tui.write()
+        def dump() -> None:
             tui.note("Dumping PostgreSQL")
             dump_database(compose, root, env, staging / DUMP_NAME)
             tui.ok(f"{DUMP_NAME}", f"{(staging / DUMP_NAME).stat().st_size / 1e6:.1f} MB")
+
+        try:
+            tui.write()
+            if quick:
+                capture_quick(projects, staging, dump)
+            else:
+                dump()
 
             for name, relative in payloads:
                 source = root / relative
@@ -895,6 +1014,7 @@ def create(args: argparse.Namespace) -> int:
             versions=versions,
             entries=entries,
             hot=bool(args.hot),
+            quick=quick,
             payloads=payloads,
             containers=containers,
             build=build,
@@ -916,8 +1036,12 @@ def create(args: argparse.Namespace) -> int:
 
     tui.write()
     tui.ok(f"Wrote {output}", f"{output.stat().st_size / 1e6:.1f} MB")
-    tui.info("Store it off this host, encrypted: it contains repositories, tokens")
-    tui.info("and private keys.")
+    if quick:
+        tui.info("It restores over this installation only, and contains tokens. Keep the")
+        tui.info("last full backup as well.")
+    else:
+        tui.info("Store it off this host, encrypted: it contains repositories, tokens")
+        tui.info("and private keys.")
     tui.write()
     tui.hint(f"Check it now:  python3 scripts/prism_backup.py verify {output.name}")
     if restart_failed:
@@ -995,7 +1119,8 @@ def verify(args: argparse.Namespace) -> int:
         ("Created", manifest.get("created_at", "unknown")),
         ("Source", manifest.get("source", "unknown")),
         ("Database", manifest.get("postgres", {}).get("database", "unknown")),
-        ("Consistency", "hot (services running)" if manifest.get("hot") else "quiesced"),
+        ("Consistency", "quick (Prism's own files only)" if manifest.get("quick")
+         else "hot (services running)" if manifest.get("hot") else "quiesced"),
     ]
     if build:
         rows.append(("Release", build.get("PRISM_RELEASE", "unknown")))
@@ -1052,6 +1177,13 @@ def restore(args: argparse.Namespace) -> int:
     # an unsupported layout stops the restore while nothing has changed.
     config = compose_config(compose, root)
     payloads = resolve_payloads(compose, root, config)
+    quick = bool(manifest.get("quick"))
+    projects = root / dict(payloads)["projects"]
+    if quick and not (projects / ".kicad-prism").is_dir():
+        raise BackupError(
+            "A quick archive has no project repositories and restores only over the installation "
+            f"it came from, but {projects} holds none. Restore a full backup first."
+        )
     required = {name for name, _ in payloads}
     archived = set(manifest.get("checksums") or {})
     optional, skipped = resolve_optional_payloads(config, root, payloads)
@@ -1070,6 +1202,9 @@ def restore(args: argparse.Namespace) -> int:
     tui.banner("Restore backup", archive.name)
     tui.info(f"Into        {root}")
     tui.info(f"Taken       {manifest.get('created_at', 'unknown')}")
+    if quick:
+        payloads, skipped = [], [note for note in skipped if note.startswith("configuration")]
+        tui.info(f"projects    only files missing from {projects.relative_to(root)}; nothing there is replaced")
     for name, relative in payloads:
         tui.info(f"{name:<11} {relative}")
     if restore_caddy:
@@ -1106,8 +1241,11 @@ def restore(args: argparse.Namespace) -> int:
         tui.info("find out why before continuing.")
         tui.write()
 
-    tui.warn("This replaces the database and the storage listed above in place.")
-    tui.info("Everything currently in this deployment is discarded.")
+    if quick:
+        tui.warn("This replaces the database. Everything entered since the backup is discarded.")
+    else:
+        tui.warn("This replaces the database and the storage listed above in place.")
+        tui.info("Everything currently in this deployment is discarded.")
     tui.write()
     if not args.yes and not tui.confirm("Proceed?", default=False):
         tui.warn("Cancelled. Nothing changed.")
@@ -1150,6 +1288,14 @@ def restore(args: argparse.Namespace) -> int:
         # Unpack beside each destination first, so a failure here leaves the
         # live directory untouched, and swap only once the database is in.
         incoming: list[tuple[Path, Path, str]] = []
+        if quick:
+            try:
+                add_missing_files(staging / QUICK_NAME, projects, staging)
+            except OSError as error:
+                raise BackupError(
+                    f"Could not put the missing files back: {error}. The database was not changed, "
+                    "but the application is stopped."
+                ) from error
         for name, relative in payloads:
             payload = staging / f"{name}.tar.gz"
             if not payload.is_file():
@@ -1197,6 +1343,8 @@ def restore(args: argparse.Namespace) -> int:
             tui.write()
             tui.info("The restore ran as one transaction and was rolled back, so the")
             tui.info("database, project storage and SSH keys are as they were before.")
+            if quick:
+                tui.info("Missing files were put back, which does no harm.")
             return result.returncode
         tui.ok("database restored")
 
@@ -1273,7 +1421,13 @@ def main(argv: list[str] | None = None) -> int:
 
     creator = sub.add_parser("create", help="write a backup archive")
     creator.add_argument("--output", type=Path, help="archive path")
-    creator.add_argument(
+    pace = creator.add_mutually_exclusive_group()
+    pace.add_argument(
+        "--quick",
+        action="store_true",
+        help="before an upgrade: the database and Prism's own files, without stopping it",
+    )
+    pace.add_argument(
         "--hot",
         action="store_true",
         help="do not stop the application first (faster, no consistency guarantee)",
