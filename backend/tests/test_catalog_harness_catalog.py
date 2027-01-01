@@ -105,7 +105,8 @@ class HarnessCatalogStoreTest(unittest.TestCase):
         self.service.set_release_status(part, "done", actor="carol@example.com")
         self.service.set_release_status(part, "released", actor=AUTHOR)
         # Who made what is released already, or only opened it again, has not changed it since.
-        self.service.set_release_status(part, "open", actor="dan@example.com")
+        reopened = self.service.set_release_status(part, "open", actor="dan@example.com")
+        self.assertEqual(reopened["changed_by"], ["bob@example.com"])
         self.assertEqual(edit("carol@example.com")["changed_by"], ["carol@example.com"])
         review()
         with self.assertRaisesRegex(ValueError, "Two-person approval"):
