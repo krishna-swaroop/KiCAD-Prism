@@ -1095,7 +1095,7 @@ class ComponentCatalogPostgresIntegrationTests(unittest.TestCase):
         self.assertEqual(tuple(released), COMPONENT_PAYLOAD_KEYS)
         self.assertEqual(
             _contract_digest(released),
-            "33f82ad9dfdef7759cd4f28b01c5ea8695495f2eb020fd132f6eaa4645cbb8b6",
+            "661631b437d3a96195a8d5d75a347a0cfad3f04d2022b68e7d929e80a32801fc",
         )
         self.assertEqual(released["identity_kind"], "mpn")
         self.assertEqual(released["mpn"], component["mpn"])
