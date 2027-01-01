@@ -72,19 +72,22 @@ installation it restores over.
 
 3. Encrypt the archive and move it off the host.
 
-`create` stops `frontend`, `backend`, `prism-worker` and `catalog-worker`, leaves
-PostgreSQL running, dumps the database and packs the files, then starts the
-application again before it writes the final archive. The pause makes the
-database and the files describe the same moment. It lasts as long as packing
-project storage takes: seconds on a small installation, and between half a minute
-and two minutes per GB on Windows with Docker Desktop. Antivirus scanning slows
-it, because every file is read. The archive leaves out design bundles, library
+`create` first copies project storage while Prism runs. Then it stops `frontend`,
+`backend`, `prism-worker` and `catalog-worker`, leaves PostgreSQL running, dumps
+the database, copies what changed since, and starts the application again. It
+compresses the files after that. The pause makes the database and the files
+describe the same moment. Besides stopping and starting the services, it covers
+the database dump, one look at every file's size and date, and the keys, so it
+grows with the number of files, not their size. The tool prints how long Prism
+was stopped. On Windows, run it while nobody works: Prism can fail to replace a
+file at the moment the tool reads it, and the sync or upload that does so then
+fails. The archive leaves out design bundles, library
 exports and caches. After a restore Prism rebuilds them, so
 the first 3D view or comparison of a large board is slow.
 
 | Option | Effect |
 | --- | --- |
-| `--output <path>` | Where to write the archive. Files are staged beside it, so that disk needs about twice the archive's size free. |
+| `--output <path>` | Where to write the archive. Files are staged beside it, so that disk needs free space for twice the size of project storage without its caches, twice the size of the database and 1 GB more. The tool refuses to start with less. Not inside project storage itself. |
 | `--quick` | For just before an upgrade. Saves the database, the library, comment attachments, released files, simulation files, library check reports and project thumbnails without a pause. Leaves out project and hosted repositories, SSH keys, the signing key, certificates, job logs and caches, so it restores only over the installation it came from. Refuses to run when a setting keeps attachments or artifacts outside their default folder. |
 | `--hot` | Skips the pause, so a repository can be caught in the middle of a change. Don't rely on it for an upgrade, nor as the full backup beside a quick one. |
 | `--root <dir>` | The deployment directory, when you run the tool from elsewhere. |
@@ -96,8 +99,20 @@ named volume, a mount elsewhere or one directory inside the other stops the
 backup before anything is written.
 
 The archive's manifest records the running images, the Prism release and
-commit, the schema versions and a checksum of every file. The manifest holds no
-secrets.
+commit, the schema versions and a checksum of every file in it. The manifest holds
+no secrets. The archive also holds `projects.sha256`, the checksum of each file in
+project storage. To check unpacked files against it:
+
+```bash
+tar -xzf prism-backup-<timestamp>.tar.gz projects.tar.gz projects.sha256
+mkdir unpacked && tar -xzf projects.tar.gz -C unpacked
+cd unpacked && sha256sum -c --quiet ../projects.sha256
+```
+
+A backup that is killed leaves a folder named `.prism-backup-` and some letters
+beside `--output`, as large as project storage, and perhaps a file ending in
+`.partial`. Delete both. If it was killed during
+the pause, start Prism again with `docker compose start`.
 
 ### Back up every night
 

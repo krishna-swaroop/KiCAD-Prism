@@ -31,7 +31,7 @@ a quick backup. Prism is unavailable while you:
 
 | Step | How long |
 | --- | --- |
-| Take a full backup, if you need one | As long as packing `data/projects` takes: seconds on a small installation, 20 minutes or more once it holds tens of GB. |
+| Take a full backup, if you need one | As long as dumping the database and looking for changed files takes. Copying and compressing happen while Prism runs. |
 | Start the new release | Usually well under a minute, longer when the release has large schema changes to apply. |
 
 Prism shows no notice while it is stopped; the browser gets an error page. Tell
@@ -87,7 +87,7 @@ Take a **quick** backup if all of these are true:
 
 It saves the database and the files only Prism has, such as comment attachments,
 released files and the library, while Prism keeps running. Otherwise take a full
-backup, which pauses Prism.
+backup, which pauses Prism briefly.
 
 Use the backup tool from the new release, both here and if you have to restore.
 Older ones have faults that newer ones fix. For a bundle, point it at the active
@@ -113,14 +113,15 @@ git show <new tag or commit>:scripts/prism_backup.py > /path/to/backup-disk/pris
 python3 /path/to/backup-disk/prism_backup.py --root . create --quick --output /path/to/backup-disk/prism-backup-before-upgrade.tar.gz
 ```
 
-For a full backup, leave out `--quick`. The tool then pauses the application while
-it copies and starts it again on the version you have. Don't use `--hot` before an
+For a full backup, leave out `--quick`. The tool then copies
+the files while Prism runs, pauses the application for the database and the last
+changes, and starts it again on the version you have. Don't use `--hot` before an
 upgrade.
 [Back up](/KiCAD-Prism/admin/operations/#back-up) explains what it captures.
 
 On a remote host, run it so that a dropped connection cannot kill it, for
-example inside `tmux`. If a full backup is killed while it copies, Prism stays
-stopped.
+example inside `tmux`. If a full backup is killed during the pause, Prism
+stays stopped; see [Back up](/KiCAD-Prism/admin/operations/#back-up).
 
 Upgrade soon after a quick backup. If you have to restore it, what people entered
 after it is lost.

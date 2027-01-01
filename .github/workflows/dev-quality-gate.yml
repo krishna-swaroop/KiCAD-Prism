@@ -724,6 +724,24 @@ jobs:
             echo "  $scheme: compose configuration is valid"
           done
 
+  # Installations on Windows run the backup tool there, where open files, links and
+  # file numbers behave differently.
+  backup-windows:
+    name: Backup tool on Windows
+    needs: changes
+    if: needs.changes.outputs.deploy == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Test backup tool
+        working-directory: scripts
+        env:
+          PYTHONUTF8: "1"
+        run: python -m unittest test_prism_backup
+
   dependency-identity:
     name: Dependency identity
     needs: changes
@@ -896,6 +914,7 @@ jobs:
       - native-platforms
       - native-wasm32
       - deployment-config
+      - backup-windows
       - dependency-identity
       - image
       - kicad-live
