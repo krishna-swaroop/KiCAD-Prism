@@ -160,7 +160,7 @@ def _ops(arguments: dict[str, Any], reference: dict[str, Any]) -> Output | str:
 
 
 #: Written on every row of a file, for whoever has only the file.
-_SAME = ("system", "harness", "revision", "date", "hidden_boards")
+_SAME = ("system", "harness", "part_number", "part_revision", "revision", "date", "hidden_boards")
 
 
 def _file(arguments: dict[str, Any], found: dict[str, Any]) -> Output:

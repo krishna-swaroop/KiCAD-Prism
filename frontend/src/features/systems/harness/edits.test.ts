@@ -37,10 +37,19 @@ it.each<[string, Op[]]>([
     { op: "set-layout", items: { "h1/s1": { x: 1, y: 2 } } },
   ]],
   ["a removed harness", [{ op: "remove-harness", id: "h1" }]],
+  ["a part number", [{ op: "set-harness", id: "h1", partNumber: "CBL-100", partRevision: "B" }]],
   ["a link more and a default", [{ op: "set-harness", id: "h1", links: ["l1", "l2"], defaults: { awg: 26 } }]],
 ])("undoes %s", (_what, ops) => {
   const back = undone(BASE, ops);
   expect(changesBetween(BASE, back)).toEqual([]);
+});
+
+it("keeps a part number through a removal, and clears it", () => {
+  const numbered = preview(BASE, [{ op: "set-harness", id: "h1", partNumber: "CBL-100", partRevision: "B" }]);
+  expect(harness(undone(numbered, [{ op: "remove-harness", id: "h1" }]))).toMatchObject({ partNumber: "CBL-100", partRevision: "B" });
+  const cleared = preview(numbered, [{ op: "set-harness", id: "h1", partRevision: null }]);
+  expect([harness(cleared).partNumber, harness(cleared).partRevision]).toEqual(["CBL-100", undefined]);
+  expect(harness(undone(numbered, [{ op: "set-harness", id: "h1", partRevision: null }]))).toEqual(harness(numbered));
 });
 
 it("undoes a new harness, and brings an end back with its link", () => {

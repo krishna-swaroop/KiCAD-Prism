@@ -1213,6 +1213,14 @@
                     "type": "string",
                     "description": "Its name."
                 },
+                "partNumber": {
+                    "type": "string",
+                    "description": "What the finished harness is ordered and filed under; absent when unset."
+                },
+                "partRevision": {
+                    "type": "string",
+                    "description": "Its revision under that number, which is not the system's; absent when unset."
+                },
                 "links": {
                     "type": "array",
                     "items": {

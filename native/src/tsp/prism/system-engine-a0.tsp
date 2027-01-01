@@ -2065,6 +2065,12 @@ model SystemHarness {
   /** Its name. */
   name: string;
 
+  /** What the finished harness is ordered and filed under; absent when unset. */
+  partNumber?: string;
+
+  /** Its revision under that number, which is not the system's; absent when unset. */
+  partRevision?: string;
+
   /** What it carries, in the author's order. */
   links: SystemHarnessLink[];
 

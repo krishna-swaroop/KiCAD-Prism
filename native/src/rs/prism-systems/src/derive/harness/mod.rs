@@ -418,6 +418,8 @@ fn one(
     HarnessOut {
         id: h.id.clone(),
         name: h.name.clone(),
+        part_number: h.part_number.clone(),
+        part_revision: h.part_revision.clone(),
         links: h.links.clone(),
         defaults: h.defaults.clone(),
         nodes: h

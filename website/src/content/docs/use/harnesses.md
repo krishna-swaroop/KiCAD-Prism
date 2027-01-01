@@ -140,6 +140,13 @@ Open **Download** and choose what you need:
 | **Continuity checklist** (PDF, CSV) | testing the finished harness pin by pin |
 | **Labels** | labels with a QR code for connectors, bundles and wire ends |
 
+To file the harness under a number of your own, fill in **Part number** in its panel, then
+**Part revision**. Both are in the drawing's title block, on the label sheets and in every CSV
+file. The part revision is yours to set: exporting the system does not change it.
+
+`W1` and `C1` stay as they are, since links and labels use them. To give a wire, connector,
+cable or splice a name of your own as well, select **+** in its panel, then **Label**.
+
 The menu offers the last exported revision, and a **Draft** when there are later
 changes. Build from a revision, so that everyone works from the same version.
 

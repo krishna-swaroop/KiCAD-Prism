@@ -836,9 +836,10 @@ def _printable(role: Any, system_id: str, revision: int | None) -> tuple[dict[st
     return system, document, masking.plain(view) if partial else view, partial, label, date, f"rev{revision}" if revision is not None else f"draft-{re.sub(r'[^0-9]', '', date)}"
 
 
-def _about(system: dict[str, Any], harness: str, revision: int | None, date: str, partial: bool) -> dict[str, Any]:
+def _about(system: dict[str, Any], harness: str, revision: int | None, date: str, partial: bool, numbered: dict[str, Any] | None = None) -> dict[str, Any]:
     """What every row of a table says of the file it is in."""
-    return {"system": system["name"], "harness": harness, "revision": "Draft" if revision is None else revision, "date": date, "hidden_boards": "Yes" if partial else ""}
+    numbered = numbered or {}
+    return {"system": system["name"], "harness": harness, "part_number": numbered.get("partNumber"), "part_revision": numbered.get("partRevision"), "revision": "Draft" if revision is None else revision, "date": date, "hidden_boards": "Yes" if partial else ""}
 
 
 def _csv(text: str, name: str) -> Response:
@@ -893,7 +894,7 @@ def get_harness_output(
         raise harness_outputs.HarnessNotFound(f"Revision {revision} does not have this harness") from None
     stem, kind = output.split(".")
     name = _file_name(system["name"], harness["name"], version, f"{stem}-to-scale" if stem == "drawing" and to_scale else stem) + f".{kind}"
-    about = _about(system, harness["name"], revision, date, partial)
+    about = _about(system, harness["name"], revision, date, partial, harness)
     if stem == "labels":
         from app.api.mcp_base_url import base_url
         from app.systems import harness_labels
@@ -901,7 +902,7 @@ def get_harness_output(
         found = harness_labels.labels(harness, system_id, base_url(request), label)
         state = "Draft" if revision is None else f"Rev {revision}"
         if kind == "pdf":
-            body = harness_labels.pdf(found, label_size, f"{state} · {harness['name']}")
+            body = harness_labels.pdf(found, label_size, " · ".join(filter(None, (state, harness_outputs.part_name(harness), harness["name"]))))
         else:
             return _csv(harness_outputs.csv_text(harness_labels.COLUMNS, harness_labels.rows(found, harness["name"], state)), name)
     elif output == "continuity.csv":

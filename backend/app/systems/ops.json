@@ -231,10 +231,12 @@
     {"name": "links", "required": true, "description": "A list of link ids, or of `stretch` for part of a link. Each goes in one harness.", "shapes": ["stretch"]},
     {"name": "content", "required": false, "description": "A harness's `ends`, `nodes`, `bundles`, `wires`, `cables` and `defaults`, to put back one that was removed or copy one.", "shapes": ["harnessEnd", "node", "bundle", "wire", "cable", "defaults"]}],
    "example": {"op": "add-harness", "id": "h2", "name": "Fan harness", "links": ["l2"]}},
-  {"op": "set-harness", "group": "Harnesses", "description": "Rename a harness, or change its defaults or the links it carries.",
+  {"op": "set-harness", "group": "Harnesses", "description": "Rename or number a harness, or change its defaults or links.",
    "fields": [
     {"name": "id", "required": true, "description": "The harness."},
     {"name": "name", "required": false, "description": "Up to 120 characters."},
+    {"name": "partNumber", "required": false, "description": "What it is ordered under. `null` clears it."},
+    {"name": "partRevision", "required": false, "description": "That number's revision, up to 40 characters. `null` clears it."},
     {"name": "defaults", "required": false, "description": "Any of `defaults`; `null` clears one.", "shapes": ["defaults"]},
     {"name": "links", "required": false, "description": "Every link it carries, as in `add-harness`. Refused while a wire is on an end that would go.", "shapes": ["stretch"]},
     {"name": "ends", "required": false, "description": "With `links`: a list of `harnessEnd` to put back as they were.", "shapes": ["harnessEnd"]}],

@@ -1756,3 +1756,35 @@ fn terminals_and_splices_must_take_their_wires() {
     );
     assert_eq!(sized(22, 30, 30), ["S1: THICK is too large for its wires"]);
 }
+
+#[test]
+fn a_harness_has_a_part_number_of_its_own() {
+    let set = |fields: Value| {
+        let mut op = json!({ "op": "set-harness", "id": "h1" });
+        for (key, value) in fields.as_object().expect("fields") {
+            op[key] = value.clone();
+        }
+        json!([op])
+    };
+    let numbered = done(
+        &wired(),
+        &set(json!({ "partNumber": " CBL-100 ", "partRevision": "B" })),
+    );
+    let seen = |doc: &Value| {
+        let harness = view(doc).harnesses.swap_remove(0);
+        (harness.part_number, harness.part_revision)
+    };
+    assert_eq!(
+        seen(&numbered),
+        (Some("CBL-100".to_owned()), Some("B".to_owned()))
+    );
+    let cleared = done(&numbered, &set(json!({ "partRevision": null })));
+    assert_eq!(seen(&cleared), (Some("CBL-100".to_owned()), None));
+    for bad in [
+        json!({ "partNumber": "" }),
+        json!({ "partNumber": 7 }),
+        json!({ "partRevision": "x".repeat(41) }),
+    ] {
+        assert!(apply(&numbered, &set(bad)).is_err());
+    }
+}

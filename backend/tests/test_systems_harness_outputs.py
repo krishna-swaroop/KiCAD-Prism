@@ -147,10 +147,18 @@ class HarnessOutputTests(unittest.TestCase):
         self.assertEqual((line["mpn"], line["quantity"], line["description"], line["used_on"]), ("HSG-3", 0, "Shared, comes with Deck", ["C1"]))
 
     def test_every_row_says_which_version_it_is_of(self) -> None:
-        about = {"system": "Sat", "harness": "Main", "revision": "Draft", "date": "2026-12-24 09:12 UTC", "hidden_boards": ""}
+        about = {"system": "Sat", "harness": "Main", "part_number": "CBL-100", "part_revision": "B", "revision": "Draft", "date": "2026-12-24 09:12 UTC", "hidden_boards": ""}
         rows = list(csv.DictReader(io.StringIO(outputs.csv_text(("wire", "markers"), [{"wire": "W1", "markers": ["A 1", "B"]}, {"wire": "W2"}], about))))
         self.assertEqual({tuple(r[k] for k in outputs.ABOUT_COLUMNS) for r in rows}, {tuple(about.values())})
         self.assertEqual(rows[0]["markers"], "A 1 / B")
+
+    def test_its_own_number_is_printed_and_a_labelled_connector_keeps_what_it_mates(self) -> None:
+        h = {**harness(), "partNumber": "CBL-100", "partRevision": "B"}
+        self.assertIn("Harness: H1, CBL-100 rev B", [w for sheet in printed(h) for w in sheet])
+        self.assertEqual(outputs.part_name({**h, "partRevision": None}), "CBL-100")
+        self.assertEqual(outputs.part_name({"partRevision": "B"}), "")
+        self.assertEqual([outputs.place_name(p) for p in ({"name": "OBC J4", "label": "Main"}, {"label": "Main"}, {"name": "OBC J4"}, {})],
+                         ["OBC J4 (Main)", "Main", "OBC J4", ""])
 
     def test_the_systems_bom_says_which_harness_takes_what(self) -> None:
         def use(of: str | None, *names: str) -> dict:

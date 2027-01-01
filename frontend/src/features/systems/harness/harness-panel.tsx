@@ -9,7 +9,7 @@ import { Figure, Progress } from "../rail-figures";
 import { AddMenu, Between, Head, Issues, Item, Section, State, Title } from "../rail-parts";
 import { notCopied } from "./copy";
 import { designator, endTitle, finishAt, finishText, lacksLength, setItems, unsure } from "./model";
-import { NumberField, PartField, SizeField, useAdded } from "./fields";
+import { NumberField, PartField, SizeField, TextField, useAdded } from "./fields";
 import { wireOps, type LinkPins } from "./route";
 import { endsOf, freeStretches, linkOf, sameStretch, stretchKey, stretchName } from "./stretches";
 import type { Run, WiringModel } from "./system-wiring-geometry";
@@ -148,6 +148,14 @@ export function HarnessPanel(props: Wired & {
         ]} />
       </Figure>
       <Issues findings={view.findings} skip={SAID} about={(item) => item === id} nets={new Set(harness?.wires.map((w) => w.net))} />
+      {canEdit || own.partNumber || own.partRevision ? (
+        <Section>
+          <div data-fields>
+            <TextField label="Part number" value={own.partNumber} disabled={!canEdit} onSave={(partNumber) => onApply([{ op: "set-harness", id, partNumber }])} />
+            {own.partNumber || own.partRevision ? <TextField label="Part revision" value={own.partRevision} disabled={!canEdit} parse={(text) => (text.length <= 40 ? text : null)} refusal="Up to 40 characters" onSave={(partRevision) => onApply([{ op: "set-harness", id, partRevision }])} /> : null}
+          </div>
+        </Section>
+      ) : null}
       {lengths && harness?.bundles.length ? <Section title="Bundles" count={bundles.length}><BundleLengths harness={harness} bundles={harness.bundles} canEdit={canEdit} onSelect={(b) => onBundle?.(b)} onApply={onApply} /></Section> : null}
       <Section title="Links" count={own.links.length} action={canEdit ? (
         <span className="flex items-center gap-1">

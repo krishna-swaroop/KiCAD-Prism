@@ -103,7 +103,7 @@ function WiresPanel({ view, harness, wires, canEdit, onSelect, onApply, onTrace,
   const cut = common(wires.map((w) => w.cutMm ?? undefined));
   const net = common(wires.map((w) => w.signal ?? undefined));
   const start = one && [one.a, one.b].some((e) => endOf(harness, e.at)) ? { at: "", item: `${harness.id}/${one.id}` } : null;
-  const EXTRA: Record<string, string> = { stripe: "Stripe", odMm: "Diameter", markers: "Markers", note: "Note" };
+  const EXTRA: Record<string, string> = { stripe: "Stripe", odMm: "Diameter", markers: "Markers", label: "Label", note: "Note" };
   const has = (key: string) => added(key) || wires.some((w) => { const v = w[key as keyof ViewWire]; return Array.isArray(v) ? v.length > 0 : v !== undefined; });
   const point = (side: "a" | "b") => {
     const [here, there] = side === "a" ? [one!.a, one!.b] : [one!.b, one!.a];
@@ -143,7 +143,7 @@ function WiresPanel({ view, harness, wires, canEdit, onSelect, onApply, onTrace,
         </Figure>
       ) : null}
       <Issues findings={view.findings} about={(item) => ids.some((id) => item === `${harness.id}/${id}`)} nets={new Set(wires.map((w) => w.net))} />
-      <Section title={one ? "Wire" : "All of them"} action={canEdit ? <AddMenu label="Add to the wire" choices={Object.keys(EXTRA).filter((key) => !has(key) && (key !== "note" || one)).map((key) => ({ key, name: EXTRA[key] }))} onAdd={add} /> : null}>
+      <Section title={one ? "Wire" : "All of them"} action={canEdit ? <AddMenu label="Add to the wire" choices={Object.keys(EXTRA).filter((key) => !has(key) && ((key !== "note" && key !== "label") || one)).map((key) => ({ key, name: EXTRA[key] }))} onAdd={add} /> : null}>
         <SizeField missing="No size" awg={field("awg").value} mm2={field("mm2").value} mixed={ownSize.mixed || (size.mixed && ownSize.value === undefined)} inherited={size.value} disabled={!canEdit} onSave={set} />
         <ColourField label="Colour" {...field("color")} disabled={!canEdit} onSave={(color) => set({ color })} />
         {has("stripe") ? <ColourField label="Stripe" {...field("stripe")} disabled={!canEdit} onSave={(stripe) => set({ stripe })} /> : null}
@@ -154,7 +154,7 @@ function WiresPanel({ view, harness, wires, canEdit, onSelect, onApply, onTrace,
           <TextField label="Markers" value={field("markers").value?.join(", ")} mixed={field("markers").mixed} disabled={!canEdit}
             onSave={(text) => set({ markers: text ? text.split(",").map((t) => t.trim()).filter(Boolean) : null })} />
         ) : null}
-        {one?.label !== undefined ? <TextField label="Label" value={one.label} disabled={!canEdit} onSave={(label) => set({ label })} /> : null}
+        {one && has("label") ? <TextField label="Label" value={one.label} disabled={!canEdit} onSave={(label) => set({ label })} /> : null}
         {one && has("note") ? <TextField label="Note" value={one.note} disabled={!canEdit} onSave={(note) => set({ note })} /> : null}
         {one ? [one.a, one.b].map((e) => { const end = endOf(harness, e.at); return end && e.cavity ? <PinFinish key={pointKey(e)} label={`At ${pointName(e)}`} harness={harness} end={end} number={e.cavity} canEdit={canEdit} onApply={onApply} /> : null; }) : null}
         {(["twist", "cable"] as const).filter((key) => wires.some((w) => w[key])).map((key) => {
@@ -283,6 +283,8 @@ function EndFace({ harness, end, missing, picked, title, onPin }: Pick<RailProps
 
 function EndPanel(props: RailProps & { end: ViewEnd }) {
   const { document, view, harness, end, canEdit, onSelect, onApply, onDelete } = props;
+  const [added, add] = useAdded();
+  const labelled = end.kind !== "connector" || end.label !== undefined || added("label");
   // A connector goes with the links that bring it; they stay on the Sheet.
   const brings = harness.links.filter((s) => endsOf(document, harness, s).includes(end));
   const takeOut = () => {
@@ -295,10 +297,11 @@ function EndPanel(props: RailProps & { end: ViewEnd }) {
   return (
     <>
       <Head type={end.kind === "terminal" || end.kind === "lead" ? end.kind : "end"} name={end.designator} of={{ word: "in", name: harness.name, onSelect: () => onSelect([]) }}
+        action={canEdit && !labelled ? <AddMenu label="Add a label" choices={[{ key: "label", name: "Label" }]} onAdd={add} /> : null}
         onDelete={canEdit && end.kind !== "connector" ? () => onDelete([end.id]) : undefined} onTakeOut={canEdit && end.kind === "connector" ? takeOut : undefined} />
       <EndFace harness={harness} end={end} missing={props.missing} onPin={props.onPin} title={endTitle(end)} />
       <Issues findings={view.findings} skip={SAID} about={(item) => item === `${harness.id}/${end.id}`} />
-      {end.kind === "connector" && end.label === undefined ? null : (
+      {!labelled ? null : (
         <Section><TextField label="Label" value={end.label} disabled={!canEdit} onSave={(label) => onApply([setItems(harness, "ends", [end.id], { label })])} /></Section>
       )}
       <EndParts document={document} view={view} harness={harness} end={end} shapes={props.shapes} canEdit={canEdit} onApply={onApply} />
