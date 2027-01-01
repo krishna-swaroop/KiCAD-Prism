@@ -47,16 +47,15 @@ Design bundles, library exports and caches are rebuilt on demand.
 
 ## Back up
 
-`scripts/prism_backup.py` captures everything above except `artifacts` and
-`validation` as one consistent set. It is in the release bundle and in the source checkout, and needs
-only Python 3 and Docker.
+`scripts/prism_backup.py` captures everything above as one consistent set. It is
+in the release bundle and in the source checkout, and needs only Python 3 and
+Docker.
 
 :::caution
-The archive does not contain `data/projects/.kicad-prism/artifacts`, and a
-restore over an existing installation deletes the folder that is there. After a
-restore without it, released Release Studio files can no longer be downloaded
-from Prism. If you use Release Studio, copy that folder beside the archive right
-after `create` finishes, and keep the two together.
+Archives made with the backup tool of v5.4.0-alpha or older do not contain
+`artifacts` or `validation`. Take a new backup with the current tool. Always
+restore with the current tool too: the older one deletes both folders from the
+installation it restores over.
 :::
 
 1. Create the archive:
@@ -80,8 +79,8 @@ database and the files describe the same moment. It lasts as long as packing
 project storage takes: seconds on a small installation, and between half a minute
 and two minutes per GB on Windows with Docker Desktop. Antivirus scanning slows
 it, because every file is read. The archive leaves out design bundles, library
-exports and library check results, but still contains some caches, so it can be
-larger than your projects.
+exports and caches. After a restore Prism rebuilds them, so
+the first 3D view or comparison of a large board is slow.
 
 | Option | Effect |
 | --- | --- |
@@ -143,13 +142,12 @@ Practise a restore on an isolated host before you need one.
 
    It starts the application when it is done.
 
-5. If you kept a copy of `artifacts`, copy its contents back into
-   `data/projects/.kicad-prism/artifacts`.
-6. Sign in, open a project, check comments and a comparison, search the
+5. Sign in, open a project, check comments and a comparison, search the
    Library Manager and place a part in KiCad.
 
 `restore` replaces the database, project storage and SSH keys, and asks before
-it does. It also puts back `data/secrets` and the Caddy data volume when the
+it does. If the archive has no `artifacts` or `validation`, it keeps
+the ones already there. It also puts back `data/secrets` and the Caddy data volume when the
 archive has them. It leaves the environment file, `generated/` and `sites/`
 alone unless you add `--with-config`, which writes the archived `generated/`
 and `sites/` over yours. Leave that off when the new host needs a different
