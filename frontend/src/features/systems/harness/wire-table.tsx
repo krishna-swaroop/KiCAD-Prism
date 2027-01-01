@@ -7,7 +7,7 @@ import { useVirtualViewport } from "@/hooks/use-virtual-viewport";
 import { cn } from "@/lib/utils";
 
 import type { Op, ViewHarness, ViewWire } from "../api";
-import { WIRE_COLOURS, designator, items, refusal } from "./model";
+import { WIRE_COLOURS, designator, items, lacksLength, refusal } from "./model";
 import { COLUMNS, cellText, inherited, parseCell, pasteRows, type Column } from "./table-edits";
 
 export function WireSwatch({ wire }: { wire: { color?: string; stripe?: string } }) {
@@ -100,7 +100,7 @@ export function WireTable({ harness, selected, canEdit, onSelect, onApply }: {
     const own = wire ? cellText(wire, column) : column === "from" || column === "to" ? blank[column] : "";
     const text = wire && draft?.row === id && draft.column === column ? draft.text : refused?.text ?? own;
     return (
-      <Input data-cell={`${row}:${column}`} className={cn(CELL, (column === "from" || column === "to" || column === "size" || column === "lengthMm") && "font-mono", wrong && "border-destructive")}
+      <Input data-cell={`${row}:${column}`} className={cn(CELL, (column === "from" || column === "to" || column === "size" || column === "lengthMm") && "font-mono", column === "lengthMm" && wire && lacksLength(wire) && "placeholder:text-warning-text", wrong && "border-destructive")}
         aria-label={`${wire ? wire.designator : "New wire"} ${COLUMNS.find((c) => c.key === column)!.title}`} aria-invalid={wrong ? true : undefined} title={wrong}
         list={column === "color" || column === "stripe" ? "wire-colours" : undefined}
         placeholder={wire ? inherited(wire, column, harness.defaults) : column === "from" ? "C1-1" : "C2-1"} disabled={!canEdit} value={text}

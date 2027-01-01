@@ -97,7 +97,7 @@ export function SizeField({ awg, mm2, inherited, onSave, ...rest }: Omit<FieldPr
   const value = sizeText(awg, mm2);
   const read = (text: string) => readSize(text, (value ?? inherited)?.endsWith("mm²"));
   return (
-    <TextField {...rest} label="Size" value={value} inherited={inherited} refusal="Such as 22 AWG or 0.5 mm²"
+    <TextField {...rest} label="Size" value={value} inherited={inherited} refusal="Not a wire size"
       parse={(text) => { const size = read(text); return size ? sizeText(size.awg, size.mm2)! : null; }}
       onSave={(text) => onSave((text && readSize(text)) || { awg: null, mm2: null })} />
   );

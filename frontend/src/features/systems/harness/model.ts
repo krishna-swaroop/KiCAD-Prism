@@ -100,6 +100,18 @@ export const FINISHES: Record<Finish, string> = { ring: "Ring terminals", spade:
 /** How the wire on a pin finishes; undefined in a housing. */
 export const finishAt = (end: HarnessEnd, number: string): Finish | undefined => end.cavities?.[number]?.finish ?? end.finish;
 
+/** How a connector without a housing finishes its wires, and the pins that differ; undefined for a housing throughout. */
+export function finishText(end: HarnessEnd): string | undefined {
+  const own = Object.entries(end.cavities ?? {}).filter(([, c]) => c.finish && c.finish !== end.finish);
+  if (!end.finish && !own.length) return undefined;
+  const but = own.length === 1 ? `pin ${pinText(own[0][0])} ${FINISHES[own[0][1].finish!].toLowerCase()}` : own.length ? `${own.length} pins differ` : undefined;
+  return [end.finish ? FINISHES[end.finish] : undefined, but].filter(Boolean).join(", ");
+}
+
+/** Whether a cut that follows the bundles leaves out a length the catalog does not have. */
+export const lacksLength = (w: ViewWire): boolean => w.lengthMm === undefined && w.route.length > 0
+  && (["a", "b"] as const).some((side) => (["insertion", "entry"] as const).some((t) => w.lengths[side][t]?.missing && w[side].lengths?.[`${t}Mm`] === undefined));
+
 /** What holds the wires, one of them and all: contacts, unless they finish without a housing. */
 export const gripOf = (finish: Finish | undefined): [string, string] => (finish === "ferrule" ? ["Ferrule", "Ferrules"] : finish ? ["Terminal", "Terminals"] : ["Contact", "Contacts"]);
 

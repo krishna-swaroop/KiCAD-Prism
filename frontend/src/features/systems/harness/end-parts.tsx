@@ -3,7 +3,8 @@ import type { ReactNode } from "react";
 import type { Op, SystemDocument, SystemView, ViewEnd, ViewHarness } from "../api";
 import { AddMenu, Fact, Row, Section } from "../rail-parts";
 import { ChoiceField, FittingRows, Offered, PartField, PartList, Removable, fittingChoices, useAdded } from "./fields";
-import { FINISHES, finishAt, gripOf, setItems } from "./model";
+import { PinFinish } from "./finish";
+import { FINISHES, finishAt, gripOf, pinText, setItems } from "./model";
 
 const SEATS = { catalog: "From the catalog", marked: "Marked", body: "From its footprint", pads: "From its pads" };
 const ACCESSORIES = ["backshell", "boot", "strain relief", "label"];
@@ -57,6 +58,8 @@ export function EndParts({ document, view, harness, end, title = "Parts", saver 
             // The parts of one finish are none of another's.
             onSave={(finish) => set({ finish: finish === "housing" ? null : finish, part: null, contacts: null, seals: null, plug: null, cavities: null })} />
         ) : null}
+        {/* Pins finished unlike the rest. */}
+        {Object.entries(end.cavities ?? {}).filter(([, c]) => c.finish && c.finish !== end.finish).map(([number]) => <PinFinish key={number} label={`Pin ${pinText(number)}`} harness={harness} end={end} number={number} canEdit={canEdit} onApply={onApply} />)}
         {end.kind === "lead" || end.finish ? null : <PartField label={cavities ? "Housing" : "Terminal"} missing={cavities ? "No housing" : "No terminal"} value={end.part} offered={end.proposedParts} disabled={!canEdit} onSave={(part) => set({ part })} />}
         {cavities && end.finish !== "solder" ? <PartList label={grips} missing={end.pins.some((p) => p.wires.length && !p.contact && finishAt(end, p.number) === end.finish) ? `No ${grips.toLowerCase()}` : undefined} offered={end.proposedContacts} values={end.contacts ?? []} disabled={!canEdit} onSave={(contacts) => set({ contacts: contacts.length ? contacts : null })} /> : null}
         {sealed && seals ? <PartList label="Seals" values={end.seals ?? []} disabled={!canEdit} onSave={(all) => set({ seals: all.length ? all : null })} /> : null}

@@ -676,6 +676,42 @@ fn missing_parts(work: &Work<'_>, ends: &[EndOut], wires: &[WireOut], findings: 
         &open,
         findings,
     );
+    // Part → the lengths it has none of, and the wires that would take one.
+    let mut unlisted: BTreeMap<&str, (Vec<&str>, Vec<String>)> = BTreeMap::new();
+    for wire in wires.iter().filter(|w| w.length_basis == Some("bundles")) {
+        for lengths in [&wire.lengths.a, &wire.lengths.b] {
+            let terms = [
+                ("insertion depth", &lengths.insertion),
+                ("entry length", &lengths.entry),
+            ];
+            for (what, term) in terms {
+                if let Some(mpn) = term.as_ref().and_then(|t| t.missing.as_deref()) {
+                    let (lacks, on) = unlisted.entry(mpn).or_default();
+                    if !lacks.contains(&what) {
+                        lacks.push(what);
+                    }
+                    if on.last() != Some(&wire.designator) {
+                        on.push(wire.designator.clone());
+                    }
+                }
+            }
+        }
+    }
+    let h = &work.harness.id;
+    for (mpn, (lacks, on)) in unlisted {
+        findings.add_grouped(
+            ("harness.length-unlisted", Severity::Info),
+            &format!("{h}:{}", token(&mpn.to_lowercase())),
+            format!(
+                "{mpn} has no {} in the catalog, so the cut may be short: {}",
+                lacks.join(" or "),
+                listed(&on)
+            ),
+            std::iter::once(h.clone())
+                .chain(on.iter().map(|w| format!("{h}/{}", w.to_lowercase()))),
+            &on,
+        );
+    }
     let sizeless: Vec<String> = wires
         .iter()
         .filter(|w| w.size().is_none() && !w.item.is_shield())

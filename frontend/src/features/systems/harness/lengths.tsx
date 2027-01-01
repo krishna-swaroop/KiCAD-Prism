@@ -3,12 +3,13 @@
 import type { ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 import type { EndLengths, LengthTerm, Op, OwnLengths, ViewEnd, ViewHarness, ViewWire } from "../api";
 import { AddMenu, Section } from "../rail-parts";
 import { NumberField, useAdded } from "./fields";
-import { designator, mm, pointName, setItems } from "./model";
+import { designator, lacksLength, mm, pointName, setItems } from "./model";
 
 type Term = keyof EndLengths;
 const NAMES: Record<Term, string> = { strip: "Strip", insertion: "Insertion depth", entry: "Entry length", extra: "Extra" };
@@ -55,7 +56,7 @@ function Line({ label, children, field, strong }: { label: ReactNode; children?:
 
 /** One length: its name, what it is from, and the field that replaces it. */
 function TermLine({ term, name = NAMES[term], of, at, own, said, canEdit, onSave }: {
-  term: Term; name?: string; /** Said with the name to those who cannot see where it stands. */ of: string; at: string; own: OwnLengths | undefined; said: LengthTerm | undefined; canEdit: boolean; onSave: (value: number | null) => void;
+  term: Term; name?: ReactNode; /** Said with the name to those who cannot see where it stands. */ of: string; at: string; own: OwnLengths | undefined; said: LengthTerm | undefined; canEdit: boolean; onSave: (value: number | null) => void;
 }) {
   const value = own?.[key(term)];
   const from = value === undefined ? source(said, at) : "";
@@ -65,6 +66,7 @@ function TermLine({ term, name = NAMES[term], of, at, own, said, canEdit, onSave
       <NumberField bare label={`${NAMES[term]} ${of}`} unit="mm" value={value} disabled={!canEdit} onSave={onSave}
         inherited={mixed ? "Mixed" : value === undefined && said?.mm != null && !said.missing ? mm(said.mm) : undefined} missing={said?.missing ? mm(said.mm ?? 0) : undefined} />
     )}>
+      {value !== undefined && canEdit ? <Button size="xs" variant="ghost" className="-my-1 -ml-2 text-muted-foreground" aria-label={`Reset ${NAMES[term].toLowerCase()} ${of}`} onClick={() => onSave(null)}>Reset</Button> : null}
       {from ? <span className={cn("font-mono", said?.missing ? "text-warning-text" : "text-muted-foreground", said?.basis === "harness" && "font-sans")} title={from}>{from}</span> : null}
     </Line>
   );
@@ -113,11 +115,11 @@ export function CutLengthSection({ harness, wire, canEdit, onApply }: { harness:
     return wire[side].lengths?.[key(t)] !== undefined || (said !== undefined && (said.mm !== null || said.missing !== undefined)) || added(`${side}/${t}`);
   };
   const offered = (typed ? ["strip" as const] : TERMS).flatMap((t) => SIDES.filter((side) => !has(side, t)).map((side) => ({ key: `${side}/${t}`, name: `${NAMES[t]} at ${pointName(wire[side])}` })));
-  const line = (side: "a" | "b", t: Term, name?: string) => (has(side, t) ? (
+  const line = (side: "a" | "b", t: Term, name?: ReactNode) => (has(side, t) ? (
     <TermLine key={`${side}/${t}`} term={t} name={name} of={`at ${pointName(wire[side])}`} at={wire[side].at} own={wire[side].lengths} said={wire.lengths[side][t]} canEdit={canEdit}
       onSave={(value) => onApply(wireLengthOps(harness, [{ wire, side }], t, value))} />
   ) : null);
-  const lacks = !typed && SIDES.some((side) => ADDED.some((t) => wire.lengths[side][t]?.missing && wire[side].lengths?.[key(t)] === undefined));
+  const lacks = lacksLength(wire);
   const sum = !typed && wire.route.length > 0;
   return (
     <Section title="Cut length" action={(
@@ -138,7 +140,8 @@ export function CutLengthSection({ harness, wire, canEdit, onApply }: { harness:
           <NumberField bare label="Cut length" unit="mm" value={wire.lengthMm} missing="No length" inherited={wire.cutMm === null ? undefined : mm(wire.cutMm)} disabled={!canEdit}
             onSave={(lengthMm) => onApply([setItems(harness, "wires", [wire.id], { lengthMm })])} />
         )} />
-        {SIDES.map((side) => line(side, "strip", `Strip ${pointName(wire[side])}`))}
+        {SIDES.some((side) => has(side, "strip")) ? <div className="flex h-9 items-end pb-1 text-xs font-medium">Strip</div> : null}
+        {SIDES.map((side) => line(side, "strip", <span className="font-mono">{pointName(wire[side])}</span>))}
       </div>
     </Section>
   );
