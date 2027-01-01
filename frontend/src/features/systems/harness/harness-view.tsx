@@ -22,7 +22,7 @@ import { COVERINGS, NODE_NAMES, deleteOps, groupOps, insertOps, items, setItems 
 import type { Missing } from "./missing";
 import { OutputsMenu, PrintMenu, type OutputSource } from "./outputs-menu";
 import { patchWires } from "./patch";
-import { ownParts, PartsTable } from "./parts-table";
+import { ownParts, PartsTable, shortCuts } from "./parts-table";
 import { WireTable } from "./wire-table";
 import { WiringCanvas } from "./wiring-canvas";
 
@@ -207,7 +207,7 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
               </DropdownMenu>
             </>
           )} />
-      ) : <PartsTable lines={ownParts(harness, document)} selected={selected} reading={reading} onOpen={(_, ids) => onSelect(ids)} />}
+      ) : <PartsTable lines={ownParts(harness, document)} short={shortCuts([harness])} selected={selected} reading={reading} onOpen={(_, ids) => onSelect(ids)} />}
       {wiring && table ? (
         <section aria-label="Wire table" className="h-2/5 shrink-0 border-t bg-card">
           <WireTable harness={harness} selected={selected} canEdit={canEdit} onSelect={onSelect} onApply={onApply} />

@@ -9,7 +9,7 @@ import type { Op, SystemBomLine, SystemDocument, ViewHarness } from "../api";
 import { useRemembered } from "../remembered";
 import { HarnessBar, WIDE, type HarnessTab } from "./harness-bar";
 import { OutputsMenu, type OutputSource } from "./outputs-menu";
-import { PartsTable } from "./parts-table";
+import { PartsTable, shortCuts } from "./parts-table";
 import type { LinkPins } from "./route";
 import { SystemWiring } from "./system-wiring";
 import { arranged, placeCards, wiredIn, type WiringModel } from "./system-wiring-geometry";
@@ -53,7 +53,7 @@ export function SystemWiringView({ tab, bom, reading, source, document, model, p
           ) : null}
         </div>
       </HarnessBar>
-      {tab === "parts" ? <PartsTable lines={bom} reading={reading} names={new Map(harnesses.map((h) => [h.id, h.name]))} onOpen={(harness, ids) => { if (harness) onOpen(harness, ids); else onSelect(ids); }} /> : !model.cards.length && !reading ? (
+      {tab === "parts" ? <PartsTable lines={bom} short={shortCuts(harnesses)} reading={reading} names={new Map(harnesses.map((h) => [h.id, h.name]))} onOpen={(harness, ids) => { if (harness) onOpen(harness, ids); else onSelect(ids); }} /> : !model.cards.length && !reading ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-muted-foreground"><Cable className="size-6" aria-hidden />No links yet</div>
       ) : <SystemWiring document={document} model={model} pins={pins} selected={selected} lit={lit} missing={missing} patching={patching} canEdit={canEdit} fitRequest={fitRequest} reveal={reveal} place={source.systemId} cancelled={cancelled}
         onSelect={onSelect} onOpen={onOpen} onPatched={() => setHeld(null)} onApply={onApply} onFit={onFit} />}

@@ -199,6 +199,10 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
   }, []);
 
   // Said once: the working copy outlives this page.
+  // What is selected next starts at its top, not as far down as the last was read.
+  const rail = useRef<HTMLDivElement>(null);
+  const shownInRail = [params.get("select"), params.get("harness"), params.get("on")].join(" ");
+  useEffect(() => { if (rail.current) rail.current.scrollTop = 0; }, [shownInRail]);
   useEffect(() => { if (notice) { toast.error(notice.message); copy.shown(); } }, [notice, copy]);
   // Someone else took the id of something just made here: the address follows it to its new one.
   const followed = useRef<typeof renamed>(null);
@@ -515,7 +519,7 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
         <ResizablePanel side="right" storageKey="prism.system.rail" defaultWidth={340} minWidth={280} maxWidth={640} aria-label="Selection"
           // Under the drawing where there is no room beside it.
           className="bg-card stacked:h-[45%] stacked:!w-full stacked:border-l-0 stacked:border-t stacked:[&>[role=separator]]:hidden">
-          <div className="min-h-0 flex-1 overflow-y-auto">
+          <div ref={rail} className="min-h-0 flex-1 overflow-y-auto">
             {request ? (
               <TracePanel request={request} patches={document.patches} trace={trace} error={untraced} onSelect={show} onTrace={follow} onClose={() => follow(null)} />
             ) : railed ? (

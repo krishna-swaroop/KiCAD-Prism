@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 import type { BomUse, SystemBomLine, SystemDocument, ViewHarness } from "../api";
-import { designator, mm } from "./model";
+import { designator, lacksLength, mm } from "./model";
 import { itemRuns, kindName, kinds } from "./parts";
 
 const amount = ({ quantity, lengthMm, unknownLengths }: Pick<BomUse, "quantity" | "lengthMm" | "unknownLengths">) => (lengthMm === null && !unknownLengths ? String(quantity) : [
@@ -23,8 +23,11 @@ export const ownParts = (h: ViewHarness, document: SystemDocument): Line[] => [.
   uses: [{ harness: h.id, quantity: 0, lengthMm: null, unknownLengths: 0, items: [{ id: e.id, name: designator(e.id) }] }],
 }] : []))];
 
+/** The wires and cables whose cut counts a length the catalog lacks as none, as `h1/w1`. */
+export const shortCuts = (harnesses: readonly ViewHarness[]): ReadonlySet<string> => new Set(harnesses.flatMap((h) => h.wires.filter(lacksLength).flatMap((w) => [w.id, ...(w.cable ? [w.cable] : [])].map((id) => `${h.id}/${id}`))));
+
 /** What to buy and cut. With `names` it says what each harness takes; items open where they are. */
-export function PartsTable({ lines, reading = false, names, selected = [], onOpen }: { lines: Line[]; /** Items to mark. */ selected?: readonly string[]; /** Boards are still being read, so more may come. */ reading?: boolean; names?: ReadonlyMap<string, string>; /** `harness` is null for what belongs to none. */ onOpen: (harness: string | null, ids: string[]) => void }) {
+export function PartsTable({ lines, reading = false, names, short, selected = [], onOpen }: { /** What may be cut too short, by `shortCuts`. */ short: ReadonlySet<string>; lines: Line[]; /** Items to mark. */ selected?: readonly string[]; /** Boards are still being read, so more may come. */ reading?: boolean; names?: ReadonlyMap<string, string>; /** `harness` is null for what belongs to none. */ onOpen: (harness: string | null, ids: string[]) => void }) {
   const [open, setOpen] = useState(false);
   const lacks = (l: Line) => l.mpn === null && !l.with;
   const lacking = lines.filter(lacks).length;
@@ -53,7 +56,7 @@ export function PartsTable({ lines, reading = false, names, selected = [], onOpe
               <tr key={i} className="border-b align-top [&>td]:px-4 [&>td]:py-2">
                 <td className={cn("break-all", lacks(line) ? "text-warning-text" : line.mpn ? "font-mono" : undefined)}>{line.mpn ?? (line.with ? "Shared" : "Not chosen")}</td>
                 <td>{[line.manufacturer, line.description].filter(Boolean).join(" · ")}</td>
-                <td className="text-right font-medium tabular-nums">{line.with ? `With ${line.with}` : amount(line)}</td>
+                <td className={cn("text-right font-medium tabular-nums", line.lengthMm !== null && line.uses.some((use) => use.items.some((item) => short.has(`${use.harness}/${item.id}`))) && "text-warning-text")}>{line.with ? `With ${line.with}` : amount(line)}</td>
                 <td>
                   <ul className="space-y-0.5">
                     {line.uses.map((use) => (

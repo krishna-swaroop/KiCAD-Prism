@@ -70,7 +70,7 @@ function TermLine({ term, name = NAMES[term], of, at, own, said, differs = false
       <NumberField bare label={`${NAMES[term]} ${of}`} unit="mm" value={value} mixed={differs} disabled={!canEdit} onSave={onSave}
         inherited={mixed ? "Mixed" : value === undefined && said?.mm != null && !said.missing ? mm(said.mm) : undefined} missing={said?.missing && !differs ? mm(said.mm ?? 0) : undefined} />
     )}>
-      {(value !== undefined || differs) && canEdit ? <Reset of={`${NAMES[term].toLowerCase()} ${of}`} to={differs ? undefined : said?.given} onReset={() => onSave(null)} /> : null}
+      {(value !== undefined || differs) && canEdit ? <Reset of={`${NAMES[term].toLowerCase()} ${of}`} to={differs ? undefined : said?.given} onReset={() => onSave(null)} /> : value !== undefined ? <span className="text-muted-foreground">Own</span> : null}
       {from ? <span className={cn("font-mono", said?.missing ? "text-warning-text" : "text-muted-foreground", said?.basis === "harness" && "font-sans")} title={from}>{from}</span> : null}
     </Line>
   );
@@ -146,7 +146,7 @@ export function CutLengthSection({ harness, wire, canEdit, onApply }: { harness:
           <NumberField bare label="Cut length" unit="mm" value={wire.lengthMm} missing="No length" inherited={wire.cutMm === null ? undefined : mm(wire.cutMm)} disabled={!canEdit}
             onSave={cutTo} />
         )}>
-          {typed && canEdit ? <Reset of="cut length" onReset={() => cutTo(null)} /> : null}
+          {typed && canEdit ? <Reset of="cut length" onReset={() => cutTo(null)} /> : typed ? <span className="font-normal text-muted-foreground">Own</span> : null}
         </Line>
         {SIDES.some((side) => has(side, "strip")) ? <div className="flex h-9 items-end pb-1 text-xs font-medium">Strip</div> : null}
         {SIDES.map((side) => line(side, "strip", <span className="font-mono">{pointName(wire[side])}</span>))}

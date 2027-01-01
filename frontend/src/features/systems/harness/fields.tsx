@@ -68,17 +68,19 @@ export function TextField({ label, name, bare, missing, value, mixed, inherited,
   };
   const wanted = missing && !mixed && !inherited && !(draft ?? value);
   const field = (
-      <div className="relative w-full" onBlur={(event) => { if (!saved.current && !within(event)) save(); }}>
-        <Input className={cn(INPUT, "tabular-nums", mono && "font-mono", tool ? "pr-8" : unit && "pr-10", wanted && "pl-6 placeholder:font-sans")} aria-label={label} aria-invalid={wrong || undefined} title={wrong ? refusal : undefined} disabled={disabled} maxLength={120}
+      <div className="w-full" onBlur={(event) => { if (!saved.current && !within(event)) save(); }}>
+        <div className="relative">
+        <Input className={cn(INPUT, "tabular-nums", mono && "font-mono", tool ? "pr-8" : unit && "pr-10", wanted && "pl-6 placeholder:font-sans", wrong && "border-destructive hover:border-destructive focus-visible:border-destructive")} aria-label={label} aria-invalid={wrong || undefined} title={wrong ? refusal : undefined} disabled={disabled} maxLength={120}
           value={draft ?? value ?? ""} placeholder={mixed ? "Mixed" : inherited ?? missing} onChange={(event) => { setDraft(event.target.value); setWrong(false); }}
           onKeyDown={(event) => {
             if (event.key === "Enter" && save()) { saved.current = true; leave(event.currentTarget); saved.current = false; }
             if (event.key === "Escape") { event.stopPropagation(); setDraft(null); setWrong(false); }
           }} />
         {wanted ? <Wanted /> : null}
-        {wrong && refusal ? <span role="alert" className="absolute right-0 top-full z-20 mt-1 rounded border bg-popover px-2 py-1 text-popover-foreground shadow-md">{refusal}</span> : null}
         {tool ? <span className="absolute inset-y-0 right-0.5 flex items-center">{tool(draft ?? value ?? "")}</span>
           : unit ? <span className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-muted-foreground">{unit}</span> : null}
+        </div>
+        {wrong && refusal ? <span role="alert" className="block py-1 pl-2.5 text-destructive-text">{refusal}</span> : null}
       </div>
   );
   return bare ? field : <Row label={name ?? label}>{field}{after ? <span className="ml-1 shrink-0">{after}</span> : null}</Row>;

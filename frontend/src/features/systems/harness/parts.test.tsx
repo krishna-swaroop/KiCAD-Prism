@@ -27,16 +27,18 @@ it("writes items that follow on as one", () => {
 });
 
 it("does not say there are none while boards are read", () => {
-  render(<PartsTable lines={[]} reading onOpen={vi.fn()} />);
+  render(<PartsTable lines={[]} short={new Set()} reading onOpen={vi.fn()} />);
   expect(screen.queryByText("No parts yet")).toBeNull();
 });
 
 it("says what each harness takes and opens it there", () => {
   const onOpen = vi.fn();
-  render(<PartsTable lines={LINES} names={new Map([["h1", "Main"], ["h2", "Deck"]])} onOpen={onOpen} />);
+  render(<PartsTable lines={LINES} short={new Set(["h2/w1"])} names={new Map([["h1", "Main"], ["h2", "Deck"]])} onOpen={onOpen} />);
   const wire = within(screen.getByRole("rowgroup", { name: "Wire" }));
   expect(wire.getByText("350 mm + 1 without length")).toBeTruthy();
   expect(wire.getAllByRole("listitem").map((x) => x.textContent)).toEqual(["Main300 mm + 1 without lengthW1–W3", "Deck50 mmW1"]);
+  // One of its wires may be cut too short.
+  expect(wire.getByText("350 mm + 1 without length").className).toContain("text-warning-text");
   fireEvent.click(wire.getByRole("button", { name: "W1–W3" }));
   fireEvent.click(screen.getByRole("button", { name: "PC1" }));
   expect(onOpen.mock.calls).toEqual([["h1", ["w1", "w2", "w3"]], [null, ["pc1"]]]);

@@ -30,6 +30,12 @@ it("shows a cut as a sum, marks what the catalog lacks, and replaces a length fo
   expect(onApply).toHaveBeenCalledWith([{ op: "set-harness-items", harness: "h1", list: "wires", ids: ["w3"], set: { a: { at: "c1", cavity: "3", lengths: { insertionMm: 6 } } } }]);
 });
 
+it("says a length is the wire's own to those who cannot reset it", () => {
+  render(<CutLengthSection harness={{ id: "h1" } as ViewHarness} wire={wire()} canEdit={false} onApply={vi.fn()} />);
+  expect(screen.getAllByText("Own")).toHaveLength(1);
+  expect(screen.queryByText(/Reset/)).toBeNull();
+});
+
 it("leaves the sum out where the length was typed", () => {
   show(wire({ lengthMm: 500 }));
   expect(screen.queryByText("350 mm")).toBeNull();
