@@ -51,6 +51,17 @@ class ContinuityTests(unittest.TestCase):
         through = [(r["type"], r["from_pin"], r["to_pin"], r["expect"]) for r in continuity.tester_rows(parted(("r1", "resistor", "120R")))]
         self.assertEqual(through, [("Resistor", "1", "2", "R1: 120R")])
 
+    def test_a_tester_is_not_taught_what_stays_open_or_cannot_be_told_apart(self) -> None:
+        facing = parted(("d1", "diode", None), ("d2", "diode", None))
+        facing["continuity"]["nets"].append({"points": [], "wires": []})
+        facing["continuity"]["parts"] = [{"id": "d1", "nets": [0, 2]}, {"id": "d2", "nets": [1, 2]}]
+        self.assertEqual([r["check"] for r in continuity.rows(facing)][0], "Part")
+        self.assertEqual(continuity.tester_rows(facing), [])
+        hidden = checked()
+        hidden["continuity"]["nets"][0]["points"][2]["cavity"] = "hidden"
+        with self.assertRaises(continuity.PinsHidden):
+            continuity.tester_rows(hidden)
+
     def test_a_fuse_reads_closed(self) -> None:
         reads = [continuity.rows(parted(("r1", "fuse", value)))[0]["expect"] for value in ("3 A", None)]
         self.assertEqual(reads, ["R1: closed, 3 A", "R1: closed"])

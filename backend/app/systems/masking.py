@@ -155,13 +155,17 @@ def unmask(masked: Mapping[str, Any], before: Mapping[str, Any], system_id: str,
     return made
 
 
+#: What a token is printed as.
+HIDDEN = "hidden"
+
+
 def plain(value: Any) -> Any:
     """A derived answer with every token spelled out for a person, for what is printed."""
     if isinstance(value, dict):
         return {plain(key): plain(item) for key, item in value.items()}
     if isinstance(value, list):
         return [plain(item) for item in value]
-    return _TOKEN.sub("hidden", value) if isinstance(value, str) else value
+    return _TOKEN.sub(HIDDEN, value) if isinstance(value, str) else value
 
 
-__all__ = ["Hidden", "mask", "plain", "unmask"]
+__all__ = ["HIDDEN", "Hidden", "mask", "plain", "unmask"]
