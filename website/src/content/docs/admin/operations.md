@@ -72,19 +72,19 @@ installation it restores over.
 
 3. Encrypt the archive and move it off the host.
 
-`create` stops `frontend`, `backend`, `prism-worker` and `catalog-worker`, leaves
-PostgreSQL running, dumps the database and packs the files, then starts the
-application again before it writes the final archive. The pause makes the
-database and the files describe the same moment. It lasts as long as packing
-project storage takes: seconds on a small installation, and between half a minute
-and two minutes per GB on Windows with Docker Desktop. Antivirus scanning slows
-it, because every file is read. The archive leaves out design bundles, library
+`create` first copies project storage while Prism runs. Then it stops `frontend`,
+`backend`, `prism-worker` and `catalog-worker`, leaves PostgreSQL running, dumps
+the database, copies what changed since, and starts the application again. It
+compresses the files after that. The pause makes the database and the files
+describe the same moment. It covers the database dump and one look at every file's
+size and date, so it grows with the number of files, not their size. The tool
+prints how long Prism was stopped. The archive leaves out design bundles, library
 exports and caches. After a restore Prism rebuilds them, so
 the first 3D view or comparison of a large board is slow.
 
 | Option | Effect |
 | --- | --- |
-| `--output <path>` | Where to write the archive. Files are staged beside it, so that disk needs about twice the archive's size free. |
+| `--output <path>` | Where to write the archive. Files are staged beside it, so that disk needs free space for an uncompressed copy of project storage without its caches, plus the archive. |
 | `--quick` | For just before an upgrade. Saves the database, the library, comment attachments, released files, simulation files, library check reports and project thumbnails without a pause. Leaves out project and hosted repositories, SSH keys, the signing key, certificates, job logs and caches, so it restores only over the installation it came from. Refuses to run when a setting keeps attachments or artifacts outside their default folder. |
 | `--hot` | Skips the pause, so a repository can be caught in the middle of a change. Don't rely on it for an upgrade, nor as the full backup beside a quick one. |
 | `--root <dir>` | The deployment directory, when you run the tool from elsewhere. |
@@ -96,8 +96,9 @@ named volume, a mount elsewhere or one directory inside the other stops the
 backup before anything is written.
 
 The archive's manifest records the running images, the Prism release and
-commit, the schema versions and a checksum of every file. The manifest holds no
-secrets.
+commit, the schema versions and a checksum of every file in it. The manifest holds
+no secrets. `projects.sha256` lists the checksum of each file in project storage,
+for `sha256sum -c` in the unpacked folder.
 
 ### Back up every night
 
