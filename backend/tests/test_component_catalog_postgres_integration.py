@@ -103,7 +103,7 @@ COMPONENT_PAYLOAD_KEYS = (
     "revision_updated_at", "current_revision_id", "released_revision_id",
     "is_historical_revision", "summary", "library_name", "symbol_name", "representations",
     "default_representation_id", "effective_representation_id", "release_status",
-    "workflow_stage", "released_view", "assets", "previews", "validation",
+    "workflow_stage", "released_view", "assets", "previews", "validation", "changed_by",
 )
 
 
