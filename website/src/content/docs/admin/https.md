@@ -49,6 +49,10 @@ The [guided installer](/KiCAD-Prism/admin/deployment/#deploy-with-the-guided-ins
 offers all six and writes the files for you. The steps below are for a release
 bundle, which you configure by hand.
 
+The bundled Caddy can also
+[serve other applications](/KiCAD-Prism/admin/deployment/#serve-other-sites-from-the-same-caddy)
+on the same host, so they can share ports 80 and 443 with Prism.
+
 ## Public certificate over HTTP-01
 
 1. Point a DNS record for your host name at the server.

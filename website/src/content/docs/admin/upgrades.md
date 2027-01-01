@@ -24,7 +24,27 @@ that rule; then a rollback needs the backup.
 Prism brings its database schema up to date at startup, under a lock, before it
 accepts requests. There is no separate migration command.
 
+## How long Prism is unavailable
+
+Building or downloading the new images does not interrupt anyone. Prism is
+unavailable twice:
+
+| Step | How long |
+| --- | --- |
+| Back up | As long as packing `data/projects` takes: seconds on a small installation, 20 minutes or more once it holds tens of GB. |
+| Start the new release | Usually well under a minute, longer when the release has large schema changes to apply. |
+
+Prism shows no notice while it is stopped; the browser gets an error page. Tell
+your users first. A job that the restart interrupts is queued again.
+
 ## Upgrade, step by step
+
+Run every `docker compose` command here with the files you normally start Prism
+with. If you used the installer, that is:
+
+```bash
+docker compose --env-file generated/.env -f docker-compose.yml -f docker-compose.proxy.yml -f generated/docker-compose.generated.yml <command>
+```
 
 For a release bundle, first extract the new bundle into a separate staging
 directory. Do not start it. It contains this procedure as `UPGRADES.md` and the
@@ -39,6 +59,20 @@ docker compose images
 Also note `cat VERSION` for a bundle, or `git rev-parse HEAD` for a source
 build. A rollback needs to know what to roll back to.
 
+A source build gives the new images the same names as the old ones. Keep the
+old ones under a second name before you build, or there is nothing to roll back
+to. Take the names from `docker compose images`; the defaults are:
+
+```bash
+docker tag kicad-prism-backend:local kicad-prism-backend:before-upgrade
+```
+
+```bash
+docker tag kicad-prism-frontend:latest kicad-prism-frontend:before-upgrade
+```
+
+The backend and both workers share one image.
+
 ### 2. Back up
 
 Use the backup tool from the new release, or from the one you run. For a bundle,
@@ -48,15 +82,20 @@ point it at the active installation:
 python3 /path/to/staged-bundle/scripts/prism_backup.py --root /path/to/active-prism create
 ```
 
-For a source checkout:
+For a source checkout, write the archive to a disk other than the one Prism runs
+from, if you have one:
 
 ```bash
-python3 scripts/prism_backup.py create
+python3 scripts/prism_backup.py create --output /path/to/backup-disk/prism-backup-before-upgrade.tar.gz
 ```
 
-The tool pauses the application while it copies. Don't use `--hot` before an
-upgrade. [Back up](/KiCAD-Prism/admin/operations/#back-up) explains what it
-captures.
+The tool pauses the application while it copies and starts it again on the
+version you have. Don't use `--hot` before an upgrade.
+[Back up](/KiCAD-Prism/admin/operations/#back-up) explains what it captures, and
+which folder you must copy yourself if you use Release Studio.
+
+On a remote host, run it so that a dropped connection cannot kill it, for
+example inside `tmux`. If it is killed while it copies, Prism stays stopped.
 
 ### 3. Check the backup
 
@@ -66,11 +105,29 @@ Run `verify` with the same copy of the tool that made the archive:
 python3 /path/to/staged-bundle/scripts/prism_backup.py verify /path/to/active-prism/prism-backup-<timestamp>.tar.gz
 ```
 
+Then test the packed project files inside it, from a Bash shell (Git Bash on
+Windows):
+
+```bash
+tar -xOf prism-backup-<timestamp>.tar.gz projects.tar.gz | gzip -t
+```
+
+No output means it is intact. If either check fails, take the backup again and do
+not upgrade until both pass. Prism is running again during the checks. Backups
+that fail repeatedly point at the host's memory or disk.
+
 ### 4. Read the release notes
 
 The bundle has them as `RELEASE_NOTES.md`. Look for anything about schema or
 data, and read the matching section under [Release notes for upgrades](#release-notes-for-upgrades).
 If the release changes data incompatibly, a rollback will need the backup.
+
+A commit between releases has no notes. Compare it with the one you run, and
+look for new schema migrations, Compose changes and settings:
+
+```bash
+git diff <old commit> <new commit> -- docker-compose.yml docker-compose.proxy.yml .env.example backend/app/services/workspace_migrations backend/app/services/catalog_schema_migrations.py backend/app/services/comments_schema_migrations.py
+```
 
 ### 5. Get the new release
 
@@ -117,7 +174,9 @@ For a source checkout:
 The installer writes `PRISM_ENV_FILE=generated/.env` into `generated/.env`, so
 every setting reaches the containers. If you edit `generated/.env` by hand
 instead, keep that line. Hand edits to `generated/Caddyfile` are overwritten;
-move extra sites into `sites/` first.
+move extra sites into
+[`sites/`](/KiCAD-Prism/admin/deployment/#serve-other-sites-from-the-same-caddy)
+first.
 
 ### 6. Check the configuration
 
@@ -142,11 +201,22 @@ docker compose pull
 docker compose up -d --wait
 ```
 
-A source build must rebuild, because the code is inside the image:
+For a source checkout, build first. The old version keeps running, and a build
+that fails costs no downtime:
 
 ```bash
-docker compose up -d --build --wait
+PRISM_RELEASE="$(git describe --tags --always --dirty)" PRISM_REVISION="$(git rev-parse HEAD)" PRISM_BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" docker compose build backend frontend
 ```
+
+Then switch to the new images. Naming the services leaves the proxy alone, which
+matters when it [serves other sites](/KiCAD-Prism/admin/deployment/#serve-other-sites-from-the-same-caddy):
+
+```bash
+docker compose up -d --no-build --wait postgres backend prism-worker catalog-worker frontend
+```
+
+Don't run `docker compose down` to upgrade. It also removes the proxy, and
+nothing in an upgrade needs it.
 
 Watch the schema changes in the backend log. Each one logs an
 `Applying ... schema migration` line; a release without changes logs none:
@@ -157,16 +227,56 @@ docker compose logs -f backend
 
 ### 8. Verify or roll back
 
-Sign in, open a project, view the schematic, PCB and 3D, run a comparison,
-search the Library Manager and place a part in KiCad. If you use issue
-trackers, run **Test connection** on each.
+Check that every service is healthy:
+
+```bash
+docker compose ps
+```
+
+Check that the backend reports the release and revision you installed:
+
+```bash
+docker compose exec backend curl -fsS http://localhost:8000/api/health/ready
+```
+
+Look for errors since the start:
+
+```bash
+docker compose logs --since 10m backend prism-worker catalog-worker
+```
+
+Then sign in, open a project, view the schematic, PCB and 3D, run a comparison,
+search the Library Manager and place a part in KiCad. Check that the optional
+features you use are still on, and open any other site the same proxy serves. If
+you use issue trackers, run **Test connection** on each.
+
+Someone who kept Prism open during the upgrade may need to reload the page.
 
 If something is wrong and the release changed no data incompatibly, put the
 previous deployment files and environment file back and start again. The data
-is untouched:
+is untouched. For a bundle:
 
 ```bash
 docker compose up -d --wait
+```
+
+For a source checkout, check out the old commit and give the images you kept
+their names back:
+
+```bash
+git checkout <old commit>
+```
+
+```bash
+docker tag kicad-prism-backend:before-upgrade kicad-prism-backend:local
+```
+
+```bash
+docker tag kicad-prism-frontend:before-upgrade kicad-prism-frontend:latest
+```
+
+```bash
+docker compose up -d --no-build --wait postgres backend prism-worker catalog-worker frontend
 ```
 
 If the release did change data incompatibly, restore the backup:
@@ -174,6 +284,12 @@ If the release did change data incompatibly, restore the backup:
 ```bash
 python3 scripts/prism_backup.py restore prism-backup-<timestamp>.tar.gz
 ```
+
+A restore also discards everything people did in Prism after the backup,
+including comments.
+
+Keep the previous images and the last two verified backups until you trust the
+new release.
 
 Never move or recreate a published Git tag to roll back. The previous bundle
 still pins the previous images; that is what makes it a rollback.
