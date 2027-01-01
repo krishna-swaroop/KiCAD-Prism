@@ -157,7 +157,8 @@ UNKNOWN_IDENTITY = {"", "development", "unknown"}
 ARTIFACT_STORE = ".kicad-prism/artifacts"
 
 # Stores that archives made by v5.4.0-alpha and older left out. Restoring such an
-# archive keeps the live ones. Both hold files written once and never changed.
+# archive keeps the live ones. A file there is only ever replaced by a repaired
+# copy of itself, so the live one wins over any copy left by an earlier attempt.
 MISSING_FROM_OLDER_ARCHIVES = (ARTIFACT_STORE, ".kicad-prism/validation")
 
 # Regenerable, and excluded from the projects payload. Each rebuilds from the
@@ -668,15 +669,31 @@ def kept_directory(destination: Path) -> Path:
     return destination.parent / f".{destination.name}.kept"
 
 
-def _link_or_copy(source: str, target: str) -> str:
-    if not os.path.exists(target):
+PARTIAL_SUFFIX = ".prism-partial"
+
+
+def _put(source: str, target: str) -> str:
+    """Link ``source`` at ``target``, or copy it; ``target`` is always whole or as it was."""
+    if os.path.exists(target) and os.path.samefile(source, target):
+        return target
+    partial = target + PARTIAL_SUFFIX
+    try:
+        if os.path.lexists(partial):
+            os.unlink(partial)
         try:
-            os.link(source, target)
+            os.link(source, partial)
         except OSError:  # a filesystem without hard links
-            partial = target + ".partial"
             shutil.copy2(source, partial)
-            os.replace(partial, target)
+        os.replace(partial, target)
+    except OSError:
+        if os.path.lexists(partial):
+            os.unlink(partial)
+        raise
     return target
+
+
+def _put_missing(source: str, target: str) -> str:
+    return target if os.path.exists(target) else _put(source, target)
 
 
 def keep_live_stores(incoming: Path, destination: Path) -> None:
@@ -692,13 +709,16 @@ def keep_live_stores(incoming: Path, destination: Path) -> None:
         if (incoming / store).exists():
             continue
         kept = kept_directory(destination) / store
-        for source, target in (
-            (destination / store, kept),
-            (previous_directory(destination) / store, kept),
-            (kept, incoming / store),
+        for source, target, put in (
+            (destination / store, kept, _put),
+            (previous_directory(destination) / store, kept, _put_missing),
+            (kept, incoming / store, _put),
         ):
             if source.is_dir():
-                shutil.copytree(source, target, copy_function=_link_or_copy, dirs_exist_ok=True)
+                shutil.copytree(
+                    source, target, copy_function=put, dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("*" + PARTIAL_SUFFIX),
+                )
 
 
 def swap_directory(incoming: Path, destination: Path) -> None:

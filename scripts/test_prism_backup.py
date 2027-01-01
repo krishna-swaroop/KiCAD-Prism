@@ -559,6 +559,28 @@ class RestoreStageTests(unittest.TestCase):
                 self.assertEqual(released.read_text(encoding="utf-8"), "released")
                 self.assertEqual(sorted(p.name for p in (root / "data").iterdir()), ["projects", "ssh"])
 
+    def test_a_repaired_live_file_wins_over_an_earlier_attempts_copy(self) -> None:
+        """The object store replaces an object whose bytes went bad."""
+        for links in (True, False):
+            with self.subTest(links=links), tempfile.TemporaryDirectory() as tmp:
+                root, archive = self._deployment(tmp)
+                released = self._released(root)
+                released.write_text("corrupt", encoding="utf-8")
+                no_links = contextlib.nullcontext() if links else patch.object(
+                    prism_backup.os, "link", side_effect=OSError("not supported"))
+                with no_links:
+                    self._restore(root, archive, failing={"pg_restore"})
+                    repaired = released.with_name("repaired")
+                    repaired.write_text("released", encoding="utf-8")
+                    repaired.replace(released)
+                    leftover = root / "data/.projects.kept" / prism_backup.ARTIFACT_STORE / ("x" + prism_backup.PARTIAL_SUFFIX)
+                    leftover.write_text("half", encoding="utf-8")
+                    code, _, _, _ = self._restore(root, archive, failing=set())
+
+                self.assertEqual(code, 0)
+                self.assertEqual(released.read_text(encoding="utf-8"), "released")
+                self.assertEqual(list(root.rglob("*" + prism_backup.PARTIAL_SUFFIX)), [])
+
     def test_a_copy_cut_short_is_made_again(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             source, target = Path(tmp) / "source", Path(tmp) / "target"
@@ -570,9 +592,9 @@ class RestoreStageTests(unittest.TestCase):
 
             with patch.object(prism_backup.os, "link", side_effect=OSError("not supported")):
                 with patch.object(prism_backup.shutil, "copy2", cut_short), self.assertRaises(OSError):
-                    prism_backup._link_or_copy(str(source), str(target))
-                self.assertFalse(target.exists())
-                prism_backup._link_or_copy(str(source), str(target))
+                    prism_backup._put(str(source), str(target))
+                self.assertEqual([path.name for path in Path(tmp).iterdir()], ["source"])
+                prism_backup._put(str(source), str(target))
             self.assertEqual(target.read_text(encoding="utf-8"), "whole")
 
     def test_released_files_survive_a_failed_database_restore(self) -> None:
