@@ -141,7 +141,7 @@ export function PinListDialog({ id, document, start, canEdit = true, onOpenChang
         {at >= 0 ? (
           <div className="max-h-[50vh] overflow-y-auto rounded-md border">
             <table className="w-full text-sm" aria-label={`Pins of ${current}`}>
-              <thead className="sticky top-0 z-10 bg-card text-left text-xs text-muted-foreground">
+              <thead className="sticky top-0 z-sticky bg-card text-left text-xs text-muted-foreground">
                 <tr><th className="w-24 px-3 py-1.5 font-medium">Pin</th><th className="px-3 py-1.5 font-medium">Name</th><th className="w-32 px-2 py-1.5 font-medium">Joined to</th><th className="w-16" /></tr>
               </thead>
               <tbody>

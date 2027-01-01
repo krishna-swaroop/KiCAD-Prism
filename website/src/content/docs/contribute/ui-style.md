@@ -66,8 +66,8 @@ these fits, and don't restyle one per screen.
 - **Spacing and radius:** use the Tailwind scale and `rounded-md` (from
   `--radius`). Match the gaps of the nearest similar screen rather than
   choosing new ones.
-- **Layering:** use the named z-index layers (`rail`, `float`, `modal`,
-  `popover`) from `tailwind.config.js`, not raw numbers.
+- **Layering:** use the named z-index layers (`sticky`, `rail`, `float`,
+  `modal`, `popover`) from `tailwind.config.js`, not raw numbers.
 
 ## States
 

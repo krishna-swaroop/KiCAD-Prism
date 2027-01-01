@@ -13,6 +13,7 @@ from openpyxl import Workbook
 from app.api import systems_uploads
 from app.core import errors
 from app.core.security import AuthenticatedUser, get_current_user
+from app.services.supply import spreadsheet
 
 
 def book(**sheets: list[list[object]]) -> bytes:
@@ -43,6 +44,22 @@ class SpreadsheetTests(unittest.TestCase):
         found = self.read(book(Cover=[["Harness 12"]], Wires=[["From", "To", "mm²", "Cut"], [None, None], ["C1-1", "C2-1", 0.35, 347.0]])).json()
         self.assertEqual(found, {"sheets": [{"name": "Cover", "rows": [["Harness 12"]]},
                                             {"name": "Wires", "rows": [["From", "To", "mm²", "Cut"], ["C1-1", "C2-1", "0.35", "347"]]}]})
+
+    def test_a_sheet_with_too_many_rows_does_not_hide_the_others(self) -> None:
+        with patch.object(spreadsheet, "_MOST_ROWS", 2):
+            found = self.read(book(Log=[["x"]] * 3, Wires=[["From", "To"], ["C1-1", "C2-1"]])).json()
+            self.assertEqual([sheet["name"] for sheet in found["sheets"]], ["Wires"])
+            self.assertEqual(self.read(book(Log=[["x"]] * 3)).json()["detail"], "Log has more than 2 rows.")
+        with patch.object(spreadsheet, "_MOST_TEXT", 10):
+            self.assertEqual(self.read(book(A=[["x" * 11]])).status_code, 422)
+
+    def test_a_cell_far_out_costs_nothing(self) -> None:
+        made = Workbook()
+        made.active.append(["From", "To"])
+        made.active.cell(1_048_576, 16_384, "far")
+        out = io.BytesIO()
+        made.save(out)
+        self.assertEqual(self.read(out.getvalue()).status_code, 422)
 
     def test_what_cannot_be_read_says_why(self) -> None:
         refused = self.read(b"From,To")

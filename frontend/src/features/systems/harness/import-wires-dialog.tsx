@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { FileSpreadsheet } from "lucide-react";
+import { FileSpreadsheet, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -31,7 +31,7 @@ interface Source { name: string; sheets: Sheet[]; at: number; /** -1 when the li
 function opened(name: string, sheets: Sheet[], at: number): Source {
   const rows = sheets[at].rows;
   const header = findHeader(rows);
-  return { name, sheets, at, header, mapping: header < 0 ? (rows[0] ?? []).map(() => null) : guessMapping(rows[header]) };
+  return { name, sheets, at, header, mapping: header < 0 ? (rows[0] ?? []).map(() => null) : guessMapping(rows[header], rows.slice(header + 1)) };
 }
 
 async function read(file: File): Promise<Sheet[]> {
@@ -40,12 +40,14 @@ async function read(file: File): Promise<Sheet[]> {
   return usableSheets(sheets);
 }
 
-/** Those with rows, each cut to what one import takes. */
+/** Whether one import takes the sheet. */
+const fits = (sheet: Sheet) => sheet.rows.length <= MOST_ROWS;
+
+/** Those with rows. */
 function usableSheets(sheets: Sheet[]): Sheet[] {
-  const found = sheets.filter((s) => s.rows.length > 1).map((s) => ({ ...s, rows: squared(s.rows) }));
+  const found = sheets.filter((s) => s.rows.length > 1).map((s) => (fits(s) ? { ...s, rows: squared(s.rows) } : s));
   if (!found.length) throw new Error("There are no rows in it");
-  const long = found.find((s) => s.rows.length > MOST_ROWS);
-  if (long) throw new Error(`${long.name} has ${long.rows.length.toLocaleString()} rows; one import takes ${MOST_ROWS.toLocaleString()}`);
+  if (!found.some(fits)) throw new Error(`${found[0].name} has ${found[0].rows.length.toLocaleString()} rows; one import takes ${MOST_ROWS.toLocaleString()}`);
   return found;
 }
 
@@ -68,7 +70,8 @@ export function ImportWiresDialog({ harness, stored, onOpenChange, onApply }: {
     try {
       const found = await sheets();
       // The sheet that reads as a wire list, wherever it is in the file.
-      setSource(opened(name, found, Math.max(0, found.findIndex((s) => findHeader(s.rows) >= 0))));
+      const list = found.findIndex((s) => fits(s) && findHeader(s.rows) >= 0);
+      setSource(opened(name, found, list < 0 ? found.findIndex(fits) : list));
     } catch (problem) { setError((problem as Error).message); } finally { setBusy(false); }
   };
   const choose = (file: File | null) => { if (file) void take(file.name, () => read(file)); };
@@ -95,7 +98,7 @@ export function ImportWiresDialog({ harness, stored, onOpenChange, onApply }: {
         {!source ? (
           <div className="flex flex-col items-center gap-3 rounded-md border border-dashed px-4 py-8 text-center"
             onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); choose(event.dataTransfer.files[0] ?? null); }}>
-            <FileSpreadsheet className="size-8 text-muted-foreground" />
+            {busy ? <Loader2 className="size-8 animate-spin text-muted-foreground" role="status" aria-label="Reading" /> : <FileSpreadsheet className="size-8 text-muted-foreground" />}
             <p className="text-sm font-medium">Drop a file or paste rows</p>
             <FileInput className="max-w-sm overflow-hidden rounded-md text-left" aria-label="Wire list" accept=".csv,.tsv,.txt,.xlsx,.xlsm" placeholder="Excel or CSV" value={null} disabled={busy} onValueChange={choose} />
           </div>
@@ -138,10 +141,10 @@ function Columns({ source, onChange }: { source: Source; onChange: (source: Sour
         {source.sheets.length > 1 ? (
           <Select value={`${source.at}`} onValueChange={(v) => onChange(opened(source.name, source.sheets, Number(v)))}>
             <SelectTrigger size="sm" aria-label="Sheet"><SelectValue /></SelectTrigger>
-            <SelectContent>{source.sheets.map((sheet, at) => <SelectItem key={sheet.name} value={`${at}`}>{sheet.name}</SelectItem>)}</SelectContent>
+            <SelectContent>{source.sheets.map((sheet, at) => <SelectItem key={sheet.name} value={`${at}`} disabled={!fits(sheet)}>{fits(sheet) ? sheet.name : `${sheet.name} · over ${MOST_ROWS.toLocaleString()} rows`}</SelectItem>)}</SelectContent>
           </Select>
         ) : null}
-        <Select value={`${source.header}`} onValueChange={(v) => { const header = Number(v); onChange({ ...source, header, mapping: header < 0 ? source.mapping : guessMapping(rows[header]) }); }}>
+        <Select value={`${source.header}`} onValueChange={(v) => { const header = Number(v); onChange({ ...source, header, mapping: header < 0 ? source.mapping : guessMapping(rows[header], rows.slice(header + 1)) }); }}>
           <SelectTrigger size="sm" aria-label="Header"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="-1">No header</SelectItem>
@@ -151,7 +154,7 @@ function Columns({ source, onChange }: { source: Source; onChange: (source: Sour
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto rounded-md border">
         <table className="w-full table-fixed text-xs" aria-label="Columns">
-          <thead className="sticky top-0 z-10 bg-card text-left text-muted-foreground">
+          <thead className="sticky top-0 z-sticky bg-card text-left text-muted-foreground">
             <tr className="border-b [&>th]:h-8 [&>th]:px-3 [&>th]:font-medium"><th className="w-28 sm:w-36">Field</th><th className="w-44 sm:w-64">Column</th><th className="max-sm:hidden">First rows</th></tr>
           </thead>
           <tbody>
@@ -221,7 +224,7 @@ function Changes({ rows }: { rows: Row[] }) {
       </div>
       <div ref={viewportRef} onScroll={onScroll} className="min-h-0 flex-1 overflow-auto rounded-md border">
         <table className="w-full min-w-max text-xs" aria-label="Changes">
-          <thead className="sticky top-0 z-10 bg-card text-left text-muted-foreground">
+          <thead className="sticky top-0 z-sticky bg-card text-left text-muted-foreground">
             <tr className="border-b [&>th]:h-8 [&>th]:px-3 [&>th]:font-medium"><th>Wire</th><th>Change</th>{columns.map(([cell, name]) => <th key={cell}>{name}</th>)}</tr>
           </thead>
           <tbody>

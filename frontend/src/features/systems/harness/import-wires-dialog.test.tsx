@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import * as api from "../api";
 import type { Op, ViewHarness } from "../api";
 import { ImportWiresDialog } from "./import-wires-dialog";
 
@@ -38,4 +39,13 @@ it("cannot go on without both ends, and says when there is nothing to read", asy
   expect((await screen.findByRole("alert")).textContent).toBe("There are no rows in it");
   paste("Left\tRight\nC1-1\tC2-1");
   expect((await screen.findByRole("button", { name: "Next" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("offers the sheets it can take when another is too long", async () => {
+  const sheet = (name: string, rows: number) => ({ name, rows: [["From", "To"], ...Array.from({ length: rows }, () => ["C1-2", "C2-2"])] });
+  vi.spyOn(api, "readSpreadsheet").mockResolvedValue([sheet("Log", 5001), sheet("Wires", 1)]);
+  open();
+  fireEvent.change(document.querySelector("input[type=file]")!, { target: { files: [new File(["x"], "list.xlsx")] } });
+  expect((await screen.findByRole("combobox", { name: "Sheet" })).textContent).toBe("Wires");
+  expect(screen.queryByRole("alert")).toBeNull();
 });
