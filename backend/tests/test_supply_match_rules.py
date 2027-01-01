@@ -354,6 +354,13 @@ class StoredListingTests(unittest.TestCase):
         self.search(second, ("s", "X1000", "Analog Devices Inc."))
         self.assertEqual(self.holders(), {"s": (first, "exact")})
 
+    def test_an_order_number_that_repeats_the_part_number_does_not_name_the_maker(self) -> None:
+        with self.store.connection() as conn:
+            ti, lcsc = self.library(conn, ("Texas Instruments", "LM339AD"), ("Texas Instruments", "C7950"))
+        self.search(ti, ("LM339AD", "LM339AD", "STMicroelectronics"), ("LM339AD-TI", "LM339AD", "Texas Instruments"))
+        self.search(lcsc, ("C7950", "LM358DR", "Texas Instruments"), connector="c2")
+        self.assertEqual(self.holders(), {"LM339AD": (ti, "near"), "LM339AD-TI": (ti, "exact"), "C7950": (lcsc, "exact")})
+
     def test_a_successor_and_an_ending_count_and_teach_nothing(self) -> None:
         with self.store.connection() as conn:
             (part,) = self.library(conn, ("Linear Technology", "LT3045EDD"))

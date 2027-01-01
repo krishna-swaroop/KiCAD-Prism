@@ -72,7 +72,8 @@ def classify(
 
     key = match_key(match.mpn)
     # The part number is this distributor's own order number (an LCSC C-number in the number field): that names the listing outright.
-    if match.sku and match_key(match.sku) == part.match_key:
+    # An order number that is just the maker's number says nothing about the maker: TME sells ST's LM339AD as "LM339AD".
+    if match.sku and match_key(match.sku) == part.match_key and key != part.match_key:
         return EXACT, "the part number is this distributor's own number"
     if key != part.match_key and key not in numbers:
         return NEAR, (LONGER if key.startswith(part.match_key) else "different part number")
