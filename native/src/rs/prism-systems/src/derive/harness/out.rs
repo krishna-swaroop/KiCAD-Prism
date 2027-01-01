@@ -118,8 +118,11 @@ pub struct BundleOut {
     pub designator: String,
     /// The wires that run through it.
     pub wires: Vec<String>,
-    /// Estimated diameter; null while a wire's is unknown.
+    /// Estimated diameter over what covers all of it; null while a wire's is unknown.
     pub diameter_mm: Option<f64>,
+    /// The same without its coverings.
+    #[serde(skip)]
+    pub(super) bare_mm: Option<f64>,
     pub min_bend_mm: Option<f64>,
     /// Where it runs in 3D, in place of its stored `path`; null while an end has no place.
     pub run: Option<Run>,

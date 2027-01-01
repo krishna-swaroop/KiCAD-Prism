@@ -335,6 +335,15 @@ pub struct HarnessFacts {
     /// How many times smaller heat-shrink gets.
     #[serde(default)]
     pub shrink_ratio: Option<f64>,
+    /// How thick a covering's wall is once it is on.
+    #[serde(default)]
+    pub wall_mm: Option<f64>,
+    /// The most a wire's or cable's insulation is rated for.
+    #[serde(default)]
+    pub voltage_v: Option<f64>,
+    /// The tightest a wire or cable may bend.
+    #[serde(default)]
+    pub bend_radius_mm: Option<f64>,
 }
 
 /// A part's datum for one footprint: the datum, or why it cannot be read.

@@ -3,6 +3,7 @@
 use super::clear::{Solid, through};
 use super::out::{EndOut, HarnessOut, ProposedWire, RunSource, WireOut};
 use super::parts::{combined, on_cavity};
+use super::ratings;
 use super::size::{Size, takes};
 use super::{Findings, Shared, Work, intent, is_reserved, name_pairs, point_at};
 use crate::connector::{Pin, takes_cavity};
@@ -270,6 +271,7 @@ pub(in crate::derive) fn check_runs(
         if loose && run.source == RunSource::Estimated {
             continue;
         }
+        ratings::bend(h, bundle, run, findings);
         let mut hit = through(&run.points, solids);
         hit.retain(|s| !unplaced.contains(s.occ.as_str()));
         let one = |x: &&Solid, y: &&Solid| {

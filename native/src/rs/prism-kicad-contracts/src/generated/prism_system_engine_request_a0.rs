@@ -2873,6 +2873,10 @@ impl ::std::default::Default for SystemFootprintDatum {
 ///      "description": "The smallest conductor it takes, mm²; absent when unset.",
 ///      "type": "number"
 ///    },
+///    "bendRadiusMm": {
+///      "description": "The least radius a wire or cable may bend to, mm; absent when unset.",
+///      "type": "number"
+///    },
 ///    "contactFamily": {
 ///      "description": "The contact family a housing takes or a contact is of; absent when unset.",
 ///      "type": "string"
@@ -2903,6 +2907,14 @@ impl ::std::default::Default for SystemFootprintDatum {
 ///    },
 ///    "shrinkRatio": {
 ///      "description": "How many times smaller heat-shrink gets, such as 2 for 2:1; absent when unset.",
+///      "type": "number"
+///    },
+///    "voltageV": {
+///      "description": "The voltage a wire or cable is rated for, V; absent when unset.",
+///      "type": "number"
+///    },
+///    "wallMm": {
+///      "description": "How thick a covering's wall is once it is on, mm; absent when unset.",
 ///      "type": "number"
 ///    }
 ///  },
@@ -2978,6 +2990,27 @@ pub struct SystemHarnessFacts {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub shrink_ratio: ::std::option::Option<f64>,
+    ///How thick a covering's wall is once it is on, mm; absent when unset.
+    #[serde(
+        rename = "wallMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub wall_mm: ::std::option::Option<f64>,
+    ///The voltage a wire or cable is rated for, V; absent when unset.
+    #[serde(
+        rename = "voltageV",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub voltage_v: ::std::option::Option<f64>,
+    ///The least radius a wire or cable may bend to, mm; absent when unset.
+    #[serde(
+        rename = "bendRadiusMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub bend_radius_mm: ::std::option::Option<f64>,
 }
 ///The body of a harness's connector: about as big as what it mates needs, not a maker's drawing.
 ///

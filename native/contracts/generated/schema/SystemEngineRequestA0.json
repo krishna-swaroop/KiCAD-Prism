@@ -1177,6 +1177,18 @@
                 "shrinkRatio": {
                     "type": "number",
                     "description": "How many times smaller heat-shrink gets, such as 2 for 2:1; absent when unset."
+                },
+                "wallMm": {
+                    "type": "number",
+                    "description": "How thick a covering's wall is once it is on, mm; absent when unset."
+                },
+                "voltageV": {
+                    "type": "number",
+                    "description": "The voltage a wire or cable is rated for, V; absent when unset."
+                },
+                "bendRadiusMm": {
+                    "type": "number",
+                    "description": "The least radius a wire or cable may bend to, mm; absent when unset."
                 }
             },
             "required": [

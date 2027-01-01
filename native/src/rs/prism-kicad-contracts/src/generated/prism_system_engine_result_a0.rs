@@ -3453,7 +3453,7 @@ pub struct SystemHarnessBomLine {
 ///      "type": "string"
 ///    },
 ///    "diameterMm": {
-///      "description": "Its estimated diameter, mm; null while a wire's is unknown.",
+///      "description": "Its estimated diameter over the coverings along all of it whose wall is known, mm; null while a wire's is unknown.",
 ///      "oneOf": [
 ///        {
 ///          "type": "number"
@@ -3484,7 +3484,7 @@ pub struct SystemHarnessBomLine {
 ///      "$ref": "#/$defs/SystemMeasured"
 ///    },
 ///    "minBendMm": {
-///      "description": "Its least bend radius, mm; null without a diameter or a bend ratio.",
+///      "description": "Its least bend radius, mm: the most that its wires, its cables or the bend ratio ask for; null when none does.",
 ///      "oneOf": [
 ///        {
 ///          "type": "number"
@@ -3549,10 +3549,10 @@ pub struct SystemHarnessBundle {
     pub coverings: ::std::option::Option<::std::vec::Vec<SystemHarnessFitting>>,
     ///The ids of the wires in it, in document order.
     pub wires: ::std::vec::Vec<::std::string::String>,
-    ///Its estimated diameter, mm; null while a wire's is unknown.
+    ///Its estimated diameter over the coverings along all of it whose wall is known, mm; null while a wire's is unknown.
     #[serde(rename = "diameterMm")]
     pub diameter_mm: ::std::option::Option<f64>,
-    ///Its least bend radius, mm; null without a diameter or a bend ratio.
+    ///Its least bend radius, mm: the most that its wires, its cables or the bend ratio ask for; null when none does.
     #[serde(rename = "minBendMm")]
     pub min_bend_mm: ::std::option::Option<f64>,
     ///Where it runs in 3D; null while a connector it joins has no place.

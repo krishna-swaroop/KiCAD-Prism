@@ -3111,7 +3111,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "Its estimated diameter, mm; null while a wire's is unknown."
+                    "description": "Its estimated diameter over the coverings along all of it whose wall is known, mm; null while a wire's is unknown."
                 },
                 "minBendMm": {
                     "anyOf": [
@@ -3122,7 +3122,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "Its least bend radius, mm; null without a diameter or a bend ratio."
+                    "description": "Its least bend radius, mm: the most that its wires, its cables or the bend ratio ask for; null when none does."
                 },
                 "run": {
                     "anyOf": [

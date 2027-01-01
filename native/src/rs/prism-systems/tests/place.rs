@@ -715,6 +715,49 @@ fn a_harness_shaped_through_a_tall_part_is_a_problem() {
 }
 
 #[test]
+fn a_bundle_shaped_tighter_than_it_may_bend_is_a_problem() {
+    let (doc, sources) = barred(-400.0, json!([]));
+    let run = json!(prism_systems::view(&doc, &sources).harnesses[0].bundles[0].run);
+    let ends = run["points"].as_array().expect("it runs").clone();
+    let at = |p: &Value| [0, 1, 2].map(|i| p[i].as_f64().expect("a number"));
+    let (from, to) = (at(&ends[0]), at(&ends[ends.len() - 1]));
+    // Up 60 mm from each, and round a quarter turn of 20 mm toward the other.
+    let leg = |[x, y, z]: [f64; 3], way: f64| {
+        let up = (0..=12).map(move |i| [x, y, z + 5.0 * f64::from(i)]);
+        up.chain((1..=10).map(move |i| {
+            let t = f64::from(i) * std::f64::consts::FRAC_PI_2 / 10.0;
+            [
+                x + way * 20.0 * (1.0 - t.cos()),
+                y,
+                z + 60.0 + 20.0 * t.sin(),
+            ]
+        }))
+    };
+    let back: Vec<[f64; 3]> = leg(to, -1.0).collect();
+    let path: Vec<[f64; 3]> = leg(from, 1.0).chain(back.into_iter().rev()).collect();
+    let bends = |ratio: f64| -> Vec<String> {
+        let batch = json!([
+            { "op": "set-harness", "id": "h1", "defaults": { "odMm": 2.0, "bendRatio": ratio } },
+            { "op": "add-harness-items", "harness": "h1", "list": "wires",
+              "items": [{ "a": { "at": "c1", "cavity": "1" }, "b": { "at": "c2", "cavity": "1" } }] },
+            { "op": "set-harness-items", "harness": "h1", "list": "bundles", "ids": ["b1"],
+              "set": { "lengthMm": 440.0, "measured": { "tool": "solidcraft", "design": "Sat" }, "path": path } }]);
+        let shaped = apply(&doc, &batch).expect("it applies");
+        let found = prism_systems::view(&shaped, &sources).findings;
+        let own = found
+            .into_iter()
+            .filter(|f| f.code == "harness.bend-radius");
+        own.map(|f| f.message).collect()
+    };
+    let tight = bends(15.0);
+    assert!(
+        tight[0].starts_with("B1 bends to a 20 mm radius, the least it allows is "),
+        "{tight:?}"
+    );
+    assert!(bends(1.0).is_empty());
+}
+
+#[test]
 fn nothing_is_said_of_what_stands_where_there_was_room() {
     let (doc, sources) = barred(0.0, json!([]));
     let told = |poses: Value| {

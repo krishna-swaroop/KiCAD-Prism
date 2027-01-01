@@ -428,6 +428,15 @@ model SystemHarnessFacts {
 
   /** How many times smaller heat-shrink gets, such as 2 for 2:1; absent when unset. */
   shrinkRatio?: float64;
+
+  /** How thick a covering's wall is once it is on, mm; absent when unset. */
+  wallMm?: float64;
+
+  /** The voltage a wire or cable is rated for, V; absent when unset. */
+  voltageV?: float64;
+
+  /** The least radius a wire or cable may bend to, mm; absent when unset. */
+  bendRadiusMm?: float64;
 }
 
 /** A part's datum for one footprint. */
@@ -1602,10 +1611,10 @@ model SystemHarnessBundle {
   /** The ids of the wires in it, in document order. */
   wires: string[];
 
-  /** Its estimated diameter, mm; null while a wire's is unknown. */
+  /** Its estimated diameter over the coverings along all of it whose wall is known, mm; null while a wire's is unknown. */
   diameterMm: float64 | null;
 
-  /** Its least bend radius, mm; null without a diameter or a bend ratio. */
+  /** Its least bend radius, mm: the most that its wires, its cables or the bend ratio ask for; null when none does. */
   minBendMm: float64 | null;
 
   /** Where it runs in 3D; null while a connector it joins has no place. */

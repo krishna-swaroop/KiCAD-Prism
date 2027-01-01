@@ -40,7 +40,7 @@ pub(super) fn plus(a: Vec3, b: Vec3, by: f64) -> Vec3 {
     zip(a, b, |p, q| p + q * by)
 }
 
-fn minus(a: Vec3, b: Vec3) -> Vec3 {
+pub(super) fn minus(a: Vec3, b: Vec3) -> Vec3 {
     zip(a, b, |p, q| p - q)
 }
 
