@@ -17,10 +17,10 @@ from app.services.supply import clock as supply_clock
 from app.services.supply import ledger, trouble
 from app.services.supply.connectors import ConnectorService
 from app.services.supply.identity import match_key
-from app.services.supply.makers import same_maker
+from app.services.supply.makers import same_maker, sold_here
 from app.services.supply.models import PartMatch
 from app.services.supply.providers import registry
-from app.services.supply.providers.base import CAP_SEARCH, ProviderError, SupplyProvider
+from app.services.supply.providers.base import CAP_SEARCH, ProviderError, RequestRefused, SupplyProvider
 from app.services.supply.errors import Refused
 
 MAX_CANDIDATES_PER_CONNECTOR = 5
@@ -74,11 +74,18 @@ class FillService:
             if reason:
                 skipped.append({"connector": name, "reason": reason})
                 continue
+            if manufacturer.strip() and not sold_here(registry.get_spec(connector["provider"]).makers, manufacturer):
+                skipped.append({"connector": name, "reason": "sells another maker's parts"})
+                continue
             if not self._spend(connector, now):
                 skipped.append({"connector": name, "reason": "daily lookup allowance used"})
                 continue
             try:
                 matches = self._provider_for(connector["id"]).lookup_mpn(mpn, manufacturer or None)
+            except RequestRefused:
+                # What was typed is not a number it accepts. That says nothing about the distributor, so it does not rest.
+                skipped.append({"connector": name, "reason": "no match"})
+                continue
             except ProviderError as exc:
                 trouble.react(self._connectors, self._connectors.store, connector["id"], exc, now)
                 skipped.append({"connector": name, "reason": "the distributor did not answer"})

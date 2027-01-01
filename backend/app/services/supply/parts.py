@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Sequence
 
 from app.services.supply.audit import actor_text, write_audit
 from app.services.supply.identity import alias_key, match_key
 from app.services.supply import makers
-from app.services.supply.makers import same_maker
+from app.services.supply.makers import same_maker, sold_here
 from app.services.supply.errors import Missing, Refused
 
 
@@ -89,6 +89,14 @@ def resolve_manufacturer(conn, name: str, *, provider: str = "") -> Resolution:
         return Resolution(None, "blank")
     found = similar_manufacturer(conn, name)
     return Resolution(found, "confirmed") if found else Resolution(None, "pending")
+
+
+def manufacturers_sold(conn, makers: Sequence[str]) -> list[str] | None:
+    """The ids of the manufacturers a store of only ``makers``' parts sells, or None for a store of any maker's."""
+
+    if not makers:
+        return None
+    return [row["id"] for row in conn.execute("SELECT id, name FROM supply_manufacturers").fetchall() if sold_here(makers, row["name"])]
 
 
 def ensure_manufacturer(conn, name: str, actor: str, *, may_create: bool = True, provisional: bool = False) -> str:

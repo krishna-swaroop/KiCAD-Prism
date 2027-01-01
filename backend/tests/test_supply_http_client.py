@@ -23,6 +23,7 @@ from app.services.supply.providers.base import (  # noqa: E402
     HostDenied,
     ProviderError,
     RateLimited,
+    RequestRefused,
     ResponseTooLarge,
     Unavailable,
 )
@@ -164,9 +165,11 @@ class ErrorMappingTests(unittest.TestCase):
         for status in (408, 500, 502, 503):
             self.assertIsInstance(self._error(_response(status)), Unavailable, status)
 
-    def test_other_client_errors_are_plain_provider_errors(self) -> None:
-        for status in (400, 422):
-            self.assertIs(type(self._error(_response(status))), ProviderError, status)
+    def test_a_refused_request_is_told_from_other_client_errors(self) -> None:
+        for status, expected in ((400, RequestRefused), (422, RequestRefused), (405, ProviderError), (410, ProviderError)):
+            error = self._error(_response(status))
+            self.assertIs(type(error), expected, status)
+            self.assertEqual(error.code, "provider_error")
 
     def test_not_found_is_its_own_provider_error(self) -> None:
         error = self._error(_response(404))

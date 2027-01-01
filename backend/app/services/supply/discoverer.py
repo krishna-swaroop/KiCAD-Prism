@@ -8,6 +8,10 @@ is noticed. A search
 costs a call like any other, so it spends the budget and stops when the budget does. A provider that can look up
 several numbers in one call (``search_batch``) is asked for a group of parts at once. Parts a distributor does not
 carry are recorded as searched, so they are not searched on every scan.
+
+A distributor can refuse a whole search for one number it does not accept (a typed minus sign, two numbers in one field).
+When it still answers for a sample part, the group is split until the refused numbers stand alone; those parts are
+recorded as not found and the rest keep their answers.
 """
 
 from __future__ import annotations
@@ -17,12 +21,22 @@ from datetime import datetime, timedelta
 from typing import Any, Callable
 
 from app.services.supply import clock as supply_clock
-from app.services.supply import admission, budget, ledger, library_match, parts, trouble
+from app.services.supply import admission, budget, connector_check, ledger, library_match, parts, trouble
 from app.services.supply.connectors import ConnectorService
 from app.services.supply.discovery import DiscoveryService
 from app.services.supply.identity import match_key
 from app.services.supply.providers import registry
-from app.services.supply.providers.base import CAP_SEARCH, BatchSearch, CallCounting, FamilySearch, ProviderError, SupplyProvider, calls_made
+from app.services.supply.models import PartMatch
+from app.services.supply.providers.base import (
+    CAP_SEARCH,
+    BatchSearch,
+    CallCounting,
+    FamilySearch,
+    ProviderError,
+    RequestRefused,
+    SupplyProvider,
+    calls_made,
+)
 from app.services.supply.store import SupplyStore, supply_store
 
 # How long after a search a part is searched again, by tracking tier: where it was found, and where nothing was (``budget.py`` has the days).
@@ -34,6 +48,25 @@ STOPPED_INACTIVE = "inactive"
 STOPPED_COOLING_DOWN = "cooling_down"
 STOPPED_UNSUPPORTED = "unsupported"
 STOPPED_BUDGET = "budget"
+
+
+def _lookup_many(provider: BatchSearch, numbers: list[str], *, answers: bool = False) -> dict[str, list[PartMatch]]:
+    """The answers for ``numbers``. A refused group is halved until the refused numbers stand alone; they are left out.
+    ``answers``: the distributor is known to answer, so a refusal is about the numbers."""
+
+    try:
+        return dict(provider.lookup_mpns(numbers))
+    except RequestRefused:
+        if not answers:
+            # Raises when it is the distributor that refuses everything.
+            connector_check.ask_sample(provider)  # type: ignore[arg-type]
+        if len(numbers) == 1:
+            return {}
+    half = len(numbers) // 2
+    found = _lookup_many(provider, numbers[:half], answers=True)
+    for key, matches in _lookup_many(provider, numbers[half:], answers=True).items():
+        found[key] = found.get(key) or matches
+    return found
 
 
 @dataclass(frozen=True, slots=True)
@@ -314,6 +347,11 @@ class Discoverer:
         if not batched:
             try:
                 return {group[0]: service.discover(group[0], connector_id, spend=spend)}
+            except RequestRefused:
+                connector_check.ask_sample(provider)
+                with self._store.connection() as conn:
+                    part = parts.get_part(conn, group[0])
+                return {part.id: service.apply(part, [], connector_id)}
             finally:
                 # What the search made beyond what it paid for (a new token, a repeat after a refusal) is a call too, answered or not.
                 extra = calls_made(provider) - before - paid[0]
@@ -326,7 +364,7 @@ class Discoverer:
         if not isinstance(provider, BatchSearch):
             raise ProviderError("this provider cannot search several numbers in one call")
         try:
-            answers = provider.lookup_mpns(asked)
+            answers = _lookup_many(provider, asked)
         finally:
             # More numbers than one call takes, a new token or a repeat: each call beyond the one paid for is charged.
             calls = calls_made(provider) - before
@@ -360,6 +398,8 @@ class Discoverer:
                 return
             try:
                 service.discover_family(part_id, connector_id)
+            except RequestRefused:
+                pass  # this number, not the distributor: it is done, and the next part is asked
             except ProviderError:
                 return
             with self._store.connection() as conn:
