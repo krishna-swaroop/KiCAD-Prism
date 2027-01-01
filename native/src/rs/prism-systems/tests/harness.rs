@@ -70,6 +70,14 @@ fn sources() -> Sources {
         contact("THICK", "24", "20"),
         part("WIRE", json!({ "role": "wire", "odMm": 1.0 })),
         part(
+            "RATED",
+            json!({ "role": "wire", "odMm": 1.0, "voltageV": 10.0, "bendRadiusMm": 12.0 }),
+        ),
+        part(
+            "WALLED",
+            json!({ "role": "sleeve", "diameterMaxMm": 9.0, "wallMm": 1.0 }),
+        ),
+        part(
             "SLEEVE",
             json!({ "role": "sleeve", "diameterMinMm": 3.0, "diameterMaxMm": 6.0 }),
         ),
@@ -1266,8 +1274,52 @@ fn a_covering_must_go_over_the_bundle() {
     );
     // Over another covering it may still grip: how thick that is is not known.
     assert!(covered(1.5, &["SLEEVE", "SHRINK"]).is_empty());
+    // With a known wall, the next one goes over both.
+    assert_eq!(
+        covered(2.0, &["WALLED", "SLEEVE"]),
+        ["B1: SLEEVE fits up to 6.0 mm, the bundle is 6.8 mm"]
+    );
+    assert_eq!(
+        covered(1.0, &["WALLED", "SHRINK"]),
+        ["B1: SHRINK fits 4.5 mm and up, the bundle is 4.4 mm"]
+    );
     // A part with no sizes is not guessed at.
     assert!(covered(3.0, &["WIRE"]).is_empty());
+}
+
+#[test]
+fn a_bundle_is_as_wide_as_what_covers_all_of_it_and_bends_as_its_wires_may() {
+    let size = |covering: Value, bend: Value| {
+        let doc = done(
+            &wired(),
+            &json!([
+                { "op": "set-harness", "id": "h1", "defaults": { "part": "RATED", "bendRatio": bend } },
+                add("bundles", &json!([{ "a": "c1", "b": "c2", "lengthMm": 100, "coverings": [covering] }]))
+            ]),
+        );
+        let bundle = view(&doc).harnesses[0].bundles[0].clone();
+        (bundle.diameter_mm, bundle.min_bend_mm)
+    };
+    let whole = json!({ "kind": "sleeve", "part": "WALLED" });
+    let piece = json!({ "kind": "sleeve", "part": "WALLED", "lengthMm": 20 });
+    assert_eq!(size(whole.clone(), Value::Null), (Some(4.4), Some(12.0)));
+    assert_eq!(size(piece, Value::Null), (Some(2.4), Some(12.0)));
+    assert_eq!(size(whole, json!(10)), (Some(4.4), Some(44.0)));
+}
+
+#[test]
+fn a_net_above_its_wires_rating_is_reported_once_per_part() {
+    let doc = |part: &str| {
+        done(
+            &wired(),
+            &json!([{ "op": "set-harness", "id": "h1", "defaults": { "part": part } }]),
+        )
+    };
+    assert_eq!(
+        said(&doc("RATED"), "harness.wire-voltage"),
+        ["W1: RATED is rated for 10 V, the net is at 12 V"]
+    );
+    assert!(said(&doc("WIRE"), "harness.wire-voltage").is_empty());
 }
 
 #[test]

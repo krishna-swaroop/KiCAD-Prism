@@ -5,7 +5,7 @@ use super::out::BundleOut;
 use super::parts::combined;
 use super::size::{Range, takes};
 use super::{Findings, Work};
-use crate::harness::{EndKind, NodeKind, Wire, designator};
+use crate::harness::{EndKind, Fitting, NodeKind, Wire, designator};
 use crate::out::Severity;
 use crate::sources::HarnessFacts;
 use crate::text::token;
@@ -89,22 +89,33 @@ fn span(facts: Option<&HarnessFacts>) -> Option<(f64, f64)> {
         .then(|| (least.unwrap_or(0.0), most.unwrap_or(f64::INFINITY)))
 }
 
-/// Each covering goes over the ones before it. What those add is not known, so after the first
-/// only a covering that is too small even for the bare bundle is wrong.
+/// What a covering's wall adds to a radius, when the catalog gives it.
+pub(super) fn wall(work: &Work<'_>, covering: &Fitting) -> Option<f64> {
+    work.cx.catalog.facts(covering.part.as_deref()?)?.wall_mm
+}
+
+/// Each covering goes over the ones before it. After one whose wall is not known, or that is only
+/// on a piece of the bundle, only a covering that is too small even without it is wrong.
 fn coverings(work: &Work<'_>, bundles: &[BundleOut], findings: &mut Findings<'_>) {
     let h = &work.harness.id;
     for bundle in bundles {
-        let Some(mm) = bundle.diameter_mm else {
+        let Some(mut mm) = bundle.bare_mm else {
             continue;
         };
-        for (i, covering) in bundle.item.coverings.iter().enumerate() {
+        let mut sure = true;
+        for covering in &bundle.item.coverings {
+            let (on, known) = (mm, sure);
+            match wall(work, covering).filter(|_| covering.length_mm.is_none()) {
+                Some(wall) => mm += 2.0 * wall,
+                None => sure = false,
+            }
             let Some(mpn) = &covering.part else { continue };
             let Some((least, most)) = span(work.cx.catalog.facts(mpn)) else {
                 continue;
             };
-            let what = if mm > most {
+            let what = if on > most {
                 format!("fits up to {most:.1} mm")
-            } else if i == 0 && mm < least {
+            } else if known && on < least {
                 format!("fits {least:.1} mm and up")
             } else {
                 continue;
@@ -114,7 +125,7 @@ fn coverings(work: &Work<'_>, bundles: &[BundleOut], findings: &mut Findings<'_>
                 Severity::Warning,
                 &format!("{h}/{}:{}", bundle.item.id, token(&mpn.to_lowercase())),
                 format!(
-                    "{}: {mpn} {what}, the bundle is {mm:.1} mm",
+                    "{}: {mpn} {what}, the bundle is {on:.1} mm",
                     bundle.designator
                 ),
                 [h.clone(), format!("{h}/{}", bundle.item.id)],

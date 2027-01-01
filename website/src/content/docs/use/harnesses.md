@@ -75,7 +75,8 @@ plain bundle between the connectors for you to change.
   together as one trunk. Select the trunk and choose **Split** to take it apart again.
 - **Cover:** select a bundle, open **Cover** and choose braid, heat-shrink, sleeve, tape
   or a boot. Add coverings from the inside out. Give one a part, and Prism warns when it
-  does not fit the bundle.
+  does not fit the bundle. When the catalog has the part's wall thickness, the bundle's
+  diameter includes it.
 - **Length:** enter each bundle's length in the side panel.
 
 Prism adds up the bundles each wire goes through to get its length. It does not choose
@@ -142,7 +143,14 @@ changes. Build from a revision, so that everyone works from the same version.
 them.
 
 To cut every wire a little longer, select **+** beside **Wire defaults** and add **Extra
-per end**. You can add a **Bend radius** there too. It is printed on the drawing, but Prism
-does not check the harness against it.
+per end**. You can add a **Bend radius** there too, as a multiple of the bundle's diameter.
+It is printed on the drawing. Where the wire's part has a least bend radius in the catalog,
+the larger of the two counts.
+
+Prism warns you when:
+
+- a path shaped in CAD bends tighter than the bundle allows
+- a net's name states a voltage above the rated voltage of its wire, such as `+28V` on a
+  wire rated for 20 V
 
 Prism does not apply a workmanship standard such as IPC/WHMA-A-620.

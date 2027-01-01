@@ -8,6 +8,7 @@ mod continuity;
 mod fit;
 mod out;
 mod parts;
+mod ratings;
 mod runs;
 mod section;
 mod size;
@@ -30,6 +31,7 @@ use crate::connector::{Connector, Pin};
 use crate::harness::{EndKind, Harness, HarnessEnd, Land, Wire, WireEnd, designator};
 use crate::out::Net;
 use crate::patch::Patch;
+use crate::sources::HarnessFacts;
 use crate::text::{connected, short, spelt};
 use size::Size;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -160,6 +162,18 @@ impl<'a> Work<'a> {
                 .as_deref()
                 .filter(|_| wire.cable.is_none())
         })
+    }
+
+    /// The part whose insulation it is in: its cable's for a core, else its own. Its shield has none.
+    fn rated<'b>(&'b self, wire: &'b Wire) -> Option<(&'b str, &'b HarnessFacts)> {
+        if wire.is_shield() {
+            return None;
+        }
+        let cable = wire.cable.as_deref().and_then(|id| self.harness.cable(id));
+        let mpn = cable
+            .and_then(|c| c.part.as_deref())
+            .or_else(|| self.cut_from(wire))?;
+        Some((mpn, self.cx.catalog.facts(mpn)?))
     }
 
     /// Over its insulation: typed, else its part's, else the harness's.
@@ -340,6 +354,7 @@ fn one(
     let proposed = checks::links(work, wiring, findings);
     checks::harness(work, &ends, &wires, findings);
     fit::check(work, &bundles, findings);
+    ratings::voltages(work, &wires, nets, findings);
     let bom = bom::bom(work, &ends, &wires, shared);
     let continuity = continuity::continuity(h, &ends);
     HarnessOut {
@@ -549,12 +564,20 @@ fn bundle_out(
             (PACKING * area.sqrt()).max(sizes[0] + sizes[1])
         }
     });
-    let bend = work.harness.defaults.bend_ratio;
+    let whole = bundle.coverings.iter().filter(|c| c.length_mm.is_none());
+    let walls: f64 = whole.filter_map(|c| fit::wall(work, c)).sum();
+    let over = diameter.map(|d| d + 2.0 * walls);
+    let ratio = work.harness.defaults.bend_ratio;
+    let asked = inside
+        .iter()
+        .filter_map(|w| work.rated(&w.item)?.1.bend_radius_mm);
+    let bend = asked.chain(over.zip(ratio).map(|(d, r)| d * r));
     BundleOut {
         designator: designator(&bundle.id),
         wires: inside.iter().map(|w| w.item.id.clone()).collect(),
-        diameter_mm: diameter.map(rounded),
-        min_bend_mm: diameter.zip(bend).map(|(d, r)| rounded(d * r)),
+        diameter_mm: over.map(rounded),
+        bare_mm: diameter,
+        min_bend_mm: bend.reduce(f64::max).map(rounded),
         run: None,
         item: bundle.clone(),
     }
