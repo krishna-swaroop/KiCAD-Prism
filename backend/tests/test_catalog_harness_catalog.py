@@ -11,6 +11,7 @@ from pathlib import Path
 
 from app.services.catalog import harness_catalog
 from app.services.catalog.harness_fields import harness_type
+from app.services.catalog.locking import PostgresCatalogLocks
 
 POSTGRES_URL = os.environ.get("TEST_POSTGRES_URL", "").strip()
 AUTHOR = "author@example.com"
@@ -76,6 +77,80 @@ class HarnessCatalogStoreTest(unittest.TestCase):
             self.service.set_release_status(component_id, stage, actor=AUTHOR)
         self.service.set_release_status(component_id, "done", actor="reviewer@example.com")
         return self.service.set_release_status(component_id, "released", actor="reviewer@example.com")
+
+    def test_whoever_changed_it_since_its_last_release_cannot_approve_it(self) -> None:
+        part = self._part("PIN", role="contact")
+
+        def edit(actor: str) -> dict:
+            head = self.service.get_component(part)
+            return self.service.update_component_metadata(part, {"description": f"by {actor}"}, actor=actor, expected_revision_id=head["revision_id"])
+
+        def review() -> None:
+            for stage in ("in_progress", "qa_review"):
+                self.service.set_release_status(part, stage, actor=AUTHOR)
+
+        self.assertEqual(edit("bob@example.com")["changed_by"], sorted([AUTHOR, "bob@example.com"]))
+        review()
+        # The first of them, whose change is not the latest.
+        with self.assertRaisesRegex(ValueError, "Two-person approval"):
+            self.service.set_release_status(part, "done", actor=AUTHOR.upper())
+        self.service.set_release_status(part, "done", actor="carol@example.com")
+        self.service.set_release_status(part, "released", actor=AUTHOR)
+        # Withdrawn and opened again it is the same revision, which its author still cannot approve.
+        for stage in ("archived", "open"):
+            self.service.set_release_status(part, stage, actor="carol@example.com")
+        review()
+        with self.assertRaisesRegex(ValueError, "Two-person approval"):
+            self.service.set_release_status(part, "done", actor="bob@example.com")
+        self.service.set_release_status(part, "done", actor="carol@example.com")
+        self.service.set_release_status(part, "released", actor=AUTHOR)
+        # Who made what is released already, or only opened it again, has not changed it since.
+        reopened = self.service.set_release_status(part, "open", actor="dan@example.com")
+        self.assertEqual(reopened["changed_by"], ["bob@example.com"])
+        self.assertEqual(edit("carol@example.com")["changed_by"], ["carol@example.com"])
+        review()
+        with self.assertRaisesRegex(ValueError, "Two-person approval"):
+            self.service.set_release_status(part, "done", actor="carol@example.com")
+        self.assertEqual(self.service.set_release_status(part, "done", actor=AUTHOR)["workflow_stage"], "done")
+
+    def test_a_copy_of_a_copy_is_still_its_author_s(self) -> None:
+        part = self._part("PIN", role="contact")
+        for opener in ("carol@example.com", "dan@example.com"):
+            self._release(part)
+            self.service.set_release_status(part, "open", actor=opener)
+        for stage in ("in_progress", "qa_review"):
+            self.service.set_release_status(part, stage, actor=AUTHOR)
+        self.assertEqual(self.service.get_component(part)["changed_by"], [AUTHOR])
+        with self.assertRaisesRegex(ValueError, "Two-person approval"):
+            self.service.set_release_status(part, "done", actor=AUTHOR)
+        self.assertEqual(self.service.set_release_status(part, "done", actor="dan@example.com")["workflow_stage"], "done")
+
+    def test_creating_from_a_part_waits_for_its_number_before_it_holds_the_part(self) -> None:
+        """Renaming the part to that number holds the number first, so the other way round they wait for each other."""
+        import threading
+        import time
+
+        source = self._part("PIN", role="contact")
+        released = self._release(source)
+        number, done = f"{self.tag}-NEW", []
+        create = threading.Thread(target=lambda: done.append(self.service.create_manual_component(
+            value="NEW", description="new", manufacturer="Acme", manufacturer_part_number=number, extra_fields={"harness_role": "contact"},
+            source={"component_id": source, "expected_revision_id": released["revision_id"]}, actor=AUTHOR)))
+        with self.service.connection() as conn:
+            PostgresCatalogLocks().lock_component_identity(conn, "acme", number)
+            create.start()
+            for _ in range(100):
+                waiting = conn.execute("SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = "
+                                       "(SELECT oid FROM pg_database WHERE datname = current_database())").fetchone()
+                if waiting:
+                    break
+                time.sleep(0.05)
+            self.assertTrue(waiting)
+            conn.execute("SELECT id FROM components WHERE id = %s FOR UPDATE NOWAIT", (source,))
+            conn.rollback()
+        create.join(20)
+        self.made.append(str(done[0]["id"]))
+        self.assertEqual(done[0]["mpn"], number)
 
     def test_parts_are_found_by_type_size_and_family(self) -> None:
         family = f"Fam-{self.tag}"

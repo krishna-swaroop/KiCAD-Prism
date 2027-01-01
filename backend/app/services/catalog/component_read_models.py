@@ -923,6 +923,39 @@ class CatalogComponentReadModels:
             "validation": validation_summary,
         }
 
+    @staticmethod
+    def changed_by(conn: Any, component_id: str) -> list[str]:
+        """The current revision's author and whoever changed the part since its last release; none of them may approve it.
+        Reopening a release copies it: until the copy is edited, it is the work of whoever wrote the release."""
+        rows = conn.execute(
+            """
+            WITH RECURSIVE made AS (
+                SELECT revision.id, revision.parent_revision_id, revision.version, revision.created_by,
+                       COALESCE(revision.change_kind = 'new_draft' AND revision.manifest_hash <> ''
+                                AND revision.manifest_hash = parent.manifest_hash, false) AS copy
+                FROM component_revisions revision
+                LEFT JOIN component_revisions parent ON parent.id = revision.parent_revision_id
+                WHERE revision.component_id = %(part)s
+            ), head AS (
+                SELECT made.* FROM made JOIN components component ON component.current_revision_id = made.id
+                WHERE component.id = %(part)s
+                UNION
+                SELECT made.* FROM made JOIN head ON head.copy AND made.id = head.parent_revision_id
+            )
+            SELECT DISTINCT created_by FROM (
+                SELECT created_by FROM head WHERE NOT copy
+                UNION
+                SELECT created_by FROM made WHERE NOT copy AND version > COALESCE((
+                    SELECT MAX(released.version) FROM component_release_records record
+                    JOIN component_revisions released ON released.id = record.revision_id
+                    WHERE record.component_id = %(part)s), 0)
+            ) authors
+            ORDER BY created_by
+            """,
+            {"part": component_id},
+        ).fetchall()
+        return [str(row["created_by"]) for row in rows if row["created_by"]]
+
     def get_component_revision(
         self, conn: Any, component_id: str, revision_id: str
     ) -> dict[str, Any] | None:
@@ -966,13 +999,14 @@ class CatalogComponentReadModels:
             return None
         if released_only and normalize_workflow_stage(str(revision["release_status"])) != "released":
             return None
-        return self.component_payload(
+        payload = self.component_payload(
             conn,
             component,
             revision,
             released_view=released_only,
             representation_id=representation_id,
         )
+        return payload if released_only else {**payload, "changed_by": self.changed_by(conn, component_id)}
 
 
 __all__ = [

@@ -472,6 +472,15 @@ class CatalogComponentWriter:
                     details={"change_kind": "create", "change_summary": change_summary},
                 )
             return component_id
+        # Before the source: an edit locks an identity, then a component, and one may be giving the source this identity.
+        identity = ComponentIdentity.of(
+            manufacturer=metadata["manufacturer"],
+            mpn=metadata["mpn"],
+            identity_kind=metadata["identity_kind"],
+            identity_source=metadata["identity_source"],
+            source_internal_part_number=metadata["source_internal_part_number"],
+        )
+        self._catalog_locks.lock_component_identity(conn, identity.lock_scope, identity.part_number)
         source_component_id = str(source.get("component_id") or "").strip()
         source_revision_id = self.released_source_revision(
             conn, source_component_id, str(source.get("expected_revision_id") or "").strip()

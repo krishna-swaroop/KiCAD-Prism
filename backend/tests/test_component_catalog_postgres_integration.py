@@ -103,7 +103,7 @@ COMPONENT_PAYLOAD_KEYS = (
     "revision_updated_at", "current_revision_id", "released_revision_id",
     "is_historical_revision", "summary", "library_name", "symbol_name", "representations",
     "default_representation_id", "effective_representation_id", "release_status",
-    "workflow_stage", "released_view", "assets", "previews", "validation",
+    "workflow_stage", "released_view", "assets", "previews", "validation", "changed_by",
 )
 
 
@@ -1023,7 +1023,7 @@ class ComponentCatalogPostgresIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(
             _contract_digest(imported_symbol),
-            "afb2b25ad2b1a75d06ca4c6a2d16815fec09d4df395a3cd658f554cc76987da5",
+            "43a62eb9fdc18619d32e39044d279c3bd92ed640c8e94909fa723b98f9f64c05",
             {
                 "preview_status": [item.get("status") for item in imported_symbol["previews"]],
                 "preview_paths": [
@@ -1039,7 +1039,7 @@ class ComponentCatalogPostgresIntegrationTests(unittest.TestCase):
         self.assertEqual(tuple(imported_footprint), COMPONENT_PAYLOAD_KEYS)
         self.assertEqual(
             _contract_digest(imported_footprint),
-            "3d26e0686663f79b06fe2a9d80ccbc3ea9ca3bc56c12ccd86a50546ca79c8f91",
+            "82d1701bd9a471d5871e22406675bf6efe2799e284ef88663c1b4d16881b5dee",
         )
         with_model = self.service.attach_auxiliary_asset(
             component["id"],
@@ -1095,7 +1095,7 @@ class ComponentCatalogPostgresIntegrationTests(unittest.TestCase):
         self.assertEqual(tuple(released), COMPONENT_PAYLOAD_KEYS)
         self.assertEqual(
             _contract_digest(released),
-            "8d564f1b15a96d40c5bad9b044df2164cd2a98af95f1e424e4973f0ae6e15230",
+            "661631b437d3a96195a8d5d75a347a0cfad3f04d2022b68e7d929e80a32801fc",
         )
         self.assertEqual(released["identity_kind"], "mpn")
         self.assertEqual(released["mpn"], component["mpn"])

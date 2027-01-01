@@ -959,6 +959,7 @@ class CatalogComponent(TypedDict, total=False):
     category: str
     change_kind: str | None
     change_summary: str | None
+    changed_by: list[str] | None
     component_created_at: str | None
     component_updated_at: str
     created_by: str

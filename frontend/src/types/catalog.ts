@@ -182,6 +182,8 @@ export interface CatalogComponent {
   change_kind: string;
   change_summary: string;
   created_by: string;
+  /** The current revision's author and whoever changed it since its last release: none of them can approve it. */
+  changed_by?: string[];
   manifest_hash: string;
   component_created_at?: string;
   component_updated_at?: string;
