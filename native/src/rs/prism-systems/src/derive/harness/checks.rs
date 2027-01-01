@@ -2,7 +2,8 @@
 
 use super::clear::{Solid, through};
 use super::out::{EndOut, HarnessOut, ProposedWire, RunSource, WireOut};
-use super::parts::{combined_awg, on_cavity, takes_gauge};
+use super::parts::{combined, on_cavity};
+use super::size::{Size, takes};
 use super::{Findings, Shared, Work, intent, is_reserved, name_pairs, point_at};
 use crate::connector::{Pin, takes_cavity};
 use crate::derive::nets::Union;
@@ -459,32 +460,32 @@ fn uncatalogued(work: &Work<'_>, findings: &mut Findings<'_>) {
     }
 }
 
-/// Contacts that do not take their wire, once per end and gauge, with the fix when the
+/// Contacts that do not take their wire, once per end and size, with the fix when the
 /// catalog has a contact of the same family that does.
 fn contacts(work: &Work<'_>, ends: &[EndOut], findings: &mut Findings<'_>) {
     let h = work.harness;
     let catalog = work.cx.catalog;
     for end in ends {
         let item = &end.item;
-        let mut wrong: BTreeMap<i64, (f64, Vec<String>, Vec<&Wire>)> = BTreeMap::new();
+        let mut wrong: BTreeMap<String, (Size, Vec<String>, Vec<&Wire>)> = BTreeMap::new();
         for pin in end.pins.iter().filter(|p| !p.wires.is_empty()) {
             let wires = on_cavity(work, &item.id, &pin.number);
-            let Some(awg) = combined_awg(work, &wires) else {
+            let Some(size) = combined(work, &wires) else {
                 continue;
             };
             let fits = match &pin.contact {
-                Some(mpn) => takes_gauge(catalog.facts(mpn), awg) != Some(false),
+                Some(mpn) => takes(catalog.facts(mpn), size) != Some(false),
                 None => item.contacts.is_empty(),
             };
             if !fits {
-                #[expect(clippy::cast_possible_truncation, reason = "a gauge is a small number")]
-                let size = awg.round() as i64;
-                let entry = wrong.entry(size).or_insert((awg, Vec::new(), Vec::new()));
+                let entry = wrong
+                    .entry(size.token())
+                    .or_insert((size, Vec::new(), Vec::new()));
                 entry.1.push(pin.number.clone());
                 entry.2.extend(wires);
             }
         }
-        for (size, (awg, cavities, wires)) in wrong {
+        for (token, (size, cavities, wires)) in wrong {
             let family = |mpn: &str| {
                 catalog
                     .facts(mpn)?
@@ -501,7 +502,7 @@ fn contacts(work: &Work<'_>, ends: &[EndOut], findings: &mut Findings<'_>) {
                 let fits = |p: &&crate::sources::Part| {
                     p.harness.as_ref().is_some_and(|f| f.role == "contact")
                         && family(&p.mpn).as_ref() == Some(&wanted)
-                        && takes_gauge(p.harness.as_ref(), awg) == Some(true)
+                        && takes(p.harness.as_ref(), size) == Some(true)
                 };
                 catalog.parts.values().find(fits)
             });
@@ -525,9 +526,9 @@ fn contacts(work: &Work<'_>, ends: &[EndOut], findings: &mut Findings<'_>) {
             let items = items.chain([h.id.clone(), format!("{}/{}", h.id, item.id)]);
             findings.add_with(
                 ("harness.contact-gauge", Severity::Error),
-                &format!("{}/{}:{size}", h.id, item.id),
+                &format!("{}/{}:{token}", h.id, item.id),
                 format!(
-                    "{}: no contact chosen for pin {} takes {size} AWG",
+                    "{}: no contact chosen for pin {} takes {size}",
                     work.end_name(item),
                     listed(&cavities)
                 ),
@@ -654,13 +655,13 @@ fn missing_parts(work: &Work<'_>, ends: &[EndOut], wires: &[WireOut], findings: 
     );
     let sizeless: Vec<String> = wires
         .iter()
-        .filter(|w| w.gauge.is_none() && !w.item.is_shield())
+        .filter(|w| w.size().is_none() && !w.item.is_shield())
         .map(|w| w.designator.clone())
         .collect();
     whole(
         work,
         ("harness.no-gauge", Severity::Warning),
-        "no gauge given for",
+        "no size given for",
         &sizeless,
         findings,
     );

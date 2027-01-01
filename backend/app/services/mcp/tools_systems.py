@@ -340,10 +340,12 @@ def _harness(out: Output, harness: dict[str, Any]) -> None:
         for e in harness.get("ends") or []])
     out.table("nodes", ["id", "kind", "part", "value", "label"], [
         [n.get("id"), n.get("kind"), n.get("part"), n.get("value"), n.get("label")] for n in harness.get("nodes") or []])
-    out.table("wires", ["id", "a", "b", "signal", "awg", "color", "cut_mm", "group"], [
-        [w.get("id"), _at(w["a"]), _at(w["b"]), w.get("signal"), w.get("gauge"),
+    wires = harness.get("wires") or []
+    sizes = [("awg", "gauge")] + ([("mm2", "sizeMm2")] if any(w.get("sizeMm2") for w in wires) else [])
+    out.table("wires", ["id", "a", "b", "signal", *(name for name, _ in sizes), "color", "cut_mm", "group"], [
+        [w.get("id"), _at(w["a"]), _at(w["b"]), w.get("signal"), *(w.get(key) for _, key in sizes),
          "/".join(filter(None, [w.get("color"), w.get("stripe")])) or None, w.get("cutMm"), w.get("cable") or w.get("twist")]
-        for w in harness.get("wires") or []])
+        for w in wires])
     out.table("bundles", ["id", "a", "b", "length_mm", "diameter_mm", "min_bend_mm", "wires"], [
         [b.get("id"), b.get("a"), b.get("b"), b.get("lengthMm"), b.get("diameterMm"), b.get("minBendMm"), len(b.get("wires") or [])]
         for b in harness.get("bundles") or []])

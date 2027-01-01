@@ -1075,6 +1075,49 @@ fn a_wire_is_the_gauge_its_part_is_made_in_until_someone_types_one() {
 }
 
 #[test]
+fn a_wire_sized_in_mm2_is_checked_against_contacts_sized_in_awg() {
+    let sized = |mm2: f64| {
+        done(
+            &wired(),
+            &json!([
+                { "op": "set-harness", "id": "h1", "defaults": { "awg": null, "mm2": mm2 } },
+                set("ends", &json!(["c1"]), &json!({ "contacts": ["THICK"] }))
+            ]),
+        )
+    };
+    let wires = view(&sized(0.5)).harnesses[0].wires.clone();
+    assert_eq!((wires[0].gauge, wires[0].size_mm2), (None, Some(0.5)));
+    assert!(said(&sized(0.5), "harness.no-gauge").is_empty());
+    assert!(said(&sized(0.5), "harness.contact-gauge").is_empty());
+    let wrong = said(&sized(0.08), "harness.contact-gauge");
+    assert!(wrong[0].ends_with("takes 0.08 mm²"), "{wrong:?}");
+    let bom = &view(&sized(0.5)).harnesses[0].bom;
+    let wire = bom.iter().find(|b| b.kind == "wire").expect("the wires");
+    assert_eq!(wire.description.as_deref(), Some("0.5 mm²"));
+}
+
+#[test]
+fn a_wire_is_sized_in_awg_or_mm2_and_never_both() {
+    let doc = done(
+        &wired(),
+        &json!([set("wires", &json!(["w1"]), &json!({ "awg": 22 }))]),
+    );
+    let both = refused(
+        &doc,
+        &json!([set("wires", &json!(["w1"]), &json!({ "mm2": 0.5 }))]),
+    );
+    assert_eq!(both.0, "invalid");
+    done(
+        &doc,
+        &json!([set(
+            "wires",
+            &json!(["w1"]),
+            &json!({ "awg": null, "mm2": 0.5 })
+        )]),
+    );
+}
+
+#[test]
 fn a_part_no_catalog_has_is_reported_once_for_all_that_name_it() {
     let doc = done(
         &wired(),

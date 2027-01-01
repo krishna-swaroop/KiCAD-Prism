@@ -320,6 +320,7 @@
               "signal": null,
               "net": null,
               "gauge": 26,
+              "sizeMm2": null,
               "cutFrom": null,
               "diameterMm": null,
               "cutMm": 150,

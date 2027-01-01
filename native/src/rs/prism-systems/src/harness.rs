@@ -43,6 +43,9 @@ pub struct Harness {
 pub struct Defaults {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub awg: Option<i32>,
+    /// Its conductor's area, in place of a gauge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mm2: Option<f64>,
     /// The wire part's MPN.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
@@ -226,6 +229,9 @@ pub struct Wire {
     pub label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub awg: Option<i32>,
+    /// Its conductor's area, in place of a gauge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mm2: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -457,6 +463,7 @@ impl Harness {
     pub(crate) fn check(&self, patches: &[Patch]) -> Result<(), Problem> {
         self.check_ids()?;
         self.check_ends(patches)?;
+        self.check_sizes()?;
         self.check_bundles()?;
         self.check_wires(patches)
     }
@@ -482,6 +489,18 @@ impl Harness {
             }
         }
         Ok(())
+    }
+
+    fn check_sizes(&self) -> Result<(), Problem> {
+        let twice = |awg: Option<i32>, mm2: Option<f64>| awg.is_some() && mm2.is_some();
+        let wire = self.wires.iter().find(|w| twice(w.awg, w.mm2));
+        let what = match wire {
+            Some(wire) => wire.id.as_str(),
+            None if twice(self.defaults.awg, self.defaults.mm2) => "defaults",
+            None => return Ok(()),
+        };
+        let detail = "a size is awg or mm2, not both; set the other to null";
+        Err(("invalid", format!("{what}: {detail}")))
     }
 
     fn check_ends(&self, patches: &[Patch]) -> Result<(), Problem> {

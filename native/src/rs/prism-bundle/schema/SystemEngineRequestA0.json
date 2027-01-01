@@ -1154,6 +1154,14 @@
                     "type": "string",
                     "description": "The thickest wire it takes, AWG; absent when unset."
                 },
+                "areaMinMm2": {
+                    "type": "number",
+                    "description": "The smallest conductor it takes, mm²; absent when unset."
+                },
+                "areaMaxMm2": {
+                    "type": "number",
+                    "description": "The largest conductor it takes, mm²; absent when unset."
+                },
                 "odMm": {
                     "type": "number",
                     "description": "Its diameter over the insulation or jacket, mm; absent when unset."

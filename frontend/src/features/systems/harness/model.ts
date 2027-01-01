@@ -81,6 +81,20 @@ export function readNumber(text: string, unit?: string): number | null {
   return /^-?(\d+\.?\d*|\.\d+)$/.test(value) ? Number(value) : null;
 }
 
+/** A wire's size as people write it: `22 AWG` or `0.5 mm²`. */
+export function sizeText(awg: number | null | undefined, mm2: number | null | undefined): string | undefined {
+  return mm2 != null ? `${mm2} mm²` : awg != null ? `${awg} AWG` : undefined;
+}
+
+/** What `sizeText` writes, read back. A number alone is in mm² where `metric` or when it is not whole, else a gauge. */
+export function readSize(text: string, metric = false): { awg: number | null; mm2: number | null } | null {
+  const [, number, unit] = /^(.*?)\s*(awg|mm(?:²|2|\^2)?)?$/i.exec(text.trim()) ?? [];
+  const value = readNumber(number ?? "");
+  if (value === null) return null;
+  if (unit ? unit.toLowerCase() === "awg" : !metric && Number.isInteger(value)) return Number.isInteger(value) && value >= -3 && value <= 50 ? { awg: value, mm2: null } : null;
+  return value > 0 && value <= 1000 ? { awg: null, mm2: value } : null;
+}
+
 /** Two nets with different names; ends without a net say nothing. */
 export function netsDiffer(h: ViewHarness, a: WireEnd, b: WireEnd): boolean {
   const [x, y] = [netAt(h, a), netAt(h, b)];
@@ -143,10 +157,10 @@ export function ungroupOps(h: ViewHarness, kind: "cable" | "twist", ids: string[
 export function insertOps(document: SystemDocument, h: ViewHarness, what: "splice" | "resistor" | "diode", wires: ViewWire[]): { ops: Op[]; id: string; /** The new wire past it, when the cable or twist does not go on with it. */ outside?: string } {
   const next = numberer(document, h.id);
   const cut = (wire: ViewWire, near: WireEnd, far: WireEnd) => {
-    const { awg, part, odMm, color, stripe, note, b } = wire;
+    const { awg, mm2, part, odMm, color, stripe, note, b } = wire;
     return {
       set: setItems(h, "wires", [wire.id], { b: near, ...(wire.lengthMm === undefined ? {} : { lengthMm: null }) }),
-      rest: { id: next("wires"), a: far, b, ...Object.fromEntries(Object.entries({ awg, part, odMm, color, stripe, note, shared: wire.shared || undefined }).filter(([, v]) => v !== undefined)) },
+      rest: { id: next("wires"), a: far, b, ...Object.fromEntries(Object.entries({ awg, mm2, part, odMm, color, stripe, note, shared: wire.shared || undefined }).filter(([, v]) => v !== undefined)) },
     };
   };
   const cuts: ReturnType<typeof cut>[] = [];

@@ -22,7 +22,7 @@ fn refused((reason, detail): (&'static str, String)) -> Reject {
     reject(reason, detail)
 }
 
-/// Text is short and not blank; numbers are lengths, gauges or counts.
+/// Text is short and not blank; numbers are lengths, wire sizes or counts.
 fn sane(field: &str, value: &Value) -> Step {
     match value {
         Value::String(text) => {
@@ -40,6 +40,7 @@ fn sane(field: &str, value: &Value) -> Step {
             let n = number.as_f64().unwrap_or(f64::NAN);
             let ok = match field {
                 "awg" => (-3.0..=50.0).contains(&n),
+                "mm2" => n > 0.0 && n <= 1000.0,
                 "lengthMm" | "endAllowanceMm" => (0.0..=MAX_MM).contains(&n),
                 // Where it is, and not how much.
                 "path" => n.abs() <= MAX_MM,

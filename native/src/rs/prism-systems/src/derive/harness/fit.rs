@@ -2,15 +2,13 @@
 //! rule out is said: a part with no sizes, or a wire with none, is not guessed at.
 
 use super::out::BundleOut;
-use super::parts::{combined_awg, gauge_range, takes_gauge};
+use super::parts::combined;
+use super::size::{Range, takes};
 use super::{Findings, Work};
 use crate::harness::{EndKind, NodeKind, Wire, designator};
 use crate::out::Severity;
 use crate::sources::HarnessFacts;
 use crate::text::token;
-
-/// Two wires together rarely make a whole gauge.
-const SLACK_AWG: f64 = 0.5;
 
 pub(super) fn check(work: &Work<'_>, bundles: &[BundleOut], findings: &mut Findings<'_>) {
     terminals(work, findings);
@@ -41,12 +39,12 @@ fn terminals(work: &Work<'_>, findings: &mut Findings<'_>) {
     for end in ends.filter(|e| e.kind == EndKind::Terminal) {
         let Some(mpn) = &end.part else { continue };
         let wires = wires_on(work, &end.id);
-        let Some(awg) = combined_awg(work, &wires) else {
+        let Some(size) = combined(work, &wires) else {
             continue;
         };
-        if takes_gauge(work.cx.catalog.facts(mpn), awg) == Some(false) {
+        if takes(work.cx.catalog.facts(mpn), size) == Some(false) {
             let together = if wires.len() > 1 { " together" } else { "" };
-            let what = format!("{mpn} does not take {awg:.0} AWG{together}");
+            let what = format!("{mpn} does not take {size}{together}");
             add(work, findings, &end.id, &wires, &what);
         }
     }
@@ -58,19 +56,19 @@ fn splices(work: &Work<'_>, findings: &mut Findings<'_>) {
     let nodes = work.harness.nodes.iter();
     for node in nodes.filter(|n| n.kind == NodeKind::Splice) {
         let Some(mpn) = &node.part else { continue };
-        let Some((thick, thin)) = gauge_range(work.cx.catalog.facts(mpn)) else {
+        let Some(range) = Range::of(work.cx.catalog.facts(mpn)) else {
             continue;
         };
         let wires = wires_on(work, &node.id);
         let too_thick = wires.iter().find_map(|w| {
-            let awg = work.awg(w)?;
-            (f64::from(awg) < thick - SLACK_AWG).then_some((w, awg))
+            let size = work.size(w)?;
+            range.too_thick(size).then_some((w, size))
         });
-        let what = match (too_thick, combined_awg(work, &wires)) {
-            (Some((wire, awg)), _) => {
-                format!("{mpn} does not take {}, {awg} AWG", designator(&wire.id))
+        let what = match (too_thick, combined(work, &wires)) {
+            (Some((wire, size)), _) => {
+                format!("{mpn} does not take {}, {size}", designator(&wire.id))
             }
-            (None, Some(awg)) if awg > thin + SLACK_AWG => {
+            (None, Some(size)) if range.too_thin(size) => {
                 format!("{mpn} is too large for its wires")
             }
             _ => continue,

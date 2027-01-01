@@ -3661,6 +3661,10 @@ pub struct SystemHarnessContinuity {
 ///      "description": "Added to a routed wire at each end, mm.",
 ///      "type": "number"
 ///    },
+///    "mm2": {
+///      "description": "The conductor's area, mm²; never together with `awg`.",
+///      "type": "number"
+///    },
 ///    "odMm": {
 ///      "description": "The diameter over the insulation, mm.",
 ///      "type": "number"
@@ -3680,6 +3684,9 @@ pub struct SystemHarnessDefaults {
     ///The gauge, AWG.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub awg: ::std::option::Option<i32>,
+    ///The conductor's area, mm²; never together with `awg`.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub mm2: ::std::option::Option<f64>,
     ///The wire part's MPN.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub part: ::std::option::Option<::std::string::String>,
@@ -3711,6 +3718,7 @@ impl ::std::default::Default for SystemHarnessDefaults {
             awg: Default::default(),
             bend_ratio: Default::default(),
             end_allowance_mm: Default::default(),
+            mm2: Default::default(),
             od_mm: Default::default(),
             part: Default::default(),
         }
@@ -9650,7 +9658,8 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemViewStatus {
 ///    "lengthBasis",
 ///    "net",
 ///    "route",
-///    "signal"
+///    "signal",
+///    "sizeMm2"
 ///  ],
 ///  "properties": {
 ///    "a": {
@@ -9664,7 +9673,7 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemViewStatus {
 ///      "minimum": 1.0
 ///    },
 ///    "awg": {
-///      "description": "Its own gauge, AWG; absent when it follows the harness.",
+///      "description": "Its own gauge, AWG; absent when it follows the harness or is sized in mm².",
 ///      "type": "integer",
 ///      "maximum": 2147483647.0,
 ///      "minimum": -2147483648.0
@@ -9723,7 +9732,7 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemViewStatus {
 ///      ]
 ///    },
 ///    "gauge": {
-///      "description": "The gauge it takes, AWG; null when unknown.",
+///      "description": "The gauge it takes, AWG; null when unknown or sized in mm².",
 ///      "oneOf": [
 ///        {
 ///          "type": "integer",
@@ -9764,6 +9773,10 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemViewStatus {
 ///      "items": {
 ///        "type": "string"
 ///      }
+///    },
+///    "mm2": {
+///      "description": "Its own conductor's area, mm²; absent when it follows the harness or is sized in AWG.",
+///      "type": "number"
 ///    },
 ///    "net": {
 ///      "description": "The system net it is part of; null when it is on none.",
@@ -9810,6 +9823,17 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemViewStatus {
 ///        }
 ///      ]
 ///    },
+///    "sizeMm2": {
+///      "description": "The conductor's area it takes, mm²; null when unknown or sized in AWG.",
+///      "oneOf": [
+///        {
+///          "type": "number"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
 ///    "stripe": {
 ///      "description": "Its stripe's color; absent when unset.",
 ///      "type": "string"
@@ -9837,9 +9861,12 @@ pub struct SystemWire {
     ///The author's own name for it; absent when unset.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub label: ::std::option::Option<::std::string::String>,
-    ///Its own gauge, AWG; absent when it follows the harness.
+    ///Its own gauge, AWG; absent when it follows the harness or is sized in mm².
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub awg: ::std::option::Option<i32>,
+    ///Its own conductor's area, mm²; absent when it follows the harness or is sized in AWG.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub mm2: ::std::option::Option<f64>,
     ///Its own part's MPN; absent when it follows the harness.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub part: ::std::option::Option<::std::string::String>,
@@ -9885,8 +9912,11 @@ pub struct SystemWire {
     pub signal: ::std::option::Option<::std::string::String>,
     ///The system net it is part of; null when it is on none.
     pub net: ::std::option::Option<::std::string::String>,
-    ///The gauge it takes, AWG; null when unknown.
+    ///The gauge it takes, AWG; null when unknown or sized in mm².
     pub gauge: ::std::option::Option<i32>,
+    ///The conductor's area it takes, mm²; null when unknown or sized in AWG.
+    #[serde(rename = "sizeMm2")]
+    pub size_mm2: ::std::option::Option<f64>,
     ///The MPN it is cut from; null when not chosen, or for a core.
     #[serde(rename = "cutFrom")]
     pub cut_from: ::std::option::Option<::std::string::String>,

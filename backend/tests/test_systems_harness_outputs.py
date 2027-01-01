@@ -70,6 +70,15 @@ class HarnessOutputTests(unittest.TestCase):
         columns, rows = outputs.TABLES[name]
         return list(csv.DictReader(io.StringIO(outputs.csv_text(columns, rows(harness())))))
 
+    def test_a_size_in_mm2_has_its_own_column(self) -> None:
+        h = harness()
+        h["wires"][0] |= {"gauge": None, "sizeMm2": 0.5}
+        self.assertEqual([(r["awg"], r.get("mm2")) for r in outputs.wire_rows(h)], [(None, 0.5), (24, None), (None, None)])
+        words = [w for sheet in printed(h) for w in sheet]
+        self.assertIn("MM²", words)
+        self.assertIn("0.5", words)
+        self.assertNotIn("MM²", [w for sheet in printed(harness()) for w in sheet])
+
     def test_the_wire_list_names_both_ends_and_where_each_length_is_from(self) -> None:
         first, second, shield = self.read("wires.csv")
         self.assertEqual([first[k] for k in ("wire", "from", "from_connector", "from_pin", "to_connector", "to_pin", "to_pin_name", "bundles")],

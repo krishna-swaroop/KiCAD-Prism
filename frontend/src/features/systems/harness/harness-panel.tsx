@@ -9,7 +9,7 @@ import { Figure, Progress } from "../rail-figures";
 import { AddMenu, Between, Head, Issues, Item, Section, State, Title } from "../rail-parts";
 import { notCopied } from "./copy";
 import { setItems, designator, endTitle, unsure } from "./model";
-import { NumberField, PartField, useAdded } from "./fields";
+import { NumberField, PartField, SizeField, useAdded } from "./fields";
 import { wireOps, type LinkPins } from "./route";
 import { endsOf, freeStretches, linkOf, sameStretch, stretchKey, stretchName } from "./stretches";
 import type { Run, WiringModel } from "./system-wiring-geometry";
@@ -179,7 +179,7 @@ export function HarnessPanel(props: Wired & {
       ) : null}
       {others.length ? <Section title="Terminals and leads" count={others.length}>{others.map((e) => <Item key={e.id} code={e.designator} detail={e.part} onClick={() => onEnd(e)}>{endTitle(e)}</Item>)}</Section> : null}
       <Section title="Wire defaults" action={canEdit ? <AddMenu label="Add a default" choices={Object.entries(EXTRA).filter(([key]) => !extras.includes(key as keyof typeof EXTRA)).map(([key, name]) => ({ key, name }))} onAdd={add} /> : null}>
-        <NumberField label="Gauge" unit="AWG" whole min={-3} max={50} missing={harness?.wires.some((w) => w.gauge === null) ? "No gauge" : undefined} value={defaults.awg} disabled={!canEdit} onSave={(awg) => set({ awg })} />
+        <SizeField awg={defaults.awg} mm2={defaults.mm2} missing={harness?.wires.some((w) => w.gauge === null && w.sizeMm2 === null) ? "No size" : undefined} disabled={!canEdit} onSave={set} />
         <PartField label="Part" value={defaults.part} disabled={!canEdit} onSave={(part) => set({ part })} />
         {extras.map((key) => <NumberField key={key} label={EXTRA[key]} unit={key === "bendRatio" ? "× Ø" : "mm"} value={defaults[key]} disabled={!canEdit} onSave={(value) => set({ [key]: value })} />)}
       </Section>

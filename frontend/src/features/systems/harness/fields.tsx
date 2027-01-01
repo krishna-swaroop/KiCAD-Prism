@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 
 import type { Fitting, ViewPart } from "../api";
 import { AddMenu, Row, Section } from "../rail-parts";
-import { WIRE_COLOURS, readNumber } from "./model";
+import { WIRE_COLOURS, readNumber, readSize, sizeText } from "./model";
 import { WireSwatch } from "./wire-table";
 
 interface FieldProps<T> {
@@ -89,6 +89,17 @@ export function NumberField({ min = 0, max = 1_000_000, whole, onSave, value, ..
     <TextField {...rest} value={value === undefined ? undefined : String(value)} onSave={(text) => onSave(text === null ? null : Number(text))}
       refusal={max < 1_000_000 ? `${min} to ${max}` : "Not a number"}
       parse={(text) => { const n = readNumber(text, rest.unit); return n !== null && n >= min && n <= max && (!whole || Number.isInteger(n)) ? String(n) : null; }} />
+  );
+}
+
+/** A wire's size in either unit, with the one it is in. */
+export function SizeField({ awg, mm2, inherited, onSave, ...rest }: Omit<FieldProps<string>, "label" | "value" | "unit" | "onSave"> & { awg?: number; mm2?: number; onSave: (size: { awg: number | null; mm2: number | null }) => void }) {
+  const value = sizeText(awg, mm2);
+  const read = (text: string) => readSize(text, (value ?? inherited)?.endsWith("mm²"));
+  return (
+    <TextField {...rest} label="Size" value={value} inherited={inherited} refusal="Such as 22 AWG or 0.5 mm²"
+      parse={(text) => { const size = read(text); return size ? sizeText(size.awg, size.mm2)! : null; }}
+      onSave={(text) => onSave((text && readSize(text)) || { awg: null, mm2: null })} />
   );
 }
 

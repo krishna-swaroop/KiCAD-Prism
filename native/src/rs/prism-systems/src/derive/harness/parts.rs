@@ -1,62 +1,16 @@
 //! What each cavity takes: a contact and a seal that fit its wires, or a plug.
 
 use super::out::{EndOut, EndPin};
+use super::size::{self, Size};
 use super::{Shared, Work, is_reserved};
 use crate::connector::{Connector, takes_cavity};
 use crate::harness::{EndKind, HarnessEnd, Wire, designator};
 use crate::out::PartRef;
 use crate::sources::{HarnessFacts, Part};
 
-/// A conductor's diameter, mm.
-fn conductor_mm(awg: f64) -> f64 {
-    0.127 * 92f64.powf((36.0 - awg) / 39.0)
-}
-
-/// The gauge whose area is that of all the wires together; None while one is unknown.
-pub(super) fn combined_awg(work: &Work<'_>, wires: &[&Wire]) -> Option<f64> {
-    let area: Option<f64> = wires
-        .iter()
-        .map(|w| work.awg(w).map(|g| conductor_mm(f64::from(g)).powi(2)))
-        .sum();
-    let across = area.filter(|a| *a > 0.0)?.sqrt();
-    Some(36.0 - 39.0 * (across / 0.127).ln() / 92f64.ln())
-}
-
-/// `22`, or `2/0` for the sizes above 1/0.
-fn gauge(text: &str) -> Option<f64> {
-    let text = text.trim();
-    match text.strip_suffix("/0") {
-        Some(zeros) => Some(1.0 - zeros.parse::<f64>().ok()?),
-        None => text.parse().ok(),
-    }
-}
-
-/// The one gauge a wire part is made in, when the catalog gives it.
-pub(super) fn only_gauge(facts: Option<&HarnessFacts>) -> Option<i32> {
-    let facts = facts?;
-    let one = |text: &Option<String>| text.as_deref().and_then(gauge);
-    let (x, y) = (one(&facts.gauge_min_awg), one(&facts.gauge_max_awg));
-    let only = x.or(y).filter(|g| y.is_none_or(|y| y == *g))?;
-    #[expect(clippy::cast_possible_truncation, reason = "a gauge is a small number")]
-    (only.fract() == 0.0).then_some(only as i32)
-}
-
-/// The thickest and the thinnest gauge a part takes: the lower number first.
-pub(super) fn gauge_range(facts: Option<&HarnessFacts>) -> Option<(f64, f64)> {
-    let facts = facts?;
-    let one = |text: &Option<String>| text.as_deref().and_then(gauge);
-    let (x, y) = match (one(&facts.gauge_min_awg), one(&facts.gauge_max_awg)) {
-        (None, None) => return None,
-        (x, y) => (x.or(y)?, y.or(x)?),
-    };
-    Some((x.min(y), x.max(y)))
-}
-
-/// Whether a contact takes this gauge; None when its range is not known.
-pub(super) fn takes_gauge(facts: Option<&HarnessFacts>, awg: f64) -> Option<bool> {
-    let (thick, thin) = gauge_range(facts)?;
-    // Two wires together rarely make a whole gauge.
-    Some((thick - 0.5..=thin + 0.5).contains(&awg))
+/// The size of all the wires together; None while one is unknown.
+pub(super) fn combined(work: &Work<'_>, wires: &[&Wire]) -> Option<Size> {
+    Size::together(wires.iter().map(|w| work.size(w)))
 }
 
 fn takes_diameter(facts: Option<&HarnessFacts>, mm: f64) -> Option<bool> {
@@ -101,9 +55,9 @@ pub(super) fn contact(
             checked: true,
         });
     }
-    let awg = combined_awg(work, wires);
+    let size = combined(work, wires);
     choose(&end.contacts, |mpn| {
-        takes_gauge(work.cx.catalog.facts(mpn), awg?)
+        size::takes(work.cx.catalog.facts(mpn), size?)
     })
 }
 
