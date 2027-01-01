@@ -45,7 +45,7 @@ const fits = (sheet: Sheet) => sheet.rows.length <= MOST_ROWS;
 
 /** Those with rows. */
 function usableSheets(sheets: Sheet[]): Sheet[] {
-  const found = sheets.filter((s) => s.rows.length > 1).map((s) => (fits(s) ? { ...s, rows: squared(s.rows) } : s));
+  const found = sheets.flatMap((s) => (s.rows.length < 2 ? [] : fits(s) ? { ...s, rows: squared(s.rows) } : s));
   if (!found.length) throw new Error("There are no rows in it");
   if (!found.some(fits)) throw new Error(`${found[0].name} has ${found[0].rows.length.toLocaleString()} rows; one import takes ${MOST_ROWS.toLocaleString()}`);
   return found;
