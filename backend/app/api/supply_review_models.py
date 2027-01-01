@@ -40,6 +40,7 @@ class AcceptMatchedRequest(BaseModel):
 
     alias_keys: list[str] = Field(default_factory=list, max_length=500)
     part_ids: list[str] = Field(default_factory=list, max_length=500)
+    listing_ids: list[str] = Field(default_factory=list, max_length=5000)
 
 
 # --- the queue ------------------------------------------------------------------------
@@ -100,11 +101,21 @@ class SettledPart(SupplyModel):
     at: str
 
 
+class MatchedNumber(SupplyModel):
+    part_id: str
+    mpn: str
+    manufacturer: str
+    listed_mpn: str
+    listed_manufacturer: str
+    listing_ids: list[str]
+
+
 class SupplyMatched(SupplyModel):
     """What Prism decided by itself and a person may undo."""
 
     aliases: list[LearnedAlias]
     parts: list[SettledPart]
+    listings: list[MatchedNumber]
 
 
 class ProposedWaiver(SupplyModel):

@@ -33,18 +33,20 @@ DEFAULTS: tuple[tuple[str, str], ...] = (
 
 _PACKING_CODE = re.compile(r"^,\d{3}$")
 _TABLE: dict[str, str] = dict(DEFAULTS)
+_BY_PERSON: frozenset[str] = frozenset()
 _loaded_at = 0.0
 _TTL = 30.0
 
 
 def refresh(conn, *, force: bool = False) -> None:
-    global _TABLE, _loaded_at
+    global _TABLE, _BY_PERSON, _loaded_at
     now = time.monotonic()
     if not force and now - _loaded_at < _TTL:
         return
     exists = conn.execute("SELECT to_regclass('supply_number_suffixes') AS found").fetchone()["found"] is not None
-    rows = conn.execute("SELECT suffix_key, kind FROM supply_number_suffixes").fetchall() if exists else []
+    rows = conn.execute("SELECT suffix_key, kind, source FROM supply_number_suffixes").fetchall() if exists else []
     _TABLE = {row["suffix_key"]: row["kind"] for row in rows} if exists else dict(DEFAULTS)
+    _BY_PERSON = frozenset(row["suffix_key"] for row in rows if row["source"] == "person")
     _loaded_at = now
 
 
@@ -98,16 +100,19 @@ def remove(conn, key: str, actor: str) -> bool:
 
 
 # Endings that mean something only at one maker: its lead-free mark, its reel codes. Patterns over the ``match_key`` of the ending (no
-# dashes). Automotive and other grades are left out on purpose, as is every letter that names a package or a tolerance.
-_MAKER_ENDINGS: tuple[tuple[tuple[str, ...], str], ...] = (
+# dashes), and where the ending says so only after some numbers, a pattern over the base number. Automotive and other grades are left out on purpose, as is every letter that names a package or a tolerance.
+_MAKER_ENDINGS: tuple[tuple[tuple[str, ...], str] | tuple[tuple[str, ...], str, str], ...] = (
     (("Analog Devices",), r"Z?(R2|R5|R7|RL7?|REEL7?)?"),
     (("Linear Technology",), r"#TR"),
     (("Maxim Integrated", "Dallas Semiconductor"), r"\+(T|TR|T&R)?|/T&R"),
     (("Mini-Circuits",), r"\+"),
     (("onsemi", "Fairchild Semiconductor"), r"(T[1-5]|R2|RL|TX)?G|T[1-5]|R2"),
     (("Diodes Incorporated",), r"(7|13)F?"),
-    (("Infineon Technologies", "International Rectifier"), r"([EHL]\d{4})?(X[KTU][A-Z]{2}\d|XT)?|(TR)?PBF"),
-    (("Nexperia", "NXP Semiconductors"), r"[FHJX]|AZ"),
+    (("Infineon Technologies", "International Rectifier"), r"([EHL](6327|6433))?(X[KTU][A-Z]{2}\d|XT)?|(TR)?PBF"),
+    # A letter after a complete number is its reel; after a bare one it is the package ("BAS16J", "BC847BF").
+    (("Nexperia", "NXP Semiconductors"), r"[FX]", r".*[JW]"),
+    (("Nexperia", "NXP Semiconductors"), r"[FHJX]", r"(74|HEF|LSF|NX3|CBT|PCA).*(D|DC|DP|PW|BQ|GF|GM|GN|GS|GT|GV|GW|GX)"),
+    (("NXP Semiconductors",), r"AZ", r".*UK"),
     (("STMicroelectronics",), r"T4"),
     (("ROHM Semiconductor",), r"TL"),
     (("Vishay",), r"([EGM]\dA?)?(/\d{1,2}[A-Z]{0,2}|/[A-Z]|08|18)?|(TR)?PBF"),
@@ -123,12 +128,23 @@ _MAKER_ENDINGS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("Amphenol", "FCI"), r"LF"),
     (("Altera",), r"N"),
     (("Samtec",), r"[FT]R"),
+    # The reel as one letter, at the makers that write it so: elsewhere it is a package ("2N7002T"), a pinout ("BF998R") or a colour.
+    (("Texas Instruments", "National Semiconductor", "Microchip Technology", "Atmel"), r"[RT]", r".*[A-Z]"),
+    (("Everspin",), r"[RT]"),
+    (("Cypress Semiconductor", "Infineon Technologies"), r"T", r"(CY|S2).*[A-Z]"),
+    (("Maxim Integrated", "Abracon", "AVX", "Connor-Winfield"), r"T", r".*[A-Z+]"),
+    (("Silicon Labs", "Panasonic", "TDK"), r"R", r".*[A-Z]"),
+    (("Wurth Elektronik",), r"R"),
 )
+# In ``DEFAULTS`` for any maker, but taken only where the list above says so, unless a person added them.
+_ONE_LETTER = frozenset({"R", "T"})
 
 
 @lru_cache(maxsize=4096)
-def _patterns(maker: str) -> tuple[re.Pattern[str], ...]:
-    return tuple(re.compile(pattern) for names, pattern in _MAKER_ENDINGS if any(same_maker(maker, name) for name in names))
+def _patterns(maker: str) -> tuple[tuple[re.Pattern[str], re.Pattern[str]], ...]:
+    """The ending patterns of a maker, each with the pattern of the base numbers it holds for."""
+
+    return tuple((re.compile(rule[1]), re.compile(rule[2] if len(rule) > 2 else ".*")) for rule in _MAKER_ENDINGS if any(same_maker(maker, name) for name in rule[0]))
 
 
 def _set_apart(base_key: str, listed: str) -> bool:
@@ -152,6 +168,6 @@ def same_part(base: str, listed: str, maker: str) -> bool:
     # Digits after digits are another number ("14102" and "141022") unless the maker writes a mark between them.
     if ending[0].isdigit() and not _set_apart(base_key, listed):
         return False
-    if kind_of(ending) is not None:
+    if kind_of(ending) is not None and (ending not in _ONE_LETTER or ending in _BY_PERSON):
         return kind_of(ending) == PACKAGING
-    return any(pattern.fullmatch(ending) for pattern in _patterns(maker))
+    return any(pattern.fullmatch(ending) and bases.fullmatch(base_key) for pattern, bases in _patterns(maker))

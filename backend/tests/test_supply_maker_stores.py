@@ -27,7 +27,7 @@ ACTOR = "ana@example.com"
 class SoldHereTests(unittest.TestCase):
     def test_the_stores_and_their_makers(self) -> None:
         ti, samtec, mouser = (registry.get_spec(key).makers for key in ("ti", "samtec", "mouser"))
-        for name in ("TEXAS INSTRUMENTS", "TI", "Texas Instruments Inc.", "NATIONAL SEMICONDUCTOR"):
+        for name in ("TEXAS INSTRUMENTS", "TI", "Texas Instruments Inc.", "NATIONAL SEMICONDUCTOR", "BURR-BROWN", "UNITRODE"):
             self.assertTrue(sold_here(ti, name), name)
         for name in ("NATIONAL-INSTRUMENTS", "INTERNATIONAL RECTIFIER", "VISHAY SEMICONDUCTORS", "SAMTEC", ""):
             self.assertFalse(sold_here(ti, name), name)

@@ -92,7 +92,7 @@ async def accept_matched(body: AcceptMatchedRequest, approver: AuthenticatedUser
 
     def run() -> dict[str, int]:
         with _store().connection() as conn:
-            return {"accepted": settle.accept_matched(conn, approver.email, body.alias_keys, body.part_ids)}
+            return {"accepted": settle.accept_matched(conn, approver.email, body.alias_keys, body.part_ids, body.listing_ids)}
 
     return await _run(run)
 

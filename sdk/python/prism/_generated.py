@@ -7,6 +7,7 @@ from typing import Any, TypedDict
 
 class AcceptMatchedRequest(TypedDict, total=False):
     alias_keys: list[str]
+    listing_ids: list[str]
     part_ids: list[str]
 
 
@@ -4615,6 +4616,15 @@ class MatchedAccepted(TypedDict, total=True):
     accepted: int
 
 
+class MatchedNumber(TypedDict, total=True):
+    listed_manufacturer: str
+    listed_mpn: str
+    listing_ids: list[str]
+    manufacturer: str
+    mpn: str
+    part_id: str
+
+
 class MateOut(TypedDict, total=True):
     componentId: str
     createdAt: str
@@ -7794,6 +7804,7 @@ class SupplyMarketScope(TypedDict, total=True):
 class SupplyMatched(TypedDict, total=True):
     """What Prism decided by itself and a person may undo."""
     aliases: list[LearnedAlias]
+    listings: list[MatchedNumber]
     parts: list[SettledPart]
 
 

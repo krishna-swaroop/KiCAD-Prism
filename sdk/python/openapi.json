@@ -12,6 +12,14 @@
             "title": "Alias Keys",
             "type": "array"
           },
+          "listing_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 5000,
+            "title": "Listing Ids",
+            "type": "array"
+          },
           "part_ids": {
             "items": {
               "type": "string"
@@ -26678,6 +26686,48 @@
         "title": "MatchedAccepted",
         "type": "object"
       },
+      "MatchedNumber": {
+        "additionalProperties": true,
+        "properties": {
+          "listed_manufacturer": {
+            "title": "Listed Manufacturer",
+            "type": "string"
+          },
+          "listed_mpn": {
+            "title": "Listed Mpn",
+            "type": "string"
+          },
+          "listing_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Listing Ids",
+            "type": "array"
+          },
+          "manufacturer": {
+            "title": "Manufacturer",
+            "type": "string"
+          },
+          "mpn": {
+            "title": "Mpn",
+            "type": "string"
+          },
+          "part_id": {
+            "title": "Part Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "part_id",
+          "mpn",
+          "manufacturer",
+          "listed_mpn",
+          "listed_manufacturer",
+          "listing_ids"
+        ],
+        "title": "MatchedNumber",
+        "type": "object"
+      },
       "MateOut": {
         "additionalProperties": true,
         "properties": {
@@ -44477,6 +44527,13 @@
             "title": "Aliases",
             "type": "array"
           },
+          "listings": {
+            "items": {
+              "$ref": "#/components/schemas/MatchedNumber"
+            },
+            "title": "Listings",
+            "type": "array"
+          },
           "parts": {
             "items": {
               "$ref": "#/components/schemas/SettledPart"
@@ -44487,7 +44544,8 @@
         },
         "required": [
           "aliases",
-          "parts"
+          "parts",
+          "listings"
         ],
         "title": "SupplyMatched",
         "type": "object"

@@ -58,6 +58,7 @@ SUCCESSORS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("NXP Semiconductors", ("Nexperia",)),  # its discretes and logic
     ("Xilinx", ("AMD", "Advanced Micro Devices")),
     ("Altera", ("Intel",)),
+    ("Intel", ("Altera",)),  # its FPGAs, since Altera is its own company again
     ("Silicon Labs", ("Skyworks Solutions",)),  # its timing parts and isolators
     ("Zetex", ("Diodes Incorporated",)),
     ("Pericom", ("Diodes Incorporated",)),
@@ -312,9 +313,10 @@ def sold_as(listed: str, maker: str, canonical: Callable[[str], str | None] | Ma
 
 
 def sold_here(makers: Sequence[str], manufacturer: str) -> bool:
-    """Whether a store that sells only ``makers``' parts (``ProviderSpec.makers``) sells this manufacturer's. Any store does when it names none."""
+    """Whether a store that sells only ``makers``' parts (``ProviderSpec.makers``) sells this manufacturer's, those of a maker it took
+    over (``SUCCESSORS``) included. Any store does when it names none."""
 
-    return not makers or any(same_maker(manufacturer, maker) for maker in makers)
+    return not makers or any(sold_as(maker, manufacturer) for maker in makers)
 
 
 def canonical_key(name: str) -> str:

@@ -153,6 +153,13 @@ def part_number_keys(conn, part_id: str) -> set[str]:
     return keys | ({own["match_key"]} if own else set())
 
 
+def ending_keys(conn, part_id: str) -> frozenset[str]:
+    """The numbers Prism added to the part because they are its number plus a packaging ending."""
+
+    rows = conn.execute("SELECT match_key FROM supply_part_numbers WHERE part_id = %s AND source = 'suffix'", (part_id,)).fetchall()
+    return frozenset(row["match_key"] for row in rows)
+
+
 def searched_numbers(conn, part_id: str) -> list[str]:
     """The other numbers a person said the part is sold as (by hand or from a suggestion). They are searched for on their own,
     because a search for the part's number may not bring them back. Numbers added by a suffix rule are found by that search."""

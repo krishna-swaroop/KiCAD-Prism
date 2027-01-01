@@ -270,8 +270,12 @@ Some matches need nobody. A listing counts when its maker sells the part's maker
 parts today (Analog Devices for a Linear Technology part), and when its number
 only adds a packaging or lead-free ending (`AD587JNZ` for `AD587JN`). The part
 keeps the maker your library gives it. A different package, voltage, tolerance or
-automotive grade is a different part, and Prism asks. It also asks when only an
-unrelated maker lists the number.
+automotive grade is a different part, and Prism asks. It also asks when an
+unrelated maker is the one most distributors list the number under.
+
+These matches are in **Matched by Prism** too. **Undo** takes the number off the
+part, and Prism doesn't match it again. A listing stays with the component that
+has its exact maker and number, if your library has one.
 
 ### Work items
 

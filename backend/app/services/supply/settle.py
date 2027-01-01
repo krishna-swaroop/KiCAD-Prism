@@ -20,7 +20,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
-from app.services.supply import parts
+from app.services.supply import claims, parts
 from app.services.supply.audit import actor_text, write_audit
 from app.services.supply.identity import alias_key, match_key
 from app.services.supply.makers import might_be_same, same_maker, sold_as, successor
@@ -28,6 +28,14 @@ from app.services.supply.makers import might_be_same, same_maker, sold_as, succe
 SYSTEM = "system"
 LEARNED = "learned"
 MIN_SUPPORT = 2
+# What people write in the maker field when they do not know it, as ``alias_key``s.
+_NO_MAKER = frozenset(alias_key(text) for text in ("N/A", "NA", "None", "Unknown", "TBD", "Not applicable"))
+
+
+def _written(name: str) -> bool:
+    """Whether a part's maker field names a maker."""
+
+    return bool(alias_key(name)) and name != parts.UNKNOWN_NAME and alias_key(name) not in _NO_MAKER
 
 
 def _evidence(conn, part_id: str, key: str) -> list[dict[str, Any]]:
@@ -76,7 +84,7 @@ def _clusters(rows: list[dict[str, Any]], canon) -> list[dict[str, Any]]:
 
 
 def _leader(clusters: list[dict[str, Any]], written: str, canon) -> dict[str, Any] | None:
-    if alias_key(written) and written != parts.UNKNOWN_NAME:
+    if _written(written):
         for matches in (lambda spelling: same_maker(spelling, written, canon), lambda spelling: successor(spelling, written)):
             ours = next((item for item in clusters if any(matches(spelling) for spelling in item["spellings"])), None)
             if ours is not None:
@@ -84,17 +92,37 @@ def _leader(clusters: list[dict[str, Any]], written: str, canon) -> dict[str, An
         return None
     if len(clusters) == 1:
         return clusters[0]
+    return _ahead(clusters)
+
+
+def _ahead(clusters: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The maker that at least two distributors list, and more than list any other."""
+
     ranked = sorted(clusters, key=lambda item: len(item["connectors"]), reverse=True)
-    if len(ranked) > 1 and len(ranked[0]["connectors"]) >= MIN_SUPPORT and len(ranked[0]["connectors"]) > len(ranked[1]["connectors"]):
+    if ranked and len(ranked[0]["connectors"]) >= MIN_SUPPORT and (len(ranked) == 1 or len(ranked[0]["connectors"]) > len(ranked[1]["connectors"])):
         return ranked[0]
     return None
+
+
+def _settled_by(conn, part: parts.PartRecord, clusters: list[dict[str, Any]], canon) -> dict[str, Any] | None:
+    """The maker the listings settle the part on by themselves, or None: a person chooses. Of a successor's listings only those
+    free to count (``claims``) do."""
+
+    leader = _leader(clusters, part.manufacturer_name, canon)
+    if leader is None or not _written(part.manufacturer_name):
+        return leader
+    own = [
+        row for row in leader["listings"]
+        if same_maker(row["raw_manufacturer"], part.manufacturer_name, canon) or claims.may_count(conn, part, row["raw_mpn"] or "", row["raw_manufacturer"])
+    ]
+    return {**leader, "listings": own} if own else None
 
 
 def _apply(conn, part: parts.PartRecord, clusters: list[dict[str, Any]], leader: dict[str, Any], actor: str) -> str:
     """Make ``leader`` this part's maker: its listings count, the others are another maker's."""
 
     canon = parts._known_keys(conn).get  # noqa: SLF001
-    own = any(sold_as(spelling, part.manufacturer_name, canon) for spelling in leader["spellings"]) and part.manufacturer_name != parts.UNKNOWN_NAME
+    own = any(sold_as(spelling, part.manufacturer_name, canon) for spelling in leader["spellings"]) and _written(part.manufacturer_name)
     target = part.manufacturer_id
     if not own:
         best = leader["spellings"].most_common(1)[0][0]
@@ -104,7 +132,7 @@ def _apply(conn, part: parts.PartRecord, clusters: list[dict[str, Any]], leader:
             if clash:
                 return "conflict"
             conn.execute("UPDATE supply_parts SET manufacturer_id = %s WHERE id = %s", (target, part.id))
-            if part.manufacturer_name != parts.UNKNOWN_NAME:
+            if _written(part.manufacturer_name):
                 parts.record_spelling(conn, part.id, part.manufacturer_name, LEARNED)
             conn.execute("DELETE FROM supply_manufacturers WHERE id = %s AND provisional AND NOT EXISTS (SELECT 1 FROM supply_parts WHERE manufacturer_id = %s)", (part.manufacturer_id, part.manufacturer_id))
     conn.execute("UPDATE supply_manufacturers SET provisional = FALSE WHERE id = %s", (target,))
@@ -116,12 +144,12 @@ def _apply(conn, part: parts.PartRecord, clusters: list[dict[str, Any]], leader:
                 continue
             if row["id"] in counted:
                 conn.execute(
-                    "UPDATE supply_listings SET match_state = 'exact', match_reason = %s, matched_by = %s WHERE id = %s",
+                    "UPDATE supply_listings SET match_state = 'exact', match_reason = %s, matched_by = %s WHERE id = %s AND match_state NOT IN ('manual', 'rejected')",
                     ("same maker as the part", actor, row["id"]),
                 )
             else:
                 conn.execute(
-                    "UPDATE supply_listings SET match_state = 'near', match_reason = %s, matched_by = %s WHERE id = %s",
+                    "UPDATE supply_listings SET match_state = 'near', match_reason = %s, matched_by = %s WHERE id = %s AND match_state NOT IN ('manual', 'rejected')",
                     ("same part number, different maker", actor, row["id"]),
                 )
     for spelling in leader["spellings"]:
@@ -148,20 +176,20 @@ def settle_part(conn, part_id: str, actor: str = SYSTEM) -> str:
             conn.execute("UPDATE supply_manufacturers SET provisional = FALSE WHERE id = %s", (part.manufacturer_id,))
             return "confirmed"
         return "unchanged"
-    leader = _leader(clusters, part.manufacturer_name, canon)
+    leader = _settled_by(conn, part, clusters, canon)
     if leader is None:
         return "choice"
     return _apply(conn, part, clusters, leader, actor_text(actor))
 
 
 def _worth_asking(clusters: list[dict[str, Any]], maker: str) -> bool:
-    """Whether a maker other than the part's is plausibly the same one: its name shares a distinctive word with the part's, or it
-    is the only other one and two distributors list the number under it. Several unrelated makers are second sources of a common
-    number (BAV99), not a rename."""
+    """Whether a maker other than the part's is plausibly the same one: its name shares a distinctive word with the part's, or two
+    distributors list the number under it and more than under any other. Several unrelated makers with no clear first are second
+    sources of a common number (BAV99), not a rename."""
 
     if any(might_be_same(spelling, maker) for cluster in clusters for spelling in cluster["spellings"]):
         return True
-    return len(clusters) == 1 and len(clusters[0]["connectors"]) >= MIN_SUPPORT
+    return _ahead(clusters) is not None
 
 
 def _option(cluster: dict[str, Any]) -> dict[str, Any]:
@@ -186,7 +214,7 @@ def needs_choice(conn, part_ids: set[str] | None = None) -> list[dict[str, Any]]
     only = "AND p.id = ANY(%s)" if part_ids is not None else ""
     rows = conn.execute(
         f"""
-        SELECT p.id, p.mpn, p.match_key, p.ask_maker, m.name AS maker, m.provisional FROM supply_parts p JOIN supply_manufacturers m ON m.id = p.manufacturer_id
+        SELECT p.id, p.mpn, p.match_key, p.ask_maker, p.manufacturer_id, m.name AS maker, m.provisional FROM supply_parts p JOIN supply_manufacturers m ON m.id = p.manufacturer_id
         WHERE (m.provisional OR NOT EXISTS (SELECT 1 FROM supply_listings l WHERE l.part_id = p.id AND supply_counted(l.match_state))) {only}
         ORDER BY lower(p.mpn)
         """,
@@ -198,7 +226,8 @@ def needs_choice(conn, part_ids: set[str] | None = None) -> list[dict[str, Any]]
         if not clusters:
             continue
         if part["provisional"]:
-            if part["ask_maker"] or _leader(clusters, part["maker"], canon) is None:
+            record = parts.PartRecord(part["id"], part["manufacturer_id"], part["maker"], part["mpn"], part["match_key"], True)
+            if part["ask_maker"] or _settled_by(conn, record, clusters, canon) is None:
                 found.append({"part_id": part["id"], "mpn": part["mpn"], "manufacturer": part["maker"], "kind": "maker", "options": [_option(c) for c in clusters]})
         elif _worth_asking(clusters, part["maker"]):
             found.append({"part_id": part["id"], "mpn": part["mpn"], "manufacturer": part["maker"], "kind": "unlisted", "options": [_option(c) for c in clusters]})
@@ -348,9 +377,9 @@ def undo_alias(conn, key: str, actor: str) -> int:
     return moved
 
 
-def accept_matched(conn, actor: str, alias_keys: list[str], part_ids: list[str]) -> int:
+def accept_matched(conn, actor: str, alias_keys: list[str], part_ids: list[str], listing_ids: list[str] | None = None) -> int:
     """Keep what Prism matched by itself: a learned spelling becomes a person's (it leaves Matched by Prism and is never
-    undone as learned), a settled part's maker is marked seen. Returns how many were kept."""
+    undone as learned), a settled part's maker is marked seen, a listing that counts is a person's match. Returns how many were kept."""
 
     actor = actor_text(actor)
     kept = conn.execute(
@@ -364,7 +393,12 @@ def accept_matched(conn, actor: str, alias_keys: list[str], part_ids: list[str])
     ).fetchall()
     for row in settled:
         write_audit(conn, actor, "part.settle_accept", row["subject_id"], {}, subject_kind="part")
-    return len(kept) + len(settled)
+    listings = conn.execute(
+        "UPDATE supply_listings SET matched_by = %s WHERE id = ANY(%s) AND match_state = 'exact' AND matched_by = 'discovery' RETURNING id", (actor, listing_ids or []),
+    ).fetchall()
+    for row in listings:
+        write_audit(conn, actor, "listing.accept", row["id"], {}, subject_kind="listing")
+    return len(kept) + len(settled) + len(listings)
 
 
 def learn_aliases(conn) -> int:

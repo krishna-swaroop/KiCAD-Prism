@@ -258,8 +258,8 @@ function undoLearnedAliasRequest(key: string): Promise<AliasUndone> {
   return post(`${BASE}/review/aliases/${encodeURIComponent(key)}/undo`, {}, "Could not undo the spelling");
 }
 
-function acceptMatchedRequest(aliasKeys: string[], partIds: string[]): Promise<MatchedAccepted> {
-  return post(`${BASE}/review/matched/accept`, { alias_keys: aliasKeys, part_ids: partIds }, "Could not keep the matches");
+function acceptMatchedRequest(aliasKeys: string[], partIds: string[], listingIds: string[] = []): Promise<MatchedAccepted> {
+  return post(`${BASE}/review/matched/accept`, { alias_keys: aliasKeys, part_ids: partIds, listing_ids: listingIds }, "Could not keep the matches");
 }
 
 function rejectSupplyListingsRequest(listingIds: string[]): Promise<ListingsRejected> {
