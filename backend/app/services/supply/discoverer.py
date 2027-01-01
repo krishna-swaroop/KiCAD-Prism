@@ -382,7 +382,8 @@ class Discoverer:
         with self._store.connection() as conn:
             found = [parts.get_part(conn, part_id) for part_id in group]
             extra = {part.id: parts.searched_numbers(conn, part.id) for part in found}
-        asked = list(dict.fromkeys([part.mpn for part in found] + [number for numbers in extra.values() for number in numbers]))
+        # Part by part: a group that is split may leave its end unasked, and a part counts as searched only with all its numbers.
+        asked = list(dict.fromkeys(number for part in found for number in (part.mpn, *extra[part.id])))
         if not isinstance(provider, BatchSearch):
             raise ProviderError("this provider cannot search several numbers in one call")
         try:

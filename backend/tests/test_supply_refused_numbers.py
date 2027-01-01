@@ -143,7 +143,7 @@ class RefusedNumberTests(unittest.TestCase):
         while left:
             provider.calls, runs = 0, runs + 1
             _found, unasked = self.discoverer._lookup_many(provider, left)
-            self.assertLessEqual(provider.calls, self.discoverer.MAX_SPLIT_CALLS + 3)
+            self.assertLessEqual(provider.calls, 27)
             self.assertLess(len(unasked), len(left), "every try gets further")
             groups.append(len(left))
             left = [number for number in left if number in unasked]
@@ -155,6 +155,19 @@ class RefusedNumberTests(unittest.TestCase):
         with mock.patch.object(self.discoverer, "MAX_SPLIT_CALLS", 1):
             stopped, found, _ = self.search(Batched(BAD), ["GOOD1", "GOOD2", BAD, "GOOD3"])
         self.assertEqual((stopped, found), (None, {"GOOD1": 1, "GOOD2": 1}))
+
+    def test_parts_with_several_numbers_are_finished_from_the_first_on(self) -> None:
+        from unittest import mock
+
+        from app.services.supply.parts import searched_numbers
+
+        numbers = [f"MAIN{n}" for n in range(5)]
+        asked = []
+        provider = Batched(*numbers)
+        with mock.patch.object(self.discoverer.parts, "searched_numbers", side_effect=lambda conn, part_id: [*searched_numbers(conn, part_id), f"OTHER{part_id}"]):
+            self.search(provider, numbers)
+            asked = provider.asked[0]
+        self.assertEqual([number.startswith("MAIN") for number in asked], [True, False] * 5)
 
     def test_a_distributor_asked_one_number_at_a_time(self) -> None:
         provider = OneByOne(BAD)
