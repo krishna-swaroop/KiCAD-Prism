@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.services.supply import claims, number_suffixes, parts, settle
-from app.services.supply.discovery import EXACT, LONGER, NEAR, OTHER_MAKER, SAME_MAKER, UNRESOLVED, classify
+from app.services.supply.discovery import EXACT, LONGER, NEAR, OTHER_MAKER, SAME_MAKER, UNRESOLVED, classify, refused
 from app.services.supply.makers import sold_as
 from app.services.supply.models import PartMatch
 
@@ -27,7 +27,7 @@ def _sorted(conn, rows: list[Any]) -> list[tuple[Any, str, str]]:
         if match.manufacturer not in makers:
             makers[match.manufacturer] = parts.resolve_manufacturer(conn, match.manufacturer)
         state, reason = classify(part, match, makers[match.manufacturer], keys, spellings=spellings)
-        if reason in claims.INDIRECT and not claims.may_count(conn, part, match.mpn, match.manufacturer):
+        if state == EXACT and refused(conn, part, match, reason, keys):
             state, reason = NEAR, OTHER_MAKER
         found.append((row, state, reason))
     return found

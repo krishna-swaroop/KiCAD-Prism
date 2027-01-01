@@ -46,7 +46,8 @@ class EndingTests(unittest.TestCase):
             ("MAXIM", "MAX3051ESA", "MAX3051ESA+T"), ("MINI-CIRCUITS", "ERA-3", "ERA-3+"), ("MURATA", "LQH32CN4R7M33", "LQH32CN4R7M33L"),
             ("ON SEMICONDUCTOR", "2V7002K", "2V7002KT1G"), ("DIODES INCORPORATED", "BZT52C2V7", "BZT52C2V7-7-F"), ("INFINEON", "IKW15N120BH6", "IKW15N120BH6XKSA1"),
             ("VISHAY", "BZX84B3V0", "BZX84B3V0-E3-08"), ("VISHAY", "B330LA-M3", "B330LA-M3/61T"), ("BOURNS", "MF-RX065/72", "MF-RX065/72-0"),
-            ("TEXAS INSTRUMENTS", "REF5030ID", "REF5030IDR"), ("INFINEON", "BSS139", "BSS139H6327XTSA1"), ("NEXPERIA", "74LVC1G17GW", "74LVC1G17GWH"), ("NXP SEMICONDUCTORS", "74LVC07AD", "74LVC07AD,118"),
+            ("TEXAS INSTRUMENTS", "REF5030ID", "REF5030IDR"), ("TEXAS INSTRUMENTS", "REF5030ID", "REF5030IDT"), ("TEXAS INSTRUMENTS", "ADS8900BRGE", "ADS8900BRGET"),
+            ("LINEAR TECHNOLOGY", "LT1372CS8", "LT1372CS8#TRMPBF"), ("INFINEON", "BSS139", "BSS139H6327XTSA1"), ("NEXPERIA", "74LVC1G17GW", "74LVC1G17GWH"), ("NXP SEMICONDUCTORS", "74LVC07AD", "74LVC07AD,118"),
         ):
             self.assertTrue(same_part(base, listed, maker), (maker, base, listed))
 
@@ -65,7 +66,8 @@ class EndingTests(unittest.TestCase):
             ("NEXPERIA", "BAS16", "BAS16J"), ("NEXPERIA", "BAS16", "BAS16H"), ("NEXPERIA", "BC847B", "BC847BF"),  # the letter is the package
             ("INFINEON", "BSP135", "BSP135H6906XTSA1"),  # sorted by threshold
             ("ON SEMICONDUCTOR", "2N7002", "2N7002T"), ("NXP SEMICONDUCTORS", "BF998", "BF998R"), ("JST", "B2B-EH-A", "B2B-EH-A-R"),
-            ("TEXAS INSTRUMENTS", "LM317", "LM317T"),
+            ("TEXAS INSTRUMENTS", "LM317", "LM317T"), ("TEXAS INSTRUMENTS", "LM317A", "LM317AT"), ("TEXAS INSTRUMENTS", "LM35D", "LM35DT"),
+            ("NATIONAL SEMICONDUCTOR", "LM7805C", "LM7805CT"), ("MICROCHIP TECHNOLOGY", "MIC29302A", "MIC29302AT"),
             ("ESPRESSIF", "ESP32-WROVER-I", "ESP32-WROVER-IB"),
             ("MURATA", "LQH32CN4R7M33L", "LQH32CN4R7M33"),
         ):
@@ -128,9 +130,21 @@ class StoredListingTests(unittest.TestCase):
         found = self.sort("FAIRCHILD SEMICONDUCTOR", "BZX84C4V7", [("BZX84C4V7", "Rectron"), ("BZX84C4V7", "onsemi")], provisional=True)
         self.assertEqual(found, ("FAIRCHILD SEMICONDUCTOR", {"BZX84C4V7"}, set(), []))
 
+    def test_a_provisional_part_does_not_settle_on_a_listing_the_library_has_another_part_for(self) -> None:
+        from app.services.supply import settle
+
+        with self.store.connection() as conn:
+            part, _owner = self.library(conn, ("Linear Technology", "LT3045EDD"), ("Analog Devices", "LT3045EDD"))
+            conn.execute("UPDATE supply_manufacturers SET provisional = TRUE WHERE name = 'Linear Technology'")
+        self.search(part, ("s", "LT3045EDD", "Analog Devices Inc."))
+        self.resort()
+        self.assertEqual(self.holders(), {"s": (part, "near")})
+        with self.store.connection() as conn:
+            self.assertEqual([item["part_id"] for item in settle.needs_choice(conn)], [part])
+
     def test_an_unrelated_maker_never_replaces_the_written_one(self) -> None:
-        found = self.sort("MYRRA", "45064", [("45064", "Wiha"), ("45064", "Wiha")], provisional=True)
-        self.assertEqual(found, ("MYRRA", set(), set(), ["maker"]), "a transformer and a screwdriver: a person says")
+        found = self.sort("ACME TRANSFORMERS", "12345", [("12345", "Wiha"), ("12345", "Wiha")], provisional=True)
+        self.assertEqual(found, ("ACME TRANSFORMERS", set(), set(), ["maker"]), "a transformer and a screwdriver: a person says")
 
     def test_a_longer_number_that_is_another_part_stays_a_question(self) -> None:
         found = self.sort("ESPRESSIF", "ESP32-WROVER-I", [("ESP32-WROVER-IB", "Espressif Systems")])
@@ -184,6 +198,7 @@ class StoredListingTests(unittest.TestCase):
         for held, listing in (
             ((("Linear Technology", "LT3045EDD"), ("Analog Devices", "LT3045EDD")), ("s", "LT3045EDD", "Analog Devices Inc.")),
             ((("Analog Devices", "AD587JN"), ("Analog Devices", "AD587JNZ")), ("s", "AD587JNZ", "Analog Devices Inc.")),
+            ((("Linear Technology", "LT3045EDD"), ("Linear Technology", "LT3045EDD#PBF")), ("s", "LT3045EDD#PBF", "Analog Devices Inc.")),
         ):
             for order in ((0, 1, 0), (1, 0), (0, 1, 1, 0)):
                 with self.subTest(listing=listing, order=order):
@@ -196,11 +211,121 @@ class StoredListingTests(unittest.TestCase):
                     self.assertEqual(self.holders(), {"s": (ids[1], "exact")})
 
     def test_a_listing_waits_for_the_part_that_has_its_number_even_before_that_part_is_searched(self) -> None:
+        from app.services.supply import parts
+
+        for owner in (("Analog Devices", "LT3045EDD"), ("Linear Technology", "LT3045EDD#PBF")):
+            with self.subTest(owner=owner):
+                self.setUp()
+                with self.store.connection() as conn:
+                    first, _owner = self.library(conn, ("Linear Technology", "LT3045EDD"), owner)
+                self.search(first, ("s", owner[1], "Analog Devices Inc."))
+                self.resort()
+                self.assertEqual(self.holders(), {"s": (first, "near")})
+                with self.store.connection() as conn:
+                    self.assertEqual(parts.ending_keys(conn, first), frozenset())
+
+    def test_a_part_added_later_takes_the_listing_of_its_own_number(self) -> None:
+        for maker in ("Linear Technology", "Analog Devices"):
+            for undone in (False, True):
+                with self.subTest(maker=maker, undone=undone):
+                    self.setUp()
+                    listing = ("s", "LT3045EDD#PBF", "Analog Devices Inc.")
+                    with self.store.connection() as conn:
+                        (bare,) = self.library(conn, (maker, "LT3045EDD"))
+                    self.search(bare, listing)
+                    self.assertEqual(self.holders(), {"s": (bare, "exact")})
+                    if undone and maker == "Analog Devices":
+                        from app.services.supply.discovery import reject_listing
+
+                        with self.store.connection() as conn:
+                            reject_listing(conn, conn.execute("SELECT id FROM supply_listings").fetchone()["id"], "qa@example.com")
+                    with self.store.connection() as conn:
+                        (own,) = self.library(conn, (maker, "LT3045EDD#PBF"))
+                    for part in (own, bare, own, bare):
+                        self.search(part, listing)
+                        self.resort()
+                    self.assertEqual(self.holders(), {"s": (own, "exact")})
+
+    def test_a_number_a_person_also_gave_the_part_is_theirs(self) -> None:
+        from app.services.supply import parts
+
         with self.store.connection() as conn:
-            first, _owner = self.library(conn, ("Linear Technology", "LT3045EDD"), ("Analog Devices", "LT3045EDD"))
-        self.search(first, ("s", "LT3045EDD", "Analog Devices Inc."))
+            (part,) = self.library(conn, ("Analog Devices", "AD587JN"))
+            self.assertTrue(parts.add_number(conn, part, "AD587JNZ", "system", "suffix"))
+            self.assertTrue(parts.add_number(conn, part, "AD587JNZ", "ana@example.com", "person"))
+            self.assertFalse(parts.add_number(conn, part, "AD587JNZ", "system", "suffix"))
+            self.assertEqual((parts.searched_numbers(conn, part), parts.ending_keys(conn, part)), (["AD587JNZ"], frozenset()))
+
+    def test_a_spelling_taken_back_does_not_return_through_another_one(self) -> None:
+        from app.services.supply import parts, settle
+
+        with self.store.connection() as conn:
+            (part,) = self.library(conn, ("Globex", "G1"))
+            for spelling in ("Acme", "Acme Electronics"):
+                conn.execute("INSERT INTO supply_manufacturer_aliases (alias_key, alias_text, manufacturer_id, status, confirmed_by, source) "
+                             "VALUES (%s, %s, %s, 'confirmed', 'system', 'learned')", (spelling.lower(), spelling, parts.get_part(conn, part).manufacturer_id))
+        self.search(part, ("s", "G1", "Acme"))
+        self.assertEqual(self.holders(), {"s": (part, "exact")})
+        with self.store.connection() as conn:
+            conn.execute("DELETE FROM supply_part_spellings")
+            settle.undo_alias(conn, "acme", "qa@example.com")
+            conn.execute("UPDATE supply_listings SET match_state = 'near', match_reason = 'same part number, different manufacturer'")
         self.resort()
-        self.assertEqual(self.holders(), {"s": (first, "near")})
+        self.assertEqual(self.holders(), {"s": (part, "near")})
+
+    def test_a_joint_spelling_does_not_teach_the_successors_name(self) -> None:
+        with self.store.connection() as conn:
+            (part,) = self.library(conn, ("Maxim Integrated", "N1"))
+            conn.execute("INSERT INTO supply_part_spellings (part_id, alias_key, alias_text, source) "
+                         "VALUES (%s, 'joint', 'Analog Devices Inc./Maxim Integrated', 'learned')", (part,))
+        self.search(part, ("s2", "N1", "Analog Devices"), connector="c2")
+        self.assertEqual(self.holders()["s2"], (part, "exact"))
+        with self.store.connection() as conn:
+            self.assertNotIn("analog devices", {row["alias_key"] for row in conn.execute("SELECT alias_key FROM supply_part_spellings").fetchall()})
+
+    def unwritten(self, conn, *numbers: str) -> list[str]:
+        """Parts whose maker field says N/A."""
+
+        conn.execute("INSERT INTO supply_manufacturers (id, name, name_key, provisional) VALUES ('na', 'N/A', 'n/a', TRUE)")
+        for number in numbers:
+            conn.execute("INSERT INTO supply_parts (id, manufacturer_id, mpn, match_key) VALUES (%s, 'na', %s, %s)", (number, number, number))
+        return list(numbers)
+
+    def test_one_unlisted_part_without_a_maker_does_not_stop_the_others(self) -> None:
+        from app.services.supply import settle
+
+        with self.store.connection() as conn:
+            first, second = self.unwritten(conn, "N1", "N2")
+            conn.execute("INSERT INTO supply_discovery_runs (part_id, connector_id, last_run_at, found) VALUES (%s, 'c1', now(), 0)", (first,))
+            self.assertEqual(settle.settle_part(conn, first), "unchanged")
+        self.search(second, ("s", "N2", "Acme"))
+        self.assertEqual(self.holders(), {"s": (second, "exact")})
+
+    def test_a_part_that_cannot_become_the_makers_second_one_is_asked_about(self) -> None:
+        from app.services.supply import settle
+
+        with self.store.connection() as conn:
+            self.library(conn, ("Texas Instruments", "N1"))
+            (part,) = self.unwritten(conn, "N1")
+        self.search(part, ("s", "N1", "Texas Instruments Inc."))
+        with self.store.connection() as conn:
+            self.assertEqual([(item["part_id"], item["kind"]) for item in settle.needs_choice(conn)], [(part, "maker")])
+
+    def test_a_settled_maker_does_not_learn_its_successors_name(self) -> None:
+        with self.store.connection() as conn:
+            (part,) = self.unwritten(conn, "N1")
+        for connector, maker in (("c1", "Maxim"), ("c2", "Analog Devices Inc./Maxim Integrated")):
+            self.search(part, (connector, "N1", maker), ("x" + connector, "N1", "Maxim"), connector=connector)
+        from app.services.supply import settle
+
+        with self.store.connection() as conn:
+            conn.execute("UPDATE supply_listings SET match_state = 'near'")
+            conn.execute("DELETE FROM supply_part_spellings")
+            conn.execute("UPDATE supply_listings SET raw_manufacturer = 'Analog Devices' WHERE sku = 'xc2'")
+            conn.execute("UPDATE supply_manufacturers SET provisional = TRUE, name = 'N/A', name_key = 'n/a'")
+            self.assertEqual(settle.settle_part(conn, part), "settled")
+            keys = {row["alias_key"] for row in conn.execute("SELECT alias_key FROM supply_part_spellings").fetchall()}
+        self.assertNotIn("analog devices", keys)
 
     def test_of_two_parts_a_listing_could_follow_from_the_first_keeps_it(self) -> None:
         with self.store.connection() as conn:

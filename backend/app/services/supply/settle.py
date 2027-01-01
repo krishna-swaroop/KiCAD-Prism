@@ -9,7 +9,7 @@ makers (``makers.same_maker``) and counted by how many distributors list each:
 * without a written name, one maker settles it, and so does one of several that at least two distributors list and more than
   any other (the original against clones, as for FDN308P);
 * otherwise a person chooses (``needs_choice``). A written name is never overruled by makers it has nothing to do with: a bare
-  number ("45064") is a transformer at one and a screwdriver at another.
+  number ("12345") is a transformer at one and a screwdriver at another.
 
 A part whose maker is known never asks, except when no distributor lists its number under that maker while some list it
 under another (a rename, an acquisition): then the question is whether they are the same maker.
@@ -118,19 +118,27 @@ def _settled_by(conn, part: parts.PartRecord, clusters: list[dict[str, Any]], ca
     return {**leader, "listings": own} if own else None
 
 
+def _held(conn, part: parts.PartRecord, leader: dict[str, Any]) -> bool:
+    """Whether the maker ``leader`` already has another part of this number, so the part cannot become it."""
+
+    target = parts.similar_manufacturer(conn, leader["spellings"].most_common(1)[0][0])
+    return target is not None and target != part.manufacturer_id and conn.execute(
+        "SELECT 1 FROM supply_parts WHERE manufacturer_id = %s AND match_key = %s AND id <> %s", (target, part.match_key, part.id)
+    ).fetchone() is not None
+
+
 def _apply(conn, part: parts.PartRecord, clusters: list[dict[str, Any]], leader: dict[str, Any], actor: str) -> str:
     """Make ``leader`` this part's maker: its listings count, the others are another maker's."""
 
     canon = parts._known_keys(conn).get  # noqa: SLF001
     own = any(sold_as(spelling, part.manufacturer_name, canon) for spelling in leader["spellings"]) and _written(part.manufacturer_name)
-    target = part.manufacturer_id
+    target, maker = part.manufacturer_id, part.manufacturer_name
     if not own:
-        best = leader["spellings"].most_common(1)[0][0]
-        target = parts.similar_manufacturer(conn, best) or parts.ensure_manufacturer(conn, best, actor)
+        if _held(conn, part, leader):
+            return "conflict"
+        maker = leader["spellings"].most_common(1)[0][0]
+        target = parts.similar_manufacturer(conn, maker) or parts.ensure_manufacturer(conn, maker, actor)
         if target != part.manufacturer_id:
-            clash = conn.execute("SELECT 1 FROM supply_parts WHERE manufacturer_id = %s AND match_key = %s AND id <> %s", (target, part.match_key, part.id)).fetchone()
-            if clash:
-                return "conflict"
             conn.execute("UPDATE supply_parts SET manufacturer_id = %s WHERE id = %s", (target, part.id))
             if _written(part.manufacturer_name):
                 parts.record_spelling(conn, part.id, part.manufacturer_name, LEARNED)
@@ -153,8 +161,8 @@ def _apply(conn, part: parts.PartRecord, clusters: list[dict[str, Any]], leader:
                     ("same part number, different maker", actor, row["id"]),
                 )
     for spelling in leader["spellings"]:
-        # Who sells the maker's parts today is not a spelling of the maker.
-        if not own or not successor(spelling, part.manufacturer_name):
+        # Who sells the maker's parts today is not a spelling of the maker, nor the other way round.
+        if same_maker(spelling, maker) or not (successor(spelling, maker) or successor(maker, spelling)):
             parts.record_spelling(conn, part.id, spelling, LEARNED if actor == SYSTEM else "person")
     write_audit(conn, actor, "part.settle", part.id, {"manufacturer_id": target, "by": "distributors" if actor == SYSTEM else "person"}, subject_kind="part")
     return "settled"
@@ -172,7 +180,7 @@ def settle_part(conn, part_id: str, actor: str = SYSTEM) -> str:
     clusters = _clusters(_evidence(conn, part_id, part.match_key), canon)
     if not clusters:
         searched = conn.execute("SELECT 1 FROM supply_discovery_runs WHERE part_id = %s LIMIT 1", (part_id,)).fetchone()
-        if searched and part.manufacturer_name != parts.UNKNOWN_NAME:
+        if searched and _written(part.manufacturer_name):
             conn.execute("UPDATE supply_manufacturers SET provisional = FALSE WHERE id = %s", (part.manufacturer_id,))
             return "confirmed"
         return "unchanged"
@@ -227,7 +235,8 @@ def needs_choice(conn, part_ids: set[str] | None = None) -> list[dict[str, Any]]
             continue
         if part["provisional"]:
             record = parts.PartRecord(part["id"], part["manufacturer_id"], part["maker"], part["mpn"], part["match_key"], True)
-            if part["ask_maker"] or _settled_by(conn, record, clusters, canon) is None:
+            leader = None if part["ask_maker"] else _settled_by(conn, record, clusters, canon)
+            if leader is None or (not _written(part["maker"]) and _held(conn, record, leader)):
                 found.append({"part_id": part["id"], "mpn": part["mpn"], "manufacturer": part["maker"], "kind": "maker", "options": [_option(c) for c in clusters]})
         elif _worth_asking(clusters, part["maker"]):
             found.append({"part_id": part["id"], "mpn": part["mpn"], "manufacturer": part["maker"], "kind": "unlisted", "options": [_option(c) for c in clusters]})

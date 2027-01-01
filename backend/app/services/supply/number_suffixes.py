@@ -103,7 +103,7 @@ def remove(conn, key: str, actor: str) -> bool:
 # dashes), and where the ending says so only after some numbers, a pattern over the base number. Automotive and other grades are left out on purpose, as is every letter that names a package or a tolerance.
 _MAKER_ENDINGS: tuple[tuple[tuple[str, ...], str] | tuple[tuple[str, ...], str, str], ...] = (
     (("Analog Devices",), r"Z?(R2|R5|R7|RL7?|REEL7?)?"),
-    (("Linear Technology",), r"#TR"),
+    (("Linear Technology", "Analog Devices"), r"#TR|#TRM(PBF)?"),
     (("Maxim Integrated", "Dallas Semiconductor"), r"\+(T|TR|T&R)?|/T&R"),
     (("Mini-Circuits",), r"\+"),
     (("onsemi", "Fairchild Semiconductor"), r"(T[1-5]|R2|RL|TX)?G|T[1-5]|R2"),
@@ -126,14 +126,18 @@ _MAKER_ENDINGS: tuple[tuple[tuple[str, ...], str] | tuple[tuple[str, ...], str, 
     (("Panasonic",), r"V"),
     (("TE Connectivity",), r"TDF?"),
     (("Amphenol", "FCI"), r"LF"),
-    (("Altera",), r"N"),
+    (("Altera", "Intel"), r"N", r"EP.*"),
     (("Samtec",), r"[FT]R"),
     # The reel as one letter, at the makers that write it so: elsewhere it is a package ("2N7002T"), a pinout ("BF998R") or a colour.
-    (("Texas Instruments", "National Semiconductor", "Microchip Technology", "Atmel"), r"[RT]", r".*[A-Z]"),
+    # T after a grade is a TO-220 at some of them (LM317AT, MIC29302AT), so it needs a surface-mount package code before it.
+    (("Texas Instruments", "National Semiconductor"), r"R", r".*[A-Z]"),
+    (("Texas Instruments",), r"T", r".*([IQ]D|D[A-Z]{2}|DW|P[A-Z]{2}|PW|[RYZ][A-Z]{2}|KTT|SIL)|CD\d.*M"),
+    (("Microchip Technology", "Atmel"), r"[RT]", r"AT.*[A-Z]"),
     (("Everspin",), r"[RT]"),
     (("Cypress Semiconductor", "Infineon Technologies"), r"T", r"(CY|S2).*[A-Z]"),
-    (("Maxim Integrated", "Abracon", "AVX", "Connor-Winfield"), r"T", r".*[A-Z+]"),
-    (("Silicon Labs", "Panasonic", "TDK"), r"R", r".*[A-Z]"),
+    (("Maxim Integrated", "Abracon", "AVX", "Connor-Winfield"), r"T", r".*([A-Z]{2}|\d[A-Z]|\+)"),
+    (("Silicon Labs",), r"R", r".*([A-Z]|QF[NP]\d+)"),
+    (("Panasonic", "TDK"), r"R", r".*[A-Z]"),
     (("Wurth Elektronik",), r"R"),
 )
 # In ``DEFAULTS`` for any maker, but taken only where the list above says so, unless a person added them.

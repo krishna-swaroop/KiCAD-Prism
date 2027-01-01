@@ -93,6 +93,14 @@ def _by_maker(part: parts.PartRecord, match: PartMatch, resolution: parts.Resolu
     return NEAR, OTHER_MAKER
 
 
+def refused(conn, part: parts.PartRecord, match: PartMatch, reason: str, known: frozenset[str]) -> bool:
+    """Whether a match ``classify`` found gives way to another part or to what a person took back (``claims``)."""
+
+    if reason in claims.INDIRECT:
+        return not claims.may_count(conn, part, match.mpn, match.manufacturer)
+    return reason == SAME_MAKER and alias_key(match.manufacturer) not in known and claims.taken_back(conn, part, match.manufacturer)
+
+
 class DiscoveryService:
     def __init__(
         self,
@@ -144,7 +152,7 @@ class DiscoveryService:
             for match in matches:
                 resolution = parts.resolve_manufacturer(conn, match.manufacturer, provider=match.provider)
                 state, reason = classify(part, match, resolution, known, numbers, spellings, endings)
-                if reason in claims.INDIRECT and not claims.may_count(conn, part, match.mpn, match.manufacturer):
+                if state == EXACT and refused(conn, part, match, reason, known):
                     state, reason = NEAR, LONGER if match_key(match.mpn) != part.match_key else OTHER_MAKER
                 state = self._upsert(conn, connector_id, part.id, match, state, reason, self._clock())
                 if state == EXACT and reason == SAME_MAKER:
@@ -194,7 +202,7 @@ class DiscoveryService:
         """Record one listing. Returns the state it ends up in."""
 
         existing = conn.execute(
-            "SELECT id, match_state, part_id FROM supply_listings WHERE connector_id = %s AND sku = %s FOR UPDATE",
+            "SELECT id, match_state, match_reason, part_id FROM supply_listings WHERE connector_id = %s AND sku = %s FOR UPDATE",
             (connector_id, match.sku),
         ).fetchone()
         if existing is None:
@@ -217,13 +225,19 @@ class DiscoveryService:
                 )
             return state
         current = existing["match_state"]
-        keep = current in _STICKY or (current == EXACT and state != EXACT)
+        elsewhere = existing["part_id"] not in (None, part_id)
+        # Rejected for one part, a listing is still free for the part whose own maker and number it names.
+        sticky = current in _STICKY and not (current == REJECTED and elsewhere and state == EXACT and reason not in claims.INDIRECT)
+        keep = sticky or (current == EXACT and state != EXACT)
         # A listing waiting for review stays a candidate for the first part it was
         # found for, so searching for another part does not keep moving it.
-        if current in _WAITING and state in _WAITING and existing["part_id"] not in (None, part_id):
+        if current in _WAITING and state in _WAITING and elsewhere:
             keep = True
-        # What another part counts is not taken by a match that only follows from a takeover or an ending.
-        taken = current == EXACT and state == EXACT and reason in claims.INDIRECT and existing["part_id"] not in (None, part_id)
+        # What another part counts is not taken by a match that only follows from a takeover or an ending, but for a part's own
+        # number under its successor against another's ending.
+        taken = current == EXACT and state == EXACT and elsewhere and (
+            reason == ENDING or (reason == SUCCESSOR and existing["match_reason"] != ENDING)
+        )
         if keep or taken:
             conn.execute(
                 "UPDATE supply_listings SET last_seen_at = %s, raw_mpn = %s, raw_manufacturer = %s WHERE id = %s",

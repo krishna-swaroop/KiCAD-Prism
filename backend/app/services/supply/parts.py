@@ -179,7 +179,10 @@ def add_number(conn, part_id: str, mpn: str, actor: str, source: str = "person")
     if not key or key == part.match_key:
         return False
     added = conn.execute(
-        "INSERT INTO supply_part_numbers (part_id, mpn, match_key, source, created_by) VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING match_key",
+        "INSERT INTO supply_part_numbers (part_id, mpn, match_key, source, created_by) VALUES (%s, %s, %s, %s, %s) "
+        # A person saying what Prism concluded makes the number theirs.
+        "ON CONFLICT (part_id, match_key) DO UPDATE SET source = EXCLUDED.source, created_by = EXCLUDED.created_by "
+        "WHERE supply_part_numbers.source = 'suffix' AND EXCLUDED.source <> 'suffix' RETURNING match_key",
         (part_id, mpn.strip()[:120], key, source, actor),
     ).fetchone()
     if added:
