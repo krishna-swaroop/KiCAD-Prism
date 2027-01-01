@@ -481,12 +481,12 @@ def _connector_tables(h: Mapping[str, Any]) -> list[Table]:
         rows = outputs.end_rows(h, end)
         # The cavities before and after a wire's own row say nothing new, so each is named once.
         printed = [(r["pin"] if r["pin"] != p.get("pin") else "", r.get("signal") or r["net"] or "", r.get("wire") or r["status"],
-                    r.get("awg"), _color(r), f"{r['to']} {r['to_pin']}".strip() if r.get("to") else "",
+                    r.get("awg"), r.get("mm2"), _color(r), f"{r['to']} {r['to_pin']}".strip() if r.get("to") else "",
                     *(r[k] and r[k] + ("*" if k in r["not_checked"] else "") for k in ("contact", "seal")), r["plug"]) for p, r in zip([{}, *rows], rows)]
         fitted = [" ".join(filter(None, (_title_case(a["kind"]), a.get("part")))) for a in end.get("accessories") or []]
         name = names[end["id"]] or _title_case(end["kind"])
         title = "  ".join(filter(None, (end["designator"], name, end.get("part") or "No housing chosen", *fitted)))
-        out.append(_table(title, (("PIN", 13), ("SIGNAL", 36), ("WIRE", 15), ("AWG", 9), ("COLOR", 20), ("TO", 20), ("CONTACT", 26),
+        out.append(_table(title, (("PIN", 13), ("SIGNAL", 36), ("WIRE", 15), ("AWG", 9), ("MM²", 9), ("COLOR", 20), ("TO", 20), ("CONTACT", 26),
                                   ("SEAL", 22), ("PLUG", 22)), printed))
     return out
 
@@ -507,9 +507,9 @@ def _wire_table(h: Mapping[str, Any]) -> Table:
     def end(row: Mapping[str, Any], side: str) -> str:
         return " ".join(filter(None, (row[side], row[f"{side}_connector"])))
 
-    return _table("WIRE LIST", (("WIRE", 13), ("SIGNAL", 42), ("FROM", 42), ("PIN", 17), ("TO", 42), ("PIN", 17), ("AWG", 10), ("COLOR", 24),
+    return _table("WIRE LIST", (("WIRE", 13), ("SIGNAL", 42), ("FROM", 42), ("PIN", 17), ("TO", 42), ("PIN", 17), ("AWG", 10), ("MM²", 10), ("COLOR", 24),
                                 ("GROUP", 18), ("MARKER", 26), ("PART", 36), ("CUT MM", 18), ("SOURCE", 18), ("NOTE", 40)), [
-        (r["wire"], r["signal"], end(r, "from"), r["from_pin"], end(r, "to"), r["to_pin"], r["awg"], _color(r),
+        (r["wire"], r["signal"], end(r, "from"), r["from_pin"], end(r, "to"), r["to_pin"], r["awg"], r["mm2"], _color(r),
          " ".join(filter(None, (r["cable"], r["core"], r["twist"]))), " / ".join(r["markers"]) or r["label"], r["part"],
          number(r["cut_length_mm"]) or "Unknown", r["length_source"] if r["cut_length_mm"] is not None else "", r["note"])
         for r in outputs.wire_rows(h)])

@@ -411,6 +411,12 @@ model SystemHarnessFacts {
   /** The thickest wire it takes, AWG; absent when unset. */
   gaugeMaxAwg?: string;
 
+  /** The smallest conductor it takes, mm²; absent when unset. */
+  areaMinMm2?: float64;
+
+  /** The largest conductor it takes, mm²; absent when unset. */
+  areaMaxMm2?: float64;
+
   /** Its diameter over the insulation or jacket, mm; absent when unset. */
   odMm?: float64;
 
@@ -1348,6 +1354,9 @@ model SystemHarnessDefaults {
   /** The gauge, AWG. */
   awg?: int32;
 
+  /** The conductor's area, mm²; never together with `awg`. */
+  mm2?: float64;
+
   /** The wire part's MPN. */
   part?: string;
 
@@ -1689,8 +1698,11 @@ model SystemWire {
   /** The author's own name for it; absent when unset. */
   label?: string;
 
-  /** Its own gauge, AWG; absent when it follows the harness. */
+  /** Its own gauge, AWG; absent when it follows the harness or is sized in mm². */
   awg?: int32;
+
+  /** Its own conductor's area, mm²; absent when it follows the harness or is sized in AWG. */
+  mm2?: float64;
 
   /** Its own part's MPN; absent when it follows the harness. */
   part?: string;
@@ -1731,8 +1743,11 @@ model SystemWire {
   /** The system net it is part of; null when it is on none. */
   net: string | null;
 
-  /** The gauge it takes, AWG; null when unknown. */
+  /** The gauge it takes, AWG; null when unknown or sized in mm². */
   gauge: int32 | null;
+
+  /** The conductor's area it takes, mm²; null when unknown or sized in AWG. */
+  sizeMm2: float64 | null;
 
   /** The MPN it is cut from; null when not chosen, or for a core. */
   cutFrom: string | null;

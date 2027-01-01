@@ -10,6 +10,7 @@ mod out;
 mod parts;
 mod runs;
 mod section;
+mod size;
 
 pub(crate) use bom::system as system_bom;
 pub use out::{
@@ -30,6 +31,7 @@ use crate::harness::{EndKind, Harness, HarnessEnd, Land, Wire, WireEnd, designat
 use crate::out::Net;
 use crate::patch::Patch;
 use crate::text::{connected, short, spelt};
+use size::Size;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Marks a point that is on no board, so that no net shows it.
@@ -135,18 +137,19 @@ impl<'a> Work<'a> {
     }
 
     /// What a cable's part says of its cores; its shield is no core.
-    fn core_gauge(&self, wire: &Wire) -> Option<i32> {
+    fn core_size(&self, wire: &Wire) -> Option<Size> {
         let id = wire.cable.as_ref().filter(|_| !wire.is_shield())?;
         let cable = self.harness.cables.iter().find(|c| c.id == *id)?;
-        parts::only_gauge(self.cx.catalog.facts(cable.part.as_deref()?))
+        size::only(self.cx.catalog.facts(cable.part.as_deref()?))
     }
 
     /// Its conductor: typed, else what its part is made in, else the harness's.
-    pub fn awg(&self, wire: &Wire) -> Option<i32> {
-        wire.awg
-            .or_else(|| parts::only_gauge(self.cx.catalog.facts(self.cut_from(wire)?)))
-            .or_else(|| self.core_gauge(wire))
-            .or(self.harness.defaults.awg)
+    pub fn size(&self, wire: &Wire) -> Option<Size> {
+        let defaults = &self.harness.defaults;
+        Size::typed(wire.awg, wire.mm2)
+            .or_else(|| size::only(self.cx.catalog.facts(self.cut_from(wire)?)))
+            .or_else(|| self.core_size(wire))
+            .or_else(|| Size::typed(defaults.awg, defaults.mm2))
     }
 
     pub fn cut_from<'b>(&'b self, wire: &'b Wire) -> Option<&'b str> {
@@ -468,6 +471,7 @@ fn wire_out(
         crate::derive::patches::signal(work.cx, patch, end.cavity.as_deref()?)
     };
     let named = |end: &WireEnd| work.pin(end)?.own_name().map(str::to_owned);
+    let size = work.size(wire);
     WireOut {
         designator: designator(&wire.id),
         signal: own(&wire.a)
@@ -479,7 +483,8 @@ fn wire_out(
             .or_else(|| named(&wire.a))
             .or_else(|| named(&wire.b)),
         net: net.map(|n| n.id.clone()),
-        gauge: work.awg(wire),
+        gauge: size.and_then(Size::gauge),
+        size_mm2: size.and_then(Size::mm2),
         cut_from: work.cut_from(wire).map(str::to_owned),
         diameter_mm: work.diameter(wire),
         cut_mm: wire.length_mm.or(routed),

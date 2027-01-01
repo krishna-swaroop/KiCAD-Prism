@@ -17,11 +17,11 @@ from app.services.design_query.index import unescape_net_name
 
 WIRE_COLUMNS = (
     "wire", "signal", "from", "from_connector", "from_pin", "from_pin_name", "to", "to_connector", "to_pin", "to_pin_name",
-    "awg", "color", "stripe", "part", "cable", "core", "twist", "label", "markers", "cut_length_mm", "length_source",
+    "awg", "mm2", "color", "stripe", "part", "cable", "core", "twist", "label", "markers", "cut_length_mm", "length_source",
     "bundles", "note",
 )
 CONNECTOR_COLUMNS = (
-    "connector", "name", "part", "pin", "pin_name", "net", "status", "wire", "signal", "awg", "color", "stripe", "to", "to_pin",
+    "connector", "name", "part", "pin", "pin_name", "net", "status", "wire", "signal", "awg", "mm2", "color", "stripe", "to", "to_pin",
     "contact", "seal", "plug", "not_checked",
 )
 MATING_COLUMNS = ("connector", "label", "part", "mates", "mates_part", "mates_harnesses", "saver", "pins")
@@ -91,7 +91,7 @@ def wire_rows(h: Mapping[str, Any]) -> list[Row]:
             row |= {side: called[end["at"]], f"{side}_connector": names[end["at"]], f"{side}_pin": _pin(end),
                     f"{side}_pin_name": (pins.get((end["at"], end.get("cavity"))) or {}).get("name")}
         rows.append(row | {
-            "awg": w.get("gauge"), "color": w.get("color"), "stripe": w.get("stripe"), "part": w.get("cutFrom"),
+            "awg": w.get("gauge"), "mm2": w.get("sizeMm2"), "color": w.get("color"), "stripe": w.get("stripe"), "part": w.get("cutFrom"),
             "cable": called.get(w.get("cable") or ""), "core": w.get("core"), "twist": called.get(w.get("twist") or ""),
             "label": w.get("label"), "markers": w.get("markers") or [], "cut_length_mm": w.get("cutMm"),
             "length_source": "Estimated" if w.get("lengthBasis") == "bundles" and guessed.intersection(w["route"]) else SOURCES[w.get("lengthBasis")], "bundles": [called[b] for b in w["route"]],
@@ -121,7 +121,7 @@ def end_rows(h: Mapping[str, Any], end: Mapping[str, Any]) -> list[Row]:
             if far is None:
                 here = wire["a"]["at"] == end["id"] and wire["a"].get("cavity") == pin["number"]
                 far = wire["b"] if here else wire["a"]
-            out |= {"wire": wire["designator"], "signal": wire.get("signal"), "awg": wire.get("gauge"),
+            out |= {"wire": wire["designator"], "signal": wire.get("signal"), "awg": wire.get("gauge"), "mm2": wire.get("sizeMm2"),
                     "color": wire.get("color"), "stripe": wire.get("stripe"), "to": called[far["at"]], "to_pin": _pin(far)}
         return out
 
@@ -189,6 +189,9 @@ def system_bom_rows(view: Mapping[str, Any]) -> list[Row]:
 def _cell(value: Any, column: str = "") -> str:
     if isinstance(value, list):
         return (" / " if column == "markers" else " ").join(str(v) for v in value)
+    if column == "mm2" and isinstance(value, (int, float)):
+        # 0.35 and 0.75 mm² are sizes of their own, not 0.4 and 0.8.
+        return f"{value:g}"
     return number(value) if isinstance(value, float) else "" if value is None else str(value)
 
 

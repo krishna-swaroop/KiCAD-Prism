@@ -69,6 +69,12 @@ def _length(line: dict[str, Any]) -> str:
     return " + ".join(filter(None, [known, f"{unknown} unknown" if unknown else ""]))
 
 
+def _size(wire: dict[str, Any]) -> str:
+    if wire.get("sizeMm2") is not None:
+        return f"{wire['sizeMm2']:g} mm²"
+    return "" if wire.get("gauge") is None else f"{wire['gauge']} AWG"
+
+
 def _view(client: Any, args: argparse.Namespace) -> int:
     from .cli import _json, _table
 
@@ -95,9 +101,9 @@ def _view(client: Any, args: argparse.Namespace) -> int:
             [h["id"], h["name"], ", ".join(_carried(k) for k in h["links"]), len(h["wires"]), len(h["proposed"])] for h in view["harnesses"]])
     if args.harness:
         for harness in view["harnesses"]:
-            _table(["WIRE", "FROM", "TO", "SIGNAL", "AWG", "COLOR", "CUT MM"], [
+            _table(["WIRE", "FROM", "TO", "SIGNAL", "SIZE", "COLOR", "CUT MM"], [
                 [w["designator"], _wire_end(harness, w["a"]), _wire_end(harness, w["b"]), w.get("signal") or "",
-                 "" if w.get("gauge") is None else w["gauge"], "/".join(filter(None, [w.get("color"), w.get("stripe")])),
+                 _size(w), "/".join(filter(None, [w.get("color"), w.get("stripe")])),
                  "unknown" if w.get("cutMm") is None else f"{w['cutMm']:g}"] for w in harness["wires"]])
             _table(["PART", "MPN", "WHAT", "QTY", "LENGTH MM", "ON"], [
                 [b["kind"], b.get("mpn") or "", b.get("description") or "", b["quantity"], _length(b), ", ".join(b["items"])]

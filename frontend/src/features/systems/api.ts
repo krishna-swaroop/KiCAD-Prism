@@ -105,7 +105,7 @@ export interface ItemLayout {
 
 export type HarnessList = "ends" | "nodes" | "bundles" | "wires" | "cables";
 export interface Fitting { kind: string; part?: string; lengthMm?: number }
-interface HarnessDefaults { awg?: number; part?: string; odMm?: number; endAllowanceMm?: number; bendRatio?: number }
+interface HarnessDefaults { awg?: number; /** In place of `awg`. */ mm2?: number; part?: string; odMm?: number; endAllowanceMm?: number; bendRatio?: number }
 export type EndKind = "connector" | "patch" | "terminal" | "lead";
 export type NodeKind = "branch" | "splice" | "resistor" | "diode";
 
@@ -141,6 +141,8 @@ export interface Wire {
   b: WireEnd;
   label?: string;
   awg?: number;
+  /** In place of `awg`, never with it. */
+  mm2?: number;
   part?: string;
   odMm?: number;
   color?: string;
@@ -280,6 +282,8 @@ export interface ViewWire extends Wire {
   net: string | null;
   /** The size it takes: its own, its part's or the harness's. */
   gauge: number | null;
+  /** The same where it is in mm², and then `gauge` is null. */
+  sizeMm2: number | null;
   cutFrom: string | null;
   diameterMm: number | null;
   cutMm: number | null;

@@ -8,7 +8,7 @@ import { trunksOf } from "./trunks";
 import { loom, stack } from "./loom";
 import { landing, layoutDraft, planned } from "./layout-edit";
 import { facings, joined, places, startOps, unrouted } from "./layout-model";
-import { deleteOps, groupOps, insertOps, netsDiffer, parsePoint, readNumber, refusal, ungroupOps } from "./model";
+import { deleteOps, groupOps, insertOps, netsDiffer, parsePoint, readNumber, readSize, refusal, sizeText, ungroupOps } from "./model";
 import { pasteRows } from "./table-edits";
 
 const cav = (at: string, cavity: string) => ({ at, cavity });
@@ -72,7 +72,7 @@ it("keeps a splice that joins three wires, and frees the wires of a deleted cabl
 it("adds and changes wires from a pasted block, and says which rows it did not use", () => {
   const h = shown(BASE);
   const result = pasteRows(h, h.wires, "C1-1\tC2-1\t24\tred/white\nC1-2\tC2-2\nC1-3\tC2-3\t26\tblue\nC1-4\tC2-3\nC1-5\tC2-8\nC1-6\tC2-6\tthick", 0, "from");
-  expect(result).toMatchObject({ added: 1, changed: 1, refused: ["Row 4: C2-3 is used twice", "Row 5: C2-8 is reserved", "Row 6: thick is not a gauge"] });
+  expect(result).toMatchObject({ added: 1, changed: 1, refused: ["Row 4: C2-3 is used twice", "Row 5: C2-8 is reserved", "Row 6: thick is not a wire size"] });
   const next = after(result.ops);
   expect(lines(next)).toEqual(["w1 c1-1 c2-1", "w2 c1-2 c2-2", "w3 c1-3 c2-3"]);
   expect(next.wires[0]).toMatchObject({ awg: 24, color: "red", stripe: "white" });
@@ -250,6 +250,15 @@ it("takes a cable's shield with it, and a cable or twist with nothing left to ho
   const pair = preview(BASE, "ops" in twist ? twist.ops : []);
   const one = after(ungroupOps(shown(pair), "twist", ["w1"]), pair);
   expect([one.cables.length, one.wires.map((w) => w.twist)]).toEqual([0, [undefined, undefined]]);
+});
+
+it("reads a wire's size in either unit, and a number alone in the one in use", () => {
+  const read = (text: string, metric?: boolean) => { const size = readSize(text, metric); return size && sizeText(size.awg, size.mm2); };
+  expect(["22", "22 AWG", "0.5", "0,5 mm2", "1 mm²", "22.5 awg", "60", "0 mm2", "-1", "thick", ""].map((t) => read(t)))
+    .toEqual(["22 AWG", "22 AWG", "0.5 mm²", "0.5 mm²", "1 mm²", null, null, null, "-1 AWG", null, null]);
+  expect(["1", "22 AWG"].map((t) => read(t, true))).toEqual(["1 mm²", "22 AWG"]);
+  const next = after(pasteRows(shown(BASE), shown(BASE).wires, "0.5 mm²", 0, "size").ops);
+  expect([next.wires[0].awg, next.wires[0].mm2]).toEqual([undefined, 0.5]);
 });
 
 it("reads a number with its unit or a decimal comma", () => {

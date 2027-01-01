@@ -833,7 +833,8 @@ What a harness's wires and bundles take when they do not say.
 
 | Field | Required | What it is |
 | --- | --- | --- |
-| `awg` |  | Wire gauge. |
+| `awg` |  | Wire gauge. Instead of `mm2`, never with it: to change one for the other, set the other to `null`. |
+| `mm2` |  | Conductor area, mm². Instead of `awg`. |
 | `part` |  | The wire's part number. |
 | `odMm` |  | The wire's outer diameter. |
 | `endAllowanceMm` |  | Length added to a wire at each end. |
@@ -849,7 +850,8 @@ One conductor.
 | `a` | Yes | A [`wireEnd`](#wireend). |
 | `b` | Yes | A [`wireEnd`](#wireend). |
 | `label` |  | Its own name. |
-| `awg` |  | Wire gauge. |
+| `awg` |  | Wire gauge. Instead of `mm2`, never with it: to change one for the other, set the other to `null`. |
+| `mm2` |  | Conductor area, mm². Instead of `awg`. |
 | `part` |  | Part number. |
 | `odMm` |  | Outer diameter. |
 | `color` |  | `black`, `brown`, `red`, `orange`, `yellow`, `green`, `blue`, `violet`, `grey`, `white`, `pink`, `tan`, or other text. |

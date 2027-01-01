@@ -13,9 +13,9 @@ import { NetName } from "../net-name";
 import { AddMenu, Fact, Head, Issues, Item, Row, Section } from "../rail-parts";
 import { cadProblem, shapedIn } from "./cad";
 import { EndParts } from "./end-parts";
-import { ChoiceField, ColourField, Coverings, NumberField, PartField, TextField, useAdded } from "./fields";
+import { ChoiceField, ColourField, Coverings, NumberField, PartField, SizeField, TextField, useAdded } from "./fields";
 import { BundleLengths, Estimate, HarnessPanel, holding, type Wired } from "./harness-panel";
-import { COVERINGS, NODE_NAMES, SIDES, common, designator, endOf, endTitle, items, mm, nodeOf, pinOf, pinText, pinTitle, pointName, setItems, unconnected, ungroupOps } from "./model";
+import { COVERINGS, NODE_NAMES, SIDES, common, designator, endOf, endTitle, items, mm, nodeOf, pinOf, pinText, pinTitle, pointName, setItems, sizeText, unconnected, ungroupOps } from "./model";
 import type { Missing } from "./missing";
 import { NetList } from "./net-list";
 import { PatchPanel } from "./patch-panel";
@@ -96,7 +96,8 @@ function WiresPanel({ view, harness, wires, canEdit, onSelect, onApply, onTrace,
   const set = (patch: object) => onApply([setItems(harness, "wires", ids, patch)]);
   const one = wires.length === 1 ? wires[0] : null;
   const field = <K extends keyof ViewWire>(key: K) => common(wires.map((w) => w[key]));
-  const gauge = common(wires.map((w) => w.gauge ?? undefined));
+  const size = common(wires.map((w) => sizeText(w.gauge, w.sizeMm2)));
+  const ownSize = common(wires.map((w) => sizeText(w.awg, w.mm2)));
   const cut = common(wires.map((w) => w.cutMm ?? undefined));
   const net = common(wires.map((w) => w.signal ?? undefined));
   const start = one && [one.a, one.b].some((e) => endOf(harness, e.at)) ? { at: "", item: `${harness.id}/${one.id}` } : null;
@@ -141,7 +142,7 @@ function WiresPanel({ view, harness, wires, canEdit, onSelect, onApply, onTrace,
       ) : null}
       <Issues findings={view.findings} about={(item) => ids.some((id) => item === `${harness.id}/${id}`)} nets={new Set(wires.map((w) => w.net))} />
       <Section title={one ? "Wire" : "All of them"} action={canEdit ? <AddMenu label="Add to the wire" choices={Object.keys(EXTRA).filter((key) => !has(key) && (key !== "note" || one)).map((key) => ({ key, name: EXTRA[key] }))} onAdd={add} /> : null}>
-        <NumberField label="Gauge" unit="AWG" whole min={-3} max={50} missing="No gauge" value={field("awg").value} mixed={field("awg").mixed || (gauge.mixed && field("awg").value === undefined)} inherited={gauge.value?.toString()} disabled={!canEdit} onSave={(awg) => set({ awg })} />
+        <SizeField missing="No size" awg={field("awg").value} mm2={field("mm2").value} mixed={ownSize.mixed || (size.mixed && ownSize.value === undefined)} inherited={size.value} disabled={!canEdit} onSave={set} />
         <ColourField label="Colour" {...field("color")} disabled={!canEdit} onSave={(color) => set({ color })} />
         {has("stripe") ? <ColourField label="Stripe" {...field("stripe")} disabled={!canEdit} onSave={(stripe) => set({ stripe })} /> : null}
         <PartField label="Part" {...field("part")} inherited={harness.defaults.part} disabled={!canEdit} onSave={(part) => set({ part })} />

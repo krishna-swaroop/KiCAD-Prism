@@ -2813,6 +2813,10 @@
                     "maximum": 2147483647,
                     "description": "The gauge, AWG."
                 },
+                "mm2": {
+                    "type": "number",
+                    "description": "The conductor's area, mm²; never together with `awg`."
+                },
                 "part": {
                     "type": "string",
                     "description": "The wire part's MPN."
@@ -3174,7 +3178,11 @@
                     "type": "integer",
                     "minimum": -2147483648,
                     "maximum": 2147483647,
-                    "description": "Its own gauge, AWG; absent when it follows the harness."
+                    "description": "Its own gauge, AWG; absent when it follows the harness or is sized in mm²."
+                },
+                "mm2": {
+                    "type": "number",
+                    "description": "Its own conductor's area, mm²; absent when it follows the harness or is sized in AWG."
                 },
                 "part": {
                     "type": "string",
@@ -3256,7 +3264,18 @@
                             "type": "null"
                         }
                     ],
-                    "description": "The gauge it takes, AWG; null when unknown."
+                    "description": "The gauge it takes, AWG; null when unknown or sized in mm²."
+                },
+                "sizeMm2": {
+                    "anyOf": [
+                        {
+                            "type": "number"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The conductor's area it takes, mm²; null when unknown or sized in AWG."
                 },
                 "cutFrom": {
                     "anyOf": [
@@ -3324,6 +3343,7 @@
                 "signal",
                 "net",
                 "gauge",
+                "sizeMm2",
                 "cutFrom",
                 "diameterMm",
                 "cutMm",

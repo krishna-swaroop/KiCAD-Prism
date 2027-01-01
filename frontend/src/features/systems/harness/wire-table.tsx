@@ -100,7 +100,7 @@ export function WireTable({ harness, selected, canEdit, onSelect, onApply }: {
     const own = wire ? cellText(wire, column) : column === "from" || column === "to" ? blank[column] : "";
     const text = wire && draft?.row === id && draft.column === column ? draft.text : refused?.text ?? own;
     return (
-      <Input data-cell={`${row}:${column}`} className={cn(CELL, (column === "from" || column === "to" || column === "awg" || column === "lengthMm") && "font-mono", wrong && "border-destructive")}
+      <Input data-cell={`${row}:${column}`} className={cn(CELL, (column === "from" || column === "to" || column === "size" || column === "lengthMm") && "font-mono", wrong && "border-destructive")}
         aria-label={`${wire ? wire.designator : "New wire"} ${COLUMNS.find((c) => c.key === column)!.title}`} aria-invalid={wrong ? true : undefined} title={wrong}
         list={column === "color" || column === "stripe" ? "wire-colours" : undefined}
         placeholder={wire ? inherited(wire, column, harness.defaults) : column === "from" ? "C1-1" : "C2-1"} disabled={!canEdit} value={text}

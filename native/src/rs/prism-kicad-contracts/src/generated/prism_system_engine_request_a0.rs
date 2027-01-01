@@ -2865,6 +2865,14 @@ impl ::std::default::Default for SystemFootprintDatum {
 ///    "role"
 ///  ],
 ///  "properties": {
+///    "areaMaxMm2": {
+///      "description": "The largest conductor it takes, mm²; absent when unset.",
+///      "type": "number"
+///    },
+///    "areaMinMm2": {
+///      "description": "The smallest conductor it takes, mm²; absent when unset.",
+///      "type": "number"
+///    },
 ///    "contactFamily": {
 ///      "description": "The contact family a housing takes or a contact is of; absent when unset.",
 ///      "type": "string"
@@ -2928,6 +2936,20 @@ pub struct SystemHarnessFacts {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub gauge_max_awg: ::std::option::Option<::std::string::String>,
+    ///The smallest conductor it takes, mm²; absent when unset.
+    #[serde(
+        rename = "areaMinMm2",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub area_min_mm2: ::std::option::Option<f64>,
+    ///The largest conductor it takes, mm²; absent when unset.
+    #[serde(
+        rename = "areaMaxMm2",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub area_max_mm2: ::std::option::Option<f64>,
     ///Its diameter over the insulation or jacket, mm; absent when unset.
     #[serde(
         rename = "odMm",

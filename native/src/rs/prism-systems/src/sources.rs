@@ -319,6 +319,11 @@ pub struct HarnessFacts {
     pub gauge_min_awg: Option<String>,
     #[serde(default)]
     pub gauge_max_awg: Option<String>,
+    /// The conductor areas it takes, or is made in.
+    #[serde(default)]
+    pub area_min_mm2: Option<f64>,
+    #[serde(default)]
+    pub area_max_mm2: Option<f64>,
     /// Over the insulation or jacket.
     #[serde(default)]
     pub od_mm: Option<f64>,

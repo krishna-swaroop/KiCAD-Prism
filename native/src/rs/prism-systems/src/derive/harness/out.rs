@@ -1,6 +1,7 @@
 //! A harness as the view shows it: what the document stores, and what follows from it.
 //! A stored field that is absent was not set; what the item then takes is beside it.
 
+use super::size::Size;
 use crate::harness::{Bundle, Cable, Defaults, HarnessEnd, Land, Node, Wire, WireEnd};
 use crate::out::{PartRef, Seat};
 use crate::patch::{Saver, Stretch};
@@ -164,8 +165,10 @@ pub struct WireOut {
     pub signal: Option<String>,
     /// The system net it is part of.
     pub net: Option<String>,
-    /// Its gauge, its own or the harness's.
+    /// Its gauge, its own, its part's or the harness's; null when it is sized in mm².
     pub gauge: Option<i32>,
+    /// The same in mm²; null when it is sized in gauges.
+    pub size_mm2: Option<f64>,
     /// The MPN it is cut from, its own or the harness's.
     pub cut_from: Option<String>,
     pub diameter_mm: Option<f64>,
@@ -175,6 +178,12 @@ pub struct WireOut {
     /// The bundles it runs through, from its `a` end.
     pub route: Vec<String>,
     pub assembly: usize,
+}
+
+impl WireOut {
+    pub(super) fn size(&self) -> Option<Size> {
+        Size::typed(self.gauge, self.size_mm2)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]

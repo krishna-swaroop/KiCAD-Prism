@@ -50,16 +50,17 @@ Then set the details:
 
 - **Housing and contacts.** Prism offers the mating parts the catalog or the device
   lists. You can also search the catalog or enter a part number.
-- **Gauge and wire part.** Set them once under **Wire defaults**. A wire can have its
-  own.
+- **Size and wire part.** Set them once under **Wire defaults**. A wire can have its
+  own. Type a size in either unit, such as `22 AWG` or `0.5 mm²`.
 - **Color.** Select **Table** (<kbd>D</kbd>) to edit wires in rows.
 - **Twist.** Select two or more wires, then **Twist**.
 - **Cable.** Select the wires that are its cores, then **Cable**. A cable can have a
   shield.
 - **Splice, resistor or diode.** Select a wire, open **Insert** and choose one.
 
-Prism checks that every contact, terminal and splice takes its wires, from the gauges in
-the catalog. Parts without them are not checked.
+Prism checks that every contact, terminal and splice takes its wires, from the sizes in
+the catalog. It compares conductor areas, so a wire in mm² is checked against a contact
+rated in AWG too. Parts without sizes are not checked.
 
 To select several wires, hold <kbd>Shift</kbd> or drag a box round them.
 
@@ -127,7 +128,7 @@ Open **Download** and choose what you need:
 | Download | What it is for |
 | --- | --- |
 | **Drawing** (PDF) | the layout, wire list, connector tables and parts on one drawing |
-| **Wire list** (CSV) | cutting wires: both ends, gauge, color and length |
+| **Wire list** (CSV) | cutting wires: both ends, size, color and length |
 | **Connector tables** (CSV) | which wire goes in which cavity |
 | **BOM** (CSV) | ordering parts |
 | **Mating list** (CSV) | which connector plugs into which when the system is assembled |

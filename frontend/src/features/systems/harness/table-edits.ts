@@ -1,10 +1,10 @@
 /** The wiring table's cells as text: what one shows, what typing one means, and what a pasted block makes. */
 import type { Op, ViewHarness, ViewWire, WireEnd } from "../api";
-import { WIRE_COLOURS, items, mm, readNumber, parsePoint, pinOf, pointKey, pointName, refusal, samePoint, setItems } from "./model";
+import { WIRE_COLOURS, items, mm, readNumber, readSize, sizeText, parsePoint, pinOf, pointKey, pointName, refusal, samePoint, setItems } from "./model";
 
-export type Column = "from" | "to" | "awg" | "color" | "stripe" | "part" | "lengthMm" | "label";
+export type Column = "from" | "to" | "size" | "color" | "stripe" | "part" | "lengthMm" | "label";
 export const COLUMNS: { key: Column; title: string; width: string }[] = [
-  { key: "from", title: "From", width: "w-28" }, { key: "to", title: "To", width: "w-28" }, { key: "awg", title: "AWG", width: "w-14" },
+  { key: "from", title: "From", width: "w-28" }, { key: "to", title: "To", width: "w-28" }, { key: "size", title: "Size", width: "w-20" },
   { key: "color", title: "Colour", width: "w-20" }, { key: "stripe", title: "Stripe", width: "w-20" }, { key: "part", title: "Part", width: "w-36" },
   { key: "lengthMm", title: "Length mm", width: "w-20" }, { key: "label", title: "Label", width: "w-32" },
 ];
@@ -12,13 +12,14 @@ export const COLUMNS: { key: Column; title: string; width: string }[] = [
 export function cellText(wire: ViewWire, column: Column): string {
   if (column === "from") return pointName(wire.a);
   if (column === "to") return pointName(wire.b);
+  if (column === "size") return sizeText(wire.awg, wire.mm2) ?? "";
   return String(wire[column] ?? "");
 }
 
 /** What a wire takes when the cell is empty. */
 export function inherited(wire: ViewWire, column: Column, defaults: ViewHarness["defaults"]): string {
   if (column === "part") return defaults.part ?? "";
-  if (column === "awg") return wire.gauge === null ? "" : String(wire.gauge);
+  if (column === "size") return sizeText(wire.gauge, wire.sizeMm2) ?? "";
   if (column === "lengthMm") return wire.cutMm === null ? "" : mm(wire.cutMm);
   return "";
 }
@@ -38,11 +39,11 @@ export function parseCell(h: ViewHarness, wire: ViewWire | null, column: Column,
     if (why && !(why.fix === "share" && wire.shared) && !(why.fix === "note" && wire.note)) return { error: why.message };
     return { set: { [column === "from" ? "a" : "b"]: point } };
   }
-  if (!value) return { set: { [column]: null } };
-  if (column === "awg") {
-    const awg = readNumber(value, "awg");
-    return awg !== null && Number.isInteger(awg) && awg >= -3 && awg <= 50 ? { set: { awg } } : { error: `${value} is not a gauge` };
+  if (column === "size") {
+    const size = value ? readSize(value, (wire?.sizeMm2 ?? h.defaults.mm2) != null) : { awg: null, mm2: null };
+    return size ? { set: size } : { error: `${value} is not a wire size` };
   }
+  if (!value) return { set: { [column]: null } };
   if (column === "lengthMm") {
     const length = readNumber(value, "mm");
     return length !== null && length >= 0 ? { set: { lengthMm: length } } : { error: `${value} is not a length` };

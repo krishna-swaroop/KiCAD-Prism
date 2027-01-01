@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, HashMap};
 const STEPS: u32 = 200;
 const EPS: f64 = 1e-9;
 const H: f64 = std::f64::consts::FRAC_1_SQRT_2;
-/// Insulation on a wire of known gauge, both sides.
+/// Insulation on a wire of known size, both sides.
 const WALLS_MM: f64 = 0.5;
 /// A wire nobody has said anything about.
 const WIRE_MM: f64 = 1.2;
@@ -23,10 +23,9 @@ const WIRE_MM: f64 = 1.2;
 const JACKET_MM: f64 = 0.8;
 
 fn wire_mm(wire: &WireOut) -> f64 {
-    let bare = |awg| 0.127 * 92f64.powf((36.0 - f64::from(awg)) / 39.0);
     let known = wire.diameter_mm.filter(|d| *d > 0.0);
     known
-        .or_else(|| wire.gauge.map(|awg| bare(awg) + WALLS_MM))
+        .or_else(|| wire.size().map(|size| size.bare_mm() + WALLS_MM))
         .unwrap_or(WIRE_MM)
 }
 

@@ -138,7 +138,7 @@ impl Bom<'_> {
         for wire in wires.iter().filter(|w| w.item.cable.is_none()) {
             let color = [&wire.item.color, &wire.item.stripe];
             let color: Vec<&str> = color.into_iter().flatten().map(String::as_str).collect();
-            let size = wire.gauge.map(|g| format!("{g} AWG"));
+            let size = wire.size().map(|size| size.to_string());
             let words: Vec<String> = size
                 .into_iter()
                 .chain((!color.is_empty()).then(|| color.join("/")))
