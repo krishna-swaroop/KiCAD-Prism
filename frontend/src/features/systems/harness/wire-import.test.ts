@@ -27,7 +27,7 @@ const H = shown(BASE);
 const plan = (text: string, h = H) => {
   const table = parseTable(text);
   const header = findHeader(table);
-  return readRows(h, table.slice(header + 1), guessMapping(table[header] ?? table[0]));
+  return readRows(h, table.slice(header + 1), guessMapping(table[header] ?? table[0], table.slice(header + 1)));
 };
 const said = (rows: Row[]) => rows.map((r) => [r.wire?.id ?? null, r.status, r.why ?? r.set]);
 const wires = (document: SystemDocument) => Object.fromEntries(document.harnesses![0].wires!.map((w) => [w.id, w]));
@@ -93,4 +93,63 @@ it("lets wires take each other's pins, and refuses a pin that stays in use", () 
   // W2 cannot go to a reserved pin, so it keeps the one W1 wanted.
   expect(said(plan("Wire,From,To\nW1,C1-2,C2-1\nW2,C1-8,C2-2"))).toEqual([["w1", "refused", "C1-2 has W2"], ["w2", "refused", "C1-8 is reserved"]]);
   expect(said(plan("From,To,Note\nC1-8,C2-8,Spare\nC1-4,C2-4,\nC1-4,C2-5,"))).toMatchObject([[null, "new", {}], [null, "new", {}], [null, "refused", "C1-4 has another row's wire"]]);
+});
+
+/** `BASE` with more wires, shown with the sizes, parts and lengths they have. */
+const withWires = (...more: Record<string, unknown>[]) => {
+  const document = preview(BASE, [{ op: "add-harness-items", harness: "h1", list: "wires", items: more } as Op]);
+  const view = shown(document);
+  return { document, view: { ...view, wires: view.wires.map((w) => ({ ...w, gauge: w.awg ?? null, sizeMm2: w.mm2 ?? null, cutFrom: w.part ?? null, cutMm: w.lengthMm ?? null })) } };
+};
+
+it("tells wires of one name apart by their pins", () => {
+  const { view } = withWires({ a: cav("c1", "4"), b: cav("c2", "4"), label: "GND" }, { a: cav("c1", "5"), b: cav("c2", "5"), label: "GND" });
+  expect(said(plan("Wire,From,To,Colour\nGND,C1-5,C2-5,black\nGND,C1-4,C2-4,black\nGND,C1-6,C2-6,black", view))).toEqual([
+    ["w5", "changed", { color: "black" }], ["w4", "changed", { color: "black" }],
+    [null, "new", { a: cav("c1", "6"), b: cav("c2", "6"), color: "black", label: "GND" }]]);
+  // A name alone does not say which of the two.
+  expect(said(plan("Wire,Colour\nGND,black", view))).toEqual([[null, "refused", "No GND here"]]);
+  // One name, but neither end: another wire that happens to be called the same.
+  expect(said(plan("Wire,From,To\nHeater,C1-6,C2-6", view))).toMatchObject([[null, "new", { label: "Heater" }]]);
+});
+
+it("gives parallel wires each the row most like it", () => {
+  const land = (at: string) => ({ at, land: "backshell" });
+  const { view } = withWires({ a: land("c1"), b: land("c2"), color: "green", awg: 20 }, { a: land("c1"), b: land("c2"), color: "black", awg: 24 });
+  expect(said(plan("From,To,AWG,Colour\nC1-Backshell,C2-Backshell,24,black\nC1-Backshell,C2-Backshell,20,green", view))).toEqual([["w5", "same", {}], ["w4", "same", {}]]);
+});
+
+it("turns a row written from the other end, with its markers", () => {
+  const rows = plan("Wire,From,To,Markers\nW1,C2-1,C1-1,B1 / A1\nW2,C2-4,C1-2,");
+  expect(said(rows)).toEqual([["w1", "same", {}], ["w2", "changed", { b: cav("c2", "4") }]]);
+  expect(rows[1].cells).toMatchObject({ from: { text: "C1-2" }, to: { text: "C2-4", was: "C2-2" } });
+});
+
+it("keeps what it has no word for, and does not touch a stripe it is not told of", () => {
+  const { view } = withWires({ a: cav("c1", "4"), b: cav("c2", "4"), color: "turquoise" });
+  const rows = plan("Wire,Colour,Stripe\nW4,turquoise,\nW1,blue,\nW2,,white", view);
+  expect(said(rows)).toEqual([["w4", "same", {}], ["w1", "changed", { color: "blue" }], ["w2", "changed", { stripe: "white" }]]);
+  expect(rows[1].cells.color).toEqual({ text: "blue/white", was: "red/white", changed: true });
+  expect(said(plan("From,To,Stripe\nC1-5,C2-5,white"))).toEqual([[null, "refused", "A stripe needs a colour"]]);
+});
+
+it("reads a size without a unit by its numbers, and a pin without its connector as the wire's own", () => {
+  expect(guessMapping(["From", "To", "Size"], [["C1-1", "C2-1", "0.5"], ["C1-2", "C2-2", "1"]])).toEqual(["from", "to", "mm2"]);
+  expect(guessMapping(["From", "To", "Size"], [["C1-1", "C2-1", "22"]])).toEqual(["from", "to", "awg"]);
+  // What is crimped on is no pin.
+  expect(guessMapping(["From", "From Terminal", "To", "To Contact"])).toEqual(["from", null, "to", null]);
+  expect(said(plan("Wire,From Pin,To\nW1,4,\n,4,C2-4"))).toEqual([["w1", "changed", { a: cav("c1", "4") }], [null, "refused", "Which connector has pin 4"]]);
+});
+
+it("refuses what the engine would, and not the rows beside it", () => {
+  const long = "x".repeat(121);
+  expect(said(plan(`From,To,Label,Length\nC1-4,C2-4,${long},\nC1-5,C2-5,,2000000\nC1-6,C2-6,ok,`))).toEqual([
+    [null, "refused", "Label is over 120 characters"], [null, "refused", "2000000 is too long"], [null, "new", { a: cav("c1", "6"), b: cav("c2", "6"), label: "ok" }]]);
+});
+
+it("reads a few thousand wires at once", () => {
+  const rows = Array.from({ length: 5000 }, () => "W1,C1-1,C2-1");
+  const began = performance.now();
+  expect(plan(`Wire,From,To\n${rows.join("\n")}`).filter((r) => r.status === "refused")).toHaveLength(4999);
+  expect(performance.now() - began).toBeLessThan(2000);
 });

@@ -38,7 +38,7 @@ export function PartsTable({ lines, reading = false, names, short, selected = []
   return (
     <div className="min-h-0 flex-1 overflow-auto">
       <table className="w-full text-xs" aria-label="Parts">
-        <thead className="sticky top-0 z-10 bg-card text-left text-muted-foreground">
+        <thead className="sticky top-0 z-sticky bg-card text-left text-muted-foreground">
           <tr className="h-10 border-b [&>th]:px-4 [&>th]:font-medium">
             <th className="w-72">
               <span className="flex items-center gap-2">

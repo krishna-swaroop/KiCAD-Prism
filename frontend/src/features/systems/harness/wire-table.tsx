@@ -137,7 +137,7 @@ export function WireTable({ harness, selected, canEdit, onSelect, onApply }: {
   return (
     <div ref={viewportRef} onScroll={onScroll} className="h-full overflow-auto">
       <table ref={table} className="w-full min-w-max border-collapse text-xs" aria-label="Wires">
-        <thead className="sticky top-0 z-10 bg-card text-left text-muted-foreground">
+        <thead className="sticky top-0 z-sticky bg-card text-left text-muted-foreground">
           <tr className="border-b [&>th]:px-1.5 [&>th]:py-1 [&>th]:font-medium">
             <th className="w-8"><Checkbox aria-label="Select all wires" checked={all} onCheckedChange={() => onSelect(all ? [] : wires.map((w) => w.id))} /></th>
             <th className="w-20">Wire</th>

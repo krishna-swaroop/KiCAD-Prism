@@ -69,7 +69,7 @@ export function Head({ type, name, of, mark, note, action, onDelete, deleteLabel
   // What it is part of keeps its name; the note after it gives way first.
   const within = note ? "max-w-[65%] shrink-0" : "min-w-0";
   return (
-    <header className="sticky top-0 z-10 flex items-center gap-3 border-b bg-card px-4 py-3">
+    <header className="sticky top-0 z-sticky flex items-center gap-3 border-b bg-card px-4 py-3">
       <span aria-hidden className={cn("flex size-9 shrink-0 items-center justify-center rounded-md", TINT[tint])}>{mark ?? <Icon className="size-[18px]" />}</span>
       <div className="min-w-0 flex-1">
         {typeof name === "string" ? <h2 className="truncate text-sm font-semibold leading-5" title={name}>{name}</h2> : name}

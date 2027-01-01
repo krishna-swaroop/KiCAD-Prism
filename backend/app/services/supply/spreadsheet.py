@@ -10,6 +10,8 @@ from __future__ import annotations
 import io
 import zipfile
 from datetime import date, datetime
+from typing import Any
+
 from app.services.supply.errors import Refused
 
 
@@ -32,14 +34,36 @@ def _text(cell: object) -> str:
     return str(cell)
 
 
+#: What is read of one sheet, and of all of them together. A file of a few kilobytes can name a cell a million rows down, or
+#: one long text in every cell.
+_MOST_ROWS, _MOST_COLUMNS, _MOST_TEXT = 20_000, 256, 8_000_000
+
+
+def _rows(sheet: Any, left: list[int]) -> list[list[str]] | None:
+    """The sheet's rows as text, taking their length from ``left``; None when there are too many."""
+    out, width = [], 0
+    columns = min(sheet.max_column or _MOST_COLUMNS, _MOST_COLUMNS)
+    for number, cells in enumerate(sheet.iter_rows(values_only=True, max_row=_MOST_ROWS + 1, max_col=columns), 1):
+        if number > _MOST_ROWS:
+            return None
+        row = [_text(cell) for cell in cells]
+        left[0] -= sum(map(len, row)) + len(row)
+        if left[0] < 0:
+            raise SpreadsheetError("The spreadsheet holds too much text.")
+        if used := max((at for at, cell in enumerate(row, 1) if cell.strip()), default=0):
+            out.append(row)
+            width = max(width, used)
+    return [row[:width] for row in out]
+
+
 def first_sheet_rows(data: bytes, *, max_bytes: int, max_unpacked: int) -> list[list[str]]:
     """Every non-blank row of the first sheet, each cell as text."""
     return sheet_rows(data, max_bytes=max_bytes, max_unpacked=max_unpacked, sheets=1)[0][1]
 
 
 def sheet_rows(data: bytes, *, max_bytes: int, max_unpacked: int, sheets: int) -> list[tuple[str, list[list[str]]]]:
-    """The first ``sheets`` sheets by name, each with its non-blank rows, every cell as text."""
-
+    """The first ``sheets`` sheets by name, each with its non-blank rows, every cell as text. One with too many rows is left
+    out, unless they all have."""
     from openpyxl import load_workbook
 
     if len(data) > max_bytes:
@@ -50,13 +74,17 @@ def sheet_rows(data: bytes, *, max_bytes: int, max_unpacked: int, sheets: int) -
                 raise SpreadsheetError("The spreadsheet is too large once unpacked.")
         book = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
         try:
-            found = [(sheet.title, [[_text(cell) for cell in row] for row in sheet.iter_rows(values_only=True)]) for sheet in book.worksheets[:sheets]]
-            if not found:
+            left = [_MOST_TEXT]
+            read = [(sheet.title, _rows(sheet, left)) for sheet in book.worksheets[:sheets]]
+            if not read:
                 raise SpreadsheetError("The spreadsheet has no sheet with cells.")
+            found = [(title, rows) for title, rows in read if rows is not None]
+            if not found:
+                raise SpreadsheetError(f"{read[0][0]} has more than {_MOST_ROWS:,} rows.")
         finally:
             book.close()
     except SpreadsheetError:
         raise
     except Exception as exc:  # noqa: BLE001 - a damaged or foreign file is the person's to fix, whatever the library raised
         raise SpreadsheetError("The file is not a readable Excel spreadsheet. Export it as CSV, or save it again as .xlsx.") from exc
-    return [(title, [row for row in rows if any(cell.strip() for cell in row)]) for title, rows in found]
+    return found
