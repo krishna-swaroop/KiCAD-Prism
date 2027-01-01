@@ -31,15 +31,33 @@ deployment.
 A database dump on its own is not a backup of Prism. Restored without the
 component files, every part in the catalog points at a file that is not there.
 
-Everything else under `.kicad-prism` (job outputs, design bundles, library
-exports, validation runs) is rebuilt on demand. It is most of the bytes, and the
-backup tool leaves it out.
+`data/projects/.kicad-prism` also holds work that exists nowhere else:
+
+| Folder | Holds |
+| --- | --- |
+| `components` | The library's symbols, footprints and 3D models. |
+| `comment-attachments` | Files attached to comments. The comments themselves are in PostgreSQL. |
+| `artifacts` | Release Studio's released files and build evidence, beside job outputs that can be rebuilt. |
+| `derived/thumbnails` | Project thumbnails, including the ones people uploaded. |
+| `git` | Repositories that Prism hosts itself. |
+| `sim` | Simulation results and uploaded model files. |
+| `validation` | The report files of past library checks. |
+
+Design bundles, library exports and caches are rebuilt on demand.
 
 ## Back up
 
-`scripts/prism_backup.py` captures everything above as one consistent set. It is
-in the release bundle and in the source checkout, and needs only Python 3 and
-Docker.
+`scripts/prism_backup.py` captures everything above except `artifacts` and
+`validation` as one consistent set. It is in the release bundle and in the source checkout, and needs
+only Python 3 and Docker.
+
+:::caution
+The archive does not contain `data/projects/.kicad-prism/artifacts`, and a
+restore over an existing installation deletes the folder that is there. After a
+restore without it, released Release Studio files can no longer be downloaded
+from Prism. If you use Release Studio, copy that folder beside the archive right
+after `create` finishes, and keep the two together.
+:::
 
 1. Create the archive:
 
@@ -59,8 +77,11 @@ Docker.
 PostgreSQL running, dumps the database and packs the files, then starts the
 application again before it writes the final archive. The pause makes the
 database and the files describe the same moment. It lasts as long as packing
-project storage takes: seconds on a small installation, about 2 minutes per GB
-of `data/projects` on Windows with Docker Desktop. Schedule it.
+project storage takes: seconds on a small installation, and between half a minute
+and two minutes per GB on Windows with Docker Desktop. Antivirus scanning slows
+it, because every file is read. The archive leaves out design bundles, library
+exports and library check results, but still contains some caches, so it can be
+larger than your projects.
 
 | Option | Effect |
 | --- | --- |
@@ -77,6 +98,20 @@ backup before anything is written.
 The archive's manifest records the running images, the Prism release and
 commit, the schema versions and a checksum of every file. The manifest holds no
 secrets.
+
+### Back up every night
+
+Prism has no built-in backup schedule. Use cron, or Task Scheduler on Windows, at
+a time when nobody works:
+
+1. Run `create` with `--output` on a disk other than the one Prism runs from.
+2. Run `verify` on the new archive.
+3. Only if that passes, delete the older archives. Keeping the last two is enough
+   for most teams.
+
+A second disk in the same machine survives a failed disk, but not a lost or
+stolen machine. Copy an archive to another machine now and then if that matters
+to you.
 
 :::caution
 The archive contains source repositories, SSH private keys, tokens and the
@@ -106,12 +141,10 @@ Practise a restore on an isolated host before you need one.
    python3 scripts/prism_backup.py restore prism-backup-<timestamp>.tar.gz
    ```
 
-5. Start everything:
+   It starts the application when it is done.
 
-   ```bash
-   docker compose up -d --wait
-   ```
-
+5. If you kept a copy of `artifacts`, copy its contents back into
+   `data/projects/.kicad-prism/artifacts`.
 6. Sign in, open a project, check comments and a comparison, search the
    Library Manager and place a part in KiCad.
 
