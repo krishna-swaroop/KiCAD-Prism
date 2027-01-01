@@ -199,7 +199,7 @@ afterwards. Changing a set later does not change harnesses that already use it.
 A pre-wired connector and a ready-made cable each count as one part to buy. Prism takes their
 wires from a pinout in the catalog, which you enter once per part:
 
-1. Open the part under **Harness parts** in the Library Manager, go to **Pinout** and select **+**. If it
+1. Open the part under **Harness parts** in the Library Manager, go to **Pinout** and select **Add**. If it
    is not there yet, [add it](/KiCAD-Prism/use/library-manager/#add-a-harness-part) as a **Pre-wired connector** or a **Ready-made cable**.
 2. Enter the length.
 3. Add each wire's pin, color and size. A cable's wire also has the pin at its other end. You can
