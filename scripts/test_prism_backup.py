@@ -11,11 +11,13 @@ import argparse
 import contextlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -831,7 +833,8 @@ def make_deployment(tmp: str) -> Path:
 
 
 class CreateTests(unittest.TestCase):
-    def _create(self, root: Path, output: Path, *, failing: set[str] | None = None):
+    def _create(self, root: Path, output: Path, *, failing: set[str] | None = None, quick: bool = False,
+                during_dump=lambda: None):
         failing_verbs = failing or set()
         calls: list[list[str]] = []
         staging_dirs: list[str] = []
@@ -862,12 +865,13 @@ class CreateTests(unittest.TestCase):
         def fake_subprocess_run(command, **kwargs):
             calls.append(command)
             if "pg_dump" in command:
+                during_dump()
                 kwargs["stdout"].write(b"dump")
             elif "--entrypoint" in command:
                 kwargs["stdout"].write(b"caddy-volume")
             return subprocess.CompletedProcess(command, 0, stderr=b"")
 
-        args = argparse.Namespace(root=root, env_file=None, compose_file=None, output=output, hot=False)
+        args = argparse.Namespace(root=root, env_file=None, compose_file=None, output=output, hot=False, quick=quick)
         out = io.StringIO()
         with patch.object(prism_backup, "run", fake_run), patch.object(
             prism_backup.subprocess, "run", fake_subprocess_run
@@ -926,6 +930,164 @@ class CreateTests(unittest.TestCase):
             verify_args = argparse.Namespace(archive=output)
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(prism_backup.verify(verify_args), 0)
+
+
+class QuickBackupTests(unittest.TestCase):
+    STORE = "data/projects/.kicad-prism/"
+    _create = CreateTests._create
+    _restore = RestoreStageTests._restore
+
+    def _write(self, root: Path, relative: str, text: str) -> Path:
+        path = root / self.STORE / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def _stores(self, output: Path) -> dict[str, str]:
+        """The files as an extraction leaves them: the last copy of a name wins."""
+        with tarfile.open(output, "r:gz") as outer, tarfile.open(
+            fileobj=outer.extractfile(prism_backup.QUICK_NAME), mode="r:gz"
+        ) as inner:
+            return {m.name.removeprefix(".kicad-prism/"): inner.extractfile(m).read().decode() for m in inner}
+
+    def test_prism_keeps_running_and_every_store_is_archived(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, output = make_deployment(tmp), Path(tmp) / "quick.tar.gz"
+            kept = ["artifacts/objects/a", "comment-attachments/b", "components/c", "derived/thumbnails/d",
+                    "sim/models/e", "sim/runs/f", "validation/g"]
+            for relative in [*kept, "sim/meshes/x", "refill-cache/x", "git/prj.git/HEAD"]:
+                self._write(root, relative, relative)
+            code, calls, _, _ = self._create(root, output, quick=True)
+
+            self.assertEqual(code, 0)
+            self.assertFalse({"stop", "start", "run"} & {compose_verb(call) for call in calls})
+            self.assertEqual(self._stores(output), {relative: relative for relative in kept})
+            with tarfile.open(output, "r:gz") as handle:
+                self.assertEqual(
+                    set(handle.getnames()),
+                    {"postgres.dump", prism_backup.QUICK_NAME, "config.tar.gz", "env", "manifest.json"})
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(prism_backup.verify(argparse.Namespace(archive=output)), 0)
+
+    def test_files_that_change_before_the_dump_are_archived_as_the_dump_knows_them(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, output = make_deployment(tmp), Path(tmp) / "quick.tar.gz"
+            old = time.time() - 3600
+            for name in ("same", "rewritten", "removed"):
+                os.utime(self._write(root, f"artifacts/{name}", "one"), (old, old))
+
+            def prism_works() -> None:
+                self._write(root, "artifacts/added", "new")
+                self._write(root, "artifacts/rewritten", "two")
+                (root / self.STORE / "artifacts/removed").unlink()
+
+            self._create(root, output, quick=True, during_dump=prism_works)
+            stores = self._stores(output)
+            self.assertEqual({k: v for k, v in stores.items() if k != "artifacts/removed"},
+                             {"artifacts/same": "one", "artifacts/rewritten": "two", "artifacts/added": "new"})
+
+    def test_a_file_that_vanishes_while_it_is_read_is_skipped_and_an_unreadable_one_is_an_error(self) -> None:
+        real_open = Path.open
+        for error, expected in ((FileNotFoundError, None), (PermissionError, PermissionError)):
+            with self.subTest(error=error.__name__), tempfile.TemporaryDirectory() as tmp:
+                root, output = make_deployment(tmp), Path(tmp) / "quick.tar.gz"
+                self._write(root, "artifacts/a", "a")
+                self._write(root, "artifacts/gone", "x")
+
+                def open_(path, *args, error=error, **kwargs):
+                    if path.name == "gone":
+                        if error is FileNotFoundError:
+                            path.unlink()
+                        raise error()
+                    return real_open(path, *args, **kwargs)
+
+                with patch.object(Path, "open", open_):
+                    if expected:
+                        with self.assertRaises(expected):
+                            self._create(root, output, quick=True)
+                        self.assertFalse(output.exists())
+                    else:
+                        self._create(root, output, quick=True)
+                        self.assertEqual(self._stores(output), {"artifacts/a": "a"})
+
+    def test_a_file_that_is_there_but_cannot_be_found_is_an_error(self) -> None:
+        """As Windows reports a path that is too long, and any system a dangling link."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root, output = make_deployment(tmp), Path(tmp) / "quick.tar.gz"
+            self._write(root, "artifacts/a", "a")
+            (root / self.STORE / "artifacts/dangling").symlink_to("nowhere")
+            with self.assertRaises(FileNotFoundError):
+                self._create(root, output, quick=True)
+
+    def test_a_linked_folder_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, output = make_deployment(tmp), Path(tmp) / "quick.tar.gz"
+            self._write(root, "artifacts/a", "a")
+            (root / self.STORE / "artifacts/linked").symlink_to(tmp, target_is_directory=True)
+            with self.assertRaisesRegex(prism_backup.BackupError, "symbolic link"):
+                self._create(root, output, quick=True)
+
+    def test_a_rewrite_within_the_clocks_resolution_is_read_again(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, output = make_deployment(tmp), Path(tmp) / "quick.tar.gz"
+            path = self._write(root, "artifacts/a", "one")
+            stamp = path.stat().st_mtime_ns
+
+            def rewrite() -> None:
+                path.write_text("two", encoding="utf-8")
+                os.utime(path, ns=(stamp, stamp))
+
+            self._create(root, output, quick=True, during_dump=rewrite)
+            self.assertEqual(self._stores(output), {"artifacts/a": "two"})
+
+    def test_a_store_that_a_setting_moved_is_refused_from_any_service(self) -> None:
+        for service, name in (("backend", "COMMENT_ATTACHMENT_ROOT"), ("prism-worker", "PRISM_JOB_ARTIFACT_ROOT")):
+            config = {"services": {service: {"environment": {name: "/app/projects/elsewhere"}}}}
+            with self.subTest(name=name), self.assertRaisesRegex(prism_backup.BackupError, name):
+                prism_backup.refuse_moved_stores(config)
+        defaults: dict = {**prism_backup.STORE_SETTINGS, "COMMENT_ATTACHMENT_ROOT": None}
+        prism_backup.refuse_moved_stores({"services": {"backend": {"environment": defaults}, "postgres": {}}})
+
+    def test_repositories_lists_checkouts_and_hosted_ones(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for path in ("a/.git", "type1/b/.git", "a/sub/.git", "empty", ".kicad-prism/git/prj_1.git", ".kicad-prism/x/.git"):
+                (Path(tmp) / path).mkdir(parents=True)
+            self.assertEqual(prism_backup.repositories(Path(tmp)), [".kicad-prism/git/prj_1.git", "a", "type1/b"])
+
+    def _quick_archive(self, tmp: str) -> tuple[Path, Path]:
+        root, output = make_deployment(tmp), Path(tmp) / "quick.tar.gz"
+        (root / "data/projects/Board/.git").mkdir()
+        self._write(root, "artifacts/lost", "released")
+        self._write(root, "artifacts/repaired", "corrupt")
+        self._create(root, output, quick=True)
+        return root, output
+
+    def test_restore_adds_what_is_missing_and_replaces_nothing(self) -> None:
+        for failing in (set(), {"pg_restore"}):
+            with self.subTest(failing=failing), tempfile.TemporaryDirectory() as tmp:
+                root, archive = self._quick_archive(tmp)
+                lost = root / self.STORE / "artifacts/lost"
+                lost.unlink()
+                repaired = self._write(root, "artifacts/repaired", "good")
+                later = self._write(root, "comment-attachments/later", "later")
+                code, _, pg_calls, output = self._restore(root, archive, failing=failing)
+
+                self.assertEqual((code, len(pg_calls)), (1 if failing else 0, 1))
+                self.assertIn("1 file(s) differ in size", output)
+                self.assertIn(".kicad-prism/artifacts/repaired", output)
+                self.assertEqual([p.read_text(encoding="utf-8") for p in (lost, repaired, later)],
+                                 ["released", "good", "later"])
+                self.assertTrue((root / "data/projects/Board/Board.kicad_pcb").is_file())
+                self.assertEqual((root / "data/ssh/id_ed25519").read_text(encoding="utf-8"), "key")
+                self.assertEqual(sorted(p.name for p in (root / "data").iterdir()), ["projects", "secrets", "ssh"])
+
+    def test_restore_refuses_an_empty_installation_before_it_touches_anything(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, archive = self._quick_archive(tmp)
+            shutil.rmtree(root / "data/projects")
+            self._write(root, "artifacts/staging/made-by-the-first-start", "x")
+            with self.assertRaisesRegex(prism_backup.BackupError, "Restore a full backup first"):
+                self._restore(root, archive, failing=set())
 
 
 class VerifyTests(unittest.TestCase):

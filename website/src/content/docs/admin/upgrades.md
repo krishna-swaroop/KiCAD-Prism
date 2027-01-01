@@ -26,12 +26,12 @@ accepts requests. There is no separate migration command.
 
 ## How long Prism is unavailable
 
-Building or downloading the new images does not interrupt anyone. Prism is
-unavailable twice:
+Building or downloading the new images does not interrupt anyone, and neither does
+a quick backup. Prism is unavailable while you:
 
 | Step | How long |
 | --- | --- |
-| Back up | As long as packing `data/projects` takes: seconds on a small installation, 20 minutes or more once it holds tens of GB. |
+| Take a full backup, if you need one | As long as packing `data/projects` takes: seconds on a small installation, 20 minutes or more once it holds tens of GB. |
 | Start the new release | Usually well under a minute, longer when the release has large schema changes to apply. |
 
 Prism shows no notice while it is stopped; the browser gets an error page. Tell
@@ -75,12 +75,26 @@ The backend and both workers share one image.
 
 ### 2. Back up
 
+Take a **quick** backup if all of these are true:
+
+- you have a verified full backup from the last day, made without `--hot`, for
+  example from a
+  [nightly backup](/KiCAD-Prism/admin/operations/#back-up-every-night);
+- you have read the release notes ([step 4](#4-read-the-release-notes)) and they
+  do not say that the release rewrites stored files. For a commit between
+  releases, which has no notes, take a full backup unless you have checked its
+  changes yourself.
+
+It saves the database and the files only Prism has, such as comment attachments,
+released files and the library, while Prism keeps running. Otherwise take a full
+backup, which pauses Prism.
+
 Use the backup tool from the new release, both here and if you have to restore.
 Older ones have faults that newer ones fix. For a bundle, point it at the active
 installation:
 
 ```bash
-python3 /path/to/staged-bundle/scripts/prism_backup.py --root /path/to/active-prism create
+python3 /path/to/staged-bundle/scripts/prism_backup.py --root /path/to/active-prism create --quick
 ```
 
 For a source checkout, take the new tool out of Git without checking the new
@@ -96,15 +110,20 @@ git show <new tag or commit>:scripts/prism_backup.py > /path/to/backup-disk/pris
 ```
 
 ```bash
-python3 /path/to/backup-disk/prism_backup.py --root . create --output /path/to/backup-disk/prism-backup-before-upgrade.tar.gz
+python3 /path/to/backup-disk/prism_backup.py --root . create --quick --output /path/to/backup-disk/prism-backup-before-upgrade.tar.gz
 ```
 
-The tool pauses the application while it copies and starts it again on the
-version you have. Don't use `--hot` before an upgrade.
+For a full backup, leave out `--quick`. The tool then pauses the application while
+it copies and starts it again on the version you have. Don't use `--hot` before an
+upgrade.
 [Back up](/KiCAD-Prism/admin/operations/#back-up) explains what it captures.
 
 On a remote host, run it so that a dropped connection cannot kill it, for
-example inside `tmux`. If it is killed while it copies, Prism stays stopped.
+example inside `tmux`. If a full backup is killed while it copies, Prism stays
+stopped.
+
+Upgrade soon after a quick backup. If you have to restore it, what people entered
+after it is lost.
 
 ### 3. Check the backup
 
@@ -120,15 +139,21 @@ For a source checkout:
 python3 /path/to/backup-disk/prism_backup.py verify /path/to/backup-disk/prism-backup-before-upgrade.tar.gz
 ```
 
-Then test the packed project files inside it, from a Bash shell (Git Bash on
-Windows):
+Then test the packed files inside it, from a Bash shell (Git Bash on Windows). For a
+quick backup:
+
+```bash
+tar -xOf prism-backup-<timestamp>.tar.gz stores.tar.gz | gzip -t
+```
+
+For a full one:
 
 ```bash
 tar -xOf prism-backup-<timestamp>.tar.gz projects.tar.gz | gzip -t
 ```
 
 No output means it is intact. If either check fails, take the backup again and do
-not upgrade until both pass. Prism is running again during the checks. Backups
+not upgrade until both pass. Prism is running during the checks. Backups
 that fail repeatedly point at the host's memory or disk.
 
 ### 4. Read the release notes
@@ -320,6 +345,16 @@ python3 /path/to/backup-disk/prism_backup.py --root . restore /path/to/backup-di
 ```
 
 For a bundle, that is `scripts/prism_backup.py` in the staged bundle.
+
+A quick backup replaces the database and puts back files that are missing. It
+leaves every file that is there, and lists those whose size differs from the
+backup, in case one was damaged.
+
+If the project repositories were damaged, restore the full backup first and then
+the quick one. The full restore takes project storage back to when that backup was
+made. Repositories from a Git host catch up at the next sync, but anything pushed
+since to a repository that Prism hosts itself is gone. Copy
+`data/projects/.kicad-prism/git` somewhere safe before you start.
 
 :::caution
 The tool in v5.4.0-alpha and older deletes Release Studio's released files when it
