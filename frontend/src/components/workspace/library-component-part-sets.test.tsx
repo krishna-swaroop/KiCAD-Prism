@@ -72,6 +72,39 @@ it("keeps a new set through another's change and a save that fails", async () =>
   expect((screen.getByRole("textbox", { name: "Housing" }) as HTMLInputElement).value).toBe("HSG-2");
 });
 
+it("keeps a new set whose save waits behind one that fails, and another begun meanwhile", async () => {
+  const store = stored([PLAIN]);
+  fireEvent.click(await screen.findByRole("button", { name: "Add a part set" }));
+  type("Name", "Mine");
+  fireEvent.click(screen.getByText("Plain"));
+  store.failOnce();
+  type("Housing", "HSG-9");
+  fireEvent.click(screen.getByText("Mine"));
+  type("Housing", "HSG-2");
+  await waitFor(() => expect(store.now()[1]).toMatchObject({ name: "Mine", housing: "HSG-2" }));
+  expect(store.now()[0].housing).toBe("HSG");
+
+  fireEvent.click(screen.getByRole("button", { name: "Add a part set" }));
+  type("Name", "First");
+  store.failOnce();
+  type("Housing", "HSG-3");
+  fireEvent.click(screen.getByRole("button", { name: "Add a part set" }));
+  type("Name", "Second");
+  await waitFor(() => expect(screen.getAllByRole("button", { name: /^Delete/ }).map((b) => b.getAttribute("aria-label"))).toEqual(["Delete Plain", "Delete Mine", "Delete Second", "Delete First"]));
+});
+
+it("shows what was saved when reading it again fails", async () => {
+  const store = stored([PLAIN]);
+  fireEvent.click(await screen.findByText("Plain"));
+  vi.mocked(client.listPartSets).mockRejectedValue(new Error("Offline"));
+  type("Housing", "HSG-9");
+  await waitFor(() => expect(store.now()[0].housing).toBe("HSG-9"));
+  await new Promise((done) => setTimeout(done, 40));
+  expect(screen.getByText("HSG-9 · PIN")).toBeTruthy();
+  type("Housing", "HSG-8");
+  await waitFor(() => expect(store.now()[0].housing).toBe("HSG-8"));
+});
+
 it("shows what someone else changed, and builds on it after a refusal", async () => {
   const store = stored([PLAIN]);
   fireEvent.click(await screen.findByText("Plain"));

@@ -40,72 +40,70 @@ type Change = (sets: PartSet[]) => PartSet[];
 /** One set changed. A new default takes over from the one before. */
 const changed = (name: string, patch: Partial<PartSet>): Change => (sets) => sets.map((s) => (s.name === name ? { ...s, ...patch } : patch.default ? { ...s, default: false } : s));
 
+interface Waiting { change: Change; /** Given the sets as they were shown. */ onRefused: (wanted: PartSet[]) => void }
+
 /** The part's sets with the changes still on their way, which are saved one after the other. */
 function usePartSets(componentId: string) {
   const key = useMemo(() => ["catalog", "component", componentId, "part-sets"] as const, [componentId]);
-  const { data } = useServerState<PartSetPage>(key, (signal) => listPartSets(componentId, signal));
-  const [pending, setPending] = useState<PartSet[] | null>(null);
-  const shown = useRef<PartSet[]>([]);
-  const last = useRef<PartSetPage | null>(null);
-  const queue = useRef<{ tail: Promise<void>; waiting: number; round: number }>({ tail: Promise.resolve(), waiting: 0, round: 0 });
-  const sets = pending ?? data?.items;
-  useEffect(() => { shown.current = sets ?? []; });
+  const { data, error } = useServerState<PartSetPage>(key, (signal) => listPartSets(componentId, signal));
+  // What the last save or refusal found, until a read brings it too.
+  const [saved, setSaved] = useState<{ page: PartSetPage; over: PartSetPage | undefined } | null>(null);
+  const [waiting, setWaiting] = useState<readonly Waiting[]>([]);
+  const page = saved && (waiting.length || error || data === saved.over) ? saved.page : data;
+  const now = useRef({ page, waiting, tail: Promise.resolve() });
+  useEffect(() => { now.current.page = page; });
 
-  const save = (change: Change, onRefused?: (after: PartSet[]) => void) => {
-    const q = queue.current;
-    const { round } = q;
-    shown.current = change(shown.current);
-    setPending(shown.current);
-    q.waiting += 1;
-    q.tail = q.tail.then(async () => {
+  const shown = (on: PartSetPage | undefined, changes: readonly Waiting[]) => on && changes.reduce((sets, w) => w.change(sets), on.items);
+  const queue = (next: readonly Waiting[]) => { now.current.waiting = next; setWaiting(next); };
+  const found = (next: PartSetPage) => { now.current.page = next; setSaved({ page: next, over: data }); };
+
+  const save = (change: Change, onRefused: Waiting["onRefused"]) => {
+    const own = { change, onRefused };
+    queue([...now.current.waiting, own]);
+    now.current.tail = now.current.tail.then(async () => {
+      const from = now.current.page!;
+      const wanted = change(from.items);
       try {
-        // What followed a refused change was made on top of it.
-        if (q.round !== round) return;
-        const from = last.current ?? data!;
-        last.current = await savePartSets(componentId, change(from.items), from.updatedAt);
-      } catch (error) {
-        q.round += 1;
-        const wanted = shown.current;
+        // One made on a change that was refused has nothing left to change.
+        if (JSON.stringify(wanted) !== JSON.stringify(from.items)) found(await savePartSets(componentId, wanted, from.updatedAt));
+      } catch (refusal) {
+        const before = shown(now.current.page, now.current.waiting)!;
         // Someone else may have changed them, so the next change starts from what is there now.
-        last.current = await listPartSets(componentId).catch(() => last.current ?? data!);
-        shown.current = last.current.items;
-        setPending(shown.current);
-        onRefused?.(wanted);
-        toast.error(error instanceof Error ? error.message : "Could not save the part sets");
-      } finally {
-        q.waiting -= 1;
-        if (!q.waiting) {
-          await invalidateServerState(key);
-          if (!q.waiting) { last.current = null; setPending(null); }
-        }
+        const there = await listPartSets(componentId).catch(() => null);
+        if (there) found(there);
+        onRefused(before);
+        toast.error(refusal instanceof Error ? refusal.message : "Could not save the part sets");
       }
+      queue(now.current.waiting.filter((w) => w !== own));
+      if (!now.current.waiting.length) void invalidateServerState(key);
     });
   };
-  return { sets, save };
+  return { sets: shown(page, waiting), save };
 }
 
 /** What a harness that mates this connector is usually finished with. System Builder offers the sets there. */
 export function PartSetsPanel({ componentId, canMutate }: { componentId: string; canMutate: boolean }) {
   const { sets, save } = usePartSets(componentId);
   // A new set is kept here until it has a part, since one without any says nothing.
-  const [draft, setDraft] = useState<PartSet | null>(null);
+  const [drafts, setDrafts] = useState<readonly PartSet[]>([]);
   const [open, setOpen] = useState<string | null>(null);
 
   if (!sets || (!canMutate && !sets.length)) return null;
-  const rows = [...sets, ...(draft ? [draft] : [])];
+  const rows = [...sets, ...drafts];
   const change = (set: PartSet, patch: Partial<PartSet>) => {
     const name = patch.name ?? set.name;
     setOpen(name);
-    if (set !== draft) { save(changed(set.name, patch), () => setOpen(set.name)); return; }
-    const next = { ...draft, ...patch };
-    if (!setParts(next).length) { setDraft(next); return; }
-    setDraft(null);
-    save((all) => [...(next.default ? all.map((s) => ({ ...s, default: false })) : all), next], (after) => setDraft(after.find((s) => s.name === name) ?? next));
+    if (!drafts.includes(set)) { save(changed(set.name, patch), () => setOpen(set.name)); return; }
+    const next = { ...set, ...patch };
+    if (!setParts(next).length) { setDrafts(drafts.map((d) => (d === set ? next : d))); return; }
+    setDrafts(drafts.filter((d) => d !== set));
+    // Refused, it is a draft again, with what was done to it since.
+    save((all) => [...(next.default ? all.map((s) => ({ ...s, default: false })) : all), next], (wanted) => setDrafts((all) => [...all, wanted.find((s) => s.name === name) ?? next]));
   };
   return (
     <PanelCard title="Part sets" action={canMutate ? (
-      <Button size="icon-xs" variant="ghost" title="Add a part set" aria-label="Add a part set" disabled={draft !== null}
-        onClick={() => { const set = { name: fresh(sets), default: !sets.length }; setDraft(set); setOpen(set.name); }}><Plus /></Button>
+      <Button size="icon-xs" variant="ghost" title="Add a part set" aria-label="Add a part set" disabled={drafts.length > 0}
+        onClick={() => { const set = { name: fresh(sets), default: !sets.length }; setDrafts([set]); setOpen(set.name); }}><Plus /></Button>
     ) : null}>
       {rows.length ? (
         <ul className="divide-y">
@@ -118,7 +116,7 @@ export function PartSetsPanel({ componentId, canMutate }: { componentId: string;
                 </button>
                 {canMutate ? (
                   <Button size="icon-xs" variant="ghost" title="Delete" aria-label={`Delete ${set.name}`}
-                    onClick={() => { if (set === draft) setDraft(null); else save((all) => all.filter((s) => s.name !== set.name)); }}><Trash2 /></Button>
+                    onClick={() => { if (drafts.includes(set)) setDrafts(drafts.filter((d) => d !== set)); else save((all) => all.filter((s) => s.name !== set.name), () => {}); }}><Trash2 /></Button>
                 ) : null}
               </div>
               {canMutate && open === set.name ? <SetFields set={set} taken={new Set(rows.filter((s) => s !== set).map((s) => s.name.toLowerCase()))} onChange={(patch) => change(set, patch)} /> : null}
