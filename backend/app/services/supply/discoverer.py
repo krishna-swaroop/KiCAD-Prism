@@ -11,7 +11,8 @@ carry are recorded as searched, so they are not searched on every scan.
 
 A distributor can refuse a whole search for one number it does not accept (a typed minus sign, two numbers in one field).
 When it still answers for a sample part, the group is split until the refused numbers stand alone; those parts are
-recorded as not found and the rest keep their answers.
+recorded as not found and the rest keep their answers. One group is split with a limited number of calls; what is left
+waits for the next run.
 """
 
 from __future__ import annotations
@@ -50,23 +51,44 @@ STOPPED_UNSUPPORTED = "unsupported"
 STOPPED_BUDGET = "budget"
 
 
-def _lookup_many(provider: BatchSearch, numbers: list[str], *, answers: bool = False) -> dict[str, list[PartMatch]]:
-    """The answers for ``numbers``. A refused group is halved until the refused numbers stand alone; they are left out.
-    ``answers``: the distributor is known to answer, so a refusal is about the numbers."""
+# The calls one refused group may be split with. Halving 50 numbers reaches a lone one within 12, so every try gets further.
+MAX_SPLIT_CALLS = 24
+
+
+def _lookup_many(provider: BatchSearch, numbers: list[str]) -> tuple[dict[str, list[PartMatch]], set[str]]:
+    """The answers for ``numbers``, and the numbers left unasked. A refused group is halved until the refused numbers stand
+    alone; they have no answer. Raises when it is the distributor that refuses everything, from the start or by the end."""
 
     try:
-        return dict(provider.lookup_mpns(numbers))
+        return dict(provider.lookup_mpns(numbers)), set()
     except RequestRefused:
-        if not answers:
-            # Raises when it is the distributor that refuses everything.
-            connector_check.ask_sample(provider)  # type: ignore[arg-type]
-        if len(numbers) == 1:
-            return {}
+        _still_answers(provider)
+    if len(numbers) == 1:
+        return {}, set()
+    found: dict[str, list[PartMatch]] = {}
     half = len(numbers) // 2
-    found = _lookup_many(provider, numbers[:half], answers=True)
-    for key, matches in _lookup_many(provider, numbers[half:], answers=True).items():
-        found[key] = found.get(key) or matches
-    return found
+    waiting = [numbers[half:], numbers[:half]]
+    for _call in range(MAX_SPLIT_CALLS):
+        if not waiting:
+            break
+        group = waiting.pop()
+        try:
+            for key, matches in provider.lookup_mpns(group).items():
+                found[key] = found.get(key) or matches
+        except RequestRefused:
+            if len(group) > 1:
+                half = len(group) // 2
+                waiting += [group[half:], group[:half]]
+    # It may have stopped answering on the way: then no number is to blame.
+    _still_answers(provider)
+    return found, {number for group in waiting for number in group}
+
+
+def _still_answers(provider: BatchSearch) -> None:
+    """A search for a part every distributor carries, the way the refused numbers were searched: a new token proves nothing
+    about the search. Raises the ``ProviderError`` of a distributor that refuses it."""
+
+    provider.lookup_mpns([connector_check.SAMPLE_MPN])
 
 
 @dataclass(frozen=True, slots=True)
@@ -360,11 +382,12 @@ class Discoverer:
         with self._store.connection() as conn:
             found = [parts.get_part(conn, part_id) for part_id in group]
             extra = {part.id: parts.searched_numbers(conn, part.id) for part in found}
-        asked = list(dict.fromkeys([part.mpn for part in found] + [number for numbers in extra.values() for number in numbers]))
+        # Part by part: a group that is split may leave its end unasked, and a part counts as searched only with all its numbers.
+        asked = list(dict.fromkeys(number for part in found for number in (part.mpn, *extra[part.id])))
         if not isinstance(provider, BatchSearch):
             raise ProviderError("this provider cannot search several numbers in one call")
         try:
-            answers = _lookup_many(provider, asked)
+            answers, unasked = _lookup_many(provider, asked)
         finally:
             # More numbers than one call takes, a new token or a repeat: each call beyond the one paid for is charged.
             calls = calls_made(provider) - before
@@ -374,6 +397,8 @@ class Discoverer:
                 charge(calls - 1)
         results = {}
         for part in found:
+            if unasked.intersection([part.mpn, *extra[part.id]]):
+                continue  # not recorded as searched: the next run asks
             matches = list(answers.get(match_key(part.mpn), []))
             for number in extra[part.id]:
                 matches += [match for match in answers.get(match_key(number), []) if match.sku not in {m.sku for m in matches}]
