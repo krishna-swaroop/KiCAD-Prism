@@ -187,8 +187,8 @@ unknown length.
 
 The two lists for machines are plain tables. Import them with your machine's own software and
 choose which column is which. In the tester list, splices are left out because a tester cannot reach
-them, and a diode conducts from the first pin to the second. In the cut list, a cable is one cut, and
-parts bought with their wires are left out.
+them, and a diode conducts from the first pin to the second. In the cut list, a cable is one cut, with the
+strip lengths its cores share, and parts bought with their wires are left out.
 
 To file the harness under a number of your own, fill in **Part number** in its panel, then
 **Part revision**. Both are in the drawing's title block, on the label sheets and in every CSV

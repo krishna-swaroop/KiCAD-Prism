@@ -52,7 +52,7 @@ const fits = (sheet: Sheet) => sheet.rows.length <= MOST_ROWS;
 /** Those with rows. */
 function usableSheets(sheets: Sheet[]): Sheet[] {
   const found = sheets.flatMap((s) => (s.rows.length < 2 ? [] : fits(s) ? { ...s, rows: squared(s.rows) } : s));
-  if (!found.length) throw new Error("There are no rows in it");
+  if (!found.length) throw new Error(`No wires in ${sheets[0]?.name ?? "it"}`);
   if (!found.some(fits)) throw new Error(`${found[0].name} has ${found[0].rows.length.toLocaleString()} rows; one import takes ${MOST_ROWS.toLocaleString()}`);
   return found;
 }
@@ -87,13 +87,14 @@ export function ImportWiresDialog({ harness, stored, onOpenChange, onApply }: {
   const finish = () => {
     const count = (status: Status) => rows.filter((r) => r.status === status).length;
     onApply(importOps(harness, rows, stored));
-    toast.success([count("new") && `${count("new")} added`, count("changed") && `${count("changed")} changed`].filter(Boolean).join(", "));
+    toast.success([count("new") && `${count("new")} added`, count("changed") && `${count("changed")} changed`, count("refused") && `${count("refused")} left out`].filter(Boolean).join(", "));
     onOpenChange(false);
   };
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent className={cn("flex max-h-[100dvh] flex-col outline-none sm:max-h-[90dvh]", checking ? "sm:max-w-5xl" : "sm:max-w-3xl")} aria-describedby={undefined}
+        onInteractOutside={(event) => { if (source) event.preventDefault(); }}
         onPaste={(event) => {
           const text = event.clipboardData.getData("text/plain");
           if (source || !text.trim()) return;
@@ -108,12 +109,12 @@ export function ImportWiresDialog({ harness, stored, onOpenChange, onApply }: {
             <p className="text-sm font-medium">Drop a file or paste rows</p>
             <FileInput className="max-w-sm overflow-hidden rounded-md text-left" aria-label="Wire list" accept=".csv,.tsv,.txt,.xlsx,.xlsm" placeholder="Excel or CSV" value={null} disabled={busy} onValueChange={choose} />
           </div>
-        ) : checking ? <Changes rows={rows} /> : <Columns source={source} onChange={setSource} />}
+        ) : checking ? <Changes rows={rows} kept={harness.wires.filter((w) => !rows.some((r) => r.wire === w)).length} /> : <Columns source={source} onChange={setSource} />}
         {error ? <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert> : null}
         {source ? (
           <DialogFooter className="flex-row justify-end space-x-2">
             <Button variant="outline" onClick={() => { if (checking) setChecking(false); else setSource(null); }}>Back</Button>
-            {checking ? <Button disabled={!wanted} onClick={finish}>{`Import ${wanted} ${wanted === 1 ? "wire" : "wires"}`}</Button>
+            {checking ? <Button disabled={!wanted} onClick={finish}>{wanted ? `Import ${wanted} ${wanted === 1 ? "wire" : "wires"}` : "Import"}</Button>
               : <Button disabled={!usable(source.mapping)} onClick={() => setChecking(true)}>Next</Button>}
           </DialogFooter>
         ) : null}
@@ -138,7 +139,8 @@ function Columns({ source, onChange }: { source: Source; onChange: (source: Sour
   const body = rows.slice(source.header + 1);
   const columns = (rows[0] ?? []).map((_, at) => ({ at: `${at}`, name: heading(source.header < 0 ? "" : rows[source.header][at], at) }));
   const inches = source.mapping.includes("lengthIn");
-  const pick = (field: Field, at: number) => onChange({ ...source, mapping: source.mapping.map((now, i) => (i === at ? field : now === field ? null : now)) });
+  /** A field that loses its column to another takes that one's. */
+  const pick = (field: Field, at: number) => onChange({ ...source, mapping: source.mapping.map((now, i) => (i === at ? field : now === field ? (at < 0 ? null : source.mapping[at]) : now)) });
   const unit = (to: Field) => onChange({ ...source, mapping: source.mapping.map((now) => (now === "lengthMm" || now === "lengthIn" ? to : now)) });
   return (
     <>
@@ -161,7 +163,7 @@ function Columns({ source, onChange }: { source: Source; onChange: (source: Sour
       <div className="min-h-0 flex-1 overflow-y-auto rounded-md border">
         <table className="w-full table-fixed text-xs" aria-label="Columns">
           <thead className="sticky top-0 z-sticky bg-card text-left text-muted-foreground">
-            <tr className="border-b [&>th]:h-8 [&>th]:px-3 [&>th]:font-medium"><th className="w-28 sm:w-36">Field</th><th className="w-44 sm:w-64">Column</th><th className="max-sm:hidden">First rows</th></tr>
+            <tr className="border-b [&>th]:h-8 [&>th]:px-3 [&>th]:font-medium"><th className="w-28 sm:w-36">Field</th><th className="w-44 sm:w-64">Column</th><th className="max-sm:hidden">Values</th></tr>
           </thead>
           <tbody>
             {READ.map((what) => {
@@ -207,7 +209,7 @@ function Value({ cell, text }: { cell: Shown; text: string }) {
   return <span className="inline-flex items-center gap-1.5 align-middle"><WireSwatch wire={{ color, stripe }} />{capital(text)}</span>;
 }
 
-function Changes({ rows }: { rows: Row[] }) {
+function Changes({ rows, kept }: { rows: Row[]; /** Wires the list does not have, which stay. */ kept: number }) {
   const [only, setOnly] = useState<Status | null>(null);
   const counts = new Map(STATUSES.map(({ status }) => [status, rows.filter((r) => r.status === status).length]));
   // What needs a look comes first.
@@ -227,8 +229,10 @@ function Changes({ rows }: { rows: Row[] }) {
             </Button>
           ) : null;
         })}
+        {kept ? <span className="ml-auto self-center text-xs text-muted-foreground">{`${kept} other ${kept === 1 ? "wire" : "wires"} kept`}</span> : null}
       </div>
-      <div ref={viewportRef} onScroll={onScroll} className="min-h-0 flex-1 overflow-auto rounded-md border">
+      {/* As tall for every filter, so that they stay where they are. */}
+      <div ref={viewportRef} onScroll={onScroll} className="min-h-0 overflow-auto rounded-md border" style={{ height: (rows.length + 1) * ROW + 2 }}>
         <table className="w-full min-w-max text-xs" aria-label="Changes">
           <thead className="sticky top-0 z-sticky bg-card text-left text-muted-foreground">
             <tr className="border-b [&>th]:h-8 [&>th]:px-3 [&>th]:font-medium"><th>Wire</th><th>Change</th>{columns.map(([cell, name]) => <th key={cell}>{name}</th>)}</tr>
