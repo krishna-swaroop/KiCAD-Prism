@@ -1379,10 +1379,11 @@ fn a_wire_goes_through_the_backshell_another_harness_brings() {
     assert_eq!(beside.wires[0].cut_mm, Some(62.0));
 
     // The other brings a housing and no backshell: this one's is used, and bought once.
-    let doc = sharing(
+    let mut doc = sharing(
         &json!({ "part": "HSG" }),
         &json!({ "accessories": [{ "kind": "backshell", "part": "SHELL" }, { "kind": "boot", "part": "SLEEVE" }] }),
     );
+    doc["harnesses"][0]["bundles"] = doc["harnesses"][1]["bundles"].clone();
     let found = view(&doc);
     let bought = |h: usize| -> Vec<&str> {
         let lines = found.harnesses[h].bom.iter();
@@ -1392,7 +1393,32 @@ fn a_wire_goes_through_the_backshell_another_harness_brings() {
             .collect()
     };
     assert_eq!(found.harnesses[1].wires[0].cut_mm, Some(62.0));
+    assert_eq!(found.harnesses[0].wires[0].cut_mm, Some(62.0));
     assert_eq!((bought(0), bought(1)), (vec!["housing"], vec!["backshell"]));
+
+    // A third that lists it too goes through the same one.
+    let mut three = doc.clone();
+    let mut last = three["harnesses"][1].clone();
+    (last["id"], last["name"]) = (json!("h4"), json!("Third"));
+    let wire = &mut last["wires"][0];
+    (wire["a"]["cavity"], wire["b"]["cavity"]) = (json!("3"), json!("3"));
+    three["harnesses"]
+        .as_array_mut()
+        .expect("a list")
+        .push(last);
+    three["harnessNumbers"]["h4"] = json!({ "b": 1, "c": 2, "w": 9 });
+    let found = view(&three);
+    let shells = found.harnesses.iter().map(|h| {
+        let lines = h.bom.iter().filter(|l| l.kind == "backshell");
+        lines.count()
+    });
+    assert_eq!(shells.collect::<Vec<_>>(), [0, 1, 0]);
+    assert!(
+        found
+            .harnesses
+            .iter()
+            .all(|h| h.wires[0].cut_mm == Some(62.0))
+    );
 }
 
 #[test]

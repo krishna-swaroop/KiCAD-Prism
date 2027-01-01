@@ -92,6 +92,30 @@ it("says when the free link joins other pins", () => {
   expect(copyOps({ ...whole, harnesses: [...whole.harnesses!, twin] }, SEEN, twin, "W", new Map([["c1", "c/J1"], ["c2", "b/J1"]]))).toEqual({ error: "L4 joins other pins of these connectors" });
 });
 
+it("follows a splice, and compares each link with the wires on its own pins", () => {
+  const pair = (occ: string, ids: [string, string]) => ids.map((id, i) => ({ op: "add-subport", id, occ, conn: "J1", name: id, pins: i ? ["3", "4"] : ["1", "2"] }));
+  const links = (ids: [string, string], a: string, sps: [string, string], b: string, maps?: Record<string, string>[]) => ids.map((id, i) => ({ op: "connect", id, kind: "link", a: end(a, sps[i]), b: end(b), ...(maps ? { mapping: { kind: "pin-map", pinMap: maps[i] } } : {}) }));
+  const taken = (wires: object[], nodes: object[], maps: Record<string, string>[]) => {
+    const from = preview({ occurrences: BASE.occurrences } as SystemDocument, [...pair("a", ["sa", "sb"]), ...links(["l1", "l2"], "a", ["sa", "sb"], "b")] as Op[]);
+    const twin = { id: "h1", name: "Two", links: [{ link: "l1" }, { link: "l2" }], nodes, wires, ends: [{ id: "c1", kind: "connector", ...end("a") }, { id: "c2", kind: "connector", ...end("b") }] } as unknown as typeof source;
+    const sheet = preview({ ...from, harnesses: [twin] }, [...pair("c", ["sc", "sd"]), ...links(["l3", "l4"], "c", ["sc", "sd"], "d", maps)] as Op[]);
+    const out = copyOps(sheet, SEEN, twin, "W", new Map([["c1", "c/J1"], ["c2", "d/J1"]]));
+    if ("error" in out) throw new Error(out.error);
+    return (out.ops.find((o) => o.op === "add-harness") as unknown as { links: string[] }).links;
+  };
+  const direct = (p: string, q: string, i: number) => ({ id: `w${i}`, a: cav("c1", p), b: cav("c2", q) });
+  expect(taken([direct("1", "1", 1), direct("3", "3", 2)], [], [{ 1: "1" }, { 3: "3" }])).toEqual(["l3", "l4"]);
+  const spliced = [{ id: "w1", a: cav("c1", "1"), b: { at: "s1" } }, { id: "w2", a: { at: "s1" }, b: cav("c2", "2") }];
+  expect(taken(spliced, [{ id: "s1", kind: "splice" }], [{ 1: "1", 2: "2" }, { 3: "3" }])[0]).not.toBe("l3");
+  expect(taken(spliced, [{ id: "s1", kind: "splice" }], [{ 1: "2" }, { 3: "3" }])[0]).toBe("l3");
+});
+
+it("says a mate already joins the connectors, whatever its pins", () => {
+  const mated = preview(BASE, [{ op: "connect", id: "l3", kind: "link", a: end("a"), b: end("d"), mapping: { kind: "by-number" } }, { op: "connect", id: "m1", kind: "mate", a: end("c"), b: end("b"), mapping: { kind: "by-number" } }] as Op[]);
+  const twin = { id: "h3", name: "Whole", links: [{ link: "l3" }], ends: [{ id: "c1", kind: "connector", ...end("a") }, { id: "c2", kind: "connector", ...end("d") }] } as typeof source;
+  expect(copyOps({ ...mated, harnesses: [twin] }, SEEN, twin, "W", new Map([["c1", "c/J1"], ["c2", "b/J1"]]))).toEqual({ error: "M1 already joins these connectors" });
+});
+
 it("leaves out wires whose pin is not there or is kept unconnected, and says which", () => {
   expect(made([["c1", "c/J1"], ["c2", "small/J1"]]).left).toEqual(["W1 (C2-2)"]);
   expect(made([["c1", "c/J1"], ["c2", "shut/J1"]]).left).toEqual(["W1 (C2-2)"]);

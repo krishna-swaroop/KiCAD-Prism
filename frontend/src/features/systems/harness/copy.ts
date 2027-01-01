@@ -31,6 +31,19 @@ export function otherNets(occurrences: readonly ViewOccurrence[], harness: Docum
 const turned = (m: Mapping): Mapping => (m.kind === "pin-map" ? { kind: "pin-map", pinMap: Object.fromEntries(Object.entries(m.pinMap).map(([p, q]) => [q, p])) } : m);
 const pairsOf = (m: Mapping | undefined) => (m?.kind === "pin-map" ? Object.entries(m.pinMap).map((pair) => pair.join("=")).sort().join() : m?.kind ?? "");
 
+/** The wire ends a harness joins, through its splices and the parts in line. */
+function groupsOf(harness: DocumentHarness): WireEnd[][] {
+  const nodes = new Set(harness.nodes?.map((n) => n.id));
+  const key = (e: WireEnd) => (nodes.has(e.at) ? e.at : `${e.at}/${e.cavity ?? e.land ?? ""}`);
+  let groups: WireEnd[][] = [];
+  for (const { a, b } of harness.wires ?? []) {
+    const on = new Set([key(a), key(b)]);
+    const met = groups.filter((g) => g.some((e) => on.has(key(e))));
+    groups = [...groups.filter((g) => !met.includes(g)), [...met.flat(), a, b]];
+  }
+  return groups;
+}
+
 /** The ops that copy `harness` with each of its connectors, by end, on the one `to` names, and the wires that have no pin there. */
 export function copyOps(document: SystemDocument, occurrences: readonly ViewOccurrence[], harness: DocumentHarness, name: string, to: ReadonlyMap<string, string>): { id: string; ops: Op[]; left: string[] } | { error: string } {
   const used = usedIds(document);
@@ -52,12 +65,18 @@ export function copyOps(document: SystemDocument, occurrences: readonly ViewOccu
     return { ...there, subport: subports.get(made)! };
   };
   const pinsIn = (e: ConnectionEnd) => (e.subport ? [...document.subports!.find((p) => p.id === e.subport)!.pins].sort().join() : "");
+  const groups = groupsOf(harness);
   /** Whether a mapping from `like`'s first end to its second joins what `like` does, or what its wires do while nobody has mapped it. */
   const joinsAs = (mapping: Mapping, like: DocumentConnection) => {
     if (like.mapping) return pairsOf(mapping) === pairsOf(like.mapping);
-    const [a, b] = [like.a, like.b].map((side) => harness.ends?.find((e) => keyOf(e) === keyOf(side))?.id);
-    const joined = (p: string, q: string) => (mapping.kind === "pin-map" ? mapping.pinMap[p] : p) === q;
-    return (harness.wires ?? []).every((w) => [[w.a, w.b], [w.b, w.a]].every(([p, q]) => p.at !== a || q.at !== b || !p.cavity || !q.cavity || joined(p.cavity, q.cavity)));
+    const pinsOf = (group: WireEnd[], side: ConnectionEnd) => {
+      const at = harness.ends?.find((e) => keyOf(e) === keyOf(side))?.id, only = side.subport && document.subports!.find((s) => s.id === side.subport)!.pins;
+      return group.flatMap((e) => (e.at === at && e.cavity && (!only || only.includes(e.cavity)) ? [e.cavity] : []));
+    };
+    return groups.every((group) => {
+      const [from, onto] = [pinsOf(group, like.a), pinsOf(group, like.b)];
+      return !from.length || !onto.length || from.some((p) => onto.includes(mapping.kind === "pin-map" ? mapping.pinMap[p] : p));
+    });
   };
   /** Whether a link from `a` to `b`, drawn either way, joins the same pins as `like` does. One without a mapping can take its. */
   const matches = (c: DocumentConnection, like: DocumentConnection, a: ConnectionEnd, b: ConnectionEnd) => (
@@ -79,7 +98,9 @@ export function copyOps(document: SystemDocument, occurrences: readonly ViewOccu
     const other = document.connections!.find((c) => (same(c.a, from) && same(c.b, onto)) || (same(c.a, onto) && same(c.b, from)));
     if (other) {
       const holder = document.harnesses?.find((h) => h.links.some((s) => s.link === other.id))?.name;
-      return { error: holder || !other.mapping ? `${holder ?? designator(other.id)} already joins these connectors` : `${designator(other.id)} joins other pins of these connectors` };
+      const mapping = other.mapping && (keyOf(other.a) === keyOf(from) ? other.mapping : turned(other.mapping));
+      const differs = !holder && other.kind === "link" && !other.through?.length && mapping && !joinsAs(mapping, like);
+      return { error: differs ? `${designator(other.id)} joins other pins of these connectors` : `${holder ?? designator(other.id)} already joins these connectors` };
     }
     const id = take("l");
     ops.push({ op: "connect", id, kind: "link", a: from, b: onto, ...(like.mapping ? { mapping: like.mapping } : {}), ...(like.testOnly ? { testOnly: true } : {}) });

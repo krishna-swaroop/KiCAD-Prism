@@ -176,7 +176,8 @@ the larger of the two counts.
 
 Prism warns you when:
 
-- a path shaped in CAD bends tighter than the bundle allows
+- a path shaped in CAD bends tighter than the bundle allows. Slight turns, and turns within a
+  few millimetres of a connector, are not checked
 - a net's name states a voltage above the rated voltage of its wire, such as `+28V` on a
   wire rated for 20 V
 

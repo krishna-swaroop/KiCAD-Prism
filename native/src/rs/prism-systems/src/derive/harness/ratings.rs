@@ -11,8 +11,8 @@ use crate::pose::cross;
 use crate::text::token;
 use std::collections::{BTreeMap, HashMap};
 
-/// A path drawn to its limit comes out a little tighter between its points.
-const SLACK: f64 = 0.95;
+/// How far a path from CAD may be from its curve, mm: what thinning it leaves, and rounding its points.
+const OFF_MM: f64 = 0.06;
 
 /// The highest voltage a net's names state, on boards and on devices' pins, either side of ground.
 fn volts(work: &Work<'_>, net: &Net) -> Option<f64> {
@@ -79,10 +79,15 @@ fn radius(a: Vec3, b: Vec3, c: Vec3) -> f64 {
 }
 
 /// How far either side of a point its bend is measured, for a path that may turn to a radius of
-/// `least`. A path from CAD is within a twentieth of a millimetre of its curve: over a shorter way
-/// that alone can make an allowed bend look too tight, and over a longer one a short bend hides.
+/// `least`. Over a shorter way, being off its curve alone can make an allowed bend look too tight,
+/// and over a longer one a short bend hides.
 fn reach(least: f64) -> f64 {
     (1.5 * least.sqrt()).min(least / 2.0)
+}
+
+/// The tightest an allowed bend can measure: being off its curve makes it that much deeper.
+fn limit(least: f64) -> f64 {
+    least / (1.0 + 2.0 * OFF_MM * least / reach(least).powi(2))
 }
 
 /// Where a path is `reach` mm on from its first point, going along it, or where it ends; None when
@@ -122,7 +127,7 @@ pub(super) fn bend(h: &HarnessOut, bundle: &BundleOut, run: &Run, findings: &mut
         return;
     };
     let found = tightest(&run.points, reach(least));
-    if found >= least * SLACK {
+    if found >= limit(least) {
         return;
     }
     let on = format!("{}/{}", h.id, bundle.item.id);
@@ -176,14 +181,20 @@ mod tests {
                 .chain([[r, r + 200.0, 0.0]])
                 .collect();
             let found = tightest(&stored, reach(least));
-            assert!(found < least * SLACK, "{r} under {least}: {found}");
+            assert!(found < limit(least), "{r} under {least}: {found}");
         }
         let corner = [[0.0; 3], [200.0, 0.0, 0.0], [200.0, 200.0, 0.0]];
         assert!(tightest(&corner, 12.0) < 12.0);
         // As wide as it may be, and stored with few points, it is none.
-        for (r, step) in [(5.0, 1.4), (24.0, 3.0), (40.0, 4.0), (100.0, 6.2)] {
+        for (r, step) in [
+            (3.0, 1.1),
+            (4.0, 1.2),
+            (5.0, 1.4),
+            (24.0, 3.0),
+            (100.0, 6.2),
+        ] {
             let found = tightest(&turn(r, step), reach(r));
-            assert!(found >= r * SLACK, "{r}: {found}");
+            assert!(found >= limit(r), "{r}: {found}");
         }
     }
 
@@ -195,7 +206,7 @@ mod tests {
             [100.0, 0.0, 0.0],
             [100.0 + 100.0 * cos, 100.0 * sin, 0.0],
         ];
-        assert!(tightest(&shallow, reach(24.0)) < 24.0 * SLACK);
+        assert!(tightest(&shallow, reach(24.0)) < limit(24.0));
         for before in [3.0, 6.0] {
             let arc = turn(3.0, 0.5).into_iter().skip(20).filter(|p| p[1] <= 3.0);
             let path: Vec<Vec3> = [[-before, 0.0, 0.0]]
@@ -204,7 +215,7 @@ mod tests {
                 .chain([[3.0, 100.0, 0.0]])
                 .collect();
             let found = tightest(&path, reach(24.0));
-            assert!(found < 24.0 * SLACK, "{before}: {found}");
+            assert!(found < limit(24.0), "{before}: {found}");
         }
     }
 
