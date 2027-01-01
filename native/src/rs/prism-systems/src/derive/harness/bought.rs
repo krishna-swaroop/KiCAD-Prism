@@ -346,8 +346,9 @@ fn looks(work: &Work<'_>, item: &Item<'_>, findings: &mut Findings<'_>) {
         let colored = given.colors(wire);
         let typed = Size::typed(wire.awg, wire.mm2);
         let sized = typed.is_none() || given.size().is_none_or(|s| typed == Some(s));
-        // A ready-made cable is as long as it is, whatever was typed for its cores.
-        let long = !item.cable || wire.length_mm.is_none();
+        // A ready-made cable is as long as the catalog says, whatever was typed for its cores.
+        let fixed = item.cable && item.pinout.is_some_and(|p| p.length_mm.is_some());
+        let long = !fixed || wire.length_mm.is_none();
         if colored && sized && long {
             continue;
         }

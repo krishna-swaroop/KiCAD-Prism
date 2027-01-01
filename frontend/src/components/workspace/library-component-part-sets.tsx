@@ -10,8 +10,20 @@ import { setParts } from "@/features/systems/harness/part-sets";
 import { Row } from "@/features/systems/rail-parts";
 import { cn } from "@/lib/utils";
 import { invalidateServerState, useServerState } from "@/lib/server-state";
-import { listPartSets, savePartSets, type PartSetPage } from "./catalog-client";
+import { listPartSets, savePartSets } from "./catalog-client";
 import { PanelCard } from "./library-component-chrome";
+
+/** A set as it is edited here. Its name can change and be given again, so it is known by its key. */
+type Kept = PartSet & { key: number };
+interface Page { items: Kept[]; updatedBy: string | null; updatedAt: string | null }
+let made = 0;
+/** The sets with the keys of the `known` ones of the same name. */
+const keyed = (sets: readonly PartSet[], known: readonly Kept[]): Kept[] => {
+  const keys = new Map(known.map((s) => [s.name, s.key]));
+  return sets.map((s) => ({ ...s, key: keys.get(s.name) ?? (made += 1) }));
+};
+const plain = (sets: readonly Kept[]): PartSet[] => sets.map(({ key: _, ...s }) => s);
+const same = (x: PartSet, y: PartSet) => x.name === y.name && setParts(x).join("\n") === setParts(y).join("\n");
 
 /** A name no other set has. */
 const fresh = (sets: readonly PartSet[]) => {
@@ -20,6 +32,10 @@ const fresh = (sets: readonly PartSet[]) => {
   while (names.has(`set ${n}`)) n += 1;
   return `Set ${n}`;
 };
+/** `set` among `others`, with another name and no default where they have those already. */
+const fitted = (set: Kept, others: readonly PartSet[]): Kept => ({
+  ...set, name: others.some((s) => s.name.toLowerCase() === set.name.toLowerCase()) ? fresh(others) : set.name, default: !!set.default && !others.some((s) => s.default),
+});
 
 const part = (value: string | null) => value ?? undefined;
 
@@ -37,41 +53,31 @@ function SetFields({ set, taken, onChange }: { set: PartSet; /** The other sets'
   );
 }
 
-type Change = (sets: PartSet[]) => PartSet[];
-type Renames = readonly (readonly [from: string, to: string])[];
-/** The set called `name`, or what it was called before or after a rename that `sets` may not have. */
-function named(sets: readonly PartSet[], name: string, renames: Renames): PartSet | undefined {
-  const byName = new Map(sets.map((s) => [s.name, s]));
-  const names = new Set([name]);
-  for (const at of names) {
-    const found = byName.get(at);
-    if (found) return found;
-    for (const [from, to] of renames) { if (from === at) names.add(to); if (to === at) names.add(from); }
-  }
-  return undefined;
-}
+type Change = (sets: Kept[]) => Kept[];
 /** One set changed. A new default takes over from the one before. */
-const changed = (name: string, patch: Partial<PartSet>, renames: Renames): Change => (sets) => { const own = named(sets, name, renames); return own ? sets.map((s) => (s === own ? { ...s, ...patch } : patch.default ? { ...s, default: false } : s)) : sets; };
+const changed = (key: number, patch: Partial<PartSet>): Change => (sets) => (sets.some((s) => s.key === key)
+  ? sets.map((s) => (s.key === key ? { ...s, ...patch } : patch.default ? { ...s, default: false } : s)) : sets);
 
-interface Waiting { change: Change; /** Given the sets as they were shown, and as they are. */ onRefused: (wanted: PartSet[], there: PartSet[]) => void }
+interface Waiting { change: Change; /** Given the sets as they were shown, and as they are. */ onRefused?: (wanted: Kept[], there: Kept[]) => void }
 
-const shown = (on: PartSetPage | undefined, changes: readonly Waiting[]) => on && changes.reduce((sets, w) => w.change(sets), on.items);
+const shown = (on: Page | undefined, changes: readonly Waiting[]) => on && changes.reduce((sets, w) => w.change(sets), on.items);
 
 /** The part's sets with the changes still on their way, which are saved one after the other. */
 function usePartSets(componentId: string) {
   const key = useMemo(() => ["catalog", "component", componentId, "part-sets"] as const, [componentId]);
-  const { data, error } = useServerState<PartSetPage>(key, (signal) => listPartSets(componentId, signal));
+  const now = useRef<{ page: Page | undefined; waiting: readonly Waiting[]; tail: Promise<void> }>({ page: undefined, waiting: [], tail: Promise.resolve() });
+  const read = async (signal?: AbortSignal): Promise<Page> => { const page = await listPartSets(componentId, signal); return { ...page, items: keyed(page.items, now.current.page?.items ?? []) }; };
+  const { data, error } = useServerState<Page>(key, read);
   // What the last save or refusal found, until a read brings it too.
-  const [saved, setSaved] = useState<{ page: PartSetPage; over: PartSetPage | undefined } | null>(null);
+  const [saved, setSaved] = useState<{ page: Page; over: Page | undefined } | null>(null);
   const [waiting, setWaiting] = useState<readonly Waiting[]>([]);
   const page = saved && (waiting.length || error || data === saved.over) ? saved.page : data;
-  const now = useRef({ page, waiting, tail: Promise.resolve() });
   useEffect(() => { now.current.page = page; });
 
   const queue = (next: readonly Waiting[]) => { now.current.waiting = next; setWaiting(next); };
-  const found = (next: PartSetPage) => { now.current.page = next; setSaved({ page: next, over: data }); };
+  const found = (next: Page) => { now.current.page = next; setSaved({ page: next, over: data }); };
 
-  const save = (change: Change, onRefused: Waiting["onRefused"]) => {
+  const save = (change: Change, onRefused?: Waiting["onRefused"]) => {
     const own = { change, onRefused };
     queue([...now.current.waiting, own]);
     now.current.tail = now.current.tail.then(async () => {
@@ -79,15 +85,19 @@ function usePartSets(componentId: string) {
       const wanted = change(from.items);
       try {
         // One made on a change that was refused has nothing left to change.
-        if (JSON.stringify(wanted) !== JSON.stringify(from.items)) found(await savePartSets(componentId, wanted, from.updatedAt));
+        if (JSON.stringify(wanted) !== JSON.stringify(from.items)) {
+          const next = await savePartSets(componentId, plain(wanted), from.updatedAt);
+          found({ ...next, items: keyed(next.items, wanted) });
+        }
       } catch (refusal) {
         // Someone else may have changed them, so the next change starts from what is there now.
-        const there = await listPartSets(componentId).catch(() => null);
+        const there = await read().catch(() => null);
         // After the read, which took a while: what was changed meanwhile counts too.
         const before = shown(now.current.page, now.current.waiting)!;
         if (there) found(there);
-        onRefused(before, there?.items ?? now.current.page!.items);
-        toast.error(refusal instanceof Error ? refusal.message : "Could not save the part sets");
+        onRefused?.(before, now.current.page!.items);
+        if (there && there.updatedAt !== from.updatedAt) toast.warning(`${there.updatedBy ?? "Someone else"} changed these part sets. Your last change was not saved.`);
+        else toast.error(refusal instanceof Error ? refusal.message : "Could not save the part sets");
       }
       queue(now.current.waiting.filter((w) => w !== own));
       if (!now.current.waiting.length) void invalidateServerState(key);
@@ -100,49 +110,46 @@ function usePartSets(componentId: string) {
 export function PartSetsPanel({ componentId, canMutate }: { componentId: string; canMutate: boolean }) {
   const { sets, save } = usePartSets(componentId);
   // A new set is kept here until it has a part, since one without any says nothing.
-  const [drafts, setDrafts] = useState<readonly PartSet[]>([]);
-  const [open, setOpen] = useState<string | null>(null);
-  const renames = useRef<[string, string][]>([]);
+  const [drafts, setDrafts] = useState<readonly Kept[]>([]);
+  const [open, setOpen] = useState<number | null>(null);
 
   if (!sets || (!canMutate && !sets.length)) return null;
   const rows = [...sets, ...drafts];
   const isDraft = new Set(drafts);
-  const change = (set: PartSet, patch: Partial<PartSet>) => {
-    const name = patch.name ?? set.name;
-    setOpen(name);
-    if (name !== set.name) renames.current.push([set.name, name]);
-    if (!drafts.includes(set)) { save(changed(set.name, patch, renames.current), () => setOpen(set.name)); return; }
+  /** Adds a set at `at`. Refused, it is a draft, with what was done to it since. */
+  const insert = (set: Kept, at?: number) => save((all) => {
+    const others = set.default && at === undefined ? all.map((s) => ({ ...s, default: false })) : all;
+    return [...others.slice(0, at), fitted(set, others), ...(at === undefined ? [] : others.slice(at))];
+  }, (wanted, there) => {
+    const kept = wanted.find((s) => s.key === set.key);
+    // Deleted meanwhile, or saved after all though the answer was lost.
+    if (kept && !there.some((s) => same(s, kept))) setDrafts((all) => [...all, fitted(kept, [...there, ...all])]);
+  });
+  const change = (set: Kept, patch: Partial<PartSet>) => {
+    if (!isDraft.has(set)) { save(changed(set.key, patch)); return; }
     const next = { ...set, ...patch };
     if (!setParts(next).length) { setDrafts(drafts.map((d) => (d === set ? next : d))); return; }
     setDrafts(drafts.filter((d) => d !== set));
-    // Refused, it is a draft again, with what was done to it since.
-    save((all) => [...(next.default ? all.map((s) => ({ ...s, default: false })) : all), next], (wanted, there) => {
-      const kept = named(wanted, name, renames.current);
-      // Deleted meanwhile, or saved after all though the answer was lost.
-      if (kept && !named(there, name, renames.current)) setDrafts((all) => [...all, kept]);
-    });
+    insert(next);
   };
-  const remove = (set: PartSet) => {
-    const draft = isDraft.has(set);
+  const remove = (set: Kept) => {
     const at = sets.indexOf(set);
-    if (draft) setDrafts(drafts.filter((d) => d !== set));
-    else save((all) => { const own = named(all, set.name, renames.current); return all.filter((s) => s !== own); }, () => {});
-    const back = () => (draft ? setDrafts((all) => [...all, set])
-      : save((all) => (named(all, set.name, []) ? all : [...all.slice(0, at), all.some((s) => s.default) ? { ...set, default: false } : set, ...all.slice(at)]), () => {}));
-    toast(`Deleted ${set.name}`, { action: { label: "Undo", onClick: back } });
+    if (isDraft.has(set)) setDrafts(drafts.filter((d) => d !== set));
+    else save((all) => all.filter((s) => s.key !== set.key));
+    toast(`Deleted ${set.name}`, { action: { label: "Undo", onClick: () => { if (at < 0) setDrafts((all) => [...all, fitted(set, [...sets, ...all])]); else insert(set, at); } } });
   };
   return (
     <PanelCard title="Part sets" action={canMutate ? (
       <Button size="icon-xs" variant="ghost" title="Add a part set" aria-label="Add a part set" disabled={drafts.length > 0}
-        onClick={() => { const set = { name: fresh(sets), default: !sets.length }; setDrafts([set]); setOpen(set.name); }}><Plus /></Button>
+        onClick={() => { const [set] = keyed([{ name: fresh(sets), default: !sets.length }], []); setDrafts([set]); setOpen(set.key); }}><Plus /></Button>
     ) : null}>
       {rows.length ? (
         <ul className="divide-y">
           {rows.map((set) => (
-            <li key={set.name}>
+            <li key={set.key}>
               <div className="flex items-center gap-2 px-3 py-2 text-xs">
-                <button type="button" className="flex min-w-0 flex-1 items-center gap-2 rounded-sm text-left enabled:hover:bg-accent disabled:cursor-default" disabled={!canMutate} aria-expanded={canMutate ? open === set.name : undefined} onClick={() => setOpen(open === set.name ? null : set.name)}>
-                  {canMutate ? <ChevronRight aria-hidden className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open === set.name && "rotate-90")} /> : null}
+                <button type="button" className="flex min-w-0 flex-1 items-center gap-2 rounded-sm text-left enabled:hover:bg-accent disabled:cursor-default" disabled={!canMutate} aria-expanded={canMutate ? open === set.key : undefined} onClick={() => setOpen(open === set.key ? null : set.key)}>
+                  {canMutate ? <ChevronRight aria-hidden className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open === set.key && "rotate-90")} /> : null}
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-2"><span className="truncate font-medium">{set.name}</span>{set.default ? <Badge variant="outline">Default</Badge> : null}{isDraft.has(set) ? <Badge variant="warning">Not saved</Badge> : null}</span>
                     <span className="block truncate font-mono text-muted-foreground" title={setParts(set).join(" · ")}>{setParts(set).join(" · ") || "No parts"}</span>
@@ -153,7 +160,7 @@ export function PartSetsPanel({ componentId, canMutate }: { componentId: string;
                     onClick={() => remove(set)}><Trash2 /></Button>
                 ) : null}
               </div>
-              {canMutate && open === set.name ? <SetFields set={set} taken={new Set(rows.flatMap((s) => (s === set ? [] : [s.name.toLowerCase()])))} onChange={(patch) => change(set, patch)} /> : null}
+              {canMutate && open === set.key ? <SetFields set={set} taken={new Set(rows.flatMap((s) => (s === set ? [] : [s.name.toLowerCase()])))} onChange={(patch) => change(set, patch)} /> : null}
             </li>
           ))}
         </ul>

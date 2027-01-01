@@ -28,7 +28,7 @@ export function pastedWires(text: string, cable: boolean): PinoutWire[] | { erro
     const read = size ? readSize(size) : { awg: null, mm2: null };
     if (!pin || (cable && !to)) return { error: `Row ${n + 1} has no pin` };
     if (!read) return { error: `Row ${n + 1}: ${size} is not a wire size` };
-    const [color, stripe] = (colour ?? "").toLowerCase().split("/").map((c) => c.trim());
+    const [color, stripe] = (colour ?? "").toLowerCase().split("/").map((c) => c.trim()).filter(Boolean);
     out.push({ pin, ...(to ? { to } : {}), ...(color ? { color } : {}), ...(stripe ? { stripe } : {}), ...(read.awg !== null ? { awg: read.awg } : {}), ...(read.mm2 !== null ? { mm2: read.mm2 } : {}) });
   }
   return out;
@@ -82,7 +82,7 @@ function Editor({ page, onSave, onCancel }: { page: PinoutPage; onSave: (pinout:
   const save = async () => {
     // A field that refused what was typed still holds it, and the value from before is not what is meant.
     const refused = form.current?.querySelector<HTMLElement>("[aria-invalid=true]");
-    if (refused) { refused.focus(); return; }
+    if (refused || wrong) { refused?.focus(); return; }
     setSaving(true);
     try { await onSave({ lengthMm, wires: plain() }); } finally { setSaving(false); }
   };
@@ -118,7 +118,7 @@ function Editor({ page, onSave, onCancel }: { page: PinoutPage; onSave: (pinout:
         {wrong ? <span role="status" className="text-xs text-destructive-text">{wrong.text}</span> : null}
         <span className="ml-auto flex gap-2">
           <Button size="xs" variant="ghost" disabled={saving} onClick={cancel}>Cancel</Button>
-          <Button size="xs" disabled={saving || wrong !== null} onClick={() => void save()}>Save</Button>
+          <Button size="xs" disabled={saving} onClick={() => void save()}>Save</Button>
         </span>
       </div>
       <ConfirmDialog open={leaving} onOpenChange={setLeaving} title="Discard the changes?" description="The pinout stays as it was saved." confirmLabel="Discard" onConfirm={onCancel} />

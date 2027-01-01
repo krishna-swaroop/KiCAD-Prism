@@ -32,7 +32,8 @@ it("keeps what was typed when it is refused, and says what is wrong before", asy
   type("Pin", "1", 1);
   expect(screen.getByRole("status").textContent).toBe("Pin 1 is there twice");
   expect(["Pin of wire 1", "Pin of wire 2"].map((name) => screen.getByRole("textbox", { name }).getAttribute("aria-invalid"))).toEqual(["true", "true"]);
-  expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(client.savePinout).not.toHaveBeenCalled();
   type("Pin", "7", 1);
   vi.mocked(client.savePinout).mockRejectedValue(new Error("Offline"));
   fireEvent.click(screen.getByRole("button", { name: "Save" }));

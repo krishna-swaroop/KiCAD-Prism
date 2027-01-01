@@ -42,6 +42,16 @@ it("tells a crossed pair's ends apart by its colors", () => {
   for (const [near, far] of [["c1", "c2"], ["c2", "c1"]]) expect(inCable(harness(drawn(near, far)), cable, pair).map(([w, p]) => [w.id, p.color])).toEqual([["w1", "blue"], ["w2", "red"]]);
 });
 
+it("matches what the engine does, and clears a typed length only for one the part has", () => {
+  const jumper = harness([wire("w1", ["c1", "2"], ["c1", "1"])]);
+  expect(onEnd(jumper, end(), PIGTAIL).map(([w, p]) => [w.id, p.pin])).toEqual([["w1", "2"]]);
+  const spliced = harness([{ ...core("w1", ["c1", "1"], ["s1", ""]), b: { at: "s1" } } as ViewWire]);
+  expect(inCable(spliced, cable, PIGTAIL)).toEqual([]);
+  const cores = harness([core("w1", ["c1", "1"], ["c2", "2"])]);
+  const cleared = (pinout: typeof CROSSED | { wires: typeof CROSSED.wires }) => "lengthMm" in (boughtOps(cores, { cable }, "CABLE", pinout)[1] as unknown as { set: object }).set;
+  expect([cleared(CROSSED), cleared({ wires: CROSSED.wires })]).toEqual([true, false]);
+});
+
 it("gives the wires of the chosen part its colors in the same step", () => {
   const h = harness([wire("w1", ["c1", "2"], ["s1", "1"], { awg: 20 }), wire("w2", ["c1", "3"], ["s1", "1"], { color: "pink" })]);
   const ops = boughtOps(h, { end: end() }, "PIGTAIL", PIGTAIL);

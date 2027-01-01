@@ -170,3 +170,46 @@ it("puts a deleted set back where it was", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
   await waitFor(() => expect(store.now().map((s) => [s.name, !!s.default])).toEqual([["Plain", false], ["Shielded", true], ["Long", false]]));
 });
+
+/** Crimp, once called Set 2; then Plain deleted and another Set 2 begun, called Long, whose save is refused. */
+const reused = async () => {
+  const store = stored([PLAIN]);
+  const begin = async (name: string, housing: string) => { fireEvent.click(await screen.findByRole("button", { name: "Add a part set" })); type("Name", name); type("Housing", housing); };
+  await begin("Crimp", "HSG-2");
+  await waitFor(() => expect(store.now()).toHaveLength(2));
+  fireEvent.click(screen.getByRole("button", { name: "Delete Plain" }));
+  await waitFor(() => expect(store.now()).toHaveLength(1));
+  store.failOnce();
+  await begin("Long", "HSG-3");
+  return store;
+};
+
+it("never takes one set for another that had its name", async () => {
+  const store = await reused();
+  type("Backshell", "SHELL");
+  expect(await screen.findByText("Not saved")).toBeTruthy();
+  expect(screen.getByText("HSG-3 · SHELL")).toBeTruthy();
+  expect(store.now()).toMatchObject([{ name: "Crimp", housing: "HSG-2" }]);
+  expect(store.now()[0]).not.toHaveProperty("backshell");
+});
+
+it("deletes only the set that was deleted", async () => {
+  const store = await reused();
+  fireEvent.click(screen.getByRole("button", { name: "Delete Long" }));
+  await new Promise((done) => setTimeout(done, 80));
+  expect(store.now()).toMatchObject([{ name: "Crimp" }]);
+  expect(screen.queryByText("Not saved")).toBeNull();
+});
+
+it("keeps a set whose undo is refused, and gives it a name of its own", async () => {
+  const store = stored([PLAIN, { name: "Long", housing: "HSG-3" }]);
+  render(<Toaster />);
+  fireEvent.click(await screen.findByRole("button", { name: "Delete Long" }));
+  await waitFor(() => expect(store.now()).toHaveLength(1));
+  // Someone takes the name meanwhile, so the undo is refused.
+  store.other([PLAIN, { name: "Long", housing: "THEIRS" }]);
+  for (const undo of (await screen.findAllByRole("button", { name: "Undo" })).slice(0, 1)) fireEvent.click(undo);
+  expect(await screen.findByText("Not saved")).toBeTruthy();
+  expect(screen.getByText("Set 3")).toBeTruthy();
+  expect(store.now()).toMatchObject([{ name: "Plain" }, { name: "Long", housing: "THEIRS" }]);
+});
