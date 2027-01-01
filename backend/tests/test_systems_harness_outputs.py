@@ -121,6 +121,9 @@ class HarnessOutputTests(unittest.TestCase):
         found = [tuple(r.get(k) for k in ("wires", "quantity", "kind", "color", "cut_length_mm", "length_source", "strip_a_mm", "strip_b_mm")) for r in outputs.cut_rows(h)]
         self.assertEqual(found, [(["W1"], 1, "Wire", "white", None, "Unknown", None, None), (["W4", "W5"], 2, "Wire", "red", 100.0, "Typed", 4.0, 5.0),
                                  (["W6"], 1, "Wire", "blue", 100.0, "Typed", 4.0, 5.0), (["CB1"], 1, "Cable", None, 170.5, "Estimated", None, None)])
+        # An end that is stripped nobody knows how far is not one without a strip.
+        h["wires"][3]["lengths"] = {"a": {"strip": {"mm": None, "missing": "PIN-22"}}, "b": {"strip": {"mm": None}}}
+        self.assertEqual(outputs.cut_rows(h)[1]["unknown"], ["C1-1 strip length of PIN-22", "C2-7 strip length"])
         h["cables"][0]["bought"] = True
         self.assertNotIn("Cable", [r["kind"] for r in outputs.cut_rows(h)])
 
@@ -130,6 +133,8 @@ class HarnessOutputTests(unittest.TestCase):
         numbered = replace(source, harness={**harness(), "partNumber": "CBL 100/2", "partRevision": "B"})
         self.assertEqual([files.file_name(numbered, name) for name in ("drawing.pdf", "all.zip")], ["CBL-100-2_revB_r3_drawing.pdf", "CBL-100-2_revB_r3.zip"])
         self.assertEqual(files.file_name(numbered, "drawing.pdf", True), "CBL-100-2_revB_r3_drawing-to-scale.pdf")
+        long = replace(source, system="S" * 120, harness=harness(name="H" * 120))
+        self.assertLess(len(files.file_name(long, "drawing.pdf", True)), 255)
         unnamed = replace(source, harness=harness(name="主"))
         self.assertEqual(files.file_name(unnamed, "bom.csv"), "Sat-1_H1_r3_bom.csv")
 

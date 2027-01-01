@@ -8,9 +8,11 @@ Edits save the working copy. Only ``prism systems export`` makes a revision.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import sys
 import time
+import zipfile
 from pathlib import Path
 from typing import Any, Callable
 
@@ -323,9 +325,20 @@ def _carried(link: dict[str, Any]) -> str:
     return f"{link['link']} ({link.get('from') or 'start'} to {link.get('to') or 'end'})"
 
 
+#: What a ZIP of all files may hold.
+_OUTPUTS = ("drawing.pdf", "formboard.pdf", "labels.pdf", "labels.csv", "continuity.pdf", "continuity.csv", "wires.csv", "connectors.csv", "bom.csv", "matings.csv", "cut-list.csv", "tester.csv")
+
+
 def _output(client: Any, args: argparse.Namespace) -> int:
     body = client.get_harness_output(args.system, args.harness, args.file, revision=args.revision, paper=args.paper,
                                      label=args.label, label_size=args.label_size, to_scale=args.to_scale)
+    if args.file == "all.zip":
+        with zipfile.ZipFile(io.BytesIO(body)) as packed:
+            names = packed.namelist()
+        for file in _OUTPUTS:
+            stem, kind = file.split(".")
+            if not any(name.endswith((f"_{file}", f"_{stem}-to-scale.{kind}")) for name in names):
+                print(f"without {file}", file=sys.stderr)
     return _save(body, args.output, f"{args.harness}-{args.file}")
 
 
@@ -800,7 +813,7 @@ def register(commands: Any) -> None:
     add("export", "Export a system as its next revision", _export, write=True).add_argument("--label", default="")
     output = add("output", "Download a harness's drawing, 1:1 formboard, labels, continuity checklist, wire list, connector tables, BOM, mating list, lists for machines, or all of them in a ZIP", _output)
     output.add_argument("harness")
-    output.add_argument("file", choices=("drawing.pdf", "formboard.pdf", "labels.pdf", "labels.csv", "continuity.pdf", "continuity.csv", "wires.csv", "connectors.csv", "bom.csv", "matings.csv", "cut-list.csv", "tester.csv", "all.zip"))
+    output.add_argument("file", choices=(*_OUTPUTS, "all.zip"))
     output.add_argument("--revision", type=int, metavar="N", help="an exported revision; without it, the working copy as a draft")
     output.add_argument("--paper", choices=("a4", "a3", "single"), help="what formboard.pdf prints on: sheets to join (a4), or a single one")
     output.add_argument("--label", action="append", choices=("connectors", "bundles", "wires"), help="what to print labels for; repeatable")

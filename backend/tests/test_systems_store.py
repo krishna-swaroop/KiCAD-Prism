@@ -260,10 +260,11 @@ class SystemStoreTests(StoreCase):
                 self.assertEqual(shown.status_code, 200)
                 self.assertNotIn(SECRET_NET, shown.text)
             packed = client.get(f"{base}/all.zip?revision=1")
-            # Nobody has routed it, so it cannot be printed at 1:1.
-            self.assertEqual((packed.headers["content-type"], packed.headers["x-left-out"]), ("application/zip", "formboard.pdf"))
+            # Nobody has routed it, so it cannot be printed at 1:1, and a tester could not tell the viewer's hidden pins apart.
+            self.assertEqual((packed.headers["content-type"], packed.headers["x-left-out"]), ("application/zip", "formboard.pdf, tester.csv"))
+            self.assertEqual(client.get(f"{base}/tester.csv").json()["code"], "system_pins_hidden")
             with zipfile.ZipFile(io.BytesIO(packed.content)) as files:
-                self.assertEqual(set(files.namelist()), {f"Sat-1_Umbilical_r1_{name}" for name in harness_files.FILES if name != "formboard.pdf"})
+                self.assertEqual(set(files.namelist()), {f"Sat-1_Umbilical_r1_{name}" for name in harness_files.FILES if name not in ("formboard.pdf", "tester.csv")})
                 inside = b"".join(files.read(name) for name in files.namelist() if name.endswith(".csv"))
             self.assertNotIn(SECRET_NET.encode(), inside)
             self.assertEqual(packed.content, client.get(f"{base}/all.zip?revision=1").content)

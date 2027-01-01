@@ -288,7 +288,7 @@ Release is refused unless:
 - the revision has one complete default representation (a symbol and a
   footprint);
 - a QA approval exists for this exact revision;
-- the person who approved has not changed the part since its last release;
+- the person who approved did not write this revision or change the part since its last release;
 - the part has a real manufacturer part number;
 - KLC validation passes, when your administrator has made KLC a release
   blocker.

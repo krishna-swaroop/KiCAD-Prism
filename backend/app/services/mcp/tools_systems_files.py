@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import zipfile
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -39,6 +40,12 @@ def _output_query(arguments: dict[str, Any]) -> str:
     return urlencode({k: str(v).lower() if isinstance(v, bool) else v for k, v in given.items()}, doseq=True)
 
 
+def _is(name: str, file: str) -> bool:
+    """Whether a name in the ZIP is this file's, to scale or not."""
+    stem, kind = file.split(".")
+    return name.endswith((f"_{file}", f"_{stem}-to-scale.{kind}"))
+
+
 async def _output(app: Any, arguments: dict[str, Any], authorization: str, request: RouteRequest) -> dict[str, Any]:
     file, harness = arguments["file"], arguments.get("harness")
     if harness is None and file != "bom.csv":
@@ -49,6 +56,10 @@ async def _output(app: Any, arguments: dict[str, Any], authorization: str, reque
     if not 200 <= status < 300:
         return invoke.route_error(status, raw)
     url = settings.PUBLIC_BASE_URL.strip().rstrip("/") + path + (f"?{query}" if query else "")
+    if file == "all.zip":
+        with zipfile.ZipFile(io.BytesIO(raw)) as packed:
+            left_out = [f for f in (*_TABLES, *_PRINTS) if f != file and not any(_is(name, f) for name in packed.namelist())]
+        return invoke.success_result({"file": file, "url": url, "bytes": len(raw), **({"leftOut": left_out} if left_out else {})})
     if file in _PRINTS:
         return invoke.success_result({"file": file, "url": url, "bytes": len(raw)})
     columns, *rows = csv.reader(io.StringIO(raw.decode("utf-8-sig")))

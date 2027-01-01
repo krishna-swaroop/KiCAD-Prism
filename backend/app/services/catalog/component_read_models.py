@@ -926,26 +926,30 @@ class CatalogComponentReadModels:
     @staticmethod
     def changed_by(conn: Any, component_id: str) -> list[str]:
         """The current revision's author and whoever changed the part since its last release; none of them may approve it.
-        Reopening a release copies it, which changes nothing until the copy is edited."""
+        Reopening a release copies it: until the copy is edited, it is the work of whoever wrote the release."""
         rows = conn.execute(
             """
-            SELECT DISTINCT revision.created_by
-            FROM component_revisions revision
-            JOIN components component ON component.id = revision.component_id
-            LEFT JOIN component_revisions parent ON parent.id = revision.parent_revision_id
-            WHERE revision.component_id = %s AND revision.created_by <> '' AND (
-                revision.id = component.current_revision_id
-                OR (revision.version > COALESCE((
-                        SELECT MAX(released.version) FROM component_release_records record
-                        JOIN component_revisions released ON released.id = record.revision_id
-                        WHERE record.component_id = revision.component_id), 0)
-                    AND NOT (revision.change_kind = 'new_draft' AND revision.manifest_hash <> ''
-                             AND revision.manifest_hash = COALESCE(parent.manifest_hash, ''))))
-            ORDER BY revision.created_by
+            WITH made AS (
+                SELECT revision.version, revision.created_by, parent.created_by AS copied_from,
+                       revision.id = component.current_revision_id AS head,
+                       revision.change_kind = 'new_draft' AND revision.manifest_hash <> ''
+                           AND revision.manifest_hash = parent.manifest_hash AS copy
+                FROM component_revisions revision
+                JOIN components component ON component.id = revision.component_id
+                LEFT JOIN component_revisions parent ON parent.id = revision.parent_revision_id
+                WHERE revision.component_id = %(part)s
+            )
+            SELECT DISTINCT CASE WHEN copy THEN copied_from ELSE created_by END AS created_by
+            FROM made
+            WHERE head OR (copy IS NOT TRUE AND version > COALESCE((
+                SELECT MAX(released.version) FROM component_release_records record
+                JOIN component_revisions released ON released.id = record.revision_id
+                WHERE record.component_id = %(part)s), 0))
+            ORDER BY created_by
             """,
-            (component_id,),
+            {"part": component_id},
         ).fetchall()
-        return [str(row["created_by"]) for row in rows]
+        return [str(row["created_by"]) for row in rows if row["created_by"]]
 
     def get_component_revision(
         self, conn: Any, component_id: str, revision_id: str

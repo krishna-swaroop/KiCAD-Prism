@@ -50,7 +50,8 @@ class Options:
 
 
 def clean(text: str | None) -> str:
-    return re.sub(r"[^A-Za-z0-9]+", "-", text or "").strip("-")
+    """As it is in a file name, of which it is a part: no file system takes more than 255 characters."""
+    return re.sub(r"[^A-Za-z0-9]+", "-", text or "").strip("-")[:60].rstrip("-")
 
 
 def about(system: str, harness: str, revision: int | None, date: str, partial: bool, numbered: Mapping[str, Any] | None = None) -> dict[str, Any]:
@@ -105,7 +106,7 @@ def make_all(source: Source, options: Options) -> tuple[bytes, list[str]]:
     """A ZIP of every file, and those it has to go without."""
     from app.systems import harness_continuity, harness_formboard, harness_labels
 
-    nothing = (harness_continuity.NoChecks, harness_continuity.NothingToCheck, harness_formboard.FormboardBlocked, harness_labels.NothingToLabel)
+    nothing = (harness_continuity.NoChecks, harness_continuity.NothingToCheck, harness_continuity.PinsHidden, harness_formboard.FormboardBlocked, harness_labels.NothingToLabel)
     out, absent = io.BytesIO(), []
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as made:
         for output in FILES:

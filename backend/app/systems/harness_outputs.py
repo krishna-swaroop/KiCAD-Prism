@@ -28,7 +28,7 @@ MATING_COLUMNS = ("connector", "label", "part", "mates", "mates_part", "mates_ha
 BOM_COLUMNS = ("kind", "mpn", "manufacturer", "description", "quantity", "total_length_mm", "unknown_lengths", "used_on")
 
 CUT_COLUMNS = ("wires", "quantity", "kind", "part", "awg", "mm2", "color", "stripe", "markers", "cut_length_mm", "length_source", "strip_a_mm",
-               "strip_b_mm", "not_in_catalog")
+               "strip_b_mm", "unknown")
 
 #: Which version of what a file is of, on every row: a table that is renamed or pasted still says so.
 ABOUT_COLUMNS = ("system", "harness", "part_number", "part_revision", "revision", "date", "hidden_boards")
@@ -112,6 +112,12 @@ def _lacking(wire: Mapping[str, Any]) -> list[str]:
             if (term := ((wire.get("lengths") or {}).get(side) or {}).get(key)) and term.get("missing")]
 
 
+def _unstripped(wire: Mapping[str, Any]) -> list[str]:
+    """The ends that are stripped, nobody knows how far: no contact is chosen, or the catalog does not say."""
+    return [f"{wire[side]['at'].upper()}{'-' + _pin(wire[side]) if _pin(wire[side]) else ''} strip length{' of ' + term['missing'] if term.get('missing') else ''}"
+            for side in ("a", "b") if (term := ((wire.get("lengths") or {}).get(side) or {}).get("strip")) is not None and term.get("mm") is None]
+
+
 def wire_rows(h: Mapping[str, Any]) -> list[Row]:
     """One row per wire, in the harness's order."""
     names, called = place_names(h), designators(h)
@@ -144,10 +150,10 @@ def cut_rows(h: Mapping[str, Any]) -> list[Row]:
         row = rows[w["id"]]
         cut = {"kind": "Wire", **{key: row[key] for key in ("part", "awg", "mm2", "color", "stripe", "markers", "cut_length_mm", "length_source")},
                "strip_a_mm": row["from_strip_mm"], "strip_b_mm": row["to_strip_mm"]}
-        alike = found.setdefault(repr(cut), {**cut, "wires": [], "quantity": 0, "not_in_catalog": []})
+        alike = found.setdefault(repr(cut), {**cut, "wires": [], "quantity": 0, "unknown": []})
         alike["wires"].append(row["wire"])
         alike["quantity"] += 1
-        alike["not_in_catalog"] += row["not_in_catalog"]
+        alike["unknown"] += [*row["not_in_catalog"], *_unstripped(w)]
     out = list(found.values())
     for c in h["cables"]:
         if c["kind"] != "cable" or c.get("bought"):
@@ -158,7 +164,7 @@ def cut_rows(h: Mapping[str, Any]) -> list[Row]:
         longest = next((core["length_source"] for core in cores if core["cut_length_mm"] == c.get("cutMm")), SOURCES[None])
         out.append({"wires": [c["designator"]], "quantity": 1, "kind": "Cable", "part": c.get("part"), "cut_length_mm": c.get("cutMm"),
                     "length_source": "Estimated" if c.get("cutMm") is not None and "Estimated" in sources else longest,
-                    "not_in_catalog": [said for core in cores for said in core["not_in_catalog"]]})
+                    "unknown": [said for core in cores for said in core["not_in_catalog"]]})
     return out
 
 
@@ -264,7 +270,7 @@ def system_bom_rows(view: Mapping[str, Any]) -> list[Row]:
 
 def _cell(value: Any, column: str = "") -> str:
     if isinstance(value, list):
-        return (" / " if column == "markers" else "; " if column == "not_in_catalog" else " ").join(str(v) for v in value)
+        return (" / " if column == "markers" else "; " if column in ("not_in_catalog", "unknown") else " ").join(str(v) for v in value)
     if column == "mm2" and isinstance(value, (int, float)):
         # 0.35 and 0.75 mm² are sizes of their own, not 0.4 and 0.8.
         return f"{value:g}"
