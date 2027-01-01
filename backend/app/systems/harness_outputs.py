@@ -189,6 +189,9 @@ def system_bom_rows(view: Mapping[str, Any]) -> list[Row]:
 def _cell(value: Any, column: str = "") -> str:
     if isinstance(value, list):
         return (" / " if column == "markers" else " ").join(str(v) for v in value)
+    if column == "mm2" and value is not None:
+        # 0.35 and 0.75 mm² are sizes of their own, not 0.4 and 0.8.
+        return f"{value:g}"
     return number(value) if isinstance(value, float) else "" if value is None else str(value)
 
 

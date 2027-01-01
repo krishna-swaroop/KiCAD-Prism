@@ -74,9 +74,11 @@ class HarnessOutputTests(unittest.TestCase):
         h = harness()
         h["wires"][0] |= {"gauge": None, "sizeMm2": 0.5}
         self.assertEqual([(r["awg"], r.get("mm2")) for r in outputs.wire_rows(h)], [(None, 0.5), (24, None), (None, None)])
+        h["wires"][0]["sizeMm2"] = 0.35
+        self.assertIn(",0.35,white,", outputs.csv_text(outputs.WIRE_COLUMNS, outputs.wire_rows(h)))
         words = [w for sheet in printed(h) for w in sheet]
         self.assertIn("MM²", words)
-        self.assertIn("0.5", words)
+        self.assertIn("0.35", words)
         self.assertNotIn("MM²", [w for sheet in printed(harness()) for w in sheet])
 
     def test_the_wire_list_names_both_ends_and_where_each_length_is_from(self) -> None:
