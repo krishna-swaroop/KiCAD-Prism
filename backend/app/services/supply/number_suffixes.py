@@ -6,17 +6,20 @@
   person saying so.
 
 A comma and three digits is Nexperia's and NXP's packing code and is always packaging. The rest is the table
-``number_suffixes``, which an administrator edits; it began as the list below.
+``number_suffixes``, which an administrator edits; it began as the list below. What an ending means at one maker only is in
+``_MAKER_ENDINGS``.
 """
 
 from __future__ import annotations
 
 import re
 import time
+from functools import lru_cache
 from typing import Any
 
 from app.services.supply.audit import actor_text, write_audit
 from app.services.supply.identity import match_key
+from app.services.supply.makers import same_maker
 
 PACKAGING = "packaging"
 GRADE = "grade"
@@ -92,3 +95,63 @@ def remove(conn, key: str, actor: str) -> bool:
         write_audit(conn, actor, "number_suffix.remove", key, {}, subject_kind="number_suffix")
         refresh(conn, force=True)
     return gone is not None
+
+
+# Endings that mean something only at one maker: its lead-free mark, its reel codes. Patterns over the ``match_key`` of the ending (no
+# dashes). Automotive and other grades are left out on purpose, as is every letter that names a package or a tolerance.
+_MAKER_ENDINGS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("Analog Devices",), r"Z?(R2|R5|R7|RL7?|REEL7?)?"),
+    (("Linear Technology",), r"#TR"),
+    (("Maxim Integrated", "Dallas Semiconductor"), r"\+(T|TR|T&R)?|/T&R"),
+    (("Mini-Circuits",), r"\+"),
+    (("onsemi", "Fairchild Semiconductor"), r"(T[1-5]|R2|RL|TX)?G|T[1-5]|R2"),
+    (("Diodes Incorporated",), r"(7|13)F?"),
+    (("Infineon Technologies", "International Rectifier"), r"([EHL]\d{4})?(X[KTU][A-Z]{2}\d|XT)?|(TR)?PBF"),
+    (("Nexperia", "NXP Semiconductors"), r"[FHJX]|AZ"),
+    (("STMicroelectronics",), r"T4"),
+    (("ROHM Semiconductor",), r"TL"),
+    (("Vishay",), r"([EGM]\dA?)?(/\d{1,2}[A-Z]{0,2}|/[A-Z]|08|18)?|(TR)?PBF"),
+    (("Littelfuse",), r"2|TG|[KNY]R"),
+    (("Bourns",), r"[02]"),
+    (("Murata",), r"[BDJKL]"),
+    (("Coilcraft",), r"[BCD]"),
+    (("Kemet",), r"TU"),
+    (("TDK",), r"TL?000"),
+    (("Samsung Electro-Mechanics",), r"E"),
+    (("Panasonic",), r"V"),
+    (("TE Connectivity",), r"TDF?"),
+    (("Amphenol", "FCI"), r"LF"),
+    (("Altera",), r"N"),
+    (("Samtec",), r"[FT]R"),
+)
+
+
+@lru_cache(maxsize=4096)
+def _patterns(maker: str) -> tuple[re.Pattern[str], ...]:
+    return tuple(re.compile(pattern) for names, pattern in _MAKER_ENDINGS if any(same_maker(maker, name) for name in names))
+
+
+def _set_apart(base_key: str, listed: str) -> bool:
+    """Whether the listed number sets its ending apart from the base with a mark ("MF-RX065/72-0"), not as more digits."""
+
+    taken = ""
+    for position, char in enumerate(listed):
+        if taken == base_key:
+            return not char.isalnum()
+        taken = match_key(listed[:position + 1])
+    return False
+
+
+def same_part(base: str, listed: str, maker: str) -> bool:
+    """Whether ``listed`` is ``base``, a number of ``maker``'s, with an ending that only says how it is packed or that it is lead-free."""
+
+    base_key, key = match_key(base), match_key(listed)
+    ending = key[len(base_key):]
+    if not base_key or not ending or not key.startswith(base_key):
+        return False
+    # Digits after digits are another number ("14102" and "141022") unless the maker writes a mark between them.
+    if ending[0].isdigit() and not _set_apart(base_key, listed):
+        return False
+    if kind_of(ending) is not None:
+        return kind_of(ending) == PACKAGING
+    return any(pattern.fullmatch(ending) for pattern in _patterns(maker))

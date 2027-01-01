@@ -18,7 +18,7 @@ from typing import Callable
 from app.services.supply import clock, counted, number_suffixes, parts, settle
 from app.services.supply.audit import actor_text, write_audit
 from app.services.supply.identity import alias_key, match_key
-from app.services.supply.makers import same_maker
+from app.services.supply.makers import sold_as, same_maker, successor
 from app.services.supply.models import Offer, PartMatch
 from app.services.supply.providers.base import SupplyProvider
 from app.services.supply.store import SupplyStore, supply_store
@@ -29,6 +29,8 @@ MANUAL = "manual"
 UNRESOLVED = "manufacturer_unresolved"
 NEAR = "near"
 LONGER = "longer number"
+SAME_MAKER = "same maker as the part"
+SUCCESSOR = "sold by this maker today"
 REJECTED = "rejected"
 GONE = "gone"
 
@@ -61,7 +63,7 @@ def classify(
     """The match state and the reason, from facts alone.
 
     The same number counts when the distributor's spelling names the part's maker: its manufacturer, a spelling of it, one
-    the part has been seen under (``known``), or the same maker by ``makers.same_maker`` as its name or any of its maker's
+    the part has been seen under (``known``), who sells its parts today (``makers.SUCCESSORS``), or the same maker by ``makers.same_maker`` as its name or any of its maker's
     ``spellings`` ("MAXIM" and the learned "Analog Devices Inc./Maxim Integrated"). Another maker's listing of the
     number is ``near``, kept and shown on the part but never counted.
     """
@@ -75,7 +77,9 @@ def classify(
     if resolution.status == "confirmed" and resolution.manufacturer_id == part.manufacturer_id:
         return EXACT, "part number and manufacturer match"
     if alias_key(match.manufacturer) in known or any(same_maker(match.manufacturer, name) for name in (part.manufacturer_name, *spellings)):
-        return EXACT, "same maker as the part"
+        return EXACT, SAME_MAKER
+    if successor(match.manufacturer, part.manufacturer_name):
+        return EXACT, SUCCESSOR
     return NEAR, "same part number, different manufacturer"
 
 
@@ -130,7 +134,7 @@ class DiscoveryService:
                 resolution = parts.resolve_manufacturer(conn, match.manufacturer, provider=match.provider)
                 state, reason = classify(part, match, resolution, known, numbers, spellings)
                 state = self._upsert(conn, connector_id, part.id, match, state, reason, self._clock())
-                if state == EXACT and reason == "same maker as the part":
+                if state == EXACT and reason == SAME_MAKER:
                     parts.record_spelling(conn, part.id, match.manufacturer, "learned")
                 if state == EXACT and match.datasheet_url:
                     remember_datasheet(conn, part.id, match.datasheet_url)
@@ -162,16 +166,14 @@ class DiscoveryService:
         if part.provisional:
             return []
         if any(
-            match_key(match.mpn) in numbers and same_maker(match.manufacturer, part.manufacturer_name) for match in matches
+            match_key(match.mpn) in numbers and sold_as(match.manufacturer, part.manufacturer_name) for match in matches
         ):
             return []
         added = []
         for match in matches:
-            key = match_key(match.mpn)
-            ending = key[len(part.match_key):]
-            if key.startswith(part.match_key) and ending and number_suffixes.kind_of(ending) == number_suffixes.PACKAGING and same_maker(match.manufacturer, part.manufacturer_name):
+            if number_suffixes.same_part(part.mpn, match.mpn, part.manufacturer_name) and sold_as(match.manufacturer, part.manufacturer_name):
                 if parts.add_number(conn, part.id, match.mpn, "system", "suffix"):
-                    added.append(key)
+                    added.append(match_key(match.mpn))
         return added
 
     @staticmethod

@@ -4,11 +4,12 @@ A part made from a line nobody has checked is provisional: its maker is the name
 search or read of it brings listings of its number, each with the maker the distributor names. Spellings are grouped into
 makers (``makers.same_maker``) and counted by how many distributors list each:
 
-* a maker that is the written name settles it;
-* one maker settles it;
-* several makers, one listed by at least two distributors and by more than any other, settles it (the original against
-  clones, as for FDN308P);
-* otherwise a person chooses (``needs_choice``).
+* a maker that is the written name, or who sells its parts today (``makers.SUCCESSORS``), settles it, and the part keeps the
+  written name;
+* without a written name, one maker settles it, and so does one of several that at least two distributors list and more than
+  any other (the original against clones, as for FDN308P);
+* otherwise a person chooses (``needs_choice``). A written name is never overruled by makers it has nothing to do with: a bare
+  number ("45064") is a transformer at one and a screwdriver at another.
 
 A part whose maker is known never asks, except when no distributor lists its number under that maker while some list it
 under another (a rename, an acquisition): then the question is whether they are the same maker.
@@ -22,7 +23,7 @@ from typing import Any
 from app.services.supply import parts
 from app.services.supply.audit import actor_text, write_audit
 from app.services.supply.identity import alias_key, match_key
-from app.services.supply.makers import might_be_same, same_maker
+from app.services.supply.makers import might_be_same, same_maker, sold_as, successor
 
 SYSTEM = "system"
 LEARNED = "learned"
@@ -75,13 +76,14 @@ def _clusters(rows: list[dict[str, Any]], canon) -> list[dict[str, Any]]:
 
 
 def _leader(clusters: list[dict[str, Any]], written: str, canon) -> dict[str, Any] | None:
-    ours = next((item for item in clusters if any(same_maker(spelling, written, canon) for spelling in item["spellings"])), None) if alias_key(written) and written != parts.UNKNOWN_NAME else None
-    if ours is not None:
-        return ours
+    if alias_key(written) and written != parts.UNKNOWN_NAME:
+        for matches in (lambda spelling: same_maker(spelling, written, canon), lambda spelling: successor(spelling, written)):
+            ours = next((item for item in clusters if any(matches(spelling) for spelling in item["spellings"])), None)
+            if ours is not None:
+                return ours
+        return None
     if len(clusters) == 1:
-        # A name a person wrote is not overruled by one distributor's word; it is by two, or when no name was written.
-        unwritten = not alias_key(written) or written == parts.UNKNOWN_NAME
-        return clusters[0] if unwritten or len(clusters[0]["connectors"]) >= MIN_SUPPORT else None
+        return clusters[0]
     ranked = sorted(clusters, key=lambda item: len(item["connectors"]), reverse=True)
     if len(ranked) > 1 and len(ranked[0]["connectors"]) >= MIN_SUPPORT and len(ranked[0]["connectors"]) > len(ranked[1]["connectors"]):
         return ranked[0]
@@ -92,7 +94,7 @@ def _apply(conn, part: parts.PartRecord, clusters: list[dict[str, Any]], leader:
     """Make ``leader`` this part's maker: its listings count, the others are another maker's."""
 
     canon = parts._known_keys(conn).get  # noqa: SLF001
-    own = any(same_maker(spelling, part.manufacturer_name, canon) for spelling in leader["spellings"]) and part.manufacturer_name != parts.UNKNOWN_NAME
+    own = any(sold_as(spelling, part.manufacturer_name, canon) for spelling in leader["spellings"]) and part.manufacturer_name != parts.UNKNOWN_NAME
     target = part.manufacturer_id
     if not own:
         best = leader["spellings"].most_common(1)[0][0]
@@ -123,7 +125,9 @@ def _apply(conn, part: parts.PartRecord, clusters: list[dict[str, Any]], leader:
                     ("same part number, different maker", actor, row["id"]),
                 )
     for spelling in leader["spellings"]:
-        parts.record_spelling(conn, part.id, spelling, LEARNED if actor == SYSTEM else "person")
+        # Who sells the maker's parts today is not a spelling of the maker.
+        if not own or not successor(spelling, part.manufacturer_name):
+            parts.record_spelling(conn, part.id, spelling, LEARNED if actor == SYSTEM else "person")
     write_audit(conn, actor, "part.settle", part.id, {"manufacturer_id": target, "by": "distributors" if actor == SYSTEM else "person"}, subject_kind="part")
     return "settled"
 
@@ -151,10 +155,13 @@ def settle_part(conn, part_id: str, actor: str = SYSTEM) -> str:
 
 
 def _worth_asking(clusters: list[dict[str, Any]], maker: str) -> bool:
-    """Whether a maker other than the part's is plausibly the same one: two distributors list the number under it, or its name
-    shares a distinctive word with the part's. One unrelated maker at one distributor is a second source, not a rename."""
+    """Whether a maker other than the part's is plausibly the same one: its name shares a distinctive word with the part's, or it
+    is the only other one and two distributors list the number under it. Several unrelated makers are second sources of a common
+    number (BAV99), not a rename."""
 
-    return any(len(cluster["connectors"]) >= MIN_SUPPORT or any(might_be_same(spelling, maker) for spelling in cluster["spellings"]) for cluster in clusters)
+    if any(might_be_same(spelling, maker) for cluster in clusters for spelling in cluster["spellings"]):
+        return True
+    return len(clusters) == 1 and len(clusters[0]["connectors"]) >= MIN_SUPPORT
 
 
 def _option(cluster: dict[str, Any]) -> dict[str, Any]:
@@ -222,7 +229,7 @@ def _number_questions(conn, canon, part_ids: set[str] | None = None) -> list[dic
         seen: dict[str, dict[str, Any]] = {}
         for listing in near.get(part["id"], []):
             key = match_key(listing["raw_mpn"] or "")
-            if key and key != part["match_key"] and key.startswith(part["match_key"]) and same_maker(listing["raw_manufacturer"] or "", part["maker"], canon):
+            if key and key != part["match_key"] and key.startswith(part["match_key"]) and sold_as(listing["raw_manufacturer"] or "", part["maker"], canon):
                 item = seen.setdefault(key, {"key": key, "spelling": listing["raw_mpn"], "spellings": [listing["raw_mpn"]], "connectors": set(), "listings": 0})
                 item["connectors"].add(listing["connector"])
                 item["listings"] += 1

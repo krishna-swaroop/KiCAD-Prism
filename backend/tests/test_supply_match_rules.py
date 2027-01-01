@@ -1,0 +1,141 @@
+"""Which listings are a part's: makers that were taken over, endings that only say packaging or lead-free, and who may settle a maker.
+
+The pairs are real numbers distributors list. The database tests need ``PRISM_DATABASE_URL`` and use a disposable schema.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import unittest
+import uuid
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app.services.supply.makers import same_maker, sold_as  # noqa: E402
+from app.services.supply.number_suffixes import same_part  # noqa: E402
+
+POSTGRES_URL = os.environ.get("PRISM_DATABASE_URL", "").strip()
+
+
+class MakerNameTests(unittest.TestCase):
+    def test_who_sells_a_makers_parts_today(self) -> None:
+        for maker, listed in (
+            ("LINEAR TECHNOLOGY", "Analog Devices Inc."), ("FAIRCHILD SEMICONDUCTOR", "onsemi"), ("NATIONAL SEMICONDUCTOR", "Texas Instruments"),
+            ("RAMTRON", "Infineon Technologies"), ("AVAGO TECHNOLOGIES", "Broadcom / Avago"), ("IDT", "Renesas Electronics"),
+            ("NXP SEMICONDUCTORS", "Nexperia USA Inc."), ("TYCO ELECTRONICS", "Littelfuse"), ("HIROSE (HRS)", "Hirose Connector"),
+        ):
+            self.assertTrue(sold_as(listed, maker), (maker, listed))
+            self.assertFalse(same_maker(listed, maker), "they stay two makers")
+            self.assertFalse(sold_as(maker, listed), "one way only")
+        for maker, listed in (("LINEAR SYSTEMS", "Analog Devices"), ("FAIRCHILD SEMICONDUCTOR", "Taiwan Semiconductor"), ("MAXLINEAR", "Analog Devices")):
+            self.assertFalse(sold_as(listed, maker), (maker, listed))
+
+    def test_names_that_only_look_alike(self) -> None:
+        for one, two in (("LITE-ON SEMICONDUCTOR", "ON SEMICONDUCTOR"), ("JOHNSON", "JOHANSON")):
+            self.assertFalse(same_maker(one, two), (one, two))
+        for one, two in (("KYOCERA AVX", "AVX"), ("Welwyn Components / TT Electronics", "TT ELECTRONICS"), ("ONSEMI / FAIRCHILD", "ON SEMICONDUCTOR")):
+            self.assertTrue(same_maker(one, two), (one, two))
+
+
+class EndingTests(unittest.TestCase):
+    def test_the_same_part_packed_otherwise_or_lead_free(self) -> None:
+        for maker, base, listed in (
+            ("ANALOG DEVICES", "AD587JN", "AD587JNZ"), ("ANALOG DEVICES", "AD8000YRD", "AD8000YRDZ-REEL7"), ("LINEAR TECHNOLOGY", "LTC1540IMS8", "LTC1540IMS8#TRPBF"),
+            ("MAXIM", "MAX3051ESA", "MAX3051ESA+T"), ("MINI-CIRCUITS", "ERA-3", "ERA-3+"), ("MURATA", "LQH32CN4R7M33", "LQH32CN4R7M33L"),
+            ("ON SEMICONDUCTOR", "2V7002K", "2V7002KT1G"), ("DIODES INCORPORATED", "BZT52C2V7", "BZT52C2V7-7-F"), ("INFINEON", "IKW15N120BH6", "IKW15N120BH6XKSA1"),
+            ("VISHAY", "BZX84B3V0", "BZX84B3V0-E3-08"), ("VISHAY", "B330LA-M3", "B330LA-M3/61T"), ("BOURNS", "MF-RX065/72", "MF-RX065/72-0"),
+            ("TEXAS INSTRUMENTS", "REF5030ID", "REF5030IDR"), ("NXP SEMICONDUCTORS", "74LVC07AD", "74LVC07AD,118"),
+        ):
+            self.assertTrue(same_part(base, listed, maker), (maker, base, listed))
+
+    def test_another_part(self) -> None:
+        for maker, base, listed in (
+            ("ANALOG DEVICES", "AD8028AR", "AD8028ARMZ"),  # another package
+            ("ANALOG DEVICES", "ADP7104ARD", "ADP7104ARDZ-5.0-R7"),  # another voltage
+            ("ANALOG DEVICES", "AD8000YRD", "AD8000YRD-EBZ"),  # a board
+            ("MAXIM", "DS18S20", "DS18S20Z+"),
+            ("VISHAY", "BZX84B3V0", "BZX84B3V0-HE3-08"),  # automotive
+            ("NEXPERIA", "LSF0102DP", "LSF0102DP-Q100H"),
+            ("ON SEMICONDUCTOR", "MM3Z4V3", "MM3Z4V3C"),  # a tolerance
+            ("DIODES INCORPORATED", "BZT52C2V7", "BZT52C2V7T-7"),
+            ("TEXAS INSTRUMENTS", "AD587JN", "AD587JNZ"),  # the ending is another maker's
+            ("BOURNS", "14102", "141022"),  # more digits, not an ending
+            ("ESPRESSIF", "ESP32-WROVER-I", "ESP32-WROVER-IB"),
+            ("MURATA", "LQH32CN4R7M33L", "LQH32CN4R7M33"),
+        ):
+            self.assertFalse(same_part(base, listed, maker), (maker, base, listed))
+
+
+@unittest.skipUnless(POSTGRES_URL, "PRISM_DATABASE_URL is required for supply database tests")
+class StoredListingTests(unittest.TestCase):
+    """What the aliases task makes of listings found before."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from app.services.supply.store import SupplyStore
+
+        cls.store = type("TestSupplyStore", (SupplyStore,), {"schema": f"supply_rules_test_{uuid.uuid4().hex[:8]}"})()
+        cls.store.initialize()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        from support.postgres import APPLICATION_URL, drop_schema
+
+        drop_schema(cls.store.schema, url=APPLICATION_URL)
+
+    def setUp(self) -> None:
+        with self.store.connection() as conn:
+            for table in ("supply_listings", "supply_parts", "supply_manufacturers", "supply_connectors", "supply_accounts"):
+                conn.execute(f"DELETE FROM {table}")
+            for n in (1, 2):
+                conn.execute("INSERT INTO supply_accounts (id, provider, account_key, daily_budget, interactive_reserve_pct) VALUES (%s, 'fake', %s, 0, 10)", (f"a{n}", f"k{n}"))
+                conn.execute("INSERT INTO supply_connectors (id, provider, storefront, display_name, account_id, created_by) VALUES (%s, 'fake', %s, %s, %s, 'x')",
+                             (f"c{n}", str(n), f"Shop {n}", f"a{n}"))
+
+    def sort(self, maker: str, mpn: str, listings: list[tuple[str, str]], *, provisional: bool = False):
+        """Runs the task over one part's near listings; the part's maker after it, the numbers that count, and the question left."""
+
+        from app.services.supply import maker_backfill, settle
+        from app.services.supply.identity import alias_key, match_key
+
+        with self.store.connection() as conn:
+            conn.execute("INSERT INTO supply_manufacturers (id, name, name_key, provisional) VALUES ('m', %s, %s, %s)", (maker, alias_key(maker), provisional))
+            conn.execute("INSERT INTO supply_parts (id, manufacturer_id, mpn, match_key) VALUES ('p', 'm', %s, %s)", (mpn, match_key(mpn)))
+            for n, (number, listed) in enumerate(listings):
+                reason = "same part number, different manufacturer" if match_key(number) == match_key(mpn) else "longer number"
+                conn.execute(
+                    "INSERT INTO supply_listings (id, connector_id, sku, part_id, raw_mpn, raw_manufacturer, match_state, match_reason) "
+                    "VALUES (%s, %s, %s, 'p', %s, %s, 'near', %s)", (f"l{n}", f"c{n % 2 + 1}", f"s{n}", number, listed, reason))
+            for _pass in range(2):
+                settle.learn_aliases(conn)
+                maker_backfill.resort(conn)
+            name = conn.execute("SELECT m.name FROM supply_parts p JOIN supply_manufacturers m ON m.id = p.manufacturer_id WHERE p.id = 'p'").fetchone()["name"]
+            counted = {row["raw_mpn"] for row in conn.execute("SELECT raw_mpn FROM supply_listings WHERE match_state = 'exact'").fetchall()}
+            spellings = {row["alias_text"] for row in conn.execute("SELECT alias_text FROM supply_part_spellings").fetchall()}
+            return name, counted, spellings, [item["kind"] for item in settle.needs_choice(conn)]
+
+    def test_a_taken_over_makers_part_keeps_its_maker_and_teaches_no_spelling(self) -> None:
+        found = self.sort("LINEAR TECHNOLOGY", "LT1013DS8", [("LT1013DS8#PBF", "Analog Devices Inc."), ("LT1013DS8#TRPBF", "ANALOG DEVICES")])
+        self.assertEqual(found, ("LINEAR TECHNOLOGY", {"LT1013DS8#PBF", "LT1013DS8#TRPBF"}, set(), []))
+
+    def test_a_provisional_part_of_one_settles_under_its_own_name(self) -> None:
+        found = self.sort("FAIRCHILD SEMICONDUCTOR", "BZX84C4V7", [("BZX84C4V7", "Rectron"), ("BZX84C4V7", "onsemi")], provisional=True)
+        self.assertEqual(found, ("FAIRCHILD SEMICONDUCTOR", {"BZX84C4V7"}, set(), []))
+
+    def test_an_unrelated_maker_never_replaces_the_written_one(self) -> None:
+        found = self.sort("MYRRA", "45064", [("45064", "Wiha"), ("45064", "Wiha")], provisional=True)
+        self.assertEqual(found, ("MYRRA", set(), set(), ["maker"]), "a transformer and a screwdriver: a person says")
+
+    def test_a_longer_number_that_is_another_part_stays_a_question(self) -> None:
+        found = self.sort("ESPRESSIF", "ESP32-WROVER-I", [("ESP32-WROVER-IB", "Espressif Systems")])
+        self.assertEqual((found[1], found[3]), (set(), ["number"]))
+
+    def test_second_sources_of_a_common_number_are_not_a_question(self) -> None:
+        found = self.sort("VISHAY", "BAT42WS", [("BAT42WS", "Taiwan Semiconductor"), ("BAT42WS", "MSKSEMI"), ("BAT42WS", "Yangzhou Yangjie")])
+        self.assertEqual((found[1], found[3]), (set(), []))
+
+
+if __name__ == "__main__":
+    unittest.main()

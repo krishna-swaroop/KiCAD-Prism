@@ -5,8 +5,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services.supply import parts, settle
-from app.services.supply.discovery import EXACT, NEAR, UNRESOLVED, classify
+from app.services.supply import number_suffixes, parts, settle
+from app.services.supply.discovery import EXACT, LONGER, NEAR, SAME_MAKER, UNRESOLVED, classify
+from app.services.supply.makers import sold_as
 from app.services.supply.models import PartMatch
 
 # A near listing a maker rule can change: same number, another spelling of the maker. One of another number stays near.
@@ -48,9 +49,40 @@ def resort(conn) -> int:
         if state != EXACT:
             continue
         conn.execute("UPDATE supply_listings SET match_state = %s, match_reason = %s, matched_by = 'discovery' WHERE id = %s", (state, reason, row["id"]))
-        parts.record_spelling(conn, row["part_id"], row["raw_manufacturer"] or "", "learned")
+        if reason == SAME_MAKER:
+            parts.record_spelling(conn, row["part_id"], row["raw_manufacturer"] or "", "learned")
+        moved += 1
+    return moved + _resort_endings(conn) + _settle_waiting(conn)
+
+
+def _resort_endings(conn) -> int:
+    """Listings of a longer number whose ending only says how the part is packed or that it is lead-free (``number_suffixes.same_part``)
+    become the part's, where nothing counts for it yet: what a search does with a new answer (``DiscoveryService``)."""
+
+    number_suffixes.refresh(conn)
+    moved = 0
+    for row in _waiting(conn, "l.match_state = %s AND l.match_reason = %s AND NOT EXISTS (SELECT 1 FROM supply_listings o "
+                              "WHERE o.part_id = l.part_id AND supply_counted(o.match_state))", (NEAR, LONGER)):
+        part = parts.get_part(conn, row["part_id"])
+        if part.provisional or not number_suffixes.same_part(part.mpn, row["raw_mpn"] or "", part.manufacturer_name):
+            continue
+        if not sold_as(row["raw_manufacturer"] or "", part.manufacturer_name):
+            continue
+        parts.add_number(conn, part.id, row["raw_mpn"], settle.SYSTEM, "suffix")
+        conn.execute("UPDATE supply_listings SET match_state = %s, match_reason = %s, matched_by = 'discovery' WHERE id = %s",
+                     (EXACT, "packaging or lead-free ending", row["id"]))
         moved += 1
     return moved
+
+
+def _settle_waiting(conn) -> int:
+    """Parts waiting on their maker that today's rules settle."""
+
+    rows = conn.execute(
+        "SELECT p.id FROM supply_parts p JOIN supply_manufacturers m ON m.id = p.manufacturer_id WHERE m.provisional AND NOT p.ask_maker "
+        "AND EXISTS (SELECT 1 FROM supply_listings l WHERE l.part_id = p.id)"
+    ).fetchall()
+    return sum(settle.settle_part(conn, row["id"]) == "settled" for row in rows)
 
 
 def run(conn) -> dict[str, int]:
@@ -65,7 +97,7 @@ def run(conn) -> dict[str, int]:
             moved += 1
         elif state == NEAR:
             conn.execute("UPDATE supply_listings SET match_reason = %s WHERE id = %s", (reason, row["id"]))
-        if state == EXACT:
+        if state == EXACT and reason == SAME_MAKER:
             parts.record_spelling(conn, row["part_id"], row["raw_manufacturer"] or "", "learned")
     learned = settle.learn_aliases(conn)
     # A spelling nobody waits on is not a question any more.

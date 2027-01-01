@@ -22,12 +22,63 @@ from __future__ import annotations
 import re
 import time
 import unicodedata
+from functools import lru_cache
 from typing import Callable, Mapping, Sequence
 
 from app.services.supply.identity import alias_key
 
+# Who sells a maker's parts today: it was bought, sold that line, or trades under another name. One way: a Linear part listed by
+# Analog Devices is that part, while an Analog Devices part is not looked for under Linear. The part keeps its own maker.
+SUCCESSORS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Linear Technology", ("Analog Devices",)),
+    ("Maxim Integrated", ("Analog Devices",)),
+    ("Dallas Semiconductor", ("Maxim Integrated", "Analog Devices")),
+    ("Hittite Microwave", ("Analog Devices",)),
+    ("Fairchild Semiconductor", ("onsemi",)),
+    ("National Semiconductor", ("Texas Instruments",)),
+    ("Burr-Brown", ("Texas Instruments",)),
+    ("Unitrode", ("Texas Instruments",)),
+    ("International Rectifier", ("Infineon Technologies",)),
+    ("Cypress Semiconductor", ("Infineon Technologies",)),
+    ("Spansion", ("Cypress Semiconductor", "Infineon Technologies")),
+    ("Ramtron", ("Cypress Semiconductor", "Infineon Technologies")),
+    ("Atmel", ("Microchip Technology",)),
+    ("Micrel", ("Microchip Technology",)),
+    ("Microsemi", ("Microchip Technology",)),
+    ("Actel", ("Microsemi", "Microchip Technology")),
+    ("Supertex", ("Microchip Technology",)),
+    ("SMSC", ("Microchip Technology",)),
+    ("IDT", ("Renesas Electronics",)),
+    ("Integrated Device Technology", ("Renesas Electronics",)),
+    ("Intersil", ("Renesas Electronics",)),
+    ("Dialog Semiconductor", ("Renesas Electronics",)),
+    ("Avago Technologies", ("Broadcom",)),
+    ("Freescale Semiconductor", ("NXP Semiconductors",)),
+    ("Philips Semiconductors", ("NXP Semiconductors", "Nexperia")),
+    ("NXP Semiconductors", ("Nexperia",)),  # its discretes and logic
+    ("Xilinx", ("AMD", "Advanced Micro Devices")),
+    ("Altera", ("Intel",)),
+    ("Silicon Labs", ("Skyworks Solutions",)),  # its timing parts and isolators
+    ("Zetex", ("Diodes Incorporated",)),
+    ("Pericom", ("Diodes Incorporated",)),
+    ("Cooper Bussmann", ("Eaton", "Bussmann")),
+    ("TE Connectivity", ("Littelfuse",)),  # its circuit protection
+    ("IXYS", ("Littelfuse",)),
+    ("Epcos", ("TDK",)),
+    ("acam", ("ScioSense",)),
+    ("Nidec Copal", ("Nidec Components",)),
+    ("Omron", ("Aratas",)),
+    ("Hirose", ("Hirose Electric", "Hirose Connector", "HRS Hirose")),
+    ("Camden", ("CamdenBoss",)),
+    ("TT Welwyn", ("TT Electronics", "Welwyn Components")),
+    ("LCR Capacitors", ("LCR Components",)),
+)
+
+# Words one letter apart that name two companies.
+_TWO_MAKERS = frozenset({frozenset({"johnson", "johanson"})})
+
 # Usual spellings of large makers, as `alias_key`s. Only spellings of one maker's name: a maker that was bought (Linear,
-# Maxim, Fairchild) is its own maker here, and each part settles on its distributors' evidence.
+# Maxim, Fairchild) is its own maker here; ``SUCCESSORS`` says who sells its parts now.
 SEEDED: tuple[tuple[str, ...], ...] = (
     ("texas instruments", "ti", "texas instruments incorporated"),
     ("stmicroelectronics", "st", "stmicro", "st microelectronics", "st microelectronics group"),
@@ -102,6 +153,8 @@ def _close(one: str, two: str) -> bool:
 
     if one == two:
         return True
+    if frozenset({one, two}) in _TWO_MAKERS:
+        return False
     if _REPLACED in one or _REPLACED in two:
         pattern = re.compile("^" + "".join("." if ch == _REPLACED else re.escape(ch) for ch in one) + "$")
         return bool(pattern.match(two)) or (_REPLACED in two and bool(re.compile("^" + "".join("." if ch == _REPLACED else re.escape(ch) for ch in two) + "$").match(one)))
@@ -125,7 +178,10 @@ def _word_match(first: list[str], second: list[str]) -> bool:
         return True
     if not short or all(word in GENERIC for word in short):
         return False
-    return short != long_ and (short == long_[:len(short)] or (len(short) < len(long_) and _contains(long_, short)))
+    if short == long_[:len(short)]:
+        return short != long_
+    # Inside the other name ("KYOCERA AVX"), but not for the sake of a tiny word: "LITE-ON Semiconductor" is not "ON Semiconductor".
+    return any(len(word) >= 3 for word in short if word not in GENERIC) and _contains(long_, short)
 
 
 def _canonical() -> dict[str, str]:
@@ -163,15 +219,28 @@ def refresh(conn, *, force: bool = False) -> None:
     _loaded_at = now
 
 
+@lru_cache(maxsize=4096)
+def _successors(maker: str) -> tuple[str, ...]:
+    return tuple(new for old, now in SUCCESSORS if same_maker(maker, old) for new in now)
+
+
 def _set(canon: dict[str, str]) -> None:
     global _CANON, _SPELLINGS
     groups: dict[str, list[str]] = {}
     for spelling, group in canon.items():
         groups.setdefault(group, []).append(spelling)
+    _successors.cache_clear()
     _CANON, _SPELLINGS = canon, {group: tuple(spellings) for group, spellings in groups.items()}
 
 
 _set(dict(_DEFAULT))
+
+
+def _named_in(name: str, joint: str) -> bool:
+    """Whether ``joint`` names several makers and this is one of them ("Welwyn Components / TT Electronics")."""
+
+    words = _words(name)
+    return "/" in joint and not all(word in GENERIC for word in words) and any(_words(each) == words for each in joint.split("/"))
 
 
 def _contains(longer: list[str], shorter: list[str]) -> bool:
@@ -212,7 +281,7 @@ def same_maker(first: str, second: str, canonical: Callable[[str], str | None] |
         a, b = table(one), table(two)
         if a and b and a == b:
             return True
-    if _word_match(_words(first), _words(second)):
+    if _word_match(_words(first), _words(second)) or _named_in(first, second) or _named_in(second, first):
         return True
     # A spelling cut short or spelled out against a known spelling of the other's maker: "NXP Semicon" starts as "NXP" does,
     # and "NXP" is a spelling of "NXP USA Inc.". Short seeded spellings ("TI", "ST") are left out: too many names start so.
@@ -228,6 +297,18 @@ def same_maker(first: str, second: str, canonical: Callable[[str], str | None] |
             if letters in (_initials(_words(name)), _initials(_raw_words(name))):
                 return True
     return False
+
+
+def successor(listed: str, maker: str) -> bool:
+    """Whether the maker a distributor names is who sells ``maker``'s parts today (``SUCCESSORS``)."""
+
+    return any(same_maker(listed, name) for name in _successors(maker))
+
+
+def sold_as(listed: str, maker: str, canonical: Callable[[str], str | None] | Mapping[str, str] | None = None) -> bool:
+    """Whether a listing under ``listed`` can be a part of ``maker``'s: the same maker, or who sells its parts today."""
+
+    return same_maker(listed, maker, canonical) or successor(listed, maker)
 
 
 def sold_here(makers: Sequence[str], manufacturer: str) -> bool:
