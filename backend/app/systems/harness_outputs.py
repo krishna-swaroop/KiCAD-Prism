@@ -27,6 +27,9 @@ CONNECTOR_COLUMNS = (
 MATING_COLUMNS = ("connector", "label", "part", "mates", "mates_part", "mates_harnesses", "saver", "pins", "finish")
 BOM_COLUMNS = ("kind", "mpn", "manufacturer", "description", "quantity", "total_length_mm", "unknown_lengths", "used_on")
 
+CUT_COLUMNS = ("wires", "quantity", "kind", "part", "awg", "mm2", "color", "stripe", "markers", "cut_length_mm", "length_source", "strip_a_mm",
+               "strip_b_mm", "unknown")
+
 #: Which version of what a file is of, on every row: a table that is renamed or pasted still says so.
 ABOUT_COLUMNS = ("system", "harness", "part_number", "part_revision", "revision", "date", "hidden_boards")
 
@@ -109,6 +112,12 @@ def _lacking(wire: Mapping[str, Any]) -> list[str]:
             if (term := ((wire.get("lengths") or {}).get(side) or {}).get(key)) and term.get("missing")]
 
 
+def _unstripped(wire: Mapping[str, Any]) -> list[str]:
+    """The ends that are stripped, nobody knows how far: no contact is chosen, or the catalog does not say."""
+    return [f"{wire[side]['at'].upper()}{'-' + _pin(wire[side]) if _pin(wire[side]) else ''} strip length{' of ' + term['missing'] if term.get('missing') else ''}"
+            for side in ("a", "b") if (term := ((wire.get("lengths") or {}).get(side) or {}).get("strip")) is not None and term.get("mm") is None]
+
+
 def wire_rows(h: Mapping[str, Any]) -> list[Row]:
     """One row per wire, in the harness's order."""
     names, called = place_names(h), designators(h)
@@ -129,6 +138,52 @@ def wire_rows(h: Mapping[str, Any]) -> list[Row]:
             "comes_with": called.get(w.get("comesWith") or ""),
         })
     return rows
+
+
+MIXED = "mixed"
+
+
+def _shared_strips(cores: list[tuple[Mapping[str, Any], Row]]) -> Row:
+    """How far all the cores of a cable are stripped at each of its ends, as its first core runs; ``MIXED`` where they differ."""
+    out: dict[str, set[Any]] = {"strip_a_mm": set(), "strip_b_mm": set()}
+    for wire, row in cores:
+        start = cores[0][0]["a"]["at"]
+        turned = wire["a"]["at"] != start and wire["b"]["at"] == start
+        out["strip_a_mm"].add(row["to_strip_mm" if turned else "from_strip_mm"])
+        out["strip_b_mm"].add(row["from_strip_mm" if turned else "to_strip_mm"])
+    return {key: next(iter(found), None) if len(found) < 2 else MIXED for key, found in out.items()}
+
+
+def cut_rows(h: Mapping[str, Any]) -> list[Row]:
+    """One row for each cut a machine makes: loose wires that are cut alike together, then each cable, whose cores are
+    not cut alone, with the strip length they share. What is bought with its wires is not cut."""
+    rows, found = {w["id"]: row for w, row in zip(h["wires"], wire_rows(h))}, {}
+    for w in h["wires"]:
+        if w.get("cable") or w.get("comesWith"):
+            continue
+        row = rows[w["id"]]
+        cut = {"kind": "Wire", **{key: row[key] for key in ("part", "awg", "mm2", "color", "stripe", "markers", "cut_length_mm", "length_source")},
+               "strip_a_mm": row["from_strip_mm"], "strip_b_mm": row["to_strip_mm"]}
+        alike = found.setdefault(repr(cut), {**cut, "wires": [], "quantity": 0, "unknown": []})
+        alike["wires"].append(row["wire"])
+        alike["quantity"] += 1
+        alike["unknown"] += [*row["not_in_catalog"], *_unstripped(w)]
+    out = list(found.values())
+    for c in h["cables"]:
+        if c["kind"] != "cable" or c.get("bought"):
+            continue
+        cores = [rows[w] for w in c["wires"]]
+        inside = [w for w in h["wires"] if w["id"] in c["wires"]]
+        strips = _shared_strips([(w, rows[w["id"]]) for w in inside if w.get("core") != "S"])
+        sources = {core["length_source"] for core in cores}
+        # It is as long as its longest core.
+        longest = next((core["length_source"] for core in cores if core["cut_length_mm"] == c.get("cutMm")), SOURCES[None])
+        out.append({"wires": [c["designator"]], "quantity": 1, "kind": "Cable", "part": c.get("part"), "cut_length_mm": c.get("cutMm"),
+                    "length_source": "Estimated" if c.get("cutMm") is not None and "Estimated" in sources else longest,
+                    **{key: value for key, value in strips.items() if value != MIXED},
+                    "unknown": list(dict.fromkeys([*(said for core in cores for said in core["not_in_catalog"]), *(said for w in inside for said in _unstripped(w)),
+                                *(["One strip length for all cores"] if MIXED in strips.values() else [])]))})
+    return out
 
 
 def _status(pin: Mapping[str, Any], wired: bool) -> str:
@@ -233,7 +288,7 @@ def system_bom_rows(view: Mapping[str, Any]) -> list[Row]:
 
 def _cell(value: Any, column: str = "") -> str:
     if isinstance(value, list):
-        return (" / " if column == "markers" else "; " if column == "not_in_catalog" else " ").join(str(v) for v in value)
+        return (" / " if column == "markers" else "; " if column in ("not_in_catalog", "unknown") else " ").join(str(v) for v in value)
     if column == "mm2" and isinstance(value, (int, float)):
         # 0.35 and 0.75 mm² are sizes of their own, not 0.4 and 0.8.
         return f"{value:g}"
@@ -256,8 +311,9 @@ TABLES = {
     "connectors.csv": (CONNECTOR_COLUMNS, connector_rows),
     "bom.csv": (BOM_COLUMNS, bom_rows),
     "matings.csv": (MATING_COLUMNS, mating_rows),
+    "cut-list.csv": (CUT_COLUMNS, cut_rows),
 }
 
 __all__ = ["ABOUT_COLUMNS", "BOM_COLUMNS", "CONNECTOR_COLUMNS", "HarnessNotFound", "LANDS", "MATING_COLUMNS", "SOURCES", "TABLES", "WIRE_COLUMNS", "bom_rows",
-           "connector_rows", "csv_text", "designators", "end_rows", "harness", "mating_rows", "number", "part_name", "place_name", "place_names",
+           "connector_rows", "csv_text", "cut_rows", "designators", "end_rows", "harness", "mating_rows", "number", "part_name", "place_name", "place_names",
            "system_bom_rows", "wire_rows"]

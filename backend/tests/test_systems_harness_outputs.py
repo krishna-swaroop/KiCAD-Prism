@@ -6,10 +6,11 @@ import csv
 import io
 import json
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 
 from app.release_studio.documents.layout import Text
-from app.systems import harness_drawing as drawing, harness_outputs as outputs
+from app.systems import harness_drawing as drawing, harness_files as files, harness_outputs as outputs
 
 
 def _pin(number: str, net: str | None = None, **rest) -> dict:
@@ -109,6 +110,49 @@ class HarnessOutputTests(unittest.TestCase):
     def test_connectors_are_listed_as_they_are_looked_up(self) -> None:
         ends = [{"designator": name} for name in ("C10", "C2", "BP1", "C1")]
         self.assertEqual([e["designator"] for e in outputs.in_order(ends)], ["BP1", "C1", "C2", "C10"])
+
+    def test_wires_cut_alike_are_one_cut_and_a_cable_is_cut_whole(self) -> None:
+        ends = {"a": {"at": "c1", "cavity": "1"}, "b": {"at": "c2", "cavity": "7"}}
+        strip = {"a": {"strip": {"mm": 4.0}}, "b": {"strip": {"mm": 5.0}}}
+        loose = [_wire(f"w{n}", **ends, color=color, cutMm=100.0, lengthBasis="typed", lengths=strip) for n, color in ((4, "red"), (5, "red"), (6, "blue"))]
+        h = harness()
+        h["wires"] += [*loose, _wire("w7", **ends, comesWith="c2", cutMm=300.0, lengthBasis="bought")]
+        h["bundles"][0]["estimated"] = True
+        found = [tuple(r.get(k) for k in ("wires", "quantity", "kind", "color", "cut_length_mm", "length_source", "strip_a_mm", "strip_b_mm")) for r in outputs.cut_rows(h)]
+        self.assertEqual(found, [(["W1"], 1, "Wire", "white", None, "Unknown", None, None), (["W4", "W5"], 2, "Wire", "red", 100.0, "Typed", 4.0, 5.0),
+                                 (["W6"], 1, "Wire", "blue", 100.0, "Typed", 4.0, 5.0), (["CB1"], 1, "Cable", None, 170.5, "Estimated", None, None)])
+        # An end that is stripped nobody knows how far is not one without a strip.
+        h["wires"][3]["lengths"] = {"a": {"strip": {"mm": None, "missing": "PIN-22"}}, "b": {"strip": {"mm": None}}}
+        self.assertEqual(outputs.cut_rows(h)[1]["unknown"], ["C1-1 strip length of PIN-22", "C2-7 strip length"])
+        h["cables"][0]["bought"] = True
+        self.assertNotIn("Cable", [r["kind"] for r in outputs.cut_rows(h)])
+
+    def test_a_cable_has_the_strip_lengths_its_cores_share(self) -> None:
+        def cut(*lengths: tuple[float | None, float | None]) -> dict:
+            h = harness()
+            # The second core runs the other way.
+            at = [{"at": "c1", "cavity": "1"}, {"at": "c2", "cavity": "1"}]
+            h["wires"] = [_wire(f"w{n}", *(at if n == 1 else at[::-1]), cable="cb1", core=str(n), cutMm=100.0, lengthBasis="typed",
+                                lengths={"a": {"strip": {"mm": a}}, "b": {"strip": {"mm": b}}}) for n, (a, b) in enumerate(lengths, 1)]
+            h["cables"] = [{**h["cables"][0], "wires": ["w1", "w2"]}]
+            return outputs.cut_rows(h)[0]
+
+        same = cut((4.0, 5.0), (5.0, 4.0))
+        self.assertEqual((same["strip_a_mm"], same["strip_b_mm"], same["unknown"]), (4.0, 5.0, []))
+        mixed = cut((4.0, 5.0), (6.0, 4.0))
+        self.assertEqual((mixed["strip_a_mm"], mixed.get("strip_b_mm"), mixed["unknown"]), (4.0, None, ["One strip length for all cores"]))
+        self.assertEqual(cut((4.0, None), (None, 4.0))["unknown"], ["C2-1 strip length"])
+
+    def test_files_are_named_by_the_part_number_once_there_is_one(self) -> None:
+        source = files.Source("sys_1", "Sat / 1", harness(), {}, 3, "2026-12-24", "r3")
+        self.assertEqual(files.file_name(source, "wires.csv"), "Sat-1_Main_r3_wires.csv")
+        numbered = replace(source, harness={**harness(), "partNumber": "CBL 100/2", "partRevision": "B"})
+        self.assertEqual([files.file_name(numbered, name) for name in ("drawing.pdf", "all.zip")], ["CBL-100-2_revB_r3_drawing.pdf", "CBL-100-2_revB_r3.zip"])
+        self.assertEqual(files.file_name(numbered, "drawing.pdf", True), "CBL-100-2_revB_r3_drawing-to-scale.pdf")
+        long = replace(source, system="S" * 120, harness=harness(name="H" * 120))
+        self.assertLess(len(files.file_name(long, "drawing.pdf", True)), 255)
+        unnamed = replace(source, harness=harness(name="主"))
+        self.assertEqual(files.file_name(unnamed, "bom.csv"), "Sat-1_H1_r3_bom.csv")
 
     def test_an_unknown_length_is_never_a_zero(self) -> None:
         wire, cable = self.read("bom.csv")

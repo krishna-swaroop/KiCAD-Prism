@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { ChevronDown, Download, FileText, Loader2, Printer, QrCode, Table2 } from "lucide-react";
+import { ChevronDown, Download, FileArchive, FileText, Loader2, Printer, QrCode, Table2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 import { WIDE } from "./harness-bar";
@@ -17,6 +17,7 @@ const FILES: { file: HarnessOutput; name: string; kind: string }[] = [
   { file: "matings.csv", name: "Mating list", kind: "CSV" }, { file: "continuity.pdf", name: "Continuity checklist", kind: "PDF" },
   { file: "continuity.csv", name: "Continuity checklist", kind: "CSV" },
 ];
+const MACHINE_FILES: typeof FILES = [{ file: "cut-list.csv", name: "Cut and strip list", kind: "CSV" }, { file: "tester.csv", name: "Tester wire list", kind: "CSV" }];
 
 export interface OutputSource {
   systemId: string;
@@ -36,19 +37,33 @@ export function OutputsMenu({ harness, source, toScale = false }: { harness: str
   const { systemId, revision, edited, unsaved } = source;
   const get = async (file: HarnessOutput, from: number | null) => {
     setBusy(true);
-    try { await downloadHarnessOutput(systemId, harness, file, from, toScale && file === "drawing.pdf" ? { to_scale: true } : {}); } catch (error) { toast.error((error as Error).message); } finally { setBusy(false); }
+    try {
+      const without = await downloadHarnessOutput(systemId, harness, file, from, toScale && (file === "drawing.pdf" || file === "all.zip") ? { to_scale: true } : {});
+      if (without.length) toast.warning(`Downloaded without ${without.join(", ")}`);
+    } catch (error) { toast.error((error as Error).message); } finally { setBusy(false); }
   };
-  const group = (label: string, from: number | null, disabled = false) => (
-    <DropdownMenuGroup aria-label={label}>
-      <DropdownMenuLabel>{label}</DropdownMenuLabel>
-      {FILES.filter((f) => harness !== null || f.file === "bom.csv").map(({ file, name, kind }) => (
-        <DropdownMenuItem key={file} disabled={disabled} onSelect={() => void get(file, from)}>
-          {kind === "PDF" ? <FileText /> : <Table2 />} {file === "drawing.pdf" && toScale ? "Drawing, to scale" : name} <span className="ml-auto pl-6 text-xs text-muted-foreground">{kind}</span>
-        </DropdownMenuItem>
-      ))}
-      {harness !== null ? <DropdownMenuItem disabled={disabled} onSelect={() => setLabelling(from)}><QrCode /> Labels</DropdownMenuItem> : null}
-    </DropdownMenuGroup>
-  );
+  const group = (label: string, from: number | null, disabled = false) => {
+    const row = ({ file, name, kind }: (typeof FILES)[number]) => (
+      <DropdownMenuItem key={file} disabled={disabled} onSelect={() => void get(file, from)}>
+        {kind === "ZIP" ? <FileArchive /> : kind === "PDF" ? <FileText /> : <Table2 />} {file === "drawing.pdf" && toScale ? "Drawing, to scale" : name} <span className="ml-auto pl-6 text-xs text-muted-foreground">{kind}</span>
+      </DropdownMenuItem>
+    );
+    return (
+      <DropdownMenuGroup aria-label={label}>
+        <DropdownMenuLabel>{label}</DropdownMenuLabel>
+        {harness === null ? FILES.filter((f) => f.file === "bom.csv").map(row) : (
+          <>
+            {row({ file: "all.zip", name: "All files", kind: "ZIP" })}
+            <DropdownMenuSeparator />
+            {FILES.map(row)}
+            <DropdownMenuItem disabled={disabled} onSelect={() => setLabelling(from)}><QrCode /> Labels</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            {MACHINE_FILES.map(row)}
+          </>
+        )}
+      </DropdownMenuGroup>
+    );
+  };
   return (
     <>
     <DropdownMenu>
@@ -57,6 +72,7 @@ export function OutputsMenu({ harness, source, toScale = false }: { harness: str
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         {revision !== null ? group(`Revision ${revision}`, revision) : null}
+        {revision !== null && (edited || unsaved) ? <DropdownMenuSeparator /> : null}
         {revision === null || edited || unsaved ? group("Draft", null, unsaved) : null}
       </DropdownMenuContent>
     </DropdownMenu>

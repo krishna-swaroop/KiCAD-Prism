@@ -140,6 +140,7 @@ Open **Download** and choose what you need:
 
 | Download | What it is for |
 | --- | --- |
+| **All files** (ZIP) | sending everything below, and the formboard, to whoever builds it |
 | **Drawing** (PDF) | the layout, wire list, connector tables and parts on one drawing |
 | **Wire list** (CSV) | cutting wires: both ends, size, color and length |
 | **Connector tables** (CSV) | which wire goes in which cavity |
@@ -147,6 +148,18 @@ Open **Download** and choose what you need:
 | **Mating list** (CSV) | which connector plugs into which when the system is assembled |
 | **Continuity checklist** (PDF, CSV) | testing the finished harness pin by pin |
 | **Labels** | labels with a QR code for connectors, bundles and wire ends |
+| **Cut and strip list** (CSV) | a wire cutting machine: one row for each cut, with its length, strip lengths and quantity |
+| **Tester wire list** (CSV) | a cable tester: what joins, from pin to pin |
+
+File names start with the harness's part number and revision, then the system's revision, such as
+`CBL-100_revB_r3_wires.csv`. A harness without a part number uses the system's name and its own.
+Prism says so when the ZIP has to go without a file, such as the formboard of a harness with a bundle of
+unknown length.
+
+The two lists for machines are plain tables. Import them with your machine's own software and
+choose which column is which. In the tester list, splices are left out because a tester cannot reach
+them, and a diode conducts from the first pin to the second. In the cut list, a cable is one cut, with the
+strip lengths its cores share, and parts bought with their wires are left out.
 
 To file the harness under a number of your own, fill in **Part number** in its panel, then
 **Part revision**. Both are in the drawing's title block, on the label sheets and in every CSV

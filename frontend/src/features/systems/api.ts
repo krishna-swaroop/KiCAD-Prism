@@ -648,10 +648,11 @@ export function connectionName(id: string): string {
 export type FormboardPaper = "a4" | "a3" | "single";
 export type LabelKind = "connectors" | "bundles" | "wires";
 interface OutputOptions { paper?: FormboardPaper; label?: LabelKind[]; label_size?: "small" | "large"; to_scale?: boolean }
-export type HarnessOutput = "drawing.pdf" | "formboard.pdf" | "labels.pdf" | "labels.csv" | "continuity.pdf" | "continuity.csv" | "wires.csv" | "connectors.csv" | "bom.csv" | "matings.csv";
+export type HarnessOutput = "drawing.pdf" | "formboard.pdf" | "labels.pdf" | "labels.csv" | "continuity.pdf" | "continuity.csv" | "wires.csv" | "connectors.csv" | "bom.csv" | "matings.csv" | "cut-list.csv" | "tester.csv" | "all.zip";
 
-/** Save a harness's file, or without `harness` the system's: from a revision, or from the working copy as a draft. */
-export async function downloadHarnessOutput(systemId: string, harness: string | null, output: HarnessOutput, revision: number | null, options: OutputOptions = {}): Promise<void> {
+/** Save a harness's file, or without `harness` the system's: from a revision, or from the working copy as a draft. Gives
+ * what a ZIP of all files had to go without. */
+export async function downloadHarnessOutput(systemId: string, harness: string | null, output: HarnessOutput, revision: number | null, options: OutputOptions = {}): Promise<string[]> {
   const query = new URLSearchParams(revision === null ? {} : { revision: String(revision) });
   for (const [key, value] of Object.entries(options)) for (const one of [value].flat()) query.append(key, String(one));
   const response = await fetchChecked(`/api/systems/${encodeURIComponent(systemId)}${harness === null ? "" : `/harnesses/${encodeURIComponent(harness)}`}/${output}${query.size ? `?${query}` : ""}`);
@@ -661,6 +662,7 @@ export async function downloadHarnessOutput(systemId: string, harness: string | 
   anchor.download = /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") ?? "")?.[1] ?? output;
   anchor.click();
   URL.revokeObjectURL(href);
+  return response.headers.get("X-Left-Out")?.split(", ") ?? [];
 }
 
 export interface CadBundle {

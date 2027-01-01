@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import zipfile
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -21,8 +22,8 @@ from app.services.mcp.tools_systems import _SYSTEM, _SYSTEM_ID, _SYSTEMS, _answe
 
 _HARNESS = {"type": "string", "minLength": 1}
 _UPLOAD_ID = {"type": "string", "minLength": 1, "description": "From create_system_upload, once the file is sent."}
-_TABLES = ("wires.csv", "connectors.csv", "bom.csv", "matings.csv", "continuity.csv", "labels.csv")
-_PRINTS = ("drawing.pdf", "formboard.pdf", "labels.pdf", "continuity.pdf")
+_TABLES = ("wires.csv", "connectors.csv", "bom.csv", "matings.csv", "continuity.csv", "labels.csv", "cut-list.csv", "tester.csv")
+_PRINTS = ("drawing.pdf", "formboard.pdf", "labels.pdf", "continuity.pdf", "all.zip")
 
 _read("describe_system_ops", "Read what an edit takes",
       "The ops apply_system_ops takes. Without `op`, every one and what it does; with them, their fields, the shapes "
@@ -39,6 +40,12 @@ def _output_query(arguments: dict[str, Any]) -> str:
     return urlencode({k: str(v).lower() if isinstance(v, bool) else v for k, v in given.items()}, doseq=True)
 
 
+def _is(name: str, file: str) -> bool:
+    """Whether a name in the ZIP is this file's, to scale or not."""
+    stem, kind = file.split(".")
+    return name.endswith((f"_{file}", f"_{stem}-to-scale.{kind}"))
+
+
 async def _output(app: Any, arguments: dict[str, Any], authorization: str, request: RouteRequest) -> dict[str, Any]:
     file, harness = arguments["file"], arguments.get("harness")
     if harness is None and file != "bom.csv":
@@ -49,7 +56,11 @@ async def _output(app: Any, arguments: dict[str, Any], authorization: str, reque
     if not 200 <= status < 300:
         return invoke.route_error(status, raw)
     url = settings.PUBLIC_BASE_URL.strip().rstrip("/") + path + (f"?{query}" if query else "")
-    if file.endswith(".pdf"):
+    if file == "all.zip":
+        with zipfile.ZipFile(io.BytesIO(raw)) as packed:
+            left_out = [f for f in (*_TABLES, *_PRINTS) if f != file and not any(_is(name, f) for name in packed.namelist())]
+        return invoke.success_result({"file": file, "url": url, "bytes": len(raw), **({"leftOut": left_out} if left_out else {})})
+    if file in _PRINTS:
         return invoke.success_result({"file": file, "url": url, "bytes": len(raw)})
     columns, *rows = csv.reader(io.StringIO(raw.decode("utf-8-sig")))
     return invoke.success_result({"file": file, "url": url, "columns": columns, "rows": rows})
@@ -57,7 +68,7 @@ async def _output(app: Any, arguments: dict[str, Any], authorization: str, reque
 
 register(Tool(
     name="get_system_output", title="Get a harness's output files",
-    description="A table of a harness as text, or a link to a PDF for the person to open. `bom.csv` without a harness is the "
+    description="A table of a harness as text, or a link to a PDF, or to a ZIP of every file, for the person to open. `bom.csv` without a harness is the "
                 "whole system's. Formboards need every bundle's length.",
     input_schema=_object({
         "system_id": _SYSTEM_ID, "harness": _HARNESS, "file": {"type": "string", "enum": [*_TABLES, *_PRINTS]},

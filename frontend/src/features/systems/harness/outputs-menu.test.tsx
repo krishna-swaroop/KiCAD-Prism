@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { toast } from "sonner";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { fetchChecked } from "@/lib/api";
@@ -33,6 +34,15 @@ it("saves the chosen file under the name the server gives it", async () => {
   fireEvent.click(within(screen.getByRole("group", { name: "Revision 3" })).getByRole("menuitem", { name: /Wire list/ }));
   await vi.waitFor(() => expect(names).toEqual(["Sat-Main-rev3-wires.csv"]));
   expect(vi.mocked(fetchChecked).mock.calls[0][0]).toBe("/api/systems/sys_1/harnesses/h1/wires.csv?revision=3");
+});
+
+it("says what the ZIP of all files had to go without", async () => {
+  vi.mocked(fetchChecked).mockReset().mockResolvedValue(new Response("x", { headers: { "X-Left-Out": "formboard.pdf" } }));
+  const warning = vi.spyOn(toast, "warning");
+  open({});
+  fireEvent.click(screen.getByRole("menuitem", { name: /All files/ }));
+  await vi.waitFor(() => expect(warning).toHaveBeenCalledWith("Downloaded without formboard.pdf"));
+  expect(vi.mocked(fetchChecked).mock.calls[0][0]).toBe("/api/systems/sys_1/harnesses/h1/all.zip?revision=3");
 });
 
 it("has the BOM alone for the system", async () => {

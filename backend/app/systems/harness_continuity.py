@@ -14,10 +14,12 @@ from typing import Any, Mapping
 from app.core import errors
 from app.release_studio.documents.layout import Table
 from app.release_studio.documents.pdf import render_pdf_pages
-from app.systems import harness_drawing as drawing
+from app.systems import harness_drawing as drawing, masking
 from app.systems.harness_outputs import designators, place_names
 
 COLUMNS = ("number", "check", "signal", "from", "from_connector", "from_pin", "to", "to_connector", "to_pin", "expect", "wires", "result")
+#: What a tester is taught from, which finds what is open by itself.
+TESTER_COLUMNS = ("from", "from_pin", "to", "to_pin", "type", "expect", "signal")
 JOINED, PART, OPEN, EMPTY = "Continuity", "Part", "Isolation", "Empty pins"
 
 Row = dict[str, Any]
@@ -31,6 +33,11 @@ class NoChecks(errors.NotFound):
 class NothingToCheck(errors.Invalid):
     code = "system_continuity_empty"
     default_detail = "This harness has no wires to check"
+
+
+class PinsHidden(errors.Forbidden):
+    code = "system_pins_hidden"
+    default_detail = "This harness has pins on a board you cannot see, so a tester could not tell them apart"
 
 
 def _runs(pins: list[str]) -> str:
@@ -206,7 +213,8 @@ def rows(h: Mapping[str, Any]) -> list[Row]:
     for run in runs:
         near, far = run.way[0], run.way[-1]
         beside = [" and ".join(map(part, other.parts)) for other in runs if {other.way[0], other.way[-1]} == {near, far} and other != run]
-        out.append({"check": PART, "signal": signal(nets[near]), **probe(nets[near]["points"][0], "from"), **probe(nets[far]["points"][0], "to"),
+        kinds = {nodes[p]["kind"] for p in run.parts}
+        out.append({"check": PART, "type": None if run.blocked else kinds.pop().capitalize() if len(run.parts) == 1 else "Several parts", "signal": signal(nets[near]), **probe(nets[near]["points"][0], "from"), **probe(nets[far]["points"][0], "to"),
                     "expect": f"{reads(run)}, with {', '.join(beside)} across it" if beside else reads(run),
                     "wires": [called[w] for n in run.way for w in nets[n]["wires"]]})
     reached = [i for i, net in enumerate(nets) if net["points"]]
@@ -221,6 +229,15 @@ def rows(h: Mapping[str, Any]) -> list[Row]:
             out.append({"check": EMPTY, "from": called[end["id"]], "from_connector": names[end["id"]], "from_pin": _runs(empty),
                         "to": "Every net", "expect": "Open"})
     return [{"number": n, **row} for n, row in enumerate(out, 1)]
+
+
+def tester_rows(h: Mapping[str, Any]) -> list[Row]:
+    """What joins and through which part, from pin to pin: splices are inside, where no tester reaches. A diode conducts
+    from ``from`` to ``to``; what diodes keep open either way is left out."""
+    found = [row for row in ({"type": "Wire", **row} for row in rows(h) if row["check"] in (JOINED, PART)) if row["type"]]
+    if any(masking.HIDDEN in (row["from_pin"], row["to_pin"]) for row in found):
+        raise PinsHidden()
+    return found
 
 
 def _table(title: str, columns: tuple[tuple[str, str, float], ...], found: list[Row]) -> Table:
@@ -260,4 +277,4 @@ def pdf(h: Mapping[str, Any], title: drawing.Title) -> bytes:
     return render_pdf_pages(sheets(h, title))
 
 
-__all__ = ["COLUMNS", "NoChecks", "NothingToCheck", "pdf", "rows", "sheets", "tables"]
+__all__ = ["COLUMNS", "NoChecks", "NothingToCheck", "PinsHidden", "TESTER_COLUMNS", "pdf", "rows", "sheets", "tables", "tester_rows"]
