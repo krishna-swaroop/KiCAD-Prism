@@ -220,6 +220,8 @@ STORE_SETTINGS = {
 # the clock's resolution would otherwise look unchanged.
 SETTLED_SECONDS = 5
 SPOOL_BYTES = 64 * 1024 * 1024
+# What a full backup leaves free at the least on the disk it is written to.
+SPARE_BYTES = 10**9
 
 APPLICATION_SERVICES = ("frontend", "backend", "prism-worker", "catalog-worker")
 
@@ -746,7 +748,7 @@ def add_changed_files(archive: tarfile.TarFile, projects: Path, seen: dict[str, 
                 version = (found.st_size, found.st_mtime_ns)
                 if seen.get(relative) == version:
                     continue
-                with path.open("rb") as source:
+                with _open_shared(path) as source:
                     shutil.copyfileobj(source, content, 1024 * 1024)
             except FileNotFoundError:
                 if _still_listed(str(path)):
@@ -812,6 +814,28 @@ def add_missing_files(stores: Path, projects: Path, staging: Path) -> list[str]:
     return sorted(differing)
 
 
+def _open_shared(path: Path) -> BinaryIO:
+    """Open for reading without getting in the way of a running Prism.
+
+    Windows refuses to delete, rename or replace an open file unless whoever opened
+    it allowed that, and Python does not.
+    """
+    if os.name != "nt":
+        return path.open("rb")
+    import _winapi
+    import msvcrt
+
+    share_read_write_delete, open_existing, attribute_normal = 0x7, 3, 0x80
+
+    def opener(name: str, _flags: int) -> int:
+        handle = _winapi.CreateFile(
+            name, _winapi.GENERIC_READ, share_read_write_delete, 0, open_existing, attribute_normal, 0
+        )
+        return msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY | os.O_NOINHERIT)
+
+    return open(path, "rb", opener=opener)
+
+
 class _Hashed:
     """A reader that hashes what passes through it."""
 
@@ -836,24 +860,39 @@ class ProjectCopy:
     def __init__(self, projects: Path, spool: Path) -> None:
         self.projects = projects
         self.spool = spool.open("w+b")
+        self.spooled = 0
         # Member name -> version, tar header, place in the spool, SHA-256.
         self.copied: dict[str, tuple[tuple[int, ...], tarfile.TarInfo, int, str]] = {}
         self.members: list[tuple[tarfile.TarInfo, int, str]] = []
         self.unsettled: list[str] = []
         self._headers = tarfile.open(fileobj=io.BytesIO(), mode="w")
 
-    def _walk(self, final: bool) -> Iterator[str]:
-        def failed(error: OSError) -> None:
-            if final and (not isinstance(error, FileNotFoundError) or _still_listed(str(error.filename))):
-                raise error
+    @staticmethod
+    def _gone(error: OSError, path: Path) -> bool:
+        return isinstance(error, FileNotFoundError) and not _still_listed(str(path))
 
-        yield "."
-        for folder, folders, names in os.walk(self.projects, onerror=failed):
-            inside = os.path.relpath(folder, self.projects).replace(os.sep, "/")
-            prefix = "./" if inside == "." else f"./{inside}/"
-            folders[:] = sorted(name for name in folders if not is_regenerable(prefix + name))
-            yield from (prefix + name for name in folders)
-            yield from (prefix + name for name in sorted(names) if not is_regenerable(prefix + name))
+    def _walk(self, final: bool) -> Iterator[tuple[str, os.stat_result]]:
+        """Everything to archive, each folder before what is in it.
+
+        Not ``os.walk``: whether that enters a Windows junction depends on the
+        Python version, and one it skips would be archived empty.
+        """
+        pending = ["."]
+        while pending:
+            name = pending.pop()
+            path = self.projects / name
+            try:
+                found = os.lstat(path)
+                inside = sorted(os.listdir(path), reverse=True) if stat.S_ISDIR(found.st_mode) else []
+            except OSError as error:
+                if final and not self._gone(error, path):
+                    raise
+                continue
+            yield name, found
+            pending += [child for child in (f"{name}/{entry}" for entry in inside) if not is_regenerable(child)]
+
+    def size(self) -> int:
+        return sum(found.st_size for _, found in self._walk(False) if stat.S_ISREG(found.st_mode))
 
     @staticmethod
     def _version(found: os.stat_result) -> tuple[int, ...]:
@@ -867,33 +906,41 @@ class ProjectCopy:
         self._headers.inodes.clear()
         return self._headers.gettarinfo(str(self.projects / name), arcname=name)
 
+    def _spool(self, chunk: bytes) -> None:
+        """Append ``chunk``; an empty one only makes sure that the rest is on the disk."""
+        try:
+            if chunk:
+                self.spool.write(chunk)
+                self.spooled += len(chunk)
+            else:
+                self.spool.flush()
+        except OSError as error:
+            # Not an OSError, which would pass for a file that cannot be read now.
+            raise BackupError(f"Could not write to the staging folder: {error}") from error
+
     def _read(self, name: str) -> bool:
         """Copy one file; return whether it stayed the same meanwhile."""
         path = self.projects / name
         started = time.time()
         version = self._version(os.lstat(path))
         header = self._header(name)
-        place = self.spool.seek(0, os.SEEK_END)
+        place = self.spooled
         digest = hashlib.sha256()
-        with path.open("rb") as source:
+        with _open_shared(path) as source:
             while chunk := source.read(1024 * 1024):
                 digest.update(chunk)
-                try:
-                    self.spool.write(chunk)
-                except OSError as error:
-                    raise BackupError(f"Could not write to the staging folder: {error}") from error
-        header.size = self.spool.tell() - place
-        settled = started - max(version[1], version[2]) / 1e9 > SETTLED_SECONDS
+                self._spool(chunk)
+        header.size = self.spooled - place
+        # A date in the future is as settled as an old one: a rewrite sets it to now.
+        settled = all(abs(started - changed / 1e9) > SETTLED_SECONDS for changed in version[1:3])
         self.copied[name] = (version if settled else (), header, place, digest.hexdigest())
         return self._version(os.lstat(path)) == version
 
     def update(self, *, final: bool = False) -> int:
         """Copy every new or changed file; return how many."""
         self.members, self.unsettled, count = [], [], 0
-        for name in self._walk(final):
-            path = self.projects / name
+        for name, found in self._walk(final):
             try:
-                found = os.lstat(path)
                 if not stat.S_ISREG(found.st_mode):
                     header = self._header(name) if final else None
                     if header is not None:
@@ -910,8 +957,9 @@ class ProjectCopy:
                 # While Prism runs a file may be locked or half gone. The last
                 # pass meets it again, and there only a removed one is no error.
                 self.copied.pop(name, None)
-                if final and (not isinstance(error, FileNotFoundError) or _still_listed(str(path))):
+                if final and not self._gone(error, self.projects / name):
                     raise
+        self._spool(b"")
         return count
 
     def write(self, target: Path, checksums: Path) -> None:
@@ -1117,6 +1165,9 @@ def create(args: argparse.Namespace) -> int:
     elif not services:
         tui.warn("No application services found; capturing without pausing anything.")
 
+    for name, relative in [] if quick else payloads:
+        if (root / relative).resolve() in output.parents:
+            raise BackupError(f"{output} is inside {relative} ({name} storage), which is being backed up. Write it elsewhere.")
     partial = output.with_name(output.name + ".partial")
     restart_failed = False
     with staging_directory(output.parent, "backup") as staging_name, contextlib.ExitStack() as cleanup:
@@ -1132,6 +1183,14 @@ def create(args: argparse.Namespace) -> int:
         if copy is not None:
             # Windows cannot remove the staging folder while the spool is open.
             cleanup.callback(copy.close)
+            # Prism is running, perhaps from this disk, and must not run out of space:
+            # the spool, then the packed files, then the archive beside those.
+            needed, free = 2 * copy.size() + SPARE_BYTES, shutil.disk_usage(staging).free
+            if free < needed:
+                raise BackupError(
+                    f"{output.parent} has {free / 1e9:.1f} GB free and a backup may need {needed / 1e9:.1f} GB. "
+                    "Nothing was stopped or changed. Use --output to write to another disk."
+                )
         paused_at = 0.0
         try:
             tui.write()
@@ -1159,10 +1218,15 @@ def create(args: argparse.Namespace) -> int:
             versions = schema_versions(compose, root, env)
         finally:
             if stopped:
+                # Before any output: that fails when the reader of a pipe is gone, as
+                # after Ctrl-C on `... | tee`, and would end this block. For the same
+                # reason Docker does not write to the terminal itself.
+                started = run(compose + ["start", *stopped], root, capture=True)
                 tui.write()
-                tui.note("Restarting the application")
-                if run(compose + ["start", *stopped], root).returncode != 0:
+                tui.note("Restarted the application")
+                if started.returncode != 0:
                     restart_failed = True
+                    tui.write((started.stderr or b"").decode("utf-8", "replace").strip())
                     tui.fail(
                         "Could not restart the application services.",
                         "Inspect the service logs and start them by hand.",
@@ -1174,7 +1238,7 @@ def create(args: argparse.Namespace) -> int:
         if copy is not None:
             tui.note("Packing project storage")
             for name in copy.unsettled[:20]:
-                tui.warn(f"{name} kept changing while it was read; something other than Prism writes to it.")
+                tui.warn(f"{name} kept changing while it was read, so its copy may be half old and half new.")
             copy.write(staging / "projects.tar.gz", staging / FILE_LIST_NAME)
             copy.close()
             spool.unlink()

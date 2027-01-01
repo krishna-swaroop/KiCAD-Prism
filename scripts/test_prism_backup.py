@@ -19,6 +19,7 @@ import tarfile
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 from unittest.mock import patch
 
@@ -1106,20 +1107,222 @@ class ShortPauseTests(unittest.TestCase):
 
             def init(copy, *args):
                 real_init(copy, *args)
-                spool = copy.spool
 
-                class Full:
-                    seek, tell, close = spool.seek, spool.tell, spool.close
+                class Full(io.RawIOBase):
+                    def writable(self):
+                        return True
 
                     def write(self, _chunk):
                         raise OSError(28, "No space left on device")
 
-                copy.spool = Full()
+                # Buffered, so small files only meet the full disk when it is flushed.
+                copy.spool.close()
+                copy.spool = unittest.mock.Mock(wraps=io.BufferedWriter(Full()), close=lambda: None)
 
             with patch.object(prism_backup.ProjectCopy, "__init__", init), \
                     self.assertRaisesRegex(prism_backup.BackupError, "No space left"):
                 self._create(root, Path(tmp) / "out.tar.gz", before_stop=lambda: stopped.append(True))
             self.assertFalse(stopped)
+
+    def test_too_little_free_space_is_refused_before_anything_is_copied(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_deployment(tmp)
+            self._write(root, "Board/a", "x" * 1000)
+            free = unittest.mock.Mock(free=prism_backup.SPARE_BYTES + 1500)
+            with patch.object(prism_backup.shutil, "disk_usage", return_value=free), \
+                    self.assertRaisesRegex(prism_backup.BackupError, "--output"):
+                self._create(root, Path(tmp) / "out.tar.gz", before_stop=self.fail)
+
+    def test_an_archive_inside_what_it_backs_up_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_deployment(tmp)
+            for folder in ("data/projects", "data/projects/Board", "data/ssh"):
+                with self.subTest(folder=folder), self.assertRaisesRegex(prism_backup.BackupError, "elsewhere"):
+                    self._create(root, root / folder / "out.tar.gz", before_stop=self.fail)
+
+    def test_prism_is_started_even_when_nothing_can_be_printed(self) -> None:
+        """Ctrl-C on ``create | tee log`` ends tee as well."""
+        with tempfile.TemporaryDirectory() as tmp:
+            verbs: list[str] = []
+            real = subprocess.CompletedProcess
+
+            def recording(command, *args, **kwargs):
+                verbs.append(compose_verb(command))
+                return real(command, *args, **kwargs)
+
+            def closed(*_args, **_kwargs):
+                raise BrokenPipeError
+
+            def interrupt() -> None:
+                for name in ("write", "note", "ok", "fail", "hint", "info"):
+                    patcher = patch.object(prism_backup.tui, name, closed)
+                    patcher.start()
+                    self.addCleanup(patcher.stop)
+                raise KeyboardInterrupt
+
+            with patch.object(subprocess, "CompletedProcess", recording), self.assertRaises(BrokenPipeError):
+                self._create(make_deployment(tmp), Path(tmp) / "out.tar.gz", during_dump=interrupt)
+            self.assertEqual(verbs[-1], "start")
+
+    def _copy(self, tmp: str) -> tuple[Path, prism_backup.ProjectCopy]:
+        root = Path(tmp) / "projects"
+        root.mkdir()
+        copy = prism_backup.ProjectCopy(root, Path(tmp) / "spool")
+        self.addCleanup(copy.close)
+        return root, copy
+
+    def _pack(self, tmp: str, copy: prism_backup.ProjectCopy) -> tarfile.TarFile:
+        copy.write(Path(tmp) / "packed", Path(tmp) / "list")
+        archive = tarfile.open(Path(tmp) / "packed")
+        self.addCleanup(archive.close)
+        return archive
+
+    def _writing_while_reading(self, writes: list[str]):
+        """Replace the file's text with the next of ``writes`` whenever it has just been opened."""
+        real_open = prism_backup._open_shared
+
+        def open_(path):
+            handle = real_open(path)
+            if writes:
+                path.write_text(writes.pop(0), encoding="utf-8")
+            return handle
+
+        return patch.object(prism_backup, "_open_shared", open_)
+
+    def test_a_file_that_changes_while_it_is_read_is_read_again(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, copy = self._copy(tmp)
+            (root / "a").write_text("first", encoding="utf-8")
+            real_read = prism_backup.ProjectCopy._read
+            reads: list[bool] = []
+
+            def read(copy, name):
+                same = real_read(copy, name)
+                if not reads:  # it changed right after the first read
+                    (root / "a").write_text("the second text", encoding="utf-8")
+                    same = False
+                reads.append(same)
+                return same
+
+            with patch.object(prism_backup.ProjectCopy, "_read", read):
+                copy.update(final=True)
+            self.assertEqual((reads, copy.unsettled), ([False, True], []))
+            self.assertEqual(self._pack(tmp, copy).extractfile("./a").read(), b"the second text")
+
+    def test_a_file_that_grows_while_it_is_read_keeps_the_archive_whole_and_is_named(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, copy = self._copy(tmp)
+            (root / "a").write_text("1", encoding="utf-8")
+            (root / "b").write_text("after", encoding="utf-8")
+            with self._writing_while_reading(["22", "333", "4444"]):
+                copy.update(final=True)
+            self.assertEqual(copy.unsettled, ["./a"])
+            archive = self._pack(tmp, copy)
+            self.assertEqual(archive.extractfile("./a").read(), b"4444")
+            self.assertEqual(archive.extractfile("./b").read(), b"after")
+
+    def test_the_second_live_pass_leaves_only_later_changes_for_the_pause(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, passes = make_deployment(tmp), []
+            real_update = prism_backup.ProjectCopy.update
+
+            def update(copy, *, final=False):
+                count = real_update(copy, final=final)
+                passes.append((count, final))
+                if len(passes) == 1:
+                    self._write(root, "Board/during-the-first", "x")
+                return count
+
+            with patch.object(prism_backup, "SETTLED_SECONDS", -1), \
+                    patch.object(prism_backup.ProjectCopy, "update", update):
+                self._create(root, Path(tmp) / "out.tar.gz")
+            self.assertEqual(passes, [(1, False), (1, False), (0, True)])
+
+    def test_a_file_dated_in_the_future_is_not_read_again(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, copy = self._copy(tmp)
+            (root / "a").write_text("x", encoding="utf-8")
+            # Only the modification time can be set; leave the change time out.
+            version = staticmethod(lambda found: (found.st_size, found.st_mtime_ns, 0))
+            os.utime(root / "a", (time.time() + 9999,) * 2)
+            with patch.object(prism_backup.ProjectCopy, "_version", version):
+                self.assertEqual((copy.update(), copy.update(final=True)), (1, 0))
+
+    @unittest.skipIf(os.name == "nt", "Windows reports no change time")
+    def test_a_rewrite_in_place_that_keeps_size_and_time_is_noticed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, patch.object(prism_backup, "SETTLED_SECONDS", -1):
+            root, copy = self._copy(tmp)
+            (root / "a").write_text("one", encoding="utf-8")
+            stamp = (root / "a").stat().st_mtime_ns
+            copy.update()
+            (root / "a").write_text("two", encoding="utf-8")
+            os.utime(root / "a", ns=(stamp, stamp))
+            copy.update(final=True)
+            self.assertEqual(self._pack(tmp, copy).extractfile("./a").read(), b"two")
+
+    def test_a_changed_mode_is_archived(self) -> None:
+        if os.name == "nt":
+            self.skipTest("Windows has no such modes")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(prism_backup, "SETTLED_SECONDS", -1):
+            root, copy = self._copy(tmp)
+            (root / "a").write_text("x", encoding="utf-8")
+            (root / "a").chmod(0o600)
+            copy.update()
+            (root / "a").chmod(0o755)
+            copy.update(final=True)
+            self.assertEqual(self._pack(tmp, copy).getmember("./a").mode, 0o755)
+
+    def test_what_the_last_pass_cannot_list_is_an_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, copy = self._copy(tmp)
+            (root / "folder").mkdir()
+            (root / "folder/a").write_text("x", encoding="utf-8")
+            real_listdir, real_lstat = os.listdir, os.lstat
+
+            def unreadable(path):
+                if Path(path).name == "folder":
+                    raise PermissionError(13, "denied", str(path))
+                return real_listdir(path)
+
+            def too_long(path):
+                if Path(path).name == "a":  # as Windows reports it
+                    raise FileNotFoundError(2, "not found", str(path))
+                return real_lstat(path)
+
+            for name, fake, error in (("listdir", unreadable, PermissionError), ("lstat", too_long, FileNotFoundError)):
+                with self.subTest(name=name), patch.object(prism_backup.os, name, fake):
+                    copy.update()
+                    with self.assertRaises(error):
+                        copy.update(final=True)
+
+    def test_a_running_prism_can_replace_and_delete_a_file_that_is_being_read(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, act in (("replaced", lambda path, new: os.replace(new, path)), ("deleted", lambda path, _: path.unlink())):
+                with self.subTest(name=name):
+                    path, new = Path(tmp) / name, Path(tmp) / "new"
+                    path.write_text("old", encoding="utf-8")
+                    new.write_text("new", encoding="utf-8")
+                    with prism_backup._open_shared(path) as source:
+                        act(path, new)
+                        self.assertEqual(source.read(), b"old")
+
+    @unittest.skipUnless(os.name == "nt", "junctions exist on Windows")
+    def test_a_junction_is_archived_with_its_contents(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, copy = self._copy(tmp)
+            outside = Path(tmp) / "outside"
+            outside.mkdir()
+            (outside / "a").write_text("x", encoding="utf-8")
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(root / "joined"), str(outside)], check=True, capture_output=True)
+            copy.update(final=True)
+            self.assertEqual(self._pack(tmp, copy).extractfile("./joined/a").read(), b"x")
+
+    def test_a_file_error_is_one_line(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                self.assertEqual(prism_backup.main(["verify", str(Path(tmp) / "missing.tar.gz")]), 1)
+            self.assertIn("missing.tar.gz", out.getvalue())
 
     def test_damage_in_the_staging_folder_is_noticed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

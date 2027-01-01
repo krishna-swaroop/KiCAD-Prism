@@ -121,7 +121,7 @@ upgrade.
 
 On a remote host, run it so that a dropped connection cannot kill it, for
 example inside `tmux`. If a full backup is killed during the pause, Prism
-stays stopped.
+stays stopped; see [Back up](/KiCAD-Prism/admin/operations/#back-up).
 
 Upgrade soon after a quick backup. If you have to restore it, what people entered
 after it is lost.
