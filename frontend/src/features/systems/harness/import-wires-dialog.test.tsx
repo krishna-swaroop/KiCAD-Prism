@@ -36,7 +36,7 @@ it("shows what pasted rows change before anything does", async () => {
 it("cannot go on without both ends, and says when there is nothing to read", async () => {
   open();
   paste("Hello");
-  expect((await screen.findByRole("alert")).textContent).toBe("There are no rows in it");
+  expect((await screen.findByRole("alert")).textContent).toBe("No wires in Pasted rows");
   paste("Left\tRight\nC1-1\tC2-1");
   expect((await screen.findByRole("button", { name: "Next" }) as HTMLButtonElement).disabled).toBe(true);
 });
@@ -54,4 +54,20 @@ it("takes no picture for a list", async () => {
   open();
   fireEvent.change(document.querySelector("input[type=file]")!, { target: { files: [Object.assign(new File(["x"], "crimp.jpg"), { text: async () => "\uFFFD\uFFFD\0JFIF\n\nA\n" })] } });
   expect((await screen.findByRole("alert")).textContent).toBe("crimp.jpg is not an Excel or CSV file");
+});
+
+it("swaps the columns of two fields, and says what stays", async () => {
+  open();
+  paste("From\tTo\tLabel\nC1-2\tC2-2\tCAN");
+  fireEvent.keyDown(await screen.findByRole("combobox", { name: "Note" }), { key: "Enter" });
+  fireEvent.click(screen.getByRole("option", { name: "Label" }));
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "To" }), { key: "Enter" });
+  fireEvent.click(screen.getByRole("option", { name: "Label" }));
+  const column = (name: string) => screen.getByRole("combobox", { name }).textContent;
+  expect([column("To"), column("Note"), column("Label")]).toEqual(["Label", "To", "None"]);
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "To" }), { key: "Enter" });
+  fireEvent.click(screen.getByRole("option", { name: "To" }));
+  expect([column("To"), column("Note")]).toEqual(["To", "Label"]);
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  expect(screen.getByText("1 other wire kept")).toBeTruthy();
 });
