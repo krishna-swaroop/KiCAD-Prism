@@ -63,6 +63,19 @@ class ContinuityTests(unittest.TestCase):
         h["continuity"]["parts"][1]["nets"] = [1, 2]
         self.assertEqual((continuity.rows(h)[0]["from_pin"], continuity.rows(h)[0]["expect"]), ("2", "F2: conducts this way only, R1: closed, 3 A, in series"))
 
+    def test_parts_that_branch_or_block_are_all_named(self) -> None:
+        def reads(*parts: tuple[str, str, str | None, int, int]) -> list[str]:
+            """Nets 0 and 1 have a probe, 2 and 3 none."""
+            h = parted(*(p[:3] for p in parts))
+            nets = [*h["continuity"]["nets"], *({"points": [], "wires": []} for _ in range(2))]
+            return [r["expect"] for r in continuity.rows({**h, "continuity": {"nets": nets, "parts": [{"id": p[0], "nets": list(p[3:])} for p in parts]}})]
+
+        fuses = reads(("f1", "fuse", None, 0, 2), ("f2", "fuse", None, 0, 2), ("f3", "fuse", None, 2, 1))
+        self.assertEqual(fuses[:2], ["F1, F2, F3: closed", "Open, but for F1 and F2 and F3"])
+        ladder = reads(("r1", "resistor", "1k", 0, 2), ("r2", "resistor", "1k", 2, 1), ("r3", "resistor", "1k", 0, 3), ("r4", "resistor", "1k", 3, 1))
+        self.assertEqual(ladder[0], "R1: 1k, R2: 1k, R3: 1k, R4: 1k, combined")
+        self.assertEqual(reads(("d1", "diode", None, 0, 2), ("d2", "diode", None, 1, 2))[0], "D1, D2, in series: open both ways")
+
     def test_parts_side_by_side_name_each_other(self) -> None:
         first, second, *_ = continuity.rows(parted(("r1", "resistor", None), ("d1", "diode", None)))
         self.assertEqual(first["expect"], "R1: value not set, with D1 across it")
