@@ -162,6 +162,8 @@ export interface CatalogComponent {
   keywords: string[];
   availability_state: AvailabilityState;
   missing_assets: string[];
+  /** What it is on a harness; null for a part that is for none. */
+  harness_type?: string | null;
   place_enabled: boolean;
   stock_quantity: number;
   stock_uom: string;

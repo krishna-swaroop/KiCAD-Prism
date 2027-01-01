@@ -186,7 +186,8 @@ because it is part of the insertion depth.
 ### Part sets
 
 If you finish a connector the same way each time, save its parts as a set. Open the board's
-connector in the Component Database, go to **Part sets** and select **+**. A set can have a
+connector under **Components** in the Library Manager, go to **Part sets** and select **+**. They are
+there for a part whose category is a connector, or that mates with another part. A set can have a
 housing, contacts, seals, cavity plugs and a backshell.
 
 A harness that mates this connector then shows its sets while it has neither a housing nor
@@ -198,8 +199,9 @@ afterwards. Changing a set later does not change harnesses that already use it.
 A pre-wired connector and a ready-made cable each count as one part to buy. Prism takes their
 wires from a pinout in the catalog, which you enter once per part:
 
-1. Open the part in the Component Database, go to **Pinout** and select **+**.
-2. Choose **Pre-wired connector** or **Ready-made cable**, and enter the length.
+1. Open the part under **Harness parts** in the Library Manager, go to **Pinout** and select **+**. If it
+   is not there yet, [add it](/KiCAD-Prism/use/library-manager/#add-a-harness-part) as a **Pre-wired connector** or a **Ready-made cable**.
+2. Check the **Kind**, and enter the length.
 3. Add each wire's pin, color and size. A cable's wire also has the pin at its other end. You can
    paste rows from a spreadsheet into a **Pin** field, with the columns in the order shown.
 4. Select **Save**.

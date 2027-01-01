@@ -15,6 +15,8 @@ interface RuleField {
   key: string;
   type?: string;
   required?: boolean;
+  /** Lifts the rule that this field must be filled. */
+  optional?: boolean;
   enum_values?: readonly string[];
 }
 
@@ -38,6 +40,7 @@ const BUILTIN_REQUIRED: Readonly<Record<string, boolean>> = CATALOG_FIELD_RULES.
 const IMPORT_RULES = CATALOG_FIELD_RULES.import;
 
 export function isFieldRequired(field: RuleField, identityKind: IdentityKind = "mpn"): boolean {
+  if (field.optional) return false;
   const exempt: readonly string[] = CATALOG_FIELD_RULES.identityExemptFields[identityKind] ?? [];
   if (exempt.includes(field.key)) return false;
   return BUILTIN_REQUIRED[field.key] ?? Boolean(field.required);

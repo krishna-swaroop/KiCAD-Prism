@@ -12,7 +12,7 @@ import { WireSwatch } from "@/features/systems/harness/wire-table";
 import { cn } from "@/lib/utils";
 import { invalidateServerState, useServerState } from "@/lib/server-state";
 import { readPinout, savePinout, type PinoutPage } from "./catalog-client";
-import { PanelCard } from "./library-component-chrome";
+import { formatDate, PanelCard } from "./library-component-chrome";
 
 const coloured = ({ color, stripe }: PinoutWire) => ({ color: color ?? undefined, stripe: stripe ?? undefined });
 const colours = ({ color, stripe }: PinoutWire) => [color, stripe].filter(Boolean).join("/");
@@ -56,10 +56,12 @@ type Draft = PinoutWire & { key: number };
 let made = 0;
 const keyed = (w: PinoutWire): Draft => ({ ...w, key: made += 1 });
 
-function Editor({ page, onSave, onCancel }: { page: PinoutPage; onSave: (pinout: Pinout) => Promise<void>; onCancel: () => void }) {
-  const [cable, setCable] = useState(() => page.wires.some((w) => w.to));
+type PinoutKind = "connector" | "cable";
+
+function Editor({ page, kind, pins, onSave, onCancel }: { page: PinoutPage; kind?: PinoutKind; pins: number; onSave: (pinout: Pinout) => Promise<void>; onCancel: () => void }) {
+  const [cable, setCable] = useState(() => (page.wires.length ? page.wires.some((w) => w.to) : kind === "cable"));
   const [lengthMm, setLength] = useState(page.lengthMm ?? null);
-  const [wires, setWires] = useState<readonly Draft[]>(() => (page.wires.length ? page.wires : [{ pin: "1" }]).map(keyed));
+  const [wires, setWires] = useState<readonly Draft[]>(() => (page.wires.length ? page.wires : Array.from({ length: Math.min(pins, 500) }, (_, i) => ({ pin: String(i + 1), ...(kind === "cable" ? { to: String(i + 1) } : {}) }))).map(keyed));
   const [saving, setSaving] = useState(false);
   const touched = useRef(false);
   const edit = (change: (all: readonly Draft[]) => readonly Draft[]) => { touched.current = true; setWires(change); };
@@ -89,13 +91,13 @@ function Editor({ page, onSave, onCancel }: { page: PinoutPage; onSave: (pinout:
   const cancel = () => { if (touched.current || form.current?.querySelector("[aria-invalid=true]")) setLeaving(true); else onCancel(); };
   return (
     <div ref={form} data-fields className="space-y-1">
-      <ChoiceField label="Kind" value={cable ? "cable" : "connector"} choices={{ connector: "Pre-wired connector", cable: "Ready-made cable" }} disabled={false} onSave={(kind) => { touched.current = true; setCable(kind === "cable"); }} />
+      {kind ? null : <ChoiceField label="Kind" value={cable ? "cable" : "connector"} choices={{ connector: "Pre-wired connector", cable: "Ready-made cable" }} disabled={false} onSave={(next) => { touched.current = true; setCable(next === "cable"); }} />}
       <NumberField label="Length" unit="mm" min={0.1} value={lengthMm ?? undefined} missing="Unknown" disabled={false} onSave={(mm) => { touched.current = true; setLength(mm); }} />
       <div className="overflow-x-auto">
-        <table className={cn("w-full table-fixed border-separate border-spacing-x-1 border-spacing-y-1 text-xs", cable ? "min-w-[33rem]" : "min-w-[28rem]")} aria-label="Wires">
+        <table className={cn("w-full table-fixed border-separate border-spacing-x-1 border-spacing-y-1 text-xs", cable ? "min-w-[29rem]" : "min-w-[22rem]")} aria-label="Wires">
           <thead className="text-left text-muted-foreground">
             <tr className="[&>th]:px-2.5 [&>th]:font-medium">
-              <th className="w-16">Pin</th>{cable ? <th className="w-16">To pin</th> : null}<th>Color</th><th>Stripe</th><th className="w-24">Size</th><th className="w-8 !px-0"><span className="sr-only">Delete</span></th>
+              <th className="w-[4.5rem]">Pin</th>{cable ? <th className="w-[4.5rem]">To pin</th> : null}<th>Color</th><th>Stripe</th><th className="w-24">Size</th><th className="w-8 !px-0"><span className="sr-only">Delete</span></th>
             </tr>
           </thead>
           <tbody>
@@ -118,7 +120,7 @@ function Editor({ page, onSave, onCancel }: { page: PinoutPage; onSave: (pinout:
         {wrong ? <span role="status" className="text-xs text-destructive-text">{wrong.text}</span> : null}
         <span className="ml-auto flex gap-2">
           <Button size="xs" variant="ghost" disabled={saving} onClick={cancel}>Cancel</Button>
-          <Button size="xs" disabled={saving} onClick={() => void save()}>Save</Button>
+          <Button size="xs" disabled={saving || Boolean(wrong)} onClick={() => void save()}>Save</Button>
         </span>
       </div>
       <ConfirmDialog open={leaving} onOpenChange={setLeaving} title="Discard the changes?" description="The pinout stays as it was saved." confirmLabel="Discard" onConfirm={onCancel} />
@@ -127,7 +129,16 @@ function Editor({ page, onSave, onCancel }: { page: PinoutPage; onSave: (pinout:
 }
 
 /** The wires a connector or cable is bought with. System Builder checks the harnesses that use it against them. */
-export function PinoutPanel({ componentId, canMutate }: { componentId: string; canMutate: boolean }) {
+export function PinoutPanel({ componentId, canMutate, kind, pins = 1, onSaved }: {
+  componentId: string;
+  canMutate: boolean;
+  /** What the part is, where its type says so; the pinout says it elsewhere. */
+  kind?: PinoutKind;
+  /** How many pins it has, for a new pinout. */
+  pins?: number;
+  /** A pinout can change what the part is. */
+  onSaved?: () => void;
+}) {
   const key = useMemo(() => ["catalog", "component", componentId, "pinout"] as const, [componentId]);
   const { data: read, error: unread } = useServerState<PinoutPage>(key, (signal) => readPinout(componentId, signal));
   // What the last save gave back, until a read brings it too.
@@ -141,6 +152,7 @@ export function PinoutPanel({ componentId, canMutate }: { componentId: string; c
       setSaved({ page: await savePinout(componentId, pinout, editing!.updatedAt), over: read });
       setEditing(null);
       void invalidateServerState(key);
+      onSaved?.();
     } catch (error) {
       const there = await readPinout(componentId).catch(() => null);
       if (there && there.updatedAt !== editing!.updatedAt) {
@@ -152,20 +164,21 @@ export function PinoutPanel({ componentId, canMutate }: { componentId: string; c
   };
   return (
     <PanelCard title="Pinout" action={canMutate && !editing ? (
-      <Button size="icon-xs" variant="ghost" title={data.wires.length ? "Edit the pinout" : "Add a pinout"} aria-label={data.wires.length ? "Edit the pinout" : "Add a pinout"} onClick={() => setEditing(data)}>{data.wires.length ? <Pencil /> : <Plus />}</Button>
+      <Button size="sm" variant="outline" aria-label={data.wires.length ? "Edit the pinout" : "Add a pinout"} onClick={() => setEditing(data)}>{data.wires.length ? <><Pencil /> Edit</> : <><Plus /> Add</>}</Button>
     ) : null}>
-      {editing ? <Editor page={editing} onSave={save} onCancel={() => setEditing(null)} /> : data.wires.length ? (
+      {editing ? <Editor page={editing} kind={kind} pins={pins} onSave={save} onCancel={() => setEditing(null)} /> : data.wires.length ? (
         <>
-          <p className="pb-2 text-xs">{`${data.wires[0].to ? "Ready-made cable" : "Pre-wired connector"}, ${pinoutText(data)}`}</p>
+          <p className="pb-2 text-xs">{kind ? pinoutText(data) : `${data.wires[0].to ? "Ready-made cable" : "Pre-wired connector"}, ${pinoutText(data)}`}</p>
           <ul className="max-h-80 overflow-y-auto text-xs">
             {data.wires.map((w) => (
               <li key={`${w.pin}/${w.to ?? ""}`} className="flex min-h-7 items-center gap-2 border-t">
-                <span className="w-20 shrink-0 truncate font-mono">{w.to ? `${w.pin} – ${w.to}` : w.pin}</span>
+                <span className={cn("shrink-0 truncate font-mono", w.to ? "w-20" : "w-10")}>{w.to ? `${w.pin} – ${w.to}` : w.pin}</span>
                 <WireSwatch wire={coloured(w)} /><span className="min-w-0 flex-1 truncate capitalize">{colours(w)}</span>
                 <span className="text-muted-foreground">{sizeText(w.awg, w.mm2)}</span>
               </li>
             ))}
           </ul>
+          {data.updatedAt ? <p className="border-t pt-2 text-xs text-muted-foreground">{[formatDate(data.updatedAt), data.updatedBy].filter(Boolean).join(" · ")}</p> : null}
         </>
       ) : <p className="text-xs text-muted-foreground">No pinout</p>}
     </PanelCard>

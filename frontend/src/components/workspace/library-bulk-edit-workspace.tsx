@@ -46,7 +46,7 @@ import type {
   CatalogComponent, CatalogMetadataBatch, CatalogMetadataField, CatalogMetadataFieldType,
   CatalogMetadataGridPreferences, WorkflowStage,
 } from "@/types/catalog";
-import { componentFieldValue } from "./library-component-metadata-form";
+import { componentFieldValue, fieldOf } from "./library-component-metadata-form";
 
 const PAGE_SIZE = 100;
 const DEFAULT_WIDTH = 180;
@@ -480,6 +480,7 @@ export function LibraryBulkEditWorkspace({ user }: { user: User | null }) {
   const visibleRows = items.slice(firstVisibleRow, lastVisibleRow);
 
   const displayValue = (component: CatalogComponent, field: CatalogMetadataField) => staged[component.id]?.patch[field.key] ?? componentFieldValue(component, field);
+  const ownField = (component: CatalogComponent, field: CatalogMetadataField) => fieldOf(field, staged[component.id]?.patch.harness_role ?? component.extra_fields?.harness_role);
 
   const navigateCell = (row: number, column: number) => {
     const nextRow = Math.max(0, Math.min(items.length - 1, row));
@@ -493,7 +494,7 @@ export function LibraryBulkEditWorkspace({ user }: { user: User | null }) {
     const pasted = paste(
       event.clipboardData.getData("text/plain"),
       { rows: items, fields: visibleFields, row: activeCell.row, column: activeCell.column },
-      (component, field, value) => !fieldError(field, value, "bulk", component.identity_kind),
+      (component, field, value) => !fieldError(ownField(component, field), value, "bulk", component.identity_kind),
     );
     if (pasted) event.preventDefault();
   };
@@ -640,7 +641,7 @@ export function LibraryBulkEditWorkspace({ user }: { user: User | null }) {
             {firstVisibleRow ? <div aria-hidden="true" style={{ height: firstVisibleRow * GRID_ROW_HEIGHT }} /> : null}
             {visibleRows.map((component, visibleRowIndex) => { const rowIndex = firstVisibleRow + visibleRowIndex; return <div key={component.id} role="row" aria-rowindex={rowIndex + 2} className={cn("grid border-b last:border-b-0", staged[component.id] && "bg-primary/5")} style={{ gridTemplateColumns: gridTemplate }}>
               <div role="rowheader" aria-colindex={1} className="sticky left-0 z-10 flex h-9 min-w-0 items-center gap-2 border-r bg-background px-3"><span className="min-w-0 flex-1 truncate text-xs font-medium" title={component.name}>{component.mpn || component.name}</span><Badge variant={component.workflow_stage === "qa_review" ? "warning" : "outline"} className="shrink-0" title="Read-only workflow stage">{WORKFLOW_LABELS[component.workflow_stage]}</Badge><Badge variant="outline" className="shrink-0" title="Read-only revision">v{component.revision}</Badge></div>
-              {visibleFields.map((field, columnIndex) => <MetadataCell key={field.key} value={displayValue(component, field)} field={field} identityKind={component.identity_kind} readOnly={!canEdit} active={activeCell?.row === rowIndex && activeCell.column === columnIndex} rowIndex={rowIndex} columnIndex={columnIndex} pinnedOffset={pinnedOffsets.get(field.key)} onCommit={(value) => setCell(component, field, value)} onActivate={() => setActiveCell({ row: rowIndex, column: columnIndex })} onNavigate={(rowDelta, columnDelta) => navigateCell(rowIndex + rowDelta, columnIndex + columnDelta)} />)}
+              {visibleFields.map((field, columnIndex) => <MetadataCell key={field.key} value={displayValue(component, field)} field={ownField(component, field)} identityKind={component.identity_kind} readOnly={!canEdit} active={activeCell?.row === rowIndex && activeCell.column === columnIndex} rowIndex={rowIndex} columnIndex={columnIndex} pinnedOffset={pinnedOffsets.get(field.key)} onCommit={(value) => setCell(component, field, value)} onActivate={() => setActiveCell({ row: rowIndex, column: columnIndex })} onNavigate={(rowDelta, columnDelta) => navigateCell(rowIndex + rowDelta, columnIndex + columnDelta)} />)}
             </div>; })}
             {lastVisibleRow < items.length ? <div aria-hidden="true" style={{ height: (items.length - lastVisibleRow) * GRID_ROW_HEIGHT }} /> : null}
           </div>

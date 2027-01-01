@@ -537,8 +537,8 @@ class CatalogComponentQueries:
                 SUM(CASE WHEN cr.release_status = 'done' THEN 1 ELSE 0 END) AS done,
                 SUM(
                     CASE WHEN c.kind = 'part' AND (
-                        NOT {symbol_exists}
-                        OR NOT {footprint_exists}
+                        (NOT ({symbol_exists} AND {footprint_exists})
+                            AND NOT {harness_catalog.has_role("cr.extra_fields")})
                         OR EXISTS (
                             SELECT 1
                             FROM revision_assets ra_validation

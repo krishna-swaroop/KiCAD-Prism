@@ -55,7 +55,7 @@ interface CommandPaletteProps {
 }
 
 const LIBRARY_VIEWS = [
-  { view: "catalog", label: "Catalog", icon: Database },
+  { view: "catalog", label: "Components", icon: Database },
   { view: "bulk-edit", label: "Bulk Edit", icon: Table2 },
   { view: "imports", label: "Import Center", icon: DownloadCloud },
   { view: "releases", label: "Release Queue", icon: PackageCheck },
