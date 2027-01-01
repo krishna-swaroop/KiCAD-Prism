@@ -288,8 +288,11 @@ is untouched. For a bundle:
 docker compose up -d --wait
 ```
 
-For a source checkout, check out the old commit and give the images you kept
-their names back:
+For a source checkout, put back the configuration too: `.env` and `generated/` are
+not in Git. The installer keeps the files it replaced in
+`generated.bak.<timestamp>/`, and the backup archive holds them as `env` and
+`config.tar.gz`. Then check out the old commit and give the images you kept their
+names back:
 
 ```bash
 git checkout <old commit>
