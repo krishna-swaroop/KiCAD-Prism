@@ -59,7 +59,7 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
   onPin: (point: WireEnd | null) => void;
   onApply: (ops: Op[]) => void;
   onFit: () => void;
-  onOpen: (id: string) => void;
+  onOpen: (id: string, items?: string[]) => void;
   /** Goes to the wiring of all harnesses. */
   onAll: () => void;
   /** Whether a tool is held, which Escape puts down first. */
@@ -210,7 +210,7 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
               </DropdownMenu>
             </>
           )} />
-      ) : tab === "notes" ? <NotesTab key={harness.id} systemId={source.systemId} harness={harness} canEdit={canEdit} onApply={onApply} onSelect={onSelect} /> : <PartsTable lines={ownParts(harness, document)} short={shortCuts([harness])} selected={selected} reading={reading} onOpen={(_, ids) => onSelect(ids)} />}
+      ) : tab === "notes" ? <NotesTab key={harness.id} systemId={source.systemId} harness={harness} canEdit={canEdit} onApply={onApply} onShow={(ids) => onOpen(harness.id, ids)} /> : <PartsTable lines={ownParts(harness, document)} short={shortCuts([harness])} selected={selected} reading={reading} onOpen={(_, ids) => onSelect(ids)} />}
       {wiring && table ? (
         <section aria-label="Wire table" className="h-2/5 shrink-0 border-t bg-card">
           <WireTable harness={harness} selected={selected} canEdit={canEdit} onSelect={onSelect} onApply={onApply} />

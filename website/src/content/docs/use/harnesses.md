@@ -155,7 +155,8 @@ its 3D model, so check a warning in 3D before you move anything.
 Open **Notes** for what the layout cannot show, such as "Crimp C2 after the boot is on".
 
 - **Add note:** write it, and under **Applies to** choose the connectors, bundles or branches it is
-  about. The drawing shows the note's number beside each of them.
+  about. The drawing shows the note's number beside each of them. Select one
+  in the list to see it in the harness.
 - **Add picture:** choose a PNG, JPEG or WebP, such as a photo of a finished connector, and give it a
   caption. Prism scales large pictures down and removes what the camera stored, such as the place.
 

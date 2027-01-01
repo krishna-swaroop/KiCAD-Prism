@@ -9,11 +9,11 @@ afterEach(cleanup);
 
 const open = (about: HarnessAbout, canEdit = true) => {
   const harness = {
-    id: "h1", name: "Main", nodes: [], wires: [], cables: [], bundles: [{ id: "b1", designator: "B1" }],
+    id: "h1", name: "Main", nodes: [], wires: [], cables: [], bundles: [{ id: "b1", designator: "B1", a: "c1", b: "c2" }],
     ends: [{ id: "c1", kind: "connector", name: "Fan J1" }, { id: "c2", kind: "connector", name: "Board J2" }], ...about,
   } as unknown as ViewHarness;
   const [onApply, onSelect] = [vi.fn<(ops: Op[]) => void>(), vi.fn()];
-  render(<NotesTab systemId="sys_1" harness={harness} canEdit={canEdit} onApply={onApply} onSelect={onSelect} />);
+  render(<NotesTab systemId="sys_1" harness={harness} canEdit={canEdit} onApply={onApply} onShow={onSelect} />);
   return { onApply, onSelect };
 };
 const choose = (name: string, item: string) => {
@@ -30,7 +30,7 @@ it("adds a note about a connector, and changes, moves and deletes notes", () => 
   expect((dialog.getByRole("button", { name: "Add note" }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.change(dialog.getByLabelText("Note"), { target: { value: " Crimp it. " } });
   fireEvent.click(dialog.getByRole("button", { name: "Add" }));
-  fireEvent.click(screen.getByRole("option", { name: /C1/ }));
+  fireEvent.click(screen.getByRole("option", { name: /^C1/ }));
   fireEvent.click(screen.getByRole("button", { name: "Add note" }));
   expect(saved()).toEqual([...notes, { text: "Crimp it.", at: ["c1"] }]);
   choose("Note 2", "Move up");
@@ -64,7 +64,7 @@ it("says in the dialog why a picture cannot be used", async () => {
 it("only shows them to someone who cannot edit", () => {
   open({ notes: [{ text: "First" }, { text: "Bake it.\nLet it cool." }], pictures: [{ file: "a.png", caption: "Latch" }] }, false);
   // Only one has more than its line.
-  expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Bake it.\nLet it cool."]);
+  expect(screen.getAllByRole("button").map((b) => b.title || b.textContent)).toEqual(["Bake it.\nLet it cool.", "View larger"]);
   fireEvent.click(screen.getByRole("button", { name: /Bake/, expanded: false }));
   expect(screen.getByRole("button", { name: /Bake/, expanded: true })).toBeTruthy();
   expect(screen.getByRole("img", { name: "Latch" }).getAttribute("src")).toBe("/api/systems/sys_1/pictures/a.png");
@@ -73,7 +73,7 @@ it("only shows them to someone who cannot edit", () => {
 it("does not write over a note someone else has changed meanwhile", () => {
   const harness = (notes: HarnessAbout["notes"]) => ({ id: "h1", name: "Main", nodes: [], wires: [], cables: [], bundles: [], ends: [], notes }) as unknown as ViewHarness;
   const onApply = vi.fn<(ops: Op[]) => void>();
-  const tab = (notes: HarnessAbout["notes"]) => <NotesTab systemId="sys_1" harness={harness(notes)} canEdit onApply={onApply} onSelect={vi.fn()} />;
+  const tab = (notes: HarnessAbout["notes"]) => <NotesTab systemId="sys_1" harness={harness(notes)} canEdit onApply={onApply} onShow={vi.fn()} />;
   const { rerender } = render(tab([{ text: "A" }, { text: "B" }]));
   choose("Note 1", "Edit");
   fireEvent.change(screen.getByLabelText("Note"), { target: { value: "A edited" } });
@@ -93,4 +93,10 @@ it("says a picture is missing", () => {
   open({ pictures: [{ file: "a.png", caption: "Latch" }] });
   fireEvent.error(screen.getByRole("img", { name: "Latch" }));
   expect(screen.getByText("Picture missing")).toBeTruthy();
+});
+
+it("shows a picture larger, with its caption", () => {
+  open({ pictures: [{ file: "a.png" }, { file: "b.png", caption: "Latch" }] }, false);
+  fireEvent.click(screen.getAllByRole("button", { name: /Latch|Picture/ })[1]);
+  expect(screen.getByRole("dialog", { name: "Latch" }).querySelector("img")!.getAttribute("src")).toContain("b.png");
 });

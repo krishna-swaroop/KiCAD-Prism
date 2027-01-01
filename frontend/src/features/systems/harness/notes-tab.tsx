@@ -34,11 +34,14 @@ const MIDDLE = "-mx-1 min-h-0 flex-1 space-y-4 overflow-y-auto px-1 py-0.5";
 const GONE = "Someone else changed this while it was open";
 
 /** What the workshop has to know, as it is printed with the drawing. */
-export function NotesTab({ systemId, harness, canEdit, onApply, onSelect }: {
-  systemId: string; harness: ViewHarness; canEdit: boolean; onApply: (ops: Op[]) => void; onSelect: (ids: string[]) => void;
+export function NotesTab({ systemId, harness, canEdit, onApply, onShow }: {
+  systemId: string; harness: ViewHarness; canEdit: boolean; onApply: (ops: Op[]) => void; /** Opens the drawing these are on. */ onShow: (ids: string[]) => void;
 }) {
   const { notes = [], pictures = [] } = harness;
   const [editing, setEditing] = useState<Editing>(null);
+  /** The picture shown as large as the window allows. */
+  const [large, setLarge] = useState<number | null>(null);
+  const seen = large === null ? undefined : pictures[large];
   const save = (patch: { notes?: HarnessNote[]; pictures?: HarnessPicture[] }) => onApply([{ op: "set-harness", id: harness.id, ...patch }]);
   const here = itemsOf(harness);
   const menu = <T,>([back, on]: [string, string], list: T[], at: number, name: string, edit: () => void, onSave: (list: T[]) => void) => {
@@ -57,7 +60,7 @@ export function NotesTab({ systemId, harness, canEdit, onApply, onSelect }: {
     );
   };
   const about = (at: string[] | undefined) => (at ?? []).flatMap((id) => (!here.has(id) ? [] :
-    <Button key={id} size="xs" variant="outline" className="font-mono" title={here.get(id)!.label} onClick={() => onSelect([id])}>{designator(id)}</Button>
+    <Button key={id} size="xs" variant="outline" className="font-mono" title={here.get(id)!.label} onClick={() => onShow([id])}>{designator(id)}</Button>
   ));
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
@@ -79,9 +82,9 @@ export function NotesTab({ systemId, harness, canEdit, onApply, onSelect }: {
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-4 p-4" aria-label="Pictures">
           {pictures.map((picture, at) => (
             <li key={`${at} ${picture.file}`} className="overflow-hidden rounded-md border bg-card">
-              <a href={pictureUrl(systemId, picture.file)} target="_blank" rel="noreferrer" title="Open at full size">
+              <button type="button" className="block w-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" title="View larger" onClick={() => setLarge(at)}>
                 <Shown src={pictureUrl(systemId, picture.file)} alt={picture.caption ?? `Picture ${at + 1}`} className="aspect-[3/2] w-full bg-muted object-contain" />
-              </a>
+              </button>
               <div className="flex items-center gap-2 border-t py-1.5 pl-3 pr-1.5 text-sm">
                 <span className="min-w-0 flex-1 truncate" title={picture.caption}>{picture.caption}</span>
                 {about(picture.at)}
@@ -91,6 +94,14 @@ export function NotesTab({ systemId, harness, canEdit, onApply, onSelect }: {
           ))}
         </ul>
       ) : <Empty icon={<Image className="size-6" aria-hidden />} text="No pictures yet" />}
+      {seen ? (
+        <Dialog open onOpenChange={() => setLarge(null)}>
+          <DialogContent className="outline-none sm:w-auto sm:max-w-[min(95vw,72rem)]" aria-describedby={undefined}>
+            <DialogHeader className="pr-8 text-left"><DialogTitle>{seen.caption ?? `Picture ${large! + 1}`}</DialogTitle></DialogHeader>
+            <img src={pictureUrl(systemId, seen.file)} alt="" className="mx-auto max-h-[75dvh] min-w-0 rounded-md" />
+          </DialogContent>
+        </Dialog>
+      ) : null}
       {editing?.list === "notes" ? <NoteDialog harness={harness} note={editing.was} onClose={() => setEditing(null)} onSave={(note) => { const next = put(notes, editing.was, note); if (next) save({ notes: next }); return !!next; }} /> : null}
       {editing?.list === "pictures" ? <PictureDialog systemId={systemId} harness={harness} picture={editing.was} onClose={() => setEditing(null)} onSave={(picture) => { const next = put(pictures, editing.was, picture); if (next) save({ pictures: next }); return !!next; }} /> : null}
     </div>
@@ -142,7 +153,7 @@ function itemsOf(h: ViewHarness): Map<string, Option> {
   const option = (group: string, id: string, label: string): [string, Option] => [id, { value: id, code: designator(id), label, group }];
   return new Map([
     ...h.ends.map((e) => option("Connectors", e.id, endTitle(e))),
-    ...h.bundles.map((b) => option("Bundles", b.id, b.label ?? "")),
+    ...h.bundles.map((b) => option("Bundles", b.id, b.label ?? `${designator(b.a)} – ${designator(b.b)}`)),
     ...h.nodes.map((n) => option("Branches and parts", n.id, n.label ?? NODE_NAMES[n.kind])),
   ]);
 }
@@ -178,7 +189,7 @@ function NoteDialog({ harness, note, onClose, onSave }: { harness: ViewHarness; 
   const words = text.trim();
   return (
     <Dialog open onOpenChange={onClose}>
-      <DialogContent className="flex max-h-[100dvh] flex-col outline-none" aria-describedby={undefined}>
+      <DialogContent className="flex max-h-[100dvh] flex-col outline-none" aria-describedby={undefined} onInteractOutside={(event) => event.preventDefault()}>
         <DialogHeader className="text-left"><DialogTitle>{note ? "Edit note" : "New note"}</DialogTitle></DialogHeader>
         <form className="flex min-h-0 flex-col gap-4" onSubmit={(event) => { event.preventDefault(); if (onSave({ text: words, ...(at.length ? { at } : {}) })) onClose(); else setStale(true); }}>
           <div className={MIDDLE}>
@@ -213,7 +224,7 @@ function PictureDialog({ systemId, harness, picture, onClose, onSave }: { system
   };
   return (
     <Dialog open onOpenChange={onClose}>
-      <DialogContent className="flex max-h-[100dvh] flex-col outline-none" aria-describedby={undefined}>
+      <DialogContent className="flex max-h-[100dvh] flex-col outline-none" aria-describedby={undefined} onInteractOutside={(event) => event.preventDefault()}>
         <DialogHeader className="text-left"><DialogTitle>{picture ? "Edit picture" : "New picture"}</DialogTitle></DialogHeader>
         <form className="flex min-h-0 flex-col gap-4" onSubmit={(event) => { event.preventDefault(); if (onSave({ file: file!, ...(caption.trim() ? { caption: caption.trim() } : {}), ...(at.length ? { at } : {}) })) onClose(); else setError(GONE); }}>
           <div className={MIDDLE}>
