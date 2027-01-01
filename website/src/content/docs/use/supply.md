@@ -266,6 +266,17 @@ week: an unsettled listing means a part's stock isn't counted.
 | **Work items** | Open decisions (see [Work items](#work-items)). | QA |
 | **Unmatched local stock** | Inventory stock no component matches. **Link** it to a component (**Link anyway** when neither MPN nor SAP code agrees), **Add** a component, or **Ignore** it, for consumables. **Restore** brings an ignored part back. | QA |
 
+Some matches need nobody. A listing counts when its maker sells the part's maker's
+parts today (Analog Devices for a Linear Technology part), and when its number
+only adds a packaging or lead-free ending (`AD587JNZ` for `AD587JN`). The part
+keeps the maker your library gives it. A different package, voltage, tolerance or
+automotive grade is a different part, and Prism asks. It also asks when an
+unrelated maker is the one most distributors list the number under.
+
+These matches are in **Matched by Prism** too. **Undo** takes the number off the
+part, and Prism doesn't match it again. A listing stays with the component that
+has its exact maker and number, if your library has one.
+
 ### Work items
 
 A work item records a decision before anyone acts on it: the proposed action

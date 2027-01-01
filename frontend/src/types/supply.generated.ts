@@ -5,6 +5,7 @@
 
 export interface AcceptMatchedRequest {
   alias_keys?: string[];
+  listing_ids?: string[];
   part_ids?: string[];
 }
 
@@ -1151,6 +1152,15 @@ export interface MarketSignal {
 
 export interface MatchedAccepted {
   accepted: number;
+}
+
+export interface MatchedNumber {
+  listed_manufacturer: string;
+  listed_mpn: string;
+  listing_ids: string[];
+  manufacturer: string;
+  mpn: string;
+  part_id: string;
 }
 
 export interface MoneyLine {
@@ -2976,6 +2986,7 @@ export interface SupplyMarketScope {
 /** What Prism decided by itself and a person may undo. */
 export interface SupplyMatched {
   aliases: LearnedAlias[];
+  listings: MatchedNumber[];
   parts: SettledPart[];
 }
 

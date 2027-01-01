@@ -15,10 +15,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable
 
-from app.services.supply import clock, counted, number_suffixes, parts, settle
+from app.services.supply import claims, clock, counted, number_suffixes, parts, settle
 from app.services.supply.audit import actor_text, write_audit
+from app.services.supply.claims import ENDING, SUCCESSOR
 from app.services.supply.identity import alias_key, match_key
-from app.services.supply.makers import same_maker
+from app.services.supply.makers import sold_as, same_maker, successor
 from app.services.supply.models import Offer, PartMatch
 from app.services.supply.providers.base import SupplyProvider
 from app.services.supply.store import SupplyStore, supply_store
@@ -29,6 +30,8 @@ MANUAL = "manual"
 UNRESOLVED = "manufacturer_unresolved"
 NEAR = "near"
 LONGER = "longer number"
+SAME_MAKER = "same maker as the part"
+OTHER_MAKER = "same part number, different manufacturer"
 REJECTED = "rejected"
 GONE = "gone"
 
@@ -56,14 +59,15 @@ class DiscoveryResult:
 
 def classify(
     part: parts.PartRecord, match: PartMatch, resolution: parts.Resolution, known: frozenset[str] = frozenset(), numbers: frozenset[str] = frozenset(),
-    spellings: tuple[str, ...] = (),
+    spellings: tuple[str, ...] = (), endings: frozenset[str] = frozenset(),
 ) -> tuple[str, str]:
     """The match state and the reason, from facts alone.
 
     The same number counts when the distributor's spelling names the part's maker: its manufacturer, a spelling of it, one
-    the part has been seen under (``known``), or the same maker by ``makers.same_maker`` as its name or any of its maker's
+    the part has been seen under (``known``), who sells its parts today (``makers.SUCCESSORS``), or the same maker by ``makers.same_maker`` as its name or any of its maker's
     ``spellings`` ("MAXIM" and the learned "Analog Devices Inc./Maxim Integrated"). Another maker's listing of the
-    number is ``near``, kept and shown on the part but never counted.
+    number is ``near``, kept and shown on the part but never counted. ``endings`` are those of ``numbers`` Prism added for a
+    packaging ending: a match on one, like one on the successor, still has to pass ``claims.may_count``.
     """
 
     key = match_key(match.mpn)
@@ -72,11 +76,29 @@ def classify(
         return EXACT, "the part number is this distributor's own number"
     if key != part.match_key and key not in numbers:
         return NEAR, (LONGER if key.startswith(part.match_key) else "different part number")
+    state, reason = _by_maker(part, match, resolution, known, spellings)
+    return state, ENDING if state == EXACT and key != part.match_key and key in endings else reason
+
+
+def _by_maker(part: parts.PartRecord, match: PartMatch, resolution: parts.Resolution, known: frozenset[str], spellings: tuple[str, ...]) -> tuple[str, str]:
     if resolution.status == "confirmed" and resolution.manufacturer_id == part.manufacturer_id:
         return EXACT, "part number and manufacturer match"
-    if alias_key(match.manufacturer) in known or any(same_maker(match.manufacturer, name) for name in (part.manufacturer_name, *spellings)):
-        return EXACT, "same maker as the part"
-    return NEAR, "same part number, different manufacturer"
+    if alias_key(match.manufacturer) in known or same_maker(match.manufacturer, part.manufacturer_name):
+        return EXACT, SAME_MAKER
+    # Before the learned spellings: a joint one ("Analog Devices Inc./Maxim Integrated") must not teach Maxim the successor's name.
+    if successor(match.manufacturer, part.manufacturer_name):
+        return EXACT, SUCCESSOR
+    if any(same_maker(match.manufacturer, name) for name in spellings):
+        return EXACT, SAME_MAKER
+    return NEAR, OTHER_MAKER
+
+
+def refused(conn, part: parts.PartRecord, match: PartMatch, reason: str, known: frozenset[str]) -> bool:
+    """Whether a match ``classify`` found gives way to another part or to what a person took back (``claims``)."""
+
+    if reason in claims.INDIRECT:
+        return not claims.may_count(conn, part, match.mpn, match.manufacturer)
+    return reason == SAME_MAKER and alias_key(match.manufacturer) not in known and claims.taken_back(conn, part, match.manufacturer)
 
 
 class DiscoveryService:
@@ -126,11 +148,14 @@ class DiscoveryService:
             spellings = parts.maker_spellings(conn, part.id)
             numbers = frozenset(parts.part_number_keys(conn, part.id))
             numbers = numbers | frozenset(self._suffixed(conn, part, matches, numbers))
+            endings = parts.ending_keys(conn, part.id)
             for match in matches:
                 resolution = parts.resolve_manufacturer(conn, match.manufacturer, provider=match.provider)
-                state, reason = classify(part, match, resolution, known, numbers, spellings)
+                state, reason = classify(part, match, resolution, known, numbers, spellings, endings)
+                if state == EXACT and refused(conn, part, match, reason, known):
+                    state, reason = NEAR, LONGER if match_key(match.mpn) != part.match_key else OTHER_MAKER
                 state = self._upsert(conn, connector_id, part.id, match, state, reason, self._clock())
-                if state == EXACT and reason == "same maker as the part":
+                if state == EXACT and reason == SAME_MAKER:
                     parts.record_spelling(conn, part.id, match.manufacturer, "learned")
                 if state == EXACT and match.datasheet_url:
                     remember_datasheet(conn, part.id, match.datasheet_url)
@@ -162,16 +187,14 @@ class DiscoveryService:
         if part.provisional:
             return []
         if any(
-            match_key(match.mpn) in numbers and same_maker(match.manufacturer, part.manufacturer_name) for match in matches
+            match_key(match.mpn) in numbers and sold_as(match.manufacturer, part.manufacturer_name) for match in matches
         ):
             return []
         added = []
         for match in matches:
-            key = match_key(match.mpn)
-            ending = key[len(part.match_key):]
-            if key.startswith(part.match_key) and ending and number_suffixes.kind_of(ending) == number_suffixes.PACKAGING and same_maker(match.manufacturer, part.manufacturer_name):
-                if parts.add_number(conn, part.id, match.mpn, "system", "suffix"):
-                    added.append(key)
+            if number_suffixes.same_part(part.mpn, match.mpn, part.manufacturer_name) and sold_as(match.manufacturer, part.manufacturer_name):
+                if claims.may_count(conn, part, match.mpn, match.manufacturer) and parts.add_number(conn, part.id, match.mpn, "system", "suffix"):
+                    added.append(match_key(match.mpn))
         return added
 
     @staticmethod
@@ -179,7 +202,7 @@ class DiscoveryService:
         """Record one listing. Returns the state it ends up in."""
 
         existing = conn.execute(
-            "SELECT id, match_state, part_id FROM supply_listings WHERE connector_id = %s AND sku = %s FOR UPDATE",
+            "SELECT id, match_state, match_reason, part_id FROM supply_listings WHERE connector_id = %s AND sku = %s FOR UPDATE",
             (connector_id, match.sku),
         ).fetchone()
         if existing is None:
@@ -202,21 +225,28 @@ class DiscoveryService:
                 )
             return state
         current = existing["match_state"]
+        elsewhere = existing["part_id"] not in (None, part_id)
         keep = current in _STICKY or (current == EXACT and state != EXACT)
         # A listing waiting for review stays a candidate for the first part it was
         # found for, so searching for another part does not keep moving it.
-        if current in _WAITING and state in _WAITING and existing["part_id"] not in (None, part_id):
+        if current in _WAITING and state in _WAITING and elsewhere:
             keep = True
-        if keep:
+        # What another part counts is not taken by a match that only follows from a takeover or an ending, but for a part's own
+        # number under its successor against another's ending.
+        taken = current == EXACT and state == EXACT and elsewhere and (
+            reason == ENDING or (reason == SUCCESSOR and existing["match_reason"] != ENDING)
+        )
+        if keep or taken:
             conn.execute(
                 "UPDATE supply_listings SET last_seen_at = %s, raw_mpn = %s, raw_manufacturer = %s WHERE id = %s",
                 (now, match.mpn, match.manufacturer, existing["id"]),
             )
-            return current
+            return NEAR if taken else current
         conn.execute(
             "UPDATE supply_listings SET last_seen_at = %s, raw_mpn = %s, raw_manufacturer = %s, part_id = %s, "
-            "match_state = %s, match_reason = %s, matched_by = 'discovery' WHERE id = %s",
-            (now, match.mpn, match.manufacturer, part_id, state, reason, existing["id"]),
+            # Who matched a listing that already counts for this part stays: a person may have kept it.
+            "match_state = %s, match_reason = %s, matched_by = CASE WHEN match_state = 'exact' AND part_id = %s THEN matched_by ELSE 'discovery' END WHERE id = %s",
+            (now, match.mpn, match.manufacturer, part_id, state, reason, part_id, existing["id"]),
         )
         return state
 
@@ -271,13 +301,17 @@ def pin_listing(conn, listing_id: str, part_id: str, actor: str) -> None:
 
 
 def reject_listing(conn, listing_id: str, actor: str) -> None:
-    """A person says this listing is not the part. It stops counting and is not suggested again."""
+    """A person says this listing is not the part. It stops counting and is not suggested again. A number Prism added to the
+    part for the listing's packaging ending goes too."""
 
     actor = actor_text(actor)
-    result = conn.execute(
-        "UPDATE supply_listings SET match_state = %s, match_reason = %s, matched_by = %s WHERE id = %s",
+    row = conn.execute(
+        "UPDATE supply_listings SET match_state = %s, match_reason = %s, matched_by = %s WHERE id = %s RETURNING part_id, raw_mpn",
         (REJECTED, "rejected by a person", actor, listing_id),
-    )
-    if result.rowcount == 0:
+    ).fetchone()
+    if row is None:
         raise ListingNotFound(listing_id)
+    conn.execute(
+        "DELETE FROM supply_part_numbers WHERE part_id = %s AND match_key = %s AND source = 'suffix'", (row["part_id"], match_key(row["raw_mpn"] or ""))
+    )
     write_audit(conn, actor, "listing.reject", listing_id, {}, subject_kind="listing")

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services.supply import component_parts, discovery, page_links, settle
+from app.services.supply import claims, component_parts, discovery, page_links, settle
 from app.services.supply.identity import match_key
 
 # Another maker's listing of a number (near) is kept on the part and shown there; only the legacy waiting state is queued.
@@ -108,8 +108,8 @@ def to_approve(conn, *, limit: int = 200) -> dict[str, list[dict[str, Any]]]:
 
 
 def matched_by_prism(conn, *, limit: int = 100) -> dict[str, Any]:
-    """What Prism decided by itself and a person may undo or keep: the spellings it learned for a maker, and the parts it settled
-    that nobody kept since."""
+    """What Prism decided by itself and a person may undo or keep: the spellings it learned for a maker, the parts it settled,
+    and the listings it counts under a maker's successor or a packaging ending, that nobody kept since."""
 
     learned = conn.execute(
         """
@@ -131,7 +131,19 @@ def matched_by_prism(conn, *, limit: int = 100) -> dict[str, Any]:
         """,
         (settle.SYSTEM, limit),
     ).fetchall()
+    # One line for each number: the listings of every distributor that lists the part under it.
+    listings = conn.execute(
+        """
+        SELECT l.part_id, p.mpn, m.name AS manufacturer, MIN(l.raw_mpn) AS listed_mpn, MIN(l.raw_manufacturer) AS listed_manufacturer,
+               array_agg(l.id ORDER BY l.id) AS listing_ids
+        FROM supply_listings l JOIN supply_parts p ON p.id = l.part_id JOIN supply_manufacturers m ON m.id = p.manufacturer_id
+        WHERE l.match_state = 'exact' AND l.matched_by = 'discovery' AND l.match_reason = ANY(%s)
+        GROUP BY l.part_id, p.mpn, m.name, upper(l.raw_mpn), l.match_reason ORDER BY lower(p.mpn), l.part_id, upper(l.raw_mpn) LIMIT %s
+        """,
+        (sorted(claims.INDIRECT), limit),
+    ).fetchall()
     return {
+        "listings": [dict(row) for row in listings],
         "aliases": [{**dict(row), "first_seen_at": row["first_seen_at"].isoformat(), "parts": int(row["parts"])} for row in learned],
         "parts": [{**dict(row), "at": row["at"].isoformat()} for row in settled],
     }

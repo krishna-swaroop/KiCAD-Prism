@@ -380,7 +380,7 @@ def _match(product: Mapping[str, Any], preferred_currency: str, now: datetime) -
 SPEC = ProviderSpec(
     key=KEY,
     label="TI Store",
-    makers=(MANUFACTURER, "National Semiconductor"),
+    makers=(MANUFACTURER,),
     hosts=ALLOWED_HOSTS,
     limits_storage=True,
     capabilities=frozenset({CAP_SEARCH, CAP_OFFERS, CAP_LIFECYCLE, CAP_INCOMING}),
