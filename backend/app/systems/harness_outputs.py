@@ -140,9 +140,23 @@ def wire_rows(h: Mapping[str, Any]) -> list[Row]:
     return rows
 
 
+MIXED = "mixed"
+
+
+def _shared_strips(cores: list[tuple[Mapping[str, Any], Row]]) -> Row:
+    """How far all the cores of a cable are stripped at each of its ends, as its first core runs; ``MIXED`` where they differ."""
+    out: dict[str, set[Any]] = {"strip_a_mm": set(), "strip_b_mm": set()}
+    for wire, row in cores:
+        start = cores[0][0]["a"]["at"]
+        turned = wire["a"]["at"] != start and wire["b"]["at"] == start
+        out["strip_a_mm"].add(row["to_strip_mm" if turned else "from_strip_mm"])
+        out["strip_b_mm"].add(row["from_strip_mm" if turned else "to_strip_mm"])
+    return {key: next(iter(found), None) if len(found) < 2 else MIXED for key, found in out.items()}
+
+
 def cut_rows(h: Mapping[str, Any]) -> list[Row]:
     """One row for each cut a machine makes: loose wires that are cut alike together, then each cable, whose cores are
-    not cut alone. What is bought with its wires is not cut."""
+    not cut alone, with the strip length they share. What is bought with its wires is not cut."""
     rows, found = {w["id"]: row for w, row in zip(h["wires"], wire_rows(h))}, {}
     for w in h["wires"]:
         if w.get("cable") or w.get("comesWith"):
@@ -159,12 +173,16 @@ def cut_rows(h: Mapping[str, Any]) -> list[Row]:
         if c["kind"] != "cable" or c.get("bought"):
             continue
         cores = [rows[w] for w in c["wires"]]
+        inside = [w for w in h["wires"] if w["id"] in c["wires"]]
+        strips = _shared_strips([(w, rows[w["id"]]) for w in inside if w.get("core") != "S"])
         sources = {core["length_source"] for core in cores}
         # It is as long as its longest core.
         longest = next((core["length_source"] for core in cores if core["cut_length_mm"] == c.get("cutMm")), SOURCES[None])
         out.append({"wires": [c["designator"]], "quantity": 1, "kind": "Cable", "part": c.get("part"), "cut_length_mm": c.get("cutMm"),
                     "length_source": "Estimated" if c.get("cutMm") is not None and "Estimated" in sources else longest,
-                    "unknown": [said for core in cores for said in core["not_in_catalog"]]})
+                    **{key: value for key, value in strips.items() if value != MIXED},
+                    "unknown": list(dict.fromkeys([*(said for core in cores for said in core["not_in_catalog"]), *(said for w in inside for said in _unstripped(w)),
+                                *(["One strip length for all cores"] if MIXED in strips.values() else [])]))})
     return out
 
 
