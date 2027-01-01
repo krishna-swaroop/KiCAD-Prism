@@ -21,9 +21,10 @@ Compose overlay and Caddyfile, operator Caddy sites, and the ``.env``.
 Staging happens next to the output archive, not in the system temp directory,
 so the free space needed is on the disk the operator chose.
 
-Regenerable content is left out. Job artifacts, semantic 3D bundles, KiCad
-database-library exports and validation runs all rebuild from the authoritative
-data, and on a working installation they are the bulk of the bytes.
+Regenerable content is left out. Design bundles, KiCad database-library exports,
+validation runs and caches all rebuild from the authoritative data, and on a
+working installation they are the bulk of the bytes. Job artifacts are kept:
+Release Studio's released files live among them.
 """
 
 from __future__ import annotations
@@ -151,11 +152,28 @@ IDENTITY_LABELS = {"PRISM_RELEASE": "org.opencontainers.image.version",
                    "PRISM_REVISION": "org.opencontainers.image.revision"}
 UNKNOWN_IDENTITY = {"", "development", "unknown"}
 
+# Released Release Studio files and build evidence, which the database pins, next
+# to job outputs. Objects are named by their content and never change.
+ARTIFACT_STORE = ".kicad-prism/artifacts"
+
 # Regenerable, and excluded from the projects payload. Each rebuilds from the
-# database plus the component store.
+# database, the repositories and the component store. Name a directory here only
+# if nothing in it is work: a directory left out of this list is archived.
 REGENERABLE = (
-    ".kicad-prism/artifacts",
     ".kicad-prism/bundles",
+    ".kicad-prism/bundle-models-cache",
+    ".kicad-prism/commit-blobs",
+    ".kicad-prism/design-compare/revision-cache",
+    ".kicad-prism/fabrication-svg-cache",
+    ".kicad-prism/gzip-copies",
+    ".kicad-prism/hlr-cache",
+    ".kicad-prism/layout-cache",
+    ".kicad-prism/placement-bundles",
+    ".kicad-prism/refill-cache",
+    ".kicad-prism/semantic-cache",  # written by releases before v5, read by none since
+    ".kicad-prism/sim/meshes",
+    ".kicad-prism/upgrade-cache",
+    ".kicad-prism/viewer-subsheets",
     ".kicad-prism/exports",
     ".kicad-prism/validation",
     ".kicad-prism/cache",
@@ -637,11 +655,15 @@ def staging_directory(near: Path, purpose: str) -> tempfile.TemporaryDirectory:
     return tempfile.TemporaryDirectory(dir=near, prefix=f".prism-{purpose}-")
 
 
-def swap_directory(incoming: Path, destination: Path) -> None:
+def swap_directory(incoming: Path, destination: Path, *, carry_over: str | None = None) -> None:
     """Put ``incoming`` at ``destination``, keeping the live copy until the swap succeeds.
 
     The live directory is moved aside rather than removed first, so a rename
     that fails leaves it exactly where it was and the incoming copy intact.
+
+    ``carry_over`` names a directory inside it that survives the swap when the
+    incoming copy has none. If moving it fails, the replaced copy is left beside
+    the destination rather than deleted with it.
     """
     previous = destination.parent / f".{destination.name}.previous"
     if previous.exists():
@@ -654,6 +676,9 @@ def swap_directory(incoming: Path, destination: Path) -> None:
         if previous.exists():
             previous.replace(destination)
         raise
+    if carry_over and (previous / carry_over).is_dir() and not (destination / carry_over).exists():
+        (destination / carry_over).parent.mkdir(parents=True, exist_ok=True)
+        (previous / carry_over).replace(destination / carry_over)
     if previous.exists():
         shutil.rmtree(previous, ignore_errors=True)
 
@@ -1115,7 +1140,9 @@ def restore(args: argparse.Namespace) -> int:
         swapped: list[str] = []
         try:
             for destination, unpacked, relative in incoming:
-                swap_directory(unpacked, destination)
+                # Archives made before artifacts were included have none. Dropping
+                # the live ones would lose released files the database still lists.
+                swap_directory(unpacked, destination, carry_over=ARTIFACT_STORE)
                 swapped.append(relative)
                 tui.ok(relative)
         except OSError as error:

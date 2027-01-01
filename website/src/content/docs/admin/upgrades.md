@@ -101,8 +101,7 @@ python3 /path/to/backup-disk/prism_backup.py --root . create --output /path/to/b
 
 The tool pauses the application while it copies and starts it again on the
 version you have. Don't use `--hot` before an upgrade.
-[Back up](/KiCAD-Prism/admin/operations/#back-up) explains what it captures, and
-which folder you must copy yourself if you use Release Studio.
+[Back up](/KiCAD-Prism/admin/operations/#back-up) explains what it captures.
 
 On a remote host, run it so that a dropped connection cannot kill it, for
 example inside `tmux`. If it is killed while it copies, Prism stays stopped.

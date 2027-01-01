@@ -39,14 +39,23 @@ class RegenerableContentTests(unittest.TestCase):
             ".kicad-prism/components/footprints/R_0402.kicad_mod",
             ".kicad-prism/components/3dmodels/R_0402.step",
             ".kicad-prism/components/revisions/rev-1.json",
+            ".kicad-prism/artifacts/objects/sha256/ab/cd/abcd",
+            ".kicad-prism/comment-attachments/ab/abcd.png",
+            ".kicad-prism/derived/thumbnails/board/custom.webp",
+            ".kicad-prism/git/prj_1.git/HEAD",
+            ".kicad-prism/sim/models/prj_1/abcd",
+            ".kicad-prism/sim/runs/run-1/result.json",
             "JTYU-OBC/JTYU-OBC.kicad_pcb",
         ):
             self.assertFalse(prism_backup.is_regenerable(path), path)
 
     def test_derived_output_is_dropped(self) -> None:
         for path in (
-            ".kicad-prism/artifacts/job-1/out.glb",
             ".kicad-prism/bundles/project/scene.glb",
+            ".kicad-prism/refill-cache/abcd.kicad_pcb",
+            ".kicad-prism/semantic-cache/project/scene.glb",
+            ".kicad-prism/design-compare/revision-cache/prj_1/abcd/index.json",
+            ".kicad-prism/sim/meshes/prj_1/abcd.dcmesh",
             ".kicad-prism/exports/kicad-dbl/library.sqlite",
             ".kicad-prism/validation/klc/run-3.json",
         ):
@@ -54,12 +63,12 @@ class RegenerableContentTests(unittest.TestCase):
 
     def test_a_prefix_match_is_not_a_path_match(self) -> None:
         """`components` must not be dropped because `cache` starts a rule."""
-        self.assertFalse(prism_backup.is_regenerable(".kicad-prism/artifacts-authoritative/x"))
+        self.assertFalse(prism_backup.is_regenerable(".kicad-prism/bundles-authoritative/x"))
         self.assertFalse(prism_backup.is_regenerable(".kicad-prism/cached-work/x"))
 
     def test_leading_dot_slash_from_tarfile_is_handled(self) -> None:
-        # tarfile hands the filter names like "./.kicad-prism/artifacts/x".
-        self.assertTrue(prism_backup.is_regenerable("./.kicad-prism/artifacts/x"))
+        # tarfile hands the filter names like "./.kicad-prism/bundles/x".
+        self.assertTrue(prism_backup.is_regenerable("./.kicad-prism/bundles/x"))
 
 
 class ArchiveShapeTests(unittest.TestCase):
@@ -68,7 +77,8 @@ class ArchiveShapeTests(unittest.TestCase):
             root = Path(tmp) / "projects"
             for relative in (
                 ".kicad-prism/components/symbols/a.kicad_sym",
-                ".kicad-prism/artifacts/job/out.glb",
+                ".kicad-prism/artifacts/objects/sha256/ab/cd/abcd",
+                ".kicad-prism/bundles/project/scene.glb",
                 "Board/Board.kicad_pcb",
             ):
                 path = root / relative
@@ -81,7 +91,8 @@ class ArchiveShapeTests(unittest.TestCase):
             names = member_names(target)
             self.assertIn(".kicad-prism/components/symbols/a.kicad_sym", names)
             self.assertIn("Board/Board.kicad_pcb", names)
-            self.assertNotIn(".kicad-prism/artifacts/job/out.glb", names)
+            self.assertIn(".kicad-prism/artifacts/objects/sha256/ab/cd/abcd", names)
+            self.assertNotIn(".kicad-prism/bundles/project/scene.glb", names)
 
     def test_ssh_payload_keeps_everything(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -351,6 +362,32 @@ class PayloadResolutionTests(unittest.TestCase):
                 "ssh": {"source": "data/ssh", "target": "/root/.ssh"},
             },
         )
+
+
+class SwapDirectoryTests(unittest.TestCase):
+    RELEASED = prism_backup.ARTIFACT_STORE + "/objects/sha256/ab/cd/abcd"
+
+    def _swap(self, tmp: str, incoming_files: dict[str, str]) -> Path:
+        live, incoming = Path(tmp) / "projects", Path(tmp) / ".projects.incoming"
+        for root, files in ((live, {self.RELEASED: "live", "Old/Old.kicad_pcb": "x"}), (incoming, incoming_files)):
+            for relative, content in files.items():
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+        prism_backup.swap_directory(incoming, live, carry_over=prism_backup.ARTIFACT_STORE)
+        self.assertFalse((live / "Old").exists())
+        self.assertEqual([path.name for path in Path(tmp).iterdir()], ["projects"])
+        return live
+
+    def test_an_archive_without_artifacts_keeps_the_live_ones(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            live = self._swap(tmp, {"Board/Board.kicad_pcb": "x"})
+            self.assertEqual((live / self.RELEASED).read_text(encoding="utf-8"), "live")
+
+    def test_archived_artifacts_replace_the_live_ones(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            live = self._swap(tmp, {self.RELEASED: "archived"})
+            self.assertEqual((live / self.RELEASED).read_text(encoding="utf-8"), "archived")
 
 
 class RestoreStageTests(unittest.TestCase):
@@ -668,7 +705,7 @@ def make_deployment(tmp: str) -> Path:
     root = Path(tmp) / "deploy"
     for relative, content in (
         ("data/projects/Board/Board.kicad_pcb", "board"),
-        ("data/projects/.kicad-prism/artifacts/job/out.glb", "derived"),
+        ("data/projects/.kicad-prism/bundles/job/out.glb", "derived"),
         ("data/ssh/id_ed25519", "key"),
         ("data/secrets/release-signing.key", "signing"),
         ("generated/Caddyfile", "prism.example.com {}\nimport /etc/caddy/sites/*.caddy\n"),
