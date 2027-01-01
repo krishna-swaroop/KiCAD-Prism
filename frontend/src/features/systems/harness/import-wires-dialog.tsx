@@ -34,9 +34,15 @@ function opened(name: string, sheets: Sheet[], at: number): Source {
   return { name, sheets, at, header, mapping: header < 0 ? (rows[0] ?? []).map(() => null) : guessMapping(rows[header], rows.slice(header + 1)) };
 }
 
+/** A picture or any other file is text too, of a kind. */
+function listText(text: string, name: string): string {
+  if (/[\0\uFFFD]/.test(text.slice(0, 4096))) throw new Error(`${name} is not an Excel or CSV file`);
+  return text;
+}
+
 async function read(file: File): Promise<Sheet[]> {
   if (file.size > MOST_BYTES) throw new Error("The file is over 2 MB");
-  const sheets = /\.xls[xm]$/i.test(file.name) ? await readSpreadsheet(file) : [{ name: file.name, rows: parseTable(await file.text()) }];
+  const sheets = /\.xls[xm]$/i.test(file.name) ? await readSpreadsheet(file) : [{ name: file.name, rows: parseTable(listText(await file.text(), file.name)) }];
   return usableSheets(sheets);
 }
 
@@ -233,7 +239,7 @@ function Changes({ rows }: { rows: Row[] }) {
               const { name, badge } = STATUSES.find(({ status }) => status === row.status)!;
               return (
                 <tr key={row.key} className="h-8 border-b last:border-b-0 [&>td]:px-3">
-                  <td className="font-mono">{row.wire ? designator(row.wire.id) : ""}</td>
+                  <td className={cn("max-w-32 truncate font-mono", !row.wire && "text-muted-foreground")} title={row.wire ? undefined : row.name}>{row.wire ? designator(row.wire.id) : row.name}</td>
                   <td><span className="flex items-center gap-2"><Badge variant={badge} className={cn(row.status === "same" && "border-transparent px-0 font-normal text-muted-foreground")}>{name}</Badge>{row.why ? <span className="max-w-64 truncate text-destructive-text" title={row.why}>{row.why}</span> : null}</span></td>
                   {columns.map(([cell]) => {
                     const value = row.cells[cell];
