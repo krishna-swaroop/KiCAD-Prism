@@ -83181,11 +83181,11 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "description": "Not a readable Excel file (`invalid_spreadsheet`)."
+          },
           "413": {
             "description": "The file is too large."
-          },
-          "422": {
-            "description": "Not a readable Excel file (`invalid_spreadsheet`)."
           }
         },
         "summary": "Read a spreadsheet",
