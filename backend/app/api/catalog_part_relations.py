@@ -15,12 +15,14 @@ import threading
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.api import catalog_admin_models as admin_models
 from app.api._helpers import accel_file_response, etag_matches
-from app.core.errors import caller_errors
+from app.core import preconditions
+from app.core.errors import caller_errors, value_errors_as
 from app.core.security import AuthenticatedUser, require_catalog_browser, require_catalog_writer
 from app.services.catalog import harness_parts, models as catalog_models
 from app.services.catalog_job_service import catalog_jobs
@@ -300,34 +302,36 @@ class PinoutWire(BaseModel):
 class Pinout(BaseModel):
     lengthMm: float | None = Field(default=None, description="How long the wires are, mm")
     wires: list[PinoutWire]
-    updatedBy: str | None
-    updatedAt: str | None = Field(description="Send it back with a change")
 
 
-class PinoutRequest(BaseModel):
+class PinoutRequest(Pinout):
     """The whole pinout. Without wires the part has none."""
 
     model_config = ConfigDict(extra="forbid")
 
-    lengthMm: float | None = None
-    wires: list[PinoutWire]
-    updatedAt: str | None = Field(default=None, description="As read. Refused if someone has changed the pinout since")
+    change_summary: str = Field(default="Change pinout", min_length=1, max_length=500)
 
 
 @router.get("/components/{component_id}/pinout", response_model=Pinout, summary="Get the wires a connector or cable is bought with")
 def get_pinout(component_id: str, user: AuthenticatedUser = Depends(require_catalog_browser)):
-    """For a pre-wired connector or a ready-made cable. System Builder checks the harness's wires against them."""
+    """Of the current revision. System Builder checks the harness's wires against them. An earlier revision has its own under ``interface``."""
     with caller_errors((LookupError, 404), (ValueError, 422)):
         return catalog_service.part_relations.pinout(component_id)
 
 
-@router.put("/components/{component_id}/pinout", response_model=Pinout, summary="Replace the wires a connector or cable is bought with",
-            responses={409: {"description": "Someone else changed the pinout since `updatedAt`."}})
-def set_pinout(component_id: str, body: PinoutRequest, user: AuthenticatedUser = Depends(require_catalog_writer)):
-    """Harnesses that use the part are checked against the new wires from then on."""
-    with caller_errors((LookupError, 404), (ValueError, 422), (harness_parts.Changed, 409)):
-        return catalog_service.part_relations.set_pinout(
-            component_id, body.model_dump(include={"lengthMm", "wires"}), seen=body.updatedAt, actor=user.email)
+@router.put("/components/{component_id}/pinout", response_model=admin_models.CatalogComponent, response_model_exclude_unset=True,
+            summary="Write the wires a connector or cable is bought with",
+            responses={400: {"description": "It cannot be stored."}, 404: {"description": "No such part."}, 412: {"description": "Someone changed it since."}})
+def write_pinout(component_id: str, body: PinoutRequest, request: Request,
+                 _if_match: str | None = Header(default=None, alias="If-Match", description="The ETag of the revision it was written from."),
+                 user: AuthenticatedUser = Depends(require_catalog_writer)):
+    """Makes a new draft revision, unless nothing changed, whose harness role is ``pre-wired-connector``, or
+    ``ready-made-cable`` when the wires have a pin at both ends. ``If-Match`` names the revision it was written from."""
+    expected = preconditions.if_match(request, "component", component_id, required=True) or ""
+    with value_errors_as(400, keep_typed=True):
+        catalog_service.part_relations.write_pinout(
+            component_id, body.model_dump(include={"lengthMm", "wires"}), actor=user.email, change_summary=body.change_summary, expected_revision_id=expected)
+    return catalog_service.get_component(component_id)
 
 
 class FootprintDatumOut(BaseModel):

@@ -78,21 +78,54 @@ class PartSetStoreTest(unittest.TestCase):
         self.assertEqual(relations.set_part_sets(self.part, [], seen=saved["updatedAt"], actor="author@example.com")["items"], [])
         self.assertNotIn("partSets", relations.system_parts([self.mpn], [], harness_mpns=[])["parts"][self.mpn.lower()])
 
-    def test_a_pinout_is_kept_apart_from_the_sets_and_reaches_the_engine(self) -> None:
+    def _head(self) -> dict:
+        return self.service.get_component(self.part)
+
+    def _write(self, pinout: dict | None) -> dict:
+        self.service.part_relations.write_pinout(self.part, pinout, actor="author@example.com", change_summary="Change pinout",
+                                                 expected_revision_id=self._head()["revision_id"])
+        return self._head()
+
+    def test_a_pinout_is_a_revision_and_reaches_the_engine(self) -> None:
         relations = self.service.part_relations
-        self.assertEqual(relations.pinout(self.part), {"lengthMm": None, "wires": [], "updatedBy": None, "updatedAt": None})
-        wanted = {"lengthMm": 300, "wires": [{"pin": "1", "color": "red", "awg": 28}]}
-        saved = relations.set_pinout(self.part, wanted, seen=None, actor="author@example.com")
-        self.assertEqual((saved["wires"], saved["lengthMm"], saved["updatedBy"]), (wanted["wires"], 300, "author@example.com"))
-        self.assertEqual(relations.list_part_sets(self.part), {"items": [], "updatedBy": None, "updatedAt": None})
-        # Sets saved after it need no reading again.
-        relations.set_part_sets(self.part, [{"name": "A", "housing": "HSG"}], seen=None, actor="author@example.com")
-        with self.assertRaises(harness_parts.Changed):
-            relations.set_pinout(self.part, None, seen=None, actor="other@example.com")
+        first = self._head()
+        self.assertEqual(relations.pinout(self.part), {"lengthMm": None, "wires": []})
+        wanted = {"lengthMm": 300, "wires": [{"pin": "1", "color": "red", "awg": 28}, {"pin": "2", "mm2": 0.5}]}
+        second = self._write(wanted)
+        self.assertEqual((second["revision"], second["harness_type"], second["interface"]), (first["revision"] + 1, "pre-wired-connector", {"pinout": wanted}))
+        self.assertNotEqual(second["manifest_hash"], first["manifest_hash"])
+        self.assertEqual(relations.pinout(self.part), wanted)
+        # The same again is no change, and writing from a revision that is not the head is refused.
+        self.assertEqual(self._write(wanted)["revision_id"], second["revision_id"])
+        with self.assertRaisesRegex(Exception, "revision|changed"):
+            relations.write_pinout(self.part, None, actor="other@example.com", change_summary="x", expected_revision_id=first["revision_id"])
         part = engine.catalog_facts(relations.system_parts([self.mpn], [], harness_mpns=[]))["parts"][self.mpn.lower()]
-        self.assertEqual(part["pinout"], wanted)
-        self.assertEqual(relations.set_pinout(self.part, {"wires": []}, seen=saved["updatedAt"], actor="author@example.com")["wires"], [])
+        self.assertEqual((part["pinout"], part["harness"]["role"]), (wanted, "pre-wired-connector"))
+        # A cable's wires make it a cable, and an earlier revision keeps its own.
+        third = self._write({"wires": [{"pin": "1", "to": "2", "color": "red", "stripe": "white", "awg": 28}]})
+        self.assertEqual(third["harness_type"], "ready-made-cable")
+        self.assertEqual(self.service.get_component_revision(self.part, second["revision_id"])["interface"], {"pinout": wanted})
+        changes = self.service.compare_component_revisions(self.part, second["revision_id"], third["revision_id"])["metadataChanges"]
+        said = {c["field"]: (c["before"], c["after"]) for c in changes if c["field"].startswith("pinout")}
+        self.assertEqual(said, {"pinout": ("300 mm", ""), "pinout:1": ("red, 28 AWG", ""), "pinout:1 – 2": ("", "red/white, 28 AWG"), "pinout:2": ("0.5 mm²", "")})
+        last = self._write({"wires": []})
+        self.assertEqual((last["interface"], last["harness_type"]), ({}, "ready-made-cable"))
         self.assertNotIn("pinout", relations.system_parts([self.mpn], [], harness_mpns=[])["parts"][self.mpn.lower()])
+
+    def test_other_edits_keep_the_pinout_and_its_role(self) -> None:
+        pinout = {"wires": [{"pin": "1"}]}
+        head = self._write(pinout)
+        edit = lambda extra: self.service.update_component_metadata(  # noqa: E731
+            self.part, {"description": str(extra), "extra_fields": extra}, actor="author@example.com", expected_revision_id=self._head()["revision_id"])
+        kept = edit({"rohs": "yes"})
+        self.assertEqual((kept["interface"], kept["harness_type"], kept["extra_fields"]["rohs"]), (head["interface"], "pre-wired-connector", "yes"))
+        with self.assertRaisesRegex(ValueError, "Delete the pinout"):
+            edit({"harness_role": "contact"})
+        # Made again after it was deleted, it is a new part.
+        self.service.deactivate_component(self.part, actor="test@local", reason="again")
+        again = self.service.create_manual_component(
+            value="conn", description="connector", datasheet="https://example.com/c.pdf", manufacturer="Acme", manufacturer_part_number=self.mpn, actor="author@example.com")
+        self.assertEqual((again["id"], again["interface"], again["harness_type"]), (self.part, {}, None))
 
 
 if __name__ == "__main__":

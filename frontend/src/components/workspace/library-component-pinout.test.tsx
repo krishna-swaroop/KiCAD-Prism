@@ -1,29 +1,31 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
+import { ApiHttpError } from "@/lib/api";
+import type { CatalogComponent } from "@/types/catalog";
+
 import * as client from "./catalog-client";
 import { PinoutPanel, pastedWires } from "./library-component-pinout";
 
-vi.mock("./catalog-client", async (original) => ({ ...(await original<typeof client>()), readPinout: vi.fn(), savePinout: vi.fn() }));
+vi.mock("./catalog-client", async (original) => ({ ...(await original<typeof client>()), getComponent: vi.fn(), savePinout: vi.fn() }));
 
-let part = 0;
+const onSaved = vi.fn();
 const show = (pinout: object, canMutate = true) => {
-  vi.mocked(client.readPinout).mockResolvedValue({ lengthMm: null, wires: [], updatedBy: null, updatedAt: null, ...pinout } as client.PinoutPage);
-  render(<PinoutPanel componentId={`p${part += 1}`} canMutate={canMutate} />);
+  render(<PinoutPanel component={{ id: "p1", revision_id: "r1", interface: "wires" in pinout ? { pinout } : {} } as unknown as CatalogComponent} canMutate={canMutate} onSaved={onSaved} />);
 };
 const type = (label: string, value: string, at = 0) => { const field = screen.getByRole("textbox", { name: label === "Length" ? label : `${label} of wire ${at + 1}` }); fireEvent.change(field, { target: { value } }); fireEvent.blur(field); };
-beforeEach(() => { vi.mocked(client.savePinout).mockReset(); vi.mocked(client.savePinout).mockImplementation(async (_, pinout) => ({ ...pinout, updatedBy: "me", updatedAt: "t2" })); });
+beforeEach(() => { onSaved.mockReset(); vi.mocked(client.savePinout).mockReset(); vi.mocked(client.savePinout).mockResolvedValue({} as CatalogComponent); });
 
 it("saves the wires typed, numbered on, all at once", async () => {
-  show({ updatedAt: "t1" });
+  show({});
   fireEvent.click(await screen.findByRole("button", { name: "Add a pinout" }));
   type("Length", "300");
   type("Size", "28 AWG");
   fireEvent.click(screen.getByRole("button", { name: "Add a wire" }));
   expect(client.savePinout).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(client.savePinout).toHaveBeenCalledWith(expect.any(String), { lengthMm: 300, wires: [{ pin: "1", awg: 28, mm2: null }, { pin: "2", awg: 28, mm2: null }] }, "t1"));
-  expect(await screen.findByRole("button", { name: "Edit the pinout" })).toBeTruthy();
+  await waitFor(() => expect(client.savePinout).toHaveBeenCalledWith(expect.any(String), { lengthMm: 300, wires: [{ pin: "1", awg: 28, mm2: null }, { pin: "2", awg: 28, mm2: null }] }, "r1"));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
 });
 
 it("keeps what was typed when it is refused, and says what is wrong before", async () => {
@@ -53,19 +55,19 @@ it("does not save over a field that refused what was typed, and asks before it d
   expect(await screen.findByRole("button", { name: "Edit the pinout" })).toBeTruthy();
 });
 
-it("lets a changed pinout be saved after someone else's, and shows what was saved when a read fails", async () => {
-  show({ lengthMm: 300, wires: [{ pin: "1" }], updatedAt: "t1" });
+it("keeps what was typed when someone else changed the part, and then saves over it", async () => {
+  show({ lengthMm: 300, wires: [{ pin: "1" }] });
   fireEvent.click(await screen.findByRole("button", { name: "Edit the pinout" }));
   type("Length", "500");
-  vi.mocked(client.savePinout).mockRejectedValueOnce(new Error("Changed"));
-  vi.mocked(client.readPinout).mockResolvedValue({ lengthMm: 400, wires: [{ pin: "1" }], updatedBy: "them", updatedAt: "t2" });
+  vi.mocked(client.savePinout).mockRejectedValueOnce(new ApiHttpError(412, "Changed"));
+  vi.mocked(client.getComponent).mockResolvedValue({ revision_id: "r2", created_by: "them" } as CatalogComponent);
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(client.getComponent).toHaveBeenCalled());
   await waitFor(() => expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(false));
-  vi.mocked(client.readPinout).mockRejectedValue(new Error("Offline"));
-  vi.mocked(client.savePinout).mockResolvedValue({ lengthMm: 500, wires: [{ pin: "1" }], updatedBy: "me", updatedAt: "t3" });
+  expect(onSaved).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  expect(await screen.findByText("Pre-wired connector, 1 wire, 500 mm")).toBeTruthy();
-  expect(vi.mocked(client.savePinout).mock.calls.map((c) => [c[1].lengthMm, c[2]])).toEqual([[500, "t1"], [500, "t2"]]);
+  await waitFor(() => expect(onSaved).toHaveBeenCalled());
+  expect(vi.mocked(client.savePinout).mock.calls.map((c) => [c[1].lengthMm, c[2]])).toEqual([[500, "r1"], [500, "r2"]]);
 });
 
 it("reads rows from a spreadsheet", () => {

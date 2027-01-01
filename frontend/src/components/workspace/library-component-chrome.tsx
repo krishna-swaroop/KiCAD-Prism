@@ -22,7 +22,7 @@ export const formatDate = (value?: string) => {
 
 export const humanize = (value: string) =>
   // A device's fields carry its connectors' names, which stay as they are.
-  value.startsWith("device:") ? value.slice("device:".length) : value
+  value.startsWith("device:") ? value.slice("device:".length) : value === "pinout" ? "Wire length" : value.startsWith("pinout:") ? `Pin ${value.slice("pinout:".length)}` : value
     .replace(/^field:/, "")
     .replace(/[._-]+/g, " ")
     .replace(/\b\w/g, (letter) => letter.toUpperCase());

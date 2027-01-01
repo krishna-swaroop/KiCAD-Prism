@@ -201,10 +201,11 @@ wires from a pinout in the catalog, which you enter once per part:
 
 1. Open the part under **Harness parts** in the Library Manager, go to **Pinout** and select **+**. If it
    is not there yet, [add it](/KiCAD-Prism/use/library-manager/#add-a-harness-part) as a **Pre-wired connector** or a **Ready-made cable**.
-2. Check the **Kind**, and enter the length.
+2. Enter the length.
 3. Add each wire's pin, color and size. A cable's wire also has the pin at its other end. You can
    paste rows from a spreadsheet into a **Pin** field, with the columns in the order shown.
-4. Select **Save**.
+4. Select **Save**. The pinout is in a new revision of the part, which goes through review and release
+   like any other change.
 
 Choosing the part in a harness gives its wires the part's colors and sizes. It does not draw
 wires: connect them as usual.

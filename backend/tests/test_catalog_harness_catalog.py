@@ -17,13 +17,9 @@ AUTHOR = "author@example.com"
 
 
 class TypeAndSizeTest(unittest.TestCase):
-    def test_a_pinout_says_the_type_over_the_role(self) -> None:
-        loose, cable = {"wires": [{"pin": "1"}]}, {"wires": [{"pin": "1", "to": "1"}]}
-        for role, pinout, wanted in (("contact", None, "contact"), ("housing", loose, "pre-wired-connector"), ("", loose, "pre-wired-connector"),
-                                     ("cable", cable, "ready-made-cable"), ("ready-made-cable", None, "ready-made-cable"), ("other", None, "other"),
-                                     ("gasket", None, None), ("", None, None)):
-            with self.subTest(role=role, pinout=pinout):
-                self.assertEqual(harness_type({"harness_role": role}, pinout), wanted)
+    def test_the_type_is_a_role_there_is(self) -> None:
+        self.assertEqual([harness_type({"harness_role": role}) for role in (" contact ", "ready-made-cable", "other", "gasket", "")],
+                         ["contact", "ready-made-cable", "other", None, None])
 
     def test_sizes_are_read_in_both_units(self) -> None:
         self.assertEqual([harness_catalog.read_size(t) for t in ("28 AWG", "28", "2/0 awg")], [28, 28, -1])
@@ -89,12 +85,8 @@ class HarnessCatalogStoreTest(unittest.TestCase):
         pigtail = self._part("TAIL")
         self._part("RESISTOR")
         self.assertEqual(self._names(), {"PIN", "PIN-BIG", "HSG"})
-        # Its pinout makes it one, without a new revision.
-        before = self.service.get_component(pigtail)
-        self.relations.set_pinout(pigtail, {"lengthMm": 300, "wires": [{"pin": "1", "awg": 28}, {"pin": "2", "awg": 28}]}, seen=None, actor=AUTHOR)
-        after = self.service.get_component(pigtail)
-        self.assertEqual((before["harness_type"], after["harness_type"], after["revision_id"], after["manifest_hash"]),
-                         (None, "pre-wired-connector", before["revision_id"], before["manifest_hash"]))
+        self.relations.write_pinout(pigtail, {"lengthMm": 300, "wires": [{"pin": "1", "awg": 28}, {"pin": "2", "awg": 28}]}, actor=AUTHOR,
+                                    change_summary="Pinout", expected_revision_id=self.service.get_component(pigtail)["revision_id"])
         self.assertEqual(self._names(kind="contact"), {"PIN", "PIN-BIG"})
         self.assertEqual(self._names(size="30 AWG"), {"PIN"})
         self.assertEqual(self._names(size="28 AWG"), {"PIN", "TAIL"})
@@ -137,15 +129,16 @@ class HarnessCatalogStoreTest(unittest.TestCase):
         light = {i["id"]: i["harness_type"] for i in self.service.list_components(query=self.tag, lightweight=True)["items"]}
         self.assertEqual(light, {pin: "contact", resistor: None})
 
-    def test_a_pinout_alone_releases_nothing(self) -> None:
-        """It is in no revision, so nobody reviewed it and it can go again after the release."""
-        part = self._part("TAIL")
-        self.relations.set_pinout(part, {"wires": [{"pin": "1"}]}, seen=None, actor=AUTHOR)
-        self.assertEqual(self.service.get_component(part)["missing_assets"], ["symbol", "footprint"])
-        with self.assertRaisesRegex(ValueError, "harness type is saved"):
-            self._release(part)
-        with self.service.connection() as conn, self.assertRaisesRegex(Exception, "complete default representation"):
-            conn.execute("UPDATE component_revisions SET release_status = 'released' WHERE component_id = %s", (part,))
+    def test_a_released_pinout_changes_only_with_a_review(self) -> None:
+        part = self._part("TAIL", role="pre-wired-connector")
+        write = lambda pinout: self.relations.write_pinout(  # noqa: E731
+            part, pinout, actor=AUTHOR, change_summary="Pinout", expected_revision_id=self.service.get_component(part)["revision_id"])
+        write({"wires": [{"pin": "1", "color": "red"}]})
+        released = self._release(part)
+        write({"wires": [{"pin": "1", "color": "blue"}]})
+        draft = self.service.get_component(part)
+        self.assertEqual((draft["workflow_stage"], draft["revision"]), ("open", released["revision"] + 1))
+        self.assertEqual(self.service.get_component(part, released_only=True)["interface"]["pinout"]["wires"][0]["color"], "red")
 
     def test_the_release_queue_counts_no_harness_part_as_blocked(self) -> None:
         before = self.service.release_queue_summary()

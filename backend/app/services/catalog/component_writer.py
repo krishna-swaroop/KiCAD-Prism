@@ -14,7 +14,7 @@ from typing import Any
 import uuid
 
 from app.core.errors import NotFound
-from app.services.catalog import models as catalog_models
+from app.services.catalog import harness_parts, models as catalog_models
 from app.services.catalog.component_identity import ComponentIdentity, find_identity_holder
 from app.services.catalog.conflicts import CatalogConflict, revision_conflict
 from app.services.catalog.field_rules import custom_field_errors, missing_custom_fields
@@ -252,14 +252,19 @@ class CatalogComponentWriter:
         external_id: str = "",
         change_kind: str = "metadata",
         kind: str = "part",
+        keep_record: bool = True,
     ) -> tuple[str, str]:
         """Write ``metadata`` as a new revision; returns ``(component_id, revision_id)``.
 
         With ``existing_component_id`` the current revision is cloned and
         rewritten; otherwise a component and its version-1 revision are inserted.
         Callers that attach assets afterwards pass ``finalize_revision=False`` and
-        finalize once the revision is complete.
+        finalize once the revision is complete. Without ``keep_record`` the caller
+        writes the revision's device record or pinout, or takes it away.
         """
+        if existing_component_id and keep_record:
+            _, head = self._revision_kernel.active_revision_row(conn, existing_component_id, released=False)
+            metadata = {**metadata, "extra_fields": harness_parts.with_role(head or {}, metadata.get("extra_fields") or {})}
         self._metadata_schema.ensure_extra_field_definitions(
             conn,
             metadata.get("extra_fields", {}).keys(),
@@ -535,9 +540,9 @@ class CatalogComponentWriter:
             expected_revision_id=str(revision["id"]),
             finalize_revision=False,
             change_kind="new_draft",
+            keep_record=False,
         )
-        if interface is not None:
-            self._revision_kernel.write_interface(conn, revision_id, interface)
+        self._revision_kernel.write_interface(conn, revision_id, interface or {})
         conn.execute(
             "UPDATE components SET is_active = 1, released_revision_id = '', updated_at = %s WHERE id = %s",
             (now, component_id),
@@ -603,6 +608,43 @@ class CatalogComponentWriter:
             actor=actor, details={"change_kind": "edit", "change_summary": change_summary},
         )
         return str(made["id"])
+
+    def write_pinout(
+        self,
+        conn: Any,
+        runtime: CatalogRuntime,
+        component_id: str,
+        pinout: dict[str, Any] | None,
+        *,
+        actor: str,
+        change_summary: str,
+        expected_revision_id: str,
+    ) -> str:
+        """Give a part the wires it is bought with and the harness role they stand for, or take them away.
+
+        Returns "" when it has these already, otherwise the new revision.
+        """
+        self._catalog_locks.lock_component_for_mutation(conn, component_id)
+        component, revision = self._revision_kernel.active_revision_row(conn, component_id, released=False)
+        if not component or not revision or not int(component["is_active"] or 0) or str(component["kind"]) != "part":
+            raise NotFound("Component not found")
+        if str(revision["id"]) != expected_revision_id:
+            raise revision_conflict(component_id=component_id, current_revision_id=str(revision["id"]))
+        if harness_parts.pinout_of(revision) == pinout:
+            return ""
+        role = {} if pinout is None else {"harness_role": harness_parts.pinout_role(pinout)}
+        metadata = merge_metadata_patch(component, revision, {"extra_fields": {**json_loads(revision.get("extra_fields"), {}), **role}})
+        _, revision_id = self.upsert_metadata_row(
+            conn, runtime, component_id=component_id, metadata=metadata, now=utc_now_iso(), existing_component_id=component_id,
+            actor=actor, change_summary=change_summary, expected_revision_id=expected_revision_id, finalize_revision=False,
+            change_kind="edit", keep_record=False,
+        )
+        self._revision_kernel.write_interface(conn, revision_id, {} if pinout is None else {"pinout": pinout})
+        self._finalizer.finalize_revision(
+            conn, runtime, component_id=component_id, revision_id=revision_id, event_type="revision.created",
+            actor=actor, details={"change_kind": "edit", "change_summary": change_summary},
+        )
+        return revision_id
 
     def update_metadata(
         self,

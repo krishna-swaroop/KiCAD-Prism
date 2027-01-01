@@ -32953,29 +32953,6 @@
             "description": "How long the wires are, mm",
             "title": "Lengthmm"
           },
-          "updatedAt": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Send it back with a change",
-            "title": "Updatedat"
-          },
-          "updatedBy": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Updatedby"
-          },
           "wires": {
             "items": {
               "$ref": "#/components/schemas/PinoutWire"
@@ -32985,9 +32962,7 @@
           }
         },
         "required": [
-          "wires",
-          "updatedBy",
-          "updatedAt"
+          "wires"
         ],
         "title": "Pinout",
         "type": "object"
@@ -32996,6 +32971,13 @@
         "additionalProperties": false,
         "description": "The whole pinout. Without wires the part has none.",
         "properties": {
+          "change_summary": {
+            "default": "Change pinout",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Change Summary",
+            "type": "string"
+          },
           "lengthMm": {
             "anyOf": [
               {
@@ -33005,19 +32987,8 @@
                 "type": "null"
               }
             ],
+            "description": "How long the wires are, mm",
             "title": "Lengthmm"
-          },
-          "updatedAt": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "As read. Refused if someone has changed the pinout since",
-            "title": "Updatedat"
           },
           "wires": {
             "items": {
@@ -58027,7 +57998,7 @@
     },
     "/api/v1/catalog/components/{component_id}/pinout": {
       "get": {
-        "description": "For a pre-wired connector or a ready-made cable. System Builder checks the harness's wires against them.",
+        "description": "Of the current revision. System Builder checks the harness's wires against them. An earlier revision has its own under ``interface``.",
         "operationId": "get_pinout",
         "parameters": [
           {
@@ -58068,8 +58039,8 @@
         ]
       },
       "put": {
-        "description": "Harnesses that use the part are checked against the new wires from then on.",
-        "operationId": "set_pinout",
+        "description": "Makes a new draft revision, unless nothing changed, whose harness role is ``pre-wired-connector``, or\n``ready-made-cable`` when the wires have a pin at both ends. ``If-Match`` names the revision it was written from.",
+        "operationId": "write_pinout",
         "parameters": [
           {
             "in": "path",
@@ -58078,6 +58049,24 @@
             "schema": {
               "title": "Component Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "The ETag of the revision it was written from.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The ETag of the revision it was written from.",
+              "title": "If-Match"
             }
           }
         ],
@@ -58096,14 +58085,20 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Pinout"
+                  "$ref": "#/components/schemas/CatalogComponent"
                 }
               }
             },
             "description": "Successful Response"
           },
-          "409": {
-            "description": "Someone else changed the pinout since `updatedAt`."
+          "400": {
+            "description": "It cannot be stored."
+          },
+          "404": {
+            "description": "No such part."
+          },
+          "412": {
+            "description": "Someone changed it since."
           },
           "422": {
             "content": {
@@ -58116,7 +58111,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Replace the wires a connector or cable is bought with",
+        "summary": "Write the wires a connector or cable is bought with",
         "tags": [
           "catalog"
         ]

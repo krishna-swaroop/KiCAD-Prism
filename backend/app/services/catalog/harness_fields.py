@@ -114,12 +114,6 @@ def harness_facts(extra_fields: Mapping[str, Any]) -> dict[str, Any] | None:
     return facts if "role" in facts else None
 
 
-def harness_type(extra_fields: Mapping[str, Any], pinout: Mapping[str, Any] | None) -> str | None:
-    """What a part is on a harness, one of :data:`ROLES`; None for a part that is for none.
-
-    A pinout says it over the role: it belongs to what is bought with its wires, and parts
-    had one before there were roles for them.
-    """
-    if pinout:
-        return READY_MADE if "to" in pinout["wires"][0] else PREWIRED
+def harness_type(extra_fields: Mapping[str, Any]) -> str | None:
+    """What a part is on a harness, one of :data:`ROLES`; None for a part that is for none."""
     return (harness_facts(extra_fields) or {}).get("role")

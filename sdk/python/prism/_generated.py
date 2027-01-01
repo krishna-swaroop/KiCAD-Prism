@@ -5687,15 +5687,13 @@ class PinRequest(TypedDict, total=False):
 
 class Pinout(TypedDict, total=False):
     lengthMm: float | None
-    updatedAt: str | None
-    updatedBy: str | None
     wires: list[PinoutWire]
 
 
 class PinoutRequest(TypedDict, total=False):
     """The whole pinout. Without wires the part has none."""
+    change_summary: str
     lengthMm: float | None
-    updatedAt: str | None
     wires: list[PinoutWire]
 
 
@@ -13813,15 +13811,6 @@ class GeneratedClient:
             body=body,
         )
 
-    def set_pinout(self, component_id: str, *, body: dict[str, Any] | None = None) -> Pinout:
-        """Replace the wires a connector or cable is bought with"""
-        return self._request(
-            "PUT",
-            "/api/v1/catalog/components/{component_id}/pinout",
-            path_params={"component_id": component_id},
-            body=body,
-        )
-
     def set_preferred(self, part_id: str, *, body: dict[str, Any] | None = None) -> None:
         """Set Preferred"""
         return self._request(
@@ -14510,6 +14499,16 @@ class GeneratedClient:
             "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/layout",
             path_params={"project_id": project_id, "setup_id": setup_id},
             body=body,
+        )
+
+    def write_pinout(self, component_id: str, *, body: dict[str, Any] | None = None, if_match: str | None = None) -> CatalogComponent:
+        """Write the wires a connector or cable is bought with"""
+        return self._request(
+            "PUT",
+            "/api/v1/catalog/components/{component_id}/pinout",
+            path_params={"component_id": component_id},
+            body=body,
+            if_match=if_match,
         )
 
     def write_system_upload(self, upload_id: str, *, exp: int, sig: str, body: bytes | None = None) -> SystemUploadReceipt:

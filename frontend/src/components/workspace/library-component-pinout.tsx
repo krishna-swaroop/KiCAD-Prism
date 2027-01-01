@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ClipboardEvent } from "react";
+import { useRef, useState, type ClipboardEvent } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -9,10 +9,11 @@ import { ChoiceField, ColourField, NumberField, TextField } from "@/features/sys
 import { readNumber, readSize, sizeText } from "@/features/systems/harness/model";
 import { pinoutText } from "@/features/systems/harness/pinout";
 import { WireSwatch } from "@/features/systems/harness/wire-table";
+import { ApiHttpError } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { invalidateServerState, useServerState } from "@/lib/server-state";
-import { readPinout, savePinout, type PinoutPage } from "./catalog-client";
-import { formatDate, PanelCard } from "./library-component-chrome";
+import type { CatalogComponent } from "@/types/catalog";
+import { getComponent, savePinout } from "./catalog-client";
+import { PanelCard } from "./library-component-chrome";
 
 const coloured = ({ color, stripe }: PinoutWire) => ({ color: color ?? undefined, stripe: stripe ?? undefined });
 const colours = ({ color, stripe }: PinoutWire) => [color, stripe].filter(Boolean).join("/");
@@ -58,7 +59,7 @@ const keyed = (w: PinoutWire): Draft => ({ ...w, key: made += 1 });
 
 type PinoutKind = "connector" | "cable";
 
-function Editor({ page, kind, pins, onSave, onCancel }: { page: PinoutPage; kind?: PinoutKind; pins: number; onSave: (pinout: Pinout) => Promise<void>; onCancel: () => void }) {
+function Editor({ page, kind, pins, onSave, onCancel }: { page: Pinout; kind?: PinoutKind; pins: number; onSave: (pinout: Pinout) => Promise<void>; onCancel: () => void }) {
   const [cable, setCable] = useState(() => (page.wires.length ? page.wires.some((w) => w.to) : kind === "cable"));
   const [lengthMm, setLength] = useState(page.lengthMm ?? null);
   const [wires, setWires] = useState<readonly Draft[]>(() => (page.wires.length ? page.wires : Array.from({ length: Math.min(pins, 500) }, (_, i) => ({ pin: String(i + 1), ...(kind === "cable" ? { to: String(i + 1) } : {}) }))).map(keyed));
@@ -128,45 +129,44 @@ function Editor({ page, kind, pins, onSave, onCancel }: { page: PinoutPage; kind
   );
 }
 
+const NONE: Pinout = { wires: [] };
+/** The wires a revision is bought with. */
+export const pinoutOf = (component: CatalogComponent): Pinout => (component.interface as { pinout?: Pinout } | undefined)?.pinout ?? NONE;
+
 /** The wires a connector or cable is bought with. System Builder checks the harnesses that use it against them. */
-export function PinoutPanel({ componentId, canMutate, kind, pins = 1, onSaved }: {
-  componentId: string;
+export function PinoutPanel({ component, canMutate, kind, pins = 1, onSaved }: {
+  component: CatalogComponent;
   canMutate: boolean;
   /** What the part is, where its type says so; the pinout says it elsewhere. */
   kind?: PinoutKind;
   /** How many pins it has, for a new pinout. */
   pins?: number;
-  /** A pinout can change what the part is. */
-  onSaved?: () => void;
+  /** It is in a new revision. */
+  onSaved: () => void;
 }) {
-  const key = useMemo(() => ["catalog", "component", componentId, "pinout"] as const, [componentId]);
-  const { data: read, error: unread } = useServerState<PinoutPage>(key, (signal) => readPinout(componentId, signal));
-  // What the last save gave back, until a read brings it too.
-  const [saved, setSaved] = useState<{ page: PinoutPage; over: PinoutPage | undefined } | null>(null);
-  const data = saved && (unread || read === saved.over) ? saved.page : read;
-  // What is being edited, as it was read: a later read does not change it under the author.
-  const [editing, setEditing] = useState<PinoutPage | null>(null);
-  if (!data || (!canMutate && !data.wires.length)) return null;
+  const data = pinoutOf(component);
+  // What is being edited, as it was, and the revision a save goes over.
+  const [editing, setEditing] = useState<{ page: Pinout; over: string } | null>(null);
+  if (!canMutate && !data.wires.length) return null;
   const save = async (pinout: Pinout) => {
     try {
-      setSaved({ page: await savePinout(componentId, pinout, editing!.updatedAt), over: read });
+      await savePinout(component.id, pinout, editing!.over);
       setEditing(null);
-      void invalidateServerState(key);
-      onSaved?.();
+      onSaved();
     } catch (error) {
-      const there = await readPinout(componentId).catch(() => null);
-      if (there && there.updatedAt !== editing!.updatedAt) {
+      const there = error instanceof ApiHttpError && error.isStale ? await getComponent(component.id).catch(() => null) : null;
+      if (there) {
         // What was typed stays, and the next save is over what is there now.
-        setEditing({ ...editing!, updatedAt: there.updatedAt });
-        toast.error(`${there.updatedBy ?? "Someone else"} changed this pinout. Save again to replace it.`);
+        setEditing({ ...editing!, over: there.revision_id });
+        toast.error(`${there.created_by || "Someone else"} changed this part. Save again to replace its pinout.`);
       } else toast.error(error instanceof Error ? error.message : "Could not save the pinout");
     }
   };
   return (
     <PanelCard title="Pinout" action={canMutate && !editing ? (
-      <Button size="sm" variant="outline" aria-label={data.wires.length ? "Edit the pinout" : "Add a pinout"} onClick={() => setEditing(data)}>{data.wires.length ? <><Pencil /> Edit</> : <><Plus /> Add</>}</Button>
+      <Button size="sm" variant="outline" aria-label={data.wires.length ? "Edit the pinout" : "Add a pinout"} onClick={() => setEditing({ page: data, over: component.revision_id })}>{data.wires.length ? <><Pencil /> Edit</> : <><Plus /> Add</>}</Button>
     ) : null}>
-      {editing ? <Editor page={editing} kind={kind} pins={pins} onSave={save} onCancel={() => setEditing(null)} /> : data.wires.length ? (
+      {editing ? <Editor page={editing.page} kind={kind} pins={pins} onSave={save} onCancel={() => setEditing(null)} /> : data.wires.length ? (
         <>
           <p className="pb-2 text-xs">{kind ? pinoutText(data) : `${data.wires[0].to ? "Ready-made cable" : "Pre-wired connector"}, ${pinoutText(data)}`}</p>
           <ul className="max-h-80 overflow-y-auto text-xs">
@@ -178,7 +178,6 @@ export function PinoutPanel({ componentId, canMutate, kind, pins = 1, onSaved }:
               </li>
             ))}
           </ul>
-          {data.updatedAt ? <p className="border-t pt-2 text-xs text-muted-foreground">{[formatDate(data.updatedAt), data.updatedBy].filter(Boolean).join(" · ")}</p> : null}
         </>
       ) : <p className="text-xs text-muted-foreground">No pinout</p>}
     </PanelCard>

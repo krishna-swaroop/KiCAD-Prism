@@ -24,9 +24,8 @@ import { Badge } from "@/components/ui/badge";
 import { WORKFLOW_BADGE_VARIANT } from "@/lib/catalog-badges";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
-import { catalogPreviewUrl as previewUrl, getComponentValidation, readPinout } from "./catalog-client";
+import { catalogPreviewUrl as previewUrl, getComponentValidation } from "./catalog-client";
 import { allowedWorkflowTransitions, workflowStage } from "@/lib/roles";
-import { useServerState } from "@/lib/server-state";
 import { cn } from "@/lib/utils";
 import type { User } from "@/types/auth";
 import type {
@@ -56,6 +55,7 @@ import {
   shortHash,
 } from "./library-component-chrome";
 import { connectorsOf } from "./library-device-record";
+import { pinoutOf } from "./library-component-pinout";
 import { factsOf, harnessFieldLabel, harnessTypeLabel, hasWires, rowsOf, rowText } from "./library-harness-part-facts";
 import type { EvidenceLoadState } from "./library-component-evidence";
 import { LibraryPreviewViewport } from "./library-preview-viewport";
@@ -607,12 +607,8 @@ export function ReleaseReviewPanel({
   const connectors = component.kind === "device" ? connectorsOf(component) : [];
   const bare = connectors.filter((c) => !c.pins.length).map((c) => c.name);
   const facts = factsOf(component.extra_fields);
-  const bought = hasWires(component.harness_type ?? "");
-  const pinout = useServerState(bought ? ["catalog", "component", component.id, "pinout"] : null, (signal) => readPinout(component.id, signal));
   const lacking = [
-    // A pinout says the type too, and releases nothing.
-    ...(component.harness_type && !String(component.extra_fields.harness_role ?? "").trim() ? ["Type"] : []),
-    ...(bought && pinout.data && !pinout.data.wires.length ? ["Pinout"] : []),
+    ...(hasWires(component.harness_type ?? "") && !pinoutOf(component).wires.length ? ["Pinout"] : []),
     ...rowsOf(component.harness_type ?? "").filter((row) => row.needed && !rowText(facts, row)).map((row) => row.label),
   ];
   const checks: ReadinessCheck[] = component.kind === "device" ? [

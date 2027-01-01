@@ -12,7 +12,7 @@ from typing import Any
 import uuid
 
 from app.core import errors, policy
-from app.services.catalog import device_store, harness_catalog, harness_parts
+from app.services.catalog import device_store, harness_catalog
 from app.services.catalog.conflicts import manifest_conflict, revision_conflict
 from app.services.catalog.component_read_models import (
     VALIDATION_STATUS_FAILED,
@@ -393,8 +393,6 @@ class CatalogReleaseWorkflow:
             and default_representation["footprint_asset_id"]
         )
         if not complete and not self._has_harness_role(conn, revision_id):
-            if harness_parts.engine_pinouts(conn, [str((component or {}).get("id") or "")]):
-                raise ValueError("Cannot release a part with a pinout before its harness type is saved")
             raise ValueError("Cannot release component without one complete default representation")
         # What a harness part does have is checked like any other part's.
         checked = bool(complete or validation["assets"])

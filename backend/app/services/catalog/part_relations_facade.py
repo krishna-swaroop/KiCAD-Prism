@@ -125,24 +125,21 @@ class CatalogPartRelationsFacade:
             return harness_parts.part_sets(conn, component_id)
 
     def pinout(self, component_id: str) -> dict[str, Any]:
+        """The wires the part's current revision is bought with."""
         self._initialize()
         with self._connect() as conn:
             catalog_mates.require_part(conn, component_id, "only parts have a pinout")
-            return harness_parts.pinout(conn, component_id)
+            found = harness_parts.engine_pinouts(conn, [component_id]).get(component_id)
+            return {"lengthMm": None, "wires": [], **(found or {})}
 
-    def set_pinout(self, component_id: str, pinout: dict[str, Any] | None, *, seen: str | None, actor: str = "") -> dict[str, Any]:
-        """Replace the wires the part is bought with; audited when something changed."""
+    def write_pinout(self, component_id: str, pinout: dict[str, Any] | None, *, actor: str, change_summary: str, expected_revision_id: str) -> None:
+        """Replace the wires the part is bought with in a new revision; nothing happens when they are the same."""
         checked = harness_parts.validate_pinout(pinout)
         self._initialize()
         with self._connect() as conn:
-            catalog_mates.require_part(conn, component_id, "only parts have a pinout")
-            if harness_parts.set_pinout(conn, component_id, checked, seen=seen, actor=actor, now=utc_now_iso()):
-                _component, revision = self._revision_kernel.active_revision_row(conn, component_id)
-                self._revision_kernel.append_audit_event(
-                    conn, component_id=component_id, revision_id=str((revision or {}).get("id") or ""),
-                    event_type="component.pinout_updated", actor=actor, details={"wires": len((checked or {"wires": []})["wires"])})
-            conn.commit()
-            return harness_parts.pinout(conn, component_id)
+            if self._component_writer.write_pinout(
+                    conn, self._runtime, component_id, checked, actor=actor, change_summary=change_summary, expected_revision_id=expected_revision_id):
+                conn.commit()
 
     def search_harness_parts(self, **filters: Any) -> dict[str, Any]:
         self._initialize()

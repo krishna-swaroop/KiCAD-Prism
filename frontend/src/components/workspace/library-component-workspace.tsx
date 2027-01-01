@@ -189,7 +189,7 @@ const VALIDATION_LABELS: Record<CatalogValidationStatus, string> = {
  */
 const isConnector = (category: string) => /connector|header|socket|plug|receptacle/i.test(category);
 
-function OverviewPanel({ component, canMutate, onEdit }: { component: CatalogComponent; canMutate: boolean; onEdit: () => void }) {
+function OverviewPanel({ component, canMutate, onEdit, onSaved }: { component: CatalogComponent; canMutate: boolean; onEdit: () => void; onSaved: () => void }) {
   const requiredAttached = component.assets.filter((asset) => asset.required).length;
 
   const engineeringRows = [
@@ -278,7 +278,7 @@ function OverviewPanel({ component, canMutate, onEdit }: { component: CatalogCom
 
       <MatesWithPanel componentId={component.id} canMutate={canMutate} offered={!component.category || isConnector(component.category)} />
       <PartSetsPanel componentId={component.id} canMutate={canMutate} offered={isConnector(component.category)} />
-      {component.harness_type ? <PinoutPanel componentId={component.id} canMutate={canMutate} /> : null}
+      {component.harness_type ? <PinoutPanel component={component} canMutate={canMutate} onSaved={onSaved} /> : null}
       <ModelsPanel componentId={component.id} canMutate={canMutate} />
     </div>
   );
@@ -756,7 +756,7 @@ export function LibraryComponentWorkspace({
             ? <DeviceOverview component={activeComponent} canMutate={canMutate} onEdit={openMetadataEditor} onConnectors={() => updateParams({ componentTab: "connectors" })} />
             : isHarnessPart
               ? <HarnessPartOverview component={activeComponent} type={harnessType} historical={historical} canMutate={canMutate} onSaved={refreshAfterMutation} onAttachModel={() => openAttachDialog("3dmodel")} onOpenPart={(id) => updateParams({ component: id, libraryView: "harness-parts", componentTab: "overview", revision: null, compare: null })} />
-            : <OverviewPanel component={activeComponent} canMutate={canMutate} onEdit={openMetadataEditor} /> : null}
+            : <OverviewPanel component={activeComponent} canMutate={canMutate} onEdit={openMetadataEditor} onSaved={refreshAfterMutation} /> : null}
           {activeTab === "assets" ? (
             <AssetsPanel
               component={activeComponent}

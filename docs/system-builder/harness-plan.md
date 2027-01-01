@@ -51,12 +51,12 @@ Mockups of the length breakdown and of terminations come before their UI.
 Built before package 4. The Library Manager has three views of one catalog: Components, Devices and
 Harness parts.
 
-- A part is a harness part when its harness role is set or it has a pinout. One that also has a symbol or
+- A part is a harness part when its harness role is set. One that also has a symbol or
   footprint is under Components too.
-- **Pre-wired connector**, **Ready-made cable** and **Other** are roles. A pinout says the type over the role.
+- **Pre-wired connector**, **Ready-made cable** and **Other** are roles. A pinout is part of a revision, as a
+  device's connectors are, and saving one gives the revision the role it stands for.
 - Each page shows the fields of its type. **Part sets** stay on connectors under Components.
-- Harness parts are released without a symbol, footprint or datasheet, once their role is
-  stored in the revision. A pinout is not part of a revision, so it releases nothing by itself.
+- Harness parts are released without a symbol, footprint or datasheet.
 
 ## Package 4: documents and shop output
 
