@@ -116,7 +116,7 @@ export function fitHarness(derived: ViewHarness | undefined, own: DocumentHarnes
     return (items ?? []).map((item) => ({ ...item, ...extra(byId.get(item.id)), designator: item.id.toUpperCase() }) as unknown as V);
   };
   const wires = fit<Wire, ViewWire>(own.wires, derived?.wires, {
-    designator: "", signal: null, net: null, gauge: null, sizeMm2: null, cutFrom: null, diameterMm: null, cutMm: null, lengthBasis: null, route: [], assembly: 0,
+    designator: "", signal: null, net: null, gauge: null, sizeMm2: null, cutFrom: null, diameterMm: null, cutMm: null, lengths: { bundlesMm: null, a: {}, b: {} }, lengthBasis: null, route: [], assembly: 0,
   });
   const on = new Map<string, string[]>();
   const wiresByBundle = new Map<string, string[]>();
@@ -146,7 +146,7 @@ export function fitHarness(derived: ViewHarness | undefined, own: DocumentHarnes
       list.push(w.id);
     }
   }
-  const ends = fit<HarnessEnd, ViewEnd>(own.ends, derived?.ends, { designator: "", name: null, at: null, assembly: 0, pins: [], proposedParts: [], proposedContacts: [], proposedBackshell: null });
+  const ends = fit<HarnessEnd, ViewEnd>(own.ends, derived?.ends, { designator: "", name: null, at: null, assembly: 0, pins: [], proposedParts: [], proposedContacts: [], proposedBackshell: null, wireLengths: {} });
   const wired = (e: { at: string; cavity?: string }) => on.has(`${e.at}/${e.cavity}`);
   const patches = new Map(document.patches?.map((p) => [p.id, p]));
   // A half's pins follow the patch connector, which may have grown since.

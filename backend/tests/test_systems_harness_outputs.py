@@ -70,6 +70,18 @@ class HarnessOutputTests(unittest.TestCase):
         columns, rows = outputs.TABLES[name]
         return list(csv.DictReader(io.StringIO(outputs.csv_text(columns, rows(harness())))))
 
+    def test_a_cut_that_lacks_a_length_is_marked_and_names_the_part(self) -> None:
+        h = harness()
+        known = {"strip": {"mm": 4.0, "basis": "part", "from": "PIN-22"}, "extra": {"mm": 10.0, "basis": "harness"}}
+        h["wires"][1]["lengths"] = {"bundlesMm": 150.5, "a": {**known, "insertion": {"mm": None, "basis": "part", "from": "PIN-22", "missing": "PIN-22"}}, "b": known}
+        row = outputs.wire_rows(h)[1]
+        self.assertEqual((row["from_strip_mm"], row["to_strip_mm"], row["not_in_catalog"]), (4.0, 4.0, ["C1-1 insertion depth of PIN-22"]))
+        self.assertEqual([r["strip_mm"] for r in outputs.connector_rows(h) if r.get("wire") == "W2"], [4.0])
+        words = [w for sheet in printed(h) for w in sheet]
+        self.assertIn("170.5*", words)
+        h["wires"][1]["lengthBasis"] = "typed"
+        self.assertEqual(outputs.wire_rows(h)[1]["not_in_catalog"], [])
+
     def test_a_size_in_mm2_has_its_own_column(self) -> None:
         h = harness()
         h["wires"][0] |= {"gauge": None, "sizeMm2": 0.5}

@@ -6,6 +6,7 @@ mod checks;
 mod clear;
 mod continuity;
 mod fit;
+mod lengths;
 mod out;
 mod parts;
 mod ratings;
@@ -307,6 +308,15 @@ fn one(
     let h = work.harness;
     let assembly = assemblies(h);
     let routes = Routes::new(h);
+    let ends: Vec<EndOut> = h
+        .ends
+        .iter()
+        .map(|end| {
+            let mut out = parts::end_out(work, end, assembly[end.id.as_str()], shared);
+            out.wire_lengths = lengths::of_end(work, &out);
+            out
+        })
+        .collect();
     let wires: Vec<WireOut> = h
         .wires
         .iter()
@@ -317,6 +327,7 @@ fn one(
                 wire,
                 net.copied(),
                 &routes,
+                &ends,
                 assembly[wire.a.at.as_str()],
             )
         })
@@ -338,11 +349,6 @@ fn one(
             by_cable.entry(t).or_default().push(w);
         }
     }
-    let ends: Vec<EndOut> = h
-        .ends
-        .iter()
-        .map(|end| parts::end_out(work, end, assembly[end.id.as_str()], shared))
-        .collect();
     let bundles: Vec<BundleOut> = h
         .bundles
         .iter()
@@ -465,6 +471,7 @@ fn wire_out(
     wire: &Wire,
     net: Option<&Net>,
     routes: &Routes<'_>,
+    ends: &[EndOut],
     assembly: usize,
 ) -> WireOut {
     let route = routes.between(&wire.a.at, &wire.b.at).unwrap_or_default();
@@ -472,8 +479,9 @@ fn wire_out(
         .iter()
         .map(|&i| routes.harness.bundles[i].length_mm)
         .sum();
-    let allowance = 2.0 * work.harness.defaults.end_allowance_mm.unwrap_or(0.0);
-    let routed = run.filter(|_| !route.is_empty()).map(|mm| mm + allowance);
+    let run = run.filter(|_| !route.is_empty());
+    let lengths = lengths::of_wire(work, ends, wire, run.map(rounded));
+    let routed = run.map(|mm| rounded(mm + lengths.a.added() + lengths.b.added()));
     let own = |end: &WireEnd| {
         let net = work.pin(end)?.net.as_deref();
         net.filter(|n| connected(Some(n)))
@@ -503,6 +511,7 @@ fn wire_out(
         cut_from: work.cut_from(wire).map(str::to_owned),
         diameter_mm: work.diameter(wire),
         cut_mm: wire.length_mm.or(routed),
+        lengths,
         length_basis: match (wire.length_mm, routed) {
             (Some(_), _) => Some("typed"),
             (None, Some(_)) => Some("bundles"),

@@ -873,6 +873,7 @@ Where a wire finishes.
 | `at` | Yes | An end or node of the harness, such as `c1` or `s1`. A branch takes none. |
 | `cavity` |  | At a connector, the pin number. At a resistor, `1` or `2`; at a diode, `a` or `k`. A splice, terminal or lead takes none. |
 | `land` |  | At a connector, instead of a cavity: `backshell` or `open`. |
+| `lengths` |  | Its own [`ownLengths`](#ownlengths) here. They stay behind when the wire moves. |
 
 ### bundle
 
@@ -935,6 +936,18 @@ Where a harness finishes. You add only terminals and leads: connectors come with
 | `plug` |  | What closes an empty cavity. |
 | `accessories` |  | A list of [`fitting`](#fitting): `backshell`, `boot`, `strain relief` or `label`. |
 | `cavities` |  | Cavity to `{contact, seal}`, instead of the choice by size. |
+| `lengths` |  | [`ownLengths`](#ownlengths) for all its wires. |
+
+### ownLengths
+
+Lengths at the end of a wire, mm, in place of the catalog's or the harness's. A cut that follows the bundles adds all but the strip.
+
+| Field | Required | What it is |
+| --- | --- | --- |
+| `stripMm` |  | Insulation taken off. |
+| `insertionMm` |  | How far the wire goes into its contact, terminal or splice. |
+| `entryMm` |  | Its way through the backshell. |
+| `extraMm` |  | To spare, in place of `endAllowanceMm`. |
 
 ### fitting
 

@@ -15,6 +15,7 @@ import { cadProblem, shapedIn } from "./cad";
 import { EndParts } from "./end-parts";
 import { ChoiceField, ColourField, Coverings, NumberField, PartField, SizeField, TextField, useAdded } from "./fields";
 import { BundleLengths, Estimate, HarnessPanel, holding, type Wired } from "./harness-panel";
+import { CutLengthSection, EndLengthsSection, PinLengthsSection } from "./lengths";
 import { COVERINGS, NODE_NAMES, SIDES, common, designator, endOf, endTitle, items, mm, nodeOf, pinOf, pinText, pinTitle, pointName, setItems, sizeText, unconnected, ungroupOps } from "./model";
 import type { Missing } from "./missing";
 import { NetList } from "./net-list";
@@ -146,7 +147,7 @@ function WiresPanel({ view, harness, wires, canEdit, onSelect, onApply, onTrace,
         <ColourField label="Colour" {...field("color")} disabled={!canEdit} onSave={(color) => set({ color })} />
         {has("stripe") ? <ColourField label="Stripe" {...field("stripe")} disabled={!canEdit} onSave={(stripe) => set({ stripe })} /> : null}
         <PartField label="Part" {...field("part")} inherited={harness.defaults.part} disabled={!canEdit} onSave={(part) => set({ part })} />
-        <NumberField label="Length" unit="mm" value={field("lengthMm").value} mixed={field("lengthMm").mixed || (cut.mixed && field("lengthMm").value === undefined)} missing="No length" inherited={cut.value === undefined ? undefined : mm(cut.value)} disabled={!canEdit} onSave={(lengthMm) => set({ lengthMm })} />
+        {one ? null : <NumberField label="Length" unit="mm" value={field("lengthMm").value} mixed={field("lengthMm").mixed || (cut.mixed && field("lengthMm").value === undefined)} missing="No length" inherited={cut.value === undefined ? undefined : mm(cut.value)} disabled={!canEdit} onSave={(lengthMm) => set({ lengthMm })} />}
         {has("odMm") ? <NumberField label="Diameter" unit="mm" {...field("odMm")} inherited={one?.diameterMm ? mm(one.diameterMm) : undefined} disabled={!canEdit} onSave={(odMm) => set({ odMm })} /> : null}
         {has("markers") ? (
           <TextField label="Markers" value={field("markers").value?.join(", ")} mixed={field("markers").mixed} disabled={!canEdit}
@@ -168,7 +169,7 @@ function WiresPanel({ view, harness, wires, canEdit, onSelect, onApply, onTrace,
           );
         })}
       </Section>
-      {one ? null : (
+      {one ? <CutLengthSection key={one.id} harness={harness} wire={one} canEdit={canEdit} onApply={onApply} /> : (
         <Section title="Wires" count={wires.length}>
           {wires.map((w) => (
             <div key={w.id} className="group flex items-center gap-1">
@@ -223,6 +224,7 @@ function PinPanel({ document, pins, missing, harness, end, number, canEdit, onSe
             onMove={(to, extra) => { onApply([...(extra ? [setItems(harness, "wires", point.wires, extra)] : []), { op: "move-wires", harness: harness.id, from: here, to }]); onPin(to); }} />
         </Section>
       ) : asked.length ? null : <Section><p className="text-xs text-muted-foreground">Unused</p></Section>}
+      <PinLengthsSection harness={harness} at={here} wires={wires} canEdit={canEdit} onApply={onApply} />
       {asked.length ? (
         <Section title="Not wired">
           {asked.map((m) => (
@@ -299,6 +301,7 @@ function EndPanel(props: RailProps & { end: ViewEnd }) {
         <Section><TextField label="Label" value={end.label} disabled={!canEdit} onSave={(label) => onApply([setItems(harness, "ends", [end.id], { label })])} /></Section>
       )}
       <EndParts document={document} view={view} harness={harness} end={end} shapes={props.shapes} canEdit={canEdit} onApply={onApply} />
+      <EndLengthsSection harness={harness} end={end} canEdit={canEdit} onApply={onApply} />
       <EndWires document={document} pins={props.pins} harness={harness.id} end={end.id} wires={harness.wires} missing={props.missing} canEdit={canEdit} onPick={onSelect} onMissing={(m) => props.onPin(m.a.at === end.id ? m.a : m.b)} onApply={onApply} />
     </>
   );

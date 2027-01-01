@@ -192,6 +192,10 @@ fn a_shape_has_the_fields_the_engine_reads() {
         ),
         ("wire", add("wires", json!({ "zz": 1 }))),
         ("wireEnd", add("wires", json!({ "a": { "zz": 1 } }))),
+        (
+            "ownLengths",
+            add("ends", json!({ "kind": "lead", "lengths": { "zz": 1 } })),
+        ),
         ("bundle", add("bundles", json!({ "zz": 1 }))),
         ("node", add("nodes", json!({ "kind": "branch", "zz": 1 }))),
         ("cable", add("cables", json!({ "kind": "cable", "zz": 1 }))),

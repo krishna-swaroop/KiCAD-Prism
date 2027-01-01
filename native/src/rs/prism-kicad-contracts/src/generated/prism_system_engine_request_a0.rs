@@ -2889,6 +2889,10 @@ impl ::std::default::Default for SystemFootprintDatum {
 ///      "description": "The smallest diameter it fits over, mm; absent when unset.",
 ///      "type": "number"
 ///    },
+///    "entryMm": {
+///      "description": "The way a wire takes through a backshell, mm; absent when unset.",
+///      "type": "number"
+///    },
 ///    "gaugeMaxAwg": {
 ///      "description": "The thickest wire it takes, AWG; absent when unset.",
 ///      "type": "string"
@@ -2896,6 +2900,10 @@ impl ::std::default::Default for SystemFootprintDatum {
 ///    "gaugeMinAwg": {
 ///      "description": "The thinnest wire it takes, AWG; absent when unset.",
 ///      "type": "string"
+///    },
+///    "insertionMm": {
+///      "description": "How far a wire goes into a contact, terminal or splice, mm; absent when unset.",
+///      "type": "number"
 ///    },
 ///    "odMm": {
 ///      "description": "Its diameter over the insulation or jacket, mm; absent when unset.",
@@ -2907,6 +2915,10 @@ impl ::std::default::Default for SystemFootprintDatum {
 ///    },
 ///    "shrinkRatio": {
 ///      "description": "How many times smaller heat-shrink gets, such as 2 for 2:1; absent when unset.",
+///      "type": "number"
+///    },
+///    "stripMm": {
+///      "description": "How much insulation a contact, terminal or splice wants off, mm; absent when unset.",
 ///      "type": "number"
 ///    },
 ///    "voltageV": {
@@ -2990,6 +3002,27 @@ pub struct SystemHarnessFacts {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub shrink_ratio: ::std::option::Option<f64>,
+    ///How much insulation a contact, terminal or splice wants off, mm; absent when unset.
+    #[serde(
+        rename = "stripMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub strip_mm: ::std::option::Option<f64>,
+    ///How far a wire goes into a contact, terminal or splice, mm; absent when unset.
+    #[serde(
+        rename = "insertionMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub insertion_mm: ::std::option::Option<f64>,
+    ///The way a wire takes through a backshell, mm; absent when unset.
+    #[serde(
+        rename = "entryMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub entry_mm: ::std::option::Option<f64>,
     ///How thick a covering's wall is once it is on, mm; absent when unset.
     #[serde(
         rename = "wallMm",

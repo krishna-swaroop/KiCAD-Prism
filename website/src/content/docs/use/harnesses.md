@@ -142,8 +142,30 @@ changes. Build from a revision, so that everyone works from the same version.
 **Parts** shows what still has no part number. The drawing and lists download without
 them.
 
-To cut every wire a little longer, select **+** beside **Wire defaults** and add **Extra
-per end**. You can add a **Bend radius** there too, as a multiple of the bundle's diameter.
+### Cut lengths
+
+A wire's panel shows what its **Cut length** is made of:
+
+- the length of each bundle it runs through
+- the **Insertion depth** of its contact, terminal or splice, and the **Entry length** of its
+  backshell, both from the catalog
+- any **Extra** at each end. Set it for the whole harness with **+** beside **Wire defaults**,
+  then **Extra per end**.
+
+To change one, type over it. In a wire's panel the new value is for that wire end only. In a
+connector's panel, under **Wire ends**, it is for every wire there without its own. Clear it
+to go back to the value shown in gray. A length typed in **Cut to** replaces the whole sum.
+
+**Not in the catalog** means that a part has no insertion depth or entry length. Prism counts
+it as zero, so check those wires before you cut them. They are marked * on the drawing and
+listed under `not_in_catalog` in the wire list.
+
+**Strip** is how much insulation to remove. It is printed but not added to the cut length,
+because it is part of the insertion depth.
+
+### Ratings and bends
+
+You can add a **Bend radius** under **Wire defaults**, as a multiple of the bundle's diameter.
 It is printed on the drawing. Where the wire's part has a least bend radius in the catalog,
 the larger of the two counts.
 

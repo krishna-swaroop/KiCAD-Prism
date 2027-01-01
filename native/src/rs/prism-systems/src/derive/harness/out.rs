@@ -83,6 +83,8 @@ pub struct EndOut {
     /// What the device's maker lists for the part that mates it, while none is chosen.
     pub proposed_contacts: Vec<PartRef>,
     pub proposed_backshell: Option<PartRef>,
+    /// What its wires take unless they say otherwise.
+    pub wire_lengths: Lengths,
 }
 
 /// A cavity: the pin it meets, its wires, and what is fitted in it.
@@ -158,6 +160,56 @@ pub enum RunSource {
     Estimated,
 }
 
+/// What a length was taken from.
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Basis {
+    /// Typed for this end of the wire.
+    Wire,
+    /// Typed for all wires at the connector.
+    End,
+    /// The catalog's, for the part there.
+    Part,
+    Harness,
+}
+
+/// One length at the end of a wire.
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Term {
+    /// Null while nobody has said; it then counts as nothing.
+    pub mm: Option<f64>,
+    pub basis: Option<Basis>,
+    /// The MPN it is from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// The MPN the catalog has no such length for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing: Option<String>,
+}
+
+/// The lengths at one end; absent where there is nothing to have one.
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+pub struct Lengths {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub strip: Option<Term>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub insertion: Option<Term>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entry: Option<Term>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extra: Option<Term>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireLengths {
+    /// All the bundles it runs through; null while one has no length.
+    pub bundles_mm: Option<f64>,
+    pub a: Lengths,
+    pub b: Lengths,
+}
+
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct WireOut {
@@ -176,6 +228,8 @@ pub struct WireOut {
     pub cut_from: Option<String>,
     pub diameter_mm: Option<f64>,
     pub cut_mm: Option<f64>,
+    /// What a cut that follows the bundles is made of.
+    pub lengths: WireLengths,
     /// `typed`, or `bundles`; null while the length is unknown.
     pub length_basis: Option<&'static str>,
     /// The bundles it runs through, from its `a` end.

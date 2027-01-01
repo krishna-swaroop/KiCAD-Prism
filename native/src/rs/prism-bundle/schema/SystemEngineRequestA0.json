@@ -1178,6 +1178,18 @@
                     "type": "number",
                     "description": "How many times smaller heat-shrink gets, such as 2 for 2:1; absent when unset."
                 },
+                "stripMm": {
+                    "type": "number",
+                    "description": "How much insulation a contact, terminal or splice wants off, mm; absent when unset."
+                },
+                "insertionMm": {
+                    "type": "number",
+                    "description": "How far a wire goes into a contact, terminal or splice, mm; absent when unset."
+                },
+                "entryMm": {
+                    "type": "number",
+                    "description": "The way a wire takes through a backshell, mm; absent when unset."
+                },
                 "wallMm": {
                     "type": "number",
                     "description": "How thick a covering's wall is once it is on, mm; absent when unset."
