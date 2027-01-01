@@ -113,6 +113,18 @@ class HarnessCatalogStoreTest(unittest.TestCase):
             self.service.set_release_status(part, "done", actor="carol@example.com")
         self.assertEqual(self.service.set_release_status(part, "done", actor=AUTHOR)["workflow_stage"], "done")
 
+    def test_a_copy_of_a_copy_is_still_its_author_s(self) -> None:
+        part = self._part("PIN", role="contact")
+        for opener in ("carol@example.com", "dan@example.com"):
+            self._release(part)
+            self.service.set_release_status(part, "open", actor=opener)
+        for stage in ("in_progress", "qa_review"):
+            self.service.set_release_status(part, stage, actor=AUTHOR)
+        self.assertEqual(self.service.get_component(part)["changed_by"], [AUTHOR])
+        with self.assertRaisesRegex(ValueError, "Two-person approval"):
+            self.service.set_release_status(part, "done", actor=AUTHOR)
+        self.assertEqual(self.service.set_release_status(part, "done", actor="dan@example.com")["workflow_stage"], "done")
+
     def test_creating_from_a_part_waits_for_its_number_before_it_holds_the_part(self) -> None:
         """Renaming the part to that number holds the number first, so the other way round they wait for each other."""
         import threading
