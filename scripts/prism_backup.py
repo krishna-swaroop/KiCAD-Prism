@@ -817,8 +817,9 @@ def add_missing_files(stores: Path, projects: Path, staging: Path) -> list[str]:
 def _open_shared(path: Path) -> BinaryIO:
     """Open for reading without getting in the way of a running Prism.
 
-    Windows refuses to delete, rename or replace an open file unless whoever opened
-    it allowed that, and Python does not.
+    Windows refuses to delete or rename an open file unless whoever opened it
+    allowed that, and Python does not. Replacing one can fail even so, hence the
+    advice to take backups at a quiet time there.
     """
     if os.name != "nt":
         return path.open("rb")

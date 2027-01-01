@@ -79,7 +79,9 @@ compresses the files after that. The pause makes the database and the files
 describe the same moment. Besides stopping and starting the services, it covers
 the database dump, one look at every file's size and date, and the keys, so it
 grows with the number of files, not their size. The tool prints how long Prism
-was stopped. The archive leaves out design bundles, library
+was stopped. On Windows, run it while nobody works: Prism can fail to replace a
+file at the moment the tool reads it, and the sync or upload that does so then
+fails. The archive leaves out design bundles, library
 exports and caches. After a restore Prism rebuilds them, so
 the first 3D view or comparison of a large board is slow.
 

@@ -1059,19 +1059,19 @@ class ShortPauseTests(unittest.TestCase):
             self.assertEqual((self._unpack(output, tmp) / "Board/a").read_text(), "two")
 
     def test_a_locked_file_waits_for_the_last_pass_and_is_an_error_only_there(self) -> None:
-        real_open = Path.open
+        real_open = prism_backup._open_shared
         for released in (True, False):
             with self.subTest(released=released), tempfile.TemporaryDirectory() as tmp:
                 root, output = make_deployment(tmp), Path(tmp) / "out.tar.gz"
                 self._write(root, "Board/locked", "content")
                 stopped: list[bool] = []
 
-                def open_(path, *args, released=released, stopped=stopped, **kwargs):
+                def open_(path, released=released, stopped=stopped):
                     if path.name == "locked" and not (stopped and released):
                         raise PermissionError(13, "in use", str(path))
-                    return real_open(path, *args, **kwargs)
+                    return real_open(path)
 
-                with patch.object(Path, "open", open_):
+                with patch.object(prism_backup, "_open_shared", open_):
                     if released:
                         self._create(root, output, before_stop=lambda s=stopped: s.append(True))
                     else:
@@ -1142,7 +1142,7 @@ class ShortPauseTests(unittest.TestCase):
 
     def test_prism_is_started_even_when_nothing_can_be_printed(self) -> None:
         """Ctrl-C on ``create | tee log`` ends tee as well."""
-        with tempfile.TemporaryDirectory() as tmp:
+        with self._folder() as tmp:
             verbs: list[str] = []
             real = subprocess.CompletedProcess
 
@@ -1163,6 +1163,15 @@ class ShortPauseTests(unittest.TestCase):
             with patch.object(subprocess, "CompletedProcess", recording), self.assertRaises(BrokenPipeError):
                 self._create(make_deployment(tmp), Path(tmp) / "out.tar.gz", during_dump=interrupt)
             self.assertEqual(verbs[-1], "start")
+
+    @contextlib.contextmanager
+    def _folder(self):
+        """A temporary folder whose open files are closed first: Windows cannot remove them."""
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                yield tmp
+            finally:
+                self.doCleanups()
 
     def _copy(self, tmp: str) -> tuple[Path, prism_backup.ProjectCopy]:
         root = Path(tmp) / "projects"
@@ -1190,7 +1199,7 @@ class ShortPauseTests(unittest.TestCase):
         return patch.object(prism_backup, "_open_shared", open_)
 
     def test_a_file_that_changes_while_it_is_read_is_read_again(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with self._folder() as tmp:
             root, copy = self._copy(tmp)
             (root / "a").write_text("first", encoding="utf-8")
             real_read = prism_backup.ProjectCopy._read
@@ -1210,7 +1219,7 @@ class ShortPauseTests(unittest.TestCase):
             self.assertEqual(self._pack(tmp, copy).extractfile("./a").read(), b"the second text")
 
     def test_a_file_that_grows_while_it_is_read_keeps_the_archive_whole_and_is_named(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with self._folder() as tmp:
             root, copy = self._copy(tmp)
             (root / "a").write_text("1", encoding="utf-8")
             (root / "b").write_text("after", encoding="utf-8")
@@ -1239,7 +1248,7 @@ class ShortPauseTests(unittest.TestCase):
             self.assertEqual(passes, [(1, False), (1, False), (0, True)])
 
     def test_a_file_dated_in_the_future_is_not_read_again(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with self._folder() as tmp:
             root, copy = self._copy(tmp)
             (root / "a").write_text("x", encoding="utf-8")
             # Only the modification time can be set; leave the change time out.
@@ -1250,7 +1259,7 @@ class ShortPauseTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "Windows reports no change time")
     def test_a_rewrite_in_place_that_keeps_size_and_time_is_noticed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, patch.object(prism_backup, "SETTLED_SECONDS", -1):
+        with self._folder() as tmp, patch.object(prism_backup, "SETTLED_SECONDS", -1):
             root, copy = self._copy(tmp)
             (root / "a").write_text("one", encoding="utf-8")
             stamp = (root / "a").stat().st_mtime_ns
@@ -1263,7 +1272,7 @@ class ShortPauseTests(unittest.TestCase):
     def test_a_changed_mode_is_archived(self) -> None:
         if os.name == "nt":
             self.skipTest("Windows has no such modes")
-        with tempfile.TemporaryDirectory() as tmp, patch.object(prism_backup, "SETTLED_SECONDS", -1):
+        with self._folder() as tmp, patch.object(prism_backup, "SETTLED_SECONDS", -1):
             root, copy = self._copy(tmp)
             (root / "a").write_text("x", encoding="utf-8")
             (root / "a").chmod(0o600)
@@ -1273,7 +1282,7 @@ class ShortPauseTests(unittest.TestCase):
             self.assertEqual(self._pack(tmp, copy).getmember("./a").mode, 0o755)
 
     def test_what_the_last_pass_cannot_list_is_an_error(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with self._folder() as tmp:
             root, copy = self._copy(tmp)
             (root / "folder").mkdir()
             (root / "folder/a").write_text("x", encoding="utf-8")
@@ -1295,20 +1304,21 @@ class ShortPauseTests(unittest.TestCase):
                     with self.assertRaises(error):
                         copy.update(final=True)
 
-    def test_a_running_prism_can_replace_and_delete_a_file_that_is_being_read(self) -> None:
+    def test_a_running_prism_can_delete_or_rename_a_file_that_is_being_read(self) -> None:
+        """Replacing one still fails on Windows, which the documentation says."""
         with tempfile.TemporaryDirectory() as tmp:
-            for name, act in (("replaced", lambda path, new: os.replace(new, path)), ("deleted", lambda path, _: path.unlink())):
+            for name, act in (("deleted", Path.unlink), ("renamed", lambda path: path.rename(path.with_suffix(".old")))):
                 with self.subTest(name=name):
-                    path, new = Path(tmp) / name, Path(tmp) / "new"
+                    path = Path(tmp) / name
                     path.write_text("old", encoding="utf-8")
-                    new.write_text("new", encoding="utf-8")
                     with prism_backup._open_shared(path) as source:
-                        act(path, new)
+                        act(path)
+                        path.write_text("new", encoding="utf-8")
                         self.assertEqual(source.read(), b"old")
 
     @unittest.skipUnless(os.name == "nt", "junctions exist on Windows")
     def test_a_junction_is_archived_with_its_contents(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with self._folder() as tmp:
             root, copy = self._copy(tmp)
             outside = Path(tmp) / "outside"
             outside.mkdir()
@@ -1325,7 +1335,7 @@ class ShortPauseTests(unittest.TestCase):
             self.assertIn("missing.tar.gz", out.getvalue())
 
     def test_damage_in_the_staging_folder_is_noticed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with self._folder() as tmp:
             root = Path(tmp) / "projects"
             root.mkdir()
             (root / "a").write_text("content", encoding="utf-8")
@@ -1418,21 +1428,21 @@ class QuickBackupTests(unittest.TestCase):
                              {"artifacts/same": "one", "artifacts/rewritten": "two", "artifacts/added": "new"})
 
     def test_a_file_that_vanishes_while_it_is_read_is_skipped_and_an_unreadable_one_is_an_error(self) -> None:
-        real_open = Path.open
+        real_open = prism_backup._open_shared
         for error, expected in ((FileNotFoundError, None), (PermissionError, PermissionError)):
             with self.subTest(error=error.__name__), tempfile.TemporaryDirectory() as tmp:
                 root, output = make_deployment(tmp), Path(tmp) / "quick.tar.gz"
                 self._write(root, "artifacts/a", "a")
                 self._write(root, "artifacts/gone", "x")
 
-                def open_(path, *args, error=error, **kwargs):
+                def open_(path, error=error):
                     if path.name == "gone":
                         if error is FileNotFoundError:
                             path.unlink()
                         raise error()
-                    return real_open(path, *args, **kwargs)
+                    return real_open(path)
 
-                with patch.object(Path, "open", open_):
+                with patch.object(prism_backup, "_open_shared", open_):
                     if expected:
                         with self.assertRaises(expected):
                             self._create(root, output, quick=True)
