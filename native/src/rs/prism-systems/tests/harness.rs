@@ -43,6 +43,26 @@ fn contact(mpn: &str, thin: &str, thick: &str) -> (String, Value) {
     )
 }
 
+/// A part bought with wires, 28 AWG and 300 mm: a pre-wired connector, or a cable whose pins go
+/// straight through.
+fn bought(mpn: &str, colors: &[&str], cable: bool) -> (String, Value) {
+    let wires: Vec<Value> = colors
+        .iter()
+        .enumerate()
+        .map(|(i, color)| {
+            let pin = (i + 1).to_string();
+            let mut wire = json!({ "pin": pin, "color": color, "awg": 28 });
+            if cable {
+                wire["to"] = json!(pin);
+            }
+            wire
+        })
+        .collect();
+    let (key, mut found) = part(mpn, json!({ "role": "housing", "odMm": 1.2 }));
+    found["pinout"] = json!({ "lengthMm": 300, "wires": wires });
+    (key, found)
+}
+
 /// Boards A and B, joined by link `l1` with its four pins mapped, and C on `l2`.
 fn sources() -> Sources {
     let four = |tag: &str| {
@@ -91,6 +111,9 @@ fn sources() -> Sources {
             "SHRINK",
             json!({ "role": "heat-shrink", "diameterMaxMm": 9.0, "shrinkRatio": 2.0 }),
         ),
+        bought("PIGTAIL", &["black", "red", "white", "green"], false),
+        bought("CABLE", &["black", "red", "white", "green"], true),
+        part("PLAIN", json!(null)),
     ]
     .into_iter()
     .collect();
@@ -1945,4 +1968,374 @@ fn fuses_and_other_parts_are_bought_and_change_nothing_else() {
         )]),
     );
     assert_eq!(reason, "invalid");
+}
+
+/// The parts list as `kind MPN, description ×quantity`.
+fn bom(doc: &Value) -> Vec<String> {
+    let found = view(doc);
+    let lines = found.harnesses[0].bom.iter();
+    lines
+        .map(|l| {
+            let (mpn, description) = (l.mpn.as_deref(), l.description.as_deref());
+            let (mpn, description) = (mpn.unwrap_or("?"), description.unwrap_or("-"));
+            format!("{} {mpn}, {description} ×{}", l.kind, l.quantity)
+        })
+        .collect()
+}
+
+/// C1 pre-wired with PIGTAIL; its wires 1 and 2 go through splices to C2, 250 mm away.
+fn pigtail() -> Value {
+    done(
+        &base(),
+        &json!([
+            set(
+                "ends",
+                &json!(["c1"]),
+                &json!({ "finish": "prewired", "part": "PIGTAIL" })
+            ),
+            set(
+                "ends",
+                &json!(["c2"]),
+                &json!({ "part": "HSG", "contacts": ["PIN"] })
+            ),
+            add(
+                "nodes",
+                &json!([{ "kind": "splice" }, { "kind": "splice" }])
+            ),
+            add(
+                "bundles",
+                &json!([{ "a": "c1", "b": "s1", "lengthMm": 200 }, { "a": "s1", "b": "s2", "lengthMm": 50 },
+                                   { "a": "s2", "b": "c2", "lengthMm": 100 }])
+            ),
+            add(
+                "wires",
+                &json!([
+                { "a": cav("c1", "1"), "b": { "at": "s1" }, "color": "Black" }, { "a": { "at": "s2" }, "b": cav("c1", "2"), "color": "red" },
+                { "a": { "at": "s1" }, "b": cav("c2", "1"), "awg": 24 }, { "a": { "at": "s2" }, "b": cav("c2", "2"), "awg": 24 }])
+            )
+        ]),
+    )
+}
+
+#[test]
+fn a_pre_wired_connector_is_bought_with_its_wires() {
+    let doc = pigtail();
+    let found = view(&doc);
+    let harness = &found.harnesses[0];
+    let (end, wire) = (&harness.ends[0], &harness.wires[0]);
+    assert!(end.pins.iter().all(|p| p.contact.is_none()));
+    assert_eq!(end.pinout.as_ref().map(|p| p.wires.len()), Some(4));
+    assert_eq!((wire.gauge, wire.cut_mm), (Some(28), Some(200.0)));
+    assert_eq!(wire.comes_with.as_deref(), Some("c1"));
+    assert!(wire.lengths.a.strip.is_none() && wire.lengths.a.insertion.is_none());
+    assert_eq!(harness.wires[2].comes_with, None);
+    let lines = bom(&doc);
+    assert!(
+        lines.contains(&"pre-wired connector PIGTAIL, 4 × 28 AWG, 300 mm ×1".to_owned()),
+        "{lines:?}"
+    );
+    assert!(lines.contains(&"wire ?, 24 AWG ×2".to_owned()), "{lines:?}");
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|l| l.starts_with("wire") || l.starts_with("housing"))
+            .count(),
+        2
+    );
+    let about = codes(&found);
+    let bought =
+        |c: &&&str| c.contains("bought") || c.contains("pinout") || **c == "harness.no-housing";
+    assert!(!about.iter().any(|c| bought(&c)), "{about:?}");
+}
+
+#[test]
+fn a_pre_wired_connector_says_what_is_unlike_its_part() {
+    let doc = done(
+        &pigtail(),
+        &json!([
+            set(
+                "wires",
+                &json!(["w1"]),
+                &json!({ "color": "blue", "awg": 22 })
+            ),
+            set("bundles", &json!(["b1"]), &json!({ "lengthMm": 290 })),
+            add(
+                "wires",
+                &json!([{ "a": cav("c1", "5"), "b": cav("c2", "5"), "note": "spare" }])
+            ),
+        ]),
+    );
+    assert_eq!(
+        said(&doc, "harness.pinout-mismatch"),
+        ["C1: PIGTAIL has no wire for W5"]
+    );
+    assert_eq!(
+        said(&doc, "harness.bought-short"),
+        ["C1: PIGTAIL is 300 mm long, too short for W2, W5: 444.5 mm"]
+    );
+    let look = said(&doc, "harness.pinout-look");
+    assert_eq!(
+        look,
+        ["C1: PIGTAIL has another color, size or length for W1"]
+    );
+    let found = view(&doc);
+    let action = found
+        .findings
+        .iter()
+        .find(|f| f.code == "harness.pinout-look");
+    let action = json!(action.expect("it is found").action)["ops"].clone();
+    let fixed = done(&doc, &action);
+    assert!(said(&fixed, "harness.pinout-look").is_empty());
+    assert_eq!(view(&fixed).harnesses[0].wires[0].gauge, Some(28));
+
+    let bare = done(
+        &doc,
+        &json!([set("ends", &json!(["c1"]), &json!({ "part": null }))]),
+    );
+    assert_eq!(
+        said(&bare, "harness.no-bought-part"),
+        ["Main: no part chosen for C1"]
+    );
+    let plain = done(
+        &doc,
+        &json!([set("ends", &json!(["c1"]), &json!({ "part": "PLAIN" }))]),
+    );
+    assert_eq!(said(&plain, "harness.pinout-missing").len(), 1);
+    let cable = done(
+        &doc,
+        &json!([set("ends", &json!(["c1"]), &json!({ "part": "CABLE" }))]),
+    );
+    assert_eq!(
+        said(&cable, "harness.pinout-mismatch"),
+        ["C1: CABLE is a ready-made cable with a connector at both ends"]
+    );
+    let both = done(
+        &doc,
+        &json!([set(
+            "ends",
+            &json!(["c2"]),
+            &json!({ "finish": "prewired", "part": "PIGTAIL", "contacts": null })
+        )]),
+    );
+    assert_eq!(
+        said(&both, "harness.bought-unjoined"),
+        ["Main: a pre-wired connector brings its own wire, so a splice has to join W5"]
+    );
+    for wrong in [
+        json!({ "cavities": { "1": { "finish": "solder" } } }),
+        json!({ "plug": "PLUG" }),
+    ] {
+        assert_eq!(
+            refused(&doc, &json!([set("ends", &json!(["c1"]), &wrong)])).0,
+            "invalid"
+        );
+    }
+}
+
+/// Every wire a core of the ready-made CABLE, in a 250 mm bundle.
+fn ready_made() -> Value {
+    let cores = (1..=4).map(|n| {
+        set(
+            "wires",
+            &json!([format!("w{n}")]),
+            &json!({ "cable": "cb1", "core": n.to_string() }),
+        )
+    });
+    let mut ops = vec![
+        add(
+            "cables",
+            &json!([{ "kind": "cable", "part": "CABLE", "bought": true, "shielded": true }]),
+        ),
+        add(
+            "bundles",
+            &json!([{ "a": "c1", "b": "c2", "lengthMm": 250 }]),
+        ),
+    ];
+    ops.extend(cores);
+    done(&wired(), &json!(ops))
+}
+
+#[test]
+fn a_ready_made_cable_brings_its_connectors() {
+    let doc = ready_made();
+    let found = view(&doc);
+    let harness = &found.harnesses[0];
+    assert!(
+        harness
+            .ends
+            .iter()
+            .all(|e| e.comes_with.as_deref() == Some("cb1"))
+    );
+    let wire = &harness.wires[0];
+    assert_eq!(
+        (wire.cut_mm, wire.length_basis),
+        (Some(300.0), Some("bought"))
+    );
+    assert_eq!(harness.cables[0].cut_mm, Some(300.0));
+    assert_eq!(bom(&doc), ["ready-made cable CABLE, 300 mm ×1"]);
+    assert_eq!(codes(&found), ["harness.pinout-look"]);
+
+    // Written from its other end, a crossed pinout matches the same.
+    let turned = done(
+        &doc,
+        &json!([set(
+            "wires",
+            &json!(["w1"]),
+            &json!({ "a": cav("c2", "1"), "b": cav("c1", "1") })
+        )]),
+    );
+    assert!(said(&turned, "harness.pinout-mismatch").is_empty());
+}
+
+#[test]
+fn a_ready_made_cable_says_where_it_does_not_suit() {
+    let doc = done(
+        &ready_made(),
+        &json!([
+            set("bundles", &json!(["b1"]), &json!({ "lengthMm": 320 })),
+            set(
+                "wires",
+                &json!(["w4"]),
+                &json!({ "cable": null, "core": null })
+            ),
+            set(
+                "wires",
+                &json!(["w3"]),
+                &json!({ "b": cav("c2", "5"), "note": "spare" })
+            ),
+        ]),
+    );
+    assert_eq!(
+        said(&doc, "harness.pinout-mismatch"),
+        ["CB1: CABLE has no wire for W3, and also joins pin 3 to 3, 4 to 4"]
+    );
+    assert_eq!(
+        said(&doc, "harness.bought-short"),
+        ["CB1: CABLE is 300 mm long, too short for W1, W2, W3: 320 mm"]
+    );
+    assert_eq!(
+        said(&doc, "harness.bought-other-wire"),
+        [
+            "C1 comes ready-made with CB1, which has no place for W4",
+            "C2 comes ready-made with CB1, which has no place for W4"
+        ]
+    );
+    let twist = json!([add("cables", &json!([{ "kind": "twist", "bought": true }]))]);
+    assert_eq!(refused(&doc, &twist).0, "invalid");
+}
+
+#[test]
+fn only_one_connector_goes_on_a_board_s() {
+    let pigtail = json!({ "finish": "prewired", "part": "PIGTAIL" });
+    let said_of = |second: &Value| said(&sharing(&pigtail, second), "harness.connector-crowded");
+    let twice = said_of(&pigtail);
+    assert_eq!(twice.len(), 1, "{twice:?}");
+    assert!(
+        twice[0].ends_with("takes one of PIGTAIL (Main), PIGTAIL (Beside)"),
+        "{twice:?}"
+    );
+    assert_eq!(said_of(&json!({ "part": "HSG" })).len(), 1);
+    assert!(said_of(&json!({ "finish": "solder" })).is_empty());
+    let housed = sharing(&json!({ "part": "HSG" }), &json!({}));
+    assert!(said(&housed, "harness.connector-crowded").is_empty());
+}
+
+#[test]
+fn a_ready_made_cable_takes_the_place_of_what_was_chosen_before() {
+    let doc = done(
+        &ready_made(),
+        &json!([
+            set(
+                "ends",
+                &json!(["c1"]),
+                &json!({ "part": "HALF", "contacts": ["OTHER"] })
+            ),
+            set(
+                "wires",
+                &json!(["w1", "w2", "w3", "w4"]),
+                &json!({ "part": "REEL", "lengthMm": 900 })
+            ),
+        ]),
+    );
+    assert!(said(&doc, "harness.part-unresolved").is_empty());
+    assert_eq!(view(&doc).harnesses[0].wires[0].cut_mm, Some(300.0));
+    // The typed length counts for nothing, which the fix puts right with the colors.
+    let found = view(&doc);
+    let look = found
+        .findings
+        .iter()
+        .find(|f| f.code == "harness.pinout-look");
+    let fixed = done(&doc, &json!(look.expect("it is found").action)["ops"]);
+    assert!(said(&fixed, "harness.pinout-look").is_empty());
+    assert_eq!(view(&fixed).harnesses[0].wires[0].item.length_mm, None);
+}
+
+#[test]
+fn a_crossed_pinout_is_read_the_way_its_colors_agree() {
+    let crossed = json!({ "wires": [{ "pin": "1", "to": "2", "color": "red" }, { "pin": "2", "to": "1", "color": "blue" }] });
+    let mut sources = sources();
+    let cable = sources.catalog.parts.get_mut("cable").expect("the part");
+    cable.pinout = Some(serde_json::from_value(crossed).expect("a pinout"));
+    for (near, far) in [("c1", "c2"), ("c2", "c1")] {
+        let core = |a: &str, b: &str, n: &str, color: &str| json!({ "a": cav(near, a), "b": cav(far, b), "cable": "cb1", "core": n, "color": color });
+        let doc = done(
+            &base(),
+            &json!([
+                add(
+                    "cables",
+                    &json!([{ "kind": "cable", "part": "CABLE", "bought": true }])
+                ),
+                add(
+                    "wires",
+                    &json!([
+                        core(
+                            if near == "c1" { "1" } else { "2" },
+                            if near == "c1" { "2" } else { "1" },
+                            "1",
+                            "red"
+                        ),
+                        core(
+                            if near == "c1" { "2" } else { "1" },
+                            if near == "c1" { "1" } else { "2" },
+                            "2",
+                            "blue"
+                        )
+                    ])
+                )
+            ]),
+        );
+        let doc: Document = serde_json::from_value(doc).expect("the document reads");
+        let found = prism_systems::view(&doc, &sources);
+        assert!(
+            !codes(&found).iter().any(|c| c.contains("pinout")),
+            "{near}: {:?}",
+            codes(&found)
+        );
+    }
+}
+
+#[test]
+fn a_core_takes_no_pin_from_a_pre_wired_connectors_own_wire() {
+    let doc = done(
+        &base(),
+        &json!([
+            set(
+                "ends",
+                &json!(["c1"]),
+                &json!({ "finish": "prewired", "part": "PIGTAIL" })
+            ),
+            add("cables", &json!([{ "kind": "cable" }])),
+            add(
+                "wires",
+                &json!([{ "a": cav("c1", "1"), "b": cav("c2", "1"), "cable": "cb1", "core": "1" },
+                                 { "a": cav("c1", "1"), "b": cav("c2", "2"), "shared": true, "color": "black" }])
+            )
+        ]),
+    );
+    assert!(said(&doc, "harness.pinout-mismatch").is_empty());
+    assert_eq!(
+        view(&doc).harnesses[0].wires[1].comes_with.as_deref(),
+        Some("c1")
+    );
+    assert_eq!(said(&doc, "harness.bought-unjoined").len(), 1);
 }

@@ -8,7 +8,7 @@ import { connectionName, type HarnessCad, type Op, type Stretch, type SystemDocu
 import { Figure, Progress } from "../rail-figures";
 import { AddMenu, Between, Head, Issues, Item, Section, State, Title } from "../rail-parts";
 import { notCopied } from "./copy";
-import { designator, endTitle, finishAt, finishText, lacksLength, setItems, unsure } from "./model";
+import { designator, endTitle, finishAt, finishText, gripped, holds, lacksLength, setItems, unsure } from "./model";
 import { NumberField, PartField, SizeField, TextField, useAdded } from "./fields";
 import { wireOps, type LinkPins } from "./route";
 import { endsOf, freeStretches, linkOf, sameStretch, stretchKey, stretchName } from "./stretches";
@@ -28,7 +28,7 @@ export function linkState(runs: Run[]): string | undefined | null {
 }
 
 /** A housing mates it, or is to be chosen. */
-const unhoused = (e: ViewEnd) => !e.part && !e.finish;
+const unhoused = (e: ViewEnd) => !e.comesWith && !e.part && (!e.finish || e.finish === "prewired");
 const housed = (e: ViewEnd) => e.kind === "connector" || e.kind === "patch";
 
 /** The first thing a harness still needs. */
@@ -38,7 +38,9 @@ export function harnessState(harness: ViewHarness | undefined, runs: Run[]): str
   if (runs.some((r) => !r.strands.length)) return "Not mapped";
   const open = runs.reduce((n, r) => n + r.strands.length - r.done, 0);
   if (open) return `${open} not wired`;
-  if (harness.ends.some((e) => housed(e) && unhoused(e))) return "No housing";
+  const bare = harness.ends.find((e) => housed(e) && unhoused(e));
+  if (bare) return bare.finish ? "No part" : "No housing";
+  if (harness.cables.some((c) => c.bought && !c.part)) return "No part";
   return harness.bundles.some((b) => b.lengthMm === undefined) ? "No length" : harness.bundles.some(unsure) ? "Estimated length" : undefined;
 }
 
@@ -117,14 +119,15 @@ export function HarnessPanel(props: Wired & {
   const ends = harness?.ends ?? [];
   const others = ends.filter((e) => !housed(e));
   const seats = ends.filter(housed).sort((p, q) => p.designator.localeCompare(q.designator, undefined, { numeric: true }));
-  const gripped = (e: ViewEnd) => e.pins.filter((p) => p.wires.length && finishAt(e, p.number) !== "solder");
-  const filled = seats.flatMap(gripped);
+  const taking = (e: ViewEnd) => (e.comesWith ? [] : e.pins.filter((p) => p.wires.length && gripped(finishAt(e, p.number))));
+  const filled = seats.flatMap(taking);
+  const toHouse = seats.filter((e) => !e.comesWith && (!e.finish || e.finish === "prewired"));
   const bundles = harness?.bundles ?? [];
   const unmeasured = bundles.find(unsure);
   // A wire is as sure as its bundles and what its ends take.
   const guessed = new Set(bundles.filter(unsure).map((b) => b.id));
   const cuts = harness?.wires ?? [];
-  const doubtful = (w: ViewWire) => w.cutMm === null || lacksLength(w) || (w.lengthMm === undefined && w.route.some((b) => guessed.has(b)));
+  const doubtful = (w: ViewWire) => w.cutMm === null || lacksLength(w) || (w.lengthMm === undefined && w.lengthBasis !== "bought" && w.route.some((b) => guessed.has(b)));
   const toMeasure = unmeasured?.id ?? cuts.find(doubtful)?.id;
   const strands = model.runs.filter((r) => r.harness === id);
   const openLink = strands.find((r) => r.done < r.strands.length);
@@ -142,8 +145,8 @@ export function HarnessPanel(props: Wired & {
       <Figure>
         <Progress rows={[
           { label: "Pins wired", done: strands.reduce((n, r) => n + r.done, 0), of: strands.reduce((n, r) => n + r.strands.length, 0), onNext: openLink && onMissing ? () => onMissing(openLink.key) : undefined },
-          { label: "Housings", done: seats.filter((e) => e.part).length, of: seats.filter((e) => !e.finish).length, onNext: go(seats.find(unhoused)) },
-          { label: "Contacts", done: filled.filter((p) => p.contact).length, of: filled.length, onNext: go(seats.find((e) => gripped(e).some((p) => !p.contact))) },
+          { label: "Housings", done: toHouse.filter((e) => e.part).length, of: toHouse.length, onNext: go(seats.find(unhoused)) },
+          { label: "Contacts", done: filled.filter((p) => p.contact).length, of: filled.length, onNext: go(seats.find((e) => taking(e).some((p) => !p.contact))) },
           { label: "Lengths", ...(cuts.length ? { done: cuts.filter((w) => !doubtful(w)).length, of: cuts.length } : { done: bundles.length - guessed.size, of: bundles.length }), onNext: toMeasure && onBundle ? () => onBundle(toMeasure) : undefined },
         ]} />
       </Figure>
@@ -186,8 +189,8 @@ export function HarnessPanel(props: Wired & {
           <div data-fields className="space-y-2">
             {seats.map((e) => (
               <div key={e.id}>
-                <Item wrap code={e.designator} detail={finishText(e)} onClick={() => onEnd(e)}><span className="text-foreground">{e.patch ? document.patches?.find((p) => p.id === e.patch)?.name : endTitle(e)}</span></Item>
-                {e.finish ? null : <PartField bare label={`Housing of ${e.designator}`} missing="No housing" value={e.part} offered={e.proposedParts} disabled={!canEdit} onSave={(part) => onApply([setItems(harness!, "ends", [e.id], { part })])} />}
+                <Item wrap code={e.designator} detail={e.comesWith || e.finish === "prewired" ? holds(e).text : finishText(e)} onClick={() => onEnd(e)}><span className="text-foreground">{e.patch ? document.patches?.find((p) => p.id === e.patch)?.name : endTitle(e)}</span></Item>
+                {e.finish || e.comesWith ? null : <PartField bare label={`Housing of ${e.designator}`} missing="No housing" value={e.part} offered={e.proposedParts} disabled={!canEdit} onSave={(part) => onApply([setItems(harness!, "ends", [e.id], { part })])} />}
               </div>
             ))}
           </div>

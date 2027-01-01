@@ -4,9 +4,10 @@ use super::out::{EndOut, EndPin, Lengths};
 use super::size::{Range, Size};
 use super::{Shared, Work, is_reserved};
 use crate::connector::{Connector, takes_cavity};
-use crate::harness::{EndKind, Finish, HarnessEnd, Wire, designator};
+use crate::harness::{EndKind, HarnessEnd, Wire, designator};
 use crate::out::PartRef;
 use crate::sources::{HarnessFacts, Part, PartSet};
+use std::collections::HashMap;
 
 /// Wires in one barrel.
 #[derive(Clone, Copy)]
@@ -75,7 +76,7 @@ pub(super) fn contact(
     cavity: &str,
     wires: &[&Wire],
 ) -> Option<Choice> {
-    if end.finish_at(cavity) == Some(Finish::Solder) {
+    if end.finish_at(cavity).is_some_and(|f| !f.gripped()) {
         return None;
     }
     if let Some(own) = end.cavities.get(cavity).and_then(|c| c.contact.clone()) {
@@ -127,6 +128,26 @@ pub(super) fn on_cavity<'a>(work: &Work<'a>, end: &str, cavity: &str) -> Vec<&'a
     work.harness.wires.iter().filter(here).collect()
 }
 
+/// Cavity → the wires on it, in the harness's order.
+fn by_cavity<'a>(work: &Work<'a>, end: &HarnessEnd) -> HashMap<&'a str, Vec<&'a Wire>> {
+    let mut by_cavity: HashMap<&str, Vec<&Wire>> = HashMap::new();
+    for wire in &work.harness.wires {
+        if wire.ends().iter().any(|e| e.at == end.id) {
+            for e in wire.ends() {
+                if e.at == end.id
+                    && let Some(cavity) = e.cavity.as_deref()
+                {
+                    let list = by_cavity.entry(cavity).or_default();
+                    if list.last().is_none_or(|prev| prev.id != wire.id) {
+                        list.push(wire);
+                    }
+                }
+            }
+        }
+    }
+    by_cavity
+}
+
 pub(super) fn end_out(
     work: &Work<'_>,
     end: &HarnessEnd,
@@ -151,23 +172,10 @@ pub(super) fn end_out(
             numbers.push(number);
         }
     }
-    let mut by_cavity: std::collections::HashMap<&str, Vec<&Wire>> =
-        std::collections::HashMap::new();
-    for wire in &work.harness.wires {
-        if wire.ends().iter().any(|e| e.at == end.id) {
-            for e in wire.ends() {
-                if e.at == end.id
-                    && let Some(cavity) = e.cavity.as_deref()
-                {
-                    let list = by_cavity.entry(cavity).or_default();
-                    if list.last().is_none_or(|prev| prev.id != wire.id) {
-                        list.push(wire);
-                    }
-                }
-            }
-        }
-    }
+    let by_cavity = by_cavity(work, end);
     let place = end.place();
+    let cable = work.harness.cable_at(&end.id);
+    let loose = cable.is_none();
     let owns = place.is_none_or(|p| shared.owns(p, &work.harness.id));
     let pins = numbers
         .into_iter()
@@ -180,8 +188,12 @@ pub(super) fn end_out(
                 shared.cavities.contains_key(&(occ, conn, number.as_str()))
             });
             let fitted = !wires.is_empty();
-            let contact = fitted.then(|| contact(work, end, &number, wires)).flatten();
-            let seal = fitted.then(|| seal(work, end, &number, wires)).flatten();
+            let contact = (fitted && loose)
+                .then(|| contact(work, end, &number, wires))
+                .flatten();
+            let seal = (fitted && loose)
+                .then(|| seal(work, end, &number, wires))
+                .flatten();
             let doubtful = |what: &'static str, choice: &Option<Choice>| {
                 choice.as_ref().filter(|c| !c.checked).map(|_| what)
             };
@@ -200,7 +212,7 @@ pub(super) fn end_out(
                 plug: end
                     .plug
                     .clone()
-                    .filter(|_| !fitted && !used && owns && takes_cavity(&number)),
+                    .filter(|_| !fitted && !used && owns && loose && takes_cavity(&number)),
                 wires: wires.iter().map(|w| w.id.clone()).collect(),
                 number,
             }
@@ -220,9 +232,15 @@ pub(super) fn end_out(
             own.cloned()
         }),
         housing_in: place
-            .filter(|_| end.finish.is_none())
+            .filter(|_| work.harness.housed(end))
             .and_then(|p| shared.brought_by(p, &work.harness.id))
             .map(str::to_owned),
+        comes_with: cable.map(|c| c.id.clone()),
+        pinout: end
+            .part
+            .as_deref()
+            .filter(|_| end.prewired() && loose)
+            .and_then(|p| work.cx.catalog.by_mpn(p)?.pinout.clone()),
         at: None,
         assembly,
         pins,
@@ -247,8 +265,15 @@ struct Offer {
 
 impl Offer {
     fn of(work: &Work<'_>, end: &HarnessEnd, connector: Option<&Connector>) -> Self {
+        if end.prewired() && end.part.is_none() {
+            let parts = connector.and_then(|c| paired(work, work.cx.part(c)?, prewired));
+            return Self {
+                parts: parts.unwrap_or_default(),
+                ..Self::default()
+            };
+        }
         // The maker's parts are for a housing that mates it.
-        let Some(connector) = connector.filter(|_| end.finish.is_none()) else {
+        let Some(connector) = connector.filter(|_| work.harness.housed(end)) else {
             return Self::default();
         };
         let named = |mpns: &[String]| mpns.iter().map(|m| part_ref(work, m)).collect::<Vec<_>>();
@@ -260,7 +285,10 @@ impl Offer {
         match &end.part {
             None => {
                 offer.parts = named(&connector.mating);
-                let paired = work.cx.part(connector).map(|p| housings(work, p));
+                let paired = work
+                    .cx
+                    .part(connector)
+                    .and_then(|p| paired(work, p, housing));
                 for part in paired.into_iter().flatten() {
                     if !connector.mating.iter().any(|m| same(m, &part.mpn)) {
                         offer.parts.push(part);
@@ -307,16 +335,21 @@ fn catalog_ref(p: &Part) -> PartRef {
     }
 }
 
-/// The cable-side parts the catalog pairs with a connector's part.
-fn housings(work: &Work<'_>, part: &Part) -> Vec<PartRef> {
+/// Whether a part is a housing, or any other cable-side part without wires of its own.
+fn housing(part: &Part) -> bool {
+    let housing = part.harness.as_ref().is_some_and(|h| h.role == "housing");
+    part.pinout.is_none() && (housing || part.mount.as_deref() == Some("cable"))
+}
+
+fn prewired(part: &Part) -> bool {
+    part.pinout.as_ref().is_some_and(|p| !p.is_cable())
+}
+
+/// The parts of a kind that the catalog pairs with a connector's part; None without one.
+fn paired(work: &Work<'_>, part: &Part, kind: fn(&Part) -> bool) -> Option<Vec<PartRef>> {
     let catalog = work.cx.catalog;
-    let cable_side = |p: &&Part| {
-        let housing = p.harness.as_ref().is_some_and(|h| h.role == "housing");
-        housing || p.mount.as_deref() == Some("cable")
-    };
-    let parts = catalog.parts.values().filter(cable_side);
-    parts
-        .filter(|p| catalog.pair(part, p).is_some())
-        .map(catalog_ref)
-        .collect()
+    let parts = catalog.parts.values().filter(|p| kind(p));
+    let paired = parts.filter(|p| catalog.pair(part, p).is_some());
+    let found: Vec<PartRef> = paired.map(catalog_ref).collect();
+    (!found.is_empty()).then_some(found)
 }

@@ -2888,7 +2888,7 @@
                 },
                 "part": {
                     "type": "string",
-                    "description": "The housing's or terminal's MPN; absent when not chosen."
+                    "description": "The housing's, terminal's or pre-wired connector's MPN; absent when not chosen."
                 },
                 "contacts": {
                     "type": "array",
@@ -2955,6 +2955,14 @@
                 "housingIn": {
                     "type": "string",
                     "description": "The harness that brings the housing both share; absent when this one brings its own."
+                },
+                "comesWith": {
+                    "type": "string",
+                    "description": "The ready-made cable it is a connector of, which brings all that is on its pins; absent when none."
+                },
+                "pinout": {
+                    "$ref": "#/$defs/SystemPinout",
+                    "description": "The wires its part is bought with; absent unless it is pre-wired and the catalog has them."
                 },
                 "at": {
                     "anyOf": [
@@ -3360,6 +3368,10 @@
                     "$ref": "#/$defs/SystemWireLengths",
                     "description": "What a cut that follows the bundles is made of."
                 },
+                "comesWith": {
+                    "type": "string",
+                    "description": "The pre-wired connector's end or the ready-made cable it is bought with, so that nobody cuts it from a reel; absent when none."
+                },
                 "lengthBasis": {
                     "anyOf": [
                         {
@@ -3433,6 +3445,14 @@
                 "shielded": {
                     "type": "boolean",
                     "description": "Whether it has a shield; absent when not."
+                },
+                "bought": {
+                    "type": "boolean",
+                    "description": "Whether it is bought ready-made with its connectors; absent when not."
+                },
+                "pinout": {
+                    "$ref": "#/$defs/SystemPinout",
+                    "description": "The wires its part is bought with; absent unless it is ready-made and the catalog has them."
                 },
                 "odMm": {
                     "type": "number",
@@ -4594,7 +4614,8 @@
                 "ring",
                 "spade",
                 "ferrule",
-                "solder"
+                "solder",
+                "prewired"
             ],
             "description": "How wires finish on a board or device without a housing that mates it."
         },
@@ -4685,6 +4706,29 @@
                 "not": {}
             },
             "description": "A feed-through on a connector that wears in its place."
+        },
+        "SystemPinout": {
+            "type": "object",
+            "properties": {
+                "lengthMm": {
+                    "type": "number",
+                    "description": "How long they are, mm; absent when the catalog has no length."
+                },
+                "wires": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemPinoutWire"
+                    },
+                    "description": "The wires, in the catalog's order."
+                }
+            },
+            "required": [
+                "wires"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "The wires a pre-wired connector or a ready-made cable is bought with."
         },
         "SystemHarnessPin": {
             "type": "object",
@@ -4968,6 +5012,7 @@
         "SystemWireLengthBasis": {
             "type": "string",
             "enum": [
+                "bought",
                 "typed",
                 "bundles"
             ],
@@ -5489,6 +5534,44 @@
                 "not": {}
             },
             "description": "What a cavity takes instead of the choice by size. An absent field follows the choice."
+        },
+        "SystemPinoutWire": {
+            "type": "object",
+            "properties": {
+                "pin": {
+                    "type": "string",
+                    "description": "The pin it is on."
+                },
+                "to": {
+                    "type": "string",
+                    "description": "The pin of a ready-made cable's other connector; absent for a pre-wired connector."
+                },
+                "color": {
+                    "type": "string",
+                    "description": "Its color; absent when the catalog has none."
+                },
+                "stripe": {
+                    "type": "string",
+                    "description": "Its stripe's color; absent without one."
+                },
+                "awg": {
+                    "type": "integer",
+                    "minimum": -2147483648,
+                    "maximum": 2147483647,
+                    "description": "Its gauge, AWG; absent when sized in mm², or unknown."
+                },
+                "mm2": {
+                    "type": "number",
+                    "description": "Its conductor's area, mm²; absent when sized in AWG, or unknown."
+                }
+            },
+            "required": [
+                "pin"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A wire of a part that is bought with wires."
         },
         "SystemLengthTerm": {
             "type": "object",

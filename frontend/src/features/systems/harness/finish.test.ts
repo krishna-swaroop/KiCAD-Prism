@@ -17,9 +17,10 @@ it("finishes a pin as its connector does, unless it has its own", () => {
 
 it("wants no housing of a connector with a finish", () => {
   const run = { strands: [{}], done: 1 } as unknown as Run;
-  const state = (e: ViewEnd) => harnessState({ ends: [e], bundles: [] } as unknown as ViewHarness, [run]);
+  const state = (e: ViewEnd) => harnessState({ ends: [e], bundles: [], cables: [] } as unknown as ViewHarness, [run]);
   expect(state(end({}))).toBe("No housing");
   expect(state(end({ finish: "solder" }))).toBeUndefined();
+  expect([state(end({ finish: "prewired" })), state(end({ finish: "prewired", part: "P" })), state(end({ comesWith: "cb1" }))]).toEqual(["No part", undefined, undefined]);
 });
 
 it("names a pin that is finished unlike the rest", () => {

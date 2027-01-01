@@ -496,7 +496,7 @@ def _connector_tables(h: Mapping[str, Any]) -> list[Table]:
                     *(r[k] and r[k] + ("*" if k in r["not_checked"] else "") for k in ("contact", "seal")), r["plug"]) for p, r in zip([{}, *rows], rows)]
         fitted = [" ".join(filter(None, (_title_case(a["kind"]), a.get("part")))) for a in end.get("accessories") or []] + _others(end)
         name = names[end["id"]] or _title_case(end["kind"])
-        title = "  ".join(filter(None, (end["designator"], name, end.get("part") or outputs.FINISHES.get(end.get("finish") or "") or "No housing chosen", *fitted)))
+        title = "  ".join(filter(None, (end["designator"], name, outputs.own_part(end) or outputs.held(end, end.get("finish")) or "No housing chosen", *fitted)))
         out.append(_table(title, (("PIN", 13), ("SIGNAL", 36), ("WIRE", 15), ("AWG", 9), ("MM²", 9), ("COLOR", 20), ("TO", 20), ("STRIP MM", 15), ("CONTACT", 26),
                                   ("SEAL", 22), ("PLUG", 22)), printed))
     return out
@@ -521,7 +521,7 @@ def _wire_table(h: Mapping[str, Any]) -> Table:
     return _table("WIRE LIST", (("WIRE", 13), ("SIGNAL", 42), ("FROM", 42), ("PIN", 17), ("TO", 42), ("PIN", 17), ("AWG", 10), ("MM²", 10), ("COLOR", 24),
                                 ("GROUP", 18), ("MARKER", 26), ("PART", 36), ("CUT MM", 18), ("SOURCE", 18), ("NOTE", 40)), [
         (r["wire"], r["signal"], end(r, "from"), r["from_pin"], end(r, "to"), r["to_pin"], r["awg"], r["mm2"], _color(r),
-         " ".join(filter(None, (r["cable"], r["core"], r["twist"]))), " / ".join(r["markers"]) or r["label"], r["part"],
+         " ".join(filter(None, (r["cable"], r["core"], r["twist"]))), " / ".join(r["markers"]) or r["label"], r["part"] or r["comes_with"] and f"With {r['comes_with']}",
          (number(r["cut_length_mm"]) or "Unknown") + ("*" if r["not_in_catalog"] else ""), r["length_source"] if r["cut_length_mm"] is not None else "", r["note"])
         for r in outputs.wire_rows(h)])
 
@@ -547,7 +547,7 @@ def _bundle_table(h: Mapping[str, Any]) -> list[Table]:
 
 def _cable_table(h: Mapping[str, Any]) -> list[Table]:
     called = outputs.designators(h)
-    rows = [(c["designator"], _title_case(c["kind"]) + (", shielded" if c.get("shielded") else ""), c.get("label"), c.get("part"),
+    rows = [(c["designator"], _title_case("ready-made cable" if c.get("bought") else c["kind"]) + (", shielded" if c.get("shielded") else ""), c.get("label"), c.get("part"),
              " ".join(called[w] for w in c["wires"]), number(c.get("cutMm")) or "Unknown") for c in h["cables"]]
     return [_table("CABLES AND TWISTS", (("ITEM", 14), ("KIND", 28), ("NAME", 24), ("PART", 34), ("WIRES", 50), ("CUT MM", 18)), rows)] if rows else []
 

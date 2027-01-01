@@ -40,11 +40,11 @@ type Change = (sets: PartSet[]) => PartSet[];
 type Renames = readonly (readonly [from: string, to: string])[];
 /** The set called `name`, or what it was called before or after a rename that `sets` may not have. */
 function named(sets: readonly PartSet[], name: string, renames: Renames): PartSet | undefined {
-  const names = [name];
+  const names = new Set([name]);
   for (const at of names) {
     const found = sets.find((s) => s.name === at);
     if (found) return found;
-    for (const pair of renames) if (pair.includes(at)) names.push(...pair.filter((n) => !names.includes(n)));
+    for (const [from, to] of renames) { if (from === at) names.add(to); if (to === at) names.add(from); }
   }
   return undefined;
 }
@@ -52,6 +52,8 @@ function named(sets: readonly PartSet[], name: string, renames: Renames): PartSe
 const changed = (name: string, patch: Partial<PartSet>, renames: Renames): Change => (sets) => { const own = named(sets, name, renames); return own ? sets.map((s) => (s === own ? { ...s, ...patch } : patch.default ? { ...s, default: false } : s)) : sets; };
 
 interface Waiting { change: Change; /** Given the sets as they were shown, and as they are. */ onRefused: (wanted: PartSet[], there: PartSet[]) => void }
+
+const shown = (on: PartSetPage | undefined, changes: readonly Waiting[]) => on && changes.reduce((sets, w) => w.change(sets), on.items);
 
 /** The part's sets with the changes still on their way, which are saved one after the other. */
 function usePartSets(componentId: string) {
@@ -64,7 +66,6 @@ function usePartSets(componentId: string) {
   const now = useRef({ page, waiting, tail: Promise.resolve() });
   useEffect(() => { now.current.page = page; });
 
-  const shown = (on: PartSetPage | undefined, changes: readonly Waiting[]) => on && changes.reduce((sets, w) => w.change(sets), on.items);
   const queue = (next: readonly Waiting[]) => { now.current.waiting = next; setWaiting(next); };
   const found = (next: PartSetPage) => { now.current.page = next; setSaved({ page: next, over: data }); };
 
@@ -103,6 +104,7 @@ export function PartSetsPanel({ componentId, canMutate }: { componentId: string;
 
   if (!sets || (!canMutate && !sets.length)) return null;
   const rows = [...sets, ...drafts];
+  const isDraft = new Set(drafts);
   const change = (set: PartSet, patch: Partial<PartSet>) => {
     const name = patch.name ?? set.name;
     setOpen(name);
@@ -134,10 +136,10 @@ export function PartSetsPanel({ componentId, canMutate }: { componentId: string;
                 </button>
                 {canMutate ? (
                   <Button size="icon-xs" variant="ghost" title="Delete" aria-label={`Delete ${set.name}`}
-                    onClick={() => { if (drafts.includes(set)) setDrafts(drafts.filter((d) => d !== set)); else save((all) => { const own = named(all, set.name, renames.current); return all.filter((s) => s !== own); }, () => {}); }}><Trash2 /></Button>
+                    onClick={() => { if (isDraft.has(set)) setDrafts(drafts.filter((d) => d !== set)); else save((all) => { const own = named(all, set.name, renames.current); return all.filter((s) => s !== own); }, () => {}); }}><Trash2 /></Button>
                 ) : null}
               </div>
-              {canMutate && open === set.name ? <SetFields set={set} taken={new Set(rows.filter((s) => s !== set).map((s) => s.name.toLowerCase()))} onChange={(patch) => change(set, patch)} /> : null}
+              {canMutate && open === set.name ? <SetFields set={set} taken={new Set(rows.flatMap((s) => (s === set ? [] : [s.name.toLowerCase()])))} onChange={(patch) => change(set, patch)} /> : null}
             </li>
           ))}
         </ul>

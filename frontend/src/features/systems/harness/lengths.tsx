@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import type { EndLengths, LengthTerm, Op, OwnLengths, ViewEnd, ViewHarness, ViewWire } from "../api";
 import { AddMenu, Section } from "../rail-parts";
 import { NumberField, useAdded } from "./fields";
-import { common, designator, lacksLength, mm, pointName, setItems } from "./model";
+import { common, designator, endOf, lacksLength, mm, pointName, setItems } from "./model";
 
 type Term = keyof EndLengths;
 const NAMES: Record<Term, string> = { strip: "Strip", insertion: "Insertion depth", entry: "Entry length", extra: "Extra" };
@@ -76,8 +76,12 @@ function TermLine({ term, name = NAMES[term], of, at, own, said, differs = false
   );
 }
 
+/** Whether its wires come out of it, so that nobody strips or seats one. */
+const made = (harness: ViewHarness, at: string) => { const end = endOf(harness, at); return !!end && (end.finish === "prewired" || !!end.comesWith); };
+
 /** The lengths every wire at a connector takes unless it has its own. */
 export function EndLengthsSection({ harness, end, canEdit, onApply }: { harness: ViewHarness; end: ViewEnd; canEdit: boolean; onApply: (ops: Op[]) => void }) {
+  if (made(harness, end.id)) return null;
   const shown = TERMS.filter((t) => end.wireLengths[t] || end.lengths?.[key(t)] !== undefined);
   if (!shown.length) return null;
   return (
@@ -100,10 +104,12 @@ export function PinLengthsSection({ harness, at, wires, canEdit, onApply }: { ha
   const { lengths: own } = first.wire[first.side];
   const typed = (t: Term) => common(here.map(({ wire, side }) => wire[side].lengths?.[key(t)]));
   const said = first.wire.lengths[first.side];
+  const shown = TERMS.filter((t) => said[t] || typed(t).mixed || own?.[key(t)] !== undefined);
+  if (!shown.length || made(harness, at.at)) return null;
   return (
     <Section title={wires.length === 1 ? "Wire end" : "Wire ends"}>
       <div data-fields>
-        {TERMS.filter((t) => said[t] || typed(t).mixed || own?.[key(t)] !== undefined).map((t) => (
+        {shown.map((t) => (
           <TermLine key={t} term={t} of={`at ${pointName(at)}`} at={at.at} own={own} said={said[t]} differs={typed(t).mixed} canEdit={canEdit} onSave={(value) => onApply(wireLengthOps(harness, here, t, value))} />
         ))}
       </div>
@@ -120,11 +126,12 @@ export function CutLengthSection({ harness, wire, canEdit, onApply }: { harness:
     const said = wire.lengths[side][t];
     return wire[side].lengths?.[key(t)] !== undefined || (said !== undefined && (said.mm !== null || said.missing !== undefined)) || added(`${side}/${t}`);
   };
-  const offered = (typed ? ["strip" as const] : TERMS).flatMap((t) => SIDES.filter((side) => !has(side, t)).map((side) => ({ key: `${side}/${t}`, name: `${NAMES[t]} at ${pointName(wire[side])}` })));
+  const offered = (typed ? ["strip" as const] : TERMS).flatMap((t) => SIDES.filter((side) => !has(side, t) && !made(harness, wire[side].at)).map((side) => ({ key: `${side}/${t}`, name: `${NAMES[t]} at ${pointName(wire[side])}` })));
   const line = (side: "a" | "b", t: Term, name?: ReactNode) => (has(side, t) ? (
     <TermLine key={`${side}/${t}`} term={t} name={name} of={`at ${pointName(wire[side])}`} at={wire[side].at} own={wire[side].lengths} said={wire.lengths[side][t]} canEdit={canEdit}
       onSave={(value) => onApply(wireLengthOps(harness, [{ wire, side }], t, value))} />
   ) : null);
+  if (wire.lengthBasis === "bought") return <Section title="Cut length"><Line label="Bought" field={<span className="pl-2.5 tabular-nums">{`${mm(wire.cutMm ?? 0)} mm`}</span>}><span className="font-mono text-muted-foreground">{designator(wire.comesWith ?? "")}</span></Line></Section>;
   const lacks = lacksLength(wire);
   const sum = !typed && wire.route.length > 0;
   return (

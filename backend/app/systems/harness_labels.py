@@ -24,7 +24,7 @@ from app.release_studio.documents.pdf import render_pdf_pages
 from app.release_studio.documents.style import INK, MUTED
 from app.systems.harness_drawing import _text
 from app.systems.harness_formboard import PAPERS, _Page
-from app.systems.harness_outputs import designators, in_order, place_names, wire_rows
+from app.systems.harness_outputs import designators, in_order, own_part, place_names, wire_rows
 
 KINDS = ("connectors", "bundles", "wires")
 COLUMNS = ("kind", "label", "name", "detail", "harness", "part_number", "part_revision", "revision", "url")
@@ -80,7 +80,7 @@ def labels(h: Mapping[str, Any], system_id: str, base_url: str, kinds: Iterable[
 
     out = []
     if "connectors" in kinds:
-        out += [Label("Connector", f"{own}-{e['designator']}", names[e["id"]], e.get("part") or "", shown(e["id"])) for e in in_order(h["ends"])]
+        out += [Label("Connector", f"{own}-{e['designator']}", names[e["id"]], own_part(e) or "", shown(e["id"])) for e in in_order(h["ends"])]
     if "bundles" in kinds:
         out += [Label("Bundle", f"{own}-{b['designator']}", b.get("label") or "", f"{called[b['a']]} – {called[b['b']]}", shown(b["id"], "&hview=layout"))
                 for b in h["bundles"]]

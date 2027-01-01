@@ -107,6 +107,7 @@ import { DeviceConnectors, type DeviceDraft } from "./library-device-connectors"
 import { DeviceOverview } from "./library-device-overview";
 import { MatesWithPanel } from "./library-component-mates";
 import { PartSetsPanel } from "./library-component-part-sets";
+import { PinoutPanel } from "./library-component-pinout";
 import { ModelsPanel } from "./library-component-models";
 import { LibraryPreviewPair } from "./library-preview-inspector";
 import {
@@ -273,6 +274,7 @@ function OverviewPanel({ component, canMutate, onEdit }: { component: CatalogCom
 
       <MatesWithPanel componentId={component.id} canMutate={canMutate} />
       <PartSetsPanel componentId={component.id} canMutate={canMutate} />
+      <PinoutPanel componentId={component.id} canMutate={canMutate} />
       <ModelsPanel componentId={component.id} canMutate={canMutate} />
     </div>
   );

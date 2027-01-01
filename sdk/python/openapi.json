@@ -32674,6 +32674,174 @@
         "title": "PinRequest",
         "type": "object"
       },
+      "Pinout": {
+        "properties": {
+          "lengthMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the wires are, mm",
+            "title": "Lengthmm"
+          },
+          "updatedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Send it back with a change",
+            "title": "Updatedat"
+          },
+          "updatedBy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updatedby"
+          },
+          "wires": {
+            "items": {
+              "$ref": "#/components/schemas/PinoutWire"
+            },
+            "title": "Wires",
+            "type": "array"
+          }
+        },
+        "required": [
+          "wires",
+          "updatedBy",
+          "updatedAt"
+        ],
+        "title": "Pinout",
+        "type": "object"
+      },
+      "PinoutRequest": {
+        "additionalProperties": false,
+        "description": "The whole pinout. Without wires the part has none.",
+        "properties": {
+          "lengthMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lengthmm"
+          },
+          "updatedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "As read. Refused if someone has changed the pinout since",
+            "title": "Updatedat"
+          },
+          "wires": {
+            "items": {
+              "$ref": "#/components/schemas/PinoutWire"
+            },
+            "title": "Wires",
+            "type": "array"
+          }
+        },
+        "required": [
+          "wires"
+        ],
+        "title": "PinoutRequest",
+        "type": "object"
+      },
+      "PinoutWire": {
+        "additionalProperties": false,
+        "description": "A wire the part is bought with. Its size is ``awg`` or ``mm2``.",
+        "properties": {
+          "awg": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Awg"
+          },
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "mm2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its conductor's area, mm\u00b2",
+            "title": "Mm2"
+          },
+          "pin": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Pin",
+            "type": "string"
+          },
+          "stripe": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stripe"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The pin of a ready-made cable's other connector. All of its wires have one, and none of a pre-wired connector",
+            "title": "To"
+          }
+        },
+        "required": [
+          "pin"
+        ],
+        "title": "PinoutWire",
+        "type": "object"
+      },
       "PlacedPart": {
         "additionalProperties": true,
         "properties": {
@@ -57476,6 +57644,103 @@
           }
         },
         "summary": "Replace a connector's part sets for harnesses",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
+    "/api/v1/catalog/components/{component_id}/pinout": {
+      "get": {
+        "description": "For a pre-wired connector or a ready-made cable. System Builder checks the harness's wires against them.",
+        "operationId": "get_pinout",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "component_id",
+            "required": true,
+            "schema": {
+              "title": "Component Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pinout"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get the wires a connector or cable is bought with",
+        "tags": [
+          "catalog"
+        ]
+      },
+      "put": {
+        "description": "Harnesses that use the part are checked against the new wires from then on.",
+        "operationId": "set_pinout",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "component_id",
+            "required": true,
+            "schema": {
+              "title": "Component Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PinoutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pinout"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "Someone else changed the pinout since `updatedAt`."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Replace the wires a connector or cable is bought with",
         "tags": [
           "catalog"
         ]

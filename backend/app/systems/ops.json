@@ -405,6 +405,7 @@
     {"name": "label", "required": false, "description": "Its own name."},
     {"name": "part", "required": false, "description": "Part number."},
     {"name": "shielded", "required": false, "description": "`true` or `false`."},
+    {"name": "bought", "required": false, "description": "`true` when it comes with its connectors."},
     {"name": "odMm", "required": false, "description": "Outer diameter."}]},
   {"name": "harnessEnd", "description": "Where a harness finishes. You add only terminals and leads: connectors come with the harness's links.",
    "fields": [
@@ -415,8 +416,8 @@
     {"name": "conn", "required": false, "description": "The connector it mates."},
     {"name": "patch", "required": false, "description": "The patch connector it mates."},
     {"name": "half", "required": false, "description": "Which half: `a` or `b`."},
-    {"name": "finish", "required": false, "description": "For wires with no housing: `ring`, `spade`, `ferrule` or `solder`. Then `contacts` are the terminals; no `part`, `seals` or `plug`."},
-    {"name": "part", "required": false, "description": "The housing's or terminal's part number."},
+    {"name": "finish", "required": false, "description": "For wires with no housing: `ring`, `spade`, `ferrule` or `solder`. Then `contacts` are the terminals; no `part`, `seals` or `plug`. `prewired`: `part` comes with its wires."},
+    {"name": "part", "required": false, "description": "The housing's, terminal's or pre-wired connector's part number."},
     {"name": "contacts", "required": false, "description": "A list of contact part numbers to choose from by wire size."},
     {"name": "seals", "required": false, "description": "The same for seals."},
     {"name": "plug", "required": false, "description": "What closes an empty cavity."},

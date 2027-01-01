@@ -5638,6 +5638,30 @@ class PinRequest(TypedDict, total=False):
     add_number: bool
 
 
+class Pinout(TypedDict, total=False):
+    lengthMm: float | None
+    updatedAt: str | None
+    updatedBy: str | None
+    wires: list[PinoutWire]
+
+
+class PinoutRequest(TypedDict, total=False):
+    """The whole pinout. Without wires the part has none."""
+    lengthMm: float | None
+    updatedAt: str | None
+    wires: list[PinoutWire]
+
+
+class PinoutWire(TypedDict, total=False):
+    """A wire the part is bought with. Its size is ``awg`` or ``mm2``."""
+    awg: int | None
+    color: str | None
+    mm2: float | None
+    pin: str
+    stripe: str | None
+    to: str | None
+
+
 class PlacedPart(TypedDict, total=True):
     package: str
     ref: str
@@ -11300,6 +11324,14 @@ class GeneratedClient:
             query={"representation": representation, "revision": revision},
         )
 
+    def get_pinout(self, component_id: str) -> Pinout:
+        """Get the wires a connector or cable is bought with"""
+        return self._request(
+            "GET",
+            "/api/v1/catalog/components/{component_id}/pinout",
+            path_params={"component_id": component_id},
+        )
+
     def get_preset(self, name: str) -> PresetView:
         """Read one organization BOM preset"""
         return self._request(
@@ -13707,6 +13739,15 @@ class GeneratedClient:
         return self._request(
             "PUT",
             "/api/v1/catalog/components/{component_id}/part-sets",
+            path_params={"component_id": component_id},
+            body=body,
+        )
+
+    def set_pinout(self, component_id: str, *, body: dict[str, Any] | None = None) -> Pinout:
+        """Replace the wires a connector or cable is bought with"""
+        return self._request(
+            "PUT",
+            "/api/v1/catalog/components/{component_id}/pinout",
             path_params={"component_id": component_id},
             body=body,
         )

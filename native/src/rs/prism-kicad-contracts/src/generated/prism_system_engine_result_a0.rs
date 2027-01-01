@@ -1201,6 +1201,10 @@ pub struct SystemBundleRun {
 ///    "wires"
 ///  ],
 ///  "properties": {
+///    "bought": {
+///      "description": "Whether it is bought ready-made with its connectors; absent when not.",
+///      "type": "boolean"
+///    },
 ///    "cutMm": {
 ///      "description": "The length to cut, mm; null while a wire's is unknown.",
 ///      "oneOf": [
@@ -1236,6 +1240,10 @@ pub struct SystemBundleRun {
 ///      "description": "Its MPN; absent when not chosen.",
 ///      "type": "string"
 ///    },
+///    "pinout": {
+///      "description": "The wires its part is bought with; absent unless it is ready-made and the catalog has them.",
+///      "$ref": "#/$defs/SystemPinout"
+///    },
 ///    "shielded": {
 ///      "description": "Whether it has a shield; absent when not.",
 ///      "type": "boolean"
@@ -1270,6 +1278,12 @@ pub struct SystemCable {
     ///Whether it has a shield; absent when not.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub shielded: ::std::option::Option<bool>,
+    ///Whether it is bought ready-made with its connectors; absent when not.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub bought: ::std::option::Option<bool>,
+    ///The wires its part is bought with; absent unless it is ready-made and the catalog has them.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub pinout: ::std::option::Option<SystemPinout>,
     ///Its own diameter, mm; absent when it follows its part.
     #[serde(
         rename = "odMm",
@@ -3871,6 +3885,10 @@ impl ::std::default::Default for SystemHarnessDefaults {
 ///      "description": "The cavities that do not follow the choice; the keys are cavity numbers. Absent when none.",
 ///      "$ref": "#/$defs/RecordSystemHarnessCavity"
 ///    },
+///    "comesWith": {
+///      "description": "The ready-made cable it is a connector of, which brings all that is on its pins; absent when none.",
+///      "type": "string"
+///    },
 ///    "conn": {
 ///      "description": "The connector it mates; absent unless `connector`.",
 ///      "type": "string"
@@ -3930,7 +3948,7 @@ impl ::std::default::Default for SystemHarnessDefaults {
 ///      "type": "string"
 ///    },
 ///    "part": {
-///      "description": "The housing's or terminal's MPN; absent when not chosen.",
+///      "description": "The housing's, terminal's or pre-wired connector's MPN; absent when not chosen.",
 ///      "type": "string"
 ///    },
 ///    "parts": {
@@ -3943,6 +3961,10 @@ impl ::std::default::Default for SystemHarnessDefaults {
 ///    "patch": {
 ///      "description": "The patch connector it mates; absent unless `patch`.",
 ///      "type": "string"
+///    },
+///    "pinout": {
+///      "description": "The wires its part is bought with; absent unless it is pre-wired and the catalog has them.",
+///      "$ref": "#/$defs/SystemPinout"
 ///    },
 ///    "pins": {
 ///      "description": "Its cavities, in the connector's order.",
@@ -4041,7 +4063,7 @@ pub struct SystemHarnessEnd {
     ///How its wires finish when no housing mates it; absent for a housing, and unless `connector`.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub finish: ::std::option::Option<SystemHarnessFinish>,
-    ///The housing's or terminal's MPN; absent when not chosen.
+    ///The housing's, terminal's or pre-wired connector's MPN; absent when not chosen.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub part: ::std::option::Option<::std::string::String>,
     ///Contacts to choose from; each cavity takes the first that fits. Order: the author's. Absent when none.
@@ -4076,6 +4098,16 @@ pub struct SystemHarnessEnd {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub housing_in: ::std::option::Option<::std::string::String>,
+    ///The ready-made cable it is a connector of, which brings all that is on its pins; absent when none.
+    #[serde(
+        rename = "comesWith",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub comes_with: ::std::option::Option<::std::string::String>,
+    ///The wires its part is bought with; absent unless it is pre-wired and the catalog has them.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub pinout: ::std::option::Option<SystemPinout>,
     ///Where it is in 3D; null when nothing says so, and for a terminal or lead.
     pub at: ::std::option::Option<SystemSeat>,
     ///Which of the harness's parts it is in, from 1. A finished harness has one.
@@ -4240,7 +4272,8 @@ impl ::std::default::Default for SystemHarnessExtra {
 ///    "ring",
 ///    "spade",
 ///    "ferrule",
-///    "solder"
+///    "solder",
+///    "prewired"
 ///  ]
 ///}
 /// ```
@@ -4266,6 +4299,8 @@ pub enum SystemHarnessFinish {
     Ferrule,
     #[serde(rename = "solder")]
     Solder,
+    #[serde(rename = "prewired")]
+    Prewired,
 }
 impl ::std::fmt::Display for SystemHarnessFinish {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -4274,6 +4309,7 @@ impl ::std::fmt::Display for SystemHarnessFinish {
             Self::Spade => f.write_str("spade"),
             Self::Ferrule => f.write_str("ferrule"),
             Self::Solder => f.write_str("solder"),
+            Self::Prewired => f.write_str("prewired"),
         }
     }
 }
@@ -4285,6 +4321,7 @@ impl ::std::str::FromStr for SystemHarnessFinish {
             "spade" => Ok(Self::Spade),
             "ferrule" => Ok(Self::Ferrule),
             "solder" => Ok(Self::Solder),
+            "prewired" => Ok(Self::Prewired),
             _ => Err("invalid value".into()),
         }
     }
@@ -6957,6 +6994,111 @@ pub struct SystemPinRow {
     pub b: SystemPin,
     ///The system net id it joins.
     pub net: ::std::string::String,
+}
+///The wires a pre-wired connector or a ready-made cable is bought with.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "The wires a pre-wired connector or a ready-made cable is bought with.",
+///  "type": "object",
+///  "required": [
+///    "wires"
+///  ],
+///  "properties": {
+///    "lengthMm": {
+///      "description": "How long they are, mm; absent when the catalog has no length.",
+///      "type": "number"
+///    },
+///    "wires": {
+///      "description": "The wires, in the catalog's order.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemPinoutWire"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemPinout {
+    ///How long they are, mm; absent when the catalog has no length.
+    #[serde(
+        rename = "lengthMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub length_mm: ::std::option::Option<f64>,
+    ///The wires, in the catalog's order.
+    pub wires: ::std::vec::Vec<SystemPinoutWire>,
+}
+///A wire of a part that is bought with wires.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A wire of a part that is bought with wires.",
+///  "type": "object",
+///  "required": [
+///    "pin"
+///  ],
+///  "properties": {
+///    "awg": {
+///      "description": "Its gauge, AWG; absent when sized in mm², or unknown.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": -2147483648.0
+///    },
+///    "color": {
+///      "description": "Its color; absent when the catalog has none.",
+///      "type": "string"
+///    },
+///    "mm2": {
+///      "description": "Its conductor's area, mm²; absent when sized in AWG, or unknown.",
+///      "type": "number"
+///    },
+///    "pin": {
+///      "description": "The pin it is on.",
+///      "type": "string"
+///    },
+///    "stripe": {
+///      "description": "Its stripe's color; absent without one.",
+///      "type": "string"
+///    },
+///    "to": {
+///      "description": "The pin of a ready-made cable's other connector; absent for a pre-wired connector.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemPinoutWire {
+    ///The pin it is on.
+    pub pin: ::std::string::String,
+    ///The pin of a ready-made cable's other connector; absent for a pre-wired connector.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub to: ::std::option::Option<::std::string::String>,
+    ///Its color; absent when the catalog has none.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub color: ::std::option::Option<::std::string::String>,
+    ///Its stripe's color; absent without one.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub stripe: ::std::option::Option<::std::string::String>,
+    ///Its gauge, AWG; absent when sized in mm², or unknown.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub awg: ::std::option::Option<i32>,
+    ///Its conductor's area, mm²; absent when sized in AWG, or unknown.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub mm2: ::std::option::Option<f64>,
 }
 ///Where an occurrence or body sits in the system's frame: right-handed, Z out of a board's top, a board's zero halfway through it.
 ///
@@ -10269,6 +10411,10 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemViewStatus {
 ///      "description": "Its color; absent when unset.",
 ///      "type": "string"
 ///    },
+///    "comesWith": {
+///      "description": "The pre-wired connector's end or the ready-made cable it is bought with, so that nobody cuts it from a reel; absent when none.",
+///      "type": "string"
+///    },
 ///    "core": {
 ///      "description": "Its core's name, `S` for the shield; absent when it is no core.",
 ///      "type": "string"
@@ -10511,6 +10657,13 @@ pub struct SystemWire {
     pub cut_mm: ::std::option::Option<f64>,
     ///What a cut that follows the bundles is made of.
     pub lengths: SystemWireLengths,
+    ///The pre-wired connector's end or the ready-made cable it is bought with, so that nobody cuts it from a reel; absent when none.
+    #[serde(
+        rename = "comesWith",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub comes_with: ::std::option::Option<::std::string::String>,
     ///Where the length comes from; null when unknown.
     #[serde(rename = "lengthBasis")]
     pub length_basis: ::std::option::Option<SystemWireLengthBasis>,
@@ -10654,6 +10807,7 @@ pub struct SystemWireEnd {
 ///  "description": "Where a wire's length comes from.",
 ///  "type": "string",
 ///  "enum": [
+///    "bought",
 ///    "typed",
 ///    "bundles"
 ///  ]
@@ -10673,6 +10827,8 @@ pub struct SystemWireEnd {
     PartialOrd,
 )]
 pub enum SystemWireLengthBasis {
+    #[serde(rename = "bought")]
+    Bought,
     #[serde(rename = "typed")]
     Typed,
     #[serde(rename = "bundles")]
@@ -10681,6 +10837,7 @@ pub enum SystemWireLengthBasis {
 impl ::std::fmt::Display for SystemWireLengthBasis {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
+            Self::Bought => f.write_str("bought"),
             Self::Typed => f.write_str("typed"),
             Self::Bundles => f.write_str("bundles"),
         }
@@ -10690,6 +10847,7 @@ impl ::std::str::FromStr for SystemWireLengthBasis {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
+            "bought" => Ok(Self::Bought),
             "typed" => Ok(Self::Typed),
             "bundles" => Ok(Self::Bundles),
             _ => Err("invalid value".into()),

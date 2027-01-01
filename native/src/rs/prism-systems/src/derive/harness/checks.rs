@@ -5,7 +5,7 @@ use super::out::{EndOut, HarnessOut, ProposedWire, RunSource, WireOut};
 use super::parts::{combined, on_cavity};
 use super::ratings;
 use super::size::{Size, takes};
-use super::{Findings, Shared, Work, intent, is_reserved, name_pairs, point_at};
+use super::{Findings, Shared, Work, bought, intent, is_reserved, name_pairs, point_at};
 use crate::connector::{Pin, takes_cavity};
 use crate::derive::nets::Union;
 use crate::derive::patches::place_name;
@@ -40,6 +40,48 @@ pub(super) fn overlaps(cx: &Context<'_>, shared: &Shared<'_>, findings: &mut Fin
             ),
             users.into_iter().chain([occ]),
             &cavities,
+        );
+    }
+}
+
+/// Connectors that several harnesses bring a part for, where one is bought with wires in it: only
+/// one fits. Housings alone are shared, and bought once.
+pub(super) fn crowded(cx: &Context<'_>, shared: &Shared<'_>, findings: &mut Findings<'_>) {
+    type Brought<'a> = (bool, Vec<(&'a Harness, String)>);
+    let mut at: BTreeMap<(&str, &str), Brought<'_>> = BTreeMap::new();
+    for harness in &cx.document.harnesses {
+        if shared.testing.contains(harness.id.as_str()) {
+            continue;
+        }
+        for end in &harness.ends {
+            let Some(place) = end.place() else { continue };
+            let cable = harness.cable_at(&end.id);
+            let bought = end.prewired() || cable.is_some();
+            if !bought && end.finish.is_some() {
+                continue;
+            }
+            let part = cable.map_or(&end.part, |c| &c.part).clone();
+            let entry = at.entry(place).or_default();
+            entry.0 |= bought;
+            entry
+                .1
+                .push((harness, part.unwrap_or_else(|| "a connector".to_owned())));
+        }
+    }
+    let crowded = at
+        .into_iter()
+        .filter(|(_, (bought, all))| *bought && all.len() > 1);
+    for (place, (_, all)) in crowded {
+        let said: Vec<String> = all
+            .iter()
+            .map(|(h, p)| format!("{p} ({})", h.name))
+            .collect();
+        findings.add_grouped(
+            ("harness.connector-crowded", Severity::Warning),
+            &format!("{}/{}", place.0, token(place.1)),
+            format!("{} takes one of {}", place_name(cx, place), listed(&said)),
+            all.iter().map(|(h, _)| h.id.as_str()).chain([place.0]),
+            &said,
         );
     }
 }
@@ -213,6 +255,7 @@ pub(super) fn harness(
     pairs(work, wires, findings);
     shields(work, findings);
     dangling(work, findings);
+    bought::check(work, ends, wires, findings);
     if !work.harness.bundles.is_empty() {
         let lost: Vec<String> = wires
             .iter()
@@ -230,7 +273,7 @@ pub(super) fn harness(
 }
 
 /// One finding for the whole harness over a list of its items.
-fn whole(
+pub(super) fn whole(
     work: &Work<'_>,
     code: (&'static str, Severity),
     what: &str,
@@ -403,11 +446,13 @@ fn uncatalogued(work: &Work<'_>, findings: &mut Findings<'_>) {
     let lost = |mpn: &&String| work.cx.catalog.by_mpn(mpn).is_none();
     for end in &h.ends {
         let fitted = end.accessories.iter().filter_map(|a| a.part.as_ref());
-        let own = end.cavities.values().flat_map(|c| [&c.contact, &c.seal]);
-        let named = end.part.iter().chain(&end.contacts).chain(&end.seals);
         let others = end.parts.iter().filter_map(|p| p.part.as_ref());
-        let named = named.chain(&end.plug).chain(fitted).chain(others);
-        let named = named.chain(own.flatten());
+        let own = end.cavities.values().flat_map(|c| [&c.contact, &c.seal]);
+        let held = end.part.iter().chain(&end.contacts).chain(&end.seals);
+        let held = held.chain(&end.plug).chain(own.flatten());
+        // A ready-made cable takes the place of what was chosen before it.
+        let made = h.cable_at(&end.id).is_some();
+        let named = held.filter(|_| !made).chain(fitted).chain(others);
         for mpn in named.filter(lost).collect::<BTreeSet<_>>() {
             let at = format!("{}/{}", h.id, end.id);
             findings.add(
@@ -422,6 +467,7 @@ fn uncatalogued(work: &Work<'_>, findings: &mut Findings<'_>) {
     let wires = h
         .wires
         .iter()
+        .filter(|w| work.bought.from(w).is_none())
         .filter_map(|w| Some((&w.id, w.part.as_ref()?)));
     let cables = h
         .cables
@@ -477,7 +523,7 @@ fn uncatalogued(work: &Work<'_>, findings: &mut Findings<'_>) {
 fn contacts(work: &Work<'_>, ends: &[EndOut], findings: &mut Findings<'_>) {
     let h = work.harness;
     let catalog = work.cx.catalog;
-    for end in ends {
+    for end in ends.iter().filter(|e| e.comes_with.is_none()) {
         let item = &end.item;
         // By size, and apart from those the connector's contacts are not for.
         type Wrong<'a> = (Size, Vec<String>, Vec<&'a Wire>);
@@ -663,6 +709,7 @@ fn missing_parts(work: &Work<'_>, ends: &[EndOut], wires: &[WireOut], findings: 
             .collect()
     };
     let housed = |e: &&EndOut| matches!(e.item.kind, EndKind::Connector | EndKind::Patch);
+    let housed = |e: &&EndOut| housed(e) && e.comes_with.is_none();
     let bare = names(&|e| housed(e) && e.item.finish.is_none() && e.item.part.is_none());
     whole(
         work,
@@ -679,7 +726,7 @@ fn missing_parts(work: &Work<'_>, ends: &[EndOut], wires: &[WireOut], findings: 
             !p.wires.is_empty()
                 && p.contact.is_none()
                 && !chosen
-                && finish != Some(Finish::Solder)
+                && finish.is_none_or(Finish::gripped)
                 && finish.is_none() == in_housing
         })
     };
@@ -858,7 +905,7 @@ fn shields(work: &Work<'_>, findings: &mut Findings<'_>) {
     let open: Vec<String> = h
         .cables
         .iter()
-        .filter(|c| c.kind == CableKind::Cable && c.shielded && !ended(&c.id))
+        .filter(|c| c.kind == CableKind::Cable && c.shielded && !c.bought && !ended(&c.id))
         .map(|c| designator(&c.id))
         .collect();
     whole(

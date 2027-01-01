@@ -98,7 +98,9 @@ export function readSize(text: string, metric = false): { awg: number | null; mm
   return value > 0 && value <= 1000 ? { awg: null, mm2: value } : null;
 }
 
-export const FINISHES: Record<Finish, string> = { ring: "Ring terminals", spade: "Spade terminals", ferrule: "Ferrules", solder: "Soldered" };
+export const FINISHES: Record<Finish, string> = { ring: "Ring terminals", spade: "Spade terminals", ferrule: "Ferrules", solder: "Soldered", prewired: "Pre-wired" };
+/** Whether the wires take a contact or terminal. */
+export const gripped = (finish: Finish | undefined) => finish !== "solder" && finish !== "prewired";
 
 /** How the wire on a pin finishes; undefined in a housing. */
 export const finishAt = (end: HarnessEnd, number: string): Finish | undefined => end.cavities?.[number]?.finish ?? end.finish;
@@ -109,6 +111,15 @@ export function finishText(end: HarnessEnd): string | undefined {
   if (!end.finish && !own.length) return undefined;
   const but = own.length === 1 ? `pin ${pinText(own[0][0])} ${FINISHES[own[0][1].finish!].toLowerCase()}` : own.length ? `${own.length} pins differ` : undefined;
   return [end.finish ? FINISHES[end.finish] : undefined, but].filter(Boolean).join(", ");
+}
+
+/** What an end's wires are held by, and whether somebody still has to choose it. */
+export function holds(end: ViewEnd): { text: string; open: boolean } {
+  if (end.comesWith) return { text: `Comes with ${designator(end.comesWith)}`, open: false };
+  if (end.finish === "prewired") return { text: `Pre-wired, ${end.part ?? "no part"}`, open: !end.part };
+  const how = finishText(end);
+  if (end.finish) return { text: how!, open: false };
+  return { text: [end.part ?? (end.kind === "connector" || end.kind === "patch" ? "No housing" : "No part"), how].filter(Boolean).join(", "), open: !end.part };
 }
 
 /** Whether a cut that follows the bundles leaves out a length the catalog does not have. */

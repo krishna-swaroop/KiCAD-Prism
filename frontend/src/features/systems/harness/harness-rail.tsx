@@ -15,9 +15,10 @@ import { cadProblem, shapedIn } from "./cad";
 import { EndParts } from "./end-parts";
 import { ChoiceField, ColourField, Coverings, NumberField, OtherParts, PartField, SizeField, TextField, useAdded } from "./fields";
 import { BundleLengths, Estimate, HarnessPanel, holding, type Wired } from "./harness-panel";
+import { BoughtPart, UnusedWires } from "./bought-rows";
 import { PinFinish, cavityOp } from "./finish";
 import { CutLengthSection, EndLengthsSection, PinLengthsSection } from "./lengths";
-import { COVERINGS, NODE_NAMES, SIDES, common, designator, endOf, endTitle, finishAt, gripOf, items, mm, nodeOf, pinOf, pinText, pinTitle, pointKey, pointName, setItems, sizeText, unconnected, ungroupOps } from "./model";
+import { common, COVERINGS, designator, endOf, endTitle, finishAt, gripOf, gripped, items, mm, NODE_NAMES, nodeOf, pinOf, pinText, pinTitle, pointKey, pointName, setItems, SIDES, sizeText, unconnected, ungroupOps } from "./model";
 import type { Missing } from "./missing";
 import { NetList } from "./net-list";
 import { PartSetsSection } from "./part-sets-section";
@@ -148,8 +149,8 @@ function WiresPanel({ view, harness, wires, canEdit, onSelect, onApply, onTrace,
         <SizeField missing="No size" awg={field("awg").value} mm2={field("mm2").value} mixed={ownSize.mixed || (size.mixed && ownSize.value === undefined)} inherited={size.value} disabled={!canEdit} onSave={set} />
         <ColourField label="Colour" {...field("color")} disabled={!canEdit} onSave={(color) => set({ color })} />
         {has("stripe") ? <ColourField label="Stripe" {...field("stripe")} disabled={!canEdit} onSave={(stripe) => set({ stripe })} /> : null}
-        <PartField label="Part" {...field("part")} inherited={harness.defaults.part} disabled={!canEdit} onSave={(part) => set({ part })} />
-        {one ? null : <NumberField label="Length" unit="mm" value={field("lengthMm").value} mixed={field("lengthMm").mixed || (cut.mixed && field("lengthMm").value === undefined)} missing="No length" inherited={cut.value === undefined ? undefined : mm(cut.value)} disabled={!canEdit} onSave={(lengthMm) => set({ lengthMm })} />}
+        {wires.every((w) => w.comesWith) ? null : <PartField label="Part" {...field("part")} inherited={harness.defaults.part} disabled={!canEdit} onSave={(part) => set({ part })} />}
+        {one || wires.some((w) => w.lengthBasis === "bought") ? null : <NumberField label="Length" unit="mm" value={field("lengthMm").value} mixed={field("lengthMm").mixed || (cut.mixed && field("lengthMm").value === undefined)} missing="No length" inherited={cut.value === undefined ? undefined : mm(cut.value)} disabled={!canEdit} onSave={(lengthMm) => set({ lengthMm })} />}
         {has("odMm") ? <NumberField label="Diameter" unit="mm" {...field("odMm")} inherited={one?.diameterMm ? mm(one.diameterMm) : undefined} disabled={!canEdit} onSave={(odMm) => set({ odMm })} /> : null}
         {has("markers") ? (
           <TextField label="Markers" value={field("markers").value?.join(", ")} mixed={field("markers").mixed} disabled={!canEdit}
@@ -218,8 +219,8 @@ function PinPanel({ document, pins, missing, harness, end, number, canEdit, onSe
         <Row label={unit ? "Name" : "Net"}><span className="pl-2.5"><NetName>{unit || !unconnected(point.net) ? pinTitle(point) : ""}</NetName></span></Row>
         {point.reserved ? <Fact label="Reserved"><Badge variant="warning">Do not connect</Badge></Fact> : null}
         <PinFinish label="Finish" harness={harness} end={end} number={number} canEdit={canEdit} onApply={onApply} />
-        {finish !== "solder" && (point.contact !== null || end.cavities?.[number]?.contact || wires.length) ? <Cavity harness={harness} end={end} number={number} what="contact" inherited={point.contact} canEdit={canEdit} onApply={onApply} /> : null}
-        {!finish && (end.seals?.length || end.cavities?.[number]?.seal) ? <Cavity harness={harness} end={end} number={number} what="seal" inherited={point.seal} canEdit={canEdit} onApply={onApply} /> : null}
+        {gripped(finish) && !end.comesWith && (point.contact !== null || end.cavities?.[number]?.contact || wires.length) ? <Cavity harness={harness} end={end} number={number} what="contact" inherited={point.contact} canEdit={canEdit} onApply={onApply} /> : null}
+        {!finish && !end.comesWith && (end.seals?.length || end.cavities?.[number]?.seal) ? <Cavity harness={harness} end={end} number={number} what="seal" inherited={point.seal} canEdit={canEdit} onApply={onApply} /> : null}
         {point.unchecked?.length ? <Fact label="Not checked"><span className="text-warning-text">{`${point.unchecked.map((what) => (what === "contact" ? "Contact" : "Seal")).join(", ")} for this wire`}</span></Fact> : null}
       </Section>
       {first ? (
@@ -310,6 +311,7 @@ function EndPanel(props: RailProps & { end: ViewEnd }) {
       <OtherParts values={end.parts ?? []} disabled={!canEdit} onSave={(parts) => onApply([setItems(harness, "ends", [end.id], { parts })])} />
       <EndLengthsSection harness={harness} end={end} canEdit={canEdit} onApply={onApply} />
       <EndWires document={document} pins={props.pins} harness={harness.id} end={end.id} wires={harness.wires} missing={props.missing} canEdit={canEdit} onPick={onSelect} onMissing={(m) => props.onPin(m.a.at === end.id ? m.a : m.b)} onApply={onApply} />
+      <UnusedWires harness={harness} end={end} />
     </>
   );
 }
@@ -423,7 +425,13 @@ function CablePanel({ view, harness, cable, canEdit, onSelect, onApply, onDelete
       <Issues findings={view.findings} about={(item) => item === `${harness.id}/${cable.id}`} />
       {isCable ? (
         <Section title="Cable" action={canEdit ? <AddMenu label="Add to the cable" choices={[...(cable.odMm === undefined && !added("odMm") ? [{ key: "odMm", name: "Diameter" }] : []), ...(cable.label === undefined && !added("label") ? [{ key: "label", name: "Label" }] : [])]} onAdd={add} /> : null}>
-          <PartField label="Part" missing="No part" value={cable.part} disabled={!canEdit} onSave={(part) => set({ part })} />
+          <ChoiceField label="Made" value={cable.bought ? "bought" : "cut"} choices={{ cut: "Cut from a reel", bought: "Bought finished" }} disabled={!canEdit} onSave={(made) => set({ bought: made === "bought" || null, part: null })} />
+          {cable.bought ? (
+            <>
+              <BoughtPart harness={harness} item={{ cable }} pinout={cable.pinout} canEdit={canEdit} onApply={onApply} />
+              {first ? ([["From", first.a], ["To", first.b]] as const).map(([label, { at }]) => { const end = endOf(harness, at); return <Fact key={label} label={label}><span className="font-mono">{designator(at)}</span>{end ? ` ${endTitle(end)}` : null}</Fact>; }) : null}
+            </>
+          ) : <PartField label="Part" missing="No part" value={cable.part} disabled={!canEdit} onSave={(part) => set({ part })} />}
           <Row label="Shield">
             <Switch aria-label="Shield" checked={!!cable.shielded} disabled={!canEdit || (!cable.shielded && !lands)}
               onCheckedChange={(on) => {
