@@ -107,8 +107,9 @@ export function patchComponent(componentId: string, patch: unknown, revisionId: 
   );
 }
 
-export function listCategories() {
-  return fetchJson<Categories>(`${CATALOG}/categories`);
+/** The categories with released parts; `hideHarnessParts` as in the component list. */
+export function listCategories(hideHarnessParts = false) {
+  return fetchJson<Categories>(`${CATALOG}/categories${hideHarnessParts ? "?hide_harness_parts=true" : ""}`);
 }
 
 export function getComponentRevision(componentId: string, revisionId: string, signal?: AbortSignal) {

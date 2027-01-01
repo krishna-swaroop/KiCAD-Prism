@@ -22,6 +22,7 @@ import { MetadataFieldControl } from "./library-component-metadata-fields";
 import {
   activeMetadataFields,
   deviceFields,
+  fieldOf,
   buildMetadataPatch,
   isMetadataFormComplete,
   metadataFormErrors,
@@ -63,7 +64,7 @@ export function MetadataEditDialog({
   onClose: () => void;
   onSuccess: () => void;
 }) {
-  const [fields, setFields] = useState<FormField[] | null>(null);
+  const [loaded, setFields] = useState<FormField[] | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [name, setName] = useState(session.component.name ?? "");
   const [nameTouched, setNameTouched] = useState(false);
@@ -104,6 +105,7 @@ export function MetadataEditDialog({
   }, [session.component]);
 
   const isDevice = session.component.kind === "device";
+  const fields = loaded?.map((field) => fieldOf(field, values.harness_role)) ?? null;
   const errors = fields
     ? metadataFormErrors(fields, values, session.identityKind, changeSummary, unknownExtrasJson)
     : null;

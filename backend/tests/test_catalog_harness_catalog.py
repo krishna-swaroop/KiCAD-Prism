@@ -147,6 +147,14 @@ class HarnessCatalogStoreTest(unittest.TestCase):
         with self.service.connection() as conn, self.assertRaisesRegex(Exception, "complete default representation"):
             conn.execute("UPDATE component_revisions SET release_status = 'released' WHERE component_id = %s", (part,))
 
+    def test_the_release_queue_counts_no_harness_part_as_blocked(self) -> None:
+        before = self.service.release_queue_summary()
+        for component_id in (self._part("PIN", role="contact"), self._part("RESISTOR")):
+            for stage in ("in_progress", "qa_review"):
+                self.service.set_release_status(component_id, stage, actor=AUTHOR)
+        after = self.service.release_queue_summary()
+        self.assertEqual((after["qa_review"] - before["qa_review"], after["blocked"] - before["blocked"]), (2, 1))
+
     def test_a_role_with_spaces_is_the_role(self) -> None:
         part = self._part("PAD", role=" contact ")
         self.assertEqual(self.service.get_component(part)["extra_fields"]["harness_role"], "contact")

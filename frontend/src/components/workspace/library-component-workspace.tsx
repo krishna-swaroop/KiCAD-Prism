@@ -187,6 +187,8 @@ const VALIDATION_LABELS: Record<CatalogValidationStatus, string> = {
  * It checks the fields the header commits to, not the whole shape, because
  * those are what the crash was about.
  */
+const isConnector = (category: string) => /connector|header|socket|plug|receptacle/i.test(category);
+
 function OverviewPanel({ component, canMutate, onEdit }: { component: CatalogComponent; canMutate: boolean; onEdit: () => void }) {
   const requiredAttached = component.assets.filter((asset) => asset.required).length;
 
@@ -274,8 +276,8 @@ function OverviewPanel({ component, canMutate, onEdit }: { component: CatalogCom
         </PanelCard>
       ) : null}
 
-      <MatesWithPanel componentId={component.id} canMutate={canMutate} />
-      <PartSetsPanel componentId={component.id} canMutate={canMutate} offered={/connector|header|socket|plug|receptacle/i.test(component.category)} />
+      <MatesWithPanel componentId={component.id} canMutate={canMutate} offered={!component.category || isConnector(component.category)} />
+      <PartSetsPanel componentId={component.id} canMutate={canMutate} offered={isConnector(component.category)} />
       {component.harness_type ? <PinoutPanel componentId={component.id} canMutate={canMutate} /> : null}
       <ModelsPanel componentId={component.id} canMutate={canMutate} />
     </div>
@@ -306,7 +308,7 @@ export function LibraryComponentWorkspace({
   componentId: string;
   user: User | null;
   projects: Project[];
-  onBack: () => void;
+  onBack: (view: string) => void;
 // react-doctor-disable-next-line prefer-useReducer - the states belong to separate concerns: tabs, evidence, queue
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -314,13 +316,17 @@ export function LibraryComponentWorkspace({
   const requestedRevisionId = searchParams.get("revision") || "";
   const compareRevisionId = searchParams.get("compare") || "";
   const returnView = searchParams.get("libraryView") || "catalog";
-  const returnLabel = returnView === "devices" ? "Devices" : returnView === "harness-parts" ? "Harness parts" : returnView === "releases" ? "Release Queue" : returnView === "imports" ? "Import Center" : "Components";
   const [currentComponent, setCurrentComponent] = useState<CatalogComponent | null>(null);
   const [activeComponent, setActiveComponent] = useState<CatalogComponent | null>(null);
   const isDevice = currentComponent?.kind === "device";
   const drawn = Boolean(currentComponent?.assets.some((asset) => asset.asset_type === "symbol" || asset.asset_type === "footprint"));
   // One with a symbol or footprint is a component too, and is shown as where it was opened from has it.
   const isHarnessPart = Boolean(systemsAvailable() && currentComponent?.harness_type && (!drawn || returnView === "harness-parts"));
+  // Search opens every part under Components, where one that is only for harnesses is not listed.
+  const backTo = isHarnessPart && returnView === "catalog" ? "harness-parts" : returnView;
+  const returnLabel = backTo === "devices" ? "Devices" : backTo === "harness-parts" ? "Harness parts" : backTo === "releases" ? "Release Queue" : backTo === "imports" ? "Import Center" : "Components";
+  // A revision from before its type was set is shown as what it is now.
+  const harnessType = activeComponent?.harness_type ?? currentComponent?.harness_type ?? "";
   const tabs = COMPONENT_TABS.filter((tab) => (isDevice ? DEVICE_TABS.has(tab.id) : tab.id !== "connectors" && (tab.id !== "assets" || !isHarnessPart || drawn) && (tab.id !== "sourcing" || canOpenSupply(user?.role))));
   const activeTab: ComponentTab = requestedTab && tabs.some((tab) => tab.id === requestedTab) ? requestedTab : "overview";
   // Kept here so that it survives a look at another tab.
@@ -593,7 +599,7 @@ export function LibraryComponentWorkspace({
         self_approval_override_reason: overrideReason.trim(),
         expected_manifest_hash: currentComponent.manifest_hash,
       }, currentComponent.revision_id);
-      toast.success(`Component moved to ${WORKFLOW_LABELS[transitionTarget]}.`);
+      toast.success(`${isHarnessPart ? "Part" : "Component"} moved to ${WORKFLOW_LABELS[transitionTarget]}.`);
       setTransitionTarget(null);
       setReviewNote("");
       setOverrideReason("");
@@ -688,14 +694,14 @@ export function LibraryComponentWorkspace({
     <div className="flex h-full min-h-0 flex-col bg-background">
       <header className="shrink-0 border-b bg-card">
         <div className="flex min-h-11 flex-wrap items-center gap-2 px-2 py-1.5">
-          <Button size="sm" variant="ghost" className="h-7 px-2" title={returnLabel} onClick={onBack}><ArrowLeft className="h-3.5 w-3.5" />{returnLabel}</Button>
+          <Button size="sm" variant="ghost" className="h-7 px-2" title={returnLabel} onClick={() => onBack(backTo)}><ArrowLeft className="h-3.5 w-3.5" />{returnLabel}</Button>
           <Separator orientation="vertical" className="h-5" />
           <h2 className="min-w-0 truncate text-sm font-semibold" title={activeComponent.description || undefined}>{activeComponent.name}</h2>
-          <span className="min-w-0 truncate text-xs text-muted-foreground" title={activeComponent.manufacturer || undefined}>{activeComponent.mpn}</span>
+          <span className="min-w-0 truncate text-xs text-muted-foreground" title={activeComponent.manufacturer || undefined}>{activeComponent.mpn === activeComponent.name ? activeComponent.manufacturer : activeComponent.mpn}</span>
           <Badge variant={historical ? "warning" : "default"} title={historical ? "Historical revision" : "Current revision"}>v{activeComponent.revision}</Badge>
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
             <Badge variant={WORKFLOW_BADGE_VARIANT[workflowStage(activeComponent)]} title={WORKFLOW_BADGE_TITLE[workflowStage(activeComponent)]}>{WORKFLOW_LABELS[workflowStage(activeComponent)]}</Badge>
-            {isHarnessPart ? <Badge variant="outline">{harnessTypeLabel(activeComponent.harness_type ?? "")}</Badge> : null}
+            {isHarnessPart ? <Badge variant="outline">{harnessTypeLabel(harnessType)}</Badge> : null}
             {isDevice || (isHarnessPart && !drawn) ? null : <><Badge variant={VALIDATION_BADGE_VARIANT[activeComponent.validation.status]} title={`${activeComponent.validation.error_count} errors · ${activeComponent.validation.warning_count} warnings`}>{VALIDATION_LABELS[activeComponent.validation.status]}</Badge>
             <Badge variant={activeComponent.place_enabled ? "success" : AVAILABILITY_BADGE_VARIANT[activeComponent.availability_state]} title={AVAILABILITY_BADGE_TITLE[activeComponent.availability_state]}>{activeComponent.place_enabled ? "Placeable" : AVAILABILITY_LABELS[activeComponent.availability_state]}</Badge></>}
             {!historical && !canMutate ? (
@@ -749,7 +755,7 @@ export function LibraryComponentWorkspace({
           {activeTab === "overview" ? isDevice
             ? <DeviceOverview component={activeComponent} canMutate={canMutate} onEdit={openMetadataEditor} onConnectors={() => updateParams({ componentTab: "connectors" })} />
             : isHarnessPart
-              ? <HarnessPartOverview component={activeComponent} canMutate={canMutate} onSaved={refreshAfterMutation} onAttachModel={() => openAttachDialog("3dmodel")} onOpenPart={(id) => updateParams({ component: id, libraryView: "harness-parts", componentTab: "overview", revision: null, compare: null })} />
+              ? <HarnessPartOverview component={activeComponent} type={harnessType} historical={historical} canMutate={canMutate} onSaved={refreshAfterMutation} onAttachModel={() => openAttachDialog("3dmodel")} onOpenPart={(id) => updateParams({ component: id, libraryView: "harness-parts", componentTab: "overview", revision: null, compare: null })} />
             : <OverviewPanel component={activeComponent} canMutate={canMutate} onEdit={openMetadataEditor} /> : null}
           {activeTab === "assets" ? (
             <AssetsPanel

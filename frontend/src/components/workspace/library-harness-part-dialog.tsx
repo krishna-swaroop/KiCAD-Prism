@@ -14,9 +14,9 @@ import type { CatalogComponent } from "@/types/catalog";
 
 import { createComponent, listMetadataFields, patchComponent } from "./catalog-client";
 import { activeMetadataFields } from "./library-component-metadata-form";
-import { factsOf, HARNESS_TYPES, readRow, rowsOf, rowText, type HarnessType } from "./library-harness-part-facts";
+import { factsOf, HARNESS_TYPES, readRow, rowsOf, editText, type HarnessType } from "./library-harness-part-facts";
 
-const EXAMPLES: Record<string, string> = { "Wire size": "28–22 AWG", "Insulation diameter": "0.8–1.4", "Fits diameter": "3–6", Temperature: "−40 to 105" };
+const EXAMPLES: Record<string, string> = { "Wire size": "28–22 AWG", "Insulation diameter": "0.8–1.4", "Fits diameter": "3–6", Temperature: "−40 to 105", "Shrink ratio": "3" };
 
 /**
  * A new harness part, or a new revision of `part`. Its type decides which fields there are; what is in
@@ -35,7 +35,7 @@ export function HarnessPartDialog({ part, wired = false, onOpenChange, onSaved }
   // What was typed in a row, by its label; a row that is not here shows what is stored.
   const [typed, setTyped] = useState<Readonly<Record<string, string>>>({});
   const [custom, setCustom] = useState<Readonly<Record<string, string>>>({});
-  const [summary, setSummary] = useState("Edit harness part");
+  const [summary, setSummary] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // A field an admin made required is asked for here too, or the server refuses the part.
   const fields = useServerState(["catalog", "metadata-fields"], () => listMetadataFields());
@@ -45,11 +45,16 @@ export function HarnessPartDialog({ part, wired = false, onOpenChange, onSaved }
   const rows = rowsOf(type);
   const shown = (label: string) => typed[label];
   const read = rows.map((row) => ({ row, fields: shown(row.label) === undefined ? {} : readRow(shown(row.label), row) }));
-  const ready = Boolean(identity.manufacturer.trim() && identity.mpn.trim() && identity.description.trim() && (!part || summary.trim()))
+  // The summary says what was changed until someone writes their own.
+  const changed = [...(part && type !== part.harness_type ? ["Type"] : []), ...rows.flatMap((row) => (typed[row.label] === undefined || typed[row.label] === editText(stored, row) ? [] : [row.label]))];
+  const said = summary ?? (changed.length ? `Change ${changed.join(", ").toLowerCase()}` : "Edit harness part");
+  const ready = Boolean(identity.manufacturer.trim() && identity.mpn.trim() && identity.description.trim() && (!part || said.trim()))
     && read.every((r) => r.fields) && asked.every((f) => customValue(f.storage_key).trim());
 
   const save = async () => {
     setBusy(true);
+    // Value is the part number on a part made here, and follows it.
+    const follows = part && (!part.value || part.value === part.mpn);
     const own = Object.fromEntries(Object.entries(identity).map(([key, value]) => [key, value.trim()]));
     const extra: Record<string, string> = {
       ...Object.fromEntries(Object.entries(part?.extra_fields ?? {}).map(([key, value]) => [key, String(value ?? "")])),
@@ -59,7 +64,7 @@ export function HarnessPartDialog({ part, wired = false, onOpenChange, onSaved }
     };
     try {
       onSaved(await (part
-        ? patchComponent(part.id, { ...own, extra_fields: extra, change_summary: summary.trim() }, part.revision_id)
+        ? patchComponent(part.id, { ...own, ...(follows ? { value: own.mpn } : {}), extra_fields: extra, change_summary: said.trim() }, part.revision_id)
         : createComponent({
           value: own.mpn, manufacturer: own.manufacturer, manufacturer_part_number: own.mpn, description: own.description, datasheet: own.datasheet_url,
           extra_fields: Object.fromEntries(Object.entries(extra).filter(([, value]) => value)), change_summary: "Create harness part",
@@ -98,7 +103,7 @@ export function HarnessPartDialog({ part, wired = false, onOpenChange, onSaved }
           </div>
           {read.map(({ row, fields: found }) => {
             const id = `harness-part-${row.label.toLowerCase().replaceAll(" ", "-")}`;
-            const value = shown(row.label) ?? rowText(stored, row);
+            const value = shown(row.label) ?? editText(stored, row);
             const change = (next: string) => setTyped({ ...typed, [row.label]: next });
             return (
               <div key={row.label} className="space-y-2">
@@ -122,11 +127,11 @@ export function HarnessPartDialog({ part, wired = false, onOpenChange, onSaved }
           {part ? (
             <div className="space-y-2 sm:col-span-2">
               <Label htmlFor="harness-part-summary">Change summary *</Label>
-              <Input id="harness-part-summary" value={summary} onChange={(event) => setSummary(event.target.value)} />
+              <Input id="harness-part-summary" value={said} onChange={(event) => setSummary(event.target.value)} />
             </div>
           ) : null}
         </form>
-        <DialogFooter>
+        <DialogFooter className="sticky -bottom-6 -mx-6 -mb-6 border-t bg-background px-6 py-3">
           <Button variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button type="submit" form="harness-part" disabled={!ready || busy}>{busy ? <Loader2 className="animate-spin" /> : part ? <Pencil /> : <Plus />} {part ? "Save new revision" : "Create"}</Button>
         </DialogFooter>

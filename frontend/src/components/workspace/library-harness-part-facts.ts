@@ -107,6 +107,15 @@ const ROWS: Record<HarnessType, readonly FactRow[]> = {
 };
 export const rowsOf = (type: string): readonly FactRow[] => ROWS[type as HarnessType] ?? [];
 
+/** The label of a stored field, for a list of changes; undefined for any other field. */
+const FIELD_LABELS: Readonly<Record<string, string>> = {
+  harness_role: "Type", harness_gauge_min_awg: "Thinnest wire (AWG)", harness_gauge_max_awg: "Thickest wire (AWG)", harness_area_min_mm2: "Thinnest wire (mm²)",
+  harness_area_max_mm2: "Thickest wire (mm²)", harness_diameter_min_mm: "Smallest diameter (mm)", harness_diameter_max_mm: "Largest diameter (mm)",
+  harness_temperature_min_c: "Lowest temperature (°C)", harness_temperature_max_c: "Highest temperature (°C)",
+  ...Object.fromEntries(Object.values(ROWS).flat().flatMap((r) => (r.facts.length === 1 ? [[KEYS[r.facts[0]], r.unit ? `${r.label} (${r.unit})` : r.label]] : []))),
+};
+export const harnessFieldLabel = (field: string): string | undefined => FIELD_LABELS[field.replace(/^field:/, "")];
+
 /** What a row says, as it is shown and typed; empty without a value. */
 export function rowText(facts: Facts, { kind, facts: names, unit }: FactRow): string {
   const [first, second] = names.map((name) => text(facts, name));
@@ -120,6 +129,8 @@ export function rowText(facts: Facts, { kind, facts: names, unit }: FactRow): st
 
 const NUMBER = String.raw`[-−]?\d+(?:\.\d+)?`;
 const plain = (number: string) => number.replace("−", "-");
+/** A decimal comma is a point. A comma between two sizes has a space or a unit before it. */
+const pointed = (typed: string) => typed.replace(/(\d),(\d{1,2})(?!\d)/g, "$1.$2");
 
 /** Two ends typed as `a–b`, `a to b`, `≤ b`, `≥ a` or one value; null for anything else. */
 function readSpan(typed: string, unit: string): [string, string] | null {
@@ -154,10 +165,16 @@ function readSizes(typed: string): Partial<Record<Fact, string>> | null {
   return found;
 }
 
+/** What a row's field holds: its label names the unit already. */
+export function editText(facts: Facts, r: FactRow): string {
+  const value = rowText(facts, r);
+  return r.kind !== "size" && r.unit && value.endsWith(` ${r.unit}`) ? value.slice(0, -r.unit.length - 1) : value;
+}
+
 /** The metadata fields a typed row fills; null when it cannot be read. Blank clears them. */
 export function readRow(typed: string, { kind, facts, unit }: FactRow): Record<string, string> | null {
   const fields = (values: readonly string[]) => Object.fromEntries(facts.map((fact, i) => [KEYS[fact], values[i] ?? ""]));
-  const value = typed.trim();
+  const value = kind === "text" ? typed.trim() : pointed(typed.trim());
   if (!value) return fields([]);
   if (kind === "size") {
     const sizes = readSizes(value);
@@ -207,7 +224,7 @@ export function listCells(part: HarnessPart): { family: Cell; wire: Cell; detail
     if (hasWires(type)) return cell(part.wires ? [part.wires === 1 ? "1 wire" : `${part.wires} wires`, part.lengthMm ? `${part.lengthMm} mm` : ""].filter(Boolean).join(", ") : "", "No pinout");
     switch (type) {
       case "housing": return cell(say(CAVITIES) && (say(CAVITIES) === "1" ? "1 cavity" : `${say(CAVITIES)} cavities`), "No cavities");
-      case "contact": case "terminal": case "splice": return cell(say(STRIP) && `Strip ${say(STRIP)}`, "No strip length");
+      case "contact": case "terminal": case "splice": return say(STRIP) && !say(INSERTION) ? { missing: "No insertion depth" } : cell(say(STRIP) && `Strip ${say(STRIP)}`, "No strip length");
       case "wire": return cell(say(OUTER) && `⌀ ${say(OUTER)}`, "No diameter");
       case "cable": return cell(text(facts, "conductors") && `${text(facts, "conductors")} cores`, "No conductors");
       case "backshell": return cell(text(facts, "entryMm") && `Entry ${text(facts, "entryMm")} mm`, "No entry length");

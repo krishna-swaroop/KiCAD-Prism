@@ -86,7 +86,7 @@ export function LibraryManagerWorkspace({ user, projects }: { user: User | null;
     });
   };
 
-  const closeComponent = () => {
+  const closeComponent = (to: string) => {
     setSearchParams((current) => {
       const updated = new URLSearchParams(current);
       updated.delete("component");
@@ -94,7 +94,7 @@ export function LibraryManagerWorkspace({ user, projects }: { user: User | null;
       updated.delete("revision");
       updated.delete("compare");
       updated.set("section", "library-manager");
-      if (!updated.get("libraryView")) updated.set("libraryView", "catalog");
+      updated.set("libraryView", to);
       return updated;
     });
   };

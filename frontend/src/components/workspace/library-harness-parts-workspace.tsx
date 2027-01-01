@@ -23,7 +23,7 @@ import { LibraryPager } from "./library-pager";
 
 const PAGE_SIZE = 50;
 const STAGES: Record<WorkflowStage, string> = { open: "Open", in_progress: "In progress", qa_review: "QA review", done: "Approved", released: "Released", archived: "Archived" };
-const GRID = "minmax(200px,2.2fr) minmax(130px,1.1fr) minmax(110px,1fr) minmax(120px,1fr) minmax(130px,1.1fr) 110px minmax(150px,1.2fr)";
+const GRID = "minmax(200px,2fr) minmax(130px,1fr) minmax(100px,0.8fr) minmax(190px,1.5fr) minmax(130px,1fr) 100px minmax(150px,1fr)";
 const SIZES = {
   AWG: [32, 30, 28, 26, 24, 22, 20, 18, 16, 14, 12, 10, 8, 6, 4, 2].map((awg) => `${awg} AWG`),
   "mm²": [0.05, 0.08, 0.14, 0.25, 0.35, 0.5, 0.75, 1, 1.5, 2.5, 4, 6, 10, 16, 25, 35].map((mm2) => `${mm2} mm²`),
@@ -102,6 +102,7 @@ export function LibraryHarnessPartsWorkspace({ user, onOpenPart }: { user: User 
           <SelectTrigger size="sm" aria-label="Filter by workflow"><SelectValue /></SelectTrigger>
           <SelectContent><SelectItem value="all">Any workflow</SelectItem>{Object.entries(STAGES).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
         </Select>
+        {filters.length ? <Button size="icon-sm" variant="ghost" aria-label="Clear filters" title="Clear filters" onClick={clear}><FilterX className="h-3.5 w-3.5" /></Button> : null}
         <div className="ml-auto flex items-center gap-1.5">
           <Button size="icon-sm" variant="outline" aria-label="Refresh harness parts" title="Refresh" disabled={busy} onClick={() => void read.refresh()}><RefreshCw className={cn("h-3.5 w-3.5", busy && "animate-spin")} /></Button>
           <PermissionHint blocked={!canCreate} action="create harness parts" allowedRoles={["designer", "admin"]}>
@@ -127,7 +128,7 @@ export function LibraryHarnessPartsWorkspace({ user, onOpenPart }: { user: User 
         ) : (
           <div className={cn("flex min-h-0 flex-1 flex-col border transition-opacity", busy && "opacity-60")} aria-busy={busy}>
             <div className="themed-scrollbar min-h-0 flex-1 overflow-auto">
-              <div className="min-w-[1020px]">
+              <div className="min-w-[1100px]">
                 <div className="sticky top-0 z-10 grid gap-3 border-b bg-muted px-3 py-2 text-xs font-medium text-muted-foreground" style={{ gridTemplateColumns: GRID }}>
                   <span>Part</span><span>Type</span><span>Contact family</span><span>Wire</span><span>Details</span><span>Workflow</span><span>Updated</span>
                 </div>

@@ -18,8 +18,13 @@ export function deviceFields(fields: CatalogMetadataField[]): FormField[] {
     .map((field) => (field.key === "datasheet_url" ? { ...field, label: "ICD link", required: false, optional: true } : field));
 }
 
+/** The field as a part has it: one for harnesses needs no datasheet, as in the catalog's `normalize_metadata`. */
+export function fieldOf<F extends FormField>(field: F, harnessRole: unknown): F {
+  return field.key === "datasheet_url" && String(harnessRole ?? "").trim() ? { ...field, optional: true } : field;
+}
+
 export function mustFill(field: FormField, identityKind: CatalogComponent["identity_kind"]): boolean {
-  return !field.optional && isFieldRequired(field, identityKind);
+  return isFieldRequired(field, identityKind);
 }
 
 export function componentFieldValue(component: CatalogComponent, field: CatalogMetadataField): string {

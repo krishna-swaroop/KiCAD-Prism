@@ -56,7 +56,7 @@ import {
   shortHash,
 } from "./library-component-chrome";
 import { connectorsOf } from "./library-device-record";
-import { factsOf, harnessTypeLabel, hasWires, rowsOf, rowText } from "./library-harness-part-facts";
+import { factsOf, harnessFieldLabel, harnessTypeLabel, hasWires, rowsOf, rowText } from "./library-harness-part-facts";
 import type { EvidenceLoadState } from "./library-component-evidence";
 import { LibraryPreviewViewport } from "./library-preview-viewport";
 
@@ -76,6 +76,8 @@ const VALIDATION_LABELS: Record<CatalogValidationStatus, string> = {
   skipped: "KLC skipped",
   not_run: "KLC not run",
 };
+
+const changeText = (field: string, value: string) => (field === "field:harness_role" && value ? harnessTypeLabel(value) : value || "—");
 
 const FIELD_LABELS: Record<string, string> = {
   name: "Name",
@@ -281,9 +283,9 @@ function RevisionDiffView({ diff }: { diff: CatalogRevisionDiff }) {
               </div>
               {metadata.map((change) => (
                 <div key={change.field} className="grid grid-cols-3 gap-3 border-b py-2 text-xs last:border-b-0">
-                  <div className="flex min-w-0 items-start gap-2"><Badge variant={change.status === "unchanged" ? "outline" : "secondary"}>{change.status}</Badge><span>{FIELD_LABELS[change.field] || humanize(change.field)}</span></div>
-                  <span className="break-words text-muted-foreground">{change.before || "—"}</span>
-                  <span className="break-words font-medium">{change.after || "—"}</span>
+                  <div className="flex min-w-0 items-start gap-2"><Badge variant={change.status === "unchanged" ? "outline" : "secondary"}>{change.status}</Badge><span>{FIELD_LABELS[change.field] || harnessFieldLabel(change.field) || humanize(change.field)}</span></div>
+                  <span className="break-words text-muted-foreground">{changeText(change.field, change.before)}</span>
+                  <span className="break-words font-medium">{changeText(change.field, change.after)}</span>
                 </div>
               ))}
             </div>
@@ -604,11 +606,12 @@ export function ReleaseReviewPanel({
 }) {
   const connectors = component.kind === "device" ? connectorsOf(component) : [];
   const bare = connectors.filter((c) => !c.pins.length).map((c) => c.name);
-  const drawn = component.assets.some((asset) => asset.asset_type === "symbol" || asset.asset_type === "footprint");
   const facts = factsOf(component.extra_fields);
   const bought = hasWires(component.harness_type ?? "");
   const pinout = useServerState(bought ? ["catalog", "component", component.id, "pinout"] : null, (signal) => readPinout(component.id, signal));
   const lacking = [
+    // A pinout says the type too, and releases nothing.
+    ...(component.harness_type && !String(component.extra_fields.harness_role ?? "").trim() ? ["Type"] : []),
     ...(bought && pinout.data && !pinout.data.wires.length ? ["Pinout"] : []),
     ...rowsOf(component.harness_type ?? "").filter((row) => row.needed && !rowText(facts, row)).map((row) => row.label),
   ];
@@ -618,8 +621,9 @@ export function ReleaseReviewPanel({
     { label: "Mating parts", detail: connectors.filter((c) => !c.matingParts.length).map((c) => c.name).join(", ") || "All set", passed: connectors.every((c) => c.matingParts.length > 0) },
     { label: "Positions", detail: connectors.filter((c) => !c.at).map((c) => c.name).join(", ") || "All placed", passed: connectors.every((c) => c.at !== null) },
     { label: "Revision manifest", detail: component.manifest_hash ? `SHA-256 ${shortHash(component.manifest_hash)}` : "Manifest has not been finalized", passed: Boolean(component.manifest_hash) },
-  ] : component.harness_type && !drawn ? [
+  ] : component.harness_type && component.availability_state !== "place_ready" ? [
     { label: harnessTypeLabel(component.harness_type), detail: lacking.length ? `Not set: ${lacking.join(", ")}` : "All set", passed: !lacking.length },
+    ...(component.validation.assets?.length ? [{ label: "KLC validation", detail: `${VALIDATION_LABELS[component.validation.status]} · ${component.validation.error_count} errors`, passed: component.validation.status !== "failed" && component.validation.error_count === 0 }] : []),
     { label: "Revision manifest", detail: component.manifest_hash ? `SHA-256 ${shortHash(component.manifest_hash)}` : "Manifest has not been finalized", passed: Boolean(component.manifest_hash) },
   ] : [
     { label: "Required CAD assets", detail: component.missing_assets.length ? `Missing ${component.missing_assets.join(", ")}` : "Symbol and footprint are attached", passed: component.missing_assets.length === 0 },

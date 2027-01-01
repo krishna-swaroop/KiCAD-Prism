@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { invalidateServerState, useServerState } from "@/lib/server-state";
+import { PanelCard } from "./library-component-chrome";
 import { addMate, listComponents, listMates, removeMate } from "./catalog-client";
 
 /** A part this part mates with (CONTRACTS_P2 §18). */
@@ -42,7 +43,12 @@ export function useComponentMates(componentId: string): { items: MatingPart[] | 
  * pairs with. System Builder suggests these for harness ends and warns on a
  * board-to-board pair the catalog does not list; nothing is assigned from here.
  */
-export function MatesWithPanel({ componentId, canMutate }: { componentId: string; canMutate: boolean }) {
+export function MatesWithPanel({ componentId, canMutate, offered = true }: {
+  componentId: string;
+  canMutate: boolean;
+  /** Whether it is shown while the part mates nothing yet. */
+  offered?: boolean;
+}) {
   const { items: serverItems } = useComponentMates(componentId);
   const [optimistic, setOptimistic] = useState<{ id: string; items: MatingPart[] } | null>(null);
   const mutationVersionRef = useRef(0);
@@ -92,17 +98,16 @@ export function MatesWithPanel({ componentId, canMutate }: { componentId: string
   const known = new Set((items ?? []).map((item) => item.componentId));
   const shown = query.trim().length < 2 ? [] : results.filter((result) => !known.has(result.componentId));
 
+  if (!offered && !items?.length) return null;
   return (
-    <section className="space-y-3 border p-4" aria-label="Mates with">
-      <div>
-        <h3 className="text-sm font-semibold" title="Parts this connector plugs into">Mates with</h3>
-      </div>
-      {items === null ? <p className="text-sm text-muted-foreground">Loading…</p> : items.length === 0 ? (
-        <p className="text-sm text-muted-foreground">None</p>
+    <PanelCard title="Mates with">
+      <div className="space-y-3">
+      {items === null ? <p className="text-xs text-muted-foreground">Loading…</p> : items.length === 0 ? (
+        <p className="text-xs text-muted-foreground">None</p>
       ) : (
-        <ul className="divide-y border">
+        <ul className="divide-y">
           {items.map((item) => (
-            <li key={item.componentId} className="flex items-center gap-3 px-3 py-2 text-sm">
+            <li key={item.componentId} className="flex items-center gap-3 py-1.5 text-xs">
               <span className="min-w-0 flex-1 truncate"><span className="font-medium">{item.mpn || item.name}</span>
                 <span className="text-muted-foreground"> · {item.manufacturer}</span></span>
               {canMutate && (
@@ -130,6 +135,7 @@ export function MatesWithPanel({ componentId, canMutate }: { componentId: string
           )}
         </div>
       )}
-    </section>
+      </div>
+    </PanelCard>
   );
 }

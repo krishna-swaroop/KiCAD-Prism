@@ -68,7 +68,7 @@ function ReadinessBadge({ component }: { component: CatalogComponent }) {
       : <Badge variant="destructive" className="max-w-full" title={connectors.length ? "A connector has no pins" : "No connectors"}><CircleAlert className="h-3 w-3 shrink-0" /><span className="truncate">Blocked</span></Badge>;
   }
   if (component.harness_type && component.availability_state !== "place_ready") {
-    return <Badge variant="success" className="max-w-full"><Cable className="h-3 w-3 shrink-0" /><span className="truncate">Harness part</span></Badge>;
+    return <Badge variant="outline" className="max-w-full"><Cable className="h-3 w-3 shrink-0" /><span className="truncate">Harness part</span></Badge>;
   }
   if (component.missing_assets.length) {
     return <Badge variant="destructive" className="max-w-full" title={`Missing ${component.missing_assets.join(", ")}`}><CircleAlert className="h-3 w-3 shrink-0" /><span className="truncate">Blocked</span></Badge>;

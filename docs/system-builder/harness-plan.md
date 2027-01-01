@@ -55,7 +55,8 @@ Harness parts.
   footprint is under Components too.
 - **Pre-wired connector**, **Ready-made cable** and **Other** are roles. A pinout says the type over the role.
 - Each page shows the fields of its type. **Part sets** stay on connectors under Components.
-- Harness parts are released without a symbol, footprint or datasheet.
+- Harness parts are released without a symbol, footprint or datasheet, once their role is
+  stored in the revision. A pinout is not part of a revision, so it releases nothing by itself.
 
 ## Package 4: documents and shop output
 

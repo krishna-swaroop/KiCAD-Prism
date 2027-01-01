@@ -264,7 +264,7 @@ export function LibraryCatalogWorkspace({
   }, [query, updateCatalogParams, urlQuery]);
 
   // Category discovery is non-blocking for catalog browsing: a failure shows no categories.
-  const categoryRead = useServerState(CATEGORIES_KEY, () => listCategories());
+  const categoryRead = useServerState(CATEGORIES_KEY, () => listCategories(systemsAvailable()));
   const categories = categoryRead.data?.categories ?? NO_CATEGORIES;
 
   // One page per filter/sort/page combination. A new combination keeps the
