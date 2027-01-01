@@ -1165,6 +1165,10 @@
                 "diameterMaxMm": {
                     "type": "number",
                     "description": "The largest diameter it fits over, mm; absent when unset."
+                },
+                "shrinkRatio": {
+                    "type": "number",
+                    "description": "How many times smaller heat-shrink gets, such as 2 for 2:1; absent when unset."
                 }
             },
             "required": [

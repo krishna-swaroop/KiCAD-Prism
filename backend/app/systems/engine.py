@@ -83,7 +83,7 @@ def _part(part: Mapping[str, Any]) -> dict[str, Any]:
     slim = {**_present(part, kept), "connector": bool(part.get("connector"))}
     if part.get("harness"):
         slim["harness"] = _present(part["harness"], ("role", "contactFamily", "gaugeMinAwg", "gaugeMaxAwg", "odMm",
-                                                     "diameterMinMm", "diameterMaxMm"))
+                                                     "diameterMinMm", "diameterMaxMm", "shrinkRatio"))
     return slim
 
 

@@ -2892,6 +2892,10 @@ impl ::std::default::Default for SystemFootprintDatum {
 ///    "role": {
 ///      "description": "Such as `housing`, `contact` or `cable`.",
 ///      "type": "string"
+///    },
+///    "shrinkRatio": {
+///      "description": "How many times smaller heat-shrink gets, such as 2 for 2:1; absent when unset.",
+///      "type": "number"
 ///    }
 ///  },
 ///  "additionalProperties": false
@@ -2945,6 +2949,13 @@ pub struct SystemHarnessFacts {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub diameter_max_mm: ::std::option::Option<f64>,
+    ///How many times smaller heat-shrink gets, such as 2 for 2:1; absent when unset.
+    #[serde(
+        rename = "shrinkRatio",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub shrink_ratio: ::std::option::Option<f64>,
 }
 ///The body of a harness's connector: about as big as what it mates needs, not a maker's drawing.
 ///

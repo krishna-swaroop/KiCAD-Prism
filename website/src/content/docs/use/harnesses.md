@@ -58,6 +58,9 @@ Then set the details:
   shield.
 - **Splice, resistor or diode.** Select a wire, open **Insert** and choose one.
 
+Prism checks that every contact, terminal and splice takes its wires, from the gauges in
+the catalog. Parts without them are not checked.
+
 To select several wires, hold <kbd>Shift</kbd> or drag a box round them.
 
 ## Lay it out
@@ -70,7 +73,8 @@ plain bundle between the connectors for you to change.
 - **Merge and split:** select two or more bundles and choose **Merge** to run them
   together as one trunk. Select the trunk and choose **Split** to take it apart again.
 - **Cover:** select a bundle, open **Cover** and choose braid, heat-shrink, sleeve, tape
-  or a boot.
+  or a boot. Add coverings from the inside out. Give one a part, and Prism warns when it
+  does not fit the bundle.
 - **Length:** enter each bundle's length in the side panel.
 
 Prism adds up the bundles each wire goes through to get its length. It does not choose

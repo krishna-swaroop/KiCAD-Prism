@@ -419,6 +419,9 @@ model SystemHarnessFacts {
 
   /** The largest diameter it fits over, mm; absent when unset. */
   diameterMaxMm?: float64;
+
+  /** How many times smaller heat-shrink gets, such as 2 for 2:1; absent when unset. */
+  shrinkRatio?: float64;
 }
 
 /** A part's datum for one footprint. */

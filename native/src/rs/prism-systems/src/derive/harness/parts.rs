@@ -41,16 +41,22 @@ pub(super) fn only_gauge(facts: Option<&HarnessFacts>) -> Option<i32> {
     (only.fract() == 0.0).then_some(only as i32)
 }
 
-/// Whether a contact takes this gauge; None when its range is not known.
-pub(super) fn takes_gauge(facts: Option<&HarnessFacts>, awg: f64) -> Option<bool> {
+/// The thickest and the thinnest gauge a part takes: the lower number first.
+pub(super) fn gauge_range(facts: Option<&HarnessFacts>) -> Option<(f64, f64)> {
     let facts = facts?;
     let one = |text: &Option<String>| text.as_deref().and_then(gauge);
     let (x, y) = match (one(&facts.gauge_min_awg), one(&facts.gauge_max_awg)) {
         (None, None) => return None,
         (x, y) => (x.or(y)?, y.or(x)?),
     };
+    Some((x.min(y), x.max(y)))
+}
+
+/// Whether a contact takes this gauge; None when its range is not known.
+pub(super) fn takes_gauge(facts: Option<&HarnessFacts>, awg: f64) -> Option<bool> {
+    let (thick, thin) = gauge_range(facts)?;
     // Two wires together rarely make a whole gauge.
-    Some((x.min(y) - 0.5..=x.max(y) + 0.5).contains(&awg))
+    Some((thick - 0.5..=thin + 0.5).contains(&awg))
 }
 
 fn takes_diameter(facts: Option<&HarnessFacts>, mm: f64) -> Option<bool> {
