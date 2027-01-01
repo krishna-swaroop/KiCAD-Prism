@@ -110,6 +110,8 @@ export type EndKind = "connector" | "patch" | "terminal" | "lead";
 export type NodeKind = "branch" | "splice" | "resistor" | "diode";
 
 /** Where wires finish. `connector` and `patch` ends come with the harness's links. */
+/** How wires finish on a board or device without a housing that mates it. */
+export type Finish = "ring" | "spade" | "ferrule" | "solder";
 export interface HarnessEnd {
   id: string;
   kind: EndKind;
@@ -119,6 +121,8 @@ export interface HarnessEnd {
   /** The patch connector it plugs into, and on which half. */
   patch?: string;
   half?: Half;
+  /** Absent for a housing. With one, `contacts` are terminals or ferrules. */
+  finish?: Finish;
   part?: string;
   /** Contacts and seals to choose from by wire size. */
   contacts?: string[];
@@ -126,7 +130,7 @@ export interface HarnessEnd {
   plug?: string;
   accessories?: Fitting[];
   /** What a cavity takes instead of the choice by size. */
-  cavities?: Record<string, { contact?: string; seal?: string }>;
+  cavities?: Record<string, { finish?: Finish; contact?: string; seal?: string }>;
   /** What its wires take unless they say otherwise. */
   lengths?: OwnLengths;
 }

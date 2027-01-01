@@ -22,14 +22,16 @@ WIRE_COLUMNS = (
 )
 CONNECTOR_COLUMNS = (
     "connector", "name", "part", "pin", "pin_name", "net", "status", "wire", "signal", "awg", "mm2", "color", "stripe", "to", "to_pin",
-    "contact", "seal", "plug", "not_checked", "strip_mm",
+    "contact", "seal", "plug", "not_checked", "strip_mm", "finish",
 )
-MATING_COLUMNS = ("connector", "label", "part", "mates", "mates_part", "mates_harnesses", "saver", "pins")
+MATING_COLUMNS = ("connector", "label", "part", "mates", "mates_part", "mates_harnesses", "saver", "pins", "finish")
 BOM_COLUMNS = ("kind", "mpn", "manufacturer", "description", "quantity", "total_length_mm", "unknown_lengths", "used_on")
 
 #: Which version of what a file is of, on every row: a table that is renamed or pasted still says so.
 ABOUT_COLUMNS = ("system", "harness", "revision", "date", "hidden_boards")
 
+#: How wires finish at a connector without a housing.
+FINISHES = {"ring": "Ring terminals", "spade": "Spade terminals", "ferrule": "Ferrules", "solder": "Soldered"}
 #: How a wire finishes when it takes no cavity.
 LANDS = {"backshell": "Backshell", "open": "Cut back"}
 #: ``lengthBasis`` as printed.
@@ -123,6 +125,10 @@ def _status(pin: Mapping[str, Any], wired: bool) -> str:
     return "Wired" if wired else "Plugged" if pin.get("plug") else "Empty"
 
 
+def _finish(end: Mapping[str, Any], pin: Mapping[str, Any]) -> str:
+    return ((end.get("cavities") or {}).get(pin["number"]) or {}).get("finish") or end.get("finish") or ""
+
+
 def end_rows(h: Mapping[str, Any], end: Mapping[str, Any]) -> list[Row]:
     """Every cavity of an end in the connector's order, a row for each wire on it, then the wires that take none."""
     called = designators(h)
@@ -133,7 +139,7 @@ def end_rows(h: Mapping[str, Any], end: Mapping[str, Any]) -> list[Row]:
                     "pin": land or pin["number"], "pin_name": pin.get("name"), "net": unescape_net_name(pin.get("net") or "") or None,
                     "status": "Wired" if land else _status(pin, wire is not None),
                     "contact": pin.get("contact"), "seal": pin.get("seal"), "plug": pin.get("plug"),
-                    "not_checked": pin.get("unchecked") or []}
+                    "not_checked": pin.get("unchecked") or [], "finish": FINISHES.get(_finish(end, pin))}
         if wire is not None:
             if far is None:
                 here = wire["a"]["at"] == end["id"] and wire["a"].get("cavity") == pin["number"]
@@ -177,7 +183,7 @@ def mating_rows(h: Mapping[str, Any]) -> list[Row]:
         saver, patch = end.get("saver"), met.get(end["id"]) or {}
         rows.append({"connector": end["designator"], "label": end.get("label"), "part": end.get("part"), "mates": end.get("name"),
                      "mates_part": patch.get("part"), "mates_harnesses": patch.get("harnesses") or [],
-                     "saver": None if saver is None else saver.get("part") or "Yes", "pins": len(end["pins"])})
+                     "saver": None if saver is None else saver.get("part") or "Yes", "pins": len(end["pins"]), "finish": FINISHES.get(end.get("finish") or "")})
     return rows
 
 

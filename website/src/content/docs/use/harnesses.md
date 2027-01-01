@@ -50,6 +50,9 @@ Then set the details:
 
 - **Housing and contacts.** Prism offers the mating parts the catalog or the device
   lists. You can also search the catalog or enter a part number.
+- **Wires with no housing.** Where wires go straight to a board or device, such as to studs
+  or a screw terminal block, select the connector and set its **Finish** to ring terminals,
+  spade terminals, ferrules or soldered. To finish one pin differently, select the pin.
 - **Size and wire part.** Set them once under **Wire defaults**. A wire can have its
   own. Type a size in either unit, such as `22 AWG` or `0.5 mm²`.
 - **Color.** Select **Table** (<kbd>D</kbd>) to edit wires in rows.

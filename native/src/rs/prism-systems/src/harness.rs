@@ -73,6 +73,19 @@ pub enum EndKind {
     Lead,
 }
 
+/// How wires finish on a board or device without a housing that mates it.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Finish {
+    /// Ring terminals, on studs or screws.
+    Ring,
+    Spade,
+    /// Ferrules, in clamps.
+    Ferrule,
+    /// Nothing but solder.
+    Solder,
+}
+
 /// Where wires finish.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -90,6 +103,10 @@ pub struct HarnessEnd {
     pub patch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub half: Option<Half>,
+    /// How its wires finish when no housing mates it; the contacts to choose from are then
+    /// terminals or ferrules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish: Option<Finish>,
     /// The housing's or the terminal's MPN.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
@@ -112,6 +129,20 @@ pub struct HarnessEnd {
     pub cavities: BTreeMap<String, Cavity>,
 }
 
+impl HarnessEnd {
+    /// How a cavity's wire finishes; None in a housing.
+    pub fn finish_at(&self, cavity: &str) -> Option<Finish> {
+        let own = self.cavities.get(cavity).and_then(|c| c.finish);
+        own.or(self.finish)
+    }
+
+    /// Whether the contacts to choose from are for this cavity.
+    pub fn chooses(&self, cavity: &str) -> bool {
+        let finish = self.finish_at(cavity);
+        finish == self.finish && finish != Some(Finish::Solder)
+    }
+}
+
 /// A backshell, boot, sleeve or other part fitted to an end, bundle or branch.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -128,6 +159,9 @@ pub struct Fitting {
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Cavity {
+    /// When this one finishes unlike the others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish: Option<Finish>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contact: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -550,6 +584,19 @@ impl Harness {
             };
             if !shaped {
                 let detail = "a connector end names its board's connector, a patch end its half, others neither";
+                return Err(("invalid", format!("{}: {detail}", end.id)));
+            }
+            let finishes = end
+                .finish
+                .or_else(|| end.cavities.values().find_map(|c| c.finish));
+            if finishes.is_some() && end.kind != EndKind::Connector {
+                let detail = "only an end on a board or device has a finish";
+                return Err(("invalid", format!("{}: {detail}", end.id)));
+            }
+            if end.finish.is_some()
+                && (end.part.is_some() || end.plug.is_some() || !end.seals.is_empty())
+            {
+                let detail = "with a finish it has no housing, seals or plugs; set part, seals and plug to null";
                 return Err(("invalid", format!("{}: {detail}", end.id)));
             }
         }

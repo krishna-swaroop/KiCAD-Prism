@@ -930,12 +930,13 @@ Where a harness finishes. You add only terminals and leads: connectors come with
 | `conn` |  | The connector it mates. |
 | `patch` |  | The patch connector it mates. |
 | `half` |  | Which half: `a` or `b`. |
+| `finish` |  | At a connector with no mating housing: `ring`, `spade`, `ferrule` or `solder`. `contacts` are then the terminals or ferrules, and it has no `part`, `seals` or `plug`. |
 | `part` |  | The housing's or terminal's part number. |
 | `contacts` |  | A list of contact part numbers to choose from by wire size. |
 | `seals` |  | The same for seals. |
 | `plug` |  | What closes an empty cavity. |
 | `accessories` |  | A list of [`fitting`](#fitting): `backshell`, `boot`, `strain relief` or `label`. |
-| `cavities` |  | Cavity to `{contact, seal}`, instead of the choice by size. |
+| `cavities` |  | Cavity to `{finish, contact, seal}`, instead of the connector's. |
 | `lengths` |  | [`ownLengths`](#ownlengths) for all its wires. |
 
 ### ownLengths

@@ -57,7 +57,7 @@ function Housing({ place }: { place: Place }) {
     <>
       <path d={`M-42 ${-half * 0.62}h-6v${half * 1.24}h6`} className="fill-background" />
       {/* An outline until a housing is chosen. */}
-      <rect x={-42} y={-half} width={42} height={half * 2} rx={4} strokeDasharray={end.part ? undefined : "5 3"} />
+      <rect x={-42} y={-half} width={42} height={half * 2} rx={4} strokeDasharray={end.part || end.finish ? undefined : "5 3"} />
       <path d={`M-6 ${-half}V${half}`} strokeWidth={1} opacity={0.5} />
       <g strokeWidth={0}>
         {end.pins.map((pin, i) => (

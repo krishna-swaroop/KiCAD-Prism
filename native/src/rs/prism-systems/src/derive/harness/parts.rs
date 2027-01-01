@@ -4,7 +4,7 @@ use super::out::{EndOut, EndPin, Lengths};
 use super::size::{self, Size};
 use super::{Shared, Work, is_reserved};
 use crate::connector::{Connector, takes_cavity};
-use crate::harness::{EndKind, HarnessEnd, Wire, designator};
+use crate::harness::{EndKind, Finish, HarnessEnd, Wire, designator};
 use crate::out::PartRef;
 use crate::sources::{HarnessFacts, Part};
 
@@ -49,11 +49,17 @@ pub(super) fn contact(
     cavity: &str,
     wires: &[&Wire],
 ) -> Option<Choice> {
+    if end.finish_at(cavity) == Some(Finish::Solder) {
+        return None;
+    }
     if let Some(own) = end.cavities.get(cavity).and_then(|c| c.contact.clone()) {
         return Some(Choice {
             mpn: own,
             checked: true,
         });
+    }
+    if !end.chooses(cavity) {
+        return None;
     }
     let size = combined(work, wires);
     choose(&end.contacts, |mpn| {
@@ -67,6 +73,9 @@ pub(super) fn seal(
     cavity: &str,
     wires: &[&Wire],
 ) -> Option<Choice> {
+    if end.finish_at(cavity).is_some() {
+        return None;
+    }
     if let Some(own) = end.cavities.get(cavity).and_then(|c| c.seal.clone()) {
         return Some(Choice {
             mpn: own,
@@ -185,6 +194,7 @@ pub(super) fn end_out(
             own.cloned()
         }),
         housing_in: place
+            .filter(|_| end.finish.is_none())
             .and_then(|p| shared.brought_by(p, &work.harness.id))
             .map(str::to_owned),
         at: None,
@@ -208,7 +218,8 @@ struct Offer {
 
 impl Offer {
     fn of(work: &Work<'_>, end: &HarnessEnd, connector: Option<&Connector>) -> Self {
-        let Some(connector) = connector else {
+        // The maker's parts are for a housing that mates it.
+        let Some(connector) = connector.filter(|_| end.finish.is_none()) else {
             return Self::default();
         };
         let named = |mpns: &[String]| mpns.iter().map(|m| part_ref(work, m)).collect::<Vec<_>>();

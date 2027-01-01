@@ -2,7 +2,7 @@
 import type { BomItem, SystemBomLine } from "../api";
 
 /** Connectors first, then what goes in them, then what is cut, then what covers it. */
-const ORDER = ["housing", "contact", "seal", "plug", "terminal", "backshell", "strain relief", "wire", "cable", "splice", "resistor", "diode", "braid", "sleeve", "heat-shrink", "tape", "boot", "label", "feed-through", "connector-saver"];
+const ORDER = ["housing", "contact", "seal", "plug", "terminal", "ring terminal", "spade terminal", "ferrule", "backshell", "strain relief", "wire", "cable", "splice", "resistor", "diode", "braid", "sleeve", "heat-shrink", "tape", "boot", "label", "feed-through", "connector-saver"];
 const rank = (kind: string) => { const at = ORDER.indexOf(kind); return at < 0 ? ORDER.length : at; };
 
 export function kindName(kind: string): string {

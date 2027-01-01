@@ -166,6 +166,9 @@ pub fn derive(
     for harness in &mut harnesses {
         for end in &mut harness.ends {
             end.at = seats.end(&end.item).map(|seat| seat.of(&end.pins));
+            if let Some(at) = end.at.as_mut().filter(|_| end.item.finish.is_some()) {
+                at.housing = None;
+            }
         }
         harness::run(harness, &solids);
         harness::check_runs(harness, &solids, &unplaced, &mut findings);

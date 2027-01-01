@@ -2,8 +2,8 @@ import type { ReactNode } from "react";
 
 import type { Op, SystemDocument, SystemView, ViewEnd, ViewHarness } from "../api";
 import { AddMenu, Fact, Row, Section } from "../rail-parts";
-import { FittingRows, Offered, PartField, PartList, Removable, fittingChoices, useAdded } from "./fields";
-import { setItems } from "./model";
+import { ChoiceField, FittingRows, Offered, PartField, PartList, Removable, fittingChoices, useAdded } from "./fields";
+import { FINISHES, finishAt, gripOf, setItems } from "./model";
 
 const SEATS = { catalog: "From the catalog", marked: "Marked", body: "From its footprint", pads: "From its pads" };
 const ACCESSORIES = ["backshell", "boot", "strain relief", "label"];
@@ -32,10 +32,12 @@ export function EndParts({ document, view, harness, end, title = "Parts", saver 
   const cavities = end.kind === "connector" || end.kind === "patch";
   const at = end.patch ?? `${end.occ}/${end.conn}`;
   const board = boardPart(view, end.occ, end.conn);
+  const [, grips] = gripOf(end.finish);
+  const sealed = cavities && !end.finish;
   const seals = added("seals") || !!end.seals?.length;
   const plug = added("plug") || end.plug !== undefined;
   const choices = [
-    ...(cavities && !seals ? [{ key: "seals", name: "Seals" }] : []), ...(cavities && !plug ? [{ key: "plug", name: "Cavity plugs" }] : []),
+    ...(sealed && !seals ? [{ key: "seals", name: "Seals" }] : []), ...(sealed && !plug ? [{ key: "plug", name: "Cavity plugs" }] : []),
     ...fittingChoices(ACCESSORIES), ...(cavities && saver && !document.savers?.[at] ? [{ key: "saver", name: "Connector saver" }] : []),
   ];
   return (
@@ -50,10 +52,15 @@ export function EndParts({ document, view, harness, end, title = "Parts", saver 
         {end.kind === "connector" ? <Fact label="Mates with"><span className="font-mono" title={board ?? undefined}>{board ?? "—"}</span></Fact> : null}
         {cavities && (shapes || !end.at) ? <Fact label="In 3D">{end.at ? SEATS[end.at.source] : "Not placed"}</Fact> : null}
         {cavities && shapes && end.at ? <Fact label="Shape">{shapes.get(end.id) ?? "Approximate"}</Fact> : null}
-        {end.kind === "lead" ? null : <PartField label={cavities ? "Housing" : "Terminal"} missing={cavities ? "No housing" : "No terminal"} value={end.part} offered={end.proposedParts} disabled={!canEdit} onSave={(part) => set({ part })} />}
-        {cavities ? <PartList label="Contacts" missing={end.pins.some((p) => p.wires.length && !p.contact) ? "No contacts" : undefined} offered={end.proposedContacts} values={end.contacts ?? []} disabled={!canEdit} onSave={(contacts) => set({ contacts: contacts.length ? contacts : null })} /> : null}
-        {seals ? <PartList label="Seals" values={end.seals ?? []} disabled={!canEdit} onSave={(all) => set({ seals: all.length ? all : null })} /> : null}
-        {plug ? <PartField label="Cavity plugs" value={end.plug} disabled={!canEdit} onSave={(mpn) => set({ plug: mpn })} /> : null}
+        {end.kind === "connector" ? (
+          <ChoiceField label="Finish" value={end.finish ?? "housing"} choices={{ housing: "Housing", ...FINISHES }} disabled={!canEdit}
+            // The parts of one finish are none of another's.
+            onSave={(finish) => set({ finish: finish === "housing" ? null : finish, part: null, contacts: null, seals: null, plug: null, cavities: null })} />
+        ) : null}
+        {end.kind === "lead" || end.finish ? null : <PartField label={cavities ? "Housing" : "Terminal"} missing={cavities ? "No housing" : "No terminal"} value={end.part} offered={end.proposedParts} disabled={!canEdit} onSave={(part) => set({ part })} />}
+        {cavities && end.finish !== "solder" ? <PartList label={grips} missing={end.pins.some((p) => p.wires.length && !p.contact && finishAt(end, p.number) === end.finish) ? `No ${grips.toLowerCase()}` : undefined} offered={end.proposedContacts} values={end.contacts ?? []} disabled={!canEdit} onSave={(contacts) => set({ contacts: contacts.length ? contacts : null })} /> : null}
+        {sealed && seals ? <PartList label="Seals" values={end.seals ?? []} disabled={!canEdit} onSave={(all) => set({ seals: all.length ? all : null })} /> : null}
+        {sealed && plug ? <PartField label="Cavity plugs" value={end.plug} disabled={!canEdit} onSave={(mpn) => set({ plug: mpn })} /> : null}
         {canEdit && end.proposedBackshell ? (
           <Row label="Backshell"><Offered parts={[end.proposedBackshell]} onPick={(part) => set({ accessories: [...(end.accessories ?? []), { kind: "backshell", part }] })} /></Row>
         ) : null}
