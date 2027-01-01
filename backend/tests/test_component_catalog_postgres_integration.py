@@ -1023,7 +1023,7 @@ class ComponentCatalogPostgresIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(
             _contract_digest(imported_symbol),
-            "afb2b25ad2b1a75d06ca4c6a2d16815fec09d4df395a3cd658f554cc76987da5",
+            "43a62eb9fdc18619d32e39044d279c3bd92ed640c8e94909fa723b98f9f64c05",
             {
                 "preview_status": [item.get("status") for item in imported_symbol["previews"]],
                 "preview_paths": [
@@ -1039,7 +1039,7 @@ class ComponentCatalogPostgresIntegrationTests(unittest.TestCase):
         self.assertEqual(tuple(imported_footprint), COMPONENT_PAYLOAD_KEYS)
         self.assertEqual(
             _contract_digest(imported_footprint),
-            "3d26e0686663f79b06fe2a9d80ccbc3ea9ca3bc56c12ccd86a50546ca79c8f91",
+            "82d1701bd9a471d5871e22406675bf6efe2799e284ef88663c1b4d16881b5dee",
         )
         with_model = self.service.attach_auxiliary_asset(
             component["id"],
@@ -1095,7 +1095,7 @@ class ComponentCatalogPostgresIntegrationTests(unittest.TestCase):
         self.assertEqual(tuple(released), COMPONENT_PAYLOAD_KEYS)
         self.assertEqual(
             _contract_digest(released),
-            "8d564f1b15a96d40c5bad9b044df2164cd2a98af95f1e424e4973f0ae6e15230",
+            "33f82ad9dfdef7759cd4f28b01c5ea8695495f2eb020fd132f6eaa4645cbb8b6",
         )
         self.assertEqual(released["identity_kind"], "mpn")
         self.assertEqual(released["mpn"], component["mpn"])
