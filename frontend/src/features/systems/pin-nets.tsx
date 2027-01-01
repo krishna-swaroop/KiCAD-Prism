@@ -1,4 +1,5 @@
 import type { PinNets } from "./api";
+import { NetName } from "./net-name";
 
 /** Pins whose net the schematic and the PCB do not agree on. */
 export function PinNetsTable({ pins }: { pins: readonly PinNets[] }) {
@@ -9,8 +10,8 @@ export function PinNetsTable({ pins }: { pins: readonly PinNets[] }) {
         <tbody className="font-mono">
           {pins.map((p) => (
             <tr key={p.number} className="border-b last:border-b-0">
-              <td className="px-2 py-1">{p.number}</td>
-              {[p.schematic, p.pcb.join(", ")].map((net, i) => <td key={i ? "pcb" : "schematic"} className="px-2 py-1 [overflow-wrap:anywhere]">{net || <span className="font-sans text-muted-foreground">Unconnected</span>}</td>)}
+              <td className="px-2 py-1 align-top">{p.number}</td>
+              {[p.schematic, p.pcb.join(", ")].map((net, i) => <td key={i ? "pcb" : "schematic"} className="px-2 py-1 align-top">{net ? <NetName>{net}</NetName> : <span className="font-sans text-muted-foreground">Unconnected</span>}</td>)}
             </tr>
           ))}
         </tbody>

@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 
-import { NetName } from "../rail-parts";
+import { NetName } from "../net-name";
 import { netBlocks, type NetLine } from "./net-lines";
 import { WireSwatch } from "./wire-table";
 
