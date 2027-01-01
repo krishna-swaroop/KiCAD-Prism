@@ -226,6 +226,9 @@ class ProviderSpec:
     # Calls a day the change-notice API allows, when it has a quota of its own apart from the product API (DigiKey: 50).
     # 0 means notices share the connector's daily budget.
     notice_daily_limit: int = 0
+    # A maker's own store sells only its makers' parts (TI, Samtec): the names of those makers, and no other maker's part is
+    # asked for here. Empty for a distributor that sells any maker's.
+    makers: tuple[str, ...] = ()
     # Every host the provider calls, as bare names ("api.example.com"): the only hosts its HTTP client reaches. Empty for
     # one that calls nothing (a file upload, the simulated market).
     hosts: tuple[str, ...] = ()

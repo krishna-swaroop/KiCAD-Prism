@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable
 
-from app.services.supply import budget, clock
+from app.services.supply import budget, clock, parts
 from app.services.supply.providers import registry
 from app.services.supply.providers.base import ProviderSpec
 from app.services.supply.errors import Clash
@@ -110,7 +110,12 @@ def _inputs(conn) -> dict[str, Any]:
     carried: dict[str, list[int]] = defaultdict(list)
     for (_part_id, connector_id), count in listed.items():
         carried[connector_id].append(count)
+    makers = {
+        row["id"]: row["manufacturer_id"]
+        for row in conn.execute("SELECT p.id, p.manufacturer_id FROM supply_parts p JOIN supply_part_tiers t ON t.part_id = p.id").fetchall()
+    }
     return {
+        "makers": makers,
         "tiers": tiers, "restrictions": restrictions, "listed": listed, "picked": picked, "searched": searched,
         "average": {connector_id: sum(counts) / len(counts) for connector_id, counts in carried.items()},
     }
@@ -146,9 +151,12 @@ def sync(conn, now: datetime | None = None) -> dict[str, int]:
         (row["part_id"], row["connector_id"]): row
         for row in conn.execute("SELECT part_id, connector_id, state, since FROM supply_admissions").fetchall()
     }
+    sold = {connector_id: parts.manufacturers_sold(conn, spec.makers) for connector_id, (_row, spec) in connectors.items()}
     desired: dict[tuple[str, str], float] = {}
     for part_id, (_tier, _rate, reasons) in data["tiers"].items():
         for connector_id, (_row, spec) in connectors.items():
+            if sold[connector_id] is not None and data["makers"].get(part_id) not in sold[connector_id]:
+                continue
             if _eligible(spec, connector_id, reasons, data["restrictions"]):
                 desired[(part_id, connector_id)] = part_cost(spec, part_id, connector_id, data)
 

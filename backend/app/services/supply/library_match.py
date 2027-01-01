@@ -5,7 +5,8 @@ identifiers, kept for good, so a person who opens the part later is read at once
 the way follow the read window (``retention.drop_unused``). A part is searched again after ``RESEARCH_AFTER``.
 
 Distributors that look up many numbers in one call (``search_batch`` of at least ``BATCH_FIRST``) go first. One that looks
-up a few at a time only searches the gaps: a part every such distributor has searched and none of them carries.
+up a few at a time only searches the gaps: a part every such distributor has searched and none of them carries. A maker's own
+store (``ProviderSpec.makers``) is asked for all of its makers' parts, and for no others.
 
 Functions on a connection; none commit.
 """
@@ -17,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from app.services.supply import component_parts
+from app.services.supply import component_parts, parts
 from app.services.supply.providers import registry
 
 RESEARCH_AFTER = timedelta(days=90)
@@ -29,6 +30,7 @@ _LIBRARY = """
     LEFT JOIN supply_part_tiers pt ON pt.part_id = cp.part_id
     LEFT JOIN supply_discovery_runs d ON d.part_id = cp.part_id AND d.connector_id = %(connector)s
     WHERE pt.part_id IS NULL
+      AND (%(sold)s::text[] IS NULL OR EXISTS (SELECT 1 FROM supply_parts sp WHERE sp.id = cp.part_id AND sp.manufacturer_id = ANY(%(sold)s)))
 """
 
 _DUE = "(d.part_id IS NULL OR d.last_run_at <= %(cut)s)"
@@ -47,15 +49,20 @@ def _batch_providers() -> list[str]:
     return [spec.key for spec in registry.list_specs(include_dev=True) if spec.search_batch >= BATCH_FIRST]
 
 
-def _params(connector_id: str, now: datetime, **more: Any) -> dict[str, Any]:
-    return {"connector": connector_id, "cut": now - RESEARCH_AFTER, "batch": _batch_providers(), **more}
+def _params(conn, connector_id: str, provider: str, now: datetime, **more: Any) -> dict[str, Any]:
+    try:
+        makers = registry.get_spec(provider).makers
+    except registry.UnknownProvider:
+        makers = ()
+    return {"connector": connector_id, "sold": parts.manufacturers_sold(conn, makers), "cut": now - RESEARCH_AFTER, "batch": _batch_providers(), **more}
 
 
 def fills_gaps(provider: str) -> bool:
     """Whether a connector of this provider only searches what the batch distributors did not find."""
 
     try:
-        return registry.get_spec(provider).search_batch < BATCH_FIRST
+        spec = registry.get_spec(provider)
+        return spec.search_batch < BATCH_FIRST and not spec.makers
     except registry.UnknownProvider:
         return False
 
@@ -69,7 +76,7 @@ def pending(conn, connector_id: str, provider: str, now: datetime, limit: int) -
     rows = conn.execute(
         f"SELECT cp.part_id {_LIBRARY} AND {_DUE} {gap} "
         "ORDER BY (d.part_id IS NULL) DESC, COALESCE(d.last_run_at, '-infinity'::timestamptz), cp.part_id LIMIT %(limit)s",
-        _params(connector_id, now, limit=limit),
+        _params(conn, connector_id, provider, now, limit=limit),
     ).fetchall()
     return [row["part_id"] for row in rows]
 
@@ -103,11 +110,11 @@ def progress(conn, connector_id: str, provider: str, now: datetime, calls_a_day:
                COUNT(*) FILTER (WHERE d.part_id IS NOT NULL AND d.last_run_at > %(cut)s AND d.found = 0) AS not_found
         {_LIBRARY}
         """,
-        _params(connector_id, now),
+        _params(conn, connector_id, provider, now),
     ).fetchone()
     total, found, not_found = int(row["total"]), int(row["found"]), int(row["not_found"])
     if fills_gaps(provider):
-        waiting = int(conn.execute(f"SELECT COUNT(*) AS n {_LIBRARY} AND {_DUE} {_GAP}", _params(connector_id, now)).fetchone()["n"])
+        waiting = int(conn.execute(f"SELECT COUNT(*) AS n {_LIBRARY} AND {_DUE} {_GAP}", _params(conn, connector_id, provider, now)).fetchone()["n"])
     else:
         waiting = total - found - not_found
     try:

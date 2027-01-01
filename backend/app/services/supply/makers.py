@@ -22,7 +22,7 @@ from __future__ import annotations
 import re
 import time
 import unicodedata
-from typing import Callable, Mapping
+from typing import Callable, Mapping, Sequence
 
 from app.services.supply.identity import alias_key
 
@@ -228,6 +228,12 @@ def same_maker(first: str, second: str, canonical: Callable[[str], str | None] |
             if letters in (_initials(_words(name)), _initials(_raw_words(name))):
                 return True
     return False
+
+
+def sold_here(makers: Sequence[str], manufacturer: str) -> bool:
+    """Whether a store that sells only ``makers``' parts (``ProviderSpec.makers``) sells this manufacturer's. Any store does when it names none."""
+
+    return not makers or any(same_maker(manufacturer, maker) for maker in makers)
 
 
 def canonical_key(name: str) -> str:

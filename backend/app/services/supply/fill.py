@@ -17,7 +17,7 @@ from app.services.supply import clock as supply_clock
 from app.services.supply import ledger, trouble
 from app.services.supply.connectors import ConnectorService
 from app.services.supply.identity import match_key
-from app.services.supply.makers import same_maker
+from app.services.supply.makers import same_maker, sold_here
 from app.services.supply.models import PartMatch
 from app.services.supply.providers import registry
 from app.services.supply.providers.base import CAP_SEARCH, ProviderError, RequestRefused, SupplyProvider
@@ -73,6 +73,9 @@ class FillService:
             reason = _unusable(connector, now, self._connectors)
             if reason:
                 skipped.append({"connector": name, "reason": reason})
+                continue
+            if manufacturer.strip() and not sold_here(registry.get_spec(connector["provider"]).makers, manufacturer):
+                skipped.append({"connector": name, "reason": "sells another maker's parts"})
                 continue
             if not self._spend(connector, now):
                 skipped.append({"connector": name, "reason": "daily lookup allowance used"})

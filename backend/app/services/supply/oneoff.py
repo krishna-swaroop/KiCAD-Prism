@@ -24,6 +24,7 @@ from app.services.supply import clock, component_parts, parts
 from app.services.supply.audit import actor_text, write_audit
 from app.services.supply.errors import Refused
 from app.services.supply.identity import alias_key, match_key
+from app.services.supply.makers import sold_here
 from app.services.supply.poller import RESTING_STOPS
 from app.services.supply.progress import job_progress
 from app.services.supply.providers import registry
@@ -47,8 +48,10 @@ class RequestError(Refused):
     code = "invalid_check"
 
 
-def _eligible_connectors(conn) -> list[str]:
-    ids = []
+def _eligible_connectors(conn) -> dict[str, tuple[str, ...]]:
+    """The connectors a check asks, each with the only makers it sells (none named: any)."""
+
+    found = {}
     for row in conn.execute("SELECT id, provider FROM supply_connectors WHERE enabled AND paused_reason = '' ORDER BY created_at, id").fetchall():
         try:
             spec = registry.get_spec(row["provider"])
@@ -56,8 +59,8 @@ def _eligible_connectors(conn) -> list[str]:
             continue
         if spec.assembly_only:
             continue
-        ids.append(row["id"])
-    return ids
+        found[row["id"]] = spec.makers
+    return found
 
 
 def request(
@@ -86,6 +89,7 @@ def request(
     conn.execute("INSERT INTO supply_read_requests (id, kind, project_id, requested_by, created_at) VALUES (%s, %s, %s, %s, %s)",
                  (request_id, kind, project_id, actor, clock.now()))
     part_ids: list[str] = []
+    asked: list[tuple[str, str]] = []
     tracked = 0
     for maker, mpn in distinct.values():
         try:
@@ -98,13 +102,13 @@ def request(
             tracked += 1
             continue
         part_ids.append(part.id)
-    for part_id in part_ids:
-        for connector_id in connectors:
-            conn.execute(
-                "INSERT INTO supply_read_request_work (request_id, part_id, connector_id) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
-                (request_id, part_id, connector_id),
-            )
-    if not part_ids:
+        asked += [(part.id, connector_id) for connector_id, makers in connectors.items() if sold_here(makers, part.manufacturer_name)]
+    for part_id, connector_id in asked:
+        conn.execute(
+            "INSERT INTO supply_read_request_work (request_id, part_id, connector_id) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
+            (request_id, part_id, connector_id),
+        )
+    if not asked:
         conn.execute("UPDATE supply_read_requests SET finished_at = %s WHERE id = %s", (clock.now(), request_id))
     write_audit(conn, actor, "check.request", request_id,
                 {"kind": kind, "project_id": project_id, "parts": len(part_ids), "already_tracked": tracked}, subject_kind="check")

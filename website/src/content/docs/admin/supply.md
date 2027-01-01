@@ -331,7 +331,8 @@ are kept.
   background, using only calls the budget has to spare. Each part is searched
   once, then again after 90 days. Arrow, TME, Avnet and Mouser go first because
   they look up many numbers in one call, and DigiKey and Farnell only search the
-  parts none of those carries. Each connector card shows the **Library** bar: parts
+  parts none of those carries. TI Store and Samtec are asked for their own parts
+  only, here and everywhere else in Supply. Each connector card shows the **Library** bar: parts
   searched, found, not carried, waiting, and the days left. Turn the pass off
   with **Library parts nobody follows** in the spare work settings.
 - Call counts are kept for 90 days.
