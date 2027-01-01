@@ -75,11 +75,15 @@ The backend and both workers share one image.
 
 ### 2. Back up
 
-Take a **quick** backup if both are true:
+Take a **quick** backup if all of these are true:
 
-- you have a verified full backup from the last day, for example from a
+- you have a verified full backup from the last day, made without `--hot`, for
+  example from a
   [nightly backup](/KiCAD-Prism/admin/operations/#back-up-every-night);
-- the release notes do not say that the release rewrites stored files.
+- you have read the release notes ([step 4](#4-read-the-release-notes)) and they
+  do not say that the release rewrites stored files. For a commit between
+  releases, which has no notes, take a full backup unless you have checked its
+  changes yourself.
 
 It saves the database and the files only Prism has, such as comment attachments,
 released files and the library, while Prism keeps running. Otherwise take a full
@@ -343,8 +347,14 @@ python3 /path/to/backup-disk/prism_backup.py --root . restore /path/to/backup-di
 For a bundle, that is `scripts/prism_backup.py` in the staged bundle.
 
 A quick backup replaces the database and puts back files that are missing. It
-leaves every file that is there, so if project files were damaged, restore the full
-backup first and then the quick one.
+leaves every file that is there, and lists those whose size differs from the
+backup, in case one was damaged.
+
+If the project repositories were damaged, restore the full backup first and then
+the quick one. The full restore takes project storage back to when that backup was
+made. Repositories from a Git host catch up at the next sync, but anything pushed
+since to a repository that Prism hosts itself is gone. Copy
+`data/projects/.kicad-prism/git` somewhere safe before you start.
 
 :::caution
 The tool in v5.4.0-alpha and older deletes Release Studio's released files when it

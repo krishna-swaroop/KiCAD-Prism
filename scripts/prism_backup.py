@@ -203,6 +203,12 @@ QUICK_STORES = (
     ".kicad-prism/validation",
 )
 QUICK_NAME = "stores.tar.gz"
+# The settings that move those stores, with where each points by default.
+STORE_SETTINGS = {
+    "CATALOG_ARTIFACT_ROOT": "/app/projects/.kicad-prism/artifacts",
+    "COMMENT_ATTACHMENT_ROOT": "/app/projects/.kicad-prism/comment-attachments",
+    "PRISM_JOB_ARTIFACT_ROOT": "/app/projects/.kicad-prism",
+}
 # A file changed this recently is read again by the second pass: a rewrite within
 # the clock's resolution would otherwise look unchanged.
 SETTLED_SECONDS = 5
@@ -678,27 +684,50 @@ def archive_directory(source: Path, target: Path, *, prune_regenerable: bool) ->
         archive.add(source, arcname=".", filter=keep)
 
 
-def quick_files(projects: Path) -> Iterator[tuple[str, os.stat_result]]:
-    """Each file of ``QUICK_STORES`` with its path inside ``projects``."""
+def refuse_moved_stores(config: dict) -> None:
+    """``QUICK_STORES`` are the default places. A store that a setting moves elsewhere
+    would be left out without a word, so refuse instead."""
+    for service in APPLICATION_SERVICES:
+        environment = ((config.get("services") or {}).get(service) or {}).get("environment") or {}
+        for name, default in STORE_SETTINGS.items():
+            value = str(environment.get(name) or "").strip().rstrip("/")
+            if value and value != default:
+                raise BackupError(f"{name} is set to {value}, which --quick does not cover. Use a full backup instead.")
+
+
+def _still_listed(path: str) -> bool:
+    """Whether a path that cannot be found is nevertheless there.
+
+    Windows reports a path that is too long as missing, and so does any system a
+    dangling link. Neither was removed by Prism.
+    """
+    parent, name = os.path.split(path)
+    if not name:
+        return False
+    try:
+        return name in os.listdir(parent)
+    except FileNotFoundError:
+        return _still_listed(parent)
+
+
+def quick_files(projects: Path) -> Iterator[str]:
+    """The path inside ``projects`` of each file in ``QUICK_STORES``."""
 
     def failed(error: OSError) -> None:
-        if not isinstance(error, FileNotFoundError):  # removed while it was listed
+        if not isinstance(error, FileNotFoundError) or _still_listed(str(error.filename)):
             raise error
 
     for store in QUICK_STORES:
+        if not os.path.lexists(projects / store):
+            continue
         for folder, folders, names in os.walk(projects / store, onerror=failed):
             for name in folders:
                 if os.path.islink(os.path.join(folder, name)):
                     raise BackupError(f"{os.path.join(folder, name)} is a symbolic link; take a full backup instead.")
             for name in names:
-                path = os.path.join(folder, name)
-                relative = os.path.relpath(path, projects).replace(os.sep, "/")
-                if name.endswith(PARTIAL_SUFFIX) or is_regenerable(relative):
-                    continue
-                try:
-                    yield relative, os.stat(path)
-                except FileNotFoundError:
-                    continue
+                relative = os.path.relpath(os.path.join(folder, name), projects).replace(os.sep, "/")
+                if not name.endswith(PARTIAL_SUFFIX) and not is_regenerable(relative):
+                    yield relative
 
 
 def add_changed_files(archive: tarfile.TarFile, projects: Path, seen: dict[str, tuple[int, int]], spool: Path) -> int:
@@ -709,16 +738,20 @@ def add_changed_files(archive: tarfile.TarFile, projects: Path, seen: dict[str, 
     the next pass adds it again: on extraction the last copy wins.
     """
     added = 0
-    for relative, found in quick_files(projects):
-        version = (found.st_size, found.st_mtime_ns)
-        if seen.get(relative) == version:
-            continue
+    for relative in quick_files(projects):
+        path = projects / relative
         with tempfile.SpooledTemporaryFile(max_size=SPOOL_BYTES, dir=spool) as content:
             try:
-                with (projects / relative).open("rb") as source:
+                found = os.stat(path)
+                version = (found.st_size, found.st_mtime_ns)
+                if seen.get(relative) == version:
+                    continue
+                with path.open("rb") as source:
                     shutil.copyfileobj(source, content, 1024 * 1024)
-            except FileNotFoundError:  # Prism removed it; the database stopped listing it first
-                continue
+            except FileNotFoundError:
+                if _still_listed(str(path)):
+                    raise
+                continue  # Prism removed it
             info = tarfile.TarInfo(relative)
             info.size, info.mtime = content.tell(), found.st_mtime
             content.seek(0)
@@ -727,6 +760,21 @@ def add_changed_files(archive: tarfile.TarFile, projects: Path, seen: dict[str, 
         if time.time() - found.st_mtime > SETTLED_SECONDS:
             seen[relative] = version
     return added
+
+
+def repositories(projects: Path) -> list[str]:
+    """The Git repositories in project storage: checkouts, and the ones Prism hosts."""
+    found = [f".kicad-prism/git/{path.name}" for path in (projects / ".kicad-prism/git").glob("*.git")]
+    for folder, folders, names in os.walk(projects):
+        depth = len(Path(folder).relative_to(projects).parts)
+        if ".git" in folders or ".git" in names:
+            found.append(Path(folder).relative_to(projects).as_posix())
+            folders.clear()
+        elif depth >= 3:
+            folders.clear()
+        elif depth == 0 and ".kicad-prism" in folders:
+            folders.remove(".kicad-prism")
+    return sorted(found)
 
 
 def capture_quick(projects: Path, staging: Path, dump: Callable[[], None]) -> None:
@@ -744,18 +792,24 @@ def capture_quick(projects: Path, staging: Path, dump: Callable[[], None]) -> No
     tui.ok(QUICK_NAME, f"{first} files, then {second} new or changed since")
 
 
-def add_missing_files(stores: Path, projects: Path, staging: Path) -> None:
-    """Put back what ``projects`` lacks. A file that is there stays as it is."""
+def add_missing_files(stores: Path, projects: Path, staging: Path) -> list[str]:
+    """Put back what ``projects`` lacks. A file that is there stays as it is; return
+    the ones whose size is not the archive's, for the operator to look at."""
     unpacked = staging / "stores"
     unpacked.mkdir()
     with tarfile.open(stores, "r:gz") as handle:
         extract_all(handle, unpacked)
     # Not copytree: it would also give the live directories the unpacked ones' modes.
+    differing = []
     for folder, _folders, names in os.walk(unpacked):
         target = projects / os.path.relpath(folder, unpacked)
         for name in names:
             target.mkdir(parents=True, exist_ok=True)
-            _put_missing(os.path.join(folder, name), str(target / name))
+            source = os.path.join(folder, name)
+            _put_missing(source, str(target / name))
+            if os.path.getsize(source) != os.path.getsize(target / name):
+                differing.append(os.path.relpath(source, unpacked).replace(os.sep, "/"))
+    return sorted(differing)
 
 
 def staging_directory(near: Path, purpose: str) -> tempfile.TemporaryDirectory:
@@ -902,6 +956,7 @@ def create(args: argparse.Namespace) -> int:
     projects = root / dict(payloads)["projects"]
     optional, skipped = resolve_optional_payloads(config, root, payloads)
     if quick:
+        refuse_moved_stores(config)
         payloads, optional = [], []
         skipped = ["Quick: no project or hosted repositories, SSH keys, signing key or certificates."]
     for name, relative in optional:
@@ -1005,6 +1060,8 @@ def create(args: argparse.Namespace) -> int:
         extras: dict[str, object] = {}
         if caddy:
             extras["caddy_data"] = CADDY_DATA_NAME
+        if quick:
+            extras["repositories"] = repositories(projects)
         if config_members:
             extras["config"] = {"archive": CONFIG_NAME, "files": config_members}
         manifest = build_manifest(
@@ -1179,11 +1236,16 @@ def restore(args: argparse.Namespace) -> int:
     payloads = resolve_payloads(compose, root, config)
     quick = bool(manifest.get("quick"))
     projects = root / dict(payloads)["projects"]
-    if quick and not (projects / ".kicad-prism").is_dir():
-        raise BackupError(
-            "A quick archive has no project repositories and restores only over the installation "
-            f"it came from, but {projects} holds none. Restore a full backup first."
-        )
+    absent: list[str] = []
+    if quick:
+        refuse_moved_stores(config)
+        expected = (manifest.get("extras") or {}).get("repositories") or []
+        absent = sorted(set(expected) - set(repositories(projects)))
+        if not (projects / ".kicad-prism").is_dir() or (expected and len(absent) == len(expected)):
+            raise BackupError(
+                "A quick archive has no project repositories and restores only over the installation "
+                f"it came from, but {projects} holds none of them. Restore a full backup first."
+            )
     required = {name for name, _ in payloads}
     archived = set(manifest.get("checksums") or {})
     optional, skipped = resolve_optional_payloads(config, root, payloads)
@@ -1205,6 +1267,8 @@ def restore(args: argparse.Namespace) -> int:
     if quick:
         payloads, skipped = [], [note for note in skipped if note.startswith("configuration")]
         tui.info(f"projects    only files missing from {projects.relative_to(root)}; nothing there is replaced")
+        for name in absent:
+            tui.warn(f"{name} is gone since the backup, which does not hold it.")
     for name, relative in payloads:
         tui.info(f"{name:<11} {relative}")
     if restore_caddy:
@@ -1290,12 +1354,17 @@ def restore(args: argparse.Namespace) -> int:
         incoming: list[tuple[Path, Path, str]] = []
         if quick:
             try:
-                add_missing_files(staging / QUICK_NAME, projects, staging)
+                differing = add_missing_files(staging / QUICK_NAME, projects, staging)
             except OSError as error:
                 raise BackupError(
                     f"Could not put the missing files back: {error}. The database was not changed, "
                     "but the application is stopped."
                 ) from error
+            if differing:
+                tui.warn(f"{len(differing)} file(s) differ in size from the backup and were kept as they are:")
+                for name in differing[:20]:
+                    tui.hint(name)
+                tui.info(f"If one is damaged, take the backup's copy out of {QUICK_NAME} in the archive.")
         for name, relative in payloads:
             payload = staging / f"{name}.tar.gz"
             if not payload.is_file():

@@ -85,8 +85,8 @@ the first 3D view or comparison of a large board is slow.
 | Option | Effect |
 | --- | --- |
 | `--output <path>` | Where to write the archive. Files are staged beside it, so that disk needs about twice the archive's size free. |
-| `--quick` | For just before an upgrade. Saves the database, the library, comment attachments, released files, simulation files, library check reports and project thumbnails without a pause. Leaves out project and hosted repositories, SSH keys, the signing key and certificates, so it restores only over the installation it came from. |
-| `--hot` | Skips the pause. Fine for a routine nightly copy, not before an upgrade. |
+| `--quick` | For just before an upgrade. Saves the database, the library, comment attachments, released files, simulation files, library check reports and project thumbnails without a pause. Leaves out project and hosted repositories, SSH keys, the signing key, certificates, job logs and caches, so it restores only over the installation it came from. Refuses to run when a setting keeps attachments or artifacts outside their default folder. |
+| `--hot` | Skips the pause, so a repository can be caught in the middle of a change. Don't rely on it for an upgrade, nor as the full backup beside a quick one. |
 | `--root <dir>` | The deployment directory, when you run the tool from elsewhere. |
 | `--env-file`, `--compose-file` | The environment and Compose files, when the tool cannot find them. |
 
@@ -151,7 +151,8 @@ Practise a restore on an isolated host before you need one.
 
 `restore` replaces the database, project storage and SSH keys, and asks before
 it does. From a `--quick` archive it replaces only the database, and puts back files
-that are missing. If the archive has no `artifacts` or `validation`, it keeps
+that are missing. Use a tool that knows `--quick`: an older one refuses the archive,
+but only after it has stopped Prism. If the archive has no `artifacts` or `validation`, it keeps
 the ones already there. It also puts back `data/secrets` and the Caddy data volume when the
 archive has them. It leaves the environment file, `generated/` and `sites/`
 alone unless you add `--with-config`, which writes the archived `generated/`
