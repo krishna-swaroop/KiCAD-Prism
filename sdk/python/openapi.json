@@ -5725,6 +5725,20 @@
             ],
             "title": "Change Summary"
           },
+          "changed_by": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed By"
+          },
           "component_created_at": {
             "anyOf": [
               {

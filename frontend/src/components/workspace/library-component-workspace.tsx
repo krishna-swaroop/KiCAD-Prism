@@ -574,10 +574,10 @@ export function LibraryComponentWorkspace({
   const sameActorApproval = Boolean(
     canAdministerCatalog(user?.role) &&
     currentComponent &&
-    (transitionTarget === "done" || transitionTarget === "released") &&
     (workflowStage(currentComponent) === "qa_review" || workflowStage(currentComponent) === "done") &&
-    currentComponent.created_by &&
-    currentComponent.created_by === user?.email
+    user?.email &&
+    (transitionTarget === "done" ? currentComponent.changed_by ?? [] : transitionTarget === "released" ? [currentComponent.created_by] : [])
+      .some((email) => email.toLowerCase() === user.email.toLowerCase())
   );
   const decisionNoteRequired = Boolean(
     currentComponent && transitionTarget && workflowStage(currentComponent) === "qa_review" && (transitionTarget === "done" || transitionTarget === "in_progress")
@@ -839,7 +839,7 @@ export function LibraryComponentWorkspace({
             </div>
             {sameActorApproval ? (
               <div className="space-y-2 border border-destructive bg-destructive/10 p-3">
-                <div className="flex items-start gap-2"><CircleAlert className="mt-0.5 h-4 w-4 text-destructive" /><p className="text-xs" title="Self-approval or self-publication is an emergency override">You created this revision: override</p></div>
+                <div className="flex items-start gap-2"><CircleAlert className="mt-0.5 h-4 w-4 text-destructive" /><p className="text-xs" title="Self-approval or self-publication is an emergency override">You changed this part: override</p></div>
                 <Label htmlFor="component-override-reason">Override justification (required)</Label>
                 <Textarea id="component-override-reason" value={overrideReason} onChange={(event) => setOverrideReason(event.target.value)} placeholder="Why could an independent reviewer not approve this revision?" rows={3} />
               </div>

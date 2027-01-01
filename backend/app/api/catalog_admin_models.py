@@ -239,6 +239,8 @@ class CatalogComponent(BaseModel):
     validation: ValidationSummary
 
     harness_type: str | None = None
+    #: Whoever changed it since its last release, and so cannot approve it.
+    changed_by: list[str] | None = None
     local_inventory: LocalInventory | None = None
     external_source: str | None = None
     external_id: str | None = None

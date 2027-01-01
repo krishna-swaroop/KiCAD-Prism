@@ -923,6 +923,22 @@ class CatalogComponentReadModels:
             "validation": validation_summary,
         }
 
+    @staticmethod
+    def changed_by(conn: Any, component_id: str) -> list[str]:
+        """Whoever made a revision after the last one released; none of them may approve the part."""
+        rows = conn.execute(
+            """
+            SELECT DISTINCT created_by FROM component_revisions
+            WHERE component_id = %s AND created_by <> '' AND version > COALESCE((
+                SELECT MAX(released.version) FROM component_release_records record
+                JOIN component_revisions released ON released.id = record.revision_id
+                WHERE record.component_id = %s), 0)
+            ORDER BY created_by
+            """,
+            (component_id, component_id),
+        ).fetchall()
+        return [str(row["created_by"]) for row in rows]
+
     def get_component_revision(
         self, conn: Any, component_id: str, revision_id: str
     ) -> dict[str, Any] | None:
@@ -966,13 +982,14 @@ class CatalogComponentReadModels:
             return None
         if released_only and normalize_workflow_stage(str(revision["release_status"])) != "released":
             return None
-        return self.component_payload(
+        payload = self.component_payload(
             conn,
             component,
             revision,
             released_view=released_only,
             representation_id=representation_id,
         )
+        return payload if released_only else {**payload, "changed_by": self.changed_by(conn, component_id)}
 
 
 __all__ = [
