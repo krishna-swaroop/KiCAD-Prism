@@ -435,13 +435,13 @@ function CablePanel({ view, harness, cable, canEdit, onSelect, onApply, onDelete
               {first ? ([["From", first.a], ["To", first.b]] as const).map(([label, { at }]) => { const end = endOf(harness, at); return <Fact key={label} label={label}><span className="font-mono">{designator(at)}</span>{end ? ` ${endTitle(end)}` : null}</Fact>; }) : null}
             </>
           ) : <PartField label="Part" missing="No part" value={cable.part} disabled={!canEdit} onSave={(part) => set({ part })} />}
-          <Row label="Shield">
+          {cable.bought && !cable.shielded ? null : <Row label="Shield">
             <Switch aria-label="Shield" checked={!!cable.shielded} disabled={!canEdit || (!cable.shielded && !lands)}
               onCheckedChange={(on) => {
                 if (on && !shield) addShield();
                 else onApply([...(shield ? [{ op: "remove-harness-items", harness: harness.id, list: "wires", ids: [shield.id] }] : []), setItems(harness, "cables", [cable.id], { shielded: null })]);
               }} />
-          </Row>
+          </Row>}
           {shield ? (["a", "b"] as const).filter((side) => endOf(harness, shield[side].at)).map((side) => <ShieldEnd key={side} harness={harness} wire={shield} side={side} canEdit={canEdit} onApply={onApply} />) : null}
           {cable.odMm !== undefined || added("odMm") ? <NumberField label="Diameter" unit="mm" value={cable.odMm} disabled={!canEdit} onSave={(odMm) => set({ odMm })} /> : null}
           {cable.label !== undefined || added("label") ? <TextField label="Label" value={cable.label} disabled={!canEdit} onSave={(label) => set({ label })} /> : null}

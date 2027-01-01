@@ -98,7 +98,7 @@ export function TextField({ label, name, bare, missing, value, mixed, inherited,
           }} />
         {wanted ? <Wanted /> : null}
         {tool ? <span className="absolute inset-y-0 right-0.5 flex items-center">{tool(draft ?? value ?? "")}</span>
-          : unit ? <span className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-muted-foreground">{unit}</span> : null}
+          : unit ? <span className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-xs text-muted-foreground">{unit}</span> : null}
         </div>
         {wrong && !held && refusal ? <span role="alert" className="block py-1 pl-2.5 text-destructive-text">{refusal}</span> : null}
       </div>

@@ -167,7 +167,7 @@ export function PinoutPanel({ componentId, canMutate }: { componentId: string; c
             ))}
           </ul>
         </>
-      ) : <p className="text-xs text-muted-foreground">None</p>}
+      ) : <p className="text-xs text-muted-foreground">No pinout</p>}
     </PanelCard>
   );
 }

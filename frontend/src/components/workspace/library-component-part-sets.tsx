@@ -164,7 +164,7 @@ export function PartSetsPanel({ componentId, canMutate }: { componentId: string;
             </li>
           ))}
         </ul>
-      ) : <p className="p-3 text-xs text-muted-foreground">None</p>}
+      ) : <p className="text-xs text-muted-foreground">No part sets</p>}
     </PanelCard>
   );
 }
