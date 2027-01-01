@@ -1344,6 +1344,77 @@ fn a_cut_adds_what_each_end_takes_and_the_nearest_length_typed_wins() {
 }
 
 #[test]
+fn a_finish_takes_the_place_of_a_housing() {
+    let finish = |finish: &str, more: Value| {
+        let mut fields = json!({ "finish": finish });
+        for (key, value) in more.as_object().expect("fields") {
+            fields[key] = value.clone();
+        }
+        done(
+            &wired(),
+            &json!([
+                { "op": "set-harness", "id": "h1", "defaults": { "awg": 22, "endAllowanceMm": 10 } },
+                add("bundles", &json!([{ "a": "c1", "b": "c2", "lengthMm": 100 }])),
+                set("ends", &json!(["c2"]), &json!({ "part": "HSG", "contacts": ["PIN"] })),
+                set("ends", &json!(["c1"]), &fields)
+            ]),
+        )
+    };
+    let bought = |doc: &Value| -> Vec<(String, Option<String>, usize)> {
+        let bom = view(doc).harnesses[0].bom.clone();
+        bom.into_iter()
+            .filter(|l| l.items.contains(&"C1".to_owned()))
+            .map(|l| (l.kind, l.mpn, l.quantity))
+            .collect()
+    };
+    let without = finish("ring", json!({}));
+    let wires = view(&without).harnesses[0].wires.len();
+    assert!(said(&without, "harness.no-housing").is_empty());
+    assert!(said(&without, "harness.no-contact").is_empty());
+    assert_eq!(said(&without, "harness.no-terminal").len(), 1);
+    assert_eq!(
+        bought(&without),
+        [("ring terminal".to_owned(), None, wires)]
+    );
+
+    let ring = finish("ring", json!({ "contacts": ["PIN"] }));
+    assert!(said(&ring, "harness.no-terminal").is_empty());
+    let ring = view(&ring);
+    assert_eq!(ring.harnesses[0].wires[0].cut_mm, Some(129.0));
+    assert!(ring.harnesses[0].ends[0].proposed_parts.is_empty());
+
+    // Solder needs no part, and a pin may differ from the rest.
+    let solder = finish("solder", json!({}));
+    assert!(bought(&solder).is_empty() && said(&solder, "harness.no-terminal").is_empty());
+    assert!(
+        view(&solder).harnesses[0].wires[0]
+            .lengths
+            .a
+            .insertion
+            .is_none()
+    );
+    let mixed = finish(
+        "ring",
+        json!({ "contacts": ["PIN"], "cavities": { "1": { "finish": "solder" } } }),
+    );
+    assert!(said(&mixed, "harness.no-terminal").is_empty());
+    assert!(view(&mixed).harnesses[0].ends[0].pins[0].contact.is_none());
+    let bare = finish(
+        "solder",
+        json!({ "cavities": { "1": { "finish": "ferrule" } } }),
+    );
+    assert_eq!(bought(&bare), [("ferrule".to_owned(), None, 1)]);
+    assert_eq!(said(&bare, "harness.no-terminal").len(), 1);
+
+    let both = json!([set(
+        "ends",
+        &json!(["c1"]),
+        &json!({ "finish": "ring", "part": "HSG" })
+    )]);
+    assert_eq!(refused(&wired(), &both).0, "invalid");
+}
+
+#[test]
 fn a_length_the_catalog_lacks_counts_as_nothing_and_is_named() {
     let doc = done(
         &wired(),

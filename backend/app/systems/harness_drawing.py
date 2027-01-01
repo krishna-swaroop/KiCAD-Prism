@@ -489,7 +489,7 @@ def _connector_tables(h: Mapping[str, Any]) -> list[Table]:
                     *(r[k] and r[k] + ("*" if k in r["not_checked"] else "") for k in ("contact", "seal")), r["plug"]) for p, r in zip([{}, *rows], rows)]
         fitted = [" ".join(filter(None, (_title_case(a["kind"]), a.get("part")))) for a in end.get("accessories") or []]
         name = names[end["id"]] or _title_case(end["kind"])
-        title = "  ".join(filter(None, (end["designator"], name, end.get("part") or "No housing chosen", *fitted)))
+        title = "  ".join(filter(None, (end["designator"], name, end.get("part") or outputs.FINISHES.get(end.get("finish") or "") or "No housing chosen", *fitted)))
         out.append(_table(title, (("PIN", 13), ("SIGNAL", 36), ("WIRE", 15), ("AWG", 9), ("MM²", 9), ("COLOR", 20), ("TO", 20), ("STRIP MM", 15), ("CONTACT", 26),
                                   ("SEAL", 22), ("PLUG", 22)), printed))
     return out

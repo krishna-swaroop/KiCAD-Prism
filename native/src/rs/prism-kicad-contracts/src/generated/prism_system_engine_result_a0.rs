@@ -3627,6 +3627,10 @@ pub struct SystemHarnessBundle {
 ///      "description": "The contact's MPN.",
 ///      "type": "string"
 ///    },
+///    "finish": {
+///      "description": "How its wire finishes; absent when as at the rest of the connector.",
+///      "$ref": "#/$defs/SystemHarnessFinish"
+///    },
 ///    "seal": {
 ///      "description": "The seal's MPN.",
 ///      "type": "string"
@@ -3639,6 +3643,9 @@ pub struct SystemHarnessBundle {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct SystemHarnessCavity {
+    ///How its wire finishes; absent when as at the rest of the connector.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub finish: ::std::option::Option<SystemHarnessFinish>,
     ///The contact's MPN.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub contact: ::std::option::Option<::std::string::String>,
@@ -3650,6 +3657,7 @@ impl ::std::default::Default for SystemHarnessCavity {
     fn default() -> Self {
         Self {
             contact: Default::default(),
+            finish: Default::default(),
             seal: Default::default(),
         }
     }
@@ -3846,6 +3854,10 @@ impl ::std::default::Default for SystemHarnessDefaults {
 ///      "description": "Its fixed designator, such as `C1`.",
 ///      "type": "string"
 ///    },
+///    "finish": {
+///      "description": "How its wires finish when no housing mates it; absent for a housing, and unless `connector`.",
+///      "$ref": "#/$defs/SystemHarnessFinish"
+///    },
 ///    "half": {
 ///      "description": "The half of it; absent unless `patch`.",
 ///      "$ref": "#/$defs/SystemPatchHalf"
@@ -3980,6 +3992,9 @@ pub struct SystemHarnessEnd {
     ///The half of it; absent unless `patch`.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub half: ::std::option::Option<SystemPatchHalf>,
+    ///How its wires finish when no housing mates it; absent for a housing, and unless `connector`.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub finish: ::std::option::Option<SystemHarnessFinish>,
     ///The housing's or terminal's MPN; absent when not chosen.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub part: ::std::option::Option<::std::string::String>,
@@ -4108,6 +4123,89 @@ impl ::std::convert::TryFrom<&::std::string::String> for SystemHarnessEndKind {
     }
 }
 impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessEndKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///How wires finish on a board or device without a housing that mates it.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "How wires finish on a board or device without a housing that mates it.",
+///  "type": "string",
+///  "enum": [
+///    "ring",
+///    "spade",
+///    "ferrule",
+///    "solder"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemHarnessFinish {
+    #[serde(rename = "ring")]
+    Ring,
+    #[serde(rename = "spade")]
+    Spade,
+    #[serde(rename = "ferrule")]
+    Ferrule,
+    #[serde(rename = "solder")]
+    Solder,
+}
+impl ::std::fmt::Display for SystemHarnessFinish {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Ring => f.write_str("ring"),
+            Self::Spade => f.write_str("spade"),
+            Self::Ferrule => f.write_str("ferrule"),
+            Self::Solder => f.write_str("solder"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemHarnessFinish {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "ring" => Ok(Self::Ring),
+            "spade" => Ok(Self::Spade),
+            "ferrule" => Ok(Self::Ferrule),
+            "solder" => Ok(Self::Solder),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemHarnessFinish {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemHarnessFinish {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessFinish {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,

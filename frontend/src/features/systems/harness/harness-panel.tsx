@@ -8,7 +8,7 @@ import { connectionName, type HarnessCad, type Op, type Stretch, type SystemDocu
 import { Figure, Progress } from "../rail-figures";
 import { AddMenu, Between, Head, Issues, Item, Section, State, Title } from "../rail-parts";
 import { notCopied } from "./copy";
-import { setItems, designator, endTitle, unsure } from "./model";
+import { FINISHES, designator, endTitle, finishAt, setItems, unsure } from "./model";
 import { NumberField, PartField, SizeField, useAdded } from "./fields";
 import { wireOps, type LinkPins } from "./route";
 import { endsOf, freeStretches, linkOf, sameStretch, stretchKey, stretchName } from "./stretches";
@@ -27,6 +27,8 @@ export function linkState(runs: Run[]): string | undefined | null {
   return open ? `${open} not wired` : undefined;
 }
 
+/** A housing mates it, or is to be chosen. */
+const unhoused = (e: ViewEnd) => !e.part && !e.finish;
 const housed = (e: ViewEnd) => e.kind === "connector" || e.kind === "patch";
 
 /** The first thing a harness still needs. */
@@ -36,7 +38,7 @@ export function harnessState(harness: ViewHarness | undefined, runs: Run[]): str
   if (runs.some((r) => !r.strands.length)) return "Not mapped";
   const open = runs.reduce((n, r) => n + r.strands.length - r.done, 0);
   if (open) return `${open} not wired`;
-  if (harness.ends.some((e) => housed(e) && !e.part)) return "No housing";
+  if (harness.ends.some((e) => housed(e) && unhoused(e))) return "No housing";
   return harness.bundles.some((b) => b.lengthMm === undefined) ? "No length" : harness.bundles.some(unsure) ? "Estimated length" : undefined;
 }
 
@@ -96,7 +98,7 @@ export function BundleLengths({ harness, bundles, from, canEdit, onSelect, onApp
 }
 
 /** Said by the progress. */
-const SAID = ["harness.no-housing", "harness.no-contact", "harness.link-unwired"];
+const SAID = ["harness.no-housing", "harness.no-contact", "harness.no-terminal", "harness.link-unwired"];
 const EXTRA = { odMm: "Diameter", endAllowanceMm: "Extra per end", bendRatio: "Bend radius" };
 
 export function HarnessPanel(props: Wired & {
@@ -115,7 +117,8 @@ export function HarnessPanel(props: Wired & {
   const ends = harness?.ends ?? [];
   const others = ends.filter((e) => !housed(e));
   const seats = ends.filter(housed).sort((p, q) => p.designator.localeCompare(q.designator, undefined, { numeric: true }));
-  const filled = seats.flatMap((e) => e.pins.filter((p) => p.wires.length));
+  const gripped = (e: ViewEnd) => e.pins.filter((p) => p.wires.length && finishAt(e, p.number) !== "solder");
+  const filled = seats.flatMap(gripped);
   const bundles = harness?.bundles ?? [];
   const unmeasured = bundles.find(unsure);
   const strands = model.runs.filter((r) => r.harness === id);
@@ -134,8 +137,8 @@ export function HarnessPanel(props: Wired & {
       <Figure>
         <Progress rows={[
           { label: "Pins wired", done: strands.reduce((n, r) => n + r.done, 0), of: strands.reduce((n, r) => n + r.strands.length, 0), onNext: openLink && onMissing ? () => onMissing(openLink.key) : undefined },
-          { label: "Housings", done: seats.filter((e) => e.part).length, of: seats.length, onNext: go(seats.find((e) => !e.part)) },
-          { label: "Contacts", done: filled.filter((p) => p.contact).length, of: filled.length, onNext: go(seats.find((e) => e.pins.some((p) => p.wires.length && !p.contact))) },
+          { label: "Housings", done: seats.filter((e) => e.part).length, of: seats.filter((e) => !e.finish).length, onNext: go(seats.find(unhoused)) },
+          { label: "Contacts", done: filled.filter((p) => p.contact).length, of: filled.length, onNext: go(seats.find((e) => gripped(e).some((p) => !p.contact))) },
           { label: "Lengths", done: bundles.filter((b) => !unsure(b)).length, of: bundles.length, onNext: unmeasured && onBundle ? () => onBundle(unmeasured.id) : undefined },
         ]} />
       </Figure>
@@ -170,8 +173,8 @@ export function HarnessPanel(props: Wired & {
           <div data-fields className="space-y-2">
             {seats.map((e) => (
               <div key={e.id}>
-                <Item wrap code={e.designator} onClick={() => onEnd(e)}><span className="text-foreground">{e.patch ? document.patches?.find((p) => p.id === e.patch)?.name : endTitle(e)}</span></Item>
-                <PartField bare label={`Housing of ${e.designator}`} missing="No housing" value={e.part} offered={e.proposedParts} disabled={!canEdit} onSave={(part) => onApply([setItems(harness!, "ends", [e.id], { part })])} />
+                <Item wrap code={e.designator} detail={e.finish ? FINISHES[e.finish] : undefined} onClick={() => onEnd(e)}><span className="text-foreground">{e.patch ? document.patches?.find((p) => p.id === e.patch)?.name : endTitle(e)}</span></Item>
+                {e.finish ? null : <PartField bare label={`Housing of ${e.designator}`} missing="No housing" value={e.part} offered={e.proposedParts} disabled={!canEdit} onSave={(part) => onApply([setItems(harness!, "ends", [e.id], { part })])} />}
               </div>
             ))}
           </div>

@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 
-import type { HarnessCad, TraceStart, ViewBundle, ViewCable, ViewEnd, ViewNode, ViewWire, WireEnd } from "../api";
+import type { Finish, HarnessCad, Op, TraceStart, ViewBundle, ViewCable, ViewEnd, ViewNode, ViewWire, WireEnd } from "../api";
 import { CrossSection, Face, Figure, Progress, Reading, Way } from "../rail-figures";
 import { faceOf, sectionOf } from "../rail-geometry";
 import { NetName } from "../net-name";
@@ -16,7 +16,7 @@ import { EndParts } from "./end-parts";
 import { ChoiceField, ColourField, Coverings, NumberField, PartField, SizeField, TextField, useAdded } from "./fields";
 import { BundleLengths, Estimate, HarnessPanel, holding, type Wired } from "./harness-panel";
 import { CutLengthSection, EndLengthsSection, PinLengthsSection } from "./lengths";
-import { COVERINGS, NODE_NAMES, SIDES, common, designator, endOf, endTitle, items, mm, nodeOf, pinOf, pinText, pinTitle, pointName, setItems, sizeText, unconnected, ungroupOps } from "./model";
+import { COVERINGS, FINISHES, NODE_NAMES, SIDES, common, designator, endOf, endTitle, finishAt, gripOf, items, mm, nodeOf, pinOf, pinText, pinTitle, pointName, setItems, sizeText, unconnected, ungroupOps } from "./model";
 import type { Missing } from "./missing";
 import { NetList } from "./net-list";
 import { PatchPanel } from "./patch-panel";
@@ -203,6 +203,7 @@ function PinPanel({ document, pins, missing, harness, end, number, canEdit, onSe
   const wires = harness.wires.filter((w) => point.wires.includes(w.id));
   const first = wires[0];
   const unit = document.occurrences?.find((o) => o.id === end.occ)?.kind === "device";
+  const finish = finishAt(end, number);
   const asked = missing.flatMap((m) => (m.a.at === end.id && m.a.cavity === number ? [{ ...m, far: m.b }] : m.b.at === end.id && m.b.cavity === number ? [{ ...m, far: m.a }] : []));
   const there = first && (first.a.at === end.id && first.a.cavity === number ? first.b : first.a);
   return (
@@ -213,8 +214,12 @@ function PinPanel({ document, pins, missing, harness, end, number, canEdit, onSe
       <Section>
         <Row label={unit ? "Name" : "Net"}><span className="pl-2.5"><NetName>{unit || !unconnected(point.net) ? pinTitle(point) : ""}</NetName></span></Row>
         {point.reserved ? <Fact label="Reserved"><Badge variant="warning">Do not connect</Badge></Fact> : null}
-        {point.contact !== null || end.cavities?.[number]?.contact || wires.length ? <Cavity harness={harness} end={end} number={number} what="contact" inherited={point.contact} canEdit={canEdit} onApply={onApply} /> : null}
-        {end.seals?.length || end.cavities?.[number]?.seal ? <Cavity harness={harness} end={end} number={number} what="seal" inherited={point.seal} canEdit={canEdit} onApply={onApply} /> : null}
+        {end.finish || end.cavities?.[number]?.finish ? (
+          <ChoiceField label="Finish" value={finish ?? "housing"} choices={{ ...(end.finish ? {} : { housing: "Housing" }), ...FINISHES } as Record<Finish | "housing", string>} disabled={!canEdit}
+            onSave={(next) => onApply([cavityOp(harness, end, number, { finish: next === (end.finish ?? "housing") ? null : next, contact: null, seal: null })])} />
+        ) : null}
+        {finish !== "solder" && (point.contact !== null || end.cavities?.[number]?.contact || wires.length) ? <Cavity harness={harness} end={end} number={number} what="contact" inherited={point.contact} canEdit={canEdit} onApply={onApply} /> : null}
+        {!finish && (end.seals?.length || end.cavities?.[number]?.seal) ? <Cavity harness={harness} end={end} number={number} what="seal" inherited={point.seal} canEdit={canEdit} onApply={onApply} /> : null}
         {point.unchecked?.length ? <Fact label="Not checked"><span className="text-warning-text">{`${point.unchecked.map((what) => (what === "contact" ? "Contact" : "Seal")).join(", ")} for this wire`}</span></Fact> : null}
       </Section>
       {first ? (
@@ -240,20 +245,24 @@ function PinPanel({ document, pins, missing, harness, end, number, canEdit, onSe
   );
 }
 
+/** Changes what one cavity takes instead of the connector's. */
+function cavityOp(harness: RailProps["harness"], end: ViewEnd, number: string, patch: object): Op {
+  const own = Object.fromEntries(Object.entries({ ...end.cavities?.[number], ...patch }).filter(([, v]) => v !== null));
+  const all = Object.fromEntries(Object.entries({ ...end.cavities, [number]: own }).filter(([, v]) => Object.keys(v).length));
+  return setItems(harness, "ends", [end.id], { cavities: Object.keys(all).length ? all : null });
+}
+
 /** The contact or seal of one cavity, when it is not the one chosen by wire size. */
 function Cavity({ harness, end, number, what, inherited, canEdit, onApply }: Pick<RailProps, "harness" | "canEdit" | "onApply"> & { end: ViewEnd; number: string; what: "contact" | "seal"; inherited: string | null }) {
+  const [grip] = gripOf(finishAt(end, number));
   return (
-    <PartField label={what === "contact" ? "Contact" : "Seal"} missing={what === "contact" ? "No contact" : undefined} value={end.cavities?.[number]?.[what]} inherited={inherited ?? undefined} disabled={!canEdit}
-      onSave={(mpn) => {
-        const own = Object.fromEntries(Object.entries({ ...end.cavities?.[number], [what]: mpn }).filter(([, v]) => v !== null));
-        const all = Object.fromEntries(Object.entries({ ...end.cavities, [number]: own }).filter(([, v]) => Object.keys(v).length));
-        onApply([setItems(harness, "ends", [end.id], { cavities: Object.keys(all).length ? all : null })]);
-      }} />
+    <PartField label={what === "contact" ? grip : "Seal"} missing={what === "contact" ? `No ${grip.toLowerCase()}` : undefined} value={end.cavities?.[number]?.[what]} inherited={inherited ?? undefined} disabled={!canEdit}
+      onSave={(mpn) => onApply([cavityOp(harness, end, number, { [what]: mpn })])} />
   );
 }
 
 /** Said by the fields and the progress of the panel. */
-const SAID = ["harness.no-housing", "harness.no-contact", "harness.no-gauge", "harness.link-unwired"];
+const SAID = ["harness.no-housing", "harness.no-contact", "harness.no-terminal", "harness.no-gauge", "harness.link-unwired"];
 
 /** A connector as its wires see it, where every contact's place is known, and how much of it is wired. */
 function EndFace({ harness, end, missing, picked, title, onPin }: Pick<RailProps, "harness" | "missing" | "onPin"> & { end: ViewEnd; picked?: string; title?: string }) {

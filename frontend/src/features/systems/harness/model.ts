@@ -1,6 +1,6 @@
 /** What the harness views share: how things are called, what a wire may join, and the ops an action makes. */
 import {
-  spelt, type EndKind, type EndPin, type HarnessList, type NodeKind, type Op, type SystemDocument, type ViewEnd, type ViewHarness, type ViewNode, type ViewWire, type WireEnd,
+  spelt, type EndKind, type EndPin, type Finish, type HarnessEnd, type HarnessList, type NodeKind, type Op, type SystemDocument, type ViewEnd, type ViewHarness, type ViewNode, type ViewWire, type WireEnd,
 } from "../api";
 import { numberer } from "./edits";
 import { sum, together } from "./runs";
@@ -94,6 +94,14 @@ export function readSize(text: string, metric = false): { awg: number | null; mm
   if (unit ? unit.toLowerCase() === "awg" : !metric && Number.isInteger(value)) return Number.isInteger(value) && value >= -3 && value <= 50 ? { awg: value, mm2: null } : null;
   return value > 0 && value <= 1000 ? { awg: null, mm2: value } : null;
 }
+
+export const FINISHES: Record<Finish, string> = { ring: "Ring terminals", spade: "Spade terminals", ferrule: "Ferrules", solder: "Soldered" };
+
+/** How the wire on a pin finishes; undefined in a housing. */
+export const finishAt = (end: HarnessEnd, number: string): Finish | undefined => end.cavities?.[number]?.finish ?? end.finish;
+
+/** What holds the wires, one of them and all: contacts, unless they finish without a housing. */
+export const gripOf = (finish: Finish | undefined): [string, string] => (finish === "ferrule" ? ["Ferrule", "Ferrules"] : finish ? ["Terminal", "Terminals"] : ["Contact", "Contacts"]);
 
 /** Two nets with different names; ends without a net say nothing. */
 export function netsDiffer(h: ViewHarness, a: WireEnd, b: WireEnd): boolean {

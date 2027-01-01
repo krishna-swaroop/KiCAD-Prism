@@ -11,7 +11,7 @@ use crate::derive::nets::Union;
 use crate::derive::patches::place_name;
 use crate::derive::{Context, listed};
 use crate::harness::{
-    CableKind, EndKind, Fitting, Harness, HarnessEnd, NodeKind, Wire, WireEnd, designator,
+    CableKind, EndKind, Finish, Fitting, Harness, HarnessEnd, NodeKind, Wire, WireEnd, designator,
 };
 use crate::names;
 use crate::out::{Action, EditAction, Severity};
@@ -478,7 +478,7 @@ fn contacts(work: &Work<'_>, ends: &[EndOut], findings: &mut Findings<'_>) {
             };
             let fits = match &pin.contact {
                 Some(mpn) => takes(catalog.facts(mpn), size) != Some(false),
-                None => item.contacts.is_empty(),
+                None => item.contacts.is_empty() || !item.chooses(&pin.number),
             };
             if !fits {
                 let entry = wrong
@@ -531,8 +531,13 @@ fn contacts(work: &Work<'_>, ends: &[EndOut], findings: &mut Findings<'_>) {
                 ("harness.contact-gauge", Severity::Error),
                 &format!("{}/{}:{token}", h.id, item.id),
                 format!(
-                    "{}: no contact chosen for pin {} takes {size}",
+                    "{}: no {} chosen for pin {} takes {size}",
                     work.end_name(item),
+                    if item.finish.is_some() {
+                        "terminal"
+                    } else {
+                        "contact"
+                    },
                     listed(&cavities)
                 ),
                 items,
@@ -543,6 +548,7 @@ fn contacts(work: &Work<'_>, ends: &[EndOut], findings: &mut Findings<'_>) {
             .pins
             .iter()
             .filter(|p| !p.wires.is_empty() && p.seal.is_none() && !item.seals.is_empty())
+            .filter(|p| item.finish_at(&p.number).is_none())
             .map(|p| p.number.clone())
             .collect();
         if !unsealed.is_empty() {
@@ -634,7 +640,7 @@ fn missing_parts(work: &Work<'_>, ends: &[EndOut], wires: &[WireOut], findings: 
             .collect()
     };
     let housed = |e: &&EndOut| matches!(e.item.kind, EndKind::Connector | EndKind::Patch);
-    let bare = names(&|e| housed(e) && e.item.part.is_none());
+    let bare = names(&|e| housed(e) && e.item.finish.is_none() && e.item.part.is_none());
     whole(
         work,
         ("harness.no-housing", Severity::Warning),
@@ -642,13 +648,27 @@ fn missing_parts(work: &Work<'_>, ends: &[EndOut], wires: &[WireOut], findings: 
         &bare,
         findings,
     );
-    let open = names(&|e| {
-        housed(e)
-            && e.item.contacts.is_empty()
-            && e.pins
-                .iter()
-                .any(|p| !p.wires.is_empty() && p.contact.is_none())
-    });
+    // Whether a wired cavity has nothing on its wire, in a housing or with a finish.
+    let without = |e: &EndOut, in_housing: bool| {
+        e.pins.iter().any(|p| {
+            let finish = e.item.finish_at(&p.number);
+            let chosen = e.item.chooses(&p.number) && !e.item.contacts.is_empty();
+            !p.wires.is_empty()
+                && p.contact.is_none()
+                && !chosen
+                && finish != Some(Finish::Solder)
+                && finish.is_none() == in_housing
+        })
+    };
+    let untipped = names(&|e| housed(e) && without(e, false));
+    whole(
+        work,
+        ("harness.no-terminal", Severity::Warning),
+        "no terminal chosen for",
+        &untipped,
+        findings,
+    );
+    let open = names(&|e| housed(e) && without(e, true));
     whole(
         work,
         ("harness.no-contact", Severity::Warning),

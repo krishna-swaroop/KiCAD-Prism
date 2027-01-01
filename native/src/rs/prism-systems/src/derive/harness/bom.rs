@@ -2,7 +2,7 @@
 
 use super::out::{BomItem, BomLine, BomUse, EndOut, HarnessOut, SystemBomLine, WireOut};
 use super::{Shared, Work};
-use crate::harness::{EndKind, Fitting, NodeKind, designator};
+use crate::harness::{EndKind, Finish, Fitting, NodeKind, designator};
 
 struct Bom<'a> {
     work: &'a Work<'a>,
@@ -76,6 +76,7 @@ impl Bom<'_> {
             // Harnesses that share a connector share its housing: it is bought once.
             let owns = place.is_none_or(|p| shared.owns(p, &h.id));
             let what = match item.kind {
+                EndKind::Connector if item.finish.is_some() => None,
                 EndKind::Connector | EndKind::Patch => Some("housing"),
                 EndKind::Terminal => Some("terminal"),
                 EndKind::Lead => None,
@@ -87,15 +88,22 @@ impl Bom<'_> {
                 self.fitting(fitting, id, Amount::Each);
             }
             for pin in &end.pins {
+                let grip = match item.finish_at(&pin.number) {
+                    None => Some("contact"),
+                    Some(Finish::Ring) => Some("ring terminal"),
+                    Some(Finish::Spade) => Some("spade terminal"),
+                    Some(Finish::Ferrule) => Some("ferrule"),
+                    Some(Finish::Solder) => None,
+                };
                 // A wired cavity needs a contact, chosen or not.
-                if what == Some("housing") && !pin.wires.is_empty() && pin.contact.is_none() {
-                    self.add("contact", None, None, id, Amount::Each);
+                let grip = grip.filter(|_| {
+                    matches!(item.kind, EndKind::Connector | EndKind::Patch)
+                        && !pin.wires.is_empty()
+                });
+                if let Some(grip) = grip {
+                    self.add(grip, pin.contact.as_deref(), None, id, Amount::Each);
                 }
-                for (kind, mpn) in [
-                    ("contact", &pin.contact),
-                    ("seal", &pin.seal),
-                    ("plug", &pin.plug),
-                ] {
+                for (kind, mpn) in [("seal", &pin.seal), ("plug", &pin.plug)] {
                     if let Some(mpn) = mpn {
                         self.add(kind, Some(mpn), None, id, Amount::Each);
                     }

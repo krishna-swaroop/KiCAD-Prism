@@ -1417,6 +1417,9 @@ model SystemHarnessFitting {
 
 /** What a cavity takes instead of the choice by size. An absent field follows the choice. */
 model SystemHarnessCavity {
+  /** How its wire finishes; absent when as at the rest of the connector. */
+  finish?: SystemHarnessFinish;
+
   /** The contact's MPN. */
   contact?: string;
 
@@ -1485,6 +1488,9 @@ model SystemHarnessEnd {
 
   /** The half of it; absent unless `patch`. */
   half?: SystemPatchHalf;
+
+  /** How its wires finish when no housing mates it; absent for a housing, and unless `connector`. */
+  finish?: SystemHarnessFinish;
 
   /** The housing's or terminal's MPN; absent when not chosen. */
   part?: string;
@@ -1754,6 +1760,21 @@ model SystemWireLengths {
 
   /** At its `b` end. */
   b: SystemEndLengths;
+}
+
+/** How wires finish on a board or device without a housing that mates it. */
+enum SystemHarnessFinish {
+  /** Ring terminals. */
+  ring,
+
+  /** Spade terminals. */
+  spade,
+
+  /** Ferrules. */
+  ferrule,
+
+  /** Nothing but solder. */
+  solder,
 }
 
 /** One end of a wire. */

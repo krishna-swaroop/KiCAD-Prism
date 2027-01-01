@@ -2874,6 +2874,10 @@
                     "$ref": "#/$defs/SystemPatchHalf",
                     "description": "The half of it; absent unless `patch`."
                 },
+                "finish": {
+                    "$ref": "#/$defs/SystemHarnessFinish",
+                    "description": "How its wires finish when no housing mates it; absent for a housing, and unless `connector`."
+                },
                 "part": {
                     "type": "string",
                     "description": "The housing's or terminal's MPN; absent when not chosen."
@@ -4551,6 +4555,16 @@
             ],
             "description": "What an end is."
         },
+        "SystemHarnessFinish": {
+            "type": "string",
+            "enum": [
+                "ring",
+                "spade",
+                "ferrule",
+                "solder"
+            ],
+            "description": "How wires finish on a board or device without a housing that mates it."
+        },
         "SystemHarnessFitting": {
             "type": "object",
             "properties": {
@@ -5359,6 +5373,10 @@
         "SystemHarnessCavity": {
             "type": "object",
             "properties": {
+                "finish": {
+                    "$ref": "#/$defs/SystemHarnessFinish",
+                    "description": "How its wire finishes; absent when as at the rest of the connector."
+                },
                 "contact": {
                     "type": "string",
                     "description": "The contact's MPN."

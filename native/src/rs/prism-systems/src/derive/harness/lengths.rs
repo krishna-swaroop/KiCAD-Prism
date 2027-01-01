@@ -5,7 +5,7 @@
 
 use super::Work;
 use super::out::{Basis, EndOut, Lengths, Term, WireLengths};
-use crate::harness::{EndKind, HarnessEnd, OwnLengths, Wire, WireEnd};
+use crate::harness::{EndKind, Finish, HarnessEnd, OwnLengths, Wire, WireEnd};
 use crate::sources::HarnessFacts;
 
 type Fact = fn(&HarnessFacts) -> Option<f64>;
@@ -94,7 +94,10 @@ fn at(work: &Work<'_>, ends: &[EndOut], on: &WireEnd) -> Lengths {
     let end = ends.iter().find(|e| e.item.id == on.at);
     let place = match end {
         Some(out) => {
+            let finish = on.cavity.as_deref().and_then(|c| out.item.finish_at(c));
+            let soldered = finish == Some(Finish::Solder);
             let grip = match out.item.kind {
+                _ if soldered => None,
                 EndKind::Connector | EndKind::Patch => on.cavity.as_deref().map(|cavity| {
                     let pin = out.pins.iter().find(|p| p.number == cavity);
                     pin.and_then(|p| p.contact.as_deref())
@@ -105,7 +108,7 @@ fn at(work: &Work<'_>, ends: &[EndOut], on: &WireEnd) -> Lengths {
             Place {
                 end: Some(&out.item),
                 grip,
-                bared: out.item.kind == EndKind::Lead,
+                bared: soldered || out.item.kind == EndKind::Lead,
             }
         }
         None => Place {
@@ -142,6 +145,7 @@ pub(super) fn of_end(work: &Work<'_>, end: &EndOut) -> Lengths {
     let mut contacts: Vec<&str> = end
         .pins
         .iter()
+        .filter(|p| item.chooses(&p.number))
         .filter_map(|p| p.contact.as_deref())
         .collect();
     if contacts.is_empty() {
@@ -149,7 +153,9 @@ pub(super) fn of_end(work: &Work<'_>, end: &EndOut) -> Lengths {
     }
     contacts.sort_unstable();
     contacts.dedup();
+    let soldered = item.finish == Some(Finish::Solder);
     let grip = match item.kind {
+        _ if soldered => None,
         EndKind::Terminal => Some(item.part.as_deref()),
         // Different contacts have lengths of their own.
         _ if cavities => Some(match contacts[..] {
@@ -161,7 +167,7 @@ pub(super) fn of_end(work: &Work<'_>, end: &EndOut) -> Lengths {
     let place = Place {
         end: Some(item),
         grip,
-        bared: item.kind == EndKind::Lead,
+        bared: soldered || item.kind == EndKind::Lead,
     };
     let mut found = resolve(work, &[(Basis::End, item.lengths.as_ref())], &place);
     if contacts.len() > 1 {
