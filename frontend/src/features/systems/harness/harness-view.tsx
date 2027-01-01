@@ -3,7 +3,7 @@ import { Cable as CableIcon, ChevronDown, Layers, Merge, Plug, Plus, Spline, Spl
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 
@@ -13,6 +13,7 @@ import { AutowireDialog } from "./autowire-dialog";
 import { CadStatus, takeShape } from "./cad";
 import { AddConnectorDialog } from "./connector-pick";
 import { numberer } from "./edits";
+import { ImportWiresDialog } from "./import-wires-dialog";
 import { HarnessBar, ROOMY, WIDE, type HarnessTab } from "./harness-bar";
 import { board } from "./formboard";
 import { LayoutCanvas, type LayoutTool } from "./layout-canvas";
@@ -69,6 +70,7 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
   const place = `${source.systemId} ${harness.id}`;
   const [proposing, setProposing] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [importing, setImporting] = useState(false);
   const wires = harness.wires.filter((w) => selected.includes(w.id));
   // Escape goes back to Select.
   const [held, setHeld] = useState<{ tool: LayoutTool; epoch: number }>({ tool: "select", epoch: cancelled });
@@ -163,6 +165,8 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
                     <>
                       <DropdownMenuItem onSelect={() => addEnd("terminal")}>Terminal</DropdownMenuItem>
                       <DropdownMenuItem onSelect={() => addEnd("lead")}>Flying lead</DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem onSelect={() => setImporting(true)}>Wires from a list</DropdownMenuItem>
                     </>
                   )}
                 </DropdownMenuContent>
@@ -212,6 +216,7 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
         </section>
       ) : null}
       {adding ? <AddConnectorDialog document={document} occurrences={occurrences} harness={harness} onOpenChange={setAdding} onApply={onApply} /> : null}
+      {importing ? <ImportWiresDialog harness={harness} stored={document.harnesses?.find((h) => h.id === harness.id)?.wires ?? []} onOpenChange={setImporting} onApply={onApply} /> : null}
       {proposing ? (
         <AutowireDialog harness={harness} onOpenChange={setProposing}
           onAdd={(proposed) => onApply([items(harness, "wires", proposed.map(({ a, b }) => ({ a, b })))])} />

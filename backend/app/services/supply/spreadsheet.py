@@ -1,6 +1,6 @@
-"""The first sheet of an Excel file as rows of text. Pure apart from openpyxl; no database.
+"""The sheets of an Excel file as rows of text. Pure apart from openpyxl; no database.
 
-Used for uploaded BOMs and the ECHA candidate list. Only Office Open XML files
+Used for uploaded BOMs, the ECHA candidate list and wire lists. Only Office Open XML files
 (.xlsx, .xlsm) are read; the archive's unpacked size is checked before openpyxl
 opens it, so a small file cannot unpack into gigabytes.
 """
@@ -34,6 +34,11 @@ def _text(cell: object) -> str:
 
 def first_sheet_rows(data: bytes, *, max_bytes: int, max_unpacked: int) -> list[list[str]]:
     """Every non-blank row of the first sheet, each cell as text."""
+    return sheet_rows(data, max_bytes=max_bytes, max_unpacked=max_unpacked, sheets=1)[0][1]
+
+
+def sheet_rows(data: bytes, *, max_bytes: int, max_unpacked: int, sheets: int) -> list[tuple[str, list[list[str]]]]:
+    """The first ``sheets`` sheets by name, each with its non-blank rows, every cell as text."""
 
     from openpyxl import load_workbook
 
@@ -45,11 +50,13 @@ def first_sheet_rows(data: bytes, *, max_bytes: int, max_unpacked: int) -> list[
                 raise SpreadsheetError("The spreadsheet is too large once unpacked.")
         book = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
         try:
-            rows = [[_text(cell) for cell in row] for row in book.worksheets[0].iter_rows(values_only=True)]
+            found = [(sheet.title, [[_text(cell) for cell in row] for row in sheet.iter_rows(values_only=True)]) for sheet in book.worksheets[:sheets]]
+            if not found:
+                raise SpreadsheetError("The spreadsheet has no sheet with cells.")
         finally:
             book.close()
     except SpreadsheetError:
         raise
     except Exception as exc:  # noqa: BLE001 - a damaged or foreign file is the person's to fix, whatever the library raised
         raise SpreadsheetError("The file is not a readable Excel spreadsheet. Export it as CSV, or save it again as .xlsx.") from exc
-    return [row for row in rows if any(cell.strip() for cell in row)]
+    return [(title, [row for row in rows if any(cell.strip() for cell in row)]) for title, rows in found]

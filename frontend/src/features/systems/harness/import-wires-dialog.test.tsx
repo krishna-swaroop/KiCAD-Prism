@@ -1,0 +1,41 @@
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+
+import type { Op, ViewHarness } from "../api";
+import { ImportWiresDialog } from "./import-wires-dialog";
+
+afterEach(cleanup);
+
+const pins = ["1", "2", "3"].map((number) => ({ number, name: null, net: null, reserved: false, wires: [], contact: null, seal: null, plug: null }));
+const wire = { id: "w1", designator: "W1", a: { at: "c1", cavity: "1" }, b: { at: "c2", cavity: "1" }, color: "red", gauge: 28, sizeMm2: null, cutFrom: null, cutMm: null, route: [] };
+const harness = {
+  id: "h1", name: "Main", defaults: {}, nodes: [], bundles: [], cables: [], wires: [wire],
+  ends: ["c1", "c2"].map((id) => ({ id, designator: id.toUpperCase(), kind: "connector", name: null, pins })),
+} as unknown as ViewHarness;
+
+function open(onApply = vi.fn<(ops: Op[]) => void>()) {
+  render(<ImportWiresDialog harness={harness} stored={[]} onOpenChange={() => {}} onApply={onApply} />);
+  return onApply;
+}
+const paste = (text: string) => fireEvent.paste(screen.getByText("Drop a file or paste rows"), { clipboardData: { getData: () => text } });
+
+it("shows what pasted rows change before anything does", async () => {
+  const onApply = open();
+  paste("From\tTo\tAWG\tBatch\nC1-1\tC2-1\t26\tA7\nC1-2\tC2-2\t28\tA7\nC1-9\tC2-3\t28\tA7");
+  expect((await screen.findByRole("combobox", { name: "AWG is" })).textContent).toBe("Size, AWG");
+  expect(screen.getByRole("combobox", { name: "Batch is" }).textContent).toBe("Not used");
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  const rows = within(screen.getByRole("table", { name: "Changes" })).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell").map((c) => c.textContent));
+  expect(rows).toEqual([["", "C1 has no pin 9", "C1-9", "C2-3", ""], ["W1", "Changed", "C1-1", "C2-1", "28 AWG 26 AWG"], ["", "New", "C1-2", "C2-2", "28 AWG"]]);
+  expect(onApply).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Import 2 wires" }));
+  expect(onApply.mock.calls[0][0].map((op) => op.op)).toEqual(["set-harness-items", "add-harness-items"]);
+});
+
+it("cannot go on without both ends, and says when there is nothing to read", async () => {
+  open();
+  paste("Hello");
+  expect((await screen.findByRole("alert")).textContent).toBe("There are no rows in it");
+  paste("Left\tRight\nC1-1\tC2-1");
+  expect((await screen.findByRole("button", { name: "Next" }) as HTMLButtonElement).disabled).toBe(true);
+});
