@@ -463,6 +463,53 @@ class RestoreStageTests(unittest.TestCase):
             self.assertIn("Board.kicad_pcb is not what the archive holds", out.getvalue())
             self.assertNotIn("other is not", out.getvalue())
 
+    def _payload(self, tmp: str, files: list[tuple[str, str]], links: dict[str, str] | None = None) -> Path:
+        payload = Path(tmp) / "payload"
+        with tarfile.open(payload, "w:gz") as archive:
+            for name, text in files:
+                info = tarfile.TarInfo(name)
+                info.size = len(text)
+                archive.addfile(info, io.BytesIO(text.encode()))
+            for name, target in (links or {}).items():
+                info = tarfile.TarInfo(name)
+                info.type, info.linkname = tarfile.LNKTYPE, target
+                archive.addfile(info)
+        return payload
+
+    def test_a_damaged_file_with_hard_links_is_repaired_under_every_name(self) -> None:
+        """Archives by v5.4.0-alpha and older hold them."""
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = self._payload(tmp, [("./a", "hello"), ("./z", "z")], {"./b": "./a"})
+            with self._damaging(1, "a"), contextlib.redirect_stdout(io.StringIO()):
+                prism_backup.unpack_checked(payload, Path(tmp) / "out")
+            self.assertEqual({p.name: p.read_text() for p in (Path(tmp) / "out").iterdir()},
+                             {"a": "hello", "b": "hello", "z": "z"})
+
+    def test_names_that_differ_only_in_case_do_not_stop_a_restore(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = self._payload(tmp, [("./README", "one"), ("./other", "x"), ("./readme", "three")])
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                prism_backup.unpack_checked(payload, Path(tmp) / "out")
+            found = {p.name: p.read_text() for p in (Path(tmp) / "out").iterdir()}
+            if len(found) == 2:  # a disk that ignores case
+                self.assertIn("are one file on this disk", out.getvalue())
+                self.assertIn("three", found.values())
+            else:
+                self.assertEqual(found, {"README": "one", "readme": "three", "other": "x"})
+                # Damage is damage there.
+                (Path(tmp) / "out/README").write_text("bad", encoding="utf-8")
+                self.assertEqual(prism_backup.damaged_files(payload, Path(tmp) / "out"), ["./README"])
+
+    def test_a_file_held_twice_is_compared_with_the_last_one(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = self._payload(tmp, [("a", "old"), ("b", "b"), ("a", "new")])
+            with self._damaging(1, "a"), contextlib.redirect_stdout(io.StringIO()):
+                prism_backup.unpack_checked(payload, Path(tmp) / "out")
+            self.assertEqual((Path(tmp) / "out/a").read_text(), "new")
+
+    def test_names_that_are_not_utf8_can_be_shown(self) -> None:
+        prism_backup._shown(b"caf\xe9".decode("utf-8", "surrogateescape")).encode("utf-8")
+
     def test_read_only_files_do_not_stop_a_swap_or_a_second_attempt(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             live, incoming = Path(tmp) / "live", Path(tmp) / ".live.incoming"

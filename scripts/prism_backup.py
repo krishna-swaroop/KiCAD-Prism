@@ -49,6 +49,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import unicodedata
 from collections.abc import Callable, Iterator
 from datetime import datetime, timezone
 from pathlib import Path
@@ -750,57 +751,92 @@ def extract_all(handle: tarfile.TarFile, target: Path, members: list[tarfile.Tar
         handle.extractall(target, members)
 
 
+def _same_content(expected: BinaryIO, path: Path) -> bool:
+    try:
+        with path.open("rb") as found:
+            while True:
+                chunk = expected.read(1024 * 1024)
+                if chunk != found.read(len(chunk) or 1):
+                    return False
+                if not chunk:
+                    return True
+    except FileNotFoundError:
+        return False
+
+
 def damaged_files(payload: Path, unpacked: Path) -> list[str]:
     """The files in ``unpacked`` that are not what ``payload`` holds."""
-    damaged: dict[str, bool] = {}
+    intact: dict[str, bool] = {}
+    links: dict[str, str] = {}
     with tarfile.open(payload, "r:gz") as handle:
         progress = Progress()
         for member in handle:
-            if not member.isfile():
-                continue
-            # A quick archive can hold a file twice; the last one was unpacked last.
-            damaged[member.name] = False
-            try:
-                with handle.extractfile(member) as expected, (unpacked / member.name).open("rb") as found:
-                    while True:
-                        chunk = expected.read(1024 * 1024)
-                        if chunk != found.read(len(chunk) or 1):
-                            damaged[member.name] = True
-                            break
-                        if not chunk:
-                            break
-            except FileNotFoundError:
-                damaged[member.name] = True
-            progress.add(1, member.size)
-    return sorted(name for name, is_damaged in damaged.items() if is_damaged)
+            if member.isfile():
+                # A quick archive can hold a file twice; the last one was unpacked last.
+                intact.pop(member.name, None)
+                with handle.extractfile(member) as expected:
+                    intact[member.name] = _same_content(expected, unpacked / member.name)
+                progress.add(1, member.size)
+            elif member.islnk():
+                links[member.name] = member.linkname
+    # Where README and readme are one file, the last one is what is there.
+    last: dict[str, str] = {}
+    for name in intact:
+        last[unicodedata.normalize("NFC", name).casefold()] = name
+    for name, is_intact in intact.items():
+        other = last[unicodedata.normalize("NFC", name).casefold()]
+        if not is_intact and other != name and (unpacked / name).exists() and (unpacked / name).samefile(unpacked / other):
+            intact[name] = True
+            tui.warn(f"{_shown(name)} and {_shown(other)} are one file on this disk; only the second was restored.")
+    for name, target in links.items():
+        if not intact.get(target, True):
+            intact[name] = False
+        elif not (unpacked / target).is_file():
+            intact[name] = False
+        else:
+            with (unpacked / target).open("rb") as expected:
+                intact[name] = _same_content(expected, unpacked / name)
+    return sorted(name for name, is_intact in intact.items() if not is_intact)
+
+
+def _shown(name: str) -> str:
+    """A name that can be printed even when it is not valid UTF-8."""
+    return name.encode("utf-8", "backslashreplace").decode("utf-8")
 
 
 def unpack_checked(payload: Path, unpacked: Path) -> None:
-    """Unpack ``payload`` and read every file back.
+    """Unpack ``payload`` and compare every file with it.
 
-    The archive's checksums say nothing about what reached the disk, and a host with
+    The archive's checksums say nothing about what was written from it, and a host with
     bad memory does change a bit in one file of many. Such a file is written again.
     """
     with tarfile.open(payload, "r:gz") as handle:
         extract_all(handle, unpacked)
+    damaged = damaged_files(payload, unpacked)
     for _attempt in range(3):
-        damaged = damaged_files(payload, unpacked)
         if not damaged:
             return
         for name in damaged[:20]:
-            tui.warn(f"{name} is not what the archive holds; writing it again.")
+            tui.warn(f"{_shown(name)} is not what the archive holds; writing it again.")
         tui.info("That points at this host's memory or disk. Check both.")
-        again = set(damaged)
-        for name in damaged:
-            with contextlib.suppress(FileNotFoundError):
-                os.chmod(unpacked / name, stat.S_IREAD | stat.S_IWRITE)  # Windows keeps read-only files
-                (unpacked / name).unlink()
-        with tarfile.open(payload, "r:gz") as handle:
-            extract_all(handle, unpacked, [member for member in handle if member.name in again])
-    raise BackupError(
-        f"{len(damaged)} file(s) from {payload.name} keep coming out damaged, so nothing was replaced. "
-        "The application is stopped. Check this host's memory and disk."
-    )
+        try:
+            for name in damaged:
+                with contextlib.suppress(FileNotFoundError):
+                    os.chmod(unpacked / name, stat.S_IREAD | stat.S_IWRITE)  # Windows keeps read-only files
+                    (unpacked / name).unlink()
+            again = set(damaged)
+            with tarfile.open(payload, "r:gz") as handle:
+                extract_all(handle, unpacked, [member for member in handle if member.name in again])
+        except OSError as error:
+            raise BackupError(
+                f"Could not write a damaged file again: {error}. Nothing was replaced, but the application is stopped."
+            ) from error
+        damaged = damaged_files(payload, unpacked)
+    if damaged:
+        raise BackupError(
+            f"{len(damaged)} file(s) from {payload.name} keep coming out damaged, so nothing was replaced. "
+            "The application is stopped. Check this host's memory and disk."
+        )
 
 
 def archive_directory(source: Path, target: Path) -> None:
@@ -1167,23 +1203,23 @@ def staging_directory(near: Path, purpose: str) -> tempfile.TemporaryDirectory:
     return tempfile.TemporaryDirectory(dir=near, prefix=f".prism-{purpose}-")
 
 
-def _writable_again(function: Callable, path: str, _error: object) -> None:
-    os.chmod(path, stat.S_IWRITE)
-    function(path)
-
-
 def remove_tree(folder: Path, *, ignore_errors: bool = False) -> None:
     """Delete a folder. Windows refuses to delete read-only files, such as Git's objects."""
-    try:
-        if os.name != "nt":
-            shutil.rmtree(folder)
-        elif sys.version_info >= (3, 12):
-            shutil.rmtree(folder, onexc=_writable_again)
-        else:
-            shutil.rmtree(folder, onerror=_writable_again)
-    except OSError:
-        if not ignore_errors:
-            raise
+
+    def again(function: Callable, path: str, _error: object) -> None:
+        try:
+            os.chmod(path, stat.S_IWRITE)
+            function(path)
+        except OSError:
+            if not ignore_errors:
+                raise
+
+    if os.name != "nt":
+        shutil.rmtree(folder, ignore_errors=ignore_errors)
+    elif sys.version_info >= (3, 12):
+        shutil.rmtree(folder, onexc=again)
+    else:
+        shutil.rmtree(folder, onerror=again)
 
 
 def previous_directory(destination: Path) -> Path:
