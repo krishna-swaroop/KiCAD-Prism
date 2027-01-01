@@ -98,6 +98,13 @@ fn at(work: &Work<'_>, ends: &[EndOut], on: &WireEnd) -> Lengths {
     let place = match end {
         Some(out) => {
             let finish = on.cavity.as_deref().and_then(|c| out.item.finish_at(c));
+            if finish == Some(Finish::Prewired) {
+                // It comes out of its connector: only what is fitted over it takes any of it.
+                return Lengths {
+                    entry: entry(work, &out.fitted),
+                    ..Lengths::default()
+                };
+            }
             let soldered = finish == Some(Finish::Solder);
             let grip = match out.item.kind {
                 _ if soldered => None,
@@ -139,6 +146,12 @@ pub(super) fn of_wire(
     wire: &Wire,
     bundles_mm: Option<f64>,
 ) -> WireLengths {
+    if work.bought.from(wire).is_some_and(|f| f.whole) {
+        return WireLengths {
+            bundles_mm,
+            ..WireLengths::default()
+        };
+    }
     WireLengths {
         bundles_mm,
         a: at(work, ends, &wire.a),
@@ -149,6 +162,15 @@ pub(super) fn of_wire(
 /// What the wires at an end take unless they say otherwise.
 pub(super) fn of_end(work: &Work<'_>, end: &EndOut) -> Lengths {
     let item = &end.item;
+    if end.comes_with.is_some() {
+        return Lengths::default();
+    }
+    if item.prewired() {
+        return Lengths {
+            entry: entry(work, &end.fitted),
+            ..Lengths::default()
+        };
+    }
     let cavities = matches!(item.kind, EndKind::Connector | EndKind::Patch);
     let mut contacts: Vec<&str> = end
         .pins

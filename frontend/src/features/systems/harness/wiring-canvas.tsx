@@ -14,10 +14,7 @@ import { ZoomButtons } from "../zoom-buttons";
 import { wiresIn } from "./box-select";
 import { destinations, pinOptions, pinsOf, placeCode, placeName, placeOptions } from "./destinations";
 import { CARD, HEAD, PART, ROW, TABLE, curve, path, wiringGeometry, type Card, type Part, type Point, type Port, type WiringGeometry } from "./geometry";
-import {
-  pinText,
-  WIRE_COLOURS, designator, endTitle, finishText, leaf, netAt, netsDiffer, pinOf, pointKey, pointName, refusal, refusalBetween, samePoint, unconnected, wiresAt, type Refusal,
-} from "./model";
+import { designator, endTitle, holds, leaf, netAt, netsDiffer, pinOf, pinText, pointKey, pointName, refusal, type Refusal, refusalBetween, samePoint, unconnected, WIRE_COLOURS, wiresAt } from "./model";
 import type { Missing } from "./missing";
 import { PickList } from "./pick-list";
 import { shortened, shortenedApart } from "./system-wiring-geometry";
@@ -173,7 +170,7 @@ function EndCard({ card, harness, selected, pin, from, moving, faded, canEdit, p
     return known && !unconnected(known.net) ? leaf(known.net) : (end.kind === "patch" ? netAt(harness, point) : null) ?? (known?.name === point.cavity ? undefined : known?.name) ?? point.land ?? "";
   };
   const short = shortenedApart(card.rows.map((r) => netOf(r.point)), 24);
-  const housing = end.finish ? finishText(end)! : [end.part ?? (end.kind === "connector" || end.kind === "patch" ? "No housing" : "No part"), finishText(end)].filter(Boolean).join(", ");
+  const held = holds(end);
   return (
     <g opacity={faded ? 0.3 : 1}>
       <g data-item={end.id} data-handle className="cursor-grab">
@@ -181,7 +178,7 @@ function EndCard({ card, harness, selected, pin, from, moving, faded, canEdit, p
         <text x={x + 10} y={y + 17} fontSize={12} className="select-none fill-foreground font-semibold">
           {end.designator}<tspan dx={6} className="font-normal">{shortened(endTitle(end), 46)}</tspan>
         </text>
-        <text x={x + 10} y={y + 32} fontSize={10} className={cn("select-none", end.part || end.finish ? "fill-muted-foreground" : "fill-warning-text")}>{clip(housing, 48)}</text>
+        <text x={x + 10} y={y + 32} fontSize={10} className={cn("select-none", held.open ? "fill-warning-text" : "fill-muted-foreground")}>{clip(held.text, 48)}</text>
         <line x1={x} x2={x + CARD} y1={y + HEAD - 20} y2={y + HEAD - 20} className="stroke-border" />
         {([["Pin", TABLE.pin], ["Net", TABLE.net], ["To", TABLE.to.x + 6], ["Pin", TABLE.cavity.x + 6]] as const).map(([title, at]) => (
           <text key={at} x={x + at} y={y + HEAD - 7} fontSize={10} className="select-none fill-muted-foreground">{title}</text>

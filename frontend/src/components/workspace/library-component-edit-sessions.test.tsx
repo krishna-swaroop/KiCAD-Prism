@@ -8,7 +8,7 @@ vi.mock("./catalog-client", async (importOriginal) => {
     const actual = await importOriginal<typeof import("./catalog-client")>();
     return Object.fromEntries(Object.entries(actual).map(([name, value]) => [
         name,
-        name.endsWith("Url") ? value : vi.fn(async () => ({ items: [] })),
+        name.endsWith("Url") ? value : vi.fn(async () => ({ items: [], wires: [] })),
     ]));
 });
 vi.mock("@/lib/api", () => ({

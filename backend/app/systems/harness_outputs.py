@@ -18,7 +18,7 @@ from app.services.design_query.index import unescape_net_name
 WIRE_COLUMNS = (
     "wire", "signal", "from", "from_connector", "from_pin", "from_pin_name", "to", "to_connector", "to_pin", "to_pin_name",
     "awg", "mm2", "color", "stripe", "part", "cable", "core", "twist", "label", "markers", "cut_length_mm", "length_source",
-    "bundles", "note", "from_strip_mm", "to_strip_mm", "not_in_catalog",
+    "bundles", "note", "from_strip_mm", "to_strip_mm", "not_in_catalog", "comes_with",
 )
 CONNECTOR_COLUMNS = (
     "connector", "name", "part", "pin", "pin_name", "net", "status", "wire", "signal", "awg", "mm2", "color", "stripe", "to", "to_pin",
@@ -31,12 +31,12 @@ BOM_COLUMNS = ("kind", "mpn", "manufacturer", "description", "quantity", "total_
 ABOUT_COLUMNS = ("system", "harness", "part_number", "part_revision", "revision", "date", "hidden_boards")
 
 #: How wires finish at a connector without a housing.
-FINISHES = {"ring": "Ring terminals", "spade": "Spade terminals", "ferrule": "Ferrules", "solder": "Soldered"}
+FINISHES = {"ring": "Ring terminals", "spade": "Spade terminals", "ferrule": "Ferrules", "solder": "Soldered", "prewired": "Pre-wired"}
 #: How a wire finishes when it takes no cavity.
 LANDS = {"backshell": "Backshell", "open": "Cut back"}
 #: ``lengthBasis`` as printed.
 TOOLS = {"solidcraft": "SolidCraft"}
-SOURCES = {"typed": "Typed", "bundles": "Bundles", None: "Unknown"}
+SOURCES = {"bought": "Bought", "typed": "Typed", "bundles": "Bundles", None: "Unknown"}
 
 Row = dict[str, Any]
 
@@ -126,6 +126,7 @@ def wire_rows(h: Mapping[str, Any]) -> list[Row]:
             "label": w.get("label"), "markers": w.get("markers") or [], "cut_length_mm": w.get("cutMm"),
             "length_source": "Estimated" if w.get("lengthBasis") == "bundles" and guessed.intersection(w["route"]) else SOURCES[w.get("lengthBasis")], "bundles": [called[b] for b in w["route"]],
             "note": w.get("note"), "from_strip_mm": _strip(w, "a"), "to_strip_mm": _strip(w, "b"), "not_in_catalog": _lacking(w),
+            "comes_with": called.get(w.get("comesWith") or ""),
         })
     return rows
 
@@ -134,6 +135,16 @@ def _status(pin: Mapping[str, Any], wired: bool) -> str:
     if pin.get("reserved"):
         return "Reserved"
     return "Wired" if wired else "Plugged" if pin.get("plug") else "Empty"
+
+
+def held(end: Mapping[str, Any], finish: str | None) -> str | None:
+    """How wires are held where that is not a housing: how they finish, or the cable whose connector it is."""
+    return f"Comes with {end['comesWith'].upper()}" if end.get("comesWith") else FINISHES.get(finish or "")
+
+
+def own_part(end: Mapping[str, Any]) -> str | None:
+    """Its MPN, which the connector of a ready-made cable has none of."""
+    return None if end.get("comesWith") else end.get("part")
 
 
 def _finish(end: Mapping[str, Any], pin: Mapping[str, Any]) -> str:
@@ -146,11 +157,11 @@ def end_rows(h: Mapping[str, Any], end: Mapping[str, Any]) -> list[Row]:
     wires = {w["id"]: w for w in h["wires"]}
 
     def row(pin: Mapping[str, Any], wire: Mapping[str, Any] | None, land: str = "", far: Mapping[str, Any] | None = None) -> Row:
-        out: Row = {"connector": end["designator"], "name": place_name(end), "part": end.get("part"),
+        out: Row = {"connector": end["designator"], "name": place_name(end), "part": own_part(end),
                     "pin": land or pin["number"], "pin_name": pin.get("name"), "net": unescape_net_name(pin.get("net") or "") or None,
                     "status": "Wired" if land else _status(pin, wire is not None),
                     "contact": pin.get("contact"), "seal": pin.get("seal"), "plug": pin.get("plug"),
-                    "not_checked": pin.get("unchecked") or [], "finish": FINISHES.get(_finish(end, pin))}
+                    "not_checked": pin.get("unchecked") or [], "finish": held(end, _finish(end, pin))}
         if wire is not None:
             if far is None:
                 here = wire["a"]["at"] == end["id"] and wire["a"].get("cavity") == pin["number"]
@@ -192,9 +203,9 @@ def mating_rows(h: Mapping[str, Any]) -> list[Row]:
         if end["kind"] not in ("connector", "patch"):
             continue
         saver, patch = end.get("saver"), met.get(end["id"]) or {}
-        rows.append({"connector": end["designator"], "label": end.get("label"), "part": end.get("part"), "mates": end.get("name"),
+        rows.append({"connector": end["designator"], "label": end.get("label"), "part": own_part(end), "mates": end.get("name"),
                      "mates_part": patch.get("part"), "mates_harnesses": patch.get("harnesses") or [],
-                     "saver": None if saver is None else saver.get("part") or "Yes", "pins": len(end["pins"]), "finish": FINISHES.get(end.get("finish") or "")})
+                     "saver": None if saver is None else saver.get("part") or "Yes", "pins": len(end["pins"]), "finish": held(end, end.get("finish"))})
     return rows
 
 

@@ -90,6 +90,15 @@ pub enum Finish {
     Ferrule,
     /// Nothing but solder.
     Solder,
+    /// In a connector bought with its wires in it, which `part` is. Never one pin's alone.
+    Prewired,
+}
+
+impl Finish {
+    /// Whether its wires take a contact, terminal or ferrule.
+    pub fn gripped(self) -> bool {
+        !matches!(self, Self::Solder | Self::Prewired)
+    }
 }
 
 /// Where wires finish.
@@ -113,7 +122,7 @@ pub struct HarnessEnd {
     /// terminals or ferrules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finish: Option<Finish>,
-    /// The housing's or the terminal's MPN.
+    /// The housing's, the terminal's or the pre-wired connector's MPN.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
     /// Contacts to choose from; each wired cavity takes the first that fits its wire.
@@ -148,7 +157,7 @@ impl HarnessEnd {
     /// Whether the contacts to choose from are for this cavity.
     pub fn chooses(&self, cavity: &str) -> bool {
         let finish = self.finish_at(cavity);
-        finish == self.finish && finish != Some(Finish::Solder)
+        finish == self.finish && finish.is_none_or(Finish::gripped)
     }
 }
 
@@ -390,6 +399,9 @@ pub struct Cable {
     pub part: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shielded: bool,
+    /// Bought ready-made, with the connectors its cores are on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bought: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub od_mm: Option<f64>,
 }
@@ -558,6 +570,11 @@ impl Harness {
         self.check_ids()?;
         self.check_ends(patches)?;
         self.check_sizes()?;
+        let twist = |c: &&Cable| c.bought && c.kind == CableKind::Twist;
+        if let Some(cable) = self.cables.iter().find(twist) {
+            let detail = "only a cable is bought ready-made";
+            return Err(("invalid", format!("{}: {detail}", cable.id)));
+        }
         self.check_bundles()?;
         self.check_wires(patches)
     }
@@ -626,10 +643,19 @@ impl Harness {
                 let detail = "only an end on a board or device has a finish";
                 return Err(("invalid", format!("{}: {detail}", end.id)));
             }
+            let prewired = end.finish == Some(Finish::Prewired);
             if end.finish.is_some()
-                && (end.part.is_some() || end.plug.is_some() || !end.seals.is_empty())
+                && ((end.part.is_some() && !prewired)
+                    || end.plug.is_some()
+                    || !end.seals.is_empty())
             {
                 let detail = "with a finish it has no housing, seals or plugs; set part, seals and plug to null";
+                return Err(("invalid", format!("{}: {detail}", end.id)));
+            }
+            let mut own = end.cavities.values().filter_map(|c| c.finish);
+            if own.any(|f| prewired || f == Finish::Prewired) {
+                let detail =
+                    "pre-wired is for a whole connector, whose pins have no finish of their own";
                 return Err(("invalid", format!("{}: {detail}", end.id)));
             }
         }

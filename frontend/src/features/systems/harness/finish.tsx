@@ -3,6 +3,9 @@ import type { Finish, Op, OwnLengths, ViewEnd, ViewHarness } from "../api";
 import { ChoiceField } from "./fields";
 import { FINISHES, finishAt, setItems } from "./model";
 
+/** One pin is never pre-wired on its own. */
+const { prewired: _, ...OF_PIN } = FINISHES;
+
 /** Changes what one cavity takes instead of the connector's. */
 export function cavityOp(harness: ViewHarness, end: ViewEnd, number: string, patch: object): Op {
   const own = Object.fromEntries(Object.entries({ ...end.cavities?.[number], ...patch }).filter(([, v]) => v !== null));
@@ -30,9 +33,9 @@ export const finishOps = (harness: ViewHarness, end: ViewEnd, finish: Finish | n
 /** Absent in a housing. Leaves the connector as it is, and lets go of the parts of the finish before. */
 export function PinFinish({ label, harness, end, number, canEdit, onApply }: { label: string; harness: ViewHarness; end: ViewEnd; number: string; canEdit: boolean; onApply: (ops: Op[]) => void }) {
   const finish = finishAt(end, number);
-  if (!finish) return null;
+  if (!finish || finish === "prewired" || end.comesWith) return null;
   return (
-    <ChoiceField label={label} value={finish} choices={{ ...(end.finish ? {} : { housing: "Housing" }), ...FINISHES } as Record<Finish | "housing", string>} disabled={!canEdit}
+    <ChoiceField label={label} value={finish} choices={{ ...(end.finish ? {} : { housing: "Housing" }), ...OF_PIN } as Record<Finish | "housing", string>} disabled={!canEdit}
       onSave={(next) => onApply([cavityOp(harness, end, number, { finish: next === (end.finish ?? "housing") ? null : next, contact: null, seal: null }), ...looseOps(harness, end, number)])} />
   );
 }

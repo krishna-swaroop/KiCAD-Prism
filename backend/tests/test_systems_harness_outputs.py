@@ -228,5 +228,28 @@ class HarnessOutputTests(unittest.TestCase):
             outputs.harness(self.patched(), "h9")
 
 
+class BoughtPartTests(unittest.TestCase):
+    """A pre-wired C2, and C1 on the ready-made CB1."""
+
+    def setUp(self) -> None:
+        base = harness()
+        first, second = base["ends"]
+        cable = {"id": "cb1", "designator": "CB1", "kind": "cable", "part": "CABLE", "bought": True, "wires": ["w1"], "cutMm": 300.0}
+        self.h = {**base, "cables": [cable], "ends": [{**first, "comesWith": "cb1"}, {**second, "finish": "prewired", "part": "PIGTAIL"}],
+                  "wires": [{**base["wires"][0], "cable": "cb1", "core": "1", "comesWith": "cb1", "lengthBasis": "bought", "cutMm": 300.0}, *base["wires"][1:]]}
+
+    def test_the_lists_say_what_each_wire_comes_with(self) -> None:
+        wire = outputs.wire_rows(self.h)[0]
+        self.assertEqual((wire["comes_with"], wire["length_source"], wire["part"]), ("CB1", "Bought", None))
+        rows = {r["connector"]: r for r in outputs.mating_rows(self.h)}
+        self.assertEqual([(rows[c]["part"], rows[c]["finish"]) for c in ("C1", "C2")], [(None, "Comes with CB1"), ("PIGTAIL", "Pre-wired")])
+
+    def test_the_drawing_names_them(self) -> None:
+        titles = [t.title for t in drawing._connector_tables(self.h)]
+        self.assertIn("Comes with CB1", titles[0])
+        self.assertIn("PIGTAIL", titles[1])
+        self.assertIn("Ready-made cable", drawing._cable_table(self.h)[0].rows[0][1])
+
+
 if __name__ == "__main__":
     unittest.main()

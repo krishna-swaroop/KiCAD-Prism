@@ -5,7 +5,7 @@ use super::out::{EndOut, HarnessOut, ProposedWire, RunSource, WireOut};
 use super::parts::{combined, on_cavity};
 use super::ratings;
 use super::size::{Size, takes};
-use super::{Findings, Shared, Work, intent, is_reserved, name_pairs, point_at};
+use super::{Findings, Shared, Work, bought, intent, is_reserved, name_pairs, point_at};
 use crate::connector::{Pin, takes_cavity};
 use crate::derive::nets::Union;
 use crate::derive::patches::place_name;
@@ -213,6 +213,7 @@ pub(super) fn harness(
     pairs(work, wires, findings);
     shields(work, findings);
     dangling(work, findings);
+    bought::check(work, ends, wires, findings);
     if !work.harness.bundles.is_empty() {
         let lost: Vec<String> = wires
             .iter()
@@ -230,7 +231,7 @@ pub(super) fn harness(
 }
 
 /// One finding for the whole harness over a list of its items.
-fn whole(
+pub(super) fn whole(
     work: &Work<'_>,
     code: (&'static str, Severity),
     what: &str,
@@ -477,7 +478,7 @@ fn uncatalogued(work: &Work<'_>, findings: &mut Findings<'_>) {
 fn contacts(work: &Work<'_>, ends: &[EndOut], findings: &mut Findings<'_>) {
     let h = work.harness;
     let catalog = work.cx.catalog;
-    for end in ends {
+    for end in ends.iter().filter(|e| e.comes_with.is_none()) {
         let item = &end.item;
         // By size, and apart from those the connector's contacts are not for.
         type Wrong<'a> = (Size, Vec<String>, Vec<&'a Wire>);
@@ -663,6 +664,7 @@ fn missing_parts(work: &Work<'_>, ends: &[EndOut], wires: &[WireOut], findings: 
             .collect()
     };
     let housed = |e: &&EndOut| matches!(e.item.kind, EndKind::Connector | EndKind::Patch);
+    let housed = |e: &&EndOut| housed(e) && e.comes_with.is_none();
     let bare = names(&|e| housed(e) && e.item.finish.is_none() && e.item.part.is_none());
     whole(
         work,
@@ -679,7 +681,7 @@ fn missing_parts(work: &Work<'_>, ends: &[EndOut], wires: &[WireOut], findings: 
             !p.wires.is_empty()
                 && p.contact.is_none()
                 && !chosen
-                && finish != Some(Finish::Solder)
+                && finish.is_none_or(Finish::gripped)
                 && finish.is_none() == in_housing
         })
     };
@@ -858,7 +860,7 @@ fn shields(work: &Work<'_>, findings: &mut Findings<'_>) {
     let open: Vec<String> = h
         .cables
         .iter()
-        .filter(|c| c.kind == CableKind::Cable && c.shielded && !ended(&c.id))
+        .filter(|c| c.kind == CableKind::Cable && c.shielded && !c.bought && !ended(&c.id))
         .map(|c| designator(&c.id))
         .collect();
     whole(

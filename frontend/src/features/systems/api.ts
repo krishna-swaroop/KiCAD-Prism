@@ -113,7 +113,7 @@ export type NodeKind = "branch" | "splice" | "resistor" | "diode" | "fuse";
 
 /** Where wires finish. `connector` and `patch` ends come with the harness's links. */
 /** How wires finish on a board or device without a housing that mates it. */
-export type Finish = "ring" | "spade" | "ferrule" | "solder";
+export type Finish = "ring" | "spade" | "ferrule" | "solder" | "prewired";
 export interface HarnessEnd {
   id: string;
   kind: EndKind;
@@ -167,7 +167,7 @@ export interface Wire {
   shared?: boolean;
   note?: string;
 }
-export interface Cable { id: string; kind: "cable" | "twist"; label?: string; part?: string; shielded?: boolean; odMm?: number }
+export interface Cable { id: string; kind: "cable" | "twist"; label?: string; part?: string; shielded?: boolean; /** Bought ready-made, with its connectors. */ bought?: boolean; odMm?: number }
 
 /** What the finished harness is ordered and filed under. Its revision is not the system's. */
 export interface HarnessNumber { partNumber?: string; partRevision?: string }
@@ -289,7 +289,10 @@ export type Point3 = [number, number, number];
 interface BundleRun { points: Point3[]; source: "cad" | "estimated"; diameterMm: number; section: { id: string; x: number; y: number; d: number }[] }
 /** Parts that finish a harness on a connector together, by MPN. */
 export interface PartSet { name: string; default?: boolean; housing?: string | null; contacts?: string[]; seals?: string[]; plug?: string | null; backshell?: string | null }
-export interface ViewEnd extends HarnessEnd { /** Null while nothing says where it is. */ at: Seat | null; designator: string; name: string | null; assembly: number; /** The harness that brings the housing both share, when it is not this one. */ housingIn?: string; pins: EndPin[]; proposedParts: ViewPart[]; /** What a device's maker lists for its mating part, while none is chosen. */ proposedContacts: ViewPart[]; proposedBackshell: ViewPart | null; /** The catalog's part sets for what it mates, while it has no parts. */ proposedSets?: PartSet[]; /** What its wires take unless they say otherwise. */ wireLengths: EndLengths }
+/** The wires a part is bought with; `to` is the pin of a ready-made cable's other connector. */
+export interface PinoutWire { pin: string; to?: string | null; color?: string | null; stripe?: string | null; awg?: number | null; mm2?: number | null }
+export interface Pinout { lengthMm?: number | null; wires: PinoutWire[] }
+export interface ViewEnd extends HarnessEnd { /** Null while nothing says where it is. */ at: Seat | null; designator: string; name: string | null; assembly: number; /** The harness that brings the housing both share, when it is not this one. */ housingIn?: string; /** The ready-made cable it is a connector of. */ comesWith?: string; /** The wires its part is bought with, when it is pre-wired. */ pinout?: Pinout; pins: EndPin[]; proposedParts: ViewPart[]; /** What a device's maker lists for its mating part, while none is chosen. */ proposedContacts: ViewPart[]; proposedBackshell: ViewPart | null; /** The catalog's part sets for what it mates, while it has no parts. */ proposedSets?: PartSet[]; /** What its wires take unless they say otherwise. */ wireLengths: EndLengths }
 export interface ViewNode extends HarnessNode { designator: string; assembly: number }
 export interface ViewBundle extends Bundle { designator: string; wires: string[]; diameterMm: number | null; minBendMm: number | null; /** Null while an end has no place. */ run: BundleRun | null }
 /** One length at the end of a wire. `mm` is null while nobody has said, and then counts as nothing. */
@@ -309,11 +312,13 @@ export interface ViewWire extends Wire {
   cutMm: number | null;
   /** What a cut that follows the bundles is made of. */
   lengths: { bundlesMm: number | null; a: EndLengths; b: EndLengths };
-  lengthBasis: "typed" | "bundles" | null;
+  /** The pre-wired connector or ready-made cable it is bought with. */
+  comesWith?: string;
+  lengthBasis: "bought" | "typed" | "bundles" | null;
   route: string[];
   assembly: number;
 }
-export interface ViewCable extends Cable { designator: string; wires: string[]; cutMm: number | null }
+export interface ViewCable extends Cable { designator: string; wires: string[]; cutMm: number | null; /** The wires its part is bought with, when it is ready-made. */ pinout?: Pinout }
 export interface ProposedWire { a: WireEnd; b: WireEnd; link: string; basis: "link" | "name" | "number"; signal: string | null }
 export interface BomLine {
   kind: string;

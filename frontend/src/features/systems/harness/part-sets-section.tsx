@@ -7,7 +7,7 @@ import { partSetOp, setParts } from "./part-sets";
 
 /** The catalog's sets for what an end mates, while it has neither a housing nor contacts. */
 export function PartSetsSection({ harness, end, onApply }: { harness: ViewHarness; end: ViewEnd; onApply: (ops: Op[]) => void }) {
-  if (!end.proposedSets?.length || end.part || end.contacts?.length || end.finish) return null;
+  if (!end.proposedSets?.length || end.part || end.contacts?.length || end.finish || end.comesWith) return null;
   return (
     <Section title="Part sets">
       {end.proposedSets.map((set) => (

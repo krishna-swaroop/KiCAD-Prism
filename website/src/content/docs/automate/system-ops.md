@@ -919,6 +919,7 @@ A cable or a twisted group. Its wires name it.
 | `label` |  | Its own name. |
 | `part` |  | Part number. |
 | `shielded` |  | `true` or `false`. |
+| `bought` |  | `true` when it comes with its connectors. |
 | `odMm` |  | Outer diameter. |
 
 ### harnessEnd
@@ -934,8 +935,8 @@ Where a harness finishes. You add only terminals and leads: connectors come with
 | `conn` |  | The connector it mates. |
 | `patch` |  | The patch connector it mates. |
 | `half` |  | Which half: `a` or `b`. |
-| `finish` |  | For wires with no housing: `ring`, `spade`, `ferrule` or `solder`. Then `contacts` are the terminals; no `part`, `seals` or `plug`. |
-| `part` |  | The housing's or terminal's part number. |
+| `finish` |  | For wires with no housing: `ring`, `spade`, `ferrule` or `solder`. Then `contacts` are the terminals; no `part`, `seals` or `plug`. `prewired`: `part` comes with its wires. |
+| `part` |  | The housing's, terminal's or pre-wired connector's part number. |
 | `contacts` |  | A list of contact part numbers to choose from by wire size. |
 | `seals` |  | The same for seals. |
 | `plug` |  | What closes an empty cavity. |

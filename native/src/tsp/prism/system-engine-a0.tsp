@@ -1467,6 +1467,36 @@ model SystemHarnessPin {
   unchecked?: string[];
 }
 
+/** A wire of a part that is bought with wires. */
+model SystemPinoutWire {
+  /** The pin it is on. */
+  pin: string;
+
+  /** The pin of a ready-made cable's other connector; absent for a pre-wired connector. */
+  to?: string;
+
+  /** Its color; absent when the catalog has none. */
+  color?: string;
+
+  /** Its stripe's color; absent without one. */
+  stripe?: string;
+
+  /** Its gauge, AWG; absent when sized in mm², or unknown. */
+  awg?: int32;
+
+  /** Its conductor's area, mm²; absent when sized in AWG, or unknown. */
+  mm2?: float64;
+}
+
+/** The wires a pre-wired connector or a ready-made cable is bought with. */
+model SystemPinout {
+  /** How long they are, mm; absent when the catalog has no length. */
+  lengthMm?: float64;
+
+  /** The wires, in the catalog's order. */
+  wires: SystemPinoutWire[];
+}
+
 /** Parts that finish a harness on a connector together, by MPN. */
 model SystemPartSet {
   /** What it is called in the catalog. */
@@ -1526,7 +1556,7 @@ model SystemHarnessEnd {
   /** How its wires finish when no housing mates it; absent for a housing, and unless `connector`. */
   finish?: SystemHarnessFinish;
 
-  /** The housing's or terminal's MPN; absent when not chosen. */
+  /** The housing's, terminal's or pre-wired connector's MPN; absent when not chosen. */
   part?: string;
 
   /** Contacts to choose from; each cavity takes the first that fits. Order: the author's. Absent when none. */
@@ -1558,6 +1588,12 @@ model SystemHarnessEnd {
 
   /** The harness that brings the housing both share; absent when this one brings its own. */
   housingIn?: string;
+
+  /** The ready-made cable it is a connector of, which brings all that is on its pins; absent when none. */
+  comesWith?: string;
+
+  /** The wires its part is bought with; absent unless it is pre-wired and the catalog has them. */
+  pinout?: SystemPinout;
 
   /** Where it is in 3D; null when nothing says so, and for a terminal or lead. */
   at: SystemSeat | null;
@@ -1827,6 +1863,9 @@ enum SystemHarnessFinish {
 
   /** Nothing but solder. */
   solder,
+
+  /** None of their own: the connector, which is the end's `part`, is bought with them in it. */
+  prewired,
 }
 
 /** One end of a wire. */
@@ -1846,6 +1885,9 @@ model SystemWireEnd {
 
 /** Where a wire's length comes from. */
 enum SystemWireLengthBasis {
+  /** It is bought that long, in a ready-made cable. */
+  bought,
+
   /** Someone typed it. */
   typed,
 
@@ -1933,6 +1975,9 @@ model SystemWire {
   /** What a cut that follows the bundles is made of. */
   lengths: SystemWireLengths;
 
+  /** The pre-wired connector's end or the ready-made cable it is bought with, so that nobody cuts it from a reel; absent when none. */
+  comesWith?: string;
+
   /** Where the length comes from; null when unknown. */
   lengthBasis: SystemWireLengthBasis | null;
 
@@ -1972,6 +2017,12 @@ model SystemCable {
 
   /** Whether it has a shield; absent when not. */
   shielded?: boolean;
+
+  /** Whether it is bought ready-made with its connectors; absent when not. */
+  bought?: boolean;
+
+  /** The wires its part is bought with; absent unless it is ready-made and the catalog has them. */
+  pinout?: SystemPinout;
 
   /** Its own diameter, mm; absent when it follows its part. */
   odMm?: float64;

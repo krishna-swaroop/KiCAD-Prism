@@ -309,6 +309,41 @@ pub struct Part {
     /// What a harness that mates it is usually finished with, the default first.
     #[serde(default)]
     pub part_sets: Vec<PartSet>,
+    /// The wires it is bought with, for a pre-wired connector or a ready-made cable.
+    #[serde(default)]
+    pub pinout: Option<Pinout>,
+}
+
+/// The wires a part is bought with.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Pinout {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length_mm: Option<f64>,
+    pub wires: Vec<PinoutWire>,
+}
+
+impl Pinout {
+    /// Whether it has a connector at both ends.
+    pub fn is_cable(&self) -> bool {
+        self.wires.iter().any(|w| w.to.is_some())
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub struct PinoutWire {
+    pub pin: String,
+    /// The pin of a ready-made cable's other connector.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stripe: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub awg: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mm2: Option<f64>,
 }
 
 /// Parts that finish a harness on a connector together, by MPN.

@@ -3,6 +3,7 @@
 use super::out::{BomItem, BomLine, BomUse, EndOut, HarnessOut, SystemBomLine, WireOut};
 use super::{Shared, Work};
 use crate::harness::{EndKind, Extra, Finish, Fitting, NodeKind, designator};
+use crate::sources::Pinout;
 
 struct Bom<'a> {
     work: &'a Work<'a>,
@@ -83,8 +84,15 @@ impl Bom<'_> {
             let place = item.place();
             // Harnesses that share a connector share its housing: it is bought once.
             // Without a housing there is nothing to share.
-            let owns = item.finish.is_some() || place.is_none_or(|p| shared.owns(p, &h.id));
+            let owns = !h.housed(item) || place.is_none_or(|p| shared.owns(p, &h.id));
             let what = match item.kind {
+                _ if end.comes_with.is_some() => None,
+                EndKind::Connector if item.prewired() => {
+                    let wires = end.pinout.as_ref().and_then(Pinout::described);
+                    let part = item.part.as_deref();
+                    self.add("pre-wired connector", part, wires, id, Amount::Each);
+                    None
+                }
                 EndKind::Connector if item.finish.is_some() => None,
                 EndKind::Connector | EndKind::Patch => Some("housing"),
                 EndKind::Terminal => Some("terminal"),
@@ -104,12 +112,13 @@ impl Bom<'_> {
                     Some(Finish::Ring) => Some("ring terminal"),
                     Some(Finish::Spade) => Some("spade terminal"),
                     Some(Finish::Ferrule) => Some("ferrule"),
-                    Some(Finish::Solder) => None,
+                    Some(Finish::Solder | Finish::Prewired) => None,
                 };
                 // A wired cavity needs a contact, chosen or not.
                 let grip = grip.filter(|_| {
                     matches!(item.kind, EndKind::Connector | EndKind::Patch)
                         && !pin.wires.is_empty()
+                        && end.comes_with.is_none()
                 });
                 if let Some(grip) = grip {
                     self.add(grip, pin.contact.as_deref(), None, id, Amount::Each);
@@ -165,7 +174,10 @@ impl Bom<'_> {
 
     fn cut(&mut self, wires: &[WireOut]) {
         let h = self.work.harness;
-        for wire in wires.iter().filter(|w| w.item.cable.is_none()) {
+        for wire in wires
+            .iter()
+            .filter(|w| w.item.cable.is_none() && w.comes_with.is_none())
+        {
             let color = [&wire.item.color, &wire.item.stripe];
             let color: Vec<&str> = color.into_iter().flatten().map(String::as_str).collect();
             let size = wire.size().map(|size| size.to_string());
@@ -194,7 +206,13 @@ impl Bom<'_> {
                         || w.item.twist.as_deref() == Some(cable.id.as_str())
                 })
                 .collect();
-            let made = super::cable_out(cable, &inside);
+            let made = super::cable_out(self.work.cx, cable, &inside);
+            if cable.bought {
+                let long = made.pinout.as_ref().and_then(Pinout::length);
+                let part = cable.part.as_deref();
+                self.add("ready-made cable", part, long, &cable.id, Amount::Each);
+                continue;
+            }
             let cores = made.wires.len()
                 - usize::from(
                     h.wires

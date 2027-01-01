@@ -797,6 +797,18 @@ def _harness_parts(conn: Any) -> None:
     )
 
 
+def _harness_pinout(conn: Any) -> None:
+    """The wires a pre-wired connector or a ready-made cable is bought with (``catalog/harness_parts.py``)."""
+    conn.execute(
+        """
+        ALTER TABLE catalog_harness_parts
+            ADD COLUMN IF NOT EXISTS pinout JSONB,
+            ADD COLUMN IF NOT EXISTS pinout_updated_by TEXT NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS pinout_updated_at TEXT NOT NULL DEFAULT ''
+        """
+    )
+
+
 MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (0, "baseline", _baseline),
     (1, "portable_column_types", _portable_column_types),
@@ -829,6 +841,7 @@ MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (28, "device_kind", _device_kind),
     (29, "harness_manufacturing_fields", _harness_manufacturing_fields),
     (30, "harness_parts", _harness_parts),
+    (31, "harness_pinout", _harness_pinout),
 )
 
 # Migrations that a long-lived branch database recorded under an earlier number.

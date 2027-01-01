@@ -3,6 +3,7 @@ import type { Fitting } from "../api";
 import { halfOf, stack, type Run } from "./loom";
 import type { Place } from "./layout-model";
 import type { Point } from "./geometry";
+import { holds } from "./model";
 
 export const degrees = (way: Point) => (Math.atan2(way.y, way.x) * 180) / Math.PI;
 
@@ -57,7 +58,7 @@ function Housing({ place }: { place: Place }) {
     <>
       <path d={`M-42 ${-half * 0.62}h-6v${half * 1.24}h6`} className="fill-background" />
       {/* An outline until a housing is chosen. */}
-      <rect x={-42} y={-half} width={42} height={half * 2} rx={4} strokeDasharray={end.part || end.finish ? undefined : "5 3"} />
+      <rect x={-42} y={-half} width={42} height={half * 2} rx={4} strokeDasharray={holds(end).open ? "5 3" : undefined} />
       <path d={`M-6 ${-half}V${half}`} strokeWidth={1} opacity={0.5} />
       <g strokeWidth={0}>
         {end.pins.map((pin, i) => (

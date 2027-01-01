@@ -42,7 +42,7 @@ Mockups of the length breakdown and of terminations come before their UI.
 | Id | What changes |
 | --- | --- |
 | H3.1 | Part sets on a connector's catalog part: housing, contacts, seals, backshell, with one as the default. |
-| H3.2 | Connectors with wires attached, and ready-made cables bought as one part. |
+| H3.2 | Connectors with wires attached, and ready-made cables bought as one part, each checked against a pinout in the catalog. |
 | H3.3 | Any catalog part on a harness, such as a ferrite or a fuse holder. |
 | H3.4 | Harness part number and revision text, and custom names beside the fixed `H1` and `W1`. The fixed ids stay, since links, findings and history use them. |
 

@@ -82,8 +82,9 @@ def _partners(conn: Any, parts: dict[str, dict[str, Any]]) -> dict[str, dict[str
     if not others:
         return {}
     found = _unique(conn.execute(_PART_SELECT.format(where="c.id = ANY(%s)"), (others,)).fetchall())
+    wired = harness_parts.engine_pinouts(conn, others)
     return {key: part for key, part in found.items()
-            if (part.get("harness") or {}).get("role") == "housing" or part.get("mount") == "cable"}
+            if (part.get("harness") or {}).get("role") == "housing" or part.get("mount") == "cable" or part["componentId"] in wired}
 
 
 def _contacts(conn: Any, parts: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -158,10 +159,12 @@ def gather(conn: Any, *, mpns: Iterable[str], device_sources: Iterable[tuple[str
         if part["componentId"] in by_footprint:
             part["footprintDatums"] = by_footprint[part["componentId"]]
     if harness_mpns is not None:
-        sets = harness_parts.engine_sets(conn, ids)
+        sets, pinouts = harness_parts.engine_sets(conn, ids), harness_parts.engine_pinouts(conn, ids)
         for part in parts.values():
             if part["componentId"] in sets:
                 part["partSets"] = sets[part["componentId"]]
+            if part["componentId"] in pinouts:
+                part["pinout"] = pinouts[part["componentId"]]
     pairs = mates.pair_data_among(conn, ids)
     return {"parts": parts, "devices": devices, "pairs": pairs}
 

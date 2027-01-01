@@ -284,6 +284,52 @@ def set_part_sets(component_id: str, body: PartSetsRequest, user: AuthenticatedU
             component_id, [s.model_dump() for s in body.items], seen=body.updatedAt, actor=user.email)
 
 
+class PinoutWire(BaseModel):
+    """A wire the part is bought with. Its size is ``awg`` or ``mm2``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    pin: str = Field(min_length=1, max_length=120)
+    to: str | None = Field(default=None, description="The pin of a ready-made cable's other connector. All of its wires have one, and none of a pre-wired connector")
+    color: str | None = None
+    stripe: str | None = None
+    awg: int | None = None
+    mm2: float | None = Field(default=None, description="Its conductor's area, mm²")
+
+
+class Pinout(BaseModel):
+    lengthMm: float | None = Field(default=None, description="How long the wires are, mm")
+    wires: list[PinoutWire]
+    updatedBy: str | None
+    updatedAt: str | None = Field(description="Send it back with a change")
+
+
+class PinoutRequest(BaseModel):
+    """The whole pinout. Without wires the part has none."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    lengthMm: float | None = None
+    wires: list[PinoutWire]
+    updatedAt: str | None = Field(default=None, description="As read. Refused if someone has changed the pinout since")
+
+
+@router.get("/components/{component_id}/pinout", response_model=Pinout, summary="Get the wires a connector or cable is bought with")
+def get_pinout(component_id: str, user: AuthenticatedUser = Depends(require_catalog_browser)):
+    """For a pre-wired connector or a ready-made cable. System Builder checks the harness's wires against them."""
+    with caller_errors((LookupError, 404), (ValueError, 422)):
+        return catalog_service.part_relations.pinout(component_id)
+
+
+@router.put("/components/{component_id}/pinout", response_model=Pinout, summary="Replace the wires a connector or cable is bought with",
+            responses={409: {"description": "Someone else changed the pinout since `updatedAt`."}})
+def set_pinout(component_id: str, body: PinoutRequest, user: AuthenticatedUser = Depends(require_catalog_writer)):
+    """Harnesses that use the part are checked against the new wires from then on."""
+    with caller_errors((LookupError, 404), (ValueError, 422), (harness_parts.Changed, 409)):
+        return catalog_service.part_relations.set_pinout(
+            component_id, body.model_dump(include={"lengthMm", "wires"}), seen=body.updatedAt, actor=user.email)
+
+
 class FootprintDatumOut(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 

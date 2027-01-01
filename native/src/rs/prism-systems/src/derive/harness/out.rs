@@ -6,7 +6,7 @@ use crate::harness::{Bundle, Cable, Defaults, Fitting, HarnessEnd, Land, Node, W
 use crate::out::{PartRef, Seat};
 use crate::patch::{Saver, Stretch};
 use crate::pose::Vec3;
-use crate::sources::PartSet;
+use crate::sources::{PartSet, Pinout};
 use serde::Serialize;
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -77,6 +77,12 @@ pub struct EndOut {
     /// The harness that brings the housing both share, when it is not this one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub housing_in: Option<String>,
+    /// The ready-made cable it is a connector of.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comes_with: Option<String>,
+    /// The wires its part is bought with, for a pre-wired connector.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pinout: Option<Pinout>,
     /// Where it is in 3D; null when nobody has said, and for a terminal or lead.
     pub at: Option<Seat>,
     /// Which of the harness's parts it is in, from 1; one harness should be one.
@@ -244,7 +250,10 @@ pub struct WireOut {
     pub cut_mm: Option<f64>,
     /// What a cut that follows the bundles is made of.
     pub lengths: WireLengths,
-    /// `typed`, or `bundles`; null while the length is unknown.
+    /// The pre-wired connector or ready-made cable it is bought with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comes_with: Option<String>,
+    /// `bought`, `typed`, or `bundles`; null while the length is unknown.
     pub length_basis: Option<&'static str>,
     /// The bundles it runs through, from its `a` end.
     pub route: Vec<String>,
@@ -264,6 +273,9 @@ pub struct CableOut {
     pub item: Cable,
     pub designator: String,
     pub wires: Vec<String>,
+    /// The wires its part is bought with, when it is ready-made.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pinout: Option<Pinout>,
     /// Its longest wire; null while any is unknown.
     pub cut_mm: Option<f64>,
 }

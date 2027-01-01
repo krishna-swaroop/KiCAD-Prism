@@ -42,6 +42,8 @@ const changed = (name: string, patch: Partial<PartSet>): Change => (sets) => set
 
 interface Waiting { change: Change; /** Given the sets as they were shown. */ onRefused: (wanted: PartSet[]) => void }
 
+const shown = (on: PartSetPage | undefined, changes: readonly Waiting[]) => on && changes.reduce((sets, w) => w.change(sets), on.items);
+
 /** The part's sets with the changes still on their way, which are saved one after the other. */
 function usePartSets(componentId: string) {
   const key = useMemo(() => ["catalog", "component", componentId, "part-sets"] as const, [componentId]);
@@ -53,7 +55,6 @@ function usePartSets(componentId: string) {
   const now = useRef({ page, waiting, tail: Promise.resolve() });
   useEffect(() => { now.current.page = page; });
 
-  const shown = (on: PartSetPage | undefined, changes: readonly Waiting[]) => on && changes.reduce((sets, w) => w.change(sets), on.items);
   const queue = (next: readonly Waiting[]) => { now.current.waiting = next; setWaiting(next); };
   const found = (next: PartSetPage) => { now.current.page = next; setSaved({ page: next, over: data }); };
 
@@ -90,6 +91,7 @@ export function PartSetsPanel({ componentId, canMutate }: { componentId: string;
 
   if (!sets || (!canMutate && !sets.length)) return null;
   const rows = [...sets, ...drafts];
+  const isDraft = new Set(drafts);
   const change = (set: PartSet, patch: Partial<PartSet>) => {
     const name = patch.name ?? set.name;
     setOpen(name);
@@ -116,10 +118,10 @@ export function PartSetsPanel({ componentId, canMutate }: { componentId: string;
                 </button>
                 {canMutate ? (
                   <Button size="icon-xs" variant="ghost" title="Delete" aria-label={`Delete ${set.name}`}
-                    onClick={() => { if (drafts.includes(set)) setDrafts(drafts.filter((d) => d !== set)); else save((all) => all.filter((s) => s.name !== set.name), () => {}); }}><Trash2 /></Button>
+                    onClick={() => { if (isDraft.has(set)) setDrafts(drafts.filter((d) => d !== set)); else save((all) => all.filter((s) => s.name !== set.name), () => {}); }}><Trash2 /></Button>
                 ) : null}
               </div>
-              {canMutate && open === set.name ? <SetFields set={set} taken={new Set(rows.filter((s) => s !== set).map((s) => s.name.toLowerCase()))} onChange={(patch) => change(set, patch)} /> : null}
+              {canMutate && open === set.name ? <SetFields set={set} taken={new Set(rows.flatMap((s) => (s === set ? [] : [s.name.toLowerCase()])))} onChange={(patch) => change(set, patch)} /> : null}
             </li>
           ))}
         </ul>

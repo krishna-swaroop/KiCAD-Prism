@@ -2,6 +2,7 @@
 //! what to buy, and the findings.
 
 mod bom;
+mod bought;
 mod checks;
 mod clear;
 mod continuity;
@@ -36,6 +37,7 @@ use crate::out::Net;
 use crate::patch::Patch;
 use crate::sources::HarnessFacts;
 use crate::text::{connected, short, spelt};
+use bought::Bought;
 use size::Size;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -106,9 +108,19 @@ pub(super) fn wiring(cx: &Context<'_>) -> Union {
 pub(super) struct Work<'a> {
     pub cx: &'a Context<'a>,
     pub harness: &'a Harness,
+    bought: Bought<'a>,
 }
 
 impl<'a> Work<'a> {
+    fn new(cx: &'a Context<'a>, harness: &'a Harness) -> Self {
+        let bought = Bought::of(cx, harness);
+        Self {
+            cx,
+            harness,
+            bought,
+        }
+    }
+
     /// The board or device connector an end mates, when it can be read.
     pub fn connector(&self, end: &HarnessEnd) -> Option<&'a Connector> {
         self.cx.connector(end.occ.as_deref()?, end.conn.as_deref()?)
@@ -163,12 +175,17 @@ impl<'a> Work<'a> {
             return typed;
         }
         typed
+            .or_else(|| self.bought.from(wire)?.size())
             .or_else(|| size::only(self.cx.catalog.facts(self.cut_from(wire)?)))
             .or_else(|| self.core_size(wire))
             .or_else(|| Size::typed(defaults.awg, defaults.mm2))
     }
 
+    /// None for one that is bought in a connector or cable.
     pub fn cut_from<'b>(&'b self, wire: &'b Wire) -> Option<&'b str> {
+        if self.bought.from(wire).is_some() {
+            return None;
+        }
         wire.part.as_deref().or_else(|| {
             self.harness
                 .defaults
@@ -186,6 +203,7 @@ impl<'a> Work<'a> {
         let cable = wire.cable.as_deref().and_then(|id| self.harness.cable(id));
         let mpn = cable
             .and_then(|c| c.part.as_deref())
+            .or_else(|| self.bought.from(wire)?.part)
             .or_else(|| self.cut_from(wire))?;
         Some((mpn, self.cx.catalog.facts(mpn)?))
     }
@@ -195,6 +213,13 @@ impl<'a> Work<'a> {
         let of = |mpn: &str| self.cx.catalog.facts(mpn)?.od_mm;
         wire.od_mm
             .or_else(|| self.cut_from(wire).and_then(of))
+            .or_else(|| {
+                self.bought
+                    .from(wire)
+                    .filter(|f| !f.whole)?
+                    .part
+                    .and_then(of)
+            })
             .or(self.harness.defaults.od_mm)
     }
 }
@@ -202,7 +227,7 @@ impl<'a> Work<'a> {
 /// Join the nets the harnesses' wires connect.
 pub(super) fn join(cx: &Context<'_>, union: &mut Union) {
     for harness in &cx.document.harnesses {
-        let work = Work { cx, harness };
+        let work = Work::new(cx, harness);
         for wire in &harness.wires {
             let [a, b] = work.system_nodes(wire);
             union.union(&a, &b);
@@ -247,7 +272,7 @@ fn is_shell(fitting: &&Fitting) -> bool {
 impl<'a> Shared<'a> {
     /// The end whose backshell is on an end's connector; None for an end that shares nothing.
     fn shell_end(&self, harness: &Harness, end: &HarnessEnd) -> Option<&'a HarnessEnd> {
-        if end.finish.is_some() || self.testing.contains(harness.id.as_str()) {
+        if !harness.housed(end) || self.testing.contains(harness.id.as_str()) {
             return None;
         }
         self.shells.get(&end.place()?).map(|(_, end)| *end)
@@ -255,7 +280,7 @@ impl<'a> Shared<'a> {
 
     /// Whether `harness` buys this fitting of one of its ends.
     pub fn brings(&self, harness: &Harness, end: &HarnessEnd, fitting: &Fitting) -> bool {
-        let Some(place) = end.place().filter(|_| end.finish.is_none()) else {
+        let Some(place) = end.place().filter(|_| harness.housed(end)) else {
             return true;
         };
         if is_shell(&fitting) && !self.testing.contains(harness.id.as_str()) {
@@ -305,8 +330,8 @@ fn shared<'a>(cx: &Context<'a>) -> Shared<'a> {
             let Some((occ, conn)) = end.place() else {
                 continue;
             };
-            // One that finishes without a housing brings none.
-            if end.finish.is_none() {
+            // One that finishes without a housing brings none, nor one a cable comes with.
+            if harness.housed(end) {
                 if end.part.is_some() && with_part.insert((occ, conn)) {
                     found.owner.insert((occ, conn), &harness.id);
                 }
@@ -323,7 +348,7 @@ fn shared<'a>(cx: &Context<'a>) -> Shared<'a> {
         }
     }
     for harness in &cx.document.harnesses {
-        let ends = harness.ends.iter().filter(|e| e.finish.is_none());
+        let ends = harness.ends.iter().filter(|e| harness.housed(e));
         let with_shell = ends.filter(|e| e.accessories.iter().any(|f| is_shell(&f)));
         for end in with_shell.filter(|_| !found.testing.contains(harness.id.as_str())) {
             let Some(place) = end.place() else { continue };
@@ -360,7 +385,7 @@ pub(super) fn harnesses(
         .iter()
         .map(|harness| {
             one(
-                &Work { cx, harness },
+                &Work::new(cx, harness),
                 (union, fused),
                 wiring,
                 (&ids, &volts),
@@ -460,7 +485,7 @@ fn one(
             .iter()
             .map(|c| {
                 let inside = by_cable.get(c.id.as_str()).map_or(&[][..], Vec::as_slice);
-                cable_out(c, inside)
+                cable_out(work.cx, c, inside)
             })
             .collect(),
         ends,
@@ -581,6 +606,8 @@ fn wire_out(
     };
     let named = |end: &WireEnd| work.pin(end)?.own_name().map(str::to_owned);
     let size = work.size(wire);
+    let bought = work.bought.from(wire);
+    let made = bought.filter(|f| f.whole).and_then(bought::From::length_mm);
     WireOut {
         designator: designator(&wire.id),
         signal: own(&wire.a)
@@ -596,12 +623,14 @@ fn wire_out(
         size_mm2: size.and_then(Size::mm2),
         cut_from: work.cut_from(wire).map(str::to_owned),
         diameter_mm: work.diameter(wire),
-        cut_mm: wire.length_mm.or(routed),
+        cut_mm: made.or(wire.length_mm).or(routed),
+        comes_with: bought.map(|f| f.id.to_owned()),
         lengths,
-        length_basis: match (wire.length_mm, routed) {
-            (Some(_), _) => Some("typed"),
-            (None, Some(_)) => Some("bundles"),
-            (None, None) => None,
+        length_basis: match (made, wire.length_mm, routed) {
+            (Some(_), ..) => Some("bought"),
+            (_, Some(_), _) => Some("typed"),
+            (.., Some(_)) => Some("bundles"),
+            (None, None, None) => None,
         },
         route: route
             .iter()
@@ -682,11 +711,16 @@ fn rounded(mm: f64) -> f64 {
     (mm * 1000.0).round() / 1000.0
 }
 
-fn cable_out(cable: &crate::harness::Cable, inside: &[&WireOut]) -> CableOut {
+fn cable_out(cx: &Context<'_>, cable: &crate::harness::Cable, inside: &[&WireOut]) -> CableOut {
     let lengths: Option<Vec<f64>> = inside.iter().map(|w| w.cut_mm).collect();
     CableOut {
         designator: designator(&cable.id),
         wires: inside.iter().map(|w| w.item.id.clone()).collect(),
+        pinout: cable
+            .part
+            .as_deref()
+            .filter(|_| cable.bought)
+            .and_then(|p| cx.catalog.by_mpn(p)?.pinout.clone()),
         cut_mm: lengths.and_then(|l| l.into_iter().reduce(f64::max)),
         item: cable.clone(),
     }

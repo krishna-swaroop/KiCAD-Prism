@@ -26,6 +26,20 @@ class ValidationTest(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 harness_parts.validate_sets(bad)
 
+    def test_a_pinout_is_a_connector_s_or_a_cable_s(self) -> None:
+        given = {"lengthMm": 300, "wires": [{"pin": " 1 ", "color": "red", "awg": 28, "to": None}, {"pin": "2", "mm2": 0.5}]}
+        self.assertEqual(harness_parts.validate_pinout(given), {"lengthMm": 300, "wires": [{"pin": "1", "color": "red", "awg": 28}, {"pin": "2", "mm2": 0.5}]})
+        self.assertIsNone(harness_parts.validate_pinout({"lengthMm": 300, "wires": []}))
+        # One pin may go on to two.
+        self.assertEqual(len(harness_parts.validate_pinout({"wires": [{"pin": "1", "to": "1"}, {"pin": "1", "to": "2"}]})["wires"]), 2)
+        for bad in ([{"pin": ""}], [{"pin": "1"}, {"pin": "1"}], [{"pin": "1", "to": "1"}, {"pin": "2"}], [{"pin": "1", "awg": 28, "mm2": 0.1}],
+                    [{"pin": "1", "awg": 2.5}], [{"pin": "1", "mm2": 0}], [{"pin": "1", "gauge": 28}], {"pin": "1"}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                harness_parts.validate_pinout({"wires": bad})
+        for length in (0, float("nan"), "300", True):
+            with self.subTest(length=length), self.assertRaises(ValueError):
+                harness_parts.validate_pinout({"lengthMm": length, "wires": [{"pin": "1"}]})
+
 
 @unittest.skipUnless(POSTGRES_URL, "TEST_POSTGRES_URL is required for catalog part set tests")
 class PartSetStoreTest(unittest.TestCase):
@@ -63,6 +77,22 @@ class PartSetStoreTest(unittest.TestCase):
         self.assertEqual([s["name"] for s in part["partSets"]], ["Shielded", "Plain"])
         self.assertEqual(relations.set_part_sets(self.part, [], seen=saved["updatedAt"], actor="author@example.com")["items"], [])
         self.assertNotIn("partSets", relations.system_parts([self.mpn], [], harness_mpns=[])["parts"][self.mpn.lower()])
+
+    def test_a_pinout_is_kept_apart_from_the_sets_and_reaches_the_engine(self) -> None:
+        relations = self.service.part_relations
+        self.assertEqual(relations.pinout(self.part), {"lengthMm": None, "wires": [], "updatedBy": None, "updatedAt": None})
+        wanted = {"lengthMm": 300, "wires": [{"pin": "1", "color": "red", "awg": 28}]}
+        saved = relations.set_pinout(self.part, wanted, seen=None, actor="author@example.com")
+        self.assertEqual((saved["wires"], saved["lengthMm"], saved["updatedBy"]), (wanted["wires"], 300, "author@example.com"))
+        self.assertEqual(relations.list_part_sets(self.part), {"items": [], "updatedBy": None, "updatedAt": None})
+        # Sets saved after it need no reading again.
+        relations.set_part_sets(self.part, [{"name": "A", "housing": "HSG"}], seen=None, actor="author@example.com")
+        with self.assertRaises(harness_parts.Changed):
+            relations.set_pinout(self.part, None, seen=None, actor="other@example.com")
+        part = engine.catalog_facts(relations.system_parts([self.mpn], [], harness_mpns=[]))["parts"][self.mpn.lower()]
+        self.assertEqual(part["pinout"], wanted)
+        self.assertEqual(relations.set_pinout(self.part, {"wires": []}, seen=saved["updatedAt"], actor="author@example.com")["wires"], [])
+        self.assertNotIn("pinout", relations.system_parts([self.mpn], [], harness_mpns=[])["parts"][self.mpn.lower()])
 
 
 if __name__ == "__main__":

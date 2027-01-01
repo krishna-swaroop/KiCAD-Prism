@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 
-import type { ViewHarness, ViewWire } from "../api";
+import type { ViewEnd, ViewHarness, ViewWire } from "../api";
 import { CutLengthSection, PinLengthsSection, withLength } from "./lengths";
 
 const wire = (patch: Partial<ViewWire> = {}) => ({
@@ -14,7 +14,7 @@ const wire = (patch: Partial<ViewWire> = {}) => ({
 }) as unknown as ViewWire;
 const show = (w: ViewWire) => {
   const onApply = vi.fn();
-  render(<CutLengthSection harness={{ id: "h1" } as ViewHarness} wire={w} canEdit onApply={onApply} />);
+  render(<CutLengthSection harness={{ id: "h1", ends: [] as ViewEnd[] } as ViewHarness} wire={w} canEdit onApply={onApply} />);
   return onApply;
 };
 
@@ -31,7 +31,7 @@ it("shows a cut as a sum, marks what the catalog lacks, and replaces a length fo
 });
 
 it("says a length is the wire's own to those who cannot reset it", () => {
-  render(<CutLengthSection harness={{ id: "h1" } as ViewHarness} wire={wire()} canEdit={false} onApply={vi.fn()} />);
+  render(<CutLengthSection harness={{ id: "h1", ends: [] as ViewEnd[] } as ViewHarness} wire={wire()} canEdit={false} onApply={vi.fn()} />);
   expect(screen.getAllByText("Own")).toHaveLength(1);
   expect(screen.queryByText(/Reset/)).toBeNull();
 });
@@ -51,7 +51,7 @@ it("drops the lengths once the last is taken away", () => {
 it("says when the wires on a pin differ, and resets them all", () => {
   const onApply = vi.fn();
   const two = [wire({ id: "w1" }), wire({ id: "w2", a: { at: "c1", cavity: "3", lengths: { extraMm: 50 } } })];
-  render(<PinLengthsSection harness={{ id: "h1" } as ViewHarness} at={{ at: "c1", cavity: "3" }} wires={two} canEdit onApply={onApply} />);
+  render(<PinLengthsSection harness={{ id: "h1", ends: [] as ViewEnd[] } as ViewHarness} at={{ at: "c1", cavity: "3" }} wires={two} canEdit onApply={onApply} />);
   expect(screen.getByLabelText("Extra at C1-3").getAttribute("placeholder")).toBe("Mixed");
   fireEvent.click(screen.getByLabelText("Reset extra at C1-3"));
   expect(onApply.mock.calls[0][0].map((op: { ids: string[]; set: object }) => [op.ids, op.set])).toEqual([[["w1"], { a: { at: "c1", cavity: "3" } }], [["w2"], { a: { at: "c1", cavity: "3" } }]]);

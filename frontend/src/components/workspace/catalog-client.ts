@@ -12,7 +12,7 @@
  * `revision_conflict`; where `revisionId` is optional, omitting it writes
  * unguarded.
  */
-import type { PartSet } from "@/features/systems/api";
+import type { PartSet, Pinout } from "@/features/systems/api";
 import { fetchBlob, fetchChecked, fetchJson, ifMatch } from "@/lib/api";
 import type {
   BulkAcceptResult,
@@ -242,6 +242,18 @@ export function listPartSets(componentId: string, signal?: AbortSignal) {
 /** Replaces all of them; `updatedAt` is as they were read, so nobody else's change is lost. */
 export function savePartSets(componentId: string, items: PartSet[], updatedAt: string | null) {
   return fetchJson<PartSetPage>(`${component(componentId)}/part-sets`, { method: "PUT", body: JSON.stringify({ items, updatedAt }) });
+}
+
+/** The wires a pre-wired connector or a ready-made cable is bought with. */
+export type PinoutPage = Pinout & { updatedBy: string | null; updatedAt: string | null };
+
+export function readPinout(componentId: string, signal?: AbortSignal) {
+  return fetchJson<PinoutPage>(`${component(componentId)}/pinout`, withSignal(signal));
+}
+
+/** Replaces it whole; `updatedAt` is as it was read. */
+export function savePinout(componentId: string, { lengthMm, wires }: Pinout, updatedAt: string | null) {
+  return fetchJson<PinoutPage>(`${component(componentId)}/pinout`, { method: "PUT", body: JSON.stringify({ lengthMm: lengthMm ?? null, wires, updatedAt }) });
 }
 
 /** The STEP models of the current revision, or of `revisionId` (a revision a system pins). */

@@ -62,6 +62,11 @@ Then set the details:
   shield.
 - **Splice, resistor, diode or fuse.** Select a wire, open **Insert** and choose one. A fuse
   takes the part number of the fuse and, if it has one, of its holder.
+- **Pre-wired connector.** Where you buy a connector with its wires already in it, set the
+  connector's **Finish** to **Pre-wired** and choose its part. See
+  [Parts bought with wires](#parts-bought-with-wires).
+- **Ready-made cable.** Where you buy a cable with both connectors on it, select the cable and
+  set **Made** to **Bought finished**.
 - **Other parts.** Select a bundle or connector and choose **+** beside **Other parts** to add
   a ferrite, a clip or anything else you buy for it. These only go on the parts list.
 
@@ -187,6 +192,30 @@ housing, contacts, seals, cavity plugs and a backshell.
 A harness that mates this connector then shows its sets while it has neither a housing nor
 contacts. Select **Use set** to fill in all the parts at once. You can change each of them
 afterwards. Changing a set later does not change harnesses that already use it.
+
+### Parts bought with wires
+
+A pre-wired connector and a ready-made cable each count as one part to buy. Prism takes their
+wires from a pinout in the catalog, which you enter once per part:
+
+1. Open the part in the Component Database, go to **Pinout** and select **+**.
+2. Choose **Pre-wired connector** or **Ready-made cable**, and enter the length.
+3. Add each wire's pin, color and size. A cable's wire also has the pin at its other end. You can
+   paste rows from a spreadsheet into a **Pin** field, with the columns in the order shown.
+4. Select **Save**.
+
+Choosing the part in a harness gives its wires the part's colors and sizes. It does not draw
+wires: connect them as usual.
+
+- The wires of a **pre-wired connector** have no contact or strip length at that connector. Join
+  the other end to a splice or a contact. Under **Not used** the connector's panel lists the
+  wires you have not connected.
+- The connectors of a **ready-made cable** need no housing or contacts, and its wires are not
+  cut. Their length is the part's.
+
+Prism warns you when a wire does not match the pinout, has another color or size, or has further
+to go than the part is long. Changing a pinout later checks the harnesses that use the part
+against the new one.
 
 ### Ratings and bends
 
