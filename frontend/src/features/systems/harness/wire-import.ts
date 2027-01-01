@@ -1,5 +1,6 @@
 /** A wire list from a spreadsheet: which column is what, what each row would do to the harness, and the ops that do it. */
 import type { Op, ViewHarness, ViewWire, Wire, WireEnd } from "../api";
+import { MOST_SETS } from "./edits";
 import { WIRE_COLOURS, designator, endOf, items, mm, parsePoint, pinOf, pointKey, pointName, readNumber, readSize, samePoint, setItems, sizeText } from "./model";
 
 export const FIELDS = {
@@ -41,7 +42,7 @@ export function guessMapping(headings: readonly string[], rows: readonly string[
   }
   const size = out.indexOf("awg");
   // `Size` with a 0.5 among the numbers is in mm².
-  if (size >= 0 && !out.includes("mm2") && !/awg|ga/.test(names[size]) && rows.some((row) => /^\d*[.,]\d+$/.test((row[size] ?? "").trim()))) out[size] = "mm2";
+  if (size >= 0 && !out.includes("mm2") && !/awg|ga/.test(names[size]) && rows.some((row) => /^\d*[.,]\d*[1-9]\d*$/.test((row[size] ?? "").trim()))) out[size] = "mm2";
   return out;
 }
 
@@ -108,7 +109,7 @@ const blank = (text: string) => /^(?:|-+|–|—|n\/?a)$/i.test(text);
 function readPoint(h: ViewHarness, at: string, pin: string): WireEnd | { error: string } {
   const land = pin || /\s(backshell|cut back|open)$/i.exec(at)?.[1] || "";
   if (/^cut back$/i.test(land)) return readPoint(h, pin ? at : at.slice(0, -land.length).trim(), "open");
-  return parsePoint(h, pin ? `${at}-${pin}` : at);
+  return parsePoint(h, at, pin);
 }
 
 /** What the engine takes at most. */
@@ -220,7 +221,9 @@ export function readRows(h: ViewHarness, rows: readonly string[][], mapping: Map
     let [a, b] = r.ends;
     if (!wire && (!a || !b)) return refuse(r.name && !a && !b ? `No ${r.name} here` : "From and To are needed");
     // Written the other way round, it is turned to run as the wire does.
-    const meets = (x: WireEnd | null, y: WireEnd | null) => Number(!!x && samePoint(wire!.a, x)) + Number(!!y && samePoint(wire!.b, y));
+    // The same pin says more than the same connector.
+    const near = (p: WireEnd, q: WireEnd | null) => (!q ? 0 : samePoint(p, q) ? 3 : Number(p.at === q.at));
+    const meets = (x: WireEnd | null, y: WireEnd | null) => near(wire!.a, x) + near(wire!.b, y);
     const turned = !!wire && !!a && !!b && !straight(wire, a, b) && meets(b, a) > meets(a, b);
     if (turned) { [a, b] = [b, a]; [row.cells.from, row.cells.to] = [row.cells.to, row.cells.from]; r.markers?.reverse(); }
     const say = (cell: Shown, text: string, was: string | null, set: Record<string, unknown>, unchanged: boolean) => {
@@ -234,8 +237,8 @@ export function readRows(h: ViewHarness, rows: readonly string[][], mapping: Map
     if (r.color || r.stripe) {
       const now = { color: wire?.color ?? null, stripe: wire?.stripe ?? null };
       // A colour Prism has no name for is fine where it is there already.
-      const base = !r.color || r.color === now.color ? { color: now.color, stripe: null } : readColour(r.color);
-      const line = !r.stripe || r.stripe === now.stripe ? { color: r.stripe ?? null } : readColour(r.stripe);
+      const base = !r.color || r.color === now.color?.toLowerCase() ? { color: now.color, stripe: null } : readColour(r.color);
+      const line = !r.stripe || r.stripe === now.stripe?.toLowerCase() ? { color: r.stripe ? now.stripe : null } : readColour(r.stripe);
       if (!base || !line) return refuse(`${base ? r.stripe : r.color} is not a colour`);
       const to = { color: base.color, stripe: line.color ?? base.stripe ?? now.stripe };
       if (!to.color && !wire) return refuse("A stripe needs a colour");
@@ -287,21 +290,35 @@ function settle(h: ViewHarness, rows: Row[]): Row[] {
       }
     }
   };
+  /** Rows that want a pin another row had. */
+  let waiting: Row[] = [];
   for (const row of moving) {
     if (why.has(row)) continue;
     const to = after(row);
     const taken = mine(row).find((e) => held.has(pointKey(e)));
+    if (taken && typeof held.get(pointKey(taken)) !== "string") waiting.push(row);
     const reserved = to.note ? undefined : [to.a, to.b].find((e) => pinOf(h, e)?.reserved);
     if (samePoint(to.a, to.b)) refuse(row, "From and To are the same");
     else if (reserved) refuse(row, `${pointName(reserved)} is reserved`);
     else if (taken) refuse(row, `${pointName(taken)} has ${calledBy(held.get(pointKey(taken))!)}`);
     else for (const e of mine(row)) held.set(pointKey(e), row);
   }
+  // That row may have been refused since.
+  for (let more = true; more;) {
+    more = false;
+    waiting = waiting.filter((row) => {
+      const to = after(row);
+      const own = (x: string | Row | undefined) => x === undefined || (!!row.wire && x === row.wire.designator);
+      if (samePoint(to.a, to.b) || (!to.note && [to.a, to.b].some((e) => pinOf(h, e)?.reserved)) || !mine(row).every((e) => own(held.get(pointKey(e))))) return true;
+      if (row.wire) for (const e of [row.wire.a, row.wire.b]) if (held.get(pointKey(e)) === row.wire.designator) held.delete(pointKey(e));
+      for (const e of mine(row)) held.set(pointKey(e), row);
+      why.delete(row);
+      more = true;
+      return false;
+    });
+  }
   return rows.map((r) => (why.has(r) ? { ...r, status: "refused", why: why.get(r) } : r));
 }
-
-/** One batch takes 500 ops. */
-const MOST_SETS = 450;
 
 /** The ops of all rows that can be used. `stored` are the harness's wires as the document has them. */
 export function importOps(h: ViewHarness, rows: readonly Row[], stored: readonly Wire[]): Op[] {
@@ -314,7 +331,8 @@ export function importOps(h: ViewHarness, rows: readonly Row[], stored: readonly
   const many = sets.size > MOST_SETS;
   const lift = many || moved.some((r) => [r.set.a, r.set.b].some((e) => e && now.has(pointKey(e as WireEnd))));
   // The engine puts no wire without a note on a reserved pin, not even back.
-  const stays = (r: Row) => !r.wire!.note && [r.wire!.a, r.wire!.b].some((e) => pinOf(h, e)?.reserved);
+  const goes = new Set(moved);
+  const stays = (r: Row) => !goes.has(r) && !r.wire!.note && [r.wire!.a, r.wire!.b].some((e) => pinOf(h, e)?.reserved);
   const lifted = many ? changed.filter((r) => !stays(r)) : moved;
   const up = new Set(lifted);
   const ops: Op[] = [];

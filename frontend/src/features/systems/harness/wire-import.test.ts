@@ -4,7 +4,7 @@ import { parseTable } from "@/features/supply/bom-file-model";
 
 import type { Op, SystemDocument, ViewHarness, ViewPin } from "../api";
 import { fitView } from "../use-system";
-import { preview } from "../working-copy";
+import { changesBetween, preview, undoOps } from "../working-copy";
 import { findHeader, guessMapping, importOps, readColour, readLength, readRows, type Row } from "./wire-import";
 
 const cav = (at: string, cavity: string) => ({ at, cavity });
@@ -152,4 +152,38 @@ it("reads a few thousand wires at once", () => {
   const began = performance.now();
   expect(plan(`Wire,From,To\n${rows.join("\n")}`).filter((r) => r.status === "refused")).toHaveLength(4999);
   expect(performance.now() - began).toBeLessThan(2000);
+});
+
+it("turns a wire by its connectors when it moves to other pins", () => {
+  expect(said(plan("Wire,From,To\nW1,C2-3,C1-3"))).toMatchObject([["w1", "changed", { b: cav("c2", "3") }]].map(([id]) => [id, "refused", "C1-3 has W3"]));
+  expect(said(plan("Wire,From,To\nW1,C2-4,C1-4"))).toEqual([["w1", "changed", { a: cav("c1", "4"), b: cav("c2", "4") }]]);
+});
+
+it("takes a pin from its own column as it is written", () => {
+  const named = ["1", "-1", "-"].map((number) => ({ ...pins[0], number })) as unknown as ViewPin[];
+  const view = { ...H, wires: [], ends: H.ends.map((e) => ({ ...e, pins: named })) };
+  expect(said(plan("From,From Pin,To,To Pin\nC1,-1,C2,-", view))).toEqual([[null, "new", { a: cav("c1", "-1"), b: cav("c2", "-") }]]);
+});
+
+it("reads lengths in inches from pasted rows, whole gauges and colours in any case", () => {
+  expect(said(plan("From\tTo\tLength\nC1-4\tC2-4\t12\"\nC1-5\tC2-5\t14\"")).map(([, status, set]) => [status, (set as { lengthMm: number }).lengthMm])).toEqual([["new", 304.8], ["new", 355.6]]);
+  expect(guessMapping(["From", "To", "Size"], [["C1-1", "C2-1", "22.0"]])[2]).toBe("awg");
+  const { view } = withWires({ a: cav("c1", "4"), b: cav("c2", "4"), color: "Turquoise" });
+  expect(said(plan("Wire,Colour\nW4,Turquoise", view))).toEqual([["w4", "same", {}]]);
+});
+
+it("gives a pin to the next row that wants it when the first one cannot be used", () => {
+  // W1 wants a pin W2 keeps after all, which leaves C1-4 to the last row.
+  expect(said(plan("Wire,From,To\nW1,C1-4,C2-2\n,C1-4,C2-6\nW2,C1-8,C2-5"))).toMatchObject([["w1", "refused", "C2-2 has W2"], [null, "new", {}], ["w2", "refused", "C1-8 is reserved"]]);
+});
+
+it("takes back more different changes than one batch has room for", () => {
+  const many = preview(BASE, [{ op: "add-harness-items", harness: "h1", list: "wires", items: Array.from({ length: 600 }, (_, i) => ({ a: { at: "c1", land: "open" }, b: { at: "c2", land: "open" }, lengthMm: i + 1, label: `L${i}` })) } as Op]);
+  const view = shown(many);
+  const rows = readRows({ ...view, wires: view.wires.map((w) => ({ ...w, cutMm: w.lengthMm ?? null })) }, view.wires.slice(3).map((w) => [w.id, "5000"]), ["wire", "lengthMm"]);
+  const ops = importOps(view, rows, many.harnesses![0].wires!);
+  const after = preview(many, ops);
+  const back = undoOps(after, changesBetween(many, after))!;
+  expect(back.length).toBeLessThan(500);
+  expect(preview(after, back).harnesses![0].wires).toEqual(many.harnesses![0].wires);
 });
