@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from app.services.catalog import harness_catalog
 from app.services.catalog.metadata_normalization import dedupe
 from app.services.catalog.component_read_models import (
     CatalogComponentReadModels,
@@ -82,6 +83,7 @@ class CatalogComponentQueries:
         validation_status: str | None = None,
         category: str | None = None,
         kind: str | None = "part",
+        hide_harness_parts: bool = False,
         include_inactive: bool = False,
         page: int = 1,
         page_size: int = 50,
@@ -103,6 +105,12 @@ class CatalogComponentQueries:
         if kind:
             filters.append("c.kind = %s")
             params.append(kind)
+        if hide_harness_parts:
+            filters.append(
+                f"({default_representation_has_asset(revision_ref, 'symbol', 'rr_harness_symbol')} "
+                f"OR {default_representation_has_asset(revision_ref, 'footprint', 'rr_harness_footprint')} "
+                f"OR NOT {harness_catalog.is_harness_part('c.id', f'{revision_ref}.extra_fields')})"
+            )
         if source:
             filters.append("c.source = %s")
             params.append(source)
@@ -411,6 +419,9 @@ class CatalogComponentQueries:
                 [str(component_row["id"]) for component_row, _, _, _ in parsed_rows],
             )
 
+        harness_types = harness_catalog.types(
+            conn, [(str(component_row["id"]), revision_row["extra_fields"]) for component_row, revision_row, _, _ in parsed_rows]
+        )
         items = []
         for component_row, revision_row, default_symbol_asset_id, default_footprint_asset_id in parsed_rows:
             rev_assets = assets_by_revision.get(str(revision_row["id"]), [])
@@ -430,6 +441,7 @@ class CatalogComponentQueries:
                         validation_summary=validation,
                         default_symbol_asset_id=default_symbol_asset_id,
                         default_footprint_asset_id=default_footprint_asset_id,
+                        harness_type=harness_types.get(str(component_row["id"])),
                     )
                 )
                 continue
@@ -451,6 +463,7 @@ class CatalogComponentQueries:
                     ),
                     preloaded_local_inventory=local_inventory,
                     preloaded_supply_sources=supply_sources,
+                    preloaded_harness_type=harness_types.get(str(component_row["id"])),
                 )
             )
 

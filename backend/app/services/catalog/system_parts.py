@@ -84,7 +84,7 @@ def _partners(conn: Any, parts: dict[str, dict[str, Any]]) -> dict[str, dict[str
     found = _unique(conn.execute(_PART_SELECT.format(where="c.id = ANY(%s)"), (others,)).fetchall())
     wired = harness_parts.engine_pinouts(conn, others)
     return {key: part for key, part in found.items()
-            if (part.get("harness") or {}).get("role") == "housing" or part.get("mount") == "cable" or part["componentId"] in wired}
+            if (part.get("harness") or {}).get("role") in ("housing", harness_fields.PREWIRED) or part.get("mount") == "cable" or part["componentId"] in wired}
 
 
 def _contacts(conn: Any, parts: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:

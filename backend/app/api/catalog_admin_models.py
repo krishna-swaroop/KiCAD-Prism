@@ -238,6 +238,7 @@ class CatalogComponent(BaseModel):
     previews: list[ComponentPreview]
     validation: ValidationSummary
 
+    harness_type: str | None = None
     local_inventory: LocalInventory | None = None
     external_source: str | None = None
     external_id: str | None = None

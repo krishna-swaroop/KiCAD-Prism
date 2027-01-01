@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable, ContextManager
 
-from app.services.catalog import device_record, device_store, footprint_datums, harness_parts, mates as catalog_mates, models as catalog_models, system_parts
+from app.services.catalog import device_record, device_store, footprint_datums, harness_catalog, harness_parts, mates as catalog_mates, models as catalog_models, system_parts
 from app.services.catalog.component_writer import CatalogComponentWriter
 from app.services.catalog.normalization import utc_now_iso
 from app.services.catalog.revision_kernel import CatalogRevisionKernel
@@ -143,6 +143,16 @@ class CatalogPartRelationsFacade:
                     event_type="component.pinout_updated", actor=actor, details={"wires": len((checked or {"wires": []})["wires"])})
             conn.commit()
             return harness_parts.pinout(conn, component_id)
+
+    def search_harness_parts(self, **filters: Any) -> dict[str, Any]:
+        self._initialize()
+        with self._connect() as conn:
+            return harness_catalog.search(conn, **filters)
+
+    def harness_part(self, component_id: str) -> dict[str, Any]:
+        self._initialize()
+        with self._connect() as conn:
+            return harness_catalog.read(conn, component_id)
 
     def parts_by_mpn(self, mpns: list[str]) -> dict[str, dict[str, Any]]:
         self._initialize()

@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import logging
 
+from app.services.catalog import harness_catalog
 from app.services.catalog.postgres_runtime import PostgresCatalogRuntime
 
 
 logger = logging.getLogger(__name__)
 
 POSTGRES_SEARCH_VERSION = "catalog-search-v5"
-POSTGRES_INTEGRITY_GUARDS_VERSION = "catalog-integrity-guards-v6"
+POSTGRES_INTEGRITY_GUARDS_VERSION = "catalog-integrity-guards-v7"
 
 # The supply tables ``/search/parts`` matches a typed fragment against (``supply.part_search.supply_hits``), one trigram index per
 # searched column: the query has one branch per column, so each branch can use its index. (On a few hundred makers the planner
@@ -317,7 +318,7 @@ def ensure_postgres_integrity_guards(runtime: PostgresCatalogRuntime) -> None:
                 """
         )
         conn.execute(
-            """
+            f"""
                 CREATE OR REPLACE FUNCTION prism_validate_revision_release()
                 RETURNS trigger
                 LANGUAGE plpgsql
@@ -346,7 +347,8 @@ def ensure_postgres_integrity_guards(runtime: PostgresCatalogRuntime) -> None:
                         WHERE revision_id = NEW.id AND is_default = 1
                           AND symbol_asset_id IS NOT NULL AND footprint_asset_id IS NOT NULL;
                     END IF;
-                    IF NEW.release_status = 'released' AND complete_defaults <> 1 THEN
+                    IF NEW.release_status = 'released' AND complete_defaults <> 1
+                       AND NOT {harness_catalog.is_harness_part('NEW.component_id', 'NEW.extra_fields')} THEN
                         RAISE EXCEPTION 'released revisions require exactly one complete default representation';
                     END IF;
                     RETURN NEW;

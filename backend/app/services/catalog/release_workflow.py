@@ -12,7 +12,7 @@ from typing import Any
 import uuid
 
 from app.core import errors, policy
-from app.services.catalog import device_store
+from app.services.catalog import device_store, harness_catalog
 from app.services.catalog.conflicts import manifest_conflict, revision_conflict
 from app.services.catalog.component_read_models import (
     VALIDATION_STATUS_FAILED,
@@ -387,16 +387,24 @@ class CatalogReleaseWorkflow:
             """,
             (revision_id,),
         ).fetchone()
-        if (
-            not default_representation
-            or not default_representation["symbol_asset_id"]
-            or not default_representation["footprint_asset_id"]
-        ):
+        complete = (
+            default_representation
+            and default_representation["symbol_asset_id"]
+            and default_representation["footprint_asset_id"]
+        )
+        if not complete and not self._for_harness(conn, revision_id):
             raise ValueError("Cannot release component without one complete default representation")
-        if self._klc.release_gate() == "block" and validation["status"] in _RELEASE_BLOCKING_VALIDATION:
+        # What a harness part does have is checked like any other part's.
+        checked = bool(complete or validation["assets"])
+        if checked and self._klc.release_gate() == "block" and validation["status"] in _RELEASE_BLOCKING_VALIDATION:
             raise ValueError("Cannot release component until required symbol and footprint assets pass KLC validation")
         if policy.systems_enabled():
             self._assert_device_complete(conn, revision_id)
+
+    @staticmethod
+    def _for_harness(conn: Any, revision_id: str) -> bool:
+        row = conn.execute("SELECT component_id, extra_fields FROM component_revisions WHERE id = %s", (revision_id,)).fetchone()
+        return bool(row and harness_catalog.types(conn, [(str(row["component_id"]), row["extra_fields"])]))
 
     @staticmethod
     def _assert_device_complete(conn: Any, revision_id: str) -> None:

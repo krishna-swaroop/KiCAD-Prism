@@ -38,7 +38,7 @@ from collections.abc import Callable
 from typing import Any
 
 from app.services.catalog import system_builder_migration
-from app.services.catalog.harness_fields import FIRST_ROLES, GROUP as HARNESS_GROUP, HARNESS_FIELDS, ROLES, SECOND_ROLES
+from app.services.catalog.harness_fields import FIRST_ROLES, GROUP as HARNESS_GROUP, HARNESS_FIELDS, ROLES, SECOND_ROLES, THIRD_ROLES
 from app.services.catalog.metadata_schema import CatalogMetadataSchema
 from app.services.catalog.normalization import utc_now_iso
 from app.services.catalog.postgres_projections import (
@@ -494,7 +494,7 @@ def _harness_manufacturing_fields(conn: Any) -> None:
     conn.execute(
         "UPDATE catalog_field_definitions SET enum_values_json = %s, updated_at = %s "
         "WHERE id = 'builtin:harness_role' AND enum_values_json = %s",
-        (json.dumps(list(ROLES)), utc_now_iso(), json.dumps(list(SECOND_ROLES))),
+        (json.dumps(list(THIRD_ROLES)), utc_now_iso(), json.dumps(list(SECOND_ROLES))),
     )
 
 
@@ -809,6 +809,16 @@ def _harness_pinout(conn: Any) -> None:
     )
 
 
+def _harness_bought_roles(conn: Any) -> None:
+    """Roles for what is bought with its wires, and for a harness's fuses, ferrites and clips, unless someone changed the list."""
+    conn.execute(
+        "UPDATE catalog_field_definitions SET enum_values_json = %s, updated_at = %s "
+        "WHERE id = 'builtin:harness_role' AND enum_values_json = %s",
+        # A new database has them from migration 15.
+        (json.dumps(list(ROLES)), utc_now_iso(), json.dumps(list(THIRD_ROLES))),
+    )
+
+
 MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (0, "baseline", _baseline),
     (1, "portable_column_types", _portable_column_types),
@@ -842,6 +852,7 @@ MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (29, "harness_manufacturing_fields", _harness_manufacturing_fields),
     (30, "harness_parts", _harness_parts),
     (31, "harness_pinout", _harness_pinout),
+    (32, "harness_bought_roles", _harness_bought_roles),
 )
 
 # Migrations that a long-lived branch database recorded under an earlier number.

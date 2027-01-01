@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.services.catalog import harness_catalog
 from app.services.catalog.component_read_models import (
     cad_availability,
     inventory_payloads_from_source_rows,
@@ -30,6 +31,13 @@ _PROJECTION_VERSION_SQL = (
     "(SELECT value FROM catalog_meta WHERE key = 'remote_component_heads_version'), "
     "'0'"
     ") AS value"
+)
+
+
+# KiCad has no use for a crimp contact, which is released without a symbol and footprint.
+_PLACEABLE_KIND = (
+    "(has_symbol <> 0 OR has_footprint <> 0 OR NOT "
+    f"{harness_catalog.is_harness_part('remote_component_heads.component_id', 'remote_component_heads.extra_fields')})"
 )
 
 
@@ -127,7 +135,7 @@ class CatalogRemoteHeads:
         normalized_page = max(1, int(page))
         normalized_size = max(1, min(REMOTE_HEADS_MAX_PAGE_SIZE, int(page_size)))
         offset = (normalized_page - 1) * normalized_size
-        filters: list[str] = []
+        filters: list[str] = [_PLACEABLE_KIND]
         params: list[Any] = []
         query_text = query.strip()
         if category is not None:
@@ -198,9 +206,10 @@ class CatalogRemoteHeads:
     @classmethod
     def list_categories(cls, conn: Any) -> dict[str, Any]:
         rows = conn.execute(
-            """
+            f"""
             SELECT category AS name, COUNT(1) AS count
             FROM remote_component_heads
+            WHERE {_PLACEABLE_KIND}
             GROUP BY category
             ORDER BY category
             """
