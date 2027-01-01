@@ -911,6 +911,7 @@ class ProjectCopy:
         self.copied: dict[str, tuple[tuple[int, ...], tarfile.TarInfo, int, str]] = {}
         self.members: list[tuple[tarfile.TarInfo, int, str]] = []
         self.unsettled: list[str] = []
+        self.kept = 0  # bytes of the files the latest pass found
         self._headers = tarfile.open(fileobj=io.BytesIO(), mode="w")
 
     @staticmethod
@@ -1000,7 +1001,7 @@ class ProjectCopy:
 
     def update(self, *, final: bool = False) -> int:
         """Copy every new or changed file; return how many."""
-        self.members, self.unsettled, count = [], [], 0
+        self.members, self.unsettled, self.kept, count = [], [], 0, 0
         for name, found in self._walk(final):
             try:
                 if not stat.S_ISREG(found.st_mode):
@@ -1013,6 +1014,7 @@ class ProjectCopy:
                     count += 1
                     if not self._read(name) and final and not self._read(name) and not self._read(name):
                         self.unsettled.append(name)
+                self.kept += self.copied[name][1].size
                 if final:
                     self.members.append(self.copied[name][1:])
             except OSError as error:
@@ -1043,9 +1045,6 @@ class ProjectCopy:
                     )
                 escaped = header.name.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
                 listing.write(f"{'' if escaped == header.name else chr(92)}{digest}  {escaped}\n")
-
-    def kept_bytes(self) -> int:
-        return sum(header.size for _, header, _, _ in self.copied.values())
 
     def close(self) -> None:
         # It flushes, which fails again after the full disk that ended the copy.
@@ -1254,7 +1253,7 @@ def create(args: argparse.Namespace) -> int:
             # and the archive. The dump is there beside the archive's copy of it.
             dumps = 2 * database_size(compose, root, env)
             require_free_space(output.parent, 2 * copy.size() + dumps)
-        paused_at = 0.0
+        paused_at, all_stopped = 0.0, False
         try:
             tui.write()
             if quick:
@@ -1267,13 +1266,14 @@ def create(args: argparse.Namespace) -> int:
                 tui.ok("first pass", f"{copy.update()} files")
                 tui.ok("second pass", f"{copy.update()} new or changed")
                 # Again: files read twice take their place twice, and Prism writes too.
-                require_free_space(output.parent, copy.kept_bytes() + dumps)
+                require_free_space(output.parent, copy.kept + dumps)
                 if not args.hot and services:
                     tui.note("Stopping the application so the dump and the files agree")
                     tui.hint("PostgreSQL stays up. Use --hot to skip, without the guarantee.")
                     paused_at, stopped = time.monotonic(), services
                     if run(compose + ["stop", *services], root).returncode != 0:
                         raise BackupError("Could not stop the application services.")
+                    all_stopped = True
                 dump()
                 tui.ok("last pass", f"{copy.update(final=True)} new or changed")
                 for name, relative in payloads:
@@ -1288,6 +1288,10 @@ def create(args: argparse.Namespace) -> int:
                 with contextlib.suppress(OSError):
                     tui.write()
                     tui.note("Restarting the application, please wait")
+                if not all_stopped:
+                    # After Ctrl-C Docker goes on stopping them. A start would find them
+                    # still running, do nothing, and leave them to go down afterwards.
+                    run(compose + ["stop", *stopped], root, capture=True, shielded=True)
                 started = run(compose + ["start", *stopped], root, capture=True, shielded=True)
                 if started.returncode != 0:
                     restart_failed = True
@@ -1302,7 +1306,7 @@ def create(args: argparse.Namespace) -> int:
                 tui.write()
 
         if copy is not None:
-            require_free_space(output.parent, copy.kept_bytes() + (staging / DUMP_NAME).stat().st_size)
+            require_free_space(output.parent, copy.kept + (staging / DUMP_NAME).stat().st_size)
             tui.note("Packing project storage")
             for name in copy.unsettled[:20]:
                 tui.warn(f"{name} kept changing while it was read, so its copy may be half old and half new.")

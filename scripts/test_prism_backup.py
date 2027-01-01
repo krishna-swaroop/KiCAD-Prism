@@ -1219,6 +1219,37 @@ class ShortPauseTests(unittest.TestCase):
             os.utime(root / "a", (1, 1))
             self.assertEqual((copy.update(), copy.update()), (1, 1))
 
+    def test_ctrl_c_while_prism_stops_waits_for_that_before_the_start(self) -> None:
+        """Otherwise the start finds it still running, and it goes down afterwards."""
+        with tempfile.TemporaryDirectory() as tmp:
+            verbs: list[str] = []
+
+            def stopping() -> None:
+                verbs.append("stop")
+                if len(verbs) == 1:
+                    raise KeyboardInterrupt
+
+            real = subprocess.CompletedProcess
+
+            def recording(command, *args, **kwargs):
+                if compose_verb(command) == "start":
+                    verbs.append("start")
+                return real(command, *args, **kwargs)
+
+            with patch.object(subprocess, "CompletedProcess", recording), self.assertRaises(KeyboardInterrupt):
+                self._create(make_deployment(tmp), Path(tmp) / "out.tar.gz", before_stop=stopping)
+            self.assertEqual(verbs, ["stop", "stop", "start"])
+
+    def test_a_file_that_is_gone_does_not_count_towards_the_space_needed(self) -> None:
+        with self._folder() as tmp:
+            root, copy = self._copy(tmp)
+            (root / "old").write_text("12345", encoding="utf-8")
+            copy.update()
+            (root / "old").rename(root / "new")
+            for final in (False, True):
+                copy.update(final=final)
+                self.assertEqual(copy.kept, 5)
+
     def test_prism_is_started_even_when_nothing_can_be_printed(self) -> None:
         """Ctrl-C on ``create | tee log`` ends tee as well."""
         with self._folder() as tmp:
