@@ -1,5 +1,5 @@
 /** A harness made again on other connectors: its wires, parts, lengths and layout, under a harness of its own. */
-import { nextId, usedIds, type ConnectionEnd, type DocumentConnection, type DocumentHarness, type Op, type SystemDocument, type ViewOccurrence, type WireEnd } from "../api";
+import { nextId, spelt, usedIds, type ConnectionEnd, type DocumentConnection, type DocumentHarness, type Op, type SystemDocument, type ViewOccurrence, type WireEnd } from "../api";
 import { designator, pinText, unconnected } from "./model";
 import { isCarried, linkOf } from "./stretches";
 
@@ -12,6 +12,20 @@ export const endsToPlace = (harness: DocumentHarness) => (harness.ends ?? []).fi
 
 /** Why a harness cannot be copied, if it cannot. */
 export const notCopied = (harness: DocumentHarness): string | null => ((harness.ends ?? []).some((e) => e.kind === "patch") ? "A harness on a patch connector cannot be copied" : null);
+
+/** A net's name without its sheet, for comparing boards. */
+const shortNet = (net: string) => net.slice(net.lastIndexOf("/") + 1).toLowerCase();
+
+/** The wired pins of one end that are on a net of another name on the connector `to`: the wire there carries something else. */
+export function otherNets(occurrences: readonly ViewOccurrence[], harness: DocumentHarness, end: { id: string; occ?: string; conn?: string }, to: string): { number: string; nets: [string, string] }[] {
+  const pinsOf = (key: string) => { const { occ, conn } = endFrom(key); return new Map(occurrences.find((o) => o.id === occ)?.connectors.find((c) => c.name === conn)?.pins.map((p) => [p.number, p.net])); };
+  const [was, now] = [pinsOf(keyOf(end)), pinsOf(to)];
+  const wired = new Set((harness.wires ?? []).flatMap((w) => [w.a, w.b]).flatMap((e) => (e.at === end.id && e.cavity ? [e.cavity] : [])));
+  return [...was].flatMap(([number, net]) => {
+    const next = now.get(number);
+    return !wired.has(number) || !net || !next || unconnected(net) || unconnected(next) || shortNet(net) === shortNet(next) ? [] : [{ number, nets: [spelt(net), spelt(next)] as [string, string] }];
+  });
+}
 
 /** The ops that copy `harness` with each of its connectors, by end, on the one `to` names, and the wires that have no pin there. */
 export function copyOps(document: SystemDocument, occurrences: readonly ViewOccurrence[], harness: DocumentHarness, name: string, to: ReadonlyMap<string, string>): { id: string; ops: Op[]; left: string[] } | { error: string } {

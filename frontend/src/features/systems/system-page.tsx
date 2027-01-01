@@ -216,11 +216,15 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
   }, [renamed, copy, params, setParams]);
   // The open harness went while it was open: by someone else, or by an undo.
   const lost = open !== null && document !== undefined && !renamed && !document.harnesses?.some((h) => h.id === open);
+  const stepping = useRef(false);
+  const step = (run: () => void) => () => { stepping.current = true; run(); };
   useEffect(() => {
     if (!lost) return;
-    toast.warning("That harness has been deleted");
+    // One's own undo is not news.
+    if (!stepping.current) toast.warning("That harness has been deleted");
     change({ harness: null, view: "wiring", hview: null, scale: null, select: null }, true);
   }, [lost, change]);
+  useEffect(() => { stepping.current = false; }, [document]);
 
   // On the Sheet, blocks, mates and links can be selected together.
   const onSheet = !harness && !inAll && !in3d;
@@ -324,8 +328,8 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
     { combo: "mod+f", handler: () => setFinding(true) },
     { combo: "f", handler: () => (in3d ? setFit3d : setFit)((n) => n + 1) },
     { combo: "shift+f", handler: () => bringIn(selected) },
-    { combo: "mod+z", handler: copy.undo },
-    { combo: "mod+shift+z", handler: copy.redo },
+    { combo: "mod+z", handler: step(copy.undo) },
+    { combo: "mod+shift+z", handler: step(copy.redo) },
     { combo: "delete", handler: removePicked },
     { combo: "backspace", handler: removePicked },
     { combo: "escape", handler: () => {
@@ -428,8 +432,8 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
           ) : canEdit ? <span className="text-xs text-muted-foreground">{saving ? "Saving…" : "Saved"}</span> : <Badge variant="outline">View only</Badge>}
           {canEdit ? (
             <>
-          <Button variant="ghost" size="icon-sm" title={`Undo (${UNDO_KEYS})`} aria-label="Undo" disabled={!canUndo} onClick={copy.undo}><Undo2 /></Button>
-          <Button variant="ghost" size="icon-sm" title={`Redo (${REDO_KEYS})`} aria-label="Redo" disabled={!canRedo} onClick={copy.redo}><Redo2 /></Button>
+          <Button variant="ghost" size="icon-sm" title={`Undo (${UNDO_KEYS})`} aria-label="Undo" disabled={!canUndo} onClick={step(copy.undo)}><Undo2 /></Button>
+          <Button variant="ghost" size="icon-sm" title={`Redo (${REDO_KEYS})`} aria-label="Redo" disabled={!canRedo} onClick={step(copy.redo)}><Redo2 /></Button>
             </>
           ) : null}
           {changes.length > 0 ? (
