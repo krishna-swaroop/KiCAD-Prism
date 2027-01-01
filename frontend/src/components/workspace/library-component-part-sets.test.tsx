@@ -31,6 +31,65 @@ it("has one default", async () => {
   await waitFor(() => expect(vi.mocked(client.savePartSets).mock.calls[0][1].map((s) => !!s.default)).toEqual([false, true]));
 });
 
+/** A store that refuses a stale change, as the server does. */
+const stored = (items: object[]) => {
+  let page = { items, updatedBy: null, updatedAt: "0" } as client.PartSetPage;
+  let fail = 0;
+  vi.mocked(client.listPartSets).mockImplementation(async () => page);
+  vi.mocked(client.savePartSets).mockImplementation(async (_, saved, seen) => {
+    await new Promise((done) => setTimeout(done, 15));
+    if (fail > 0) { fail -= 1; throw new Error("Offline"); }
+    if (seen !== page.updatedAt) throw new Error("Someone else changed these part sets");
+    return page = { items: saved, updatedBy: "me", updatedAt: String(Number(page.updatedAt) + 1) };
+  });
+  render(<PartSetsPanel componentId={`c${part += 1}`} canMutate />);
+  return { now: () => page.items, failOnce: () => { fail = 1; }, other: (next: object[]) => { page = { ...page, items: next as client.PartSetPage["items"], updatedAt: `${page.updatedAt}9` }; } };
+};
+const type = (label: string, value: string) => { const field = screen.getByRole("textbox", { name: label }); fireEvent.change(field, { target: { value } }); fireEvent.keyDown(field, { key: "Enter" }); };
+
+it("keeps edits made while one is being saved", async () => {
+  const store = stored([PLAIN, { name: "Shielded", housing: "HSG" }]);
+  fireEvent.click(await screen.findByText("Shielded"));
+  type("Add to Contacts", "P1");
+  type("Add to Contacts", "P2");
+  fireEvent.click(screen.getByRole("button", { name: "Make default" }));
+  await waitFor(() => expect(store.now()[1]).toMatchObject({ contacts: ["P1", "P2"], default: true }));
+  expect(store.now()[0].default).toBe(false);
+});
+
+it("keeps a new set through another's change and a save that fails", async () => {
+  const store = stored([PLAIN]);
+  fireEvent.click(await screen.findByRole("button", { name: "Add a part set" }));
+  type("Name", "Mine");
+  fireEvent.click(screen.getByText("Plain"));
+  type("Housing", "HSG-9");
+  await waitFor(() => expect(store.now()[0].housing).toBe("HSG-9"));
+  store.failOnce();
+  fireEvent.click(screen.getByText("Mine"));
+  type("Housing", "HSG-2");
+  await waitFor(() => expect(store.now()).toHaveLength(1));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Add a part set" }).hasAttribute("disabled")).toBe(true));
+  expect((screen.getByRole("textbox", { name: "Housing" }) as HTMLInputElement).value).toBe("HSG-2");
+});
+
+it("shows what someone else changed, and builds on it after a refusal", async () => {
+  const store = stored([PLAIN]);
+  fireEvent.click(await screen.findByText("Plain"));
+  store.other([{ ...PLAIN, backshell: "THEIRS" }]);
+  type("Housing", "MINE");
+  await screen.findByText("HSG · PIN · THEIRS");
+  type("Housing", "MINE");
+  await waitFor(() => expect(store.now()[0]).toMatchObject({ housing: "MINE", backshell: "THEIRS" }));
+});
+
+it("refuses a name another set has", async () => {
+  stored([PLAIN, { name: "Shielded", housing: "HSG" }]);
+  fireEvent.click(await screen.findByText("Shielded"));
+  type("Name", "plain");
+  expect(screen.getByRole("alert").textContent).toBe("Name is taken");
+  expect(client.savePartSets).not.toHaveBeenCalled();
+});
+
 it("shows a viewer the sets and nothing to change", async () => {
   show([PLAIN], false);
   expect(await screen.findByText("HSG · PIN")).toBeTruthy();

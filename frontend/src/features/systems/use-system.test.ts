@@ -36,7 +36,7 @@ it("leaves what the engine answered alone when it is up to date", () => {
 });
 
 it("keeps what the engine offers a harness connector and where it sits", () => {
-  const said = { at: { from: "catalog" }, proposedParts: ["PLUG-4"], proposedContacts: ["CONTACT-22"], proposedBackshell: "SHELL-4" };
+  const said = { at: { from: "catalog" }, proposedParts: ["PLUG-4"], proposedContacts: ["CONTACT-22"], proposedBackshell: "SHELL-4", proposedSets: [{ name: "Shielded", housing: "PLUG-4" }], housingIn: "h2" };
   const own = { id: "h1", name: "H", links: [], ends: [{ id: "c1" }] } as unknown as DocumentHarness;
   const derived = { id: "h1", ends: [{ id: "c1", name: "J1", pins: [], ...said }], proposed: [], bom: [] } as unknown as ViewHarness;
   expect(fitHarness(derived, own).ends[0]).toMatchObject(said);

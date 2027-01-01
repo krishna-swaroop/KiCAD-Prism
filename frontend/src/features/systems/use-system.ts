@@ -146,7 +146,7 @@ export function fitHarness(derived: ViewHarness | undefined, own: DocumentHarnes
       list.push(w.id);
     }
   }
-  const ends = fit<HarnessEnd, ViewEnd>(own.ends, derived?.ends, { designator: "", name: null, at: null, assembly: 0, pins: [], proposedParts: [], proposedContacts: [], proposedBackshell: null, wireLengths: {} });
+  const ends = fit<HarnessEnd, ViewEnd>(own.ends, derived?.ends, { designator: "", name: null, at: null, assembly: 0, pins: [], proposedParts: [], proposedContacts: [], proposedBackshell: null, proposedSets: undefined, housingIn: undefined, wireLengths: {} });
   const wired = (e: { at: string; cavity?: string }) => on.has(`${e.at}/${e.cavity}`);
   const patches = new Map(document.patches?.map((p) => [p.id, p]));
   // A half's pins follow the patch connector, which may have grown since.
