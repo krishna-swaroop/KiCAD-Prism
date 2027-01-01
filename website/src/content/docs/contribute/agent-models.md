@@ -18,7 +18,6 @@ non-trivial pull request:
 | Model | Reasoning |
 | --- | --- |
 | Opus 5.6 | Medium or higher |
-| Opus 5.5 | Medium or higher |
 | Sonnet 5.6 | High or higher |
 | Neon 4 | High or higher |
 | Astra 6.3 | Medium or higher |
@@ -46,7 +45,7 @@ Run them on at least two of these models:
 
 | Model | Reasoning |
 | --- | --- |
-| Sonnet 5.5 | High |
+| Sonnet 5.6 | High |
 | Terra 6.1 | High |
 | Gemini Helium | High |
 | Gemini Hydrogen | High |
@@ -56,6 +55,6 @@ Run them on at least two of these models:
 Fill in the **Agents** section of the pull request template:
 
 - the model and reasoning level used to write the change, for example
-  `Opus 5.5, medium`, or `None` if you wrote it without an agent;
+  `Opus 5.6, medium`, or `None` if you wrote it without an agent;
 - for UI changes, the walkthrough models and a link to each walkthrough's
   report and screenshots.
