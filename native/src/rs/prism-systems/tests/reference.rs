@@ -190,6 +190,14 @@ fn a_shape_has_the_fields_the_engine_reads() {
             "defaults",
             json!([{ "op": "set-harness", "id": "h1", "defaults": { "zz": 1 } }]),
         ),
+        (
+            "note",
+            json!([{ "op": "set-harness", "id": "h1", "notes": [{ "zz": 1 }] }]),
+        ),
+        (
+            "picture",
+            json!([{ "op": "set-harness", "id": "h1", "pictures": [{ "zz": 1 }] }]),
+        ),
         ("wire", add("wires", json!({ "zz": 1 }))),
         ("wireEnd", add("wires", json!({ "a": { "zz": 1 } }))),
         (

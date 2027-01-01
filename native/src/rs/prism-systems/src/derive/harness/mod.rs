@@ -465,13 +465,7 @@ fn one(
     ratings::voltages(work, &wires, carried, findings);
     let bom = bom::bom(work, &ends, &wires, shared);
     let continuity = continuity::continuity(h, &ends);
-    let here: HashSet<&str> = h.ids().map(|(id, _)| id).collect();
-    let still = |at: &[String]| -> Vec<String> {
-        at.iter()
-            .filter(|id| here.contains(id.as_str()))
-            .cloned()
-            .collect()
-    };
+    let (notes, pictures) = papers(h);
     HarnessOut {
         id: h.id.clone(),
         name: h.name.clone(),
@@ -502,23 +496,29 @@ fn one(
         proposed,
         bom,
         continuity,
-        notes: h
-            .notes
-            .iter()
-            .map(|n| Note {
-                at: still(&n.at),
-                text: n.text.clone(),
-            })
-            .collect(),
-        pictures: h
-            .pictures
-            .iter()
-            .map(|p| Picture {
-                at: still(&p.at),
-                ..p.clone()
-            })
-            .collect(),
+        notes,
+        pictures,
     }
+}
+
+/// The notes and pictures, each about what the harness still has.
+fn papers(h: &Harness) -> (Vec<Note>, Vec<Picture>) {
+    let here: HashSet<&str> = h.ids().map(|(id, _)| id).collect();
+    let still = |at: &[String]| -> Vec<String> {
+        at.iter()
+            .filter(|id| here.contains(id.as_str()))
+            .cloned()
+            .collect()
+    };
+    let notes = h.notes.iter().map(|n| Note {
+        at: still(&n.at),
+        text: n.text.clone(),
+    });
+    let pictures = h.pictures.iter().map(|p| Picture {
+        at: still(&p.at),
+        ..p.clone()
+    });
+    (notes.collect(), pictures.collect())
 }
 
 /// What the wires go through at an end: its own fittings, and the backshell whichever harness brings it.
