@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import type { EndLengths, LengthTerm, Op, OwnLengths, ViewEnd, ViewHarness, ViewWire } from "../api";
 import { AddMenu, Section } from "../rail-parts";
 import { NumberField, useAdded } from "./fields";
-import { designator, lacksLength, mm, pointName, setItems } from "./model";
+import { common, designator, lacksLength, mm, pointName, setItems } from "./model";
 
 type Term = keyof EndLengths;
 const NAMES: Record<Term, string> = { strip: "Strip", insertion: "Insertion depth", entry: "Entry length", extra: "Extra" };
@@ -54,19 +54,23 @@ function Line({ label, children, field, strong }: { label: ReactNode; children?:
   );
 }
 
+const Reset = ({ of, to, onReset }: { of: string; to?: number; onReset: () => void }) => (
+  <Button size="xs" variant="ghost" className="-my-1 px-0 font-normal text-muted-foreground hover:bg-transparent hover:underline" aria-label={`Reset ${of}`} onClick={onReset}>{to === undefined ? "Reset" : `Reset to ${mm(to)}`}</Button>
+);
+
 /** One length: its name, what it is from, and the field that replaces it. */
-function TermLine({ term, name = NAMES[term], of, at, own, said, canEdit, onSave }: {
-  term: Term; name?: ReactNode; /** Said with the name to those who cannot see where it stands. */ of: string; at: string; own: OwnLengths | undefined; said: LengthTerm | undefined; canEdit: boolean; onSave: (value: number | null) => void;
+function TermLine({ term, name = NAMES[term], of, at, own, said, differs = false, canEdit, onSave }: {
+  term: Term; name?: ReactNode; /** Said with the name to those who cannot see where it stands. */ of: string; at: string; own: OwnLengths | undefined; said: LengthTerm | undefined; /** The wires it is for have different ones. */ differs?: boolean; canEdit: boolean; onSave: (value: number | null) => void;
 }) {
-  const value = own?.[key(term)];
-  const from = value === undefined ? source(said, at) : "";
-  const mixed = value === undefined && said?.basis === "part" && !said.from;
+  const value = differs ? undefined : own?.[key(term)];
+  const from = value === undefined && !differs ? source(said, at) : "";
+  const mixed = value === undefined && !differs && said?.basis === "part" && !said.from;
   return (
     <Line label={name} field={(
-      <NumberField bare label={`${NAMES[term]} ${of}`} unit="mm" value={value} disabled={!canEdit} onSave={onSave}
-        inherited={mixed ? "Mixed" : value === undefined && said?.mm != null && !said.missing ? mm(said.mm) : undefined} missing={said?.missing ? mm(said.mm ?? 0) : undefined} />
+      <NumberField bare label={`${NAMES[term]} ${of}`} unit="mm" value={value} mixed={differs} disabled={!canEdit} onSave={onSave}
+        inherited={mixed ? "Mixed" : value === undefined && said?.mm != null && !said.missing ? mm(said.mm) : undefined} missing={said?.missing && !differs ? mm(said.mm ?? 0) : undefined} />
     )}>
-      {value !== undefined && canEdit ? <Button size="xs" variant="ghost" className="-my-1 -ml-2 text-muted-foreground" aria-label={`Reset ${NAMES[term].toLowerCase()} ${of}`} onClick={() => onSave(null)}>Reset</Button> : null}
+      {(value !== undefined || differs) && canEdit ? <Reset of={`${NAMES[term].toLowerCase()} ${of}`} to={differs ? undefined : said?.given} onReset={() => onSave(null)} /> : null}
       {from ? <span className={cn("font-mono", said?.missing ? "text-warning-text" : "text-muted-foreground", said?.basis === "harness" && "font-sans")} title={from}>{from}</span> : null}
     </Line>
   );
@@ -94,12 +98,13 @@ export function PinLengthsSection({ harness, at, wires, canEdit, onApply }: { ha
   const [first] = here;
   if (!first) return null;
   const { lengths: own } = first.wire[first.side];
+  const typed = (t: Term) => common(here.map(({ wire, side }) => wire[side].lengths?.[key(t)]));
   const said = first.wire.lengths[first.side];
   return (
     <Section title={wires.length === 1 ? "Wire end" : "Wire ends"}>
       <div data-fields>
-        {TERMS.filter((t) => said[t] || own?.[key(t)] !== undefined).map((t) => (
-          <TermLine key={t} term={t} of={`at ${pointName(at)}`} at={at.at} own={own} said={said[t]} canEdit={canEdit} onSave={(value) => onApply(wireLengthOps(harness, here, t, value))} />
+        {TERMS.filter((t) => said[t] || typed(t).mixed || own?.[key(t)] !== undefined).map((t) => (
+          <TermLine key={t} term={t} of={`at ${pointName(at)}`} at={at.at} own={own} said={said[t]} differs={typed(t).mixed} canEdit={canEdit} onSave={(value) => onApply(wireLengthOps(harness, here, t, value))} />
         ))}
       </div>
     </Section>
@@ -110,6 +115,7 @@ export function PinLengthsSection({ harness, at, wires, canEdit, onApply }: { ha
 export function CutLengthSection({ harness, wire, canEdit, onApply }: { harness: ViewHarness; wire: ViewWire; canEdit: boolean; onApply: (ops: Op[]) => void }) {
   const [added, add] = useAdded();
   const typed = wire.lengthMm !== undefined;
+  const cutTo = (lengthMm: number | null) => onApply([setItems(harness, "wires", [wire.id], { lengthMm })]);
   const has = (side: "a" | "b", t: Term) => {
     const said = wire.lengths[side][t];
     return wire[side].lengths?.[key(t)] !== undefined || (said !== undefined && (said.mm !== null || said.missing !== undefined)) || added(`${side}/${t}`);
@@ -138,8 +144,10 @@ export function CutLengthSection({ harness, wire, canEdit, onApply }: { harness:
         ) : null))}
         <Line strong={!typed} label="Cut to" field={(
           <NumberField bare label="Cut length" unit="mm" value={wire.lengthMm} missing="No length" inherited={wire.cutMm === null ? undefined : mm(wire.cutMm)} disabled={!canEdit}
-            onSave={(lengthMm) => onApply([setItems(harness, "wires", [wire.id], { lengthMm })])} />
-        )} />
+            onSave={cutTo} />
+        )}>
+          {typed && canEdit ? <Reset of="cut length" onReset={() => cutTo(null)} /> : null}
+        </Line>
         {SIDES.some((side) => has(side, "strip")) ? <div className="flex h-9 items-end pb-1 text-xs font-medium">Strip</div> : null}
         {SIDES.map((side) => line(side, "strip", <span className="font-mono">{pointName(wire[side])}</span>))}
       </div>

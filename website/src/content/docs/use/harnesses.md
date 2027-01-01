@@ -158,7 +158,7 @@ A wire's panel shows what its **Cut length** is made of:
 
 To change one, type over it. In a wire's panel the new value is for that wire end only. In a
 connector's panel, under **Wire ends**, it is for every wire there without its own. Select
-**Reset** to go back to the value from the catalog or the harness. A length typed in **Cut to** replaces the whole sum.
+**Reset** to go back to the value from the catalog or the harness. A length typed in **Cut to** replaces the whole sum until you reset it.
 
 **Not in the catalog** means that a part has no insertion depth or entry length. Prism counts
 it as zero, so check those wires before you cut them. They do not count as done in the
@@ -176,7 +176,8 @@ the larger of the two counts.
 
 Prism warns you when:
 
-- a path shaped in CAD bends tighter than the bundle allows
+- a path shaped in CAD bends tighter than the bundle allows. Slight turns, and turns within a
+  few millimetres of a connector, are not checked
 - a net's name states a voltage above the rated voltage of its wire, such as `+28V` on a
   wire rated for 20 V
 

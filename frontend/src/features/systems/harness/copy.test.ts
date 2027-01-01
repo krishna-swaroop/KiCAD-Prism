@@ -47,7 +47,75 @@ it("makes the harness again on other connectors, with a link of its own", () => 
 it("takes a link that is on the sheet and free", () => {
   const sheet = preview(BASE, [{ op: "add-subport", id: "sp2", occ: "c", conn: "J1", name: "Fan", pins: ["1", "2"] }, { op: "connect", id: "l2", kind: "link", a: end("c", "sp2"), b: end("d") }]);
   const out = copy([["c1", "c/J1"], ["c2", "d/J1"]], sheet);
-  expect("ops" in out && out.ops.map((o) => o.op)).toEqual(["add-harness", "set-layout"]);
+  // It had no mapping yet, so it takes the source's.
+  expect("ops" in out && out.ops.map((o) => o.op)).toEqual(["set-mapping", "add-harness", "set-layout"]);
+});
+
+it("takes a free link only when it joins the same pins, whichever way it is drawn", () => {
+  const taken = (pins: string[], link: object) => {
+    const sheet = preview(BASE, [{ op: "add-subport", id: "sp2", occ: "c", conn: "J1", name: "Fan", pins }, { op: "connect", id: "l2", kind: "link", ...link } as Op]);
+    const out = copy([["c1", "c/J1"], ["c2", "d/J1"]], sheet);
+    if ("error" in out) throw new Error(out.error);
+    return [(out.ops.find((o) => o.op === "add-harness") as unknown as { links: string[] }).links[0], out.ops.map((o) => o.op)] as const;
+  };
+  const map = (pinMap: Record<string, string>) => ({ kind: "pin-map", pinMap });
+  const along = { a: end("c", "sp2"), b: end("d") };
+  const back = { a: end("d"), b: end("c", "sp2") };
+  expect(taken(["2", "1"], { ...along, mapping: map({ 2: "1", 1: "2" }) })).toEqual(["l2", ["add-harness", "set-layout"]]);
+  expect(taken(["1", "2"], { ...back, mapping: map({ 2: "1", 1: "2" }) })[0]).toBe("l2");
+  expect(taken(["3", "4"], along)[0]).not.toBe("l2");
+  expect(taken(["1", "2"], { ...along, mapping: map({ 1: "1", 2: "2" }) })[0]).not.toBe("l2");
+});
+
+it("takes a free link with a mapping when the wires of an unmapped one agree with it", () => {
+  const unmapped = { ...BASE, connections: BASE.connections!.map(({ mapping: _, ...c }) => c) } as SystemDocument;
+  const taken = (link: object) => {
+    const sheet = preview(unmapped, [{ op: "add-subport", id: "sp2", occ: "c", conn: "J1", name: "Fan", pins: ["1", "2"] }, { op: "connect", id: "l2", kind: "link", ...link } as Op]);
+    const out = copyOps(sheet, SEEN, unmapped.harnesses![0], "Fan 2", new Map([["c1", "c/J1"], ["c2", "d/J1"]]));
+    if ("error" in out) throw new Error(out.error);
+    return (out.ops.find((o) => o.op === "add-harness") as unknown as { links: string[] }).links[0];
+  };
+  const along = { a: end("c", "sp2"), b: end("d") };
+  const map = (pinMap: Record<string, string>) => ({ kind: "pin-map", pinMap });
+  expect(taken({ ...along, mapping: map({ 1: "2", 2: "1" }) })).toBe("l2");
+  expect(taken({ a: end("d"), b: end("c", "sp2"), mapping: map({ 2: "1", 1: "2" }) })).toBe("l2");
+  expect(taken({ ...along, mapping: map({ 1: "1", 2: "2" }) })).not.toBe("l2");
+  expect(taken({ ...along, mapping: { kind: "by-number" } })).not.toBe("l2");
+});
+
+it("says when the free link joins other pins", () => {
+  const whole = preview(BASE, [
+    { op: "connect", id: "l3", kind: "link", a: end("a"), b: end("d"), mapping: { kind: "by-number" } },
+    { op: "connect", id: "l4", kind: "link", a: end("c"), b: end("b"), mapping: { kind: "pin-map", pinMap: { 3: "1" } } },
+  ] as Op[]);
+  const twin = { id: "h3", name: "Whole", links: [{ link: "l3" }], ends: [{ id: "c1", kind: "connector", ...end("a") }, { id: "c2", kind: "connector", ...end("d") }] } as typeof source;
+  expect(copyOps({ ...whole, harnesses: [...whole.harnesses!, twin] }, SEEN, twin, "W", new Map([["c1", "c/J1"], ["c2", "b/J1"]]))).toEqual({ error: "L4 joins other pins of these connectors" });
+});
+
+it("follows a splice, and compares each link with the wires on its own pins", () => {
+  const pair = (occ: string, ids: [string, string]) => ids.map((id, i) => ({ op: "add-subport", id, occ, conn: "J1", name: id, pins: i ? ["3", "4"] : ["1", "2"] }));
+  const links = (ids: [string, string], a: string, sps: [string, string], b: string, maps?: Record<string, string>[]) => ids.map((id, i) => ({ op: "connect", id, kind: "link", a: end(a, sps[i]), b: end(b), ...(maps ? { mapping: { kind: "pin-map", pinMap: maps[i] } } : {}) }));
+  const taken = (wires: object[], nodes: object[], maps: Record<string, string>[]) => {
+    const from = preview({ occurrences: BASE.occurrences } as SystemDocument, [...pair("a", ["sa", "sb"]), ...links(["l1", "l2"], "a", ["sa", "sb"], "b")] as Op[]);
+    const twin = { id: "h1", name: "Two", links: [{ link: "l1" }, { link: "l2" }], nodes, wires, ends: [{ id: "c1", kind: "connector", ...end("a") }, { id: "c2", kind: "connector", ...end("b") }] } as unknown as typeof source;
+    const sheet = preview({ ...from, harnesses: [twin] }, [...pair("c", ["sc", "sd"]), ...links(["l3", "l4"], "c", ["sc", "sd"], "d", maps)] as Op[]);
+    const out = copyOps(sheet, SEEN, twin, "W", new Map([["c1", "c/J1"], ["c2", "d/J1"]]));
+    if ("error" in out) throw new Error(out.error);
+    return (out.ops.find((o) => o.op === "add-harness") as unknown as { links: string[] }).links;
+  };
+  const direct = (p: string, q: string, i: number) => ({ id: `w${i}`, a: cav("c1", p), b: cav("c2", q) });
+  expect(taken([direct("1", "1", 1), direct("3", "3", 2)], [], [{ 1: "1" }, { 3: "3" }])).toEqual(["l3", "l4"]);
+  // One pin of two is not enough.
+  expect(taken([direct("1", "1", 1), direct("2", "1", 2)], [], [{ 1: "1", 2: "2" }, { 3: "3" }])[0]).not.toBe("l3");
+  const spliced = [{ id: "w1", a: cav("c1", "1"), b: { at: "s1" } }, { id: "w2", a: { at: "s1" }, b: cav("c2", "2") }];
+  expect(taken(spliced, [{ id: "s1", kind: "splice" }], [{ 1: "1", 2: "2" }, { 3: "3" }])[0]).not.toBe("l3");
+  expect(taken(spliced, [{ id: "s1", kind: "splice" }], [{ 1: "2" }, { 3: "3" }])[0]).toBe("l3");
+});
+
+it("says a mate already joins the connectors, whatever its pins", () => {
+  const mated = preview(BASE, [{ op: "connect", id: "l3", kind: "link", a: end("a"), b: end("d"), mapping: { kind: "by-number" } }, { op: "connect", id: "m1", kind: "mate", a: end("c"), b: end("b"), mapping: { kind: "by-number" } }] as Op[]);
+  const twin = { id: "h3", name: "Whole", links: [{ link: "l3" }], ends: [{ id: "c1", kind: "connector", ...end("a") }, { id: "c2", kind: "connector", ...end("d") }] } as typeof source;
+  expect(copyOps({ ...mated, harnesses: [twin] }, SEEN, twin, "W", new Map([["c1", "c/J1"], ["c2", "b/J1"]]))).toEqual({ error: "M1 already joins these connectors" });
 });
 
 it("leaves out wires whose pin is not there or is kept unconnected, and says which", () => {

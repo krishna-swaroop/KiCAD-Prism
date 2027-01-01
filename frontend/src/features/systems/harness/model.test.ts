@@ -9,7 +9,7 @@ import { loom, stack } from "./loom";
 import { landing, layoutDraft, planned } from "./layout-edit";
 import { facings, joined, places, startOps, unrouted } from "./layout-model";
 import { deleteOps, groupOps, insertOps, netsDiffer, parsePoint, readNumber, readSize, refusal, sizeText, ungroupOps } from "./model";
-import { pasteRows } from "./table-edits";
+import { parseCell, pasteRows } from "./table-edits";
 
 const cav = (at: string, cavity: string) => ({ at, cavity });
 const link = (id: string, a: string, b: string): Op => ({ op: "connect", id, kind: "link", a: { occ: a, conn: "J1" }, b: { occ: b, conn: "J2" } });
@@ -257,7 +257,14 @@ it("reads a wire's size in either unit, and a number alone in the one in use", (
   expect(["22", "22 AWG", "0.5", "0,5 mm2", "1 mm²", "22.5 awg", "60", "0 mm2", "-1", "thick", ""].map((t) => read(t)))
     .toEqual(["22 AWG", "22 AWG", "0.5 mm²", "0.5 mm²", "1 mm²", null, null, null, "-1 AWG", null, null]);
   expect(["1", "22 AWG"].map((t) => read(t, true))).toEqual(["1 mm²", "22 AWG"]);
+  // A diameter is no area.
+  expect(read("0.5 mm")).toBeNull();
   const next = after(pasteRows(shown(BASE), shown(BASE).wires, "0.5 mm²", 0, "size").ops);
+  // A wire sized in gauges stays so where the harness is in mm².
+  const h = { ...shown(BASE), defaults: { mm2: 0.5 } };
+  const size = (wire: object) => parseCell(h, { ...h.wires[0], ...wire }, "size", "24");
+  expect(size({ awg: 22, gauge: 22, sizeMm2: null })).toEqual({ set: { awg: 24, mm2: null } });
+  expect(size({ gauge: null, sizeMm2: 0.5 })).toEqual({ set: { awg: null, mm2: 24 } });
   expect([next.wires[0].awg, next.wires[0].mm2]).toEqual([undefined, 0.5]);
 });
 

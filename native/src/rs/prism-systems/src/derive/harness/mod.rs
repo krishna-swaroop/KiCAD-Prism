@@ -29,7 +29,7 @@ use super::mates::{intent, name_pairs};
 use super::nets::{Union, net_nodes};
 use super::{Context, is_reserved, node};
 use crate::connector::{Connector, Pin};
-use crate::harness::{EndKind, Harness, HarnessEnd, Land, Wire, WireEnd, designator};
+use crate::harness::{EndKind, Fitting, Harness, HarnessEnd, Land, Wire, WireEnd, designator};
 use crate::out::Net;
 use crate::patch::Patch;
 use crate::sources::HarnessFacts;
@@ -149,7 +149,12 @@ impl<'a> Work<'a> {
     /// Its conductor: typed, else what its part is made in, else the harness's.
     pub fn size(&self, wire: &Wire) -> Option<Size> {
         let defaults = &self.harness.defaults;
-        Size::typed(wire.awg, wire.mm2)
+        let typed = Size::typed(wire.awg, wire.mm2);
+        if wire.is_shield() {
+            // A braid is no wire of the harness's size.
+            return typed;
+        }
+        typed
             .or_else(|| size::only(self.cx.catalog.facts(self.cut_from(wire)?)))
             .or_else(|| self.core_size(wire))
             .or_else(|| Size::typed(defaults.awg, defaults.mm2))
@@ -205,11 +210,42 @@ pub(super) struct Shared<'a> {
     pub cavities: BTreeMap<(&'a str, &'a str, &'a str), Vec<&'a str>>,
     /// `(occ, conn)` → the harness that brings the housing, its fittings and its plugs.
     owner: HashMap<(&'a str, &'a str), &'a str>,
+    /// `(occ, conn)` → the harness that brings the backshell, and its end there: the one with the
+    /// housing, or the first that has one while that has none.
+    shells: HashMap<(&'a str, &'a str), (&'a str, &'a HarnessEnd)>,
     /// The harnesses only for testing. Each brings its own housings.
     testing: HashSet<&'a str>,
 }
 
-impl Shared<'_> {
+/// What a wire goes through behind a housing. A connector has one, whoever shares it.
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "a filter passes it so")]
+fn is_shell(fitting: &&Fitting) -> bool {
+    fitting.kind == "backshell"
+}
+
+impl<'a> Shared<'a> {
+    /// The end whose backshell is on an end's connector; None for an end that shares nothing.
+    fn shell_end(&self, harness: &Harness, end: &HarnessEnd) -> Option<&'a HarnessEnd> {
+        if end.finish.is_some() || self.testing.contains(harness.id.as_str()) {
+            return None;
+        }
+        self.shells.get(&end.place()?).map(|(_, end)| *end)
+    }
+
+    /// Whether `harness` buys this fitting of one of its ends.
+    pub fn brings(&self, harness: &Harness, end: &HarnessEnd, fitting: &Fitting) -> bool {
+        let Some(place) = end.place().filter(|_| end.finish.is_none()) else {
+            return true;
+        };
+        if is_shell(&fitting) && !self.testing.contains(harness.id.as_str()) {
+            return self
+                .shells
+                .get(&place)
+                .is_some_and(|(id, _)| *id == harness.id);
+        }
+        self.owns(place, &harness.id)
+    }
+
     /// Whether `harness` brings the housing at `place`, with its fittings and its plugs.
     pub fn owns(&self, place: (&str, &str), harness: &str) -> bool {
         self.testing.contains(harness) || self.owner.get(&place) == Some(&harness)
@@ -235,6 +271,7 @@ fn shared<'a>(cx: &Context<'a>) -> Shared<'a> {
     let mut found = Shared {
         cavities: BTreeMap::new(),
         owner: HashMap::new(),
+        shells: HashMap::new(),
         testing: HashSet::new(),
     };
     let mut with_part: HashSet<(&str, &str)> = HashSet::new();
@@ -247,10 +284,13 @@ fn shared<'a>(cx: &Context<'a>) -> Shared<'a> {
             let Some((occ, conn)) = end.place() else {
                 continue;
             };
-            if end.part.is_some() && with_part.insert((occ, conn)) {
-                found.owner.insert((occ, conn), &harness.id);
+            // One that finishes without a housing brings none.
+            if end.finish.is_none() {
+                if end.part.is_some() && with_part.insert((occ, conn)) {
+                    found.owner.insert((occ, conn), &harness.id);
+                }
+                found.owner.entry((occ, conn)).or_insert(&harness.id);
             }
-            found.owner.entry((occ, conn)).or_insert(&harness.id);
             for wire_end in harness.wires.iter().flat_map(Wire::ends) {
                 if let (true, Some(cavity)) = (wire_end.at == end.id, &wire_end.cavity) {
                     let users = found.cavities.entry((occ, conn, cavity)).or_default();
@@ -259,6 +299,17 @@ fn shared<'a>(cx: &Context<'a>) -> Shared<'a> {
                     }
                 }
             }
+        }
+    }
+    for harness in &cx.document.harnesses {
+        let ends = harness.ends.iter().filter(|e| e.finish.is_none());
+        let with_shell = ends.filter(|e| e.accessories.iter().any(|f| is_shell(&f)));
+        for end in with_shell.filter(|_| !found.testing.contains(harness.id.as_str())) {
+            let Some(place) = end.place() else { continue };
+            if found.owns(place, &harness.id) {
+                found.shells.insert(place, (&harness.id, end));
+            }
+            found.shells.entry(place).or_insert((&harness.id, end));
         }
     }
     found
@@ -313,6 +364,7 @@ fn one(
         .iter()
         .map(|end| {
             let mut out = parts::end_out(work, end, assembly[end.id.as_str()], shared);
+            out.fitted = fitted(h, end, shared);
             out.wire_lengths = lengths::of_end(work, &out);
             out
         })
@@ -392,6 +444,14 @@ fn one(
         bom,
         continuity,
     }
+}
+
+/// What the wires go through at an end: its own fittings, and the backshell whichever harness brings it.
+fn fitted(harness: &Harness, end: &HarnessEnd, shared: &Shared<'_>) -> Vec<Fitting> {
+    let on = shared.shell_end(harness, end).unwrap_or(end);
+    let own = end.accessories.iter().filter(|f| !is_shell(f));
+    let shell = on.accessories.iter().filter(is_shell);
+    shell.chain(own).cloned().collect()
 }
 
 /// The ends and nodes something is on.

@@ -78,13 +78,17 @@ export function System3d({ systemId, document, view, state, below, selected, tra
   const made = useMemo(() => (scene ? sceneDescriptor(scene, own, changes, names, canEdit, cabled ? harnesses : [], homes, hidden) : null), [scene, own, changes, names, canEdit, cabled, harnesses, homes, hidden]);
   const held = view.harnesses.reduce((n, h) => n + h.bundles.filter((b) => !b.run).length, 0);
   const models = useMemo(() => new Map((scene?.items ?? []).flatMap((i) => { const model = changes.reshaped.get(i.path) ?? i.model; return model ? [[i.path, model] as const] : []; })), [scene, changes]);
+  const toFrame = useRef<{ occurrence: string; reference: null }[] | null>(null);
   // Where what is missing is put right: in view, selected, and with the tool for it on.
   const goTo = (row: Waiting) => {
     onSelect(row.select);
     setHidden(NOTHING_HIDDEN);
     setMoving(canEdit && Boolean(row.move));
     onPointing(canEdit ? row.point ?? null : null);
-    whenReady(element, (v) => v.frameParts(row.frame.map((occurrence) => ({ occurrence, reference: null }))));
+    const parts = row.frame.map((occurrence) => ({ occurrence, reference: null }));
+    // What was hidden can be framed once it is back in the scene.
+    if (hidden === NOTHING_HIDDEN) whenReady(element, (v) => v.frameParts(parts));
+    else toFrame.current = parts;
   };
   const drawn = useMemo(() => new Map([...own].map(([id, pose]) => [id, changes.moved.get(id) ?? pose])), [own, changes]);
   const lastSent = useRef<typeof made>(null);
@@ -96,7 +100,9 @@ export function System3d({ systemId, document, view, state, below, selected, tra
   useEffect(() => {
     if (!element || dragging || !made || lastSent.current === made) return;
     lastSent.current = made;
-    whenReady(element, (v) => v.setSystemScene(made));
+    const parts = toFrame.current;
+    toFrame.current = null;
+    whenReady(element, (v) => { v.setSystemScene(made); if (parts) v.frameParts(parts); });
   }, [element, made, dragging]);
   useEffect(() => {
     if (onScreen) whenReady(element, (v) => (v as unknown as { wake?: () => void }).wake?.());

@@ -40,7 +40,7 @@ export function parseCell(h: ViewHarness, wire: ViewWire | null, column: Column,
     return { set: { [column === "from" ? "a" : "b"]: point } };
   }
   if (column === "size") {
-    const size = value ? readSize(value, (wire?.sizeMm2 ?? h.defaults.mm2) != null) : { awg: null, mm2: null };
+    const size = value ? readSize(value, wire && wire.gauge !== null ? false : (wire?.sizeMm2 ?? h.defaults.mm2) != null) : { awg: null, mm2: null };
     return size ? { set: size } : { error: `${value} is not a wire size` };
   }
   if (!value) return { set: { [column]: null } };

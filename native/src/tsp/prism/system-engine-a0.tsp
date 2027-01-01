@@ -1731,6 +1731,9 @@ model SystemLengthTerm {
   /** The MPN it is from, or several with commas between; absent unless the catalog's. */
   from?: string;
 
+  /** What it would be without the length someone typed, mm; absent when nobody typed one, or nothing else gives one. */
+  given?: float64;
+
   /** The MPN the catalog has no such length for; absent when none. */
   missing?: string;
 }

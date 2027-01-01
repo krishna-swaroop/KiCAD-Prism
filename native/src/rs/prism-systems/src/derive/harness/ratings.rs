@@ -2,21 +2,22 @@
 //! bend. Only what a net's name or a path shaped in CAD says is checked.
 
 use super::out::{BundleOut, HarnessOut, Run, RunSource, WireOut};
-use super::runs::{Vec3, minus, size};
+use super::runs::{Vec3, minus, plus, size};
 use super::{Findings, Work};
-use crate::derive::listed;
+use crate::derive::{electrical, listed};
 use crate::names::{Rail, rail};
 use crate::out::{Net, Severity};
 use crate::pose::cross;
-use crate::text::{short, token};
+use crate::text::token;
 use std::collections::{BTreeMap, HashMap};
 
-/// A path drawn to its limit comes out a little tighter between its points.
-const SLACK: f64 = 0.95;
+/// How far a path from CAD may be from its curve, mm: what thinning it leaves, and rounding its points.
+const OFF_MM: f64 = 0.06;
 
-/// The highest voltage a net's names state, either side of ground.
-fn volts(net: &Net) -> Option<f64> {
-    let stated = net.nets.iter().filter_map(|l| match rail(short(&l.net))? {
+/// The highest voltage a net's names state, on boards and on devices' pins, either side of ground.
+fn volts(work: &Work<'_>, net: &Net) -> Option<f64> {
+    let names = electrical::names(work.cx, net);
+    let stated = names.iter().filter_map(|n| match rail(n.name)? {
         Rail::Volts(v) => Some(v.abs()),
         Rail::Ground => None,
     });
@@ -32,7 +33,7 @@ pub(super) fn voltages(
 ) {
     let stated: HashMap<&str, f64> = nets
         .values()
-        .filter_map(|n| Some((n.id.as_str(), volts(n)?)))
+        .filter_map(|n| Some((n.id.as_str(), volts(work, n)?)))
         .collect();
     let mut over: BTreeMap<&str, (f64, f64, Vec<&WireOut>)> = BTreeMap::new();
     for wire in wires {
@@ -77,15 +78,45 @@ fn radius(a: Vec3, b: Vec3, c: Vec3) -> f64 {
     size(ab) * size(bc) * size(ca) / (2.0 * twice_area)
 }
 
-/// The tightest bend of a path, mm, measured over pieces at least `reach` long either side, so that
-/// the rounding of points close together is no bend.
+/// How far either side of a point its bend is measured, for a path that may turn to a radius of
+/// `least`. Over a shorter way, being off its curve alone can make an allowed bend look too tight,
+/// and over a longer one a short bend hides.
+fn reach(least: f64) -> f64 {
+    (1.5 * least.sqrt()).min(least / 2.0)
+}
+
+/// The tightest an allowed bend can measure: being off its curve makes it that much deeper.
+fn limit(least: f64) -> f64 {
+    least / (1.0 + 2.0 * OFF_MM * least / reach(least).powi(2))
+}
+
+/// Where a path is `reach` mm on from its first point, going along it, or where it ends; None when
+/// that is less than half as far.
+fn along<'a>(path: impl Iterator<Item = &'a Vec3>, reach: f64) -> Option<Vec3> {
+    let mut path = path.copied();
+    let mut at = path.next()?;
+    let mut left = reach;
+    for next in path {
+        let leg = minus(next, at);
+        let long = size(leg);
+        if long >= left && long > 0.0 {
+            return Some(plus(at, leg, left / long));
+        }
+        left -= long;
+        at = next;
+    }
+    (left <= reach / 2.0).then_some(at)
+}
+
+/// The tightest bend of a path, mm, measured over `reach` mm of it either side of each point.
+/// A path is stored with only the points it needs, so the next one can be far down a straight; and
+/// over a shorter way the rounding of its points would be a bend.
 fn tightest(path: &[Vec3], reach: f64) -> f64 {
-    let apart = |p: &Vec3, q: &Vec3| size(minus(*p, *q)) >= reach;
     let inner = 1..path.len().saturating_sub(1);
     let bends = inner.filter_map(|i| {
-        let before = path[..i].iter().rev().find(|p| apart(p, &path[i]))?;
-        let after = path[i + 1..].iter().find(|p| apart(p, &path[i]))?;
-        Some(radius(*before, path[i], *after))
+        let before = along(path[..=i].iter().rev(), reach)?;
+        let after = along(path[i..].iter(), reach)?;
+        Some(radius(before, path[i], after))
     });
     bends.fold(f64::INFINITY, f64::min)
 }
@@ -95,8 +126,8 @@ pub(super) fn bend(h: &HarnessOut, bundle: &BundleOut, run: &Run, findings: &mut
     let Some(least) = bundle.min_bend_mm.filter(|_| run.source == RunSource::Cad) else {
         return;
     };
-    let found = tightest(&run.points, least / 2.0);
-    if found >= least * SLACK {
+    let found = tightest(&run.points, reach(least));
+    if found >= limit(least) {
         return;
     }
     let on = format!("{}/{}", h.id, bundle.item.id);
@@ -105,7 +136,7 @@ pub(super) fn bend(h: &HarnessOut, bundle: &BundleOut, run: &Run, findings: &mut
         Severity::Warning,
         &on,
         format!(
-            "{} bends to a {found:.0} mm radius, the least it allows is {least:.0} mm",
+            "{} bends tighter than the {least:.0} mm radius it allows",
             bundle.designator
         ),
         [h.id.clone(), on.clone()],
@@ -133,11 +164,59 @@ mod tests {
 
     #[test]
     fn a_turn_measures_its_radius_however_close_its_points() {
-        for step in [0.5, 2.0, 8.0] {
+        for step in [0.5, 2.0, 3.5] {
             let found = tightest(&turn(30.0, step), 10.0);
             assert!((found - 30.0).abs() < 1.5, "{step}: {found}");
         }
         assert!(tightest(&turn(10.0, 1.0), 15.0) < 15.0);
+    }
+
+    #[test]
+    fn a_bend_shows_between_straights_that_are_stored_as_their_ends_only() {
+        for (r, least) in [(5.0, 24.0), (10.0, 24.0), (15.0, 24.0), (20.0, 44.0)] {
+            let stored: Vec<Vec3> = [[-200.0, 0.0, 0.0]]
+                .into_iter()
+                .chain(turn(r, 2.0).into_iter().skip(20))
+                .filter(|p| p[1] <= r)
+                .chain([[r, r + 200.0, 0.0]])
+                .collect();
+            let found = tightest(&stored, reach(least));
+            assert!(found < limit(least), "{r} under {least}: {found}");
+        }
+        let corner = [[0.0; 3], [200.0, 0.0, 0.0], [200.0, 200.0, 0.0]];
+        assert!(tightest(&corner, 12.0) < 12.0);
+        // As wide as it may be, and stored with few points, it is none.
+        for (r, step) in [
+            (3.0, 1.1),
+            (4.0, 1.2),
+            (5.0, 1.4),
+            (24.0, 3.0),
+            (100.0, 6.2),
+        ] {
+            let found = tightest(&turn(r, step), reach(r));
+            assert!(found >= limit(r), "{r}: {found}");
+        }
+    }
+
+    #[test]
+    fn a_shallow_bend_and_one_near_an_end_show() {
+        let (sin, cos) = 30f64.to_radians().sin_cos();
+        let shallow = [
+            [0.0; 3],
+            [100.0, 0.0, 0.0],
+            [100.0 + 100.0 * cos, 100.0 * sin, 0.0],
+        ];
+        assert!(tightest(&shallow, reach(24.0)) < limit(24.0));
+        for before in [3.0, 6.0] {
+            let arc = turn(3.0, 0.5).into_iter().skip(20).filter(|p| p[1] <= 3.0);
+            let path: Vec<Vec3> = [[-before, 0.0, 0.0]]
+                .into_iter()
+                .chain(arc)
+                .chain([[3.0, 100.0, 0.0]])
+                .collect();
+            let found = tightest(&path, reach(24.0));
+            assert!(found < limit(24.0), "{before}: {found}");
+        }
     }
 
     #[test]

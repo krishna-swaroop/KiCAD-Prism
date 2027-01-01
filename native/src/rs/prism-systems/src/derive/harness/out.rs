@@ -2,7 +2,7 @@
 //! A stored field that is absent was not set; what the item then takes is beside it.
 
 use super::size::Size;
-use crate::harness::{Bundle, Cable, Defaults, HarnessEnd, Land, Node, Wire, WireEnd};
+use crate::harness::{Bundle, Cable, Defaults, Fitting, HarnessEnd, Land, Node, Wire, WireEnd};
 use crate::out::{PartRef, Seat};
 use crate::patch::{Saver, Stretch};
 use crate::pose::Vec3;
@@ -83,6 +83,9 @@ pub struct EndOut {
     /// What the device's maker lists for the part that mates it, while none is chosen.
     pub proposed_contacts: Vec<PartRef>,
     pub proposed_backshell: Option<PartRef>,
+    /// What is on the housing its wires go through, whichever harness brings it.
+    #[serde(skip)]
+    pub(super) fitted: Vec<Fitting>,
     /// What its wires take unless they say otherwise.
     pub wire_lengths: Lengths,
 }
@@ -183,6 +186,9 @@ pub struct Term {
     /// The MPN it is from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// What it would be without the length someone typed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub given: Option<f64>,
     /// The MPN the catalog has no such length for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub missing: Option<String>,

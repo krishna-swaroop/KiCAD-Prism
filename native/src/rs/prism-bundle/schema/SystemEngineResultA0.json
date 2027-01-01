@@ -5420,6 +5420,10 @@
                     "type": "string",
                     "description": "The MPN it is from, or several with commas between; absent unless the catalog's."
                 },
+                "given": {
+                    "type": "number",
+                    "description": "What it would be without the length someone typed, mm; absent when nobody typed one, or nothing else gives one."
+                },
                 "missing": {
                     "type": "string",
                     "description": "The MPN the catalog has no such length for; absent when none."

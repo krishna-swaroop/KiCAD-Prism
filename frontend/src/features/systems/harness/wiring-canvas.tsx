@@ -173,7 +173,7 @@ function EndCard({ card, harness, selected, pin, from, moving, faded, canEdit, p
     return known && !unconnected(known.net) ? leaf(known.net) : (end.kind === "patch" ? netAt(harness, point) : null) ?? (known?.name === point.cavity ? undefined : known?.name) ?? point.land ?? "";
   };
   const short = shortenedApart(card.rows.map((r) => netOf(r.point)), 24);
-  const housing = end.part ?? (end.finish ? finishText(end)! : end.kind === "connector" || end.kind === "patch" ? "No housing" : "No part");
+  const housing = end.finish ? finishText(end)! : [end.part ?? (end.kind === "connector" || end.kind === "patch" ? "No housing" : "No part"), finishText(end)].filter(Boolean).join(", ");
   return (
     <g opacity={faded ? 0.3 : 1}>
       <g data-item={end.id} data-handle className="cursor-grab">

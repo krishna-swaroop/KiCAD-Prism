@@ -470,25 +470,27 @@ fn contacts(work: &Work<'_>, ends: &[EndOut], findings: &mut Findings<'_>) {
     let catalog = work.cx.catalog;
     for end in ends {
         let item = &end.item;
-        let mut wrong: BTreeMap<String, (Size, Vec<String>, Vec<&Wire>)> = BTreeMap::new();
+        // By size, and apart from those the connector's contacts are not for.
+        type Wrong<'a> = (Size, Vec<String>, Vec<&'a Wire>);
+        let mut wrong: BTreeMap<(bool, String), Wrong<'_>> = BTreeMap::new();
         for pin in end.pins.iter().filter(|p| !p.wires.is_empty()) {
             let wires = on_cavity(work, &item.id, &pin.number);
-            let Some(size) = combined(work, &wires) else {
+            let Some(load) = combined(work, &wires) else {
                 continue;
             };
             let fits = match &pin.contact {
-                Some(mpn) => takes(catalog.facts(mpn), size) != Some(false),
+                Some(mpn) => load.taken_by(catalog.facts(mpn)) != Some(false),
                 None => item.contacts.is_empty() || !item.chooses(&pin.number),
             };
             if !fits {
                 let entry = wrong
-                    .entry(size.token())
-                    .or_insert((size, Vec::new(), Vec::new()));
+                    .entry((!item.chooses(&pin.number), load.size.token()))
+                    .or_insert((load.size, Vec::new(), Vec::new()));
                 entry.1.push(pin.number.clone());
                 entry.2.extend(wires);
             }
         }
-        for (token, (size, cavities, wires)) in wrong {
+        for ((apart, token), (size, cavities, wires)) in wrong {
             let family = |mpn: &str| {
                 catalog
                     .facts(mpn)?
@@ -501,7 +503,8 @@ fn contacts(work: &Work<'_>, ends: &[EndOut], findings: &mut Findings<'_>) {
                 .as_deref()
                 .and_then(family)
                 .or_else(|| item.contacts.iter().find_map(|c| family(c)));
-            let better = wanted.and_then(|wanted| {
+            // The fix is a contact for the connector, which is none for a pin with a finish of its own.
+            let better = wanted.filter(|_| !apart).and_then(|wanted| {
                 let fits = |p: &&crate::sources::Part| {
                     p.harness.as_ref().is_some_and(|f| f.role == "contact")
                         && family(&p.mpn).as_ref() == Some(&wanted)
@@ -529,11 +532,16 @@ fn contacts(work: &Work<'_>, ends: &[EndOut], findings: &mut Findings<'_>) {
             let items = items.chain([h.id.clone(), format!("{}/{}", h.id, item.id)]);
             findings.add_with(
                 ("harness.contact-gauge", Severity::Error),
-                &format!("{}/{}:{token}", h.id, item.id),
+                &format!(
+                    "{}/{}:{token}{}",
+                    h.id,
+                    item.id,
+                    if apart { ":own" } else { "" }
+                ),
                 format!(
                     "{}: no {} chosen for pin {} takes {size}",
                     work.end_name(item),
-                    if item.finish.is_some() {
+                    if apart || item.finish.is_some() {
                         "terminal"
                     } else {
                         "contact"
@@ -544,26 +552,32 @@ fn contacts(work: &Work<'_>, ends: &[EndOut], findings: &mut Findings<'_>) {
                 action,
             );
         }
-        let unsealed: Vec<String> = end
-            .pins
-            .iter()
-            .filter(|p| !p.wires.is_empty() && p.seal.is_none() && !item.seals.is_empty())
-            .filter(|p| item.finish_at(&p.number).is_none())
-            .map(|p| p.number.clone())
-            .collect();
-        if !unsealed.is_empty() {
-            findings.add_grouped(
-                ("harness.seal-size", Severity::Warning),
-                &format!("{}/{}", h.id, item.id),
-                format!(
-                    "{}: no seal chosen fits the wire on pin {}",
-                    work.end_name(item),
-                    listed(&unsealed)
-                ),
-                [h.id.clone(), format!("{}/{}", h.id, item.id)],
-                &unsealed,
-            );
-        }
+        unsealed(work, end, findings);
+    }
+}
+
+/// Wired cavities of a sealed housing that no seal fits.
+fn unsealed(work: &Work<'_>, end: &EndOut, findings: &mut Findings<'_>) {
+    let (h, item) = (work.harness, &end.item);
+    let unsealed: Vec<String> = end
+        .pins
+        .iter()
+        .filter(|p| !p.wires.is_empty() && p.seal.is_none() && !item.seals.is_empty())
+        .filter(|p| item.finish_at(&p.number).is_none())
+        .map(|p| p.number.clone())
+        .collect();
+    if !unsealed.is_empty() {
+        findings.add_grouped(
+            ("harness.seal-size", Severity::Warning),
+            &format!("{}/{}", h.id, item.id),
+            format!(
+                "{}: no seal chosen fits the wire on pin {}",
+                work.end_name(item),
+                listed(&unsealed)
+            ),
+            [h.id.clone(), format!("{}/{}", h.id, item.id)],
+            &unsealed,
+        );
     }
 }
 
@@ -677,7 +691,7 @@ fn missing_parts(work: &Work<'_>, ends: &[EndOut], wires: &[WireOut], findings: 
         findings,
     );
     // Part → the lengths it has none of, and the wires that would take one.
-    let mut unlisted: BTreeMap<&str, (Vec<&str>, Vec<String>)> = BTreeMap::new();
+    let mut unlisted: BTreeMap<String, (&str, Vec<&str>, Vec<String>)> = BTreeMap::new();
     for wire in wires.iter().filter(|w| w.length_basis == Some("bundles")) {
         for lengths in [&wire.lengths.a, &wire.lengths.b] {
             let terms = [
@@ -686,7 +700,10 @@ fn missing_parts(work: &Work<'_>, ends: &[EndOut], wires: &[WireOut], findings: 
             ];
             for (what, term) in terms {
                 if let Some(mpn) = term.as_ref().and_then(|t| t.missing.as_deref()) {
-                    let (lacks, on) = unlisted.entry(mpn).or_default();
+                    // However it is spelt: the catalog looks it up the same way.
+                    let key = token(&mpn.to_lowercase());
+                    let (_, lacks, on) =
+                        unlisted.entry(key).or_insert((mpn, Vec::new(), Vec::new()));
                     if !lacks.contains(&what) {
                         lacks.push(what);
                     }
@@ -698,10 +715,10 @@ fn missing_parts(work: &Work<'_>, ends: &[EndOut], wires: &[WireOut], findings: 
         }
     }
     let h = &work.harness.id;
-    for (mpn, (lacks, on)) in unlisted {
+    for (key, (mpn, lacks, on)) in unlisted {
         findings.add_grouped(
             ("harness.length-unlisted", Severity::Info),
-            &format!("{h}:{}", token(&mpn.to_lowercase())),
+            &format!("{h}:{key}"),
             format!(
                 "{mpn} has no {} in the catalog, so the cut may be short: {}",
                 lacks.join(" or "),

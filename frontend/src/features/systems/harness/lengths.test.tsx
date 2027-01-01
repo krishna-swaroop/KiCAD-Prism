@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 
 import type { ViewHarness, ViewWire } from "../api";
-import { CutLengthSection, withLength } from "./lengths";
+import { CutLengthSection, PinLengthsSection, withLength } from "./lengths";
 
 const wire = (patch: Partial<ViewWire> = {}) => ({
   id: "w3", designator: "W3", a: { at: "c1", cavity: "3" }, b: { at: "c2", cavity: "3", lengths: { extraMm: 15 } }, route: ["b1", "b3"], cutMm: 396, lengthBasis: "bundles",
@@ -40,4 +40,20 @@ it("leaves the sum out where the length was typed", () => {
 it("drops the lengths once the last is taken away", () => {
   expect(withLength({ extraMm: 15 }, "extra", null)).toBeNull();
   expect(withLength({ extraMm: 15 }, "strip", 0)).toEqual({ extraMm: 15, stripMm: 0 });
+});
+
+it("says when the wires on a pin differ, and resets them all", () => {
+  const onApply = vi.fn();
+  const two = [wire({ id: "w1" }), wire({ id: "w2", a: { at: "c1", cavity: "3", lengths: { extraMm: 50 } } })];
+  render(<PinLengthsSection harness={{ id: "h1" } as ViewHarness} at={{ at: "c1", cavity: "3" }} wires={two} canEdit onApply={onApply} />);
+  expect(screen.getByLabelText("Extra at C1-3").getAttribute("placeholder")).toBe("Mixed");
+  fireEvent.click(screen.getByLabelText("Reset extra at C1-3"));
+  expect(onApply.mock.calls[0][0].map((op: { ids: string[]; set: object }) => [op.ids, op.set])).toEqual([[["w1"], { a: { at: "c1", cavity: "3" } }], [["w2"], { a: { at: "c1", cavity: "3" } }]]);
+});
+
+it("offers the way back from a typed length, with what it would be", () => {
+  const onApply = show(wire({ lengthMm: 500, a: { at: "c1", cavity: "3", lengths: { stripMm: 9 } }, lengths: { bundlesMm: 350, a: { strip: { mm: 9, basis: "wire", given: 4 } }, b: {} } }));
+  expect(screen.getByLabelText("Reset strip at C1-3").textContent).toBe("Reset to 4");
+  fireEvent.click(screen.getByLabelText("Reset cut length"));
+  expect(onApply).toHaveBeenCalledWith([{ op: "set-harness-items", harness: "h1", list: "wires", ids: ["w3"], set: { lengthMm: null } }]);
 });

@@ -751,7 +751,7 @@ fn a_bundle_shaped_tighter_than_it_may_bend_is_a_problem() {
     };
     let tight = bends(15.0);
     assert!(
-        tight[0].starts_with("B1 bends to a 20 mm radius, the least it allows is "),
+        tight[0].starts_with("B1 bends tighter than the "),
         "{tight:?}"
     );
     assert!(bends(1.0).is_empty());
