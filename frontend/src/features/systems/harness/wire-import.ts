@@ -72,6 +72,8 @@ export interface Row {
   /** Why it cannot be used. */
   why?: string;
   wire: ViewWire | null;
+  /** What the list calls it. */
+  name: string;
   cells: Partial<Record<Shown, Cell>>;
   set: Record<string, unknown>;
 }
@@ -202,7 +204,7 @@ export function readRows(h: ViewHarness, rows: readonly string[][], mapping: Map
   const column = mapping.indexOf("wire");
   return settle(h, reads.map((r, key): Row => {
     const named = column < 0 ? "" : rows[key][column]?.trim().toLowerCase();
-    const row: Row = { key, status: "same", wire: wires[key] ?? h.wires.find((w) => w.id === named) ?? null, cells: shown[key], set: {} };
+    const row: Row = { key, status: "same", wire: wires[key] ?? h.wires.find((w) => w.id === named) ?? null, name: column < 0 ? "" : rows[key][column]?.trim() ?? "", cells: shown[key], set: {} };
     const refuse = (why: string): Row => ({ ...row, status: "refused", why });
     if ("why" in r) return refuse(r.why);
     const { wire } = row;

@@ -49,3 +49,9 @@ it("offers the sheets it can take when another is too long", async () => {
   expect((await screen.findByRole("combobox", { name: "Sheet" })).textContent).toBe("Wires");
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+it("takes no picture for a list", async () => {
+  open();
+  fireEvent.change(document.querySelector("input[type=file]")!, { target: { files: [Object.assign(new File(["x"], "crimp.jpg"), { text: async () => "\uFFFD\uFFFD\0JFIF\n\nA\n" })] } });
+  expect((await screen.findByRole("alert")).textContent).toBe("crimp.jpg is not an Excel or CSV file");
+});
