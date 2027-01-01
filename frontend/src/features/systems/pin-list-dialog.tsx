@@ -113,7 +113,7 @@ export function PinListDialog({ id, document, start, canEdit = true, onOpenChang
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && changed && !leaving) setLeaving(true); else onOpenChange(open); }}>
-      <DialogContent aria-describedby={undefined} className="sm:max-w-2xl">
+      <DialogContent aria-describedby={undefined} className="max-h-[100dvh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader><DialogTitle>{unit.name} pins</DialogTitle></DialogHeader>
         <div className="flex flex-wrap items-center gap-2">
           {draft.length ? (

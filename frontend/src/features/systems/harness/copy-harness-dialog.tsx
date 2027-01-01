@@ -25,7 +25,7 @@ export function CopyHarnessDialog({ document, occurrences, harness, onOpenChange
   const error = made && "error" in made ? made.error : null;
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent aria-describedby={undefined}>
+      <DialogContent className="max-h-[100dvh] overflow-y-auto" aria-describedby={undefined}>
         <DialogHeader><DialogTitle>{`Copy ${harness.name}`}</DialogTitle></DialogHeader>
         <form id="copy-harness" className="space-y-4" onSubmit={(event) => {
           event.preventDefault();

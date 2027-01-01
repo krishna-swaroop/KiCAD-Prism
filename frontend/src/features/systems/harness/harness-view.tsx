@@ -13,7 +13,7 @@ import { AutowireDialog } from "./autowire-dialog";
 import { CadStatus, takeShape } from "./cad";
 import { AddConnectorDialog } from "./connector-pick";
 import { numberer } from "./edits";
-import { HarnessBar, WIDE, type HarnessTab } from "./harness-bar";
+import { HarnessBar, ROOMY, WIDE, type HarnessTab } from "./harness-bar";
 import { board } from "./formboard";
 import { LayoutCanvas, type LayoutTool } from "./layout-canvas";
 import { layoutDraft, planned } from "./layout-edit";
@@ -147,7 +147,7 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <HarnessBar harness={harness} harnesses={harnesses} tab={tab} canEdit={canEdit} onOpen={onOpen} onAll={onAll} onNew={onNew} onTab={onTab}>
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5">
           {wiring && canEdit ? (
             <>
               <Button size="sm" variant="outline" title="Add connector" onClick={() => setAdding(true)}><Plug /> <span className={WIDE}>Connector</span></Button>
@@ -195,8 +195,8 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
           onLength={(id, lengthMm) => onApply([setItems(harness, "bundles", [id], { lengthMm, estimated: null })])}
           actions={(
             <>
-              <Button size="sm" variant="ghost" title="M" disabled={selected.length < 2 || wires.length > 0} onClick={merge}><Merge /> Merge</Button>
-              <Button size="sm" variant="ghost" disabled={selected.length !== 1 || !harness.bundles.some((b) => b.id === selected[0])} onClick={split}><Split /> Split</Button>
+              <Button size="sm" variant="ghost" title="Merge (M)" disabled={selected.length < 2 || wires.length > 0} onClick={merge}><Merge /> <span className={ROOMY}>Merge</span></Button>
+              <Button size="sm" variant="ghost" title="Split" disabled={selected.length !== 1 || !harness.bundles.some((b) => b.id === selected[0])} onClick={split}><Split /> <span className={ROOMY}>Split</span></Button>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild><Button size="sm" variant="ghost" disabled={!covered.length}><Layers /> Cover <ChevronDown /></Button></DropdownMenuTrigger>
                 <DropdownMenuContent align="start">{COVERINGS.map((kind) => <DropdownMenuItem key={kind} onSelect={() => cover(kind)}>{kind[0].toUpperCase() + kind.slice(1)}</DropdownMenuItem>)}</DropdownMenuContent>

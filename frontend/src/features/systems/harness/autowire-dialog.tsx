@@ -22,7 +22,7 @@ export function AutowireDialog({ harness, onOpenChange, onAdd }: {
   const nets = (w: ProposedWire) => (netsDiffer(harness, w.a, w.b) ? `${netAt(harness, w.a)} – ${netAt(harness, w.b)}` : w.signal ?? "");
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-3xl" aria-describedby={undefined}>
+      <DialogContent className="max-h-[100dvh] overflow-y-auto sm:max-w-3xl" aria-describedby={undefined}>
         <DialogHeader><DialogTitle>Autowire</DialogTitle></DialogHeader>
         <div className="max-h-[60vh] overflow-y-auto">
           {(["link", "name", "number"] as const).map((basis) => {

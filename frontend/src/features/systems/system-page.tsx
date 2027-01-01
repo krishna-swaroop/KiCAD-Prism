@@ -394,9 +394,9 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
 
   return (
     <div className="flex h-app-viewport flex-col bg-background text-foreground" onPointerDownCapture={(event) => { pressed.current = true; leaveField(event.target as Element); }}>
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
+      <header className="flex min-h-12 shrink-0 items-center gap-2 border-b px-3 max-[640px]:flex-wrap max-[640px]:py-1.5">
         <Button variant="ghost" size="icon-sm" title="Systems" aria-label="Systems" onClick={() => navigate("/?section=systems")}><ArrowLeft /></Button>
-        <h1 className="min-w-20 truncate text-sm font-semibold" title={record.name}>{record.name}</h1>
+        <h1 className="min-w-20 truncate max-[640px]:max-w-40 text-sm font-semibold" title={record.name}>{record.name}</h1>
         <span className="shrink-0 text-xs text-muted-foreground max-[1000px]:hidden">{revision}</span>
         {record.updatedBy && record.updatedBy !== user?.email ? <span className="min-w-0 truncate text-xs text-muted-foreground max-[1200px]:hidden" title={when(record.updatedAt)}>{`Changed by ${record.updatedBy}`}</span> : null}
         <Tabs className="ml-3 shrink-0" value={harness || inAll ? "harness" : in3d ? "3d" : "sheet"} onValueChange={(tab) => {
@@ -442,8 +442,8 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
           {canEdit ? <Button size="sm" disabled={saving || failure !== null || (record.latestRevision !== null && !record.unexportedChanges)} onClick={() => setExporting(true)}>Export revision</Button> : null}
         </div>
       </header>
-      <div className="flex min-h-0 flex-1">
-        <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 flex-1 max-[767px]:flex-col">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="relative flex min-h-0 flex-1 flex-col">
           {harness ? (
             <HarnessView document={document} harness={harness} missing={missing} harnesses={view.harnesses} reading={view.status === "pending"} tab={harnessTab(params.get("hview"))}
@@ -513,7 +513,8 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
           <ProblemsPanel of={harness?.name} findings={harness ? view.findings.filter((f) => f.items.some((i) => i.split("/")[0] === harness.id) || joins(f, new Set(harness.wires.map((w) => w.net)))) : view.findings} canEdit={canEdit} onShow={showItems} onApply={copy.apply} />
         </div>
         <ResizablePanel side="right" storageKey="prism.system.rail" defaultWidth={340} minWidth={280} maxWidth={640} aria-label="Selection"
-          className="bg-card">
+          // Under the drawing where there is no room beside it.
+          className="bg-card max-[767px]:h-[45%] max-[767px]:!w-full max-[767px]:border-l-0 max-[767px]:border-t max-[767px]:[&>[role=separator]]:hidden">
           <div className="min-h-0 flex-1 overflow-y-auto">
             {request ? (
               <TracePanel request={request} patches={document.patches} trace={trace} error={untraced} onSelect={show} onTrace={follow} onClose={() => follow(null)} />

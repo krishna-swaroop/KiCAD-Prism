@@ -42,7 +42,7 @@ export function SystemWiringView({ tab, bom, reading, source, document, model, p
         {tab === "wiring" && all ? <span className={cn("ml-3 shrink-0 whitespace-nowrap text-xs", done === all && !unmapped.size ? "text-success" : "text-muted-foreground")}>{`${done}/${all} wires`}</span> : null}
         {tab === "wiring" && free.size ? <Button size="xs" variant="ghost" className="text-warning-text max-[1400px]:hidden" onClick={() => onSelect([...free])}>{`${free.size} without a harness`}</Button> : null}
         {tab === "wiring" && unmapped.size ? <Button size="xs" variant="ghost" className="text-warning-text max-[1240px]:hidden" onClick={() => onSelect([...unmapped])}>{`${unmapped.size} not mapped`}</Button> : null}
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5">
           {tab === "parts" ? <OutputsMenu harness={null} source={source} />
             : <Button size="sm" variant={missing ? "secondary" : "outline"} aria-pressed={missing} title="Missing only" onClick={() => setMissing(!missing)}><CircleDashed /> <span className={WIDE}>Missing only</span></Button>}
           {tab === "wiring" && canEdit ? (
