@@ -434,6 +434,53 @@ class RestoreStageTests(unittest.TestCase):
             code = prism_backup.restore(args)
         return code, compose_calls, pg_calls, output.getvalue()
 
+    def test_a_project_name_of_another_installation_is_refused_before_anything_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, archive = self._deployment(tmp)
+            live = Path(tmp) / "live"
+            live.mkdir()
+
+            def started_from(folder: Path) -> list[dict]:
+                return [{"Config": {"Labels": {"com.docker.compose.project.working_dir": str(folder)}}}]
+
+            with patch.object(prism_backup, "inspect_containers", return_value=started_from(live)), \
+                    self.assertRaisesRegex(prism_backup.BackupError, "replace its database"):
+                self._restore(root, archive, failing=set())
+            for folder in (root, Path(tmp) / "no-longer-there"):
+                self.assertEqual(prism_backup.other_installation(started_from(folder), root), "")
+            self.assertEqual(prism_backup.other_installation([{}, {"Config": None}], root), "")
+            with patch.object(Path, "is_dir", side_effect=PermissionError(13, "denied")):
+                self.assertEqual(prism_backup.other_installation(started_from(live), root), str(live))
+
+    def test_moved_skips_the_lookup_and_a_compose_file_in_a_subfolder_is_this_installation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, archive = self._deployment(tmp)
+            (root / "deploy").mkdir()
+            (root / "deploy/compose.yml").write_text("services: {}", encoding="utf-8")
+            labelled = [{"Config": {"Labels": {"com.docker.compose.project.working_dir": str(root / "deploy")}}}]
+            base = {"root": root, "archive": archive, "env_file": None, "yes": False, "with_config": False}
+            for extra in ({"compose_file": None, "moved": True}, {"compose_file": ["deploy/compose.yml"]}):
+                with self.subTest(extra=extra), \
+                        patch.object(prism_backup, "inspect_containers", return_value=labelled), \
+                        patch.object(prism_backup, "compose_config", return_value=json.loads(full_config_json(root))), \
+                        patch.object(prism_backup, "run", return_value=subprocess.CompletedProcess([], 1, b"", b"")), \
+                        contextlib.redirect_stdout(io.StringIO()) as out:
+                    # It gets past the guard, to the PostgreSQL that does not start here.
+                    self.assertEqual(prism_backup.restore(argparse.Namespace(**base, **extra)), 1)
+                    self.assertIn("Could not start PostgreSQL", out.getvalue())
+
+    def test_a_database_without_containers_is_pointed_out(self) -> None:
+        config = {"services": {"postgres": {"volumes": [
+            {"type": "volume", "source": "data", "target": "/var/lib/postgresql/data"}]}},
+            "volumes": {"data": {"name": "kicad-prism_data"}}}
+        for code, expected in ((0, "kicad-prism_data"), (1, "")):
+            with patch.object(prism_backup, "run", return_value=subprocess.CompletedProcess([], code)):
+                self.assertEqual(prism_backup.database_volume(config, Path(".")), expected)
+        with tempfile.TemporaryDirectory() as tmp:
+            root, archive = self._deployment(tmp)
+            with patch.object(prism_backup, "database_volume", return_value="kicad-prism_data"):
+                self.assertIn("in the volume kicad-prism_data", self._restore(root, archive, failing=set())[3])
+
     def test_a_failed_stop_does_nothing_destructive(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root, archive = self._deployment(tmp)
@@ -1190,7 +1237,7 @@ class ShortPauseTests(unittest.TestCase):
             root, copy = self._copy(tmp)
             (root / "folder").mkdir()
             (root / "folder/a").write_text("four", encoding="utf-8")
-            self.assertEqual(copy.size(), 4)
+            self.assertEqual(copy.size(), (1, 4))
 
     @unittest.skipIf(os.name == "nt", "sends a POSIX signal")
     def test_ctrl_c_does_not_end_a_shielded_command(self) -> None:
@@ -1345,8 +1392,8 @@ class ShortPauseTests(unittest.TestCase):
             root, passes = make_deployment(tmp), []
             real_update = prism_backup.ProjectCopy.update
 
-            def update(copy, *, final=False):
-                count = real_update(copy, final=final)
+            def update(copy, *, final=False, total=0):
+                count = real_update(copy, final=final, total=total)
                 passes.append((count, final))
                 if len(passes) == 1:
                     self._write(root, "Board/during-the-first", "x")
@@ -1436,6 +1483,26 @@ class ShortPauseTests(unittest.TestCase):
             subprocess.run(["cmd", "/c", "mklink", "/J", str(root / "joined"), str(outside)], check=True, capture_output=True)
             copy.update(final=True)
             self.assertEqual(self._pack(tmp, copy).extractfile("./joined/a").read(), b"x")
+
+    def test_long_steps_say_how_far_they_are(self) -> None:
+        for quick, steps in ((False, 2), (True, 1)):  # a full one also packs
+            with self.subTest(quick=quick), tempfile.TemporaryDirectory() as tmp:
+                root = make_deployment(tmp)
+                shutil.rmtree(root / "data/projects")
+                for number in range(3):
+                    self._write(root, f".kicad-prism/components/{number}", "x")
+                with patch.object(prism_backup, "PROGRESS_SECONDS", 0):
+                    _, _, _, out = self._create(root, Path(tmp) / "out.tar.gz", quick=quick)
+                for line in ("1 of 3 files", "3 of 3 files"):
+                    self.assertGreaterEqual(out.count(line), steps, out)
+
+    def test_progress_that_cannot_be_printed_loses_no_file(self) -> None:
+        with self._folder() as tmp, patch.object(prism_backup, "PROGRESS_SECONDS", 0), \
+                patch.object(prism_backup.tui, "hint", side_effect=BrokenPipeError):
+            root, copy = self._copy(tmp)
+            (root / "a").write_text("x", encoding="utf-8")
+            copy.update(final=True)
+            self.assertEqual(self._pack(tmp, copy).extractfile("./a").read(), b"x")
 
     def test_a_file_error_is_one_line(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

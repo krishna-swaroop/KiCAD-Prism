@@ -116,7 +116,7 @@ trap 'rm -rf "$work"' EXIT
 cat > "$work/dump"
 pg_restore --clean --if-exists -f "$work/restore.sql" "$work/dump"
 psql -U "$1" -d "$2" -tA -c "$3" > "$work/drop.sql"
-cat "$work/drop.sql" "$work/restore.sql" | psql -U "$1" -d "$2" -q -v ON_ERROR_STOP=1 --single-transaction
+cat "$work/drop.sql" "$work/restore.sql" | psql -U "$1" -d "$2" -q -v ON_ERROR_STOP=1 --single-transaction > /dev/null
 """
 
 # Everything here is authoritative: losing it means losing work. Each payload
@@ -220,6 +220,7 @@ STORE_SETTINGS = {
 # A file changed this recently is read again by the next pass: a rewrite within
 # the clock's resolution would otherwise look unchanged.
 SETTLED_SECONDS = 5
+PROGRESS_SECONDS = 30
 SPOOL_BYTES = 64 * 1024 * 1024
 # What a full backup leaves free at the least on the disk it is written to.
 SPARE_BYTES = 10**9
@@ -616,17 +617,45 @@ def inspect_containers(compose: list[str], root: Path) -> list[dict]:
     listed = run(compose + ["ps", "--all", "--quiet"], root, capture=True)
     if listed.returncode != 0:
         return []
-    ids = listed.stdout.decode("utf-8", "replace").split()
+    ids = (listed.stdout or b"").decode("utf-8", "replace").split()
     if not ids:
         return []
     inspected = run(["docker", "inspect", *ids], root, capture=True)
     if inspected.returncode != 0:
         return []
     try:
-        data = json.loads(inspected.stdout.decode("utf-8", "replace"))
+        data = json.loads((inspected.stdout or b"").decode("utf-8", "replace"))
     except json.JSONDecodeError:
         return []
     return data if isinstance(data, list) else []
+
+
+def other_installation(inspected: list[dict], here: Path) -> str:
+    """The folder this Compose project was started from, if that is not ``here`` and still exists.
+
+    The project name decides which containers and database volume a command means. A
+    copied ``.env`` can carry the live installation's name into a trial copy.
+    """
+    for item in inspected:
+        labels = ((item.get("Config") or {}).get("Labels") or {}) if isinstance(item, dict) else {}
+        folder = str(labels.get("com.docker.compose.project.working_dir") or "")
+        try:
+            if folder and Path(folder).is_dir() and not Path(folder).samefile(here):
+                return folder
+        except OSError:  # not ours to look into, so not ours
+            return folder
+    return ""
+
+
+def database_volume(config: dict, root: Path) -> str:
+    """The name of the volume PostgreSQL keeps its data in, if that volume exists already."""
+    for volume in (_service_mounts(config, "postgres") or {}).values():
+        declared = (config.get("volumes") or {}).get(str(volume.get("source") or "")) or {}
+        name = str(declared.get("name") or "")
+        if volume.get("type") == "volume" and name:
+            if run(["docker", "volume", "inspect", name], root, capture=True).returncode == 0:
+                return name
+    return ""
 
 
 def present_application_services(compose: list[str], root: Path) -> list[str]:
@@ -726,6 +755,25 @@ def archive_directory(source: Path, target: Path) -> None:
         archive.add(source, arcname=".")
 
 
+class Progress:
+    """Says every half minute how far a long step is, one line each, so that it reads well in a log too."""
+
+    def __init__(self, total: int = 0) -> None:
+        self.total, self.files, self.bytes = total, 0, 0
+        self.due = time.monotonic() + PROGRESS_SECONDS
+
+    def add(self, files: int, size: int) -> None:
+        self.files += files
+        self.bytes += size
+        if time.monotonic() < self.due:
+            return
+        self.due = time.monotonic() + PROGRESS_SECONDS
+        of_total = f" of {self.total:,}" if self.total >= self.files else ""
+        # Callers take an OSError for a file that cannot be read, not for a closed pipe.
+        with contextlib.suppress(OSError):
+            tui.hint(f"{time.strftime('%H:%M:%S')}  {self.files:,}{of_total} files, {self.bytes / 1e9:.1f} GB")
+
+
 def refuse_moved_stores(config: dict) -> None:
     """``QUICK_STORES`` are the default places. A store that a setting moves elsewhere
     would be left out without a word, so refuse instead."""
@@ -772,14 +820,15 @@ def quick_files(projects: Path) -> Iterator[str]:
                     yield relative
 
 
-def add_changed_files(archive: tarfile.TarFile, projects: Path, seen: dict[str, tuple[int, int]], spool: Path) -> int:
+def add_changed_files(archive: tarfile.TarFile, projects: Path, seen: dict[str, tuple[int, int]], spool: Path,
+                      total: int = 0) -> int:
     """Add every file that is not in ``seen`` as it is now; return how many.
 
     Each file is read before its header is written, so one that grows or shrinks
     meanwhile cannot break the archive. It differs from ``seen`` afterwards, and
     the next pass adds it again: on extraction the last copy wins.
     """
-    added = 0
+    added, progress = 0, Progress(total)
     for relative in quick_files(projects):
         path = projects / relative
         with tempfile.SpooledTemporaryFile(max_size=SPOOL_BYTES, dir=spool) as content:
@@ -798,6 +847,7 @@ def add_changed_files(archive: tarfile.TarFile, projects: Path, seen: dict[str, 
             info.size, info.mtime = content.tell(), found.st_mtime
             content.seek(0)
             archive.addfile(info, content)
+        progress.add(1, info.size)
         added += 1
         if time.time() - found.st_mtime > SETTLED_SECONDS:
             seen[relative] = version
@@ -828,7 +878,7 @@ def capture_quick(projects: Path, staging: Path, dump: Callable[[], None]) -> No
     """
     seen: dict[str, tuple[int, int]] = {}
     with tarfile.open(staging / QUICK_NAME, "w:gz", compresslevel=PAYLOAD_COMPRESSLEVEL) as archive:
-        first = add_changed_files(archive, projects, seen, staging)
+        first = add_changed_files(archive, projects, seen, staging, sum(1 for _ in quick_files(projects)))
         dump()
         second = add_changed_files(archive, projects, seen, staging)
     tui.ok(QUICK_NAME, f"{first} files, then {second} new or changed since")
@@ -954,8 +1004,10 @@ class ProjectCopy:
             children = (f"{name}/{entry}" for entry in inside)
             pending += [(child, parents) for child in children if not is_regenerable(child)]
 
-    def size(self) -> int:
-        return sum(found.st_size for _, found in self._walk(False) if stat.S_ISREG(found.st_mode))
+    def size(self) -> tuple[int, int]:
+        """How many files there are, and their bytes."""
+        sizes = [found.st_size for _, found in self._walk(False) if stat.S_ISREG(found.st_mode)]
+        return len(sizes), sum(sizes)
 
     @staticmethod
     def _version(found: os.stat_result) -> tuple[int, ...]:
@@ -999,9 +1051,10 @@ class ProjectCopy:
         self.copied[name] = (version if settled else (), header, place, digest.hexdigest())
         return self._version(os.lstat(path)) == version
 
-    def update(self, *, final: bool = False) -> int:
+    def update(self, *, final: bool = False, total: int = 0) -> int:
         """Copy every new or changed file; return how many."""
         self.members, self.unsettled, self.kept, count = [], [], 0, 0
+        progress = Progress(total)
         for name, found in self._walk(final):
             try:
                 if not stat.S_ISREG(found.st_mode):
@@ -1015,6 +1068,7 @@ class ProjectCopy:
                     if not self._read(name) and final and not self._read(name) and not self._read(name):
                         self.unsettled.append(name)
                 self.kept += self.copied[name][1].size
+                progress.add(1, self.copied[name][1].size)
                 if final:
                     self.members.append(self.copied[name][1:])
             except OSError as error:
@@ -1031,6 +1085,7 @@ class ProjectCopy:
         with tarfile.open(target, "w:gz", compresslevel=PAYLOAD_COMPRESSLEVEL) as archive, checksums.open(
             "w", encoding="utf-8", errors="surrogateescape", newline="\n"
         ) as listing:
+            progress = Progress(sum(1 for _, _, digest in self.members if digest))
             for header, place, digest in self.members:
                 if not digest:
                     archive.addfile(header)
@@ -1038,6 +1093,7 @@ class ProjectCopy:
                 self.spool.seek(place)
                 content = _Hashed(self.spool)
                 archive.addfile(header, content)
+                progress.add(1, header.size)
                 if content.digest.hexdigest() != digest:
                     raise BackupError(
                         f"{header.name} came back from the staging folder different from what was written. "
@@ -1252,7 +1308,8 @@ def create(args: argparse.Namespace) -> int:
             # The spool and the packed files; then, without the spool, the packed files
             # and the archive. The dump is there beside the archive's copy of it.
             dumps = 2 * database_size(compose, root, env)
-            require_free_space(output.parent, 2 * copy.size() + dumps)
+            files, size = copy.size()
+            require_free_space(output.parent, 2 * size + dumps)
         paused_at, all_stopped = 0.0, False
         try:
             tui.write()
@@ -1263,7 +1320,7 @@ def create(args: argparse.Namespace) -> int:
                     tui.note("Copying project storage while Prism runs")
                 # The first pass takes long enough for much to change; the second
                 # leaves the pause only the last moments.
-                tui.ok("first pass", f"{copy.update()} files")
+                tui.ok("first pass", f"{copy.update(total=files)} files")
                 tui.ok("second pass", f"{copy.update()} new or changed")
                 # Again: files read twice take their place twice, and Prism writes too.
                 require_free_space(output.parent, copy.kept + dumps)
@@ -1516,6 +1573,15 @@ def restore(args: argparse.Namespace) -> int:
     # an unsupported layout stops the restore while nothing has changed.
     config = compose_config(compose, root)
     payloads = resolve_payloads(compose, root, config)
+    containers = inspect_containers(compose, root)
+    # Compose records the folder of the first Compose file.
+    other = "" if getattr(args, "moved", False) else other_installation(containers, (root / files[0]).parent)
+    if other:
+        raise BackupError(
+            f"The Compose project `{config.get('name', '')}` is the installation in {other}. Restoring here would "
+            "replace its database. Nothing was changed. For a separate copy, give this one a project name of its own "
+            "and remove COMPOSE_PROJECT_NAME from its environment file. If that installation was moved here, add --moved."
+        )
     quick = bool(manifest.get("quick"))
     projects = root / dict(payloads)["projects"]
     absent: list[str] = []
@@ -1545,6 +1611,7 @@ def restore(args: argparse.Namespace) -> int:
 
     tui.banner("Restore backup", archive.name)
     tui.info(f"Into        {root}")
+    tui.info(f"Project     {config.get('name', 'unknown')}")
     tui.info(f"Taken       {manifest.get('created_at', 'unknown')}")
     if quick:
         payloads, skipped = [], [note for note in skipped if note.startswith("configuration")]
@@ -1592,6 +1659,10 @@ def restore(args: argparse.Namespace) -> int:
     else:
         tui.warn("This replaces the database and the storage listed above in place.")
         tui.info("Everything currently in this deployment is discarded.")
+    volume = "" if containers else database_volume(config, root)
+    if volume:
+        tui.warn(f"There is a database already, in the volume {volume}, but no container that says whose.")
+        tui.info("Go on only if it belongs to this installation and not to one in another folder.")
     tui.write()
     if not args.yes and not tui.confirm("Proceed?", default=False):
         tui.warn("Cancelled. Nothing changed.")
@@ -1796,6 +1867,11 @@ def main(argv: list[str] | None = None) -> int:
         "--with-config",
         action="store_true",
         help="also write the archived generated/ files and sites/ over this deployment's",
+    )
+    restorer.add_argument(
+        "--moved",
+        action="store_true",
+        help="this installation ran from another folder before, which is still there",
     )
     restorer.set_defaults(handler=restore)
 

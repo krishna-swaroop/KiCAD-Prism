@@ -142,7 +142,8 @@ inside its own disk image, so check free space there as well as beside
 
 ## Restore
 
-Practise a restore on an isolated host before you need one.
+Practise a restore before you need one, on another host or as a
+[separate copy beside the live installation](#try-a-restore-beside-the-live-installation).
 
 1. Install the release recorded in the backup into an empty directory.
 2. Take the `env` file out of the archive and adapt it to the new host. Do not
@@ -179,6 +180,76 @@ question.
 into. On an empty database it cannot compare and warns instead; stop and check
 before you continue. It unpacks into the deployment directory first, so that
 disk needs room for the unpacked archive as well as the data it replaces.
+
+`restore` stops before it changes anything if the containers of the same Compose
+project were started from another folder, because it would replace that installation's
+database. Add `--moved` only if you moved the installation to the folder you are in.
+After `docker compose down` there are no containers to tell by. `restore` then only
+warns that a database exists, so check the project name it prints. A restore that
+was killed can be run again. It leaves a `.prism-restore-` folder; delete it.
+
+### Try a restore beside the live installation
+
+This starts a second Prism from a backup on the same machine. It has its own names,
+database and files, and no way out to the internet, so that it cannot sync, publish or
+call suppliers with the live credentials in the backup. It needs the memory of a second
+Prism and disk space for about three times the archive.
+
+1. Make an empty folder outside the live installation. Copy `docker-compose.yml`
+   into it, from a bundle `compose.yml` under the name `docker-compose.yml`, and the
+   backup's `env` file as `.env`:
+
+   ```bash
+   tar -xzOf /path/to/prism-backup-<timestamp>.tar.gz env > .env
+   ```
+
+2. In that `.env`, delete `COMPOSE_PROJECT_NAME` and `PRISM_ENV_FILE`, and set
+   `PUBLIC_BASE_URL` and `CORS_ORIGINS_STR` to `http://127.0.0.1:18080`. Single
+   sign-on cannot work in the copy. If you have no password in Prism, also set
+   `PASSWORD_AUTH_ENABLED=true`, `BOOTSTRAP_ADMIN_USERS_STR` to your address and
+   `BOOTSTRAP_ADMIN_PASSWORD` to a new one-time password.
+3. Save this as `trial.yml` beside it, with the images the live installation runs
+   (`docker compose images` there lists them):
+
+   ```yaml
+   name: prism-trial
+   services:
+     postgres: {container_name: prism-trial-postgres, networks: !override [inside]}
+     backend: {container_name: prism-trial-backend, image: "<backend image>", pull_policy: never, ports: !reset [], networks: !override [inside]}
+     catalog-worker: {container_name: prism-trial-catalog-worker, image: "<backend image>", pull_policy: never, networks: !override [inside]}
+     prism-worker: {container_name: prism-trial-worker, image: "<backend image>", pull_policy: never, networks: !override [inside]}
+     frontend: {container_name: prism-trial-frontend, image: "<frontend image>", pull_policy: never, ports: !reset [], networks: !override [inside]}
+     door:
+       image: caddy:2
+       container_name: prism-trial-door
+       command: caddy reverse-proxy --from :8080 --to frontend:80
+       ports: ["127.0.0.1:18080:8080"]
+       networks: [inside, default]
+   networks:
+     inside: {internal: true}
+   ```
+
+4. Check the merged configuration. The name must be `prism-trial`, every folder must be
+   inside the trial's, and only `door` may publish a port:
+
+   ```bash
+   docker compose -p prism-trial --env-file .env -f docker-compose.yml -f trial.yml config
+   ```
+
+5. Restore the full backup, then the quick one if you have a newer one. The project it
+   prints must be `prism-trial`; if not, answer no and run `unset COMPOSE_PROJECT_NAME`:
+
+   ```bash
+   python3 /path/to/prism_backup.py --root . --env-file .env --compose-file docker-compose.yml --compose-file trial.yml restore /path/to/prism-backup-<timestamp>.tar.gz
+   ```
+
+6. Open `http://127.0.0.1:18080` on that machine and check a project, comments with
+   pictures, released files and the library.
+7. Remove the copy, with its database, from inside the trial folder. Then delete the folder:
+
+   ```bash
+   docker compose -p prism-trial --env-file .env -f docker-compose.yml -f trial.yml down -v
+   ```
 
 ### Restore tracker connections
 
