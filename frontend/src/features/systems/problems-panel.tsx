@@ -1,13 +1,15 @@
-import { useState } from "react";
-import { ChevronDown, ChevronUp, Zap } from "lucide-react";
+import { Fragment, useState } from "react";
+import { ChevronDown, ChevronRight, ChevronUp, Zap } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 import { formatDate } from "@/lib/format-date";
+import { cn } from "@/lib/utils";
 
 import { readable, type Op, type ViewFinding } from "./api";
+import { PinNetsTable } from "./pin-nets";
 
 type Severity = ViewFinding["severity"];
 
@@ -33,6 +35,7 @@ export function ProblemsPanel({ of, findings, canEdit, onShow, onApply }: {
   const [shown, setShown] = useState<Severity | "electrical" | "accepted" | null>(null);
   const [accepting, setAccepting] = useState<string | null>(null);
   const [note, setNote] = useState("");
+  const [opened, setOpened] = useState<string | null>(null);
   const all = findings.filter((f) => !f.accepted);
   const wrong = all.filter(electrical);
   const open = [...wrong, ...all.filter((f) => !electrical(f))];
@@ -78,8 +81,10 @@ export function ProblemsPanel({ of, findings, canEdit, onShow, onApply }: {
       {shown && rows.length > 0 ? (
         <ul className="max-h-56 overflow-y-auto border-t py-1">
           {rows.map((f) => (
-            <li key={f.key} className="flex items-center gap-2 px-3 py-0.5 text-xs hover:bg-accent">
-              <button type="button" disabled={!f.items.length} onClick={() => onShow(f.items)} className="flex min-w-0 flex-1 gap-3 py-1 text-left">
+            <Fragment key={f.key}>
+            <li className="flex items-center gap-2 px-3 py-0.5 text-xs hover:bg-accent">
+              <button type="button" disabled={!f.items.length} aria-expanded={f.pins ? opened === f.key : undefined} onClick={() => { onShow(f.items); if (f.pins) setOpened(opened === f.key ? null : f.key); }} className="flex min-w-0 flex-1 gap-3 py-1 text-left">
+                {f.pins ? <ChevronRight aria-hidden className={cn("-mr-2 mt-px size-3.5 shrink-0 text-muted-foreground transition-transform", opened === f.key && "rotate-90")} /> : null}
                 <span className="min-w-0 truncate" title={readable(f)}>{readable(f)}</span>
                 {f.accepted ? <span className="max-w-[50%] shrink-0 truncate text-muted-foreground" title={acceptedBy(f.accepted)}>{acceptedBy(f.accepted)}</span> : null}
               </button>
@@ -99,6 +104,8 @@ export function ProblemsPanel({ of, findings, canEdit, onShow, onApply }: {
                 </>
               ) : null}
             </li>
+            {f.pins && opened === f.key ? <li className="px-3 pb-2"><PinNetsTable pins={f.pins} /></li> : null}
+            </Fragment>
           ))}
         </ul>
       ) : null}

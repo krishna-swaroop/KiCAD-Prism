@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
 import type { ViewFinding } from "./api";
+import { PinNetsTable } from "./pin-nets";
 
 export function Section({ title, count, action, children }: { title?: ReactNode; /** How many are in it. */ count?: number | string; /** Sits at the right of the title. */ action?: ReactNode; children?: ReactNode }) {
   return (
@@ -100,6 +101,19 @@ export function shortly({ code, message }: Pick<ViewFinding, "code" | "message">
 const JOINING = ["electrical.ground", "electrical.voltage", "electrical.supply-on-signal", "electrical.outputs-joined", "electrical.pair-swapped"];
 export const joins = ({ code, key }: ViewFinding, nets: ReadonlySet<string | null>) => JOINING.includes(code) && nets.has(`net:${key.slice(code.length + 1)}`);
 
+/** A finding whose pins open under it. */
+function PinsIssue({ finding, pins }: { finding: ViewFinding; pins: NonNullable<ViewFinding["pins"]> }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="min-w-0 flex-1 space-y-1.5">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-start gap-1 text-left hover:underline">
+        <span className="min-w-0 [overflow-wrap:anywhere]">{shortly(finding)}</span><ChevronRight aria-hidden className={cn("mt-px size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
+      </button>
+      {open ? <PinNetsTable pins={pins} /> : null}
+    </div>
+  );
+}
+
 /** What is wrong with what is shown, the worst first. Notes stay in the list at the bottom of the page. */
 export function Issues({ findings, about, nets, skip = [] }: { findings: readonly ViewFinding[]; /** Whether a finding's item is what the panel shows. */ about: (item: string) => boolean; /** The nets it joins. */ nets?: ReadonlySet<string | null>; /** Codes the panel says in another way. */ skip?: string[] }) {
   const [all, setAll] = useState(false);
@@ -114,7 +128,7 @@ export function Issues({ findings, about, nets, skip = [] }: { findings: readonl
           return (
             <li key={f.key} className="flex gap-2 leading-4">
               <Icon aria-label={f.severity} className={cn("mt-px size-3.5 shrink-0", f.severity === "error" ? "text-destructive-text" : "text-warning-text")} />
-              <span className="min-w-0 [overflow-wrap:anywhere]" title={f.message}>{shortly(f)}</span>
+              {f.pins ? <PinsIssue finding={f} pins={f.pins} /> : <span className="min-w-0 [overflow-wrap:anywhere]" title={f.message}>{shortly(f)}</span>}
             </li>
           );
         })}

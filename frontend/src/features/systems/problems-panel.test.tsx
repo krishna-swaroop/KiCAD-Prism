@@ -40,3 +40,15 @@ it("lets an error be accepted, and says who accepted what", () => {
   fireEvent.click(screen.getByRole("button", { name: "1 accepted" }));
   expect(screen.getByText(/^Bench only · Ana · /)).toBeTruthy();
 });
+
+it("lists the pins a finding counts once it is opened", () => {
+  const pins = [{ number: "4", schematic: "FAN_PWM", pcb: ["FAN_TACH", "GND"] }, { number: "7", schematic: null, pcb: [] }];
+  render(<ProblemsPanel canEdit onShow={vi.fn()} onApply={vi.fn()} findings={[{ ...finding("board.pcb-net-mismatch", "Main J1: 2 pins have different nets in schematic and PCB", ["a"]), severity: "error", pins }]} />);
+  fireEvent.click(screen.getByRole("button", { name: /1 ?error/ }));
+  expect(screen.queryByRole("table")).toBeNull();
+  const row = screen.getByText("Main J1: 2 pins have different nets in schematic and PCB");
+  fireEvent.click(row);
+  expect(screen.getAllByRole("row").map((r) => r.textContent)).toEqual(["PinSchematicPCB", "4FAN_PWMFAN_TACH, GND", "7UnconnectedUnconnected"]);
+  fireEvent.click(row);
+  expect(screen.queryByRole("table")).toBeNull();
+});

@@ -1661,6 +1661,13 @@
                     },
                     "description": "The ids it concerns, sorted; about a net, also one pin on it as `occurrence/connector/pin`."
                 },
+                "pins": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemPinNets"
+                    },
+                    "description": "The pins it counts, in the connector's order, where the schematic and the board do not agree on the net; absent on others."
+                },
                 "action": {
                     "anyOf": [
                         {
@@ -3824,6 +3831,42 @@
                 "info"
             ],
             "description": "A finding's severity."
+        },
+        "SystemPinNets": {
+            "type": "object",
+            "properties": {
+                "number": {
+                    "type": "string",
+                    "description": "The pin's number."
+                },
+                "schematic": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Its net in the schematic; null when unconnected there."
+                },
+                "pcb": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "The nets its pads are on, in the board's order; empty when they are on none."
+                }
+            },
+            "required": [
+                "number",
+                "schematic",
+                "pcb"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "A pin whose net the schematic and the board do not agree on."
         },
         "SystemAction": {
             "oneOf": [

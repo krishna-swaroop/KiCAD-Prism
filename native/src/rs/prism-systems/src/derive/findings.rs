@@ -2,7 +2,7 @@
 //! while reopening automatically if the underlying failing set changes.
 
 use crate::document::AcceptedFinding;
-use crate::out::{Acceptance, Action, Counts, Finding, Severity};
+use crate::out::{Acceptance, Action, Counts, Finding, PinNets, Severity};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
@@ -134,10 +134,18 @@ impl<'a> Findings<'a> {
             severity,
             message: crate::text::spelt(&message).into_owned(),
             items,
+            pins: Vec::new(),
             action,
             accepted,
             fingerprint: Some(fingerprint),
         });
+    }
+
+    /// Give the finding just added under `key` the pins it counts.
+    pub(crate) fn detail(&mut self, key: &str, pins: Vec<PinNets>) {
+        if let Some(last) = self.items.last_mut().filter(|f| f.key == key) {
+            last.pins = pins;
+        }
     }
 
     /// The findings, worst first then by key, and their counts.

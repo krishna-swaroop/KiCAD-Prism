@@ -262,3 +262,47 @@ fn a_supply_does_not_go_to_a_signal_pin() {
         );
     }
 }
+
+#[test]
+fn pins_on_other_nets_in_the_pcb_are_counted_and_listed() {
+    let mut a = board(&[(
+        "J1",
+        &[
+            ("1", "/A", "passive"),
+            ("2", "/B", "passive"),
+            ("3", "/IO{slash}3", "passive"),
+        ],
+    )]);
+    let pins = &mut a["systemInterface"]["components"][0]["pins"];
+    pins[0]["pcbNets"] = json!(["/A"]);
+    pins[1]["pcbNets"] = json!(["/C"]);
+    pins[2]["pcbNets"] = json!([]);
+    let b = board(&[("J1", &[("1", "/A", "passive")])]);
+    let occ = |id: &str| json!({ "id": id, "name": id.to_uppercase(), "kind": "board", "source": { "projectId": id, "commit": "c" } });
+    let document: Document = serde_json::from_value(json!({
+        "occurrences": [occ("a"), occ("b")],
+        "connections": [{ "id": "m1", "kind": "mate", "a": { "occ": "a", "conn": "J1" }, "b": { "occ": "b", "conn": "J1" }, "mapping": { "kind": "by-number" } }],
+    }))
+    .unwrap();
+    let sources: Sources =
+        serde_json::from_value(json!({ "boards": { "a@c": a, "b@c": b } })).unwrap();
+    let view = json!(prism_systems::view(&document, &sources));
+    let all = view["findings"].as_array().unwrap();
+    let finding = all
+        .iter()
+        .find(|f| f["code"] == "board.pcb-net-mismatch")
+        .unwrap();
+    assert_eq!(
+        finding["message"],
+        "A J1: 2 pins have different nets in schematic and PCB"
+    );
+    assert_eq!(
+        finding["pins"],
+        json!([{ "number": "2", "schematic": "/B", "pcb": ["/C"] }, { "number": "3", "schematic": "/IO/3", "pcb": [] }])
+    );
+    assert!(
+        all.iter()
+            .filter(|f| f["code"] != "board.pcb-net-mismatch")
+            .all(|f| f.get("pins").is_none())
+    );
+}

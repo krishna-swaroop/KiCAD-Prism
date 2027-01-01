@@ -1186,6 +1186,18 @@ model SystemAcceptance {
   at: string;
 }
 
+/** A pin whose net the schematic and the board do not agree on. */
+model SystemPinNets {
+  /** The pin's number. */
+  number: string;
+
+  /** Its net in the schematic; null when unconnected there. */
+  schematic: string | null;
+
+  /** The nets its pads are on, in the board's order; empty when they are on none. */
+  pcb: string[];
+}
+
 /** A finding with its stable key. */
 model SystemFinding {
   /** `code:subject`, stable across recomputation. */
@@ -1202,6 +1214,9 @@ model SystemFinding {
 
   /** The ids it concerns, sorted; about a net, also one pin on it as `occurrence/connector/pin`. */
   items: string[];
+
+  /** The pins it counts, in the connector's order, where the schematic and the board do not agree on the net; absent on others. */
+  pins?: SystemPinNets[];
 
   /** What resolves it; null when only the user can. */
   action: SystemAction | null;
