@@ -155,12 +155,35 @@ export function matePlaces(mates: readonly SceneMate[], harnesses: readonly Draw
   });
 }
 
-/** The scene as `<prism-semantic-viewer mode="system">` takes it. */
 /** A model's box in its file's own frame: drawn while the file loads, so the part can be picked at once. */
 const fileBounds = ({ up, boundsMm: { minMm: a, maxMm: b } }: SystemModel): Bounds =>
   up === "y" ? { minMm: [a[0], a[2], -b[1]], maxMm: [b[0], b[2], -a[1]] } : { minMm: a, maxMm: b };
 
-export function sceneDescriptor(scene: SystemScene, own: ReadonlyMap<string, Pose>, changes: CadChanges, names: ReadonlyMap<string, string>, canMove: boolean, harnesses: readonly Drawn[] = [], homes: ReadonlyMap<string, Pose> = new Map()) {
+/** What the viewer leaves out for now: whole things by id, and parts on a board by the board's path. */
+export interface Hidden { things: ReadonlySet<string>; parts: ReadonlyMap<string, readonly string[]> }
+export const NOTHING_HIDDEN: Hidden = { things: new Set(), parts: new Map() };
+
+export function hiddenCount({ things, parts }: Hidden): number {
+  return things.size + [...parts].reduce((n, [path, refs]) => n + (things.has(path.split("/")[0]) ? 0 : refs.length), 0);
+}
+export const hidePart = (hidden: Hidden, path: string, part: string): Hidden => ({ ...hidden, parts: new Map(hidden.parts).set(path, [...new Set([...(hidden.parts.get(path) ?? []), part])]) });
+export const hideThings = (hidden: Hidden, ids: Iterable<string>): Hidden => ({ ...hidden, things: new Set([...hidden.things, ...ids]) });
+
+/** The harnesses that still join something on show, without the connectors of what is hidden. */
+export function harnessesShown(harnesses: readonly Drawn[], { things }: Hidden): readonly Drawn[] {
+  if (!things.size) return harnesses;
+  return harnesses.flatMap((h) => {
+    if (h.inside) return things.has(h.inside) ? [] : [h];
+    const on = [...new Set(h.holders.values())];
+    const left = on.filter((id) => !things.has(id));
+    if (left.length === on.length) return [h];
+    return left.length < 2 ? [] : [{ ...h, housings: new Map([...h.housings].filter(([end]) => !things.has(h.holders.get(end) ?? ""))) }];
+  });
+}
+
+/** The scene as `<prism-semantic-viewer mode="system">` takes it. */
+export function sceneDescriptor(scene: SystemScene, own: ReadonlyMap<string, Pose>, changes: CadChanges, names: ReadonlyMap<string, string>, canMove: boolean, all: readonly Drawn[] = [], homes: ReadonlyMap<string, Pose> = new Map(), hidden: Hidden = NOTHING_HIDDEN) {
+  const harnesses = harnessesShown(all, hidden);
   const draw = (item: Pick<SceneItem, "path" | "parent" | "kind" | "name" | "boundsMm" | "restricted" | "asset" | "model" | "opened">, pose: Pose) => {
     const matrix = matrixOf(pose);
     const group = item.kind === "package" && item.opened;
@@ -174,17 +197,19 @@ export function sceneDescriptor(scene: SystemScene, own: ReadonlyMap<string, Pos
       kind: item.kind === "body" || item.model ? "body" : item.kind === "board" ? "board" : "entry",
       assetId: item.asset && `at:${item.path}`, boundsMm: item.boundsMm ?? (item.kind === "body" ? null : UNKNOWN),
       ...(group ? { group: true } : {}),
+      ...(hidden.parts.has(item.path) ? { hiddenParts: hidden.parts.get(item.path) } : {}),
       ...(item.parent ? { parent: item.parent, localMatrix: matrix } : canMove ? { movable: true, pose: { ...pose, source: "manual" } } : {}),
       ...(item.model ? { model: { glbKey: item.model.key, url: item.model.url, matrixMm: item.model.up === "y" ? Y_UP : IDENTITY, boundsMm: fileBounds(item.model) } } : {}),
     };
   };
   const shown = scene.items.filter((i) => own.has(i.path.split("/")[0]));
+  const seen = (path: string) => !hidden.things.has(path.split("/")[0]);
   const assets = new Map(scene.assets.map((a) => [a.id, a]));
   const mates = matePlaces(scene.mates, harnesses, homes).filter((m) => own.has(m.on));
   return {
     schema: "prism.system_scene.a0",
     occurrences: [
-      ...shown.map((item) => draw({ ...item, model: changes.reshaped.get(item.path) ?? item.model }, item.parent ? item : changes.moved.get(item.path) ?? own.get(item.path)!)),
+      ...shown.filter((item) => seen(item.path)).map((item) => draw({ ...item, model: changes.reshaped.get(item.path) ?? item.model }, item.parent ? item : changes.moved.get(item.path) ?? own.get(item.path)!)),
       ...changes.added.map((p) => draw({ path: p.id, parent: null, kind: "body", name: p.name, boundsMm: null, restricted: false, asset: null, model: p.model, opened: false }, p)),
       ...mates.map(({ harness, end, model, matrixMm, on, localMatrix }) => ({
         path: `${MATE}${harness}/${end}`, label: model.name, displayPath: model.name, worldMatrix: localMatrix, localMatrix, parent: on, restricted: false, explode: null,
@@ -192,6 +217,7 @@ export function sceneDescriptor(scene: SystemScene, own: ReadonlyMap<string, Pos
       })),
     ],
     // The viewer draws a board asset in one place, so two copies of a board are two assets of one bundle.
+    // A hidden board stays loaded.
     assets: shown.flatMap((item) => {
       const asset = item.asset ? assets.get(item.asset) : null;
       return asset ? [{ assetId: `at:${item.path}`, status: asset.status, bundleUrl: asset.bundleUrl, bundleToBoard: null }] : [];

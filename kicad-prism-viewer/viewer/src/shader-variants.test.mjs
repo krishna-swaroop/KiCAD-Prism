@@ -244,3 +244,15 @@ test("instanced feature sets include the box pipelines and keep the instanced or
   assert.equal(renderer.instancedPipelines.box.code, BASE_SHADERS.box);
   assert.equal(renderer.componentPipelines(set).main.code, shaderVariant("component", true, [PROBE]));
 });
+
+test("a closed view gives its GPU device back, once; an asset of a scene leaves the shared one alone", () => {
+  const { device, renderer } = fakeRenderer();
+  let destroyed = 0;
+  device.destroy = () => { destroyed += 1; };
+  const asset = new Renderer(renderer.canvas, device, { shareFrom: renderer });
+  asset.dispose();
+  assert.equal(destroyed, 0);
+  renderer.dispose();
+  renderer.dispose();
+  assert.equal(destroyed, 1);
+});

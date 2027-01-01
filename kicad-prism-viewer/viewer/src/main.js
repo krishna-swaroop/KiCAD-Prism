@@ -1267,12 +1267,23 @@ function setSystemScene(descriptor) {
     if (assetLoadable(asset)) void loadSystemBoard(b, activeViewerToken);
   }
   for (const id of [...system.boards.keys()]) if (!live.has(id)) dropSystemBoard(id);
+  hideSystemParts(descriptor);
   placeSystem();
   syncSystemHarnesses();
   if (system.move.enabled) {
     retargetMove({ quiet: true });
     // The host re-read the scene (after a save, or while bundles build): let it show the saved state.
     emitMove("sync");
+  }
+}
+
+/** Hide the parts each board's occurrence lists in `hiddenParts`; a board still loading hides them once its parts are in. */
+function hideSystemParts(descriptor) {
+  for (const { assetId, hiddenParts = [] } of descriptor.occurrences || []) {
+    const b = system.boards.get(assetId);
+    if (!b || (b.hiddenComponentRequest || []).join("\n") === hiddenParts.join("\n")) continue;
+    if (b.loadState === "loaded") applyHiddenComponents(hiddenParts, b);
+    else b.hiddenComponentRequest = hiddenParts;
   }
 }
 
@@ -2134,6 +2145,8 @@ function frameParts(parts) {
   }
   const bounds = mergeBounds(boxes);
   if (!bounds) return false;
+  // Gone to: the opening view no longer follows the boards as they load or move.
+  system.framed = true;
   camera.frame(bounds);
   return true;
 }
@@ -3689,7 +3702,7 @@ async function loadComponents(token = activeViewerToken, b = board, prefetchedBy
   // A hidden set that arrived before the models were counted treated
   // alternate-footprint pairs as ordinary references and hid them; redo it now
   // that the pairs are known, so load order never changes what is hidden.
-  if (b.hiddenComponentRequest) applyHiddenComponents(b.hiddenComponentRequest);
+  if (b.hiddenComponentRequest) applyHiddenComponents(b.hiddenComponentRequest, b);
   // An X-ray planned before the models were known is planned again.
   b.xrayKey = null;
   // SB2-86: models placed often draw once per placement from one copy; the rest bake in, merged by material.
@@ -5440,14 +5453,14 @@ function componentFeatureGroups(b = board) {
  * current selection clears it, and search results drop hidden references so
  * nothing can frame an invisible model.
  */
-function applyHiddenComponents(references) {
+function applyHiddenComponents(references, b = board) {
   // Kept so the plan can be redone once component models are known (see loadComponents).
-  board.hiddenComponentRequest = references;
-  const plan = planComponentVisibility(references, componentFeatureGroups());
-  board.hiddenComponents = plan.hiddenReferences;
-  board.renderer?.setHiddenFeatureIds(plan.hiddenFeatureIds);
+  b.hiddenComponentRequest = references;
+  const plan = planComponentVisibility(references, componentFeatureGroups(b));
+  b.hiddenComponents = plan.hiddenReferences;
+  b.renderer?.setHiddenFeatureIds(plan.hiddenFeatureIds);
   // An X-ray view in progress lays its own hiding over this set: redo it.
-  board.xrayKey = null;
+  b.xrayKey = null;
   if (plan.ambiguous.length) {
     console.warn(
       `[prism-semantic-viewer] keeping ambiguous components visible: ${plan.ambiguous.join(", ")}`,
@@ -5458,6 +5471,8 @@ function applyHiddenComponents(references) {
       `[prism-semantic-viewer] ignoring unknown components: ${plan.unknown.join(", ")}`,
     );
   }
+  // The selection and the search are of the focused board only.
+  if (b !== board) return plan;
   const selectedReference = componentReferenceFromFeature(
     board.scene.features.get(state.selectedFeatureId),
   );
@@ -6314,10 +6329,11 @@ async function pickAt(event) {
 async function contextPickAt(event) {
   if (!pickReady() || !contextMenuCallback) return;
   const hit = await pickHitAtEvent(event);
-  // In a system scene the part may be on any board.
-  const hitBoard = system ? system.placements.get(hit.occurrenceKey)?.board : board;
-  if (!hitBoard) return;
-  const feature = hitBoard.scene.features.get(hit.featureId);
+  // In a system scene the part may be on any board, or the thing under the cursor no board at all.
+  const placement = system ? system.placements.get(hit.occurrenceKey) : null;
+  const hitBoard = system ? placement?.board : board;
+  if (!hitBoard && !system) return;
+  const feature = hitBoard?.scene.features.get(hit.featureId);
   const reference = componentReferenceFromFeature(feature);
   const component = reference ? findTopologyComponent(reference, hitBoard) : null;
   contextMenuCallback({
@@ -6325,6 +6341,7 @@ async function contextPickAt(event) {
     clientY: event.clientY,
     reference: reference || undefined,
     value: String(component?.value || feature?.value || "") || undefined,
+    ...(system ? { occurrence: placement?.occurrence.path } : {}),
   });
 }
 
