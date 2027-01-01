@@ -668,6 +668,7 @@ def _match(item: Mapping[str, Any], *, offer: Offer | None) -> PartMatch | None:
 SPEC = ProviderSpec(
     key=KEY,
     label="Samtec",
+    makers=(MANUFACTURER,),
     hosts=ALLOWED_HOSTS,
     limits_storage=True,
     capabilities=frozenset({CAP_SEARCH, CAP_OFFERS, CAP_LIFECYCLE, CAP_PARAMETRICS}),
